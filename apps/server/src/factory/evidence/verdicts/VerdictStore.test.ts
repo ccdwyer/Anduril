@@ -13,6 +13,7 @@ import {
   FactoryStepId,
   SteeringAuthorId,
   SteeringDecisionId,
+  waiverDecisionId as makeWaiverDecisionId,
   ThreadId,
   TrimmedNonEmptyString,
   type CriterionSpec,
@@ -25,12 +26,16 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../../../config.ts";
 import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
+import { MINIMAL_PNG_BYTES } from "../../plugins/verifiers/web/WebBrowserDriver.ts";
 import { VerdictPort } from "../../b2/ports/VerdictPort.ts";
 import * as SteeringDecisions from "../../steering/SteeringDecisions.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { runFactorySteeringMigrations } from "../../steering/SteeringMigrations.ts";
 import * as FakeSteeringCoordinator from "../../steering/testing/FakeSteeringCoordinator.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import * as ArtifactStore from "../artifacts/ArtifactStore.ts";
+import { checkCandidateProof } from "../checkCandidateProof.ts";
+import { isReadableProof } from "../artifacts/ReadableProof.ts";
 import { runFactoryEvidenceMigrations } from "../EvidenceMigrations.ts";
 import * as VerdictStore from "./VerdictStore.ts";
 
@@ -47,7 +52,7 @@ const REV_0 = FactoryIntentRevision.make(0);
 
 const makeCriterion = (
   id: string,
-  platform: "web" | "ios",
+  platform: "web" | "ios" | "android",
   stepId: FactoryStepId,
 ): CriterionSpec => ({
   criterionId: CriterionId.make(id),
@@ -75,6 +80,31 @@ const testLayer = VerdictStore.layer.pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-verdict-store-" })),
   Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
   Layer.provideMerge(NodeServices.layer),
+);
+
+it.effect("only accepts retries of the same frozen criterion set", () =>
+  Effect.gen(function* () {
+    const verdicts = yield* VerdictPort;
+    const web = makeCriterion("crit:web", "web", STEP_A);
+    const ios = makeCriterion("crit:ios", "ios", STEP_B);
+    const freeze = (criteria: ReadonlyArray<CriterionSpec>) =>
+      verdicts.freezeCriteria({ requestId: REQUEST_ID, intentRevision: REV_0, criteria });
+    yield* freeze([web, ios]);
+    for (const changed of [
+      { ...web, scopeStepIds: [STEP_B] },
+      { ...web, platform: "ios" },
+      { ...web, title: ios.title },
+      { ...web, expectationText: ios.expectationText },
+      { ...web, intentRevision: FactoryIntentRevision.make(1) },
+      { ...web, requestId: FactoryRequestId.make("req:other") },
+      ios,
+    ] satisfies ReadonlyArray<CriterionSpec>) {
+      const conflict = yield* Effect.flip(freeze([changed, ios]));
+      assert.strictEqual(conflict.reason, "criteria_already_frozen");
+    }
+    const retry = yield* freeze([ios, { ...web, createdAtMs: web.createdAtMs + 1 }]);
+    assert.deepStrictEqual(retry, [ios, web]);
+  }).pipe(Effect.provide(testLayer)),
 );
 
 it.effect(
@@ -229,7 +259,11 @@ it.effect(
       assert.strictEqual(missingDecision.reason, "invalid_state");
 
       // Open & approve a revision-bound decision record via SteeringDecisions.
-      const waiverDecisionId = SteeringDecisionId.make("dec:waive-valid");
+      const waiverDecisionId = makeWaiverDecisionId({
+        runId: RUN_ID,
+        criterionId: crit2.criterionId,
+        commandId: CommandId.make("cmd:waive-ok"),
+      });
       const binding = { intentRevision: REV_0, headRevision: null, build: null };
       yield* decisions.open({
         decisionId: waiverDecisionId,
@@ -254,6 +288,23 @@ it.effect(
         alternativesConsidered: ["Wait for simulator runtime"],
       });
 
+      for (const scope of [
+        { runId: FactoryRunId.make("other"), criterionId: crit2.criterionId },
+        { runId: RUN_ID, criterionId: crit1.criterionId },
+      ]) {
+        const rejected = yield* Effect.flip(
+          verdicts.grantException({
+            commandId: CommandId.make("cmd:waive-ok"),
+            requestId: REQUEST_ID,
+            ...scope,
+            actor: OWNER,
+            decisionId: waiverDecisionId,
+            rationale: "Wrong scope",
+            alternativesConsidered: [],
+          }),
+        );
+        assert.strictEqual(rejected.reason, "invalid_state");
+      }
       yield* verdicts.grantException({
         commandId: CommandId.make("cmd:waive-ok"),
         requestId: REQUEST_ID,
@@ -265,7 +316,20 @@ it.effect(
         alternativesConsidered: ["Wait for simulator runtime"],
       });
 
-      // Now run is accepted!
+      const exact = yield* verdicts.evaluateRun({
+        requestId: REQUEST_ID,
+        runId: RUN_ID,
+        intentRevision: REV_0,
+        expectedHeadRevision: art1.binding.headRevision,
+        expectedBuildId: art1.binding.buildId,
+      });
+      assert.isFalse(exact.acceptance.accepted);
+      assert.strictEqual(
+        exact.verdicts.find((record) => record.criterionId === crit2.criterionId)?.blockedCause,
+        "invalidated",
+      );
+
+      // The revision-only waiver remains valid in a report without a selected candidate.
       const accepted = yield* verdicts.evaluateRun({
         requestId: REQUEST_ID,
         runId: RUN_ID,
@@ -352,7 +416,7 @@ it.effect(
       };
       yield* verdicts.freezeCriteria({ requestId: req, intentRevision: REV_0, criteria: [crit] });
 
-      const bytesA = new TextEncoder().encode("head-a-proof");
+      const bytesA = MINIMAL_PNG_BYTES;
       const artA = yield* artifacts.record({
         requestId: req,
         runId: run,
@@ -393,6 +457,25 @@ it.effect(
       );
       assert.strictEqual(headMismatch.reason, "invalid_artifact_binding");
 
+      const foreign = FactoryRunId.make("run:other");
+      const crossRun = yield* Effect.flip(
+        verdicts.submit({
+          criterionId: crit.criterionId,
+          requestId: req,
+          runId: foreign,
+          attemptId: att1,
+          intentRevision: REV_0,
+          pluginName: "factory.verifier.web",
+          pluginVersion: "1.0.0",
+          verdict: "pass",
+          executed: true,
+          expectedSummary: crit.expectationText,
+          observedSummary: "OK",
+          artifactIds: [artA.artifactId],
+        }),
+      );
+      assert.strictEqual(crossRun.reason, "invalid_artifact_binding");
+
       // Matching head/build succeeds.
       yield* verdicts.submit({
         criterionId: crit.criterionId,
@@ -410,6 +493,13 @@ it.effect(
         observedSummary: "OK",
         artifactIds: [artA.artifactId],
       });
+
+      yield* sql`UPDATE factory_evidence_artifacts SET run_id = ${foreign} WHERE artifact_id = ${artA.artifactId}`;
+      const mismatched = yield* verdicts.evaluateRun({ requestId: req, runId: run });
+      assert.isFalse(mismatched.acceptance.accepted);
+      assert.strictEqual(mismatched.verdicts[0]?.verdict, "blocked");
+      assert.strictEqual(mismatched.verdicts[0]?.blockedCause, "missing_artifact");
+      yield* sql`UPDATE factory_evidence_artifacts SET run_id = ${run} WHERE artifact_id = ${artA.artifactId}`;
 
       // evaluateRun accepts for head-A/build-A and refuses head-B or build-B or wrong intentRevision.
       assert.isTrue(
@@ -445,13 +535,64 @@ it.effect(
         })).acceptance.accepted,
       );
 
+      const proofFor = (attemptId: FactoryAttemptId, store = artifacts) =>
+        checkCandidateProof(
+          { requestId: req, runId: run, attemptId, headSha: "head-A", buildId: "build-A" },
+          { viewerActorId: OWNER, expectedIntentRevision: REV_0 },
+          verdicts,
+          store,
+        );
+      assert.deepStrictEqual((yield* proofFor(att1)).blockingReasons, []);
+      // A JSON proof with nothing in it, such as an empty accessibility tree, proves nothing.
+      const read = yield* artifacts.readBytes(artA.artifactId, OWNER);
+      const asJson = (text: string) => {
+        const bytes = new TextEncoder().encode(text);
+        return {
+          artifact: {
+            ...read.artifact,
+            kind: "accessibility_tree" as const,
+            mimeType: "application/json",
+            bytes: bytes.byteLength,
+          },
+          bytes,
+        };
+      };
+      const hollow = ['{"nodes":[]}', "{}", "[]", "null", '""', '{"nodes":[{"label":" "}]}'];
+      for (const text of hollow) {
+        assert.isFalse(yield* isReadableProof(asJson(text)), text);
+        const proof = yield* proofFor(att1, {
+          ...artifacts,
+          readBytes: (id, viewer) => artifacts.readBytes(id, viewer).pipe(Effect.as(asJson(text))),
+        });
+        assert.include(
+          proof.blockingReasons,
+          `artifact_unretrievable_or_invalid:${artA.artifactId}`,
+          text,
+        );
+      }
+      for (const text of ['{"nodes":[{"type":"Window","label":"Saved"}]}', "0", "false"])
+        assert.isTrue(yield* isReadableProof(asJson(text)), text);
+      assert.include(
+        (yield* proofFor(att2)).blockingReasons,
+        `criterion_not_eligible:${crit.criterionId}`,
+      );
+
       // Invalidate step A, then re-submit for the SAME (rev0, att1) -> invalidation MUST persist!
-      yield* verdicts.invalidateForSteps({
+      const invalidate = verdicts.invalidateForSteps({
         requestId: req,
         stepIds: [STEP_A],
         commandId: CommandId.make("cmd:steer-inv"),
         invalidatedAtMs: 5_000,
       });
+      const invalidatedDuringRead = yield* proofFor(att1, {
+        ...artifacts,
+        readBytes: (id, viewer) =>
+          artifacts.readBytes(id, viewer).pipe(Effect.tap(() => invalidate.pipe(Effect.orDie))),
+      });
+      assert.isFalse(
+        (yield* verdicts.evaluateRun({ requestId: req, runId: run })).acceptance.accepted,
+      );
+      assert.isNotEmpty(invalidatedDuringRead.blockingReasons);
       const resubmitted = yield* verdicts.submit({
         criterionId: crit.criterionId,
         requestId: req,
@@ -494,7 +635,7 @@ it.effect(
         },
         bytes: bytesB,
       });
-      const fresh = yield* verdicts.submit({
+      const secondAttempt = {
         criterionId: crit.criterionId,
         requestId: req,
         runId: run,
@@ -509,7 +650,8 @@ it.effect(
         expectedSummary: crit.expectationText,
         observedSummary: "Fresh pass on att2",
         artifactIds: [artB.artifactId],
-      });
+      } as const;
+      const fresh = yield* verdicts.submit(secondAttempt);
       assert.isTrue(fresh.valid);
       assert.isTrue(
         (yield* verdicts.evaluateRun({
@@ -532,6 +674,28 @@ it.effect(
       assert.strictEqual(historyRows[0]?.invalidated_at_ms, 5_000);
       assert.strictEqual(historyRows[1]?.invalidated_at_ms, 5_000);
       assert.isNull(historyRows[2]?.invalidated_at_ms);
+
+      const failure = { ...secondAttempt, verdict: "fail", observedSummary: "Missing OK" } as const;
+      yield* verdicts.submit(failure);
+      const evaluate = (expectedHeadRevision: string, expectedBuildId: string) =>
+        verdicts.evaluateRun({ requestId: req, runId: run, expectedHeadRevision, expectedBuildId });
+      const current = yield* evaluate("head-B", "build-B");
+      assert.strictEqual(current.accounting.failed, 1);
+      assert.isFalse(current.acceptance.accepted);
+      for (const [head, build, cause] of [
+        ["head-C", "build-B", "head_mismatch"],
+        ["head-B", "build-C", "build_mismatch"],
+      ] as const) {
+        const stale = yield* evaluate(head, build);
+        assert.strictEqual(stale.accounting.failed, 0);
+        assert.strictEqual(stale.accounting.blocked, 1);
+        assert.strictEqual(stale.verdicts[0]?.blockedCause, cause);
+        assert.isFalse(stale.acceptance.accepted);
+      }
+      yield* verdicts.submit({ ...failure, artifactIds: [] });
+      const unsupported = yield* evaluate("head-B", "build-B");
+      assert.strictEqual(unsupported.verdicts[0]?.blockedCause, "missing_artifact");
+      assert.isFalse(unsupported.acceptance.accepted);
     }).pipe(Effect.provide(testLayer)),
 );
 
@@ -567,3 +731,136 @@ it.effect("S1-09: verifyWaiverDecision fails closed when SteeringDecisions is ab
     assert.strictEqual(err.reason, "invalid_state");
   }).pipe(Effect.provide(noDecisionsLayer));
 });
+
+it.effect("proof follows the viewer's current role for role-derived evidence", () => {
+  const MEMBER = SteeringAuthorId.make("member-at-verification");
+  const LATE_OWNER = SteeringAuthorId.make("owner-granted-later");
+  const readers = new Set<string>([OWNER, MEMBER]);
+  return Effect.gen(function* () {
+    const artifacts = yield* ArtifactStorePort;
+    const verdicts = yield* VerdictPort;
+    const req = REQUEST_ID;
+    const run = FactoryRunId.make("run:late-owner");
+    const crit = makeCriterion("crit:late-owner", "web", STEP_A);
+    yield* verdicts.freezeCriteria({ requestId: req, intentRevision: REV_0, criteria: [crit] });
+    const record = (text: string, viewersFromProjectRoles?: true) => {
+      const bytes = new TextEncoder().encode(text);
+      return artifacts.record({
+        requestId: req,
+        runId: run,
+        stepId: STEP_A,
+        kind: "console_log",
+        mimeType: "text/plain",
+        binding: {
+          buildId: TrimmedNonEmptyString.make("build-A"),
+          headRevision: TrimmedNonEmptyString.make("head-A"),
+          attemptId: ATTEMPT_ID,
+          criterionId: crit.criterionId,
+          toolCallId: TrimmedNonEmptyString.make(`tool:${text}`),
+          contentSha256: sha256(bytes),
+          intentRevision: REV_0,
+          viewers: [OWNER, MEMBER],
+        },
+        bytes,
+        ...(viewersFromProjectRoles ? { viewersFromProjectRoles } : {}),
+      });
+    };
+    const roleDerived = yield* record("role-derived", true);
+    yield* verdicts.submit({
+      criterionId: crit.criterionId,
+      requestId: req,
+      runId: run,
+      attemptId: ATTEMPT_ID,
+      intentRevision: REV_0,
+      headRevision: "head-A",
+      buildId: "build-A",
+      pluginName: "factory.verifier.web",
+      pluginVersion: "1.0.0",
+      verdict: "pass",
+      executed: true,
+      expectedSummary: crit.expectationText,
+      observedSummary: "OK",
+      artifactIds: [roleDerived.artifactId],
+    });
+    const proofFor = (viewerActorId: SteeringAuthorId) =>
+      checkCandidateProof(
+        {
+          requestId: req,
+          runId: run,
+          attemptId: ATTEMPT_ID,
+          headSha: "head-A",
+          buildId: "build-A",
+        },
+        { viewerActorId, expectedIntentRevision: REV_0 },
+        verdicts,
+        artifacts,
+      ).pipe(Effect.map((proof) => proof.blockingReasons));
+    assert.deepStrictEqual(yield* proofFor(MEMBER), []);
+    readers.add(LATE_OWNER);
+    readers.delete(MEMBER);
+    assert.deepStrictEqual(yield* proofFor(LATE_OWNER), []);
+    assert.deepStrictEqual(yield* proofFor(MEMBER), [
+      `artifact_unretrievable_or_invalid:${crit.criterionId}:not_permitted`,
+    ]);
+  }).pipe(
+    Effect.provide(
+      VerdictStore.layer.pipe(
+        Layer.provideMerge(ArtifactStore.layerWithRoles),
+        Layer.provideMerge(
+          Layer.mock(ProjectRolePort, {
+            canAccessRequest: (actorId, _requestId, action) =>
+              Effect.succeed(action === "read_artifact" && readers.has(actorId)),
+          }),
+        ),
+        Layer.provideMerge(SteeringDecisions.layer),
+        Layer.provideMerge(SteeringIdentity.layer),
+        Layer.provideMerge(Layer.effectDiscard(runFactoryEvidenceMigrations())),
+        Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
+        Layer.provideMerge(
+          FakeSteeringCoordinator.layer({ step: { _tag: "Active", currentAttemptId: ATTEMPT_ID } }),
+        ),
+        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-proof-roles-" })),
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  );
+});
+
+it.effect("a verifier's verdict is refused for a criterion on another platform", () =>
+  Effect.gen(function* () {
+    const verdicts = yield* VerdictPort;
+    const platforms = ["web", "ios", "android"] as const;
+    yield* verdicts.freezeCriteria({
+      requestId: REQUEST_ID,
+      intentRevision: REV_0,
+      criteria: platforms.map((platform) => makeCriterion(`crit:${platform}`, platform, STEP_A)),
+    });
+    const submit = (criterion: string, plugin: string) =>
+      verdicts.submit({
+        criterionId: CriterionId.make(`crit:${criterion}`),
+        requestId: REQUEST_ID,
+        runId: RUN_ID,
+        attemptId: ATTEMPT_ID,
+        intentRevision: REV_0,
+        pluginName: `factory.verifier.${plugin}`,
+        pluginVersion: "1.0.0",
+        verdict: "pass",
+        executed: false,
+        expectedSummary: "Visible",
+        observedSummary: "Not checked",
+        artifactIds: [],
+      });
+    for (const criterion of platforms) {
+      for (const plugin of platforms.filter((platform) => platform !== criterion)) {
+        const refusal = yield* Effect.flip(submit(criterion, plugin));
+        assert.strictEqual(refusal.reason, "invalid_state");
+        assert.strictEqual(
+          refusal.message,
+          `The ${plugin} verifier cannot record a verdict for the ${criterion} criterion crit:${criterion}.`,
+        );
+      }
+      yield* submit(criterion, criterion);
+    }
+  }).pipe(Effect.provide(testLayer)),
+);

@@ -1153,6 +1153,27 @@ describe("MessagesTimeline automation prompts", () => {
   });
 });
 
+describe("MessagesTimeline steers", () => {
+  it.each([
+    ["pending", "Steer · waiting to be read"],
+    ["cancelled", "Steer · not read in this turn"],
+    ["completed", "Steer"],
+  ])("labels a %s steer by whether the agent read it", async (status, label) => {
+    await using screen = await renderTimeline([
+      {
+        ...message("Use the staging database.", { inputIntent: "steer", runId: "run-1" as never }),
+        projectedItem: v2Item("user_message", {
+          messageId: "message-1",
+          inputIntent: "steer",
+          status,
+        }),
+      } as Entry,
+    ]);
+    const marker = screen.container.querySelector("[data-user-message-intent]");
+    expect(marker?.textContent).toBe(label);
+  });
+});
+
 const SENDER_THREAD_ID = ThreadId.make("thread-sender");
 const AGENT_MESSAGE = "Review finished\n\nThe migration drops the index before backfilling it.";
 

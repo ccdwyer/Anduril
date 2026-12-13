@@ -338,13 +338,14 @@ describe("Fable Slice 2 Remediation — Milestone C2 Intake (S2-13..S2-15, S2-20
         const fakeStarter = makeFakeWorkflowStarter();
 
         let failStarter = true;
+        let cancelledKey: string | undefined;
         const flakyStarter: WorkflowStarterPort["Service"] = {
           ...fakeStarter.service,
           startWorkflow: (input) =>
             failStarter
               ? Effect.fail(
                   new WorkflowStarterError({
-                    reason: "engine",
+                    reason: input.idempotencyKey === cancelledKey ? "cancelled" : "engine",
                     message: "simulated downstream outage",
                   }),
                 )
@@ -536,6 +537,7 @@ describe("Fable Slice 2 Remediation — Milestone C2 Intake (S2-13..S2-15, S2-20
           );
 
           // S2-20: Outbox dead-lettering after maxOutboxAttempts=3 failures.
+          cancelledKey = reopenIngest.workItems[0]!.idempotencyKey;
           for (let attempt = 0; attempt < 4; attempt++) {
             yield* outbox.drainOnce({
               nowMs: 1_700_000_010_000 + attempt * 60_000,
@@ -545,6 +547,10 @@ describe("Fable Slice 2 Remediation — Milestone C2 Intake (S2-13..S2-15, S2-20
             SELECT status, attempts FROM factory_intake_outbox
           `;
           assert.isTrue(outboxRows.every((r) => r.status === "failed"));
+          assert.sameMembers(
+            outboxRows.map((r) => r.attempts),
+            [1, 3],
+          );
 
           // S2-20: CAS markOutboxDispatched rejects stale claimedAtMs!
           failStarter = false;

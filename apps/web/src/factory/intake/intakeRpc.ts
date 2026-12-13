@@ -6,6 +6,7 @@ import {
 import {
   type EnvironmentId,
   FACTORY_INTAKE_WS_METHODS,
+  type FactoryIntakeRestartWorkItemInput,
   type FactoryIntakeSubmitManualPushInput,
   type FactoryIntakeTriggerPollNowInput,
 } from "@t3tools/contracts";
@@ -15,20 +16,25 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 
 const intakeLabel = (name: string) => `environment-data:factory:intake-${name}`;
 
+export const createIntakeCursorsQuery = () =>
+  createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: intakeLabel("list-cursors"),
+    tag: FACTORY_INTAKE_WS_METHODS.listCursors,
+  });
+
 /** Typed WS RPC queries and commands for `FACTORY_INTAKE_WS_METHODS`. */
 export const factoryIntakeEnvironment = {
   listWorkItems: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: intakeLabel("list-work-items"),
     tag: FACTORY_INTAKE_WS_METHODS.listWorkItems,
+    // No stream announces dispatch or build progress; poll like the project board.
+    refreshIntervalMs: 10_000,
   }),
   getWorkItem: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: intakeLabel("get-work-item"),
     tag: FACTORY_INTAKE_WS_METHODS.getWorkItem,
   }),
-  listCursors: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
-    label: intakeLabel("list-cursors"),
-    tag: FACTORY_INTAKE_WS_METHODS.listCursors,
-  }),
+  listCursors: createIntakeCursorsQuery(),
   submitManualPush: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: intakeLabel("submit-manual-push"),
     tag: FACTORY_INTAKE_WS_METHODS.submitManualPush,
@@ -36,6 +42,10 @@ export const factoryIntakeEnvironment = {
   triggerPollNow: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: intakeLabel("trigger-poll-now"),
     tag: FACTORY_INTAKE_WS_METHODS.triggerPollNow,
+  }),
+  restartWorkItem: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: intakeLabel("restart-work-item"),
+    tag: FACTORY_INTAKE_WS_METHODS.restartWorkItem,
   }),
 };
 
@@ -63,4 +73,16 @@ export const triggerIntakePollNow = (
     factoryIntakeEnvironment.triggerPollNow,
     { environmentId, input },
     { reportFailure: false, ...(signal === undefined ? {} : { signal }) },
+  );
+
+export const restartIntakeWorkItem = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryIntakeRestartWorkItemInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryIntakeEnvironment.restartWorkItem,
+    { environmentId, input },
+    { reportFailure: false },
   );

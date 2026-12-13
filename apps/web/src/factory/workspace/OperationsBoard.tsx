@@ -1,0 +1,1301 @@
+import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
+import { Link } from "@tanstack/react-router";
+import {
+  FACTORY_INTAKE_WS_METHODS,
+  PositiveInt,
+  type EnvironmentId,
+  type FactoryRequestId,
+  type ProjectId,
+  type QueuedBuildChange,
+  type SteeringAuthorId,
+} from "@t3tools/contracts";
+import { useGT } from "gt-react";
+import {
+  ArrowUpRightIcon,
+  CircleAlertIcon,
+  Columns3Icon,
+  InboxIcon,
+  ListIcon,
+  MessageSquareIcon,
+  RefreshCwIcon,
+  WorkflowIcon,
+  SlidersHorizontalIcon,
+  SquareTerminalIcon,
+} from "lucide-react";
+import { BoardConsole, HoldNotice } from "./BoardConsole";
+import { factoryLocation } from "./factoryLocation";
+import { useState } from "react";
+import { Button } from "../../components/ui/button";
+import { randomUUID } from "../../lib/utils";
+import { PullRequestGlyph } from "../../components/pullRequest/pullRequestIcons";
+import { Input } from "../../components/ui/input";
+import {
+  Sheet,
+  SheetDescription,
+  SheetHeader,
+  SheetPopup,
+  SheetTitle,
+} from "../../components/ui/sheet";
+import { connectionAtomRuntime } from "../../connection/runtime";
+import { useEnvironmentQuery } from "../../state/query";
+import { Discussion } from "../collaboration/RequestCollaboration";
+import { RestartBuild } from "../intake/RestartBuild";
+import { fetchFactoryHttp } from "../factoryHttp";
+import { factoryRolesEnvironment } from "../fleet/fleetRpc";
+import { memberName } from "../org/memberName";
+import { StartFactoryRequestLink } from "../ideation/StartFactoryRequest";
+import {
+  admissionGuidance,
+  budgetNextStep,
+  budgetStopLabel,
+  deliveryStop,
+  needsVerifyAgain,
+  reverifyGuidance,
+  runProgress,
+  failedRunNextStep,
+  startFailureNextStep,
+} from "../intake/WorkItemQueuePanel";
+import { reasonRole, requestRole } from "@t3tools/shared/factoryBoardStatus";
+import { FactoryControlStatus } from "./FactoryControlStatus";
+import {
+  boardLanes,
+  budgetStarterId,
+  hasEscalation,
+  lastUpdate,
+  needsAttention,
+  openDecisionCount,
+  projectTickets,
+  requestCost,
+  severityOrder,
+  sourceLink,
+  totalSpend,
+  type BoardLane,
+  type Ticket,
+} from "./operationsModel";
+
+function workflowColumns(tickets: Ticket[], unassigned: string, idle: string) {
+  const groups = new Map<string, { key: string; label: string; color: string; rows: Ticket[] }>();
+  for (const ticket of tickets) {
+    const workflow = ticket.operation?.workflow;
+    const step = ticket.operation?.currentNode;
+    const key = JSON.stringify([workflow, step]);
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        key,
+        label: workflow ? workflow + " · " + (step ?? idle) : (step ?? unassigned),
+        color: "bg-info",
+        rows: [],
+      };
+      groups.set(key, group);
+    }
+    group.rows.push(ticket);
+  }
+  return Array.from(groups.values()).sort((a, b) => a.label.localeCompare(b.label));
+}
+
+export interface OperationsBoardProps {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  actorId?: SteeringAuthorId | undefined;
+  startRequestId?: string | undefined;
+  projectNames?: ReadonlyMap<ProjectId, string>;
+  onInspect: (requestId: FactoryRequestId, projectId?: ProjectId) => void;
+  onOpenChat: (requestId: FactoryRequestId, projectId?: ProjectId) => void;
+}
+
+const dot = {
+  unknown: "bg-muted-foreground",
+  queued: "bg-muted-foreground",
+  active: "bg-info",
+  verifying: "bg-violet-500",
+  review: "bg-warning",
+  blocked: "bg-destructive",
+  done: "bg-success",
+};
+const severityStyle = {
+  critical: "text-destructive",
+  high: "text-warning-foreground",
+  medium: "text-foreground",
+  low: "text-muted-foreground",
+  info: "text-muted-foreground",
+};
+type Translate = ReturnType<typeof useGT>;
+
+function requestSpend(op: Ticket["operation"], gt: Translate) {
+  if (op?.spendUsd == null) return gt`Unreported`;
+  return requestCost.format(op.spendUsd) + (op.estimatedCharges ? gt` (includes estimates)` : "");
+}
+
+const isPrDelivery = (op: Ticket["operation"]) =>
+  op?.execution === "remote_unknown_parked" || op?.execution?.startsWith("pr_");
+
+type ActorName = (actorId: string | null | undefined, role?: string) => string | null | undefined;
+
+// Tickets carry account ids. The project roster names them the way Team does.
+function useActorNames(
+  environmentId: EnvironmentId,
+  projectId: ProjectId | null,
+  unknownAsRole = false,
+): ActorName {
+  const gt = useGT();
+  const roster = useEnvironmentQuery(
+    projectId
+      ? factoryRolesEnvironment.listProjectMembers({ environmentId, input: { projectId } })
+      : null,
+  );
+  const members = roster.error ? undefined : roster.data?.members;
+  return (actorId, role) => {
+    const member = actorId
+      ? members?.find((m) => m.projectId === projectId && m.actorId === actorId)
+      : undefined;
+    return member ? memberName(member, gt) : actorId && unknownAsRole && role ? role : actorId;
+  };
+}
+
+// The server records "verified" only when every criterion passed; skipped or empty runs are "blocked".
+function verificationLabel(operation: Ticket["operation"] | undefined, gt: Translate) {
+  switch (operation?.verification) {
+    case null:
+    case undefined:
+      return null;
+    case "verified":
+      return gt`Verified build`;
+    case "pending":
+      return gt`Verification queued`;
+    case "running":
+      return gt`Checking build`;
+    case "failed":
+      return gt`Failed`;
+    case "blocked":
+      return needsVerifyAgain(operation) ? gt`Verify again` : gt`Blocked`;
+    case "superseded":
+      return gt`Build superseded`;
+    default:
+      return gt`Status unavailable`;
+  }
+}
+
+// The queue's own words, so the ticket and the card agree; a skipped build check never reads as verified.
+// Read from the rollback itself, not the ticket's reason, which a higher-ranked hold can take.
+function rollbackLabel(ticket: Ticket, gt: Translate, name: ActorName) {
+  const rollback = ticket.operation?.rollback;
+  if (!rollback) return null;
+  if (rollback === "verified_restored")
+    return runProgress({ ...ticket, reason: "restored" }, gt, name);
+  if (
+    rollback === "pr_opened" ||
+    rollback === "merged" ||
+    rollback === "remote_unknown_parked" ||
+    rollback === "conflict_parked" ||
+    rollback === "failed"
+  )
+    return deliveryStop({ ...ticket, reason: "rollback" }, gt)?.label ?? null;
+  return runProgress({ ...ticket, reason: "reverting" }, gt, name);
+}
+
+// The same roles the server names in the Needs you inbox.
+function ticketOwner({ operation, reason }: Ticket, gt: Translate, name: ActorName) {
+  const fixed = reasonRole(operation, reason);
+  if (!fixed && hasEscalation(operation)) return gt`You`;
+  const acting = fixed ?? requestRole(operation);
+  switch (acting?.role) {
+    case undefined:
+      return null;
+    case "project_owner":
+      return gt`Owner`;
+    case "operator":
+      return gt`Operator`;
+    case "server_administrator":
+      return gt`Server administrator`;
+    case "project_manager":
+      return gt`Project manager`;
+    case "approver":
+      return name(acting.actorId, gt`Approver`);
+    case "assignee":
+      return name(acting.actorId, gt`Assignee`);
+    case "requester":
+      return name(acting.actorId, gt`Requester`);
+  }
+}
+
+// Inbox cards span projects. Each reads its own project's roster: the inbox lists only
+// projects the viewer may read requests in, which is what the roster requires.
+function InboxOwner({
+  ticket,
+  environmentId,
+  className,
+}: {
+  ticket: Ticket;
+  environmentId: EnvironmentId;
+  className: string;
+}) {
+  const gt = useGT();
+  const name = useActorNames(environmentId, ticket.item.projectId, true);
+  const owner = ticketOwner(ticket, gt, name);
+  return owner ? <span className={className}>{owner}</span> : null;
+}
+
+type KnownName = (actorId: string) => string | null | undefined;
+
+// Only a roster name; an unresolved account id is not a name.
+const knownName =
+  (name: ActorName): KnownName =>
+  (actorId) => {
+    const shown = name(actorId);
+    return shown === actorId ? null : shown;
+  };
+
+function attentionText(ticket: Ticket, gt: Translate, name?: KnownName) {
+  const op = ticket.operation;
+  if (op?.stopEscalationAtMs != null) return gt`Work restarted after Stop`;
+  if (op?.blockedEscalationAtMs != null) return gt`Blocked command`;
+  if (op?.holdSinceMs != null) return gt`Hold`;
+  if (op?.pendingCharges) return gt`Budget charge pending`;
+  return statusText(ticket, gt, name);
+}
+
+export function statusText(ticket: Ticket, gt: Translate, name?: KnownName) {
+  switch (ticket.reason) {
+    case "unknown":
+      return gt`Status unavailable`;
+    case "queued":
+      return gt`Awaiting dispatch`;
+    case "deferred": {
+      const untilMs = ticket.operation?.deferral?.untilMs;
+      return untilMs == null
+        ? gt`Deferred until someone resumes it.`
+        : gt`Deferred until ${{ time: new Date(untilMs).toLocaleString() }}. It starts by itself then.`;
+    }
+    case "settled":
+      return gt`Build settled`;
+    case "briefChanged":
+      return gt`Build superseded`;
+    case "repository":
+      return gt`Repository and base branch`;
+    case "quarantined":
+      return gt`Activity paused`;
+    case "dispatching":
+      return gt`Starting workflow`;
+    case "approval":
+      return gt`Approval needed`;
+    case "waiting":
+      return gt`Waiting at gate`;
+    case "superseded":
+      return gt`Replaced by a later run`;
+    case "cancelled":
+      return gt`Cancelled`;
+    case "stale":
+      return gt`Build superseded`;
+    case "failed":
+      return gt`Workflow failed`;
+    case "budget":
+      return ticket.operation?.budgetHold
+        ? budgetStopLabel(ticket.operation, gt)
+        : gt`Budget reached`;
+    case "retry":
+      return gt`Start failed, retry pending`;
+    case "intake":
+      return gt`Failed to start`;
+    case "verification":
+      return needsVerifyAgain(ticket.operation) ? gt`Verify again` : gt`Verification blocked`;
+    case "verificationFailed":
+      return gt`Verification failed`;
+    default:
+      return (
+        runProgress(ticket, gt, name) ?? deliveryStop(ticket, gt)?.label ?? gt`Status unavailable`
+      );
+  }
+}
+
+function age(at: number, now: number, gt: Translate) {
+  const minutes = Math.max(0, Math.floor((now - at) / 60000));
+  if (minutes === 0) return gt`Just now`;
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  if (days > 0) return gt`${{ days }}d ago`;
+  if (hours > 0) return gt`${{ hours }}h ago`;
+  return gt`${{ minutes }}m ago`;
+}
+
+function nextStep(ticket: Ticket, gt: Translate) {
+  switch (ticket.reason) {
+    case "pr":
+      return gt`A project approver must deliver this build.`;
+    case "repository":
+      return admissionGuidance(ticket.operation ?? undefined, gt);
+    case "briefChanged":
+      return gt`The brief changed. Review it before starting a new submission.`;
+    case "settled":
+      return gt`A project owner can reopen this build. Reopening puts the original submission back in the queue and may incur charges.`;
+    case "unknown":
+      return gt`Refresh the board. If status stays unavailable, give the ticket ID to a project operator.`;
+    case "approval":
+      return gt`Check the run evidence and latest build before deciding. The listed owner routes the review.`;
+    case "waiting":
+      return gt`No decision is listed for you. Ask a project owner to check who can review this run.`;
+    case "budget":
+      if (ticket.operation?.budgetHold) return budgetNextStep(ticket.operation, gt);
+      return gt`Ask the project owner to review the request spend and budget limit before resuming.`;
+    case "prPendingReview":
+    case "prPendingChecks":
+      return gt`Check again when GitHub review and CI finish.`;
+    case "verification":
+      if (ticket.operation?.webVerifierHold || ticket.operation?.mobileVerifierHold)
+        return admissionGuidance(ticket.operation, gt);
+      return (
+        reverifyGuidance(ticket.operation, gt) ??
+        gt`Check the verifier setup. The build review shows whether this build can be verified again.`
+      );
+    case "verificationFailed":
+      return gt`Review the evidence, then say what to fix in this request's chat to get a new build, or reject this build with your reason.`;
+    case "failed":
+      return failedRunNextStep(ticket.operation, gt);
+    case "stale":
+      return gt`Find the latest request revision and check its build before reviewing.`;
+    case "retry":
+    case "intake":
+      return ticket.operation ? startFailureNextStep(ticket.operation, gt) : null;
+    default:
+      return deliveryStop(ticket, gt)?.action ?? null;
+  }
+}
+
+function QueueAction({
+  environmentId,
+  change,
+  refresh,
+  started,
+  stepsLeftAfterPr,
+}: {
+  environmentId: EnvironmentId;
+  change: QueuedBuildChange;
+  refresh: () => void;
+  /** Settling a started build stops it; `pullRequest` says whether one stays open. */
+  started: { pullRequest: boolean } | null;
+  stepsLeftAfterPr: "review" | "merged" | undefined;
+}) {
+  const gt = useGT();
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  // One id per shown action: a retry after a lost reply replays it instead of acting twice.
+  const [mutationId] = useState(randomUUID);
+  async function submit() {
+    setPending(true);
+    setProblem(null);
+    try {
+      const response = await fetchFactoryHttp(environmentId, "/api/factory/collaboration", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...change, mutationId }),
+      });
+      if (response.status === 204) return;
+      setProblem(
+        response.status === 423
+          ? gt`Queue changes are paused. Ask the server administrator when normal operation will resume.`
+          : response.status === 403
+            ? gt`Ask a project owner to grant this permission.`
+            : gt`Check the latest queue state before trying again.`,
+      );
+      if (response.status !== 409) setPending(false);
+    } catch {
+      setProblem(gt`Check the latest queue state before trying again.`);
+      setPending(false);
+    } finally {
+      refresh();
+    }
+  }
+  return (
+    <>
+      <Button size="sm" disabled={pending} onClick={() => void submit()}>
+        {change.action === "settle" ? gt`Settle build` : gt`Reopen build`}
+      </Button>
+      {started && change.action === "settle" && (
+        <p className="w-full text-xs text-muted-foreground">
+          {gt`Settling stops this build. A turn that is already running stops within seconds and is charged for what it used.`}
+          {started.pullRequest && <> {gt`Its pull request stays as it is.`}</>}
+        </p>
+      )}
+      {stepsLeftAfterPr && change.action === "reopen" && (
+        <p className="w-full text-xs text-warning-foreground">
+          {stepsLeftAfterPr === "merged" ? (
+            <>{gt`This build was settled after its pull request was merged, before its later workflow steps ran. Reopening keeps the merge as it is and starts no new run, so those steps will not run.`}</>
+          ) : (
+            <>{gt`This build was settled after it opened its pull request, before its later workflow steps ran. Reopening sends the pull request back to review, and those steps will not run again.`}</>
+          )}
+        </p>
+      )}
+      {problem && (
+        <p className="w-full text-xs" role="alert">
+          {problem}
+        </p>
+      )}
+    </>
+  );
+}
+
+function TicketPanel({
+  ticket,
+  close,
+  environmentId,
+  actorId,
+  refresh,
+  onInspect,
+  onOpenChat,
+}: { ticket: Ticket; close: () => void; refresh: () => void } & Pick<
+  OperationsBoardProps,
+  "onInspect" | "onOpenChat" | "environmentId" | "actorId"
+>) {
+  const gt = useGT();
+  const { item, operation: op } = ticket;
+  const name = useActorNames(environmentId, item.projectId);
+  const request = op?.requestId;
+  const chat = op?.chatId === request ? op?.chatId : null;
+  const url = sourceLink(item.sourceRecordUrl);
+  const pr = sourceLink(op?.prUrl ?? null);
+  // The server parks a rollback whose pull request address does not match the source repository.
+  const revertPr =
+    op?.rollback === "remote_unknown_parked" ? null : sourceLink(op?.revertPrUrl ?? null);
+  const verifier = op?.mobileVerifierHold
+    ? op.mobileVerifierPlatform
+    : op?.webVerifierHold
+      ? "web"
+      : null;
+  const guidance =
+    ticket.reason === "quarantined" && (!actorId || !request)
+      ? gt`The activity record is unreadable. A project owner can rebuild it and apply queued updates.`
+      : nextStep(ticket, gt);
+  const facts = [
+    [gt`Ticket`, item.workItemId],
+    [gt`Project`, item.projectId],
+    [gt`Source`, item.source],
+    [gt`Request`, request],
+    [gt`Dispatch`, op?.intake],
+    [gt`Workflow status`, op?.run],
+    [gt`Delivery`, op?.execution],
+    [gt`Priority`, item.severity],
+    [gt`Occurrences`, item.occurrenceCount],
+    [gt`Received`, new Date(item.createdAtMs).toLocaleString()],
+    [gt`Last activity`, new Date(lastUpdate(ticket)).toLocaleString()],
+    [gt`Requested by`, name(op?.requester)],
+    [gt`Assigned to`, name(op?.assignee)],
+    [gt`Workflow`, op?.workflow],
+    [gt`Dispatch run`, item.workflowRunId ?? budgetStarterId(ticket)],
+    [gt`Run`, op?.runId],
+    [gt`Step`, op?.currentNode],
+    [gt`Dispatch attempts`, op?.attempts],
+    [gt`Build commit`, op?.head],
+    [gt`Verification`, verificationLabel(op, gt)],
+    [gt`Open decisions`, op?.pendingApprovals],
+    [
+      gt`Approval requested`,
+      op?.pendingApprovals && op.approvalOpenedAtMs != null
+        ? new Date(op.approvalOpenedAtMs).toLocaleString()
+        : null,
+    ],
+    [
+      gt`Waiting on`,
+      ticket.reason === "quarantined" ||
+      ticket.reason === "rollback" ||
+      ticket.reason === "reconcile" ||
+      ticket.reason === "paused" ||
+      ticket.reason === "budget" ||
+      isPrDelivery(op) ||
+      op?.mobileVerifierHold ||
+      op?.webVerifierHold ||
+      op?.repositoryHold
+        ? ticketOwner(ticket, gt, name)
+        : name(op?.approver),
+    ],
+    [
+      gt`Pull request`,
+      op?.prNumber && pr ? (
+        <a href={pr.href} target="_blank" rel="noreferrer" className="underline">
+          #{op.prNumber}
+        </a>
+      ) : op?.prNumber ? (
+        "#" + op.prNumber
+      ) : null,
+    ],
+    [
+      gt`Rollback` + " · " + gt`Pull request`,
+      op?.revertPrNumber && revertPr ? (
+        <a href={revertPr.href} target="_blank" rel="noreferrer" className="underline">
+          #{op.revertPrNumber}
+        </a>
+      ) : op?.revertPrNumber ? (
+        "#" + op.revertPrNumber
+      ) : null,
+    ],
+    [gt`Request spend`, requestSpend(op, gt)],
+    [gt`Request cap`, op?.capUsd != null ? requestCost.format(op.capUsd) : null],
+    [gt`Budget hold`, op?.budgetHold ? budgetStopLabel(op, gt) : null],
+    [gt`Rollback`, rollbackLabel(ticket, gt, name)],
+    [
+      gt`Rollback build check`,
+      op?.rollbackCheck === "skipped" ? gt`Published without build check` : null,
+    ],
+  ] as const;
+  return (
+    <Sheet
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <SheetPopup data-testid="board-ticket">
+        <SheetHeader>
+          <SheetTitle className="mr-6 wrap-anywhere">
+            <span className={`mr-2 inline-block size-2 rounded-full ${dot[ticket.lane]}`} />
+            {statusText(ticket, gt, knownName(name))}
+          </SheetTitle>
+          <SheetDescription className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere">
+            {item.redactedSummary || item.incidentKey}
+          </SheetDescription>
+          {guidance ? <p className="text-xs leading-5">{guidance}</p> : null}
+          <HoldNotice operation={op} />
+          {(op?.pendingCharges ?? 0) > 0 && (
+            <p className="text-xs leading-5">{gt`A budget charge is pending. Ask a project operator to check the dispatch before retrying.`}</p>
+          )}
+        </SheetHeader>
+        <dl className="min-h-0 flex-1 overflow-auto border-y px-6 py-2 text-xs">
+          {ticket.reason === "quarantined" && actorId && request && (
+            <div>
+              <dt className="font-medium">{gt`Team workspace`}</dt>
+              <dd>
+                <Discussion
+                  key={JSON.stringify([item.projectId, request])}
+                  environmentId={environmentId}
+                  projectId={item.projectId}
+                  requestId={request}
+                  expectedActorId={actorId}
+                  onInboxChange={refresh}
+                />
+              </dd>
+            </div>
+          )}
+          {facts.map(([label, value]) =>
+            value == null ? null : (
+              <div
+                key={label}
+                className="grid grid-cols-[7rem_minmax(0,1fr)] gap-3 border-b border-border/50 py-2.5 last:border-0"
+              >
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="wrap-anywhere font-medium tabular-nums">{value}</dd>
+              </div>
+            ),
+          )}
+        </dl>
+        <div className="flex flex-wrap items-center gap-2 p-4">
+          {verifier && (
+            <Link
+              {...factoryLocation(environmentId, item.projectId, "board")}
+              hash={`factory-${verifier}-verifier`}
+              onClick={close}
+              className="text-xs text-info underline"
+            >
+              {gt`Project setup`}
+            </Link>
+          )}
+          {actorId &&
+            request &&
+            op?.settlementRevision != null &&
+            (op.intake === "pending" ||
+              op.intake === "dispatched" ||
+              op.intake === "settled" ||
+              op.intake === "quarantined") && (
+              <QueueAction
+                key={JSON.stringify([item.workItemId, op.settlementRevision])}
+                environmentId={environmentId}
+                refresh={refresh}
+                started={op.intake === "dispatched" ? { pullRequest: op.prNumber != null } : null}
+                stepsLeftAfterPr={op.stepsLeftAfterPr}
+                change={{
+                  workItemId: item.workItemId,
+                  requestId: request,
+                  expectedActorId: actorId,
+                  projectId: item.projectId,
+                  action: op.intake === "settled" ? "reopen" : "settle",
+                  revision: op.settlementRevision,
+                }}
+              />
+            )}
+          <RestartBuild environmentId={environmentId} operation={op} refresh={refresh} size="sm" />
+          {request && op?.runId ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                close();
+                onInspect(request);
+              }}
+            >
+              <WorkflowIcon />
+              {gt`Inspect run`}
+            </Button>
+          ) : null}
+          {chat ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                close();
+                onOpenChat(chat);
+              }}
+            >
+              <MessageSquareIcon />
+              {gt`Open chat`}
+            </Button>
+          ) : null}
+          {url ? (
+            <a
+              href={url.href}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-w-0 items-center gap-1 text-xs wrap-anywhere underline"
+            >
+              {gt`Open source`} · {url.host}
+              <ArrowUpRightIcon className="size-3" />
+            </a>
+          ) : null}
+          {!(request && op?.runId) && !chat && !url ? (
+            <p className="text-xs text-muted-foreground">{gt`No active run is linked to this ticket.`}</p>
+          ) : null}
+        </div>
+      </SheetPopup>
+    </Sheet>
+  );
+}
+
+export function OperationsBoard(props: OperationsBoardProps) {
+  return (
+    <ProjectBoard
+      key={JSON.stringify([props.environmentId, props.projectId, props.actorId])}
+      {...props}
+    />
+  );
+}
+
+function EmptyBoardRequest({
+  environmentId,
+  projectId,
+  actorId,
+  startRequestId,
+}: Pick<OperationsBoardProps, "environmentId" | "projectId" | "actorId" | "startRequestId">) {
+  const gt = useGT();
+  const roster = useEnvironmentQuery(
+    actorId
+      ? factoryRolesEnvironment.listProjectMembers({
+          environmentId,
+          input: { projectId, readinessFor: actorId },
+        })
+      : null,
+  );
+  const setup = roster.data?.readiness;
+  const current = !roster.error && setup?.actorId === actorId && setup?.projectId === projectId;
+  const access = current ? setup.actions?.queueBuild : undefined;
+  const missingOwner =
+    current &&
+    !roster.data?.members.some((m) => m.projectId === projectId && m.roles.includes("owner"));
+  if (missingOwner && roster.data?.canBecomeOwner)
+    return <span>{gt`Confirm ownership first.`}</span>;
+  const requestAccess = current && startRequestId ? roster.data?.requestAccess : undefined;
+  if (requestAccess?.steer === "role_required" || requestAccess?.approve === "role_required")
+    return (
+      <Link
+        {...factoryLocation(environmentId, projectId, "team")}
+        hash="factory-request-permissions"
+        className="text-info underline"
+      >
+        {gt`Team`} → {gt`Role Policies`}
+      </Link>
+    );
+  if (startRequestId && actorId && access === "allowed")
+    return <StartFactoryRequestLink startRequestId={startRequestId} />;
+  if (!startRequestId || !actorId || access === "role_required")
+    return (
+      <span>
+        {missingOwner
+          ? gt`Ask a global operator to assign a project owner.`
+          : startRequestId && actorId
+            ? gt`You can draft a brief. Ask a project owner for permission to submit work.`
+            : gt`Ask a project owner for intake access.`}{" "}
+        <Link
+          {...factoryLocation(environmentId, projectId, "team")}
+          hash="factory-submit-access"
+          className="text-info underline"
+        >
+          {gt`Team`}
+        </Link>
+      </span>
+    );
+  return (
+    <span role="status">
+      {access === "read_only"
+        ? gt`This is a read-only connection. Ask the administrator for permission to operate.`
+        : roster.isPending
+          ? gt`Checking project access…`
+          : gt`Permission check unavailable. Refresh or contact the server administrator.`}
+    </span>
+  );
+}
+
+function ProjectBoard({
+  environmentId,
+  projectId,
+  actorId,
+  startRequestId,
+  projectNames,
+  onInspect,
+  onOpenChat,
+}: OperationsBoardProps) {
+  const gt = useGT();
+  // A family retains results across unmounts. Keep it inside the actor-keyed board.
+  const [boardQuery] = useState(() =>
+    createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+      label: "environment-data:factory:operations-board",
+      tag: FACTORY_INTAKE_WS_METHODS.listWorkItems,
+      refreshIntervalMs: 10_000,
+    }),
+  );
+  const [inbox, setInbox] = useState(false);
+  const name = useActorNames(environmentId, inbox ? null : projectId);
+  const [mode, setMode] = useState<"board" | "list" | "steps" | "console">("board");
+  const [search, setSearch] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  // On a phone the filters fold away so the work is on screen first.
+  const folded = filtersOpen ? "" : "max-sm:hidden";
+  const [source, setSource] = useState("");
+  const [severity, setSeverity] = useState("");
+  const [focus, setFocus] = useState<BoardLane | "attention" | "decisions" | null>(null);
+  function clearFilters() {
+    setSearch("");
+    setSource("");
+    setSeverity("");
+    setFocus(null);
+  }
+  const [selected, setSelected] = useState<string | null>(null);
+  const [limit, setLimit] = useState(200);
+  const query = useEnvironmentQuery(
+    boardQuery({
+      environmentId,
+      input: {
+        ...(inbox && actorId ? { inboxActorId: actorId } : { projectId }),
+        includeOperations: true,
+        limit: PositiveInt.make(limit + 1),
+      },
+    }),
+  );
+  const tickets =
+    query.data && !query.error ? projectTickets(query.data, inbox ? undefined : projectId) : [];
+  const page = tickets.slice(0, limit);
+  const sources = [
+    ...new Set([...page.map(({ item }) => item.source), ...(source ? [source] : [])]),
+  ].toSorted();
+  const terms = search.toLocaleLowerCase().match(/\S+/g);
+  const labels: Record<BoardLane, string> = {
+    unknown: gt`Status unavailable`,
+    queued: gt`Queued`,
+    active: gt`In progress`,
+    verifying: gt`Verifying`,
+    review: gt`Review`,
+    blocked: gt`Blocked`,
+    done: gt`Done`,
+  };
+  const filtered = page.filter((ticket) => {
+    const { item, operation: op } = ticket;
+    if (severity && severity !== item.severity) return false;
+    if (source && source !== item.source) return false;
+    if (!terms) return true;
+    const searchable = [
+      labels[ticket.lane],
+      statusText(ticket, gt, knownName(name)),
+      attentionText(ticket, gt, knownName(name)),
+      op?.blockedEscalationAtMs != null ? gt`Blocked command` : null,
+      item.workflowRunId ?? budgetStarterId(ticket),
+      op?.prNumber ? "#" + op.prNumber : null,
+      op?.revertPrNumber ? "#" + op.revertPrNumber : null,
+      item.redactedSummary,
+      item.incidentKey,
+      item.workItemId,
+      item.projectId,
+      projectNames?.get(item.projectId),
+      item.source,
+      item.severity,
+      op?.requestId,
+      op?.runId,
+      op?.workflow,
+      op?.approver,
+      op?.assignee,
+      op?.requester,
+      name(op?.approver),
+      name(op?.assignee),
+      name(op?.requester),
+      op?.currentNode,
+      op?.head,
+    ]
+      .join(" ")
+      .toLocaleLowerCase();
+    return terms.every((term) => searchable.includes(term));
+  });
+  const attentionTickets = filtered.filter(needsAttention);
+  const decisions = filtered.filter((ticket) => ticket.operation?.pendingApprovals);
+  const groups = new Map<BoardLane, Ticket[]>();
+  for (const ticket of filtered) {
+    const group = groups.get(ticket.lane);
+    if (group) group.push(ticket);
+    else groups.set(ticket.lane, [ticket]);
+  }
+  const focused =
+    focus === "attention"
+      ? attentionTickets
+      : focus === "decisions"
+        ? decisions
+        : focus
+          ? (groups.get(focus) ?? [])
+          : filtered;
+  const visible = focused.toSorted(
+    inbox
+      ? (a, b) => a.item.createdAtMs - b.item.createdAtMs
+      : (a, b) =>
+          severityOrder.indexOf(a.item.severity) - severityOrder.indexOf(b.item.severity) ||
+          lastUpdate(b) - lastUpdate(a),
+  );
+  const selectedTicket = visible.find((ticket) => ticket.item.workItemId === selected);
+  if (selected && !selectedTicket) setSelected(null);
+  const spend = totalSpend(visible);
+  const selectClass = "h-7 max-w-40 rounded-md border border-input bg-background px-2 text-xs";
+  const list = mode === "list";
+  const lanes = boardLanes.map((lane) => ({
+    key: lane,
+    label: labels[lane],
+    color: dot[lane],
+    rows: visible.filter((t) => t.lane === lane),
+  }));
+  const populated = lanes.filter(({ rows }) => rows.length > 0);
+  const columns =
+    mode === "steps"
+      ? workflowColumns(visible, gt`Awaiting assignment`, gt`No current step`)
+      : focus
+        ? populated
+        : lanes.filter(({ key, rows }) => key !== "unknown" || rows.length > 0);
+  const renderTicket = (ticket: Ticket) => {
+    const { item, operation: op, lane } = ticket;
+    const owner = ticketOwner(ticket, gt, name);
+    const prNumber = op?.rollback && op.execution === "merged" ? op.revertPrNumber : op?.prNumber;
+    return (
+      <button
+        type="button"
+        key={item.workItemId}
+        onClick={() => setSelected(item.workItemId)}
+        data-testid={`board-item-${item.workItemId}`}
+        className={`group w-full cursor-pointer rounded-lg border border-border bg-card p-3 text-left text-xs shadow-xs transition-colors hover:border-ring/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${list ? "grid items-center gap-2 sm:grid-cols-[8rem_minmax(12rem,1fr)_10rem_7rem]" : "flex min-h-32 flex-col gap-2.5"}`}
+      >
+        <span className="flex w-full min-w-0 items-center justify-between gap-2 text-2xs">
+          <span className="truncate text-muted-foreground">
+            {inbox ? (projectNames?.get(item.projectId) ?? item.projectId) : item.source}
+          </span>
+          <span className={`font-medium capitalize ${severityStyle[item.severity]}`}>
+            {item.severity}
+          </span>
+        </span>
+        <span className="line-clamp-3 min-w-0 font-medium wrap-anywhere leading-5">
+          {item.redactedSummary || item.incidentKey}
+        </span>
+        <span className="flex w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-2xs text-muted-foreground">
+          <span className={`size-1.5 shrink-0 rounded-full ${dot[lane]}`} />
+          <span className="truncate">{statusText(ticket, gt, knownName(name))}</span>
+          {(op?.pendingCharges ?? 0) > 0 && <span>{gt`Budget charge pending`}</span>}
+          {prNumber ? (
+            <span className="inline-flex items-center gap-1">
+              <PullRequestGlyph.pullRequest className="size-3" />#{prNumber}
+            </span>
+          ) : null}
+          {inbox ? (
+            <InboxOwner ticket={ticket} environmentId={environmentId} className="w-full truncate" />
+          ) : owner ? (
+            <span className="w-full truncate">{owner}</span>
+          ) : null}
+          {op?.blockedEscalationAtMs != null && (
+            <span className="w-full wrap-anywhere">
+              {gt`Blocked command`} · {age(op.blockedEscalationAtMs, query.dataUpdatedAt, gt)}
+            </span>
+          )}
+          {op?.stopEscalationAtMs != null && (
+            <span className="w-full wrap-anywhere">
+              {gt`Work restarted after Stop`} ·{" "}
+              {age(op.stopEscalationAtMs, query.dataUpdatedAt, gt)}
+            </span>
+          )}
+          {op?.holdSinceMs != null && (
+            <span className="w-full wrap-anywhere">
+              {gt`Hold`} · {age(op.holdSinceMs, query.dataUpdatedAt, gt)}
+              {op.ownerEscalationDueAtMs != null && (
+                <span className="block">
+                  {gt`Owner escalation due`} ·{" "}
+                  {new Date(op.ownerEscalationDueAtMs).toLocaleString()}
+                </span>
+              )}
+            </span>
+          )}
+          {op?.pendingApprovals && op.approvalOpenedAtMs != null ? (
+            <span className="w-full wrap-anywhere">
+              {gt`Approval requested`} · {age(op.approvalOpenedAtMs, query.dataUpdatedAt, gt)}
+            </span>
+          ) : null}
+        </span>
+        <span
+          className={`flex w-full items-center justify-between gap-1.5 text-2xs text-muted-foreground tabular-nums ${list ? "" : "mt-auto border-t border-border/60 pt-2"}`}
+        >
+          <span>{requestSpend(op, gt)}</span>
+          <span>{age(inbox ? item.createdAtMs : lastUpdate(ticket), query.dataUpdatedAt, gt)}</span>
+        </span>
+      </button>
+    );
+  };
+  return (
+    <section
+      data-testid="factory-operations"
+      aria-label={gt`Project operations`}
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 text-sm"
+    >
+      <FactoryControlStatus environmentId={environmentId} />
+      <div className="flex flex-wrap items-center gap-2">
+        {actorId && (
+          <Button
+            size="sm"
+            variant={inbox ? "default" : "outline"}
+            aria-pressed={inbox}
+            onClick={() => {
+              setInbox(!inbox);
+              setSelected(null);
+              setLimit(200);
+              setFocus(inbox ? null : "attention");
+              setMode(inbox ? "board" : "list");
+            }}
+          >{gt`All projects`}</Button>
+        )}
+        <Button
+          type="button"
+          size="sm"
+          variant={focus === "attention" ? "default" : "outline"}
+          aria-pressed={focus === "attention"}
+          onClick={() => setFocus(focus === "attention" ? null : "attention")}
+        >
+          <CircleAlertIcon />
+          {gt`Needs attention`}{" "}
+          <span className="rounded bg-current/10 px-1.5 tabular-nums">
+            {attentionTickets.length}
+          </span>
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={filtersOpen ? "default" : "outline"}
+          className="sm:hidden"
+          aria-expanded={filtersOpen}
+          onClick={() => setFiltersOpen(!filtersOpen)}
+        >
+          <SlidersHorizontalIcon />
+          {gt`Filters`}
+          {(search || source || severity || focus) && (
+            <span aria-hidden className="size-1.5 rounded-full bg-current" />
+          )}
+        </Button>
+        <div className={`min-w-36 flex-1 sm:max-w-80 ${folded}`}>
+          <Input
+            type="search"
+            size="compact"
+            aria-label={gt`Search tickets`}
+            placeholder={gt`Search tickets, people or runs`}
+            value={search}
+            onChange={(e) => setSearch(e.currentTarget.value)}
+          />
+        </div>
+        <select
+          className={`${selectClass} ${folded}`}
+          aria-label={gt`Filter by source`}
+          value={source}
+          onChange={(e) => setSource(e.target.value)}
+        >
+          <option value="">{gt`All sources`}</option>
+          {sources.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+        <select
+          className={`${selectClass} ${folded}`}
+          aria-label={gt`Filter by severity`}
+          value={severity}
+          onChange={(e) => setSeverity(e.target.value)}
+        >
+          <option value="">{gt`All severities`}</option>
+          {severityOrder.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+        <div className="ml-auto flex flex-wrap gap-1 rounded-md bg-muted p-0.5">
+          <Button
+            type="button"
+            size="sm"
+            aria-pressed={mode === "board"}
+            variant={mode === "board" ? "outline" : "ghost"}
+            onClick={() => setMode("board")}
+          >
+            <Columns3Icon />
+            <span className="max-sm:sr-only">{gt`Board`}</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            aria-pressed={mode === "steps"}
+            variant={mode === "steps" ? "outline" : "ghost"}
+            onClick={() => setMode("steps")}
+          >
+            <WorkflowIcon />
+            <span className="max-sm:sr-only">{gt`Workflow steps`}</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            aria-pressed={list}
+            variant={list ? "outline" : "ghost"}
+            onClick={() => setMode("list")}
+          >
+            <ListIcon />
+            <span className="max-sm:sr-only">{gt`List`}</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            aria-pressed={mode === "console"}
+            variant={mode === "console" ? "outline" : "ghost"}
+            onClick={() => setMode("console")}
+          >
+            <SquareTerminalIcon />
+            <span className="max-sm:sr-only">{gt`Console`}</span>
+          </Button>
+        </div>
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          aria-label={gt`Refresh board`}
+          disabled={query.isPending}
+          onClick={query.refresh}
+        >
+          <RefreshCwIcon className={query.isPending ? "animate-spin" : ""} />
+        </Button>
+      </div>
+      {query.error ? (
+        <p role="alert" className="text-destructive">
+          {query.error}
+        </p>
+      ) : query.data === null ? (
+        <p role="status">{gt`Loading work items…`}</p>
+      ) : (
+        <>
+          <div
+            role="group"
+            aria-label={gt`Filter by status`}
+            className={`flex flex-wrap items-center gap-1 ${folded}`}
+          >
+            <Button
+              size="xs"
+              variant={focus === null ? "default" : "outline"}
+              aria-pressed={focus === null}
+              onClick={() => setFocus(null)}
+            >
+              {gt`All`} {filtered.length}
+            </Button>
+            {boardLanes.map((lane) =>
+              lane === "unknown" && !groups.has(lane) && focus !== lane ? null : (
+                <Button
+                  key={lane}
+                  size="xs"
+                  variant={focus === lane ? "default" : "outline"}
+                  aria-pressed={focus === lane}
+                  onClick={() => setFocus(focus === lane ? null : lane)}
+                >
+                  <span className={`size-2 rounded-full ${dot[lane]}`} />
+                  {labels[lane]} {groups.get(lane)?.length ?? 0}
+                </Button>
+              ),
+            )}
+            <Button
+              size="xs"
+              variant={focus === "decisions" ? "default" : "outline"}
+              aria-pressed={focus === "decisions"}
+              onClick={() => setFocus(focus === "decisions" ? null : "decisions")}
+            >
+              {gt`Open decisions`} {openDecisionCount(decisions)}
+            </Button>
+            {(focus || search || source || severity) && (
+              <Button size="xs" variant="link" onClick={clearFilters}>{gt`Clear filters`}</Button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <span role="status">{gt`Showing ${{ shown: visible.length }} of ${{ loaded: page.length }} loaded tickets`}</span>
+            {inbox && <span>{gt`Oldest first`}</span>}
+            {spend !== null ? (
+              <span>
+                {gt`${{ amount: requestCost.format(spend) }} reported spend`}
+                {visible.some((t) => t.operation?.estimatedCharges) && gt` (includes estimates)`}
+              </span>
+            ) : null}
+            {tickets.length > limit ? (
+              <Button size="xs" type="button" variant="link" onClick={() => setLimit(limit + 200)}>
+                {inbox ? gt`Load more` : gt`Load older tickets`}
+              </Button>
+            ) : null}
+            {query.data.operations === undefined ? (
+              <span role="status">{gt`This environment only reports intake data.`}</span>
+            ) : null}
+          </div>
+          {visible.length > 0 && (
+            <details className="group max-h-56 shrink-0 overflow-auto rounded-lg border px-3 text-xs">
+              <summary className="cursor-pointer py-2 font-medium">{gt`Board digest`}</summary>
+              <div className="mb-2 flex h-2 overflow-hidden rounded bg-muted" aria-hidden>
+                {populated.map(({ key, color, rows }) => (
+                  <span
+                    key={key}
+                    className={color}
+                    style={{ width: (100 * rows.length) / visible.length + "%" }}
+                  />
+                ))}
+              </div>
+              <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1">
+                {populated.map(({ key, color, label, rows }) => (
+                  <span key={key}>
+                    <span className={`inline-block size-2 rounded-full ${color}`} /> {label} ·{" "}
+                    {rows.length}
+                  </span>
+                ))}
+              </div>
+              {visible.filter(needsAttention).map((t) => (
+                <button
+                  type="button"
+                  className="flex w-full gap-3 border-t py-2 text-left hover:text-info"
+                  key={t.item.workItemId}
+                  onClick={() => setSelected(t.item.workItemId)}
+                >
+                  <span className="w-1/3 max-w-48 truncate text-muted-foreground">
+                    {attentionText(t, gt, knownName(name))}
+                  </span>
+                  <span className="flex-1 truncate">
+                    {inbox && (projectNames?.get(t.item.projectId) ?? t.item.projectId) + " · "}
+                    {t.item.redactedSummary || t.item.incidentKey}
+                  </span>
+                  {inbox ? (
+                    <InboxOwner
+                      ticket={t}
+                      environmentId={environmentId}
+                      className="max-w-40 truncate"
+                    />
+                  ) : (
+                    <span className="max-w-40 truncate">{ticketOwner(t, gt, name)}</span>
+                  )}
+                </button>
+              ))}
+            </details>
+          )}
+          {visible.length === 0 ? (
+            <div className="flex min-h-48 flex-1 flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 text-center">
+              <InboxIcon className="size-7 text-muted-foreground" />
+              {page.length === 0 ? (
+                <>
+                  <p className="font-medium">
+                    {inbox ? gt`No open tickets in projects you can read.` : gt`No tickets yet`}
+                  </p>
+                  {!inbox && (
+                    <div className="flex flex-wrap items-center justify-center gap-3 text-xs">
+                      <EmptyBoardRequest
+                        environmentId={environmentId}
+                        projectId={projectId}
+                        actorId={actorId}
+                        startRequestId={startRequestId}
+                      />
+                      <Link
+                        className="text-info underline"
+                        {...factoryLocation(environmentId, projectId, "connections")}
+                      >
+                        {gt`Connections`}
+                      </Link>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p>{gt`No tickets match these filters.`}</p>
+                </>
+              )}
+            </div>
+          ) : mode === "console" ? (
+            <BoardConsole
+              tickets={visible}
+              describe={(t) => {
+                const status = statusText(t, gt, knownName(name));
+                const alert = attentionText(t, gt, knownName(name));
+                return [
+                  inbox && (projectNames?.get(t.item.projectId) ?? t.item.projectId),
+                  alert !== status && alert,
+                  status,
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
+              }}
+              open={(t) => setSelected(t.item.workItemId)}
+            />
+          ) : list ? (
+            <div className="min-h-0 space-y-1.5 overflow-auto p-0.5">
+              {visible.map(renderTicket)}
+            </div>
+          ) : (
+            <div
+              className={`grid min-h-0 flex-1 grid-flow-col gap-2.5 overflow-auto pb-2 max-sm:snap-x max-sm:snap-mandatory max-sm:auto-cols-[85%] ${columns.length === 1 ? "auto-cols-[minmax(0,36rem)]" : "auto-cols-[minmax(13.5rem,1fr)]"}`}
+            >
+              {columns.map(({ key: lane, label, color, rows }) => {
+                return (
+                  <section
+                    key={lane}
+                    data-testid={`board-lane-${lane}`}
+                    aria-label={label}
+                    // On a phone, empty lanes would push the work off screen.
+                    className={`min-h-48 snap-start rounded-xl bg-muted/40 px-2 pb-2 ${rows.length === 0 ? "max-sm:hidden" : ""}`}
+                  >
+                    <div className="sticky top-0 z-10 mb-1 flex items-center gap-2 bg-background/90 px-1 py-2.5 backdrop-blur-sm">
+                      <span className={`size-2 rounded-full ${color}`} />
+                      <h3 className="break-all text-xs font-medium">{label}</h3>
+                      <span className="ml-auto text-xs tabular-nums text-muted-foreground">
+                        {rows.length}
+                      </span>
+                    </div>
+                    <div className="space-y-2 px-0.5">{rows.map(renderTicket)}</div>
+                  </section>
+                );
+              })}
+            </div>
+          )}
+          {selectedTicket ? (
+            <TicketPanel
+              ticket={selectedTicket}
+              environmentId={environmentId}
+              actorId={actorId}
+              refresh={query.refresh}
+              close={() => setSelected(null)}
+              onInspect={inbox ? (id) => onInspect(id, selectedTicket.item.projectId) : onInspect}
+              onOpenChat={
+                inbox ? (id) => onOpenChat(id, selectedTicket.item.projectId) : onOpenChat
+              }
+            />
+          ) : null}
+        </>
+      )}
+    </section>
+  );
+}

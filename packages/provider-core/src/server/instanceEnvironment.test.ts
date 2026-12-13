@@ -8,6 +8,26 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { mergeProviderInstanceEnvironment } from "./instanceEnvironment.ts";
 
 describe("mergeProviderInstanceEnvironment", () => {
+  it.effect("drops Factory secrets from agent inheritance and configured overrides", () =>
+    Effect.gen(function* () {
+      const host = {
+        FACTORY_LIVE_SFU_TOKEN: "canary",
+        T3CODE_FACTORY_OIDC: "canary",
+        PATH: "keep",
+      };
+      expect(yield* mergeProviderInstanceEnvironment(undefined, host)).toEqual({ PATH: "keep" });
+      expect(
+        yield* mergeProviderInstanceEnvironment(
+          [
+            { name: "factory_worker_signing_secret", value: "canary", sensitive: true },
+            { name: "PROVIDER_TOKEN", value: "provider", sensitive: true },
+          ],
+          host,
+        ),
+      ).toEqual({ PATH: "keep", PROVIDER_TOKEN: "provider" });
+    }),
+  );
+
   it.effect.each([{ value: "~/.account", tail: ".account" }])(
     "expands configured provider homes set to $value",
     ({ value, tail }) =>

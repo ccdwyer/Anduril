@@ -26,6 +26,10 @@ import * as Path from "effect/Path";
 import * as ServerConfig from "../../../config.ts";
 import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
 import { SnapshotStorePort } from "../../b2/ports/SnapshotStorePort.ts";
+import { LeaseFenceVerifierPort } from "../../c1/ports/LeaseFenceVerifierPort.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { makeFakeBlobStorageBackendPort } from "../../e/fakes/FakeEPorts.ts";
+import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts";
 import { ProjectId } from "@t3tools/contracts";
 import { runFactoryEvidenceMigrations } from "../EvidenceMigrations.ts";
 import { runFactorySnapshotMigrations } from "../snapshots/SnapshotMigrations.ts";
@@ -64,6 +68,95 @@ const makeBinding = (
   viewers: [OWNER],
   ...overrides,
 });
+
+it.effect("withholds proof when the worker lease expires during upload", () =>
+  Effect.gen(function* () {
+    const store = yield* ArtifactStorePort;
+    const backend = makeFakeBlobStorageBackendPort().service;
+    const bytes = new TextEncoder().encode("late observation");
+    let active = true;
+    const recorded = yield* store
+      .record({
+        requestId: REQUEST_ID,
+        runId: RUN_ID,
+        stepId: STEP_A,
+        kind: "console_log",
+        mimeType: "text/plain",
+        binding: makeBinding(bytes),
+        bytes,
+      })
+      .pipe(
+        Effect.provideService(LeaseFenceVerifierPort, {
+          verifyLeaseForEffect: () => Effect.succeed({ valid: true }),
+          verifyWorkerAccessForArtifact: () => Effect.succeed({ valid: active }),
+        }),
+        Effect.provideService(BlobStorageBackendPort, {
+          ...backend,
+          putBlob: (key, data) =>
+            backend.putBlob(key, data).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  active = false;
+                }),
+              ),
+            ),
+        }),
+        Effect.result,
+      );
+    assert.isFalse(active);
+    assert.strictEqual(recorded._tag === "Failure" && recorded.failure.reason, "not_permitted");
+    assert.deepStrictEqual(yield* store.listByRequest(REQUEST_ID, OWNER), []);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect.each(["invalidate", "delete"] as const)(
+  "rechecks a proof record after blob storage returns during %s",
+  (change) =>
+    Effect.gen(function* () {
+      const store = yield* ArtifactStorePort;
+      const backend = makeFakeBlobStorageBackendPort().service;
+      const bytes = new TextEncoder().encode("proof in transit");
+      const { artifactId } = yield* store
+        .record({
+          requestId: REQUEST_ID,
+          runId: RUN_ID,
+          stepId: STEP_A,
+          kind: "screenshot",
+          mimeType: "image/png",
+          binding: makeBinding(bytes),
+          bytes,
+        })
+        .pipe(Effect.provideService(BlobStorageBackendPort, backend));
+      const read = store.readBytes(artifactId, OWNER).pipe(
+        Effect.provideService(BlobStorageBackendPort, {
+          ...backend,
+          getBlob: (key) =>
+            backend.getBlob(key).pipe(
+              Effect.tap(() =>
+                Effect.gen(function* () {
+                  if (change === "delete") {
+                    yield* store.deleteArtifact!({ artifactId, actorId: OWNER, reason: "removed" });
+                  } else {
+                    yield* store.invalidateForSteps({
+                      requestId: REQUEST_ID,
+                      stepIds: [STEP_A],
+                      commandId: CommandId.make("cmd:change"),
+                    });
+                  }
+                }).pipe(Effect.orDie),
+              ),
+            ),
+        }),
+      );
+      if (change === "delete") {
+        assert.strictEqual((yield* Effect.flip(read)).reason, "not_found");
+      } else {
+        const historical = yield* read;
+        assert.isFalse(historical.artifact.valid);
+        assert.strictEqual(historical.artifact.invalidatedByCommandId, "cmd:change");
+      }
+    }).pipe(Effect.provide(testLayer)),
+);
 
 it.effect(
   "stores content-addressed files under stateDir, enforces viewer ACL, and invalidates scoped steps",
@@ -124,6 +217,21 @@ it.effect(
       assert.isFalse(afterA.valid);
       assert.strictEqual(afterA.invalidatedByCommandId, CommandId.make("cmd:steer-a"));
       assert.isTrue(afterB.valid);
+
+      yield* fs.writeFile(blobPath, new Uint8Array(bytesA.byteLength));
+      const corrupt = yield* Effect.flip(store.readBytes(artA.artifactId, OWNER));
+      assert.strictEqual(corrupt.reason, "sha256_mismatch");
+      const retry = yield* store.record({
+        requestId: REQUEST_ID,
+        runId: RUN_ID,
+        stepId: STEP_A,
+        kind: "screenshot",
+        mimeType: "image/png",
+        binding: makeBinding(bytesA, { attemptId: FactoryAttemptId.make("att:2") }),
+        bytes: bytesA,
+      });
+      assert.deepStrictEqual((yield* store.readBytes(retry.artifactId, OWNER)).bytes, bytesA);
+      assert.isFalse(Option.getOrThrow(yield* store.get(artA.artifactId, OWNER)).valid);
     }).pipe(Effect.provide(testLayer)),
 );
 
@@ -257,7 +365,7 @@ it.effect(
 
       // S1-10: ambient frame bytes rejected even with a non-ambient artifactId prefix
       const ambientFrameBytes = new TextEncoder().encode("ambient-frame-unique-bytes");
-      const snapRes = yield* snapshots.recordFrame({
+      const recordFrame = snapshots.recordFrame({
         requestId: REQUEST_ID,
         runId: RUN_ID,
         projectId: ProjectId.make("proj:sec"),
@@ -266,21 +374,38 @@ it.effect(
         mimeType: "image/png",
         bytes: ambientFrameBytes,
       });
-      assert.strictEqual(snapRes._tag, "Recorded");
-
-      const ambientBypass = yield* Effect.flip(
-        store.record({
-          artifactId: ArtifactId.make("art:disguised-ambient"),
-          requestId: REQUEST_ID,
-          runId: RUN_ID,
-          stepId: STEP_A,
-          kind: "screenshot",
-          mimeType: "image/png",
-          binding: makeBinding(ambientFrameBytes),
-          bytes: ambientFrameBytes,
+      const proof = store.record({
+        artifactId: ArtifactId.make("art:disguised-ambient"),
+        requestId: REQUEST_ID,
+        runId: RUN_ID,
+        stepId: STEP_A,
+        kind: "screenshot",
+        mimeType: "image/png",
+        binding: makeBinding(ambientFrameBytes),
+        bytes: ambientFrameBytes,
+      });
+      const backend = makeFakeBlobStorageBackendPort().service;
+      const interrupted = yield* proof.pipe(
+        Effect.provideService(BlobStorageBackendPort, {
+          ...backend,
+          putBlob: (key, data) =>
+            backend.putBlob(key, data).pipe(
+              Effect.tap(() =>
+                recordFrame.pipe(
+                  Effect.orDie,
+                  Effect.map((result) => assert.strictEqual(result._tag, "Recorded")),
+                ),
+              ),
+            ),
         }),
+        Effect.result,
       );
-      assert.strictEqual(ambientBypass.reason, "ambient_snapshot_forbidden");
+      assert.strictEqual(
+        interrupted._tag === "Failure" && interrupted.failure.reason,
+        "ambient_snapshot_forbidden",
+      );
+      assert.deepStrictEqual(yield* store.listByRequest(REQUEST_ID, OWNER), []);
+      assert.strictEqual((yield* Effect.flip(proof)).reason, "ambient_snapshot_forbidden");
 
       // S1-15: interleaved delete + record of identical bytes preserves readable blob
       const sharedBytes = new TextEncoder().encode("shared-proof-bytes-atomic");
@@ -317,4 +442,132 @@ it.effect(
       assert.deepStrictEqual(readAfter.bytes, sharedBytes);
     }).pipe(Effect.provide(combinedLayer));
   },
+);
+
+const MEMBER = SteeringAuthorId.make("member-at-verification");
+const LATE_OWNER = SteeringAuthorId.make("owner-granted-later");
+
+const withRoles = (readers: Set<string>) =>
+  ArtifactStore.layer.pipe(
+    Layer.provideMerge(
+      Layer.mock(ProjectRolePort, {
+        canAccessRequest: (actorId, requestId, action) =>
+          Effect.succeed(
+            requestId === REQUEST_ID && action === "read_artifact" && readers.has(actorId),
+          ),
+      }),
+    ),
+    Layer.provideMerge(Layer.effectDiscard(runFactoryEvidenceMigrations())),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-art-roles-" })),
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    Layer.provideMerge(NodeServices.layer),
+  );
+
+const recordProof = (text: string, viewersFromProjectRoles?: true) =>
+  Effect.gen(function* () {
+    const store = yield* ArtifactStorePort;
+    const bytes = new TextEncoder().encode(text);
+    return yield* store.record({
+      requestId: REQUEST_ID,
+      runId: RUN_ID,
+      stepId: STEP_A,
+      kind: "dom_snapshot",
+      mimeType: "text/html",
+      binding: makeBinding(bytes, { viewers: [OWNER, MEMBER] }),
+      bytes,
+      ...(viewersFromProjectRoles ? { viewersFromProjectRoles } : {}),
+    });
+  });
+
+const readsOf = (artifactId: ArtifactId, viewer: SteeringAuthorId) =>
+  Effect.gen(function* () {
+    const store = yield* ArtifactStorePort;
+    const get = yield* Effect.result(store.get(artifactId, viewer));
+    const read = yield* Effect.result(store.readBytes(artifactId, viewer));
+    const listed = yield* store.listByRequest(REQUEST_ID, viewer);
+    return [get._tag, read._tag, listed.length] as const;
+  });
+
+it.effect("lets current role holders read role-derived evidence and refuses revoked members", () => {
+  const readers = new Set<string>([OWNER, MEMBER]);
+  return Effect.gen(function* () {
+    const artifact = yield* recordProof("role-derived", true);
+    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, MEMBER), [
+      "Success",
+      "Success",
+      1,
+    ]);
+    readers.add(LATE_OWNER);
+    readers.delete(MEMBER);
+    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, LATE_OWNER), [
+      "Success",
+      "Success",
+      1,
+    ]);
+    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, MEMBER), [
+      "Failure",
+      "Failure",
+      0,
+    ]);
+  }).pipe(Effect.provide(withRoles(readers)));
+});
+
+it.effect("keeps an explicit viewer list as a restriction on top of the current role", () => {
+  const readers = new Set<string>([OWNER, MEMBER, LATE_OWNER]);
+  return Effect.gen(function* () {
+    const artifact = yield* recordProof("explicit list");
+    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, LATE_OWNER), [
+      "Failure",
+      "Failure",
+      0,
+    ]);
+    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, OWNER), [
+      "Success",
+      "Success",
+      1,
+    ]);
+    readers.delete(OWNER);
+    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, OWNER), [
+      "Failure",
+      "Failure",
+      0,
+    ]);
+  }).pipe(Effect.provide(withRoles(readers)));
+});
+
+it.effect("without a role check, never lets anyone read beyond the recorded viewers", () =>
+  Effect.gen(function* () {
+    const artifact = yield* recordProof("bare layer", true);
+    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, LATE_OWNER), [
+      "Failure",
+      "Failure",
+      0,
+    ]);
+    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, MEMBER), [
+      "Success",
+      "Success",
+      1,
+    ]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("the production store refuses a recorded viewer who no longer holds a role", () =>
+  Effect.gen(function* () {
+    const role = yield* recordProof("production role-derived", true);
+    const listed = yield* recordProof("production explicit list");
+    assert.deepStrictEqual(yield* readsOf(role.artifactId, MEMBER), ["Failure", "Failure", 0]);
+    assert.deepStrictEqual(yield* readsOf(listed.artifactId, OWNER), ["Failure", "Failure", 0]);
+  }).pipe(
+    Effect.provide(
+      ArtifactStore.layerWithRoles.pipe(
+        Layer.provideMerge(
+          Layer.mock(ProjectRolePort, { canAccessRequest: () => Effect.succeed(false) }),
+        ),
+        Layer.provideMerge(Layer.effectDiscard(runFactoryEvidenceMigrations())),
+        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-art-prod-" })),
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  ),
 );

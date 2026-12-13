@@ -31,9 +31,17 @@
       "types": "./src/authScopeOptions.ts",
       "import": "./src/authScopeOptions.ts"
     },
+    "./factoryWorkflowProposals": {
+      "types": "./src/factoryWorkflowProposals.ts",
+      "import": "./src/factoryWorkflowProposals.ts"
+    },
     "./factoryActivity": {
       "types": "./src/factoryActivity.ts",
       "import": "./src/factoryActivity.ts"
+    },
+    "./factoryBoardStatus": {
+      "types": "./src/factoryBoardStatus.ts",
+      "import": "./src/factoryBoardStatus.ts"
     },
     "./orchestrationV2ThreadError": {
       "types": "./src/orchestrationV2ThreadError.ts",
@@ -226,6 +234,10 @@
     "./String": {
       "types": "./src/String.ts",
       "import": "./src/String.ts"
+    },
+    "./factoryApprovedSubmission": {
+      "types": "./src/factoryApprovedSubmission.ts",
+      "import": "./src/factoryApprovedSubmission.ts"
     },
     "./projectScripts": {
       "types": "./src/projectScripts.ts",

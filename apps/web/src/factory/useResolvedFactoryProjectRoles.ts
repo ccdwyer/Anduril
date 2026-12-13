@@ -11,10 +11,13 @@ import { factoryRolesEnvironment } from "./fleet/fleetRpc";
 function extractProjectRolesFromPrincipal(
   principal: ProjectPrincipal | null | undefined,
   projectId: ProjectId,
+  forAuthoring: boolean,
 ): ReadonlyArray<FactoryProjectRole> {
   if (!principal) return [];
   const projectRoles = principal.rolesByProject[projectId] ?? [];
   if (principal.globalOperator) {
+    // Global operators can author and remove gates even with a narrower local role.
+    if (forAuthoring) return ["owner", "operator"];
     return projectRoles.length > 0 ? projectRoles : ["owner", "operator"];
   }
   return projectRoles;
@@ -27,6 +30,7 @@ function extractProjectRolesFromPrincipal(
 export function useResolvedFactoryProjectRoles(input: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
+  readonly forAuthoring?: boolean;
 }): ReadonlyArray<FactoryProjectRole> {
   const { environmentId, projectId } = input;
   const whoamiQuery = useEnvironmentQuery(
@@ -35,5 +39,9 @@ export function useResolvedFactoryProjectRoles(input: {
       input: {},
     }),
   );
-  return extractProjectRolesFromPrincipal(whoamiQuery.data?.principal, projectId);
+  return extractProjectRolesFromPrincipal(
+    whoamiQuery.data?.principal,
+    projectId,
+    input.forAuthoring === true,
+  );
 }

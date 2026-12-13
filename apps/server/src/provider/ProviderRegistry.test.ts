@@ -1681,6 +1681,75 @@ it.layer(
           ),
         ),
       );
+      it.effect("lists instances whose first check has not published, without changing what it serves", () =>
+        Effect.gen(function* () {
+          const currentProvider = yield* Ref.make<ServerProvider>(pendingProvider);
+          const instance = {
+            instanceId: cachedProvider.instanceId,
+            driverKind: cachedProvider.driver,
+            continuationIdentity: {
+              driverKind: cachedProvider.driver,
+              continuationKey: "codex:instance:codex-personal",
+            },
+            displayName: undefined,
+            enabled: true,
+            snapshot: {
+              resolveMaintenance: () =>
+                Effect.succeed(
+                  makeManualOnlyProviderMaintenanceCapabilities({
+                    provider: cachedProvider.driver,
+                    packageName: null,
+                  }),
+                ),
+              getSnapshot: Ref.get(currentProvider),
+              isAwaitingFirstCheck: Ref.get(currentProvider).pipe(
+                Effect.map((provider) => provider === pendingProvider),
+              ),
+              refresh: Ref.set(currentProvider, refreshedProvider).pipe(
+                Effect.as(refreshedProvider),
+              ),
+              streamChanges: Stream.empty,
+              applyUsageLimits: () => Effect.void,
+            },
+            orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          } satisfies ProviderInstance;
+          const layerInstanceRegistry = Layer.succeed(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            {
+              getInstance: (id) =>
+                Effect.succeed(id === instance.instanceId ? instance : undefined),
+              listInstances: Effect.succeed([instance]),
+              listUnavailable: Effect.succeed([]),
+              streamChanges: Stream.empty,
+              subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+            },
+          );
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            const before = yield* registry.getProviders;
+            assert.deepStrictEqual(yield* registry.awaitingFirstCheck!, [instance.instanceId]);
+            assert.deepStrictEqual(yield* registry.getProviders, before);
+            yield* registry.refreshInstance(instance.instanceId);
+            assert.deepStrictEqual(yield* registry.awaitingFirstCheck!, []);
+            assert.strictEqual((yield* registry.getProviders)[0]?.checkedAt, refreshedProvider.checkedAt);
+          }).pipe(
+            Effect.provide(
+              ProviderRegistry.layer.pipe(
+                Layer.provide(layerInstanceRegistry),
+                Layer.provide(layerUnusedMutator),
+              ),
+            ),
+            Effect.scoped,
+          );
+        }).pipe(
+          Effect.provide(
+            ServerConfig.layerTest(process.cwd(), {
+              prefix: "t3-provider-awaiting-first-check-",
+            }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+          ),
+        ),
+      );
       it.effect("keeps a check that finished before boot over the cached status", () =>
         Effect.gen(function* () {
           const config = yield* ServerConfig.ServerConfig;

@@ -51,6 +51,10 @@ import {
 const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
+// Someone looking at the app should see a returning host within half a minute.
+const RETRY_VISIBLE_MAX_DELAY_MS = 30_000;
+// Focus fires on every window switch, so only a wait this old gives way to it.
+const FOCUS_RETRY_AFTER_MS = 5_000;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
@@ -224,8 +228,8 @@ export interface EnvironmentSupervisorOptions {
   >;
 }
 
-function retryDelayMs(failureCount: number, random: number): number {
-  const ceiling = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
+function retryDelayMs(failureCount: number, random: number, maxDelayMs: number): number {
+  const ceiling = Math.min(maxDelayMs, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
   return Math.round(ceiling / 2 + (ceiling / 2) * random);
 }
 
@@ -380,6 +384,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   };
   const intent = yield* Ref.make(initialIntent);
   const signals = yield* Queue.unbounded<SupervisorSignal>();
+  // Kept apart from signals: any signal restarts a connected session's checks.
+  const focusWakeups = yield* Queue.sliding<void>(1);
+  const applicationVisible = wakeups.isApplicationVisible ?? Effect.succeed(false);
   const resetRetryState = yield* Ref.make(false);
   const probeUnanswered = yield* Ref.make(false);
   const state = yield* SubscriptionRef.make<SupervisorConnectionState>(
@@ -1556,9 +1563,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   const waitForRetrySignal = Effect.fnUntraced(function* (delayMs: number) {
     yield* dropReplacement;
-    // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - the sleep is the retry delay (false), not a timeout around the signal loop
-    return yield* Effect.raceFirst(
+    const startedAt = yield* Clock.currentTimeMillis;
+    return yield* Effect.raceAllFirst([
       Effect.sleep(delayMs).pipe(Effect.as(false)),
+      Effect.gen(function* () {
+        for (;;) {
+          yield* Queue.take(focusWakeups);
+          if ((yield* Clock.currentTimeMillis) - startedAt >= FOCUS_RETRY_AFTER_MS) return false;
+        }
+      }),
       Effect.gen(function* () {
         for (;;) {
           const next = yield* Queue.take(signals);
@@ -1575,7 +1588,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           }
         }
       }),
-    );
+    ]);
   });
 
   const waitForSignal = dropReplacement.pipe(
@@ -1715,6 +1728,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const awaitingApproval =
         error.reason === "approval-pending" && approvalWaits <= APPROVAL_PENDING_FAST_RETRIES;
       if (!awaitingApproval) backoffFailures += 1;
+      const maxDelayMs = (yield* applicationVisible)
+        ? RETRY_VISIBLE_MAX_DELAY_MS
+        : RETRY_MAX_DELAY_MS;
       const delayMs = awaitingApproval
         ? APPROVAL_PENDING_RETRY_DELAY_MS
         : firstLoss
@@ -1722,9 +1738,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           : error.reason === "approval-pending"
             ? Math.max(
                 APPROVAL_PENDING_RETRY_DELAY_MS,
-                retryDelayMs(backoffFailures - 1, yield* Random.next),
+                retryDelayMs(backoffFailures - 1, yield* Random.next, maxDelayMs),
               )
-            : retryDelayMs(backoffFailures - 1, yield* Random.next);
+            : retryDelayMs(backoffFailures - 1, yield* Random.next, maxDelayMs);
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,
@@ -1802,15 +1818,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   yield* keepRunning(
     "wakeup-listener",
     wakeups.changes.pipe(
-      Stream.filter(ConnectionWakeups.reachesConnectionSupervisor),
       Stream.runForEach((reason) =>
-        // A mobile app switch can hide a network change even after a brief suspension.
-        (reason === "network-changed" ||
-        reason === "application-active-probe" ||
-        reason === "application-active-long"
-          ? forgetSilentRoutes
-          : Effect.void
-        ).pipe(Effect.andThen(signal({ _tag: "Wakeup", reason }))),
+        !ConnectionWakeups.reachesConnectionSupervisor(reason)
+          ? Queue.offer(focusWakeups, undefined).pipe(Effect.asVoid)
+          : // A mobile app switch can hide a network change even after a brief suspension.
+            (reason === "network-changed" ||
+            reason === "application-active-probe" ||
+            reason === "application-active-long"
+              ? forgetSilentRoutes
+              : Effect.void
+            ).pipe(Effect.andThen(signal({ _tag: "Wakeup", reason }))),
       ),
     ),
   );

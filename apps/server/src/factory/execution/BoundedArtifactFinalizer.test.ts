@@ -87,6 +87,8 @@ describe("BoundedArtifactFinalizer", () => {
           );
           NodeFS.writeFileSync(NodePath.join(scratchDir, "nested/console.log"), "all good\n");
           NodeFS.writeFileSync(NodePath.join(scratchDir, "mutating.txt"), "v1");
+          NodeFS.linkSync(outsideFile, NodePath.join(scratchDir, "shared.txt"));
+          NodeFS.writeFileSync(NodePath.join(scratchDir, "swap.txt"), "secret outside content");
           NodeFS.symlinkSync(outsideFile, NodePath.join(scratchDir, "escape-link.txt"));
 
           const { layer: storeLayer, stored } = makeInMemoryArtifactStore();
@@ -111,6 +113,11 @@ describe("BoundedArtifactFinalizer", () => {
               stabilityWaitMs: 0,
               requiredRelativePaths: ["proof.png"],
               onBeforeStabilityRecheck: (relPath) => {
+                if (relPath === "swap.txt") {
+                  const path = NodePath.join(scratchDir, relPath);
+                  NodeFS.unlinkSync(path);
+                  NodeFS.symlinkSync(outsideFile, path);
+                }
                 if (relPath === "mutating.txt") {
                   NodeFS.writeFileSync(
                     NodePath.join(scratchDir, "mutating.txt"),
@@ -125,7 +132,10 @@ describe("BoundedArtifactFinalizer", () => {
               res.ingested.map((i) => i.relativePath),
               ["nested/console.log", "proof.png"],
             );
-            assert.strictEqual(res.skips.length, 2);
+            assert.strictEqual(res.skips.length, 4);
+            assert.isTrue(
+              res.skips.some((s) => s.relativePath === "swap.txt" && s.reason === "read_error"),
+            );
             assert.isTrue(res.skips.some((s) => s.reason === "symlink_escape"));
             assert.isTrue(res.skips.some((s) => s.reason === "unstable_file"));
             assert.strictEqual(stored.size, 2);

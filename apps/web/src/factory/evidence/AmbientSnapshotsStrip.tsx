@@ -1,3 +1,5 @@
+import { useState, useEffect } from "react";
+import { Button } from "../../components/ui/button";
 import type {
   AmbientSnapshot,
   SnapshotPauseReason,
@@ -18,6 +20,7 @@ export interface AmbientSnapshotsStripProps {
   readonly textStatusSummary?: string;
 }
 
+const currentTime = () => Date.now();
 const BYTES_PER_MIB = 1024 * 1024;
 
 function formatMiB(bytes: number): string {
@@ -58,6 +61,49 @@ export function AmbientSnapshotsStrip(props: AmbientSnapshotsStripProps) {
     textStatusSummary,
   } = props;
 
+  const [now, setNow] = useState(currentTime);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const visible = snapshots.filter(
+    (snapshot) =>
+      snapshot.runId === usage.runId &&
+      snapshot.projectId === config.projectId &&
+      snapshot.store === "ambient" &&
+      snapshot.expiresAtMs > now &&
+      snapshot.capturedAtMs < snapshot.expiresAtMs &&
+      snapshot.snapshotId !== "." &&
+      snapshot.snapshotId !== ".." &&
+      snapshot.contentPath ===
+        `/api/factory/snapshots/${encodeURIComponent(snapshot.snapshotId)}/content`,
+  );
+  const nextExpiry = visible.reduce((min, s) => Math.min(min, s.expiresAtMs), Infinity);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remove expired stills even without another server update
+  useEffect(() => {
+    if (!Number.isFinite(nextExpiry)) return;
+    const refresh = () => setNow(currentTime());
+    const timer = window.setTimeout(
+      refresh,
+      Math.min(2147483647, Math.max(0, nextExpiry - Math.max(now, currentTime()))),
+    );
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [nextExpiry, now]);
+  const toggle = async () => {
+    if (!onToggleCapture || pending) return;
+    setPending(true);
+    setFailed(false);
+    try {
+      await onToggleCapture(!config.enabled);
+    } catch {
+      setFailed(true);
+    }
+    setPending(false);
+  };
+
   const effectivePauseReason: SnapshotPauseReason | null = !config.enabled
     ? "capture_disabled"
     : usage.pausedReason;
@@ -89,14 +135,22 @@ export function AmbientSnapshotsStrip(props: AmbientSnapshotsStripProps) {
           role="switch"
           aria-checked={config.enabled}
           data-testid="ambient-capture-toggle"
-          disabled={onToggleCapture === undefined}
-          onClick={() => void onToggleCapture?.(!config.enabled)}
+          aria-label={gt`Capture ambient snapshots for this project`}
+          aria-busy={pending}
+          disabled={pending || onToggleCapture === undefined}
+          onClick={() => void toggle()}
           className="rounded border border-border bg-background px-2 py-0.5 text-2xs font-medium hover:bg-muted disabled:opacity-60"
         >
           {config.enabled ? gt`Snapshots: On` : gt`Snapshots: Off`}
         </button>
       </div>
 
+      {failed && (
+        <p role="alert">{gt`Capture change failed. Refresh project settings and try again.`}</p>
+      )}
+      {config.enabled && visible.length < snapshots.length && (
+        <p role="status">{gt`Expired or mismatched snapshots hidden. Refresh the run for current stills.`}</p>
+      )}
       {effectivePauseReason !== null ? (
         <div
           data-testid="ambient-pause-notice"
@@ -116,20 +170,25 @@ export function AmbientSnapshotsStrip(props: AmbientSnapshotsStripProps) {
         </p>
       ) : null}
 
-      {!config.enabled ? null : snapshots.length === 0 ? (
+      {!config.enabled || (visible.length === 0 && snapshots.length > 0) ? null : visible.length ===
+        0 ? (
         <p className="text-muted-foreground">{gt`No ambient stills captured for this run yet.`}</p>
       ) : (
         <div className="flex gap-2 overflow-x-auto pb-1">
-          {snapshots.map((snapshot) => (
+          {visible.map((snapshot) => (
             <figure
               key={snapshot.snapshotId}
               data-testid={`ambient-still-${snapshot.snapshotId}`}
-              className="w-44 shrink-0 space-y-1 rounded-md border border-border/80 bg-muted/20 p-1.5"
+              className={`shrink-0 space-y-1 rounded-md border border-border/80 bg-muted/20 p-1.5 ${expanded === snapshot.snapshotId ? "w-full" : "w-44"}`}
             >
-              <img
-                src={snapshot.contentPath}
-                alt={gt`Ambient snapshot (not proof, ${{ time: formatTimestamp(snapshot.capturedAtMs) }})`}
-                className="h-24 w-full rounded bg-muted object-cover"
+              <Still
+                key={snapshot.frameSha256}
+                snapshot={snapshot}
+                timestamp={formatTimestamp(snapshot.capturedAtMs)}
+                expanded={expanded === snapshot.snapshotId}
+                onToggle={() =>
+                  setExpanded(expanded === snapshot.snapshotId ? null : snapshot.snapshotId)
+                }
               />
               <figcaption className="space-y-0.5 text-3xs text-muted-foreground">
                 <div
@@ -147,5 +206,49 @@ export function AmbientSnapshotsStrip(props: AmbientSnapshotsStripProps) {
         </div>
       )}
     </section>
+  );
+}
+
+function Still({
+  snapshot,
+  timestamp,
+  expanded,
+  onToggle,
+}: {
+  snapshot: AmbientSnapshot;
+  timestamp: string;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const gt = useGT();
+  const [failed, setFailed] = useState(false);
+  if (failed)
+    return (
+      <div className="space-y-1">
+        <p role="status">{gt`Still unavailable. It may have expired.`}</p>
+        <Button size="sm" variant="outline" onClick={() => setFailed(false)}>{gt`Retry`}</Button>
+      </div>
+    );
+  return (
+    <button
+      type="button"
+      className="block w-full cursor-zoom-in aria-expanded:cursor-zoom-out"
+      aria-expanded={expanded}
+      aria-label={
+        expanded
+          ? gt`Collapse snapshot from ${{ timestamp }}`
+          : gt`Enlarge snapshot from ${{ timestamp }}`
+      }
+      onClick={onToggle}
+    >
+      <img
+        src={snapshot.contentPath}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        alt={gt`Ambient snapshot (not proof, ${{ time: timestamp }})`}
+        className={`w-full rounded bg-muted object-contain ${expanded ? "max-h-[60vh]" : "h-24"}`}
+      />
+    </button>
   );
 }

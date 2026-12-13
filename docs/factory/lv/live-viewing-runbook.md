@@ -20,6 +20,16 @@ Live Viewing is an **Optional Release** feature providing ambient, viewer-only v
 
 ---
 
+### Sharing a window or display
+
+1. Open **Ambient Live Viewing** on a request with a linked workflow run. An owner, operator or workflow admin enables viewing and uses **Manage viewers for this run** to allow the recipient’s authenticated viewer ID.
+2. The recipient opens the same run, selects a route, gives consent and starts watching. Direct delivery goes through the Factory server. Relayed delivery additionally sends each JPEG through the [configured HTTPS receiver](../../../scripts/factory/lv/relay/README.md) and back to the server for verification. Both services can read the images. This is an HTTP relay, separate from TURN. Missing relay configuration blocks relayed delivery.
+3. On the host, select **Find viewers**, verify each viewer ID, route and session suffix, then select up to 16 waiting sessions and choose a source once. The server distributes each upload to the selected sessions. **Find more viewers** adds recipients during a share. **Remove** stops one session while the others continue. Server acknowledgement does not prove a person is watching. Use the desktop app or a supported browser on HTTPS or localhost. Choose a disposable window for testing. Sharing a display can expose notifications and other windows. The stream carries up to two JPEGs per second at up to 1280 × 720, without audio or input control.
+4. Recipients can select **Add view** for up to four independent sessions on a run. Give consent for each one and tell the host which session suffix to select. Closing one tile leaves other sessions connected.
+5. Select **Stop sharing** before changing sources. Closing the panel stops local capture. If the stop request is lost, the server expires the publisher after 30 seconds of inactivity on the next evaluation. Start a new session with fresh consent and choose a source again. Revoke run access to prevent new sessions.
+
+For a local drill with Playwright Chromium installed, run `cd scripts && FACTORY_TEST_TAB_CAPTURE=1 pnpm exec vp test run factory/lv/` from the checkout. The fixture selects a synthetic tab, decodes red and blue images and verifies track shutdown. It replays those images through authenticated loopback handlers using test identities and checks exact viewer bytes, disconnects and retirement. Timing excludes capture and rendering. This does not qualify a physical display, cross-machine connection or external relay.
+
 ## 2. Viewer-Only & Grant Security Model (`LV-1`)
 
 ### 2.1 Per-Run Viewer Authorization & Short-Lived Single-Use Grants
@@ -51,8 +61,8 @@ Live Viewing is an **Optional Release** feature providing ambient, viewer-only v
 
 Live Viewing supports two independent delivery paths that MUST be measured, aggregated, and reported separately:
 
-- `local`: Direct local / loopback / LAN delivery path.
-- `relayed`: WAN / TURN relayed delivery path.
+- `local`: Delivery through the connected Factory server without an additional media relay.
+- `relayed`: An authenticated HTTPS media round trip before delivery through the Factory server. The separate WAN/TURN qualification remains open.
 
 ### 3.1 Measurement Protocol (`LiveViewingRelayPort.measurePathLatency`)
 
@@ -95,7 +105,9 @@ passed = (includedSamples >= 100) && (p95Ms < targetP95Ms)
 
 ### 4.2 Capture-Source Change Hard Stop (`source_change_stopped`)
 
-1. If the capture host switches displays, windows, or capture targets (`capture_source_changed`), the server transitions the session immediately to `source_change_stopped` and records `pendingCaptureSourceId`.
+The built-in publisher ends the session when the track ends, mutes or signals a source change. The recipient needs a fresh session. A session’s source ID identifies the host selection slot and contains no native window title or hardware identifier. The following rules apply to integrations that report a pending source explicitly.
+
+1. If the capture host reports a display, window or target switch (`capture_source_changed`), the server transitions the session immediately to `source_change_stopped` and records `pendingCaptureSourceId`.
 2. Any incoming frames tagged with `pendingCaptureSourceId` are rejected with `source_change_requires_authorization` and are NEVER rendered in the viewer UI.
 3. Playback resumes ONLY after an authorized operator (`owner`, `operator`, `workflow_admin`) explicitly invokes `factory.liveViewing.authorizeCaptureSource({ sessionId, captureSourceId })` (or clicks `"Authorize New Source"` in the panel).
 
@@ -139,6 +151,8 @@ Whenever a stream drops or degrades (`reconnecting`, `disconnected_fallback`, `l
 All endpoints under `/api/factory/live-viewing` enforce `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`:
 
 - `GET /api/factory/live-viewing/sessions/:sessionId/stream` — Viewer-only ambient media stream.
+- `GET /api/factory/live-viewing/publishable?projectId=…&runId=…` lists waiting recipients for authorized hosts.
+- `POST /api/factory/live-viewing/sessions/:sessionId/frames` and `POST /api/factory/live-viewing/sessions/:sessionId/stop` use the same publisher UUID and authenticated host.
 - `GET /api/factory/live-viewing/sessions/:sessionId/last-frame` — Last authorized timestamped fallback frame (`LV-4`).
 - `GET /api/factory/live-viewing/sessions/:sessionId/state` — Current session state snapshot.
 - Any viewer input submission endpoint returns HTTP `403` (`viewer_input_forbidden`).

@@ -28,12 +28,8 @@ export const lookupHeaderCaseInsensitive = (
   headerName: string,
 ): string | undefined => {
   const needle = headerName.toLowerCase();
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() === needle) {
-      return value;
-    }
-  }
-  return undefined;
+  const matches = Object.keys(headers).filter((key) => key.toLowerCase() === needle);
+  return matches.length === 1 ? headers[matches[0]!]?.trim() : undefined;
 };
 
 /** Constant-time string equality backed by `crypto.timingSafeEqual`. */
@@ -97,7 +93,7 @@ export const verifyWebhookSignature = Effect.fn("SignatureVerifier.verifyWebhook
 
     if (scheme.kind === "custom_verifier") {
       const secret = request.secrets[scheme.secretName];
-      if (secret === undefined || secret.length === 0) {
+      if (secret === undefined || secret.trim().length === 0) {
         return {
           verified: false,
           status: 403,
@@ -125,7 +121,7 @@ export const verifyWebhookSignature = Effect.fn("SignatureVerifier.verifyWebhook
           verified: false,
           status: 403,
           code: "verifier_error",
-          message: `Custom webhook verifier failed: ${outcome.message}`,
+          message: "Custom webhook verification failed.",
         };
       }
       if (!outcome.res.verified) {
@@ -186,7 +182,7 @@ export const verifyWebhookSignature = Effect.fn("SignatureVerifier.verifyWebhook
     }
 
     const secret = request.secrets[scheme.secretName];
-    if (secret === undefined || secret.length === 0) {
+    if (secret === undefined || secret.trim().length === 0) {
       return {
         verified: false,
         status: 403,

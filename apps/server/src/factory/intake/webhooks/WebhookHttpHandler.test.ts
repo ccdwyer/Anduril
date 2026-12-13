@@ -4,6 +4,7 @@ import { defineIntakePlugin } from "@t3tools/factory-intake-sdk";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { HttpRouter } from "effect/http";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -30,6 +31,9 @@ describe("C2-6 WebhookHttpHandler & Poll/Webhook Convergence", () => {
     () => {
       const nowMs = 1_700_000_000_000;
       let parseCalls = 0;
+      let delayParse = false;
+      const parsing = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
 
       const plugin = defineIntakePlugin({
         manifest: {
@@ -77,8 +81,12 @@ describe("C2-6 WebhookHttpHandler & Poll/Webhook Convergence", () => {
           nextCursorToken: "cur-converge-1",
           hasMore: false,
         }),
-        parseWebhook: (req) => {
+        parseWebhook: async (req) => {
           parseCalls += 1;
+          if (delayParse) {
+            parsing.resolve();
+            await resume.promise;
+          }
           const parsed = JSON.parse(new TextDecoder().decode(req.rawBody)) as {
             readonly errorId: string;
             readonly occurrenceKey: string;
@@ -111,7 +119,9 @@ describe("C2-6 WebhookHttpHandler & Poll/Webhook Convergence", () => {
       const registryLayer = IntakePluginRegistry.layerWith({ initialAdapters: [plugin] }).pipe(
         Layer.provide(pluginHostLayer),
       );
-      const resolveSecrets = () => Effect.succeed({ CONVERGE_WEBHOOK_SECRET: WEBHOOK_SECRET });
+      let changeDuringDelivery: Effect.Effect<void> = Effect.void;
+      const resolveSecrets = () =>
+        changeDuringDelivery.pipe(Effect.as({ CONVERGE_WEBHOOK_SECRET: WEBHOOK_SECRET }));
       const pollerLayer = IntakePollerScheduler.layerWith({
         installationId: "inst-conv",
         now: () => nowMs,
@@ -156,7 +166,7 @@ describe("C2-6 WebhookHttpHandler & Poll/Webhook Convergence", () => {
         const poller = yield* IntakePollerScheduler.IntakePollerScheduler;
         const webhookHandler = yield* WebhookHttpHandler;
 
-        yield* host.bindProject({
+        const binding = yield* host.bindProject({
           projectId: PROJECT_ALPHA,
           pluginName: "factory.intake.converge",
           enabled: true,
@@ -248,22 +258,144 @@ describe("C2-6 WebhookHttpHandler & Poll/Webhook Convergence", () => {
           );
           const validTimestamp = String(Math.floor(nowMs / 1_000));
           const validSig = `sha256=${SignatureVerifier.computeTimestampedHmacSha256(validTimestamp, validPayloadBytes, WEBHOOK_SECRET, "hex")}`;
-          const acceptedRes = yield* Effect.promise(() =>
+          const deliver = (headers: Record<string, string>) =>
             webHandler.handler(
               new Request(url, {
                 method: "POST",
                 headers: {
-                  "content-type": "application/json",
                   "x-converge-signature": validSig,
                   "x-converge-timestamp": validTimestamp,
-                  "x-webhook-delivery-id": "deliv-500",
+                  ...headers,
                 },
                 body: validPayloadBytes,
               }),
-            ),
+            );
+          yield* host.setEnabled(PROJECT_ALPHA, plugin.manifest.name, false);
+          const paused = yield* Effect.promise(() => deliver({}));
+          assert.strictEqual(paused.status, 403);
+          const test = yield* Effect.promise(() => deliver({ "X-Factory-Intake-Test": "1" }));
+          assert.strictEqual(test.status, 200);
+          assert.deepStrictEqual(yield* Effect.promise(() => test.json()), {
+            test: true,
+            verified: true,
+            matchedCount: 1,
+            createdCount: 0,
+          });
+          assert.lengthOf(yield* store.listWorkItems({ projectId: PROJECT_ALPHA }), 0);
+          yield* host.setEnabled(PROJECT_ALPHA, plugin.manifest.name, true);
+          const liveTest = yield* Effect.promise(() => deliver({ "X-Factory-Intake-Test": "1" }));
+          assert.strictEqual(liveTest.status, 400);
+          changeDuringDelivery = host
+            .setEnabled(PROJECT_ALPHA, plugin.manifest.name, false)
+            .pipe(Effect.asVoid, Effect.orDie);
+          const pausedWebhook = yield* Effect.promise(() => deliver({}));
+          yield* host.setEnabled(PROJECT_ALPHA, plugin.manifest.name, true);
+          const pausedPoll = yield* poller.pollOnce({
+            projectId: PROJECT_ALPHA,
+            pluginName: plugin.manifest.name,
+          });
+          assert.deepStrictEqual(
+            [pausedWebhook.status, pausedPoll.status, (yield* store.listWorkItems({})).length],
+            [403, "paused_disabled", 0],
           );
-          assert.strictEqual(acceptedRes.status, 202);
-          assert.strictEqual(parseCalls, 1);
+          yield* host.bindProject(binding);
+          changeDuringDelivery = host
+            .bindProject({ ...binding, config: { slug: "other" } })
+            .pipe(Effect.asVoid, Effect.orDie);
+          const reboundWebhook = yield* Effect.promise(() => deliver({}));
+          yield* host.bindProject(binding);
+          const reboundPoll = yield* poller
+            .pollOnce({
+              projectId: PROJECT_ALPHA,
+              pluginName: plugin.manifest.name,
+            })
+            .pipe(
+              Effect.match({
+                onFailure: (error) => error.reason,
+                onSuccess: (result) => result.status,
+              }),
+            );
+          assert.deepStrictEqual([reboundWebhook.status, reboundPoll], [403, "poll_failed"]);
+          assert.isEmpty(yield* sql`SELECT * FROM factory_intake_webhook_receipts`);
+          assert.isEmpty(yield* sql`SELECT * FROM factory_intake_cursors`);
+          assert.isEmpty(yield* sql`SELECT * FROM factory_intake_outbox`);
+          changeDuringDelivery = Effect.void;
+          yield* host.bindProject(binding);
+          delayParse = true;
+          const delayed = yield* webhookHandler
+            .handleWebhook({
+              projectId: PROJECT_ALPHA,
+              pluginName: plugin.manifest.name,
+              headers: {
+                "x-converge-signature": validSig,
+                "x-converge-timestamp": validTimestamp,
+              },
+              rawBody: validPayloadBytes,
+              receivedAtMs: nowMs,
+            })
+            .pipe(Effect.forkChild);
+          yield* Effect.promise(() => parsing.promise);
+          yield* TestClock.adjust(16_000);
+          const settled = delayed.pollUnsafe();
+          delayParse = false;
+          resume.resolve();
+          assert.isDefined(settled);
+          assert.strictEqual((yield* Fiber.join(delayed)).status, 503);
+          assert.isEmpty(yield* sql`SELECT * FROM factory_intake_webhook_receipts`);
+          assert.isEmpty(yield* sql`SELECT * FROM factory_intake_outbox`);
+          yield* sql`
+            CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON factory_intake_webhook_receipts
+            BEGIN SELECT RAISE(ABORT, 'injected receipt failure'); END
+          `;
+          const failed = yield* Effect.promise(() => deliver({}));
+          assert.strictEqual(failed.status, 503);
+          assert.lengthOf(yield* store.listWorkItems({ projectId: PROJECT_ALPHA }), 0);
+          assert.lengthOf(yield* sql`SELECT * FROM factory_intake_outbox`, 0);
+          yield* sql`DROP TRIGGER fail_receipt`;
+          const responses = yield* Effect.promise(() =>
+            Promise.all([deliver({ "x-webhook-delivery-id": "deliv-500" }), deliver({})]),
+          );
+          assert.deepStrictEqual(
+            responses.map((response) => response.status),
+            [202, 202],
+          );
+          const results = yield* Effect.promise(() =>
+            Promise.all(responses.map((response) => response.json())),
+          );
+          assert.deepStrictEqual(
+            results
+              .map((result) =>
+                result && typeof result === "object" && "createdCount" in result
+                  ? result.createdCount
+                  : null,
+              )
+              .sort(),
+            [0, 1],
+          );
+          const replay = yield* Effect.promise(() => deliver({ "x-request-id": "rotated" }));
+          assert.strictEqual(replay.status, 202);
+          assert.propertyVal(yield* Effect.promise(() => replay.json()), "replayedDelivery", true);
+          assert.strictEqual(parseCalls, 6);
+
+          const invalidBody = new TextEncoder().encode(
+            JSON.stringify({
+              errorId: "ERR-\uD800",
+              occurrenceKey: "initial:0",
+              summary: "Invalid",
+            }),
+          );
+          const invalid = yield* webhookHandler.handleWebhook({
+            projectId: PROJECT_ALPHA,
+            pluginName: plugin.manifest.name,
+            headers: {
+              "x-converge-signature": `sha256=${SignatureVerifier.computeTimestampedHmacSha256(validTimestamp, invalidBody, WEBHOOK_SECRET, "hex")}`,
+              "x-converge-timestamp": validTimestamp,
+            },
+            rawBody: invalidBody,
+            receivedAtMs: nowMs,
+          });
+          assert.strictEqual(invalid.status, 400);
+          if (invalid._tag === "Error") assert.strictEqual(invalid.code, "invalid_webhook_payload");
 
           // 5. Subsequent poll for the same incident converges on STRICTLY 1 FactoryWorkItem & 1 outbox row!
           const pollResult = yield* poller.pollOnce({
@@ -292,6 +424,27 @@ describe("C2-6 WebhookHttpHandler & Poll/Webhook Convergence", () => {
           `;
           assert.strictEqual(outboxCount[0]!.count, 1);
           assert.strictEqual(receiptCount[0]!.count, 1);
+
+          yield* host.bindProject({
+            projectId: PROJECT_ALPHA,
+            pluginName: plugin.manifest.name,
+            enabled: true,
+            config: {},
+            secretBindings: { CONVERGE_WEBHOOK_SECRET: "FACTORY_INTAKE_OTHER_12345678__SECRET" },
+          });
+          const defaultHandler = yield* WebhookHttpHandler.pipe(Effect.provide(layer));
+          const foreign = yield* defaultHandler.handleWebhook({
+            projectId: PROJECT_ALPHA,
+            pluginName: plugin.manifest.name,
+            headers: {},
+            rawBody: validPayloadBytes,
+            receivedAtMs: nowMs,
+          });
+          assert.strictEqual(foreign._tag, "Error");
+          if (foreign._tag === "Error") {
+            assert.strictEqual(foreign.code, "disallowed_secret_ref");
+            assert.notInclude(foreign.message, "OTHER");
+          }
         } finally {
           yield* Effect.promise(() => webHandler.dispose());
         }

@@ -13,6 +13,9 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { IntakeStorePort, type IntakeBatchItemInput } from "../../c2/ports/IntakeStorePort.ts";
+import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
+import { runInterpreterMigrations } from "../../interpreter/InterpreterMigrations.ts";
+import { runWorkflowCompositionMigrations } from "../../workflows/WorkflowCompositionMigrations.ts";
 import { runIntakeMigrations } from "./IntakeMigrations.ts";
 import {
   layer,
@@ -92,6 +95,56 @@ describe("C2-3 SQLite IntakeStore", () => {
     });
     assert.isNotNull(validateN11ItemIdempotencyKey(wrongTrigger));
   });
+
+  it.effect.each(["a".repeat(255), "a".repeat(256), "incident\0"] as const)(
+    "keeps a retry stable across identifier encoding (%#)",
+    (prefix) =>
+      Effect.gen(function* () {
+        yield* runIntakeMigrations();
+        const store = yield* IntakeStorePort;
+        const batch = {
+          projectId: PROJECT_ALPHA,
+          pluginName: "factory.intake.sentry",
+          items: [makeItem({ incidentKey: prefix + "🚀" })],
+        };
+        const first = yield* store.ingestBatchAtomic(batch);
+        assert.strictEqual(first.createdCount, 1);
+        assert.isTrue(first.workItems[0]!.incidentKey.isWellFormed());
+        const retry = yield* store.ingestBatchAtomic(batch);
+        assert.strictEqual(retry.deduplicatedCount, 1);
+        assert.strictEqual(retry.workItems[0]!.workItemId, first.workItems[0]!.workItemId);
+        assert.strictEqual(retry.workItems[0]!.incidentKey, first.workItems[0]!.incidentKey);
+        const other = yield* store.ingestBatchAtomic({
+          ...batch,
+          items: [makeItem({ incidentKey: prefix + "🌎" })],
+        });
+        assert.strictEqual(other.createdCount, 1);
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect("recovers a previously shortened vendor ID only for the original payload", () =>
+    Effect.gen(function* () {
+      yield* runIntakeMigrations();
+      const store = yield* IntakeStorePort;
+      const prefix = "old".repeat(85) + "-";
+      const ingest = (item: IntakeBatchItemInput) =>
+        store.ingestBatchAtomic({
+          projectId: PROJECT_ALPHA,
+          pluginName: "factory.intake.sentry",
+          items: [item],
+        });
+      const original = yield* ingest(makeItem({ incidentKey: prefix }));
+      const recovered = yield* ingest(makeItem({ incidentKey: prefix + "first" }));
+      assert.strictEqual(recovered.workItems[0]!.workItemId, original.workItems[0]!.workItemId);
+      const other = makeItem({ incidentKey: prefix + "second" });
+      const distinct = yield* ingest({
+        ...other,
+        externalPayloadRef: { ...other.externalPayloadRef, digestSha256: "a".repeat(64) },
+      });
+      assert.strictEqual(distinct.createdCount, 1);
+      assert.lengthOf(yield* store.claimPendingOutbox({ limit: 3 }), 2);
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
 
   it.effect(
     "commits work items, cursor, and outbox atomically; increments occurrenceCount on duplicates without duplicating items or outbox",
@@ -215,6 +268,19 @@ describe("C2-3 SQLite IntakeStore", () => {
         assert.strictEqual(reclaimed.length, 1);
         assert.strictEqual(reclaimed[0]!.outboxId, firstClaim[0]!.outboxId);
         assert.strictEqual(reclaimed[0]!.attempts, 2);
+        const retryFailure = (expectedClaimedAtMs: number | null) =>
+          store.markOutboxFailed!({
+            outboxId: reclaimed[0]!.outboxId,
+            expectedClaimedAtMs,
+            terminal: false,
+          }).pipe(
+            Effect.match({
+              onSuccess: (row) => row.status,
+              onFailure: (error) => error.reason,
+            }),
+          );
+        assert.strictEqual(yield* retryFailure(firstClaim[0]!.claimedAtMs), "conflict");
+        assert.strictEqual(yield* retryFailure(reclaimed[0]!.claimedAtMs), "claimed");
 
         const runId = FactoryRunId.make("run:intake-42");
         const reqId = FactoryRequestId.make("req:intake-42");
@@ -225,6 +291,7 @@ describe("C2-3 SQLite IntakeStore", () => {
         });
         assert.strictEqual(dispatched.status, "dispatched");
         assert.strictEqual(dispatched.dispatchedRunId, runId);
+        assert.strictEqual(yield* retryFailure(reclaimed[0]!.claimedAtMs), "conflict");
 
         const itemOpt = yield* store.getWorkItem(reclaimed[0]!.workItemId);
         assert.isTrue(Option.isSome(itemOpt));
@@ -246,76 +313,168 @@ describe("C2-3 SQLite IntakeStore", () => {
     },
   );
 
-  it.effect(
-    "rolls back work items, cursor, and outbox atomically on invalid batch item or default layer",
-    () =>
-      Effect.gen(function* () {
-        yield* runIntakeMigrations();
-        const store = yield* IntakeStorePort;
+  it.effect.each([
+    { idempotencyKey: "invalid-non-n11" },
+    {
+      idempotencyKey: makeItem({ incidentKey: "BAD-2" }).idempotencyKey.replace(
+        "inst-1",
+        "inst-\ud800",
+      ),
+    },
+    { externalPayloadRef: { ...makeItem().externalPayloadRef, redactedFieldCount: 1e30 } },
+    {
+      incidentKey: "user@example.com",
+      externalPayloadRef: {
+        ...makeItem().externalPayloadRef,
+        redactedFieldCount: Number.MAX_SAFE_INTEGER,
+      },
+    },
+    { observedAtMs: 1e30 },
+    { firstSeenAtMs: Number.POSITIVE_INFINITY },
+    { firstSeenAtMs: -1 },
+  ])("rejects invalid batch input %j before committing work items, cursor, or outbox", (invalid) =>
+    Effect.gen(function* () {
+      yield* runIntakeMigrations();
+      const store = yield* IntakeStorePort;
 
-        const err = yield* store
-          .ingestBatchAtomic({
-            projectId: PROJECT_ALPHA,
-            pluginName: "factory.intake.sentry",
-            items: [
-              makeItem({ incidentKey: "VALID-1" }),
-              makeItem({ incidentKey: "BAD-2", idempotencyKey: "invalid-non-n11" }),
-            ],
-            nextCursorToken: "should-not-commit",
-            advanceCursor: true,
-          })
-          .pipe(Effect.flip);
-        assert.strictEqual(err.reason, "invalid_input");
+      const err = yield* store
+        .ingestBatchAtomic({
+          projectId: PROJECT_ALPHA,
+          pluginName: "factory.intake.sentry",
+          items: [
+            makeItem({ incidentKey: "VALID-1" }),
+            makeItem({ incidentKey: "BAD-2", ...invalid }),
+          ],
+          nextCursorToken: "should-not-commit",
+          advanceCursor: true,
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(err.reason, "invalid_input");
 
-        assert.strictEqual((yield* store.listWorkItems({ projectId: PROJECT_ALPHA })).length, 0);
-        assert.isTrue(
-          Option.isNone(yield* store.getCursor(PROJECT_ALPHA, "factory.intake.sentry")),
-        );
-        assert.strictEqual((yield* store.listCursors({ projectId: PROJECT_ALPHA })).length, 0);
-      }).pipe(Effect.provide(makeTestLayer())),
+      assert.strictEqual((yield* store.listWorkItems({ projectId: PROJECT_ALPHA })).length, 0);
+      assert.isTrue(Option.isNone(yield* store.getCursor(PROJECT_ALPHA, "factory.intake.sentry")));
+      assert.strictEqual((yield* store.listCursors({ projectId: PROJECT_ALPHA })).length, 0);
+    }).pipe(Effect.provide(makeTestLayer())),
   );
 
-  it.effect(
-    "R2-S2-15: coalesces Bugsnag initial:error:<id> fallback webhook with timestamped poll item into 1 work item",
-    () =>
+  it.effect.each([
+    { source: "bugsnag", prefix: "error", incidentKey: "err-55", webhookFirst: true },
+    { source: "bugsnag", prefix: "error", incidentKey: "a".repeat(250), webhookFirst: true },
+    { source: "sentry", prefix: "issue", incidentKey: "b".repeat(250), webhookFirst: false },
+    {
+      source: "sentry",
+      prefix: "issue",
+      incidentKey: "c".repeat(250),
+      webhookFirst: true,
+      legacy: true,
+    },
+  ])(
+    "coalesces $source fallback and timestamped occurrences (webhook first: $webhookFirst)",
+    ({ source, prefix, incidentKey, webhookFirst, legacy }) =>
       Effect.gen(function* () {
         yield* runIntakeMigrations();
         const store = yield* IntakeStorePort;
-
-        // Webhook arrives first with fallback occurrenceKey `initial:error:err-55`.
-        const first = yield* store.ingestBatchAtomic({
-          projectId: PROJECT_ALPHA,
-          pluginName: "factory.intake.bugsnag",
-          items: [
-            makeItem({
-              source: "bugsnag",
-              incidentKey: "err-55",
-              occurrenceKey: "initial:error:err-55",
-              trigger: "first_seen",
-            }),
-          ],
-        });
+        const webhook = `initial:${prefix}:${incidentKey}`;
+        const poll = "initial:2026-12-08T10:00:00.000Z";
+        const ingest = (occurrenceKey: string) =>
+          store.ingestBatchAtomic({
+            projectId: PROJECT_ALPHA,
+            pluginName: `factory.intake.${source}`,
+            items: [makeItem({ source, incidentKey, occurrenceKey })],
+          });
+        const first = yield* ingest(legacy ? webhook.slice(0, 256) : webhookFirst ? webhook : poll);
         assert.strictEqual(first.createdCount, 1);
-
-        // Poll arrives second with `initial:2026-12-08T10:00:00.000Z` -> MUST coalesce to 1 item!
-        const second = yield* store.ingestBatchAtomic({
-          projectId: PROJECT_ALPHA,
-          pluginName: "factory.intake.bugsnag",
-          items: [
-            makeItem({
-              source: "bugsnag",
-              incidentKey: "err-55",
-              occurrenceKey: "initial:2026-12-08T10:00:00.000Z",
-              trigger: "first_seen",
-            }),
-          ],
-        });
+        const second = yield* ingest(webhookFirst ? poll : webhook);
         assert.strictEqual(second.createdCount, 0);
         assert.strictEqual(second.deduplicatedCount, 1);
 
         const items = yield* store.listWorkItems({ projectId: PROJECT_ALPHA });
         assert.strictEqual(items.length, 1);
         assert.strictEqual(items[0]!.occurrenceCount, 2);
+        assert.lengthOf(yield* store.claimPendingOutbox({ limit: 2 }), 1);
       }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  // A claim from before this boot belongs to a dead process (one server per home). Once its step's
+  // receipt is settled, replaying it sends no turn, so it need not wait out the stale timeout.
+  it.effect.each([
+    { name: "orphaned by a restart", early: true },
+    { name: "claimed by this process", claimedAtMs: 350, early: false },
+    { name: "run checkpointed since boot", runUpdatedAtMs: 350, early: false },
+    { name: "receipt not yet settled", dispatch: "dispatched", early: false },
+    { name: "turn completed", dispatch: "completed", early: false },
+    { name: "debit still pending", debitPending: 1, early: false },
+    { name: "option omitted", omitted: true, early: false },
+  ] as const)(
+    "reclaims a dead claim early only once its step's receipt is settled ($name)",
+    (test) => {
+      const claimedAtMs = "claimedAtMs" in test ? test.claimedAtMs : 100;
+      return Effect.gen(function* () {
+        yield* runIntakeMigrations();
+        yield* runWorkflowCompositionMigrations();
+        yield* runInterpreterMigrations();
+        yield* runFactoryExecutionMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* IntakeStorePort;
+        yield* store.ingestBatchAtomic({
+          projectId: PROJECT_ALPHA,
+          pluginName: "factory.intake.sentry",
+          items: [makeItem()],
+        });
+        const [claimed] = yield* store.claimPendingOutbox({ limit: 1, nowMs: claimedAtMs });
+        const [outbox] = yield* sql<{ workflow_name: string; idempotency_key: string }>`
+          SELECT workflow_name, idempotency_key FROM factory_intake_outbox`;
+        yield* sql`INSERT INTO factory_workflow_starter_runs
+          (run_id, workflow_name, version, idempotency_key, project_id, status, started_at_ms)
+          VALUES ('outer', ${outbox!.workflow_name}, 1, ${outbox!.idempotency_key},
+            ${PROJECT_ALPHA}, 'pending', 100)`;
+        yield* sql`INSERT INTO factory_execution_correlations
+          (correlation_id, project_id, request_id, outer_run_id, interpreted_run_id, status,
+           created_at_ms, updated_at_ms)
+          VALUES ('corr', ${PROJECT_ALPHA}, 'request', 'outer', 'interp', 'running', 100, 100)`;
+        yield* sql`INSERT INTO factory_interpreter_runs
+          (run_id, project_id, workflow_id, version, canonical_sha256, template_pins_json,
+           node_ids_json, definition_snapshot_json, input_json, idempotency_key, status,
+           current_node_id, completed_node_ids_json, execution_context_json, pinned_at_ms,
+           started_at_ms, updated_at_ms)
+          VALUES ('interp', ${PROJECT_ALPHA}, ${outbox!.workflow_name}, 1, ${"a".repeat(64)}, '{}',
+            '["build"]', '{}', '{}', 'interp', 'running', 'build', '[]', '{}', 100, 100,
+            ${"runUpdatedAtMs" in test ? test.runUpdatedAtMs : 100})`;
+        const dispatch = "dispatch" in test ? test.dispatch : "interrupted";
+        yield* sql`INSERT INTO factory_dispatch_outbox
+          (dispatch_id, correlation_id, node_id, step_id, attempt_id, provider_family, model,
+           status, project_id, request_id, input_digest, settled_at_ms, debit_pending,
+           created_at_ms, updated_at_ms)
+          VALUES ('disp', 'corr', 'build', 'build', 'interp:build', 'codex', 'gpt-5-codex',
+            ${dispatch}, ${PROJECT_ALPHA}, 'request', 'digest',
+            ${dispatch === "dispatched" ? null : 110},
+            ${"debitPending" in test ? test.debitPending : 0}, 100, 110)`;
+        const claim = (nowMs: number) =>
+          store.claimPendingOutbox({
+            limit: 1,
+            nowMs,
+            reclaimBeforeMs: nowMs,
+            ...("omitted" in test ? {} : { orphanedBeforeMs: 300 }),
+          });
+        const early = yield* claim(400);
+        if (test.early) {
+          assert.strictEqual(early[0]?.outboxId, claimed!.outboxId);
+          assert.strictEqual(early[0]?.attempts, 2);
+          assert.strictEqual(early[0]?.claimedAtMs, 400);
+          return;
+        }
+        assert.deepStrictEqual(early, []);
+        const [row] = yield* sql<{ claimed_at_ms: number; attempts: number }>`
+          SELECT claimed_at_ms, attempts FROM factory_intake_outbox`;
+        assert.deepStrictEqual(row, { claimed_at_ms: claimedAtMs, attempts: 1 });
+        if (dispatch === "dispatched") {
+          yield* sql`UPDATE factory_dispatch_outbox SET status='interrupted', settled_at_ms=110`;
+          assert.strictEqual((yield* claim(401))[0]?.attempts, 2);
+          return;
+        }
+        // The stale timeout still reclaims it as before.
+        assert.strictEqual((yield* claim(claimedAtMs + 60_001))[0]?.attempts, 2);
+      }).pipe(Effect.provide(makeTestLayer({ staleClaimTimeoutMs: 60_000 })));
+    },
   );
 });

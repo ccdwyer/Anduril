@@ -2818,6 +2818,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  // A builder's thread/start also carries the features it runs with switched off.
+  const withBuilderThreadConfig = (
+    entry: CodexReplay.CodexAppServerReplayEntry,
+  ): CodexReplay.CodexAppServerReplayEntry => {
+    if (entry.type === "runtime_exit" || !Predicate.isObject(entry.frame)) return entry;
+    const frame = entry.frame as { method?: unknown; params?: { config?: object } };
+    if (frame.method !== "thread/start" || frame.params === undefined) return entry;
+    const off = Object.fromEntries(BUILDER_CODEX_FEATURES_OFF.map((key) => [key, false]));
+    return {
+      ...entry,
+      frame: { ...frame, params: { ...frame.params, config: { ...frame.params.config, ...off } } },
+    };
+  };
+
   // D9 Condition 3 (Fable 2026-12-07 20:42 UTC): a builder's thread switches off every server in
   // its Codex config but T3's, and does not start when it cannot read or switch one off.
   const builderMcpScenario = (
@@ -2854,7 +2868,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             },
             { type: "emit_inbound", label: "config/read", frame: { id: 2, ...configRead } },
             ...("result" in configRead
-              ? preamble.slice(3, 5).map((entry) => withReplayRequestId(entry, 3))
+              ? preamble
+                  .slice(3, 5)
+                  .map((entry) => withReplayRequestId(entry, 3))
+                  .map((entry) => (builder === null ? entry : withBuilderThreadConfig(entry)))
               : []),
           ],
         }),
@@ -2911,6 +2928,43 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.isDefined(stock[0]?.config["mcp_servers.envprobe.env.T3CODE_THREAD_ID"]);
     }),
   );
+
+  // Builder containment R2/R4: model work Factory did not reserve or price stays off on a builder
+  // whatever the user's ~/.codex/config.toml turns on; a stock thread keeps the user's config.
+  const BUILDER_CODEX_FEATURES_OFF = [
+    "features.multi_agent",
+    "features.multi_agent_v2",
+    "agents.enabled",
+    "features.memories",
+    "features.hooks",
+    "features.goals",
+    "features.plugins",
+    "features.apps",
+    "features.image_generation",
+  ];
+  it.effect("switches off subagents, memories, hooks, goals and plugins in a builder's thread", () =>
+    Effect.gen(function* () {
+      const requests: Array<{ readonly config: Record<string, unknown> }> = [];
+      yield* builderMcpScenario("builder-features-off", { result: builderServers }, requests);
+      for (const key of BUILDER_CODEX_FEATURES_OFF) {
+        assert.strictEqual(requests[0]?.config[key], false, key);
+      }
+      const stock: Array<{ readonly config: Record<string, unknown> }> = [];
+      yield* builderMcpScenario("builder-features-stock", { result: builderServers }, stock, null);
+      for (const key of BUILDER_CODEX_FEATURES_OFF) {
+        assert.notProperty(stock[0]?.config ?? {}, key);
+      }
+    }),
+  );
+
+  it("starts a builder's app-server with the same features off, after its launch arguments", () => {
+    const args = CodexAdapterV2.codexBuilderAppServerArgs(["app-server", "-c", "features.memories=true"]);
+    assert.deepStrictEqual(args.slice(0, 3), ["app-server", "-c", "features.memories=true"]);
+    for (const key of BUILDER_CODEX_FEATURES_OFF) {
+      assert.include(args, `${key}=false`);
+      assert.isAbove(args.lastIndexOf(`${key}=false`), args.indexOf("features.memories=true"));
+    }
+  });
 
   it.effect("does not start a builder's thread when its MCP config cannot be read", () =>
     Effect.gen(function* () {

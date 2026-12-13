@@ -38,8 +38,8 @@ const seed = Effect.gen(function* () {
   ]) {
     yield* sql`
       INSERT INTO factory_attempts (
-        attempt_id, request_id, run_id, step_id, lease_fence, label, updated_at
-      ) VALUES (${attemptId}, 'request:1', 'run:1', ${stepId}, 1, 'Child', 0)
+        attempt_id, request_id, run_id, step_id, lease_fence, label, updated_at, turn_open, turn_epoch
+      ) VALUES (${attemptId}, 'request:1', 'run:1', ${stepId}, 1, 'Child', 0, 1, 1)
     `;
     yield* sql`
       INSERT INTO factory_turns (attempt_id, native_turn_ref, turn_epoch)
@@ -58,7 +58,7 @@ const seed = Effect.gen(function* () {
         expected_intent_revision, received_at, delivery_state, target_attempt_id,
         delivery_id, delivery_turn_epoch
       ) VALUES (
-        ${commandId}, ${JSON.stringify({ content: CORRECTION })}, 'request:1', 'pm:alice', 'steer', 'step:build', ${attemptId},
+        ${commandId}, ${JSON.stringify({ content: CORRECTION })}, 'request:1', 'pm:alice',  'steer', ${attemptId === "attempt:1" ? `step:${threadId}` : "step:thread-other"}, ${attemptId},
         0, '2026-12-06T00:00:00.000Z', 'routed', ${attemptId}, ${`${commandId}#1`}, 1
       )
     `;
@@ -109,7 +109,7 @@ interface OfferGate {
 }
 
 /** A stock session whose frames the test sends one at a time, each seen before the next. */
-const openScripted = (gate?: OfferGate) =>
+const openScripted = (gate?: OfferGate, recipient: string = threadId) =>
   Effect.gen(function* () {
     const frames = yield* Queue.unbounded<SDKMessage, Cause.Done>();
     const seen = yield* Queue.unbounded<SDKMessage>();
@@ -140,7 +140,7 @@ const openScripted = (gate?: OfferGate) =>
     } as unknown as ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape;
     const runner = (yield* ClaudeSteerObserver.makeObserver)(stock);
     const observed = yield* runner.open({
-      threadId,
+      threadId: recipient,
     } as unknown as ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput);
     const reading = yield* observed.messages.pipe(
       Stream.runForEach((message) => Queue.offer(seen, message)),
@@ -202,6 +202,7 @@ const withObserver = <A, E, R>(body: (calls: Array<unknown>) => Effect.Effect<A,
       attemptRegistered: unused,
       settleEndedContinuations: unused,
       carryReleased: unused,
+      endDeadSessionTies: unused,
     }),
   );
   return seed.pipe(
@@ -1065,4 +1066,25 @@ it.effect(
         );
       }
     }),
+);
+
+it.effect("ignores another thread's echo and reports a superseded attempt's echo as late", () =>
+  withObserver((calls) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const session = yield* openScripted();
+      yield* proveOn(session);
+      yield* session.offer(steer("steer-1", "command:a"));
+      const other = yield* openScripted(undefined, "thread-other");
+      yield* other.emit(echo("steer-1"));
+      assert.deepEqual(yield* ties, [{ command_id: "command:a", state: "offered" }]);
+      yield* sql`UPDATE factory_attempts SET active = 0 WHERE attempt_id = 'attempt:1'`;
+      yield* Effect.flip(session.offer(steer("steer-2", "command:b")));
+      yield* session.emit(echo("steer-1"));
+      assert.deepEqual(session.offered, ["own-0", "steer-1"]);
+      assert.deepEqual(yield* handedAtTurnEnd(calls), [
+        { late: "command:a#1", reason: "ran_after_turn" },
+      ]);
+    }),
+  ),
 );

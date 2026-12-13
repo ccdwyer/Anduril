@@ -203,18 +203,31 @@ const make = Effect.fn("OutcomeReporter.make")(function* (options: OutcomeReport
       }
       baselineMeanCostUsd = computeMean(preRuns.map((run) => run.total_cost_usd));
     } else if (Option.isSome(clusterRunsOpt) && clusterRunsOpt.value.runs.length > 0) {
+      // A split can hide previously mined members. Preserve the original cohort's
+      // aggregate baseline without returning protected runs through the mining port.
+      const tables = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_failure_cluster_runs'
+      `.pipe(Effect.mapError(mapStoreError("Inspect cluster baseline")));
+      const [cohort] =
+        tables.length === 0
+          ? []
+          : yield* sql<{
+              readonly run_count: number;
+              readonly mean_cost: number;
+            }>`
+        SELECT COUNT(*) AS run_count, AVG(json_extract(r.outcome_json, '$.totalCostUsd')) AS mean_cost
+        FROM factory_failure_cluster_runs r
+        JOIN factory_eval_split_members sm ON sm.entity_kind = 'run' AND sm.entity_id = r.run_id
+        WHERE r.project_id = ${proposal.projectId} AND r.cluster_id = ${proposal.clusterId}
+          AND sm.manifest_id = ${proposal.splitManifestId}
+      `.pipe(Effect.mapError(mapStoreError("Read split cluster baseline")));
       const { runs } = clusterRunsOpt.value;
-      baselineRunCount = runs.length;
-      const recurredCount =
-        targetSignature !== null
-          ? runs.filter((run) =>
-              run.failureSignatures.some(
-                (sig) => normalizeFailureSignature(sig) === targetSignature,
-              ),
-            ).length
-          : 0;
-      baselineRecurrenceRate = recurredCount / baselineRunCount;
-      baselineMeanCostUsd = computeMean(runs.map((run) => run.totalCostUsd));
+      baselineRunCount = cohort && cohort.run_count > 0 ? cohort.run_count : runs.length;
+      baselineRecurrenceRate = 1;
+      baselineMeanCostUsd =
+        cohort && cohort.run_count > 0
+          ? cohort.mean_cost
+          : computeMean(runs.map((run) => run.totalCostUsd));
     } else if (Option.isSome(latestEvalOpt)) {
       baselineRunCount = latestEvalOpt.value.matchedCaseCount;
       baselineRecurrenceRate = 0;
@@ -240,6 +253,14 @@ const make = Effect.fn("OutcomeReporter.make")(function* (options: OutcomeReport
     `.pipe(Effect.mapError(mapStoreError("Query canary verdicts for outcome report")));
 
     const promotedRunCount = verdicts.length;
+    // New verdicts may arrive after getRollout, but previously counted runs must be present.
+    if (promotedRunCount < rollout.runCount) {
+      return yield* new FactoryImprovementError({
+        reason: "store",
+        projectId: proposal.projectId,
+        message: `Found only ${promotedRunCount} of ${rollout.runCount} verdicts for rollout ${input.rolloutId}.`,
+      });
+    }
     const promotedRecurredCount = verdicts.filter(
       (entry) => entry.failure_signature_recurred === 1,
     ).length;

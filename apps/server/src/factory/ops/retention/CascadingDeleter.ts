@@ -675,7 +675,17 @@ const make = Effect.fn("CascadingDeleter.make")(function* (options: CascadingDel
 
         if (txRes.shouldDeleteBlob) {
           if (Option.isSome(blobBackend)) {
-            yield* blobBackend.value.deleteBlob(contentSha256).pipe(Effect.mapError(storeError));
+            const [hasSnapshots] = yield* sql`
+              SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'factory_snapshots'
+            `.pipe(Effect.mapError(storeError));
+            const sharedWithSnapshot =
+              hasSnapshots !== undefined &&
+              (yield* sql`
+                SELECT 1 FROM factory_snapshots WHERE frame_sha256 = ${contentSha256} LIMIT 1
+              `.pipe(Effect.mapError(storeError))).length > 0;
+            if (!sharedWithSnapshot) {
+              yield* blobBackend.value.deleteBlob(contentSha256).pipe(Effect.mapError(storeError));
+            }
           }
           if (options.evidenceDir !== undefined && SHA256_HEX_RE.test(contentSha256)) {
             const localPath = NodePath.join(NodePath.resolve(options.evidenceDir), contentSha256);

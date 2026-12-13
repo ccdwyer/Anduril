@@ -65,6 +65,7 @@ import * as IssueService from "./issue/IssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
+import * as QueueRuntime from "./factory/distributed/QueueRuntime.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
@@ -204,6 +205,7 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
 import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
+import * as MobileDeliveryHttp from "./factory/mobileDelivery/MobileDeliveryHttp.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
 import * as ConnectReachability from "./cloud/ConnectReachability.ts";
@@ -441,7 +443,7 @@ const layerPlatformServices = DocumentText.layer.pipe(
   ),
 );
 
-const layerPersistence = Layer.empty.pipe(Layer.provideMerge(SqlitePersistence.layerConfig));
+const layerPersistence = QueueRuntime.layer.pipe(Layer.provideMerge(SqlitePersistence.layerConfig));
 
 const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer));
 
@@ -945,8 +947,11 @@ const layerMakeRoutes = Layer.mergeAll(
       ServerHttp.layerFactoryDAuthoringRoutes,
       ServerHttp.layerFactoryEOpsRoutes,
       ServerHttp.layerFactoryLiveViewingRoutes,
+      ServerHttp.layerFactoryMemberRoutes,
+      ServerHttp.layerFactoryDistributedWorkerRoutes,
     ),
     GuestHttp.layer,
+    MobileDeliveryHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,

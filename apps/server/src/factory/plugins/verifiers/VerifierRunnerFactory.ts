@@ -3,8 +3,12 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeOS from "node:os";
+import * as NodeUtil from "node:util";
 
 import {
+  ArtifactId,
+  SteeringAuthorId,
   TrimmedNonEmptyString,
   VerdictId,
   type BlockedCause,
@@ -14,10 +18,13 @@ import {
   type VerifierRunInput,
   type VerifierRunOutput,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
+import type { IdeationEngine, ScreenshotAnnotationRecord } from "../../ideation/IdeationEngine.ts";
 import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
 import { VerdictPort, VerdictPortError } from "../../b2/ports/VerdictPort.ts";
 import {
@@ -25,6 +32,14 @@ import {
   type VerifierExecutionContext,
   type VerifierPluginRunner,
 } from "../host/VerifierLauncher.ts";
+import {
+  LSOF_BIN,
+  lsofListenerArgs,
+  singleListenerPid,
+  type FreshMobileBuild,
+  type MobileBuildRecipe,
+} from "./MobileBuild.ts";
+import { parseButtonAction, recordedScreenText, type ScreenText } from "./VerifierAssertions.ts";
 import {
   AndroidEmulatorDriver,
   makeAdbAndroidEmulatorDriver,
@@ -68,6 +83,7 @@ import {
   layerLiveWebTargetInspector,
   type WebAnnotationMark,
   type WebCriterionEvaluator,
+  type WebMarkDisposition,
   type WebMarkEvaluator,
 } from "./web/WebVerifierPlugin.ts";
 
@@ -80,6 +96,7 @@ export type CandidateValidationFailureReason =
   | "missing_candidate_manifest"
   | "missing_candidate_build"
   | "missing_frozen_criteria"
+  | "unsupported_scenario"
   | "driver_unavailable";
 
 export interface CandidateValidationResult {
@@ -327,28 +344,27 @@ const makeBlockedRunOutput = (
  * Returns a runner that always reports `executed: false`, `verdict: "blocked"`,
  * `blockedCause: "driver_unavailable"` for T2 Honest Failure controls.
  */
-const makeUnavailableVerifierRunner = (
+export const makeUnavailableVerifierRunner = (
   manifest: PluginManifest,
   platform: CriterionPlatform,
-  detail?: string,
+  reviewStore: ProductionVerifierRunnersOptions["reviewStore"],
 ): VerifierPluginRunner => ({
   manifest,
-  run: (runInput, ctx) =>
-    Clock.currentTimeMillis.pipe(
-      Effect.map((recordedAtMs) =>
-        makeBlockedRunOutput(
-          manifest,
-          platform,
-          runInput,
-          ctx,
-          "driver_unavailable",
-          "driver_unavailable",
-          detail ??
-            `Verifier driver for ${manifest.name} is disabled or unavailable on this worker.`,
-          recordedAtMs,
-        ),
-      ),
-    ),
+  run: Effect.fn("VerifierRunnerFactory.unavailable")(function* (runInput, ctx) {
+    const detail = `Verifier driver for ${manifest.name} is disabled or unavailable on this worker.`;
+    const review = yield* pendingReview(reviewStore, runInput, ctx);
+    if (review) yield* review.record([], ctx.verifyAuthority, detail);
+    return makeBlockedRunOutput(
+      manifest,
+      platform,
+      runInput,
+      ctx,
+      "driver_unavailable",
+      "driver_unavailable",
+      detail,
+      yield* Clock.currentTimeMillis,
+    );
+  }),
 });
 
 const resolveBoundSecrets = (
@@ -376,8 +392,17 @@ export interface ProductionWebRunnerOptions {
   readonly serveImmutableBuildDir?: boolean;
   /** Relative build output directory inside the leased worktree (default: `"dist"`). */
   readonly buildOutputDir?: string;
-  /** When `true`, executes the validated preset `buildCommand` inside the leased worktree if the build output dir is not yet populated (`H-8`). */
+  /** When enabled, build from a disposable checkout of the manifest commit, never from builder files. */
   readonly runPresetBuildCommand?: boolean;
+  readonly onVerifiedBuild?: (input: {
+    readonly route: string;
+    readonly requestId: string;
+    readonly runId: string;
+    readonly headRevision: string;
+    readonly buildId: string;
+    readonly buildDir: string;
+    readonly buildDigest: string;
+  }) => Effect.Effect<void, VerifierLauncherError>;
   readonly evaluator?: WebCriterionEvaluator;
   readonly markEvaluator?: WebMarkEvaluator;
   readonly marksResolver?: (
@@ -404,6 +429,12 @@ export interface ProductionAndroidRunnerOptions {
 }
 
 export interface ProductionVerifierRunnersOptions {
+  readonly reviewStore?: Pick<
+    IdeationEngine["Service"],
+    "listScreenshotAnnotations" | "recordAnnotationDispositions" | "getSessionByRequest"
+  >;
+  /** Reads the proof a reviewer marked; the isolated verifier itself may only record. */
+  readonly reviewProof?: Pick<ArtifactStorePort["Service"], "get" | "listByRequest" | "readBytes">;
   /** Enable `factory.verifier.web` runner (default: true). */
   readonly enableWeb?: boolean;
   /** Enable `factory.verifier.ios` runner (default: true). */
@@ -433,15 +464,26 @@ export interface ProductionVerifierRunners {
   readonly get: (pluginName: string) => VerifierPluginRunner | undefined;
 }
 
-const ALLOWED_WEB_BUILD_BINARIES = new Set(["pnpm", "npm", "yarn", "bun", "npx", "node", "vite"]);
-const SHELL_META_RE = /[;&|`$<>()\\\n\r]/;
+const ALLOWED_WEB_BUILD_BINARIES = new Set(["pnpm", "npm", "yarn", "bun", "node", "vite"]);
+const SHELL_META_RE = /[\0;&|`$<>()\\\n\r]/;
 const WEB_BUILD_TIMEOUT_MS = 180_000;
 
-const parseSafeBuildArgv = (
+export const parseWebBuildCommand = (
   command: string,
-): { readonly binary: string; readonly args: ReadonlyArray<string> } | null => {
+): {
+  readonly binary: string;
+  readonly args: ReadonlyArray<string>;
+  readonly restore: boolean;
+} | null => {
   const trimmed = command.trim();
-  if (trimmed.length === 0 || trimmed === "true" || SHELL_META_RE.test(trimmed)) {
+  // Recognize one locked recipe. Neither step is passed to a shell.
+  if (trimmed === "npm ci && npm run build") {
+    return { binary: "npm", args: ["run", "build"], restore: true };
+  }
+  if (
+    SHELL_META_RE.test(trimmed) ||
+    /^(npm|pnpm|yarn|bun)\s+(i|ci|install|add|exec|dlx|x)(\s|$)/.test(trimmed)
+  ) {
     return null;
   }
   const parts = trimmed.split(/\s+/).filter((part) => part.length > 0);
@@ -449,58 +491,850 @@ const parseSafeBuildArgv = (
   if (binary === undefined || !ALLOWED_WEB_BUILD_BINARIES.has(binary)) {
     return null;
   }
-  return { binary, args: parts.slice(1) };
+  return { binary, args: parts.slice(1), restore: false };
 };
 
 const buildWebBuildEnv = (repoPath: string): NodeJS.ProcessEnv => ({
-  PATH: process.env.PATH ?? "/usr/bin:/bin",
+  PATH: (process.env.PATH ?? "/usr/bin:/bin")
+    .split(NodePath.delimiter)
+    .filter(
+      (path) => NodePath.isAbsolute(path) && !path.split(NodePath.sep).includes("node_modules"),
+    )
+    .join(NodePath.delimiter),
   HOME: repoPath,
-  TMPDIR: process.env.TMPDIR ?? "/tmp",
+  TMPDIR: repoPath,
+  TZ: "UTC",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_NO_REPLACE_OBJECTS: "1",
   NODE_ENV: "production",
   CI: "1",
 });
 
-const runValidatedPresetBuild = (
+// HEAD by itself says nothing about the source files in a mutable builder workspace.
+// A shallow transport clone keeps the builder object store out of the checkout.
+// Keep the checkout until the verified preview has been staged, even on cancellation.
+const snapshotCandidate = Effect.fn("VerifierRunnerFactory.snapshotCandidate")(function* (
   repoPath: string,
-  buildCommand: string,
-): Effect.Effect<{ readonly ok: true } | { readonly ok: false; readonly detail: string }> => {
-  const parsed = parseSafeBuildArgv(buildCommand);
-  if (parsed === null) {
-    return Effect.succeed({
-      ok: false as const,
-      detail: `Refusing unsafe or unsupported preset buildCommand "${buildCommand}".`,
-    });
-  }
-  const env = buildWebBuildEnv(repoPath);
-  return Effect.callback((resume) => {
+  revision: string,
+) {
+  const root = yield* Effect.acquireRelease(
+    Effect.tryPromise({
+      try: () => NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "factory-web-proof-")),
+      catch: () => null,
+    }),
+    (path) =>
+      Effect.tryPromise({
+        try: () => NodeFS.promises.rm(path, { recursive: true, force: true, maxRetries: 3 }),
+        catch: () => null,
+      }).pipe(
+        Effect.catch(() =>
+          Effect.logWarning("Could not remove temporary web verification checkout", { path }),
+        ),
+      ),
+  );
+  return yield* Effect.tryPromise({
+    try: async (signal) => {
+      const snapshot = NodePath.join(root, "candidate");
+      await NodeFS.promises.mkdir(NodePath.join(root, "home"));
+      const git = async (cwd: string, args: string[]) =>
+        NodeUtil.promisify(NodeChildProcess.execFile)(
+          "git",
+          ["-c", "core.hooksPath=/dev/null", ...args],
+          {
+            cwd,
+            env: {
+              ...buildWebBuildEnv(root),
+              GIT_ALLOW_PROTOCOL: "file",
+            },
+            signal,
+            timeout: 30_000,
+            encoding: "utf8",
+          },
+        );
+      const source = await NodeFS.promises.realpath(repoPath);
+      const { stdout } = await git(source, ["rev-parse", "HEAD"]);
+      if (stdout.trim() !== revision) throw new Error("Candidate HEAD changed");
+      await git(root, [
+        "clone",
+        "--quiet",
+        "--no-local",
+        "--depth=1",
+        "--no-tags",
+        "--no-checkout",
+        "--",
+        source,
+        snapshot,
+      ]);
+      await git(snapshot, ["checkout", "--quiet", "--detach", revision, "--"]);
+      await git(snapshot, ["remote", "remove", "origin"]);
+      return await NodeFS.promises.realpath(snapshot);
+    },
+    catch: () => null,
+  });
+});
+
+interface BuildStepFailure {
+  readonly status: "failed" | "blocked";
+  readonly detail: string;
+}
+
+const blockedStep = (detail: string): BuildStepFailure => ({ status: "blocked", detail });
+
+const runBuildStep = (
+  repoPath: string,
+  binary: string,
+  args: readonly string[],
+  restoring: boolean,
+): Effect.Effect<BuildStepFailure | null> =>
+  Effect.callback((resume) => {
     const child = NodeChildProcess.execFile(
-      parsed.binary,
-      [...parsed.args],
+      binary,
+      [...args],
       {
         cwd: repoPath,
-        env,
-        timeout: WEB_BUILD_TIMEOUT_MS,
+        env: buildWebBuildEnv(NodePath.join(NodePath.dirname(repoPath), "home")),
+        timeout: restoring ? 60_000 : WEB_BUILD_TIMEOUT_MS,
+        killSignal: "SIGKILL",
         maxBuffer: 8 * 1024 * 1024,
         encoding: "utf8",
       },
-      (error, _stdout, stderr) => {
-        if (error === null) {
-          resume(Effect.succeed({ ok: true as const }));
-          return;
+      (error, stdout, stderr) => {
+        if (!error) return resume(Effect.succeed(null));
+        // Process output and command arguments may contain credentials. Persist only known diagnostics.
+        const stage = restoring ? "Dependency restore" : "Web build";
+        const log = stderr + "\n" + stdout;
+        const fail = (detail: string, status: BuildStepFailure["status"] = "blocked") =>
+          resume(Effect.succeed({ status, detail }));
+        if (error.code === "ENOENT")
+          return fail(`${stage} could not start. Install ${binary} on the verification worker.`);
+        if (error.killed || error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+          return fail(
+            `${stage} exceeded the worker time or output limit. Reduce output and check for stalled commands.`,
+          );
+        if (restoring) {
+          return fail(
+            /in sync|EUSAGE|Invalid:|Missing:/.test(log)
+              ? "Dependency restore failed. Regenerate package-lock.json from package.json and commit both together."
+              : "Dependency restore failed. Check the locked packages and worker registry access. Install scripts are disabled.",
+          );
         }
-        resume(
-          Effect.succeed({
-            ok: false as const,
-            detail: `Preset buildCommand "${buildCommand}" failed: ${(stderr ?? error.message).trim().slice(0, 500)}`,
-          }),
+        if (
+          /MODULE_NOT_FOUND|Cannot find (module|package)|command not found|: not found|could not resolve/i.test(
+            log,
+          )
+        )
+          return fail(
+            "Build dependency unavailable. Commit package.json and package-lock.json and use npm ci && npm run build. Builder node_modules are excluded.",
+          );
+        return fail(
+          `Web build failed (exit ${error.code ?? error.signal ?? "unknown"}). Reproduce the preset in a clean checkout of the pinned commit.`,
+          "failed",
         );
       },
     );
     return Effect.sync(() => {
-      child.kill("SIGTERM");
+      child.kill("SIGKILL");
     });
   });
-};
+
+const runValidatedPresetBuild = Effect.fn("VerifierRunnerFactory.runValidatedPresetBuild")(
+  function* (repoPath: string, buildCommand: string, outputDir: string) {
+    const parsed = parseWebBuildCommand(buildCommand);
+    if (!parsed) {
+      return blockedStep(
+        "Unsupported build command. Use a single build command or npm ci && npm run build for locked dependencies.",
+      );
+    }
+    if (parsed.restore) {
+      for (const name of ["package.json", "package-lock.json"]) {
+        const regular = yield* Effect.promise(() =>
+          NodeFS.promises.lstat(NodePath.join(repoPath, name)).then(
+            (stat) => stat.isFile(),
+            () => false,
+          ),
+        );
+        if (!regular)
+          return blockedStep(
+            `Dependency restore requires a committed ${name} file in the project root. Commit it and rebuild.`,
+          );
+      }
+      const failure = yield* runBuildStep(
+        repoPath,
+        "npm",
+        ["ci", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"],
+        true,
+      );
+      if (failure) return failure;
+      if (
+        yield* Effect.promise(() =>
+          NodeFS.promises.lstat(outputDir).then(
+            () => true,
+            (err: NodeJS.ErrnoException) => err.code !== "ENOENT",
+          ),
+        )
+      ) {
+        return blockedStep(
+          "Dependency restore populated the build output. Choose an unused output directory and rebuild.",
+        );
+      }
+    }
+    return yield* runBuildStep(repoPath, parsed.binary, parsed.args, false);
+  },
+);
+
+const isUnusedOutputDir = (root: string, buildDir: string) =>
+  Effect.tryPromise({
+    try: async () => {
+      let current = root;
+      for (const segment of NodePath.relative(root, buildDir).split(NodePath.sep)) {
+        current = NodePath.join(current, segment);
+        const stat = await NodeFS.promises.lstat(current).catch((cause: NodeJS.ErrnoException) => {
+          if (cause.code !== "ENOENT") throw cause;
+          return null;
+        });
+        if (!stat) return true;
+        if (!stat.isDirectory()) return false;
+      }
+      return false;
+    },
+    catch: () => null,
+  }).pipe(Effect.orElseSucceed(() => false));
+
+// Builds the preset in a throwaway checkout of revision and discards the output.
+export const runPresetBuildAtRevision = Effect.fn("VerifierRunnerFactory.runPresetBuildAtRevision")(
+  function* (repoPath: string, revision: string, buildCommand: string, outputDir: string) {
+    const snapshot = yield* snapshotCandidate(repoPath, revision).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    if (!snapshot)
+      return blockedStep("Could not check out the pinned candidate commit for verification.");
+    const buildDir = NodePath.resolve(snapshot, outputDir.trim() || "dist");
+    if (buildDir === snapshot || !buildDir.startsWith(`${snapshot}${NodePath.sep}`))
+      return blockedStep(
+        `Candidate build output directory "${outputDir}" escapes candidate workspace root.`,
+      );
+    if (!(yield* isUnusedOutputDir(snapshot, buildDir)))
+      return blockedStep(
+        "A clean build requires an unused output directory. Remove tracked output or links from the commit, or select a new directory.",
+      );
+    return (
+      (yield* runValidatedPresetBuild(snapshot, buildCommand, buildDir)) ?? {
+        status: "passed" as const,
+      }
+    );
+  },
+  Effect.scoped,
+);
+
+const MOBILE_BUILD_BINARIES = new Set([
+  "./gradlew",
+  "gradle",
+  "xcodebuild",
+  "npx",
+  "expo",
+  "eas",
+  "node",
+  "npm",
+  "pnpm",
+  "yarn",
+  "bun",
+]);
+const MOBILE_BUILD_TIMEOUT_MS = 30 * 60_000;
+const MOBILE_RESTORE_TIMEOUT_MS = 10 * 60_000;
+// One locked install per package manager, from the lockfile committed at the head. Install
+// scripts never run, and the scrubbed environment passes no registry token.
+const MOBILE_RESTORES: ReadonlyArray<{
+  readonly lockfile: string;
+  readonly unless?: string;
+  readonly binary: string;
+  readonly args: ReadonlyArray<string>;
+}> = [
+  {
+    lockfile: "package-lock.json",
+    binary: "npm",
+    args: ["ci", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"],
+  },
+  {
+    lockfile: "pnpm-lock.yaml",
+    binary: "pnpm",
+    args: ["install", "--frozen-lockfile", "--ignore-scripts"],
+  },
+  {
+    lockfile: "yarn.lock",
+    unless: ".yarnrc.yml",
+    binary: "yarn",
+    args: ["install", "--frozen-lockfile", "--ignore-scripts", "--non-interactive"],
+  },
+  { lockfile: "yarn.lock", binary: "yarn", args: ["install", "--immutable", "--mode=skip-build"] },
+  {
+    lockfile: "bun.lock",
+    binary: "bun",
+    args: ["install", "--frozen-lockfile", "--ignore-scripts"],
+  },
+  {
+    lockfile: "bun.lockb",
+    binary: "bun",
+    args: ["install", "--frozen-lockfile", "--ignore-scripts"],
+  },
+];
+// Toolchain locations the build needs; the server's own environment supplies them.
+const MOBILE_TOOLCHAIN_VARIABLES = [
+  "ANDROID_HOME",
+  "ANDROID_SDK_ROOT",
+  "JAVA_HOME",
+  "DEVELOPER_DIR",
+];
+
+const mobileToolchainEnv = (): NodeJS.ProcessEnv =>
+  Object.fromEntries(
+    MOBILE_TOOLCHAIN_VARIABLES.flatMap((name) => {
+      const value = process.env[name];
+      return value ? [[name, value]] : [];
+    }),
+  );
+
+export interface MobileBuildRefusal {
+  readonly cause: BlockedCause;
+  readonly detail: string;
+}
+
+const gitOutput = (cwd: string, args: ReadonlyArray<string>) =>
+  Effect.promise(() =>
+    NodeUtil.promisify(NodeChildProcess.execFile)(
+      "git",
+      ["-c", "core.hooksPath=/dev/null", ...args],
+      { cwd, timeout: 30_000, encoding: "utf8" },
+    ).then(
+      ({ stdout }) => stdout,
+      () => null,
+    ),
+  );
+
+const runMobileBuildCommand = (
+  cwd: string,
+  binary: string,
+  args: ReadonlyArray<string>,
+  restoring = false,
+  checkout = cwd,
+): Effect.Effect<string | null> =>
+  Effect.flatMap(HostProcess.Platform, (platform) =>
+    Effect.callback<string | null>((resume) => {
+      const env: NodeJS.ProcessEnv = {
+        ...buildWebBuildEnv(NodePath.join(NodePath.dirname(checkout), "home")),
+        NODE_ENV: undefined,
+        ...mobileToolchainEnv(),
+      };
+      const step = restoring ? "dependency restore" : "build";
+      // The head's build runs in its own process group, which ends with it: nothing it starts may
+      // stay behind to answer for the device, or hold its output open.
+      const grouped = platform !== "win32";
+      const child = NodeChildProcess.spawn(binary, [...args], {
+        cwd,
+        env,
+        detached: grouped,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const endGroup = () => {
+        try {
+          if (grouped && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+          else child.kill("SIGKILL");
+        } catch {
+          // The group has already exited.
+        }
+      };
+      let settled = false;
+      const finish = (failure: string | null) => {
+        if (settled) return;
+        settled = true;
+        endGroup();
+        resume(Effect.succeed(failure));
+      };
+      // Build output may contain credentials, so only its size and the kind of failure are kept.
+      let written = 0;
+      const count = (chunk: Buffer) => {
+        written += chunk.length;
+        if (written > 8 * 1024 * 1024)
+          finish(`The ${step} did not finish: it wrote more output than the verifier keeps.`);
+      };
+      child.stdout.on("data", count);
+      child.stderr.on("data", count);
+      child.once("error", (error: NodeJS.ErrnoException) =>
+        finish(
+          error.code === "ENOENT"
+            ? `The ${step} did not run: ${binary} is not installed on the verification worker.`
+            : `The ${step} did not run: ${binary} could not start.`,
+        ),
+      );
+      child.once("exit", (code, signal) => {
+        const exit = code ?? signal ?? "unknown";
+        finish(
+          code === 0
+            ? null
+            : restoring
+              ? `The dependency restore failed (exit ${exit}), so nothing was built. Check that the committed lockfile matches package.json and that the worker can reach the registry; install scripts are off and no registry token is passed.`
+              : `The build failed (exit ${exit}), so nothing was verified. Reproduce it in a clean checkout of the head.`,
+        );
+      });
+      return Effect.sync(() => {
+        settled = true;
+        endGroup();
+      });
+    }),
+  ).pipe(
+    Effect.timeoutOrElse({
+      duration: restoring ? MOBILE_RESTORE_TIMEOUT_MS : MOBILE_BUILD_TIMEOUT_MS,
+      orElse: () =>
+        Effect.succeed(
+          `The ${restoring ? "dependency restore" : "build"} did not finish within ${(restoring ? MOBILE_RESTORE_TIMEOUT_MS : MOBILE_BUILD_TIMEOUT_MS) / 60_000} minutes.`,
+        ),
+    }),
+  );
+
+const BUILD_FILE =
+  /(?:^|\/)(?:package\.json|package-lock\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|\.yarnrc\.yml|bun\.lockb?|\.npmrc|(?:build|settings)\.gradle(?:\.kts)?|gradle\.properties|gradle-wrapper\.properties|gradlew|Podfile(?:\.lock)?|app\.json|app\.config\.[cm]?[jt]s|eas\.json|metro\.config\.[cm]?js|babel\.config\.[cm]?js|project\.pbxproj|contents\.xcworkspacedata)$/;
+const MAX_RECORDED_BUILD_FILES = 200;
+
+// The head's blob of every file the build command names and of the project's build files.
+const buildRecipeAt = Effect.fn("VerifierRunnerFactory.buildRecipeAt")(function* (
+  snapshot: string,
+  head: string,
+  command: ReadonlyArray<string>,
+) {
+  const named = new Set(
+    command.flatMap((part) => {
+      const path = NodePath.posix.normalize(part);
+      return path.startsWith("../") || NodePath.posix.isAbsolute(path) ? [] : [path];
+    }),
+  );
+  const tree = (yield* gitOutput(snapshot, ["ls-tree", "-r", "--full-tree", head])) ?? "";
+  const files = tree.split("\n").flatMap((line) => {
+    const [, type, blob, path] = /^\d+ (\w+) ([0-9a-f]+)\t(.+)$/.exec(line) ?? [];
+    return type === "blob" && path && blob && (named.has(path) || BUILD_FILE.test(path))
+      ? [{ path, blob }]
+      : [];
+  });
+  files.sort((a, b) => Number(named.has(b.path)) - Number(named.has(a.path)));
+  return {
+    command: command.join(" "),
+    files: files.slice(0, MAX_RECORDED_BUILD_FILES),
+    ...(files.length > MAX_RECORDED_BUILD_FILES ? { truncated: true } : {}),
+  } satisfies MobileBuildRecipe;
+});
+
+// The one process listening on the port on this host, or null when none or several do.
+const wdaListenerPid = (port: number) =>
+  Effect.promise(() =>
+    NodeUtil.promisify(NodeChildProcess.execFile)(LSOF_BIN, lsofListenerArgs(port), {
+      timeout: 10_000,
+      encoding: "utf8",
+    }).then(
+      ({ stdout }) => singleListenerPid(stdout),
+      () => null,
+    ),
+  );
+
+/**
+ * Builds the preset at exactly the verified head, in a fresh checkout of committed files, and
+ * returns the artifact it made. Nothing already in a working tree is ever used.
+ */
+export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtHead")(function* (
+  runInput: VerifierRunInput,
+  platform: "android" | "ios",
+  artifactPath: string,
+) {
+  const head = runInput.headRevision;
+  const refuse = (detail: string, cause: BlockedCause = "other"): MobileBuildRefusal => ({
+    cause,
+    detail,
+  });
+  const status = yield* gitOutput(runInput.repoPath, ["status", "--porcelain"]);
+  if (status === null) return refuse("The build did not run: the checkout could not be read.");
+  if (status.trim() !== "")
+    return refuse(
+      `The build did not run: the checkout has uncommitted changes, so a build cannot be tied to head ${head.slice(0, 12)}. Commit or discard them and verify again.`,
+    );
+  if ((yield* gitOutput(runInput.repoPath, ["rev-parse", "HEAD"]))?.trim() !== head)
+    return refuse(
+      `The build did not run: the checkout is not at the head being verified (${head.slice(0, 12)}).`,
+      "head_mismatch",
+    );
+  const parts = runInput.preset.buildCommand.trim().split(/\s+/);
+  const binary = parts[0] ?? "";
+  if (SHELL_META_RE.test(runInput.preset.buildCommand) || !MOBILE_BUILD_BINARIES.has(binary))
+    return refuse(
+      `The build did not run: "${runInput.preset.buildCommand}" is not a supported build command. Use one command without shell operators, starting with one of ${[...MOBILE_BUILD_BINARIES].join(", ")}.`,
+    );
+  if (NodePath.isAbsolute(artifactPath))
+    return refuse(
+      "The build did not run: the build output path must be relative to the project, so the verifier reads its own build and not a file outside it.",
+    );
+  const snapshot = yield* snapshotCandidate(runInput.repoPath, head).pipe(
+    Effect.orElseSucceed(() => null),
+  );
+  if (!snapshot)
+    return refuse("The build did not run: the head being verified could not be checked out.");
+  const attributes = yield* Effect.promise(() =>
+    NodeFS.promises.readFile(NodePath.join(snapshot, ".gitattributes"), "utf8").catch(() => ""),
+  );
+  if (/filter=lfs/.test(attributes))
+    return refuse(
+      "The build did not run: this repository stores files in Git LFS, which the verifier's checkout does not fetch.",
+    );
+  const artifact = NodePath.resolve(snapshot, artifactPath);
+  if (!artifact.startsWith(`${snapshot}${NodePath.sep}`))
+    return refuse("The build did not run: the build output path leaves the project.");
+  if (!(yield* isUnusedOutputDir(snapshot, artifact)))
+    return refuse(
+      `The build did not run: ${artifactPath} is committed, so a build cannot be told apart from it. Remove it from the repository.`,
+    );
+  const exists = (path: string) =>
+    Effect.promise(() =>
+      NodeFS.promises.lstat(path).then(
+        () => true,
+        () => false,
+      ),
+    );
+  if (
+    platform === "android" &&
+    (binary === "./gradlew" || binary === "gradle") &&
+    !mobileToolchainEnv().ANDROID_HOME &&
+    !mobileToolchainEnv().ANDROID_SDK_ROOT &&
+    !(yield* exists(NodePath.join(snapshot, "android/local.properties")))
+  )
+    return refuse(
+      "The build did not run: the Android SDK location is not set. Set ANDROID_HOME on the verification worker or commit android/local.properties.",
+    );
+  const isFile = (name: string) =>
+    Effect.promise(() =>
+      NodeFS.promises.lstat(NodePath.join(snapshot, name)).then(
+        (stat) => stat.isFile(),
+        () => false,
+      ),
+    );
+  let recipe: MobileBuildRecipe = yield* buildRecipeAt(snapshot, head, parts);
+  const wdaPort = runInput.preset.platform === "ios" ? runInput.preset.wdaPort : undefined;
+  // The screen is read from the WebDriverAgent that was already running, never one the build ran.
+  const wdaListener = wdaPort === undefined ? undefined : yield* wdaListenerPid(wdaPort);
+  if (wdaListener === null)
+    return refuse(
+      `The build did not run: no one process listens on WebDriverAgent's port ${wdaPort}. Start WebDriverAgent before verification, so the screen cannot come from something the build started.`,
+    );
+  // Dependencies are restored at the clone root and at the app's own package in a monorepo: the
+  // nearest folder holding package.json at or above the build output.
+  let appDir = NodePath.posix.dirname(artifactPath);
+  while (appDir !== "." && !(yield* isFile(`${appDir}/package.json`)))
+    appDir = NodePath.posix.dirname(appDir);
+  const restores: Array<string> = [];
+  for (const dir of appDir === "." ? ["."] : [".", appDir]) {
+    const manifestPath = dir === "." ? "package.json" : `${dir}/package.json`;
+    if (!(yield* isFile(manifestPath))) continue;
+    const declared = yield* Effect.promise(() =>
+      NodeFS.promises
+        .readFile(NodePath.join(snapshot, manifestPath), "utf8")
+        .then((text) => (JSON.parse(text) as { packageManager?: unknown }).packageManager)
+        .catch(() => undefined),
+    );
+    const manager = typeof declared === "string" ? declared.split("@")[0] : undefined;
+    let restore: (typeof MOBILE_RESTORES)[number] | undefined;
+    let anyLockfile = false;
+    for (const candidate of MOBILE_RESTORES) {
+      if (!(yield* isFile(NodePath.posix.join(dir, candidate.lockfile)))) continue;
+      anyLockfile = true;
+      if (
+        !restore &&
+        (manager === undefined || candidate.binary === manager) &&
+        !(
+          candidate.unless !== undefined &&
+          (yield* isFile(NodePath.posix.join(dir, candidate.unless)))
+        )
+      )
+        restore = candidate;
+    }
+    if (!restore) {
+      // A workspace root's lockfile covers a package without one of its own.
+      if (!anyLockfile && restores.length > 0) continue;
+      return refuse(
+        manager !== undefined && anyLockfile
+          ? `The build did not run: ${manifestPath} names ${manager} as its package manager, but the lockfile committed beside it is another package manager's, so its dependencies cannot be restored as the head pins them.`
+          : `The build did not run: ${manifestPath} has no committed lockfile (package-lock.json, pnpm-lock.yaml, yarn.lock or bun.lock), so its dependencies cannot be restored as the head pins them.`,
+      );
+    }
+    restores.push(`${dir}: ${[restore.binary, ...restore.args].join(" ")}`);
+    const restoreFailure = yield* runMobileBuildCommand(
+      NodePath.join(snapshot, dir),
+      restore.binary,
+      restore.args,
+      true,
+      snapshot,
+    );
+    if (restoreFailure) return refuse(restoreFailure);
+  }
+  if (restores.length > 0) {
+    recipe = { ...recipe, restore: restores };
+    if (!(yield* isUnusedOutputDir(snapshot, artifact)))
+      return refuse(
+        "Dependency restore populated the build output. Choose an unused output directory and rebuild.",
+      );
+  }
+  const failure = yield* runMobileBuildCommand(snapshot, binary, parts.slice(1));
+  if (failure) return refuse(failure);
+  const wdaListenerAfter = wdaPort === undefined ? undefined : yield* wdaListenerPid(wdaPort);
+  if (wdaListenerAfter !== wdaListener)
+    return refuse(
+      `WebDriverAgent's listener changed during the build (process ${wdaListener} before, ${wdaListenerAfter ?? "none or several"} after), so the screen it reports could come from the build. Nothing was verified.`,
+    );
+  if ((yield* gitOutput(runInput.repoPath, ["rev-parse", "HEAD"]))?.trim() !== head)
+    return refuse(
+      `The head moved during the build, so its output cannot be tied to ${head.slice(0, 12)}.`,
+      "head_mismatch",
+    );
+  const made = yield* Effect.promise(() => NodeFS.promises.lstat(artifact).catch(() => null));
+  if (
+    !made ||
+    made.isSymbolicLink() ||
+    (platform === "android" ? !made.isFile() : !made.isDirectory())
+  )
+    return refuse(`The build finished but made no ${artifactPath}, so there is nothing to verify.`);
+  // A folder on the way may be a symlink out of the checkout, onto an older build.
+  const [realSnapshot, realArtifact] = yield* Effect.promise(() =>
+    Promise.all([
+      NodeFS.promises.realpath(snapshot).catch(() => null),
+      NodeFS.promises.realpath(artifact).catch(() => null),
+    ]),
+  );
+  if (!realSnapshot || !realArtifact?.startsWith(`${realSnapshot}${NodePath.sep}`))
+    return refuse(
+      `The build's ${artifactPath} resolves outside the verifier's checkout, so it may be an older build and was not used.`,
+    );
+  return {
+    repoPath: snapshot,
+    freshBuild: {
+      artifactPath: realArtifact,
+      headRevision: head,
+      recipe,
+      ...(wdaListener === undefined ? {} : { wdaListenerPid: wdaListener }),
+    } satisfies FreshMobileBuild,
+  };
+});
+
+const reviewError = (err: { readonly message: string }) =>
+  new VerifierLauncherError({ reason: "store", message: err.message });
+
+export function executesStep(criterion: VerifierRunInput["criteria"][number], step: string) {
+  if (step === "Inspect the start screen.") return true;
+  if (criterion.platform !== "web") return false;
+  const click = /^(?:Click|Tap) (?:"([^"\n]+)"|'([^'\n]+)')\.?$/i.exec(step);
+  return (
+    !!click &&
+    parseButtonAction(criterion.expectationText)?.button === (click[1] ?? click[2])?.trim()
+  );
+}
+
+// A mark is compared with the page text recorded with the screenshot it was drawn on.
+export const readAnnotatedScreen = Effect.fn("VerifierRunnerFactory.readAnnotatedScreen")(
+  function* (
+    proof: ProductionVerifierRunnersOptions["reviewProof"],
+    requestId: VerifierRunInput["requestId"],
+    annotation: Pick<
+      ScreenshotAnnotationRecord,
+      "authorId" | "artifactId" | "artifactSha256" | "headSha"
+    >,
+  ) {
+    if (!proof) return "The reviewed screenshot cannot be read on this worker.";
+    const viewer = SteeringAuthorId.make(annotation.authorId);
+    const shot = Option.getOrUndefined(
+      yield* proof.get(ArtifactId.make(annotation.artifactId), viewer),
+    );
+    if (
+      shot?.requestId !== requestId ||
+      shot.kind !== "screenshot" ||
+      shot.binding.contentSha256 !== annotation.artifactSha256 ||
+      shot.binding.headRevision !== annotation.headSha
+    )
+      return "The reviewed screenshot is not proof of this request.";
+    for (const log of yield* proof.listByRequest(requestId, viewer, { runId: shot.runId })) {
+      // Web proof records screen text in its console log; iOS and Android proof in its accessibility tree.
+      if (
+        (log.kind !== "console_log" && log.kind !== "accessibility_tree") ||
+        log.binding.attemptId !== shot.binding.attemptId ||
+        log.binding.criterionId !== shot.binding.criterionId ||
+        log.binding.headRevision !== shot.binding.headRevision ||
+        log.binding.buildId !== shot.binding.buildId
+      )
+        continue;
+      const screen = recordedScreenText(
+        (yield* proof.readBytes(log.artifactId, viewer)).bytes,
+        shot.artifactId,
+      );
+      if (screen) return screen;
+    }
+    return "The reviewed screenshot has no recorded page text to compare with.";
+  },
+  Effect.catch((error) =>
+    Effect.succeed(`The reviewed screenshot's page text could not be read: ${error.message}`),
+  ),
+);
+
+const pendingReview = Effect.fn("VerifierRunnerFactory.pendingReview")(function* (
+  store: ProductionVerifierRunnersOptions["reviewStore"],
+  input: VerifierRunInput,
+  ctx: VerifierExecutionContext,
+  proof?: ProductionVerifierRunnersOptions["reviewProof"],
+) {
+  if (!store) return undefined;
+  const pending = yield* store
+    .listScreenshotAnnotations({
+      projectId: input.projectId,
+      requestId: input.requestId,
+      includeHistorical: false,
+    })
+    .pipe(Effect.mapError(reviewError));
+  const session = yield* store
+    .getSessionByRequest(input.requestId)
+    .pipe(
+      Effect.catch((err) =>
+        err.reason === "not_found" && !pending.length
+          ? Effect.undefined
+          : Effect.fail(reviewError(err)),
+      ),
+    );
+  if (!session || (!pending.length && !session.frozenCriteria)) return undefined;
+  if (session.projectId !== input.projectId || session.intentRevision !== input.intentRevision) {
+    return yield* reviewError({
+      message: "Screenshot review does not match the current project and revision.",
+    });
+  }
+  // CriterionSpec contains only the observation. The accepted setup and steps live in the session.
+  const scenarios = session.frozenCriteria;
+  const byId = new Map(scenarios?.map((row) => [row.criterionId.trim(), row]));
+  const unsupported =
+    scenarios !== null &&
+    (byId.size !== scenarios.length ||
+      scenarios.filter((row) => row.platform === input.preset.platform).length !==
+        input.criteria.length ||
+      scenarios.some(
+        (row) =>
+          ctx.criterionPlatform && ctx.criterionPlatform(row.criterionId.trim()) !== row.platform,
+      ) ||
+      input.criteria.some((criterion) => {
+        const scenario = byId.get(criterion.criterionId);
+        return (
+          !scenario ||
+          scenario.platform !== criterion.platform ||
+          scenario.title.trim() !== criterion.title ||
+          criterion.scopeStepIds.length !== 1 ||
+          scenario.stepId?.trim() !== criterion.scopeStepIds[0] ||
+          scenario.expectedObservations.join("; ").trim() !== criterion.expectationText ||
+          (scenario.setup.trim() !== "" && scenario.setup.trim() !== "Open the candidate build.") ||
+          scenario.steps.length !== 1 ||
+          !executesStep(criterion, scenario.steps[0]!.trim())
+        );
+      }));
+  const annotations: Array<(typeof pending)[number]> = [];
+  const marks: WebAnnotationMark[] = [];
+  for (const annotation of pending) {
+    const priorId = `visible:${session.sessionId}:${annotation.intentRevision}`;
+    const criterionId =
+      annotation.criterionId === priorId
+        ? `visible:${session.sessionId}:${session.intentRevision}`
+        : annotation.criterionId;
+    // The pipeline launches each platform separately. Only the assigned verifier records its marks.
+    const platform = byId.get(criterionId)?.platform;
+    if (
+      platform &&
+      platform !== input.preset.platform &&
+      ctx.criterionPlatform?.(criterionId) === platform
+    )
+      continue;
+    annotations.push(annotation);
+    if (
+      annotation.intentRevision >= input.intentRevision ||
+      annotation.headSha === input.headRevision ||
+      !input.criteria.some((c) => c.criterionId === criterionId) ||
+      !annotation.marks.length ||
+      new Set(annotation.marks.map((m) => m.n)).size !== annotation.marks.length
+    ) {
+      return yield* reviewError({
+        message: "No matching revised candidate and criterion for screenshot review.",
+      });
+    }
+    const annotatedScreen: ScreenText | string | undefined = proof
+      ? yield* readAnnotatedScreen(proof, input.requestId, annotation)
+      : undefined;
+    for (const mark of annotation.marks) {
+      marks.push({
+        markId: `${annotation.annotationId}:${mark.n}`,
+        reviewId: annotation.annotationId,
+        criterionId,
+        note: mark.comment,
+        ...(annotatedScreen !== undefined ? { annotatedScreen } : {}),
+        region: {
+          x: mark.x,
+          y: mark.y,
+          ...(mark.w !== undefined ? { width: mark.w } : {}),
+          ...(mark.h !== undefined ? { height: mark.h } : {}),
+        },
+      });
+    }
+  }
+  if (!annotations.length && !unsupported) return undefined;
+  const record = Effect.fn("VerifierRunnerFactory.recordReviews")(function* (
+    results: ReadonlyArray<WebMarkDisposition> = [],
+    verifyAuthority?: VerifierExecutionContext["verifyAuthority"],
+    uncheckedReason = "No observation matched this mark.",
+  ) {
+    const current = yield* store
+      .getSessionByRequest(input.requestId)
+      .pipe(Effect.mapError(reviewError));
+    if (
+      current.sessionId !== session.sessionId ||
+      current.intentRevision !== input.intentRevision
+    ) {
+      return yield* reviewError({ message: "The screenshot review changed during verification." });
+    }
+    for (const annotation of annotations) {
+      const dispositions = annotation.marks.map((mark) => {
+        const result = results.find(
+          (item) =>
+            item.reviewId === annotation.annotationId &&
+            item.markId === `${annotation.annotationId}:${mark.n}`,
+        );
+        return {
+          markNumber: mark.n,
+          result: result?.status ?? ("unchecked" as const),
+          reason: result?.reason ?? uncheckedReason,
+        };
+      });
+      if (verifyAuthority) yield* verifyAuthority;
+      yield* store
+        .recordAnnotationDispositions({
+          annotationId: annotation.annotationId,
+          sessionId: session.sessionId,
+          intentRevision: input.intentRevision,
+          dispositions,
+        })
+        .pipe(Effect.mapError(reviewError));
+    }
+  });
+  const block = Effect.fn("VerifierRunnerFactory.blockUnsupportedScenario")(function* (
+    manifest: PluginManifest,
+    ctx: VerifierExecutionContext,
+  ) {
+    const detail = "No check completed. Review the verifier setup and retry.";
+    if (annotations.length) yield* record([], ctx.verifyAuthority, detail);
+    return makeBlockedRunOutput(
+      manifest,
+      input.preset.platform,
+      input,
+      ctx,
+      "unsupported_scenario",
+      "no_check_executed",
+      detail,
+      yield* Clock.currentTimeMillis,
+    );
+  });
+  return { marks, record, block: unsupported ? block : undefined };
+});
 
 const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): VerifierPluginRunner => {
   const webOpts = options.web ?? {};
@@ -533,90 +1367,112 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
         );
       }
 
+      const blockedBuild = Effect.fn("VerifierRunnerFactory.web.blockedBuild")(function* (
+        cause: BlockedCause,
+        detail: string,
+      ) {
+        const review = yield* pendingReview(options.reviewStore, runInput, ctx);
+        if (review) yield* review.record([], ctx.verifyAuthority, detail);
+        return makeBlockedRunOutput(
+          WEB_VERIFIER_MANIFEST,
+          "web",
+          runInput,
+          ctx,
+          "missing_candidate_build",
+          cause,
+          detail,
+          recordedAtMs,
+        );
+      });
+
+      let verificationPath = runInput.repoPath;
       let candidateBuildDir: string | undefined;
       let candidateBuildDigest: string | undefined;
       let didRunCleanBuild = false;
       if (webOpts.serveImmutableBuildDir !== false) {
+        // Finished builds may have their workspace swept; that is not a checkout failure.
+        const workspaceRemoved = yield* Effect.promise(() =>
+          NodeFS.promises.lstat(runInput.repoPath).then(
+            () => false,
+            (error: NodeJS.ErrnoException) => error.code === "ENOENT",
+          ),
+        );
+        if (workspaceRemoved)
+          return yield* blockedBuild(
+            "other",
+            "This build’s workspace was removed after it finished, so it cannot be verified again. Start a new build to verify it.",
+          );
         const presetRecord = runInput.preset as unknown as Record<string, unknown>;
         const rawOutputDir =
           typeof presetRecord.buildOutputDir === "string" &&
           presetRecord.buildOutputDir.trim().length > 0
             ? presetRecord.buildOutputDir.trim()
             : webOpts.buildOutputDir?.trim() || "dist";
-        const resolvedRepoRoot = NodePath.resolve(runInput.repoPath);
+        if (webOpts.runPresetBuildCommand === true) {
+          const snapshot = yield* snapshotCandidate(runInput.repoPath, runInput.headRevision).pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          if (!snapshot)
+            return yield* blockedBuild(
+              "head_mismatch",
+              "Could not check out the pinned candidate commit for verification.",
+            );
+          verificationPath = TrimmedNonEmptyString.make(snapshot);
+        }
+        const resolvedRepoRoot = yield* Effect.promise(() =>
+          NodeFS.promises
+            .realpath(verificationPath)
+            .catch(() => NodePath.resolve(verificationPath)),
+        );
         const resolvedBuildDir = NodePath.resolve(resolvedRepoRoot, rawOutputDir);
         const isContained =
           resolvedBuildDir !== resolvedRepoRoot &&
           resolvedBuildDir.startsWith(`${resolvedRepoRoot}${NodePath.sep}`);
 
         if (!isContained) {
-          return makeBlockedRunOutput(
-            WEB_VERIFIER_MANIFEST,
-            "web",
-            runInput,
-            ctx,
-            "missing_candidate_build",
+          return yield* blockedBuild(
             "build_mismatch",
             `Candidate build output directory "${rawOutputDir}" escapes candidate workspace root.`,
-            recordedAtMs,
           );
         }
 
-        // H-8: When runPresetBuildCommand is enabled and buildCommand is configured (non-"true"),
-        // ALWAYS clean stale build output and execute the build command cleanly on the candidate worktree!
-        if (
-          webOpts.runPresetBuildCommand === true &&
-          runInput.preset.buildCommand.trim().length > 0 &&
-          runInput.preset.buildCommand.trim() !== "true"
-        ) {
-          yield* Effect.try({
-            try: () => {
-              if (NodeFS.existsSync(resolvedBuildDir)) {
-                NodeFS.rmSync(resolvedBuildDir, { recursive: true, force: true });
-              }
-            },
-            catch: () => null,
-          }).pipe(Effect.ignore);
-
+        if (webOpts.runPresetBuildCommand === true) {
+          // The snapshot contains only committed files. Do not delete source files or
+          // traverse an output path redirected by a symlink in the committed tree.
+          const safeOutput = yield* isUnusedOutputDir(resolvedRepoRoot, resolvedBuildDir);
+          if (!safeOutput)
+            return yield* blockedBuild(
+              "build_mismatch",
+              "A clean build requires an unused output directory. Remove tracked output or links from the commit, or select a new directory.",
+            );
           const buildRes = yield* runValidatedPresetBuild(
             resolvedRepoRoot,
             runInput.preset.buildCommand,
+            resolvedBuildDir,
           );
-          if (!buildRes.ok) {
-            return makeBlockedRunOutput(
-              WEB_VERIFIER_MANIFEST,
-              "web",
-              runInput,
-              ctx,
-              "missing_candidate_build",
-              "build_mismatch",
-              buildRes.detail,
-              recordedAtMs,
-            );
+          if (buildRes) {
+            return yield* blockedBuild("build_mismatch", buildRes.detail);
           }
           didRunCleanBuild = true;
         }
 
         const digestInfo = yield* Effect.tryPromise({
-          try: () => computeBuildDirectoryDigest(resolvedBuildDir),
+          try: async () =>
+            (await NodeFS.promises.realpath(resolvedBuildDir)) === resolvedBuildDir
+              ? computeBuildDirectoryDigest(resolvedBuildDir)
+              : null,
           catch: () => null,
         }).pipe(Effect.orElseSucceed(() => null));
 
         // H-8: Never silently fall back to static preset.targetUrl when serveImmutableBuildDir is enabled!
-        if (digestInfo === null) {
-          return makeBlockedRunOutput(
-            WEB_VERIFIER_MANIFEST,
-            "web",
-            runInput,
-            ctx,
-            "missing_candidate_build",
+        if (digestInfo === null || digestInfo.realBuildDir !== resolvedBuildDir) {
+          return yield* blockedBuild(
             "build_mismatch",
-            `missing_candidate_build: Candidate build directory "${rawOutputDir}" is missing or empty in ${resolvedRepoRoot}; refusing fallback to preset.targetUrl.`,
-            recordedAtMs,
+            `No safe build found in "${rawOutputDir}". Write fresh regular files there without links and rerun verification.`,
           );
         }
 
-        candidateBuildDir = resolvedBuildDir;
+        candidateBuildDir = digestInfo.realBuildDir;
         candidateBuildDigest = digestInfo.digest;
       }
 
@@ -637,9 +1493,12 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
                       // `web-build:` manifest IDs continue to require exact dist digest equality.
                       if (
                         didRunCleanBuild &&
-                        actual.buildId.length > 0 &&
+                        actual.buildId === `web-build:${candidateBuildDigest?.slice(0, 24)}` &&
                         actual.headRevision === runInput.headRevision &&
-                        runInput.buildId.startsWith("build:")
+                        runInput.buildId.startsWith(
+                          `build:${runInput.headRevision.slice(0, 12)}:`,
+                        ) &&
+                        /^build:[0-9a-f]{12}:[0-9a-f]{12}$/.test(runInput.buildId)
                       ) {
                         return {
                           headRevision: actual.headRevision,
@@ -654,7 +1513,9 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
             ).pipe(Layer.provide(inspectorLayer));
 
       const secrets = resolveBoundSecrets(ctx.secretBindings, options.secretResolver);
-      const marks = webOpts.marksResolver?.(runInput);
+      const review = yield* pendingReview(options.reviewStore, runInput, ctx, options.reviewProof);
+      if (review?.block) return yield* review.block(WEB_VERIFIER_MANIFEST, ctx);
+      const marks = review?.marks ?? webOpts.marksResolver?.(runInput);
       const pluginLayer = layerWebVerifierPlugin.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -671,6 +1532,7 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
         const plugin = yield* WebVerifierPlugin;
         return yield* plugin.verify({
           ...runInput,
+          repoPath: verificationPath,
           secrets,
           ...(webOpts.evaluator !== undefined ? { evaluator: webOpts.evaluator } : {}),
           ...(candidateBuildDir !== undefined ? { candidateBuildDir } : {}),
@@ -688,14 +1550,88 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
             }),
         ),
       );
+      if (review) yield* review.record(output.markDispositions, ctx.verifyAuthority);
 
+      if (
+        webOpts.onVerifiedBuild &&
+        runInput.preset.platform === "web" &&
+        candidateBuildDir &&
+        candidateBuildDigest &&
+        output.buildId === runInput.buildId &&
+        output.headRevision === runInput.headRevision &&
+        output.observations.length > 0 &&
+        output.observations.every(
+          (obs) => obs.executed && obs.verdict === "pass" && obs.artifactIds.length > 0,
+        ) &&
+        runInput.criteria.every((criterion) =>
+          output.observations.some((obs) => obs.criterionId === criterion.criterionId),
+        )
+      ) {
+        const target = new URL(runInput.preset.targetUrl);
+        if (ctx.verifyAuthority) yield* ctx.verifyAuthority;
+        yield* webOpts.onVerifiedBuild({
+          route: target.pathname + target.search + target.hash,
+          requestId: runInput.requestId,
+          runId: runInput.runId,
+          headRevision: runInput.headRevision,
+          buildId: runInput.buildId,
+          buildDir: candidateBuildDir,
+          buildDigest: candidateBuildDigest,
+        });
+      }
       return {
         ...output,
         templateRef: TrimmedNonEmptyString.make(ctx.templateRef),
       };
-    }),
+    }, Effect.scoped),
   };
 };
+
+// An injected inspector owns the build identity (tests); otherwise the runner builds the head.
+const buildForRun = Effect.fn("VerifierRunnerFactory.buildForRun")(function* (
+  runInput: VerifierRunInput,
+  ctx: VerifierExecutionContext,
+  injected: boolean,
+  review:
+    | {
+        readonly record: (
+          results: [],
+          authority: VerifierExecutionContext["verifyAuthority"],
+          reason: string,
+        ) => Effect.Effect<void, VerifierLauncherError>;
+      }
+    | undefined,
+  recordedAtMs: number,
+) {
+  const preset = runInput.preset;
+  if (injected || (preset.platform !== "android" && preset.platform !== "ios")) return {};
+  const built = yield* buildMobileAtHead(
+    runInput,
+    preset.platform,
+    preset.platform === "android"
+      ? (preset.apkPath ?? "android/app/build/outputs/apk/release/app-release.apk")
+      : (preset.appPath ??
+          `${preset.derivedDataDir ?? "ios/build"}/Build/Products/Release-iphonesimulator/App.app`),
+  );
+  if ("detail" in built) {
+    if (review) yield* review.record([], ctx.verifyAuthority, built.detail);
+    return {
+      blocked: makeBlockedRunOutput(
+        preset.platform === "android" ? ANDROID_VERIFIER_MANIFEST : IOS_VERIFIER_MANIFEST,
+        preset.platform,
+        runInput,
+        ctx,
+        "missing_candidate_build",
+        built.cause,
+        built.detail,
+        recordedAtMs,
+      ),
+    };
+  }
+  return {
+    input: { repoPath: TrimmedNonEmptyString.make(built.repoPath), freshBuild: built.freshBuild },
+  };
+});
 
 const makeIosVerifierRunner = (options: ProductionVerifierRunnersOptions): VerifierPluginRunner => {
   const iosOpts = options.ios ?? {};
@@ -726,7 +1662,17 @@ const makeIosVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
       }
 
       const secrets = resolveBoundSecrets(ctx.secretBindings, options.secretResolver);
-      const marks = iosOpts.marksResolver?.(runInput);
+      const review = yield* pendingReview(options.reviewStore, runInput, ctx, options.reviewProof);
+      if (review?.block) return yield* review.block(IOS_VERIFIER_MANIFEST, ctx);
+      const build = yield* buildForRun(
+        runInput,
+        ctx,
+        iosOpts.targetInspector !== undefined,
+        review,
+        recordedAtMs,
+      );
+      if (build.blocked) return build.blocked;
+      const marks = review?.marks ?? iosOpts.marksResolver?.(runInput);
       const pluginLayer = layerIosVerifierPlugin.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -743,6 +1689,7 @@ const makeIosVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
         const plugin = yield* IosVerifierPlugin;
         return yield* plugin.verify({
           ...runInput,
+          ...build.input,
           secrets,
           ...(iosOpts.evaluator !== undefined ? { evaluator: iosOpts.evaluator } : {}),
           ...(marks !== undefined ? { marks } : {}),
@@ -758,12 +1705,13 @@ const makeIosVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
             }),
         ),
       );
+      if (review) yield* review.record(output.markDispositions, ctx.verifyAuthority);
 
       return {
         ...output,
         templateRef: TrimmedNonEmptyString.make(ctx.templateRef),
       };
-    }),
+    }, Effect.scoped),
   };
 };
 
@@ -795,6 +1743,16 @@ const makeAndroidVerifierRunner = (
         );
       }
 
+      const review = yield* pendingReview(options.reviewStore, runInput, ctx, options.reviewProof);
+      if (review?.block) return yield* review.block(ANDROID_VERIFIER_MANIFEST, ctx);
+      const build = yield* buildForRun(
+        runInput,
+        ctx,
+        androidOpts.targetInspector !== undefined,
+        review,
+        recordedAtMs,
+      );
+      if (build.blocked) return build.blocked;
       const pluginLayer = layerAndroidVerifierPlugin.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -810,7 +1768,9 @@ const makeAndroidVerifierRunner = (
         const plugin = yield* AndroidVerifierPlugin;
         return yield* plugin.verify({
           ...runInput,
+          ...build.input,
           ...(androidOpts.evaluator !== undefined ? { evaluator: androidOpts.evaluator } : {}),
+          ...(review?.marks !== undefined ? { marks: review.marks } : {}),
         });
       }).pipe(
         Effect.provide(pluginLayer),
@@ -822,12 +1782,13 @@ const makeAndroidVerifierRunner = (
             }),
         ),
       );
+      if (review) yield* review.record(output.markDispositions, ctx.verifyAuthority);
 
       return {
         ...output,
         templateRef: TrimmedNonEmptyString.make(ctx.templateRef),
       };
-    }),
+    }, Effect.scoped),
   };
 };
 
@@ -859,7 +1820,7 @@ export const makeProductionVerifierRunners = (
       byPluginName[pluginId] = runner;
       list.push(runner);
     } else if (disabledBehavior === "blocked_runner") {
-      const runner = makeUnavailableVerifierRunner(manifest, platform);
+      const runner = makeUnavailableVerifierRunner(manifest, platform, options.reviewStore);
       byPluginName[pluginId] = runner;
       list.push(runner);
     }

@@ -1,0 +1,144 @@
+import "../../index.css";
+
+import {
+  EnvironmentId,
+  FactorySteeringSetControlRefused,
+  type SteeringGetControlResult,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import { render } from "../../../test/render";
+
+import { FactoryControlStatus } from "./FactoryControlStatus";
+
+const env = EnvironmentId.make("env");
+const state = vi.hoisted(() => ({
+  control: null as SteeringGetControlResult | null,
+  refresh: vi.fn(),
+  set: vi.fn(),
+}));
+
+vi.mock(import("../../state/query"), async (original) => ({
+  ...(await original()),
+  useEnvironmentQuery: (() => ({ data: state.control, refresh: state.refresh })) as never,
+}));
+vi.mock(import("../steering/steeringRpc"), async (original) => ({
+  ...(await original()),
+  setFactoryControl: state.set as never,
+}));
+
+const open: SteeringGetControlResult = {
+  mode: "open",
+  setBy: null,
+  setByName: null,
+  setAtMs: null,
+  reason: null,
+  liftableBy: "global_operator",
+  canSet: false,
+  canLift: false,
+};
+
+// Each test sets the control it needs; reset the spies it reads.
+const current = () => {
+  if (state.control === null) throw new Error("No control set");
+  return state.control;
+};
+
+const fresh = (control: SteeringGetControlResult) => {
+  state.control = control;
+  state.refresh.mockReset();
+  state.set.mockReset();
+};
+
+it("shows nothing to people who cannot change an open factory", async () => {
+  fresh(open);
+  await using screen = await render(<FactoryControlStatus environmentId={env} />);
+  expect(screen.container.textContent).toBe("");
+});
+
+it("tells everyone a stop is in force, who set it and who can lift it, read-only", async () => {
+  fresh({
+    ...open,
+    mode: "freeze",
+    setBy: "op:olu" as never,
+    setByName: "Olu Operator",
+    setAtMs: Date.UTC(2026, 11, 12, 21, 0),
+    reason: "Bad deploy",
+  });
+  await using screen = await render(<FactoryControlStatus environmentId={env} />);
+  const status = screen.getByRole("status");
+  await expect.poll(() => status.element().textContent).toContain("Factory frozen");
+  const text = status.element().textContent;
+  expect(text).toContain("No new request or new turn can start. Open turns can finish.");
+  expect(text).toContain("Set by Olu Operator");
+  expect(text).toContain("Bad deploy");
+  expect(text).toContain("A global operator can lift it.");
+  expect(screen.container.querySelector("button")).toBeNull();
+
+  state.control = { ...current(), liftableBy: "environment_owner" };
+  await screen.rerender(<FactoryControlStatus environmentId={env} />);
+  expect(screen.getByRole("status").element().textContent).toContain(
+    "Project roles are off, so the environment owner can lift it.",
+  );
+});
+
+it("lets a global operator freeze with a reason after a confirmation that says what it stops", async () => {
+  fresh({ ...open, canSet: true, canLift: true });
+  state.set.mockImplementation(async () =>
+    AsyncResult.success({ changed: true, mode: "freeze", previousMode: "open" }),
+  );
+  await using screen = await render(<FactoryControlStatus environmentId={env} />);
+  await expect.element(screen.getByText("Factory open. New requests can start.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Resume" }).query()).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Freeze" }));
+  const dialog = page.getByRole("alertdialog");
+  const consequence = dialog.element().textContent;
+  expect(consequence).toContain("No new request or new turn can start. Open turns can finish.");
+  expect(consequence).toContain(
+    "A chat started while Factory is stopped can never be queued, even after you resume.",
+  );
+  const confirm = dialog.getByRole("button", { name: "Freeze Factory" });
+  await expect.element(confirm).toBeDisabled();
+  await userEvent.fill(dialog.getByRole("textbox", { name: "Reason" }), "  Bad deploy ");
+  await userEvent.click(confirm);
+  expect(state.set).toHaveBeenCalledExactlyOnceWith(expect.anything(), env, {
+    mode: "freeze",
+    reason: "Bad deploy",
+  });
+  expect(state.refresh).toHaveBeenCalled();
+});
+
+it("offers Resume only to someone who may lift, and says why a refused change did not happen", async () => {
+  fresh({
+    ...open,
+    mode: "drain",
+    setByName: "Pia",
+    setAtMs: 0,
+    reason: "Audit",
+    canSet: true,
+  });
+  await using screen = await render(<FactoryControlStatus environmentId={env} />);
+  expect(screen.getByRole("button", { name: "Resume" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Drain" }).query()).toBeNull();
+  await expect.element(screen.getByRole("button", { name: "Freeze" })).toBeVisible();
+
+  state.control = { ...current(), canLift: true };
+  state.set.mockImplementation(async () =>
+    AsyncResult.failure(
+      Cause.fail(new FactorySteeringSetControlRefused({ mode: "open", reason: "not_permitted" })),
+    ),
+  );
+  await screen.rerender(<FactoryControlStatus environmentId={env} />);
+  await userEvent.click(screen.getByRole("button", { name: "Resume" }));
+  const dialog = page.getByRole("alertdialog");
+  expect(dialog.element().textContent).toContain(
+    "Chats started while Factory was stopped still cannot be queued.",
+  );
+  await userEvent.fill(dialog.getByRole("textbox", { name: "Reason" }), "Fixed");
+  await userEvent.click(dialog.getByRole("button", { name: "Resume Factory" }));
+  await expect
+    .poll(() => screen.getByRole("alert").query()?.textContent)
+    .toBe("You are not allowed to change the factory control. Nothing changed.");
+});

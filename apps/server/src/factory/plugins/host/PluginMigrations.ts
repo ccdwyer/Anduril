@@ -53,6 +53,21 @@ const migration0001 = Effect.gen(function* () {
 
 const PLUGIN_MIGRATIONS = {
   "1_FactoryPlugins": migration0001,
+  "2_PluginBindingReview": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE factory_plugin_project_bindings
+      ADD COLUMN requires_review INTEGER NOT NULL DEFAULT 0 CHECK (requires_review IN (0, 1))`;
+  }),
+  "3_CandidateVerifierPresets": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE factory_candidate_verifier_presets (
+      candidate_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      digest TEXT NOT NULL,
+      PRIMARY KEY (candidate_id, platform)
+    ) WITHOUT ROWID`;
+  }),
 };
 
 const loader = Migrator.fromRecord(PLUGIN_MIGRATIONS);

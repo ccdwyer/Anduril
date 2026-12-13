@@ -1767,6 +1767,36 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect("retains the main window picker after a one-shot preview capture", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const { host, takeGrant, grants } = yield* setupRecordingRaceTabs(manager);
+        const picker = vi.fn(async () => null);
+        yield* manager.setMainWindow(
+          {
+            isDestroyed: () => false,
+            once: vi.fn(),
+            webContents: { ...host, setBackgroundThrottling: vi.fn() },
+          } as never,
+          picker,
+        );
+        yield* manager.startRecording("tab_race_a");
+        takeGrant();
+        expect(picker).not.toHaveBeenCalled();
+        expect(grants).toEqual([{ video: { routingId: 41 } }]);
+        const result = yield* Effect.promise(
+          () =>
+            new Promise((resolve) => {
+              host.displayMediaHandler()?.({ frame: host.mainFrame }, resolve);
+            }),
+        );
+        expect(result).toBeNull();
+        expect(picker).toHaveBeenCalledOnce();
+        yield* manager.stopRecording("tab_race_a");
+      }),
+    ),
+  );
+
   effectIt.effect("only lets the host frame that armed a recording claim its stream", () =>
     withManager((manager) =>
       Effect.gen(function* () {

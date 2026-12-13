@@ -5,7 +5,9 @@ import {
 } from "@t3tools/contracts";
 import { foldFactoryEvents } from "@t3tools/shared/factoryActivity";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Atom } from "effect/reactivity";
 
@@ -32,6 +34,36 @@ export function applyFactoryActivityItem(
   return { projection, serverOffsetMs: item.serverNow - receivedAt, receivedAt };
 }
 
+const ACTIVITY_RETRY = Schedule.max([
+  Schedule.exponential("1 second").pipe(
+    Schedule.modifyDelay(({ duration }) =>
+      Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+    ),
+  ),
+  Schedule.recurs(6),
+]);
+
+const isRefusal = (error: unknown) =>
+  typeof error === "object" &&
+  error !== null &&
+  "message" in error &&
+  typeof error.message === "string" &&
+  error.message.startsWith("not_permitted:");
+
+/**
+ * A dropped stream resubscribes with growing delays, then reports the failure for a manual retry.
+ * A refusal is final at once. Every subscription restarts from a snapshot.
+ */
+export const retryFactoryActivity = <A, E, R>(items: Stream.Stream<A, E, R>) =>
+  items.pipe(
+    Stream.map((item): { readonly item: A } | { readonly refused: E } => ({ item })),
+    Stream.catchIf(isRefusal, (refused) => Stream.make({ refused })),
+    Stream.retry(ACTIVITY_RETRY),
+    Stream.mapEffect((step) =>
+      "refused" in step ? Effect.fail(step.refused) : Effect.succeed(step.item),
+    ),
+  );
+
 export function createFactoryActivityEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
@@ -42,7 +74,7 @@ export function createFactoryActivityEnvironmentAtoms<R, E>(
       tag: FACTORY_WS_METHODS.subscribeActivity,
       idleTtlMs: 0,
       transform: (items) =>
-        items.pipe(
+        retryFactoryActivity(items).pipe(
           Stream.mapEffect((item) =>
             Clock.currentTimeMillis.pipe(Effect.map((receivedAt) => ({ item, receivedAt }))),
           ),

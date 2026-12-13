@@ -1,0 +1,409 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Bind each approved target to its server-only endpoint digest.
+import * as NodeCrypto from "node:crypto";
+
+import {
+  FACTORY_NOTIFICATIONS_PLUGIN,
+  FactoryPluginError,
+  NotificationRule,
+  ProjectId,
+  SteeringAuthorId,
+  TrimmedNonEmptyString,
+  type PluginManifest,
+  type PluginProjectBinding,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { readControlMode } from "../steering/FactoryDrainControl.ts";
+
+export const notificationManifest: PluginManifest = {
+  name: FACTORY_NOTIFICATIONS_PLUGIN,
+  version: TrimmedNonEmptyString.make("1.0.0"),
+  kind: "action",
+  capabilities: [TrimmedNonEmptyString.make("workflow.notify")],
+  secretNames: [],
+  configSchema: {
+    type: "object",
+    required: ["rules"],
+    additionalProperties: false,
+    properties: { rules: { type: "array", items: { type: "object" } } },
+  },
+};
+
+// Only server configuration can introduce a URL. Neither policy storage nor
+// the list response includes URLs (Slack embeds the credential in the path).
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const alias = /^[a-zA-Z0-9._-]{1,64}$/;
+const claimLifetimeMs = 60_000;
+const accessRetryDelayMs = 60_000;
+const rateLimitDelayMs = 60_000;
+
+function retryDelayMs(header: string | undefined, now: number) {
+  const value = header?.trim();
+  if (!value) return rateLimitDelayMs;
+  const delay = /^\d+$/.test(value)
+    ? Number(value) * 1_000
+    : value.endsWith(" GMT")
+      ? Date.parse(value) - now
+      : NaN;
+  return Number.isNaN(delay) ? rateLimitDelayMs : Math.max(rateLimitDelayMs, delay);
+}
+
+const localTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/));
+const parseQuietHours = Schema.decodeUnknownOption(
+  Schema.Struct({ start: localTime, end: localTime, timeZone: Schema.NonEmptyString }),
+);
+
+function quietNow(value: unknown, now: number) {
+  if (value === undefined) return false;
+  const hours = Option.getOrUndefined(parseQuietHours(value));
+  if (!hours || hours.start === hours.end) return null;
+  const { start, end, timeZone } = hours;
+  try {
+    const time = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      hourCycle: "h23",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(now);
+    return start < end ? time >= start && time < end : time >= start || time < end;
+  } catch {
+    return null;
+  }
+}
+
+const targetId = {
+  projectId: ProjectId,
+  id: Schema.String.check(Schema.isPattern(alias)),
+};
+const hasTargetId = Schema.is(Schema.Struct(targetId));
+const targetSchema = Schema.Struct({
+  ...targetId,
+  format: Schema.Literals(["generic", "slack"]),
+  url: Schema.String,
+  quietHours: Schema.optionalKey(Schema.Unknown),
+});
+const isTarget = Schema.is(targetSchema);
+const isProjectId = Schema.is(ProjectId);
+const isActorId = Schema.is(SteeringAuthorId);
+const parseTargets = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.Unknown)),
+);
+const targetsFor = Effect.fn("WorkflowNotifications.targetsFor")(function* (projectId?: string) {
+  const raw = yield* Config.String("T3CODE_FACTORY_NOTIFICATION_TARGETS_JSON").pipe(
+    Effect.orElseSucceed(() => "[]"),
+  );
+  // An invalid entry must not disable unrelated projects. Even a malformed
+  // duplicate makes the destination ambiguous, so reserve its alias first.
+  const targets = new Map<string, typeof targetSchema.Type | null>();
+  for (const target of Option.getOrElse(parseTargets(raw), () => [])) {
+    if (!hasTargetId(target) || (projectId !== undefined && target.projectId !== projectId))
+      continue;
+    const key = encodeJson([target.projectId, target.id]);
+    targets.set(key, !targets.has(key) && isTarget(target) ? target : null);
+  }
+  const now = yield* Clock.currentTimeMillis;
+  return [...targets.values()].flatMap((t) => {
+    if (!t) return [];
+    const quiet = quietNow(t.quietHours, now);
+    if (quiet === null) return [];
+    const url = URL.parse(t.url);
+    if (
+      !url ||
+      !/^https:\/\//i.test(t.url) ||
+      /[\s\\#]/.test(t.url) ||
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      (t.format === "slack" && url.origin !== "https://hooks.slack.com")
+    )
+      return [];
+    return [
+      {
+        ...t,
+        quiet,
+        fingerprint: NodeCrypto.createHash("sha256")
+          .update(t.format + "\n" + t.url)
+          .digest("hex"),
+      },
+    ];
+  });
+});
+
+// A decision can close before the interpreter resumes. A later visit to the same
+// node also invalidates a rate-limited alert from the earlier checkpoint.
+const runAdvanced = (sql: SqlClient.SqlClient) => sql`
+  ((q.event='lane_entered' AND EXISTS (
+    SELECT 1 FROM factory_interpreter_checkpoints c
+    WHERE c.run_id=q.run_id AND c.seq>q.checkpoint
+      AND (c.status='cancelled' OR (q.attempted_ms IS NOT NULL AND EXISTS (
+        SELECT 1 FROM factory_notification_events newer
+        WHERE newer.checkpoint=c.seq AND newer.target=q.target AND newer.fingerprint=q.fingerprint
+          AND newer.project_id=q.project_id AND newer.run_id=q.run_id AND newer.state='delivered'
+      )))
+  )) OR (q.event IN ('needs_attention','blocked') AND (
+    q.checkpoint IS NOT (
+      SELECT MAX(c.seq) FROM factory_interpreter_checkpoints c WHERE c.run_id=q.run_id
+    ) OR (q.event='needs_attention' AND EXISTS (
+      SELECT 1 FROM factory_interpreter_runs r
+      JOIN factory_steering_decisions d ON d.decision_id=r.pending_decision_id
+      WHERE r.run_id=q.run_id AND r.project_id=q.project_id AND d.state='closed'
+        AND CASE WHEN json_valid(d.card_json) THEN json_extract(d.card_json,'$.projectId')=q.project_id END
+    ))
+  )))`;
+
+export const readNotificationSummary = Effect.fn("WorkflowNotifications.readSummary")(function* (
+  sql: SqlClient.SqlClient,
+  projectId: ProjectId,
+) {
+  const targets = yield* targetsFor(projectId);
+  // Reads must expose interrupted sends even when freeze prevents queue maintenance.
+  const now = yield* Clock.currentTimeMillis;
+  const cutoff = now - claimLifetimeMs;
+  const receipts = yield* sql<{
+    seq: number;
+    runId: string;
+    target: string;
+    fingerprint: string;
+    trigger: string;
+    status: string;
+    atMs: number;
+  }>`
+    SELECT seq,run_id AS runId,target,fingerprint,event AS "trigger",CASE WHEN state='sending' AND attempted_ms < ${cutoff} THEN 'unknown'
+      WHEN state='pending' AND ${runAdvanced(sql)} THEN 'run_advanced'
+      WHEN state='pending' AND (SELECT access_retry_at_ms FROM factory_notification_policies WHERE seq=q.policy_seq) > ${now} THEN 'access_pending'
+      ELSE state END AS status,at_ms AS atMs
+    FROM factory_notification_events q WHERE project_id=${projectId} ORDER BY seq DESC LIMIT 12
+  `;
+  return {
+    notificationTargets: targets.map(({ id, format }) => ({ id, format })),
+    notificationReceipts: receipts.map(({ fingerprint, ...receipt }) =>
+      receipt.status === "pending" &&
+      targets.some((t) => t.id === receipt.target && t.fingerprint === fingerprint && t.quiet)
+        ? { ...receipt, status: "quiet_hours" }
+        : receipt,
+    ),
+  };
+});
+
+const parseRules = Schema.decodeUnknownOption(Schema.Array(NotificationRule), {
+  onExcessProperty: "error",
+});
+export const recordPolicy = Effect.fn("WorkflowNotifications.recordPolicy")(function* (
+  sql: SqlClient.SqlClient,
+  binding: PluginProjectBinding,
+  actor: SteeringAuthorId,
+) {
+  const targets = yield* targetsFor(binding.projectId);
+  const rules = Option.getOrUndefined(parseRules(binding.config.rules));
+  if (!rules || rules.length > 32 || (binding.enabled && !rules.some((rule) => rule.enabled))) {
+    return yield* new FactoryPluginError({
+      reason: "invalid_config",
+      message:
+        "Choose up to 32 valid notification rules. An active policy requires an enabled rule.",
+    });
+  }
+  const pinned = [];
+  for (const rule of rules) {
+    if (!alias.test(rule.target)) {
+      return yield* new FactoryPluginError({
+        reason: "invalid_config",
+        message:
+          "Use a destination alias only, including for paused rules. Configure URLs on the server.",
+      });
+    }
+    const target = targets.find((t) => t.id === rule.target);
+    if (binding.enabled && rule.enabled && !target)
+      return yield* new FactoryPluginError({
+        reason: "invalid_config",
+        message: "Select a configured destination in this project.",
+      });
+    pinned.push({ ...rule, fingerprint: target?.fingerprint ?? "" });
+  }
+  yield* sql`UPDATE factory_notification_events SET state='superseded'
+       WHERE project_id=${binding.projectId} AND state='pending'`;
+  yield* sql`INSERT INTO factory_notification_policies(project_id,actor,at_ms,enabled,rules_json)
+    VALUES(${binding.projectId},${actor},${binding.updatedAtMs},${binding.enabled ? 1 : 0},${encodeJson(pinned)})`;
+});
+
+interface Delivery {
+  seq: number;
+  policy_seq: number;
+  project_id: string;
+  run_id: string;
+  workflow_id: string;
+  node_id: string | null;
+  target: string;
+  fingerprint: string;
+  event: string;
+  checkpoint: number;
+  attempted_ms: number | null;
+}
+
+type Post = (
+  url: string,
+  body: string,
+  key: string,
+) => Effect.Effect<{ status: number; retryAfter?: string | undefined }, "unknown">;
+const post: Post = Effect.fn("WorkflowNotifications.post")((url, body, key) =>
+  HttpClient.execute(
+    HttpClientRequest.post(url).pipe(
+      HttpClientRequest.bodyText(body, "application/json"),
+      HttpClientRequest.setHeader("idempotency-key", key),
+    ),
+  ).pipe(
+    Effect.map((response) => ({
+      status: response.status,
+      retryAfter: response.headers["retry-after"],
+    })),
+    // Webhook credentials may be in the path or query of the HTTP span.
+    Effect.withTracerEnabled(false),
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.timeout(10_000),
+    Effect.mapError(() => "unknown" as const),
+  ),
+);
+
+// A crash after claiming is ambiguous. Never replay it as a new external post.
+export const dispatchNext = Effect.fn("WorkflowNotifications.dispatchNext")(function* (
+  send: Post = post,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const roles = yield* ProjectRolePort;
+  const now = yield* Clock.currentTimeMillis;
+  const next = yield* sql.withTransaction(
+    Effect.gen(function* () {
+      if ((yield* readControlMode(sql)) === "freeze") return;
+      const [recovery] = yield* sql<{ mode: string }>`
+        SELECT mode FROM factory_restore_recovery_state WHERE singleton_id=1`;
+      if (recovery && recovery.mode !== "normal") return;
+      yield* sql`UPDATE factory_notification_events SET state='unknown' WHERE state='sending' AND attempted_ms < ${now - claimLifetimeMs}`;
+      const candidate = (excludeQuiet = sql`TRUE`) =>
+        sql<Delivery & { actor: string; advanced: number; enabled: number }>`
+      SELECT q.*,p.actor,(${runAdvanced(sql)}) AS advanced,
+        p.enabled AND p.project_id=q.project_id AND EXISTS (
+          SELECT 1 FROM factory_plugin_project_bindings b
+          WHERE b.project_id=q.project_id AND b.plugin_name=${FACTORY_NOTIFICATIONS_PLUGIN}
+            AND b.enabled=1 AND b.requires_review=0
+        ) AS enabled
+      FROM factory_notification_events q
+      JOIN factory_notification_policies p ON p.seq=q.policy_seq
+      WHERE q.state='pending' AND ${excludeQuiet} AND (p.access_retry_at_ms IS NULL OR p.access_retry_at_ms <= ${now})
+        AND (q.attempted_ms IS NULL OR q.attempted_ms <= ${now - rateLimitDelayMs})
+      ORDER BY q.seq LIMIT 1`;
+      const [first] = yield* candidate();
+      if (!first) return;
+      const targets = yield* targetsFor();
+      // Skip quiet destinations without consuming an attempt or blocking unrelated projects.
+      let event = first;
+      if (
+        !first.advanced &&
+        targets.some(
+          (t) =>
+            t.quiet &&
+            t.projectId === first.project_id &&
+            t.id === first.target &&
+            t.fingerprint === first.fingerprint,
+        )
+      ) {
+        const quiet = targets.filter((t) => t.quiet).map((t) => [t.projectId, t.id, t.fingerprint]);
+        const [eligible] = yield* candidate(
+          sql`(q.project_id,q.target,q.fingerprint) NOT IN (SELECT value->>0,value->>1,value->>2 FROM json_each(${encodeJson(quiet)}))`,
+        );
+        if (!eligible) return;
+        event = eligible;
+      }
+      if (event.advanced) {
+        yield* sql`UPDATE factory_notification_events SET state='run_advanced' WHERE seq=${event.seq}`;
+        return;
+      }
+      const projectId = event.project_id;
+      const actorId = event.actor;
+      if (!isProjectId(projectId) || !isActorId(actorId)) {
+        yield* sql`UPDATE factory_notification_events SET state='held' WHERE seq=${event.seq}`;
+        return;
+      }
+      const access = yield* Effect.result(
+        roles.canAccessProject({
+          projectId,
+          actorId,
+          action: "manage_fleet",
+        }),
+      );
+      if (access._tag === "Failure" && access.failure.reason === "store") {
+        // No POST was attempted. Keep the delivery retry and let other projects proceed.
+        yield* sql`UPDATE factory_notification_policies SET access_retry_at_ms=${now + accessRetryDelayMs}
+          WHERE seq=${event.policy_seq}`;
+        return;
+      }
+      const target = targets.find(
+        (t) =>
+          t.projectId === projectId && t.id === event.target && t.fingerprint === event.fingerprint,
+      );
+      if (!event.enabled || access._tag === "Failure" || !access.success || !target) {
+        yield* sql`UPDATE factory_notification_events SET state='held' WHERE seq=${event.seq}`;
+        return;
+      }
+      yield* sql`UPDATE factory_notification_events SET state='sending',attempted_ms=${now} WHERE seq=${event.seq}`;
+      return { event, target };
+    }),
+  );
+  if (!next) return;
+  const { event, target } = next;
+  const key = "factory-" + event.seq + "-" + event.checkpoint + "-" + event.run_id;
+  const body =
+    target.format === "slack"
+      ? {
+          text: `Factory · ${event.event} · ${event.workflow_id} · ${event.run_id}`.replace(
+            /[<>&]/g,
+            "",
+          ),
+          mrkdwn: false,
+          unfurl_links: false,
+          unfurl_media: false,
+        }
+      : {
+          id: key,
+          event: event.event,
+          projectId: event.project_id,
+          workflowId: event.workflow_id,
+          runId: event.run_id,
+          nodeId: event.node_id,
+        };
+  const outcome = yield* Effect.result(
+    send(target.url, encodeJson(body), NodeCrypto.createHash("sha256").update(key).digest("hex")),
+  );
+  // Only an explicit rate limit gets a second attempt. A policy edit during
+  // the POST must supersede this intent just like any other pending delivery.
+  if (outcome._tag === "Success" && outcome.success.status === 429 && event.attempted_ms === null) {
+    const receivedAt = yield* Clock.currentTimeMillis;
+    const retryAt = receivedAt + retryDelayMs(outcome.success.retryAfter, receivedAt);
+    // Reject unrepresentable deadlines instead of retrying before Retry-After.
+    if (Number.isSafeInteger(retryAt)) {
+      // Pending rows become eligible one minute after attempted_ms. Shift that
+      // baseline for longer hints, retaining compatibility with existing rows.
+      const baseline = retryAt - rateLimitDelayMs;
+      const [receipt] = yield* sql<{ state: "pending" | "superseded" }>`
+        UPDATE factory_notification_events SET state=CASE WHEN policy_seq=(
+          SELECT MAX(seq) FROM factory_notification_policies WHERE project_id=${event.project_id}
+        ) THEN 'pending' ELSE 'superseded' END, attempted_ms=${baseline}
+        WHERE seq=${event.seq} AND state='sending' RETURNING state`;
+      return receipt?.state;
+    }
+  }
+  const state =
+    outcome._tag === "Failure"
+      ? "unknown"
+      : outcome.success.status >= 200 && outcome.success.status < 300
+        ? "delivered"
+        : "rejected";
+  yield* sql`UPDATE factory_notification_events SET state=${state} WHERE seq=${event.seq} AND state='sending'`;
+  return state;
+});

@@ -4,15 +4,40 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { FactoryAuthoringError, type Sha256Hex, type TrustedActionId } from "@t3tools/contracts";
+import {
+  FactoryAttemptId,
+  FactoryAuthoringError,
+  FactoryEmitterEpoch,
+  FactoryEmitterId,
+  FactoryRequestId,
+  FactoryStepId,
+  type Sha256Hex,
+  SlotId,
+  type TrustedActionId,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import type { LeasePort } from "../c1/ports/LeasePort.ts";
+import type { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
 import { TrustedActionRegistryPort } from "../d/ports/TrustedActionRegistryPort.ts";
 import type { TrustedActionHandler } from "../interpreter/ControlFlowExecutor.ts";
+import {
+  type ExecutionCorrelationRecord,
+  type ExecutionLedgerStore,
+  isExecutionStopped,
+  matchesWorkflowDefinition,
+} from "./ExecutionLedgerStore.ts";
+import {
+  LOCAL_COORDINATOR_PAUSED,
+  LOCAL_COORDINATOR_WORKER_ID,
+  ensureLocalCoordinator,
+} from "./LocalCoordinatorWorker.ts";
+import { DispatchHold } from "./ProviderMeteredDispatcher.ts";
 
 /** Hard output cap per stream (64 KiB). */
 export const MAX_TRUSTED_SCRIPT_OUTPUT_BYTES = 65_536;
@@ -38,6 +63,7 @@ export class TrustedScriptExecutionError extends Schema.TaggedError<TrustedScrip
 ) {}
 
 export interface ExecuteTrustedScriptInput {
+  readonly beforeLaunch?: Effect.Effect<void, TrustedScriptExecutionError | FactoryAuthoringError>;
   readonly actionId: TrustedActionId;
   readonly version: number;
   readonly contentSha256: Sha256Hex;
@@ -67,10 +93,11 @@ export interface FactoryTrustedScriptExecutorOptions {
 }
 
 export interface InterpreterTrustedActionHookOptions {
-  readonly workspaceRoot?: string;
-  readonly resolveWorkspaceRoot?: (runId: string) => Effect.Effect<string | null>;
-  /** Fail closed (`workspace_not_leased`) when no leased worktree path is resolved (default: true). */
-  readonly requireLeasedWorkspace?: boolean;
+  readonly ledger?: ExecutionLedgerStore["Service"];
+  readonly leasePort?: LeasePort["Service"];
+  readonly workerRegistry?: WorkerRegistryPort["Service"];
+  readonly resolveWorkspaceRoot: (runId: string, projectId: string) => Effect.Effect<string | null>;
+  readonly verifyWorkspaceAccess: (binding: ExecutionCorrelationRecord) => Effect.Effect<boolean>;
   readonly defaultTimeoutMs?: number;
 }
 
@@ -79,7 +106,10 @@ export class FactoryTrustedScriptExecutor extends Context.Service<
   {
     readonly executeTrustedAction: (
       input: ExecuteTrustedScriptInput,
-    ) => Effect.Effect<ExecuteTrustedScriptResult, TrustedScriptExecutionError>;
+    ) => Effect.Effect<
+      ExecuteTrustedScriptResult,
+      TrustedScriptExecutionError | FactoryAuthoringError
+    >;
     readonly makeInterpreterTrustedActionHook: (
       options: InterpreterTrustedActionHookOptions,
     ) => TrustedActionHandler;
@@ -369,11 +399,12 @@ const make = Effect.fn("FactoryTrustedScriptExecutor.make")(function* (
 
       const timeoutMs = Math.max(50, input.timeoutMs ?? defaultTimeoutMs);
       const env = buildScrubbedEnv(realCwd, {
+        ...input.envMetadata,
         FACTORY_ACTION_ID: descriptor.actionId,
         FACTORY_ACTION_VERSION: String(descriptor.version),
-        ...input.envMetadata,
       });
 
+      if (input.beforeLaunch) yield* input.beforeLaunch;
       const run = yield* spawnVerifiedScript({
         executablePath: realScriptPath,
         args: input.args ?? [],
@@ -423,24 +454,33 @@ const make = Effect.fn("FactoryTrustedScriptExecutor.make")(function* (
   const makeInterpreterTrustedActionHook: FactoryTrustedScriptExecutor["Service"]["makeInterpreterTrustedActionHook"] =
     (hookOptions) => (context) =>
       Effect.gen(function* () {
-        const resolvedWorkspaceRoot =
-          hookOptions.resolveWorkspaceRoot !== undefined
-            ? yield* hookOptions.resolveWorkspaceRoot(context.runId)
-            : (hookOptions.workspaceRoot ?? null);
-
-        if (
-          resolvedWorkspaceRoot === null ||
-          resolvedWorkspaceRoot.trim().length === 0 ||
-          (hookOptions.requireLeasedWorkspace === true &&
-            hookOptions.resolveWorkspaceRoot === undefined &&
-            hookOptions.workspaceRoot === undefined)
-        ) {
-          return yield* new FactoryAuthoringError({
+        const { ledger, leasePort, workerRegistry, resolveWorkspaceRoot } = hookOptions;
+        const {
+          runId,
+          node,
+          definition: { projectId },
+        } = context;
+        const denied = () =>
+          new FactoryAuthoringError({
             reason: "store",
             message: `workspace_not_leased: Refusing to execute trusted action "${context.node.trustedAction.actionId}" for run ${context.runId} without an active leased worktree workspace.`,
           });
-        }
-        const workspaceRoot = resolvedWorkspaceRoot.trim();
+        if (!ledger || !leasePort) return yield* denied();
+        const readBinding = ledger
+          .getCorrelationByInterpretedRun(runId)
+          .pipe(Effect.mapError(denied));
+        const binding = Option.getOrUndefined(yield* readBinding);
+        const workspaceRoot = yield* resolveWorkspaceRoot(runId, projectId);
+        if (
+          !workspaceRoot?.trim() ||
+          !binding ||
+          binding.projectId !== projectId ||
+          !matchesWorkflowDefinition(binding, context.definition) ||
+          (context.requestId !== undefined && binding.requestId !== context.requestId) ||
+          binding.workspacePath !== workspaceRoot ||
+          isExecutionStopped(binding.status)
+        )
+          return yield* denied();
 
         const ext = (context.node.extensions ?? {}) as Record<string, unknown>;
         const fixedArgs = Array.isArray(ext.args)
@@ -450,7 +490,113 @@ const make = Effect.fn("FactoryTrustedScriptExecutor.make")(function* (
         const timeoutMs =
           context.node.budget?.maxDurationMs ?? hookOptions.defaultTimeoutMs ?? defaultTimeoutMs;
 
+        const workerId = LOCAL_COORDINATOR_WORKER_ID;
+        const poolKind = node.requiredPool ?? "headless";
+        const ttlMs = timeoutMs + 60_000;
+        if (workerRegistry) {
+          const local = yield* ensureLocalCoordinator(workerRegistry).pipe(Effect.mapError(denied));
+          if (local?.status === "draining")
+            return yield* new FactoryAuthoringError({
+              reason: "store",
+              message: LOCAL_COORDINATOR_PAUSED,
+            });
+        }
+        const lease = yield* Effect.acquireRelease(
+          leasePort
+            .acquire({
+              projectId,
+              requestId: FactoryRequestId.make(binding.requestId),
+              runId,
+              stepId: FactoryStepId.make(node.nodeId),
+              attemptId: FactoryAttemptId.make(`${runId}:${node.nodeId}`),
+              workerId,
+              poolKind,
+              slotId: SlotId.make(
+                poolKind === "interactive"
+                  ? `${workerId}:interactive:1`
+                  : `slot:local:${runId}:${node.nodeId}`,
+              ),
+              slotPolicy: "exclusive",
+              emitterId: FactoryEmitterId.make(`emitter:local:${workerId}`),
+              emitterEpoch: FactoryEmitterEpoch.make(1),
+              ttlMs,
+            })
+            .pipe(Effect.mapError(denied)),
+          (owned) => leasePort.release(owned).pipe(Effect.ignore),
+        );
+        const verifyWorkspace = Effect.gen(function* () {
+          if ((yield* resolveWorkspaceRoot(runId, projectId)) !== workspaceRoot)
+            return yield* denied();
+        });
+        const verifyAuthority = Effect.gen(function* () {
+          if (workerRegistry || node.requiredCapabilities?.length || poolKind === "interactive") {
+            const worker =
+              workerRegistry &&
+              Option.getOrUndefined(
+                yield* workerRegistry.getWorker(workerId).pipe(Effect.mapError(denied)),
+              );
+            if (
+              !worker ||
+              worker.blockedPools?.includes(poolKind) ||
+              !(poolKind === "interactive"
+                ? worker.interactiveSlotsTotal
+                : worker.headlessSlotsTotal) ||
+              node.requiredCapabilities?.some((cap) => !worker.capabilities.includes(cap))
+            )
+              return yield* denied();
+          }
+          const current = Option.getOrUndefined(yield* readBinding);
+          if (
+            current?.correlationId !== binding.correlationId ||
+            isExecutionStopped(current.status) ||
+            current.projectId !== binding.projectId ||
+            current.requestId !== binding.requestId ||
+            current.outerRunId !== binding.outerRunId ||
+            current.pmActorId !== binding.pmActorId ||
+            current.pmThreadId !== binding.pmThreadId ||
+            current.intentRevision !== binding.intentRevision ||
+            current.workflowId !== binding.workflowId ||
+            current.workflowVersion !== binding.workflowVersion ||
+            current.workflowDigest !== binding.workflowDigest ||
+            current.criteriaHash !== binding.criteriaHash ||
+            current.specId !== binding.specId ||
+            current.repo !== binding.repo ||
+            current.repoPath !== binding.repoPath ||
+            current.worktreeRoot !== binding.worktreeRoot ||
+            current.baseBranch !== binding.baseBranch ||
+            current.baseSha !== binding.baseSha ||
+            current.prBranch !== binding.prBranch ||
+            current.workspacePath !== workspaceRoot ||
+            !(yield* hookOptions.verifyWorkspaceAccess(current)) ||
+            !(yield* leasePort.verifyActiveFence(lease).pipe(Effect.mapError(denied))).valid
+          )
+            return yield* denied();
+        });
+        const verify = verifyWorkspace.pipe(Effect.andThen(verifyAuthority));
+        const heartbeat = Effect.forever(
+          Effect.gen(function* () {
+            yield* Effect.sleep(
+              Math.max(
+                1,
+                Math.min(10_000, Math.floor((lease.expiresAtMs - lease.acquiredAtMs) / 3)),
+              ),
+            );
+            yield* verify;
+            yield* leasePort.renew({ ...lease, extendTtlMs: ttlMs }).pipe(Effect.mapError(denied));
+          }),
+        );
+        const verifyLaunch = ledger.verifyNewWork.pipe(
+          Effect.mapError(({ reason, message }) =>
+            reason === "frozen"
+              ? new DispatchHold({ reason: "store", message, dispatchHold: reason })
+              : new FactoryAuthoringError({ reason: "store", message }),
+          ),
+          Effect.andThen(verifyAuthority),
+        );
         const result = yield* executeTrustedAction({
+          beforeLaunch: verifyWorkspace.pipe(
+            Effect.andThen(context.writeLocalReceipt?.(verifyLaunch) ?? verifyLaunch),
+          ),
           actionId: context.node.trustedAction.actionId,
           version: context.node.trustedAction.version,
           contentSha256: context.node.trustedAction.contentSha256,
@@ -463,21 +609,22 @@ const make = Effect.fn("FactoryTrustedScriptExecutor.make")(function* (
             FACTORY_NODE_ID: context.node.nodeId,
           },
         }).pipe(
-          Effect.mapError(
-            (err) =>
-              new FactoryAuthoringError({
-                reason:
-                  err.reason === "verification_failed" ||
-                  err.reason === "version_mismatch" ||
-                  err.reason === "path_escape"
-                    ? "trusted_action_mismatch"
-                    : "store",
-                message: err.message,
-              }),
+          Effect.mapError((err) =>
+            err._tag === "FactoryAuthoringError"
+              ? err
+              : new FactoryAuthoringError({
+                  reason:
+                    err.reason === "verification_failed" ||
+                    err.reason === "version_mismatch" ||
+                    err.reason === "path_escape"
+                      ? "trusted_action_mismatch"
+                      : "store",
+                  message: err.message,
+                }),
           ),
+          Effect.raceFirst(heartbeat),
         );
-
-        return {
+        const receipt = {
           output: {
             actionId: result.actionId,
             version: result.version,
@@ -491,7 +638,10 @@ const make = Effect.fn("FactoryTrustedScriptExecutor.make")(function* (
           durationMs: result.durationMs,
           costUsd: 0,
         };
-      });
+        yield* verifyWorkspace;
+        yield* context.writeLocalReceipt?.(verifyAuthority, receipt) ?? verifyAuthority;
+        return receipt;
+      }).pipe(Effect.scoped);
 
   return FactoryTrustedScriptExecutor.of({
     executeTrustedAction,

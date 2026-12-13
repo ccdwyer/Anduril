@@ -12,6 +12,7 @@ import {
   SteeringAuthorId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -91,6 +92,175 @@ const makeTestLayer = (staticFrameThreshold = 3) => {
 };
 
 describe("LiveViewingSessionManager (LV-1 / LV-3 / LV-4)", () => {
+  it.effect.each(["viewer", "project", "other viewer"] as const)(
+    "respects the scope of a %s revocation during grant consumption",
+    (scope) =>
+      Effect.gen(function* () {
+        const { policy } = makeFakeLiveViewingPorts();
+        const access = { projectId: PROJECT_A, runId: RUN_1, viewerId: VIEWER_A };
+        yield* policy.setProjectEnabled({ projectId: PROJECT_A, enabled: true, actorId: OWNER });
+        yield* policy.grantRunViewerAccess({ ...access, grantedBy: OWNER });
+        const grant = yield* policy.issueMediaGrant({ ...access, networkPath: "local" });
+        const revoke =
+          scope === "project"
+            ? policy
+                .setProjectEnabled({ projectId: PROJECT_A, enabled: false, actorId: OWNER })
+                .pipe(Effect.asVoid)
+            : policy
+                .revokeViewer({
+                  ...access,
+                  viewerId: scope === "viewer" ? VIEWER_A : VIEWER_B,
+                  actorId: OWNER,
+                })
+                .pipe(Effect.asVoid);
+        const managerLayer = sessionManagerLayer.pipe(
+          Layer.provide(
+            Layer.succeed(LiveViewingPolicyPort, {
+              ...policy,
+              validateAndConsumeGrant: (input) =>
+                policy.validateAndConsumeGrant(input).pipe(Effect.tap(() => revoke)),
+            }),
+          ),
+        );
+        const opened = yield* LiveViewingSessionManager.pipe(
+          Effect.flatMap((manager) =>
+            manager.startSession({
+              grantId: grant.grantId,
+              accessToken: grant.accessToken,
+              captureSourceId: SOURCE_1,
+            }),
+          ),
+          Effect.exit,
+          Effect.provide(managerLayer),
+        );
+        if (scope === "other viewer") assert.isTrue(Exit.isSuccess(opened));
+        else assertReason(opened, scope === "viewer" ? "grant_revoked" : "disabled_by_project");
+      }),
+  );
+
+  it.effect(
+    "expires abandoned publisher reservations and closes viewer queues before any successful delivery",
+    () =>
+      Effect.gen(function* () {
+        const manager = yield* LiveViewingSessionManager;
+        const policy = yield* LiveViewingPolicyPort;
+        yield* policy.setProjectEnabled({ projectId: PROJECT_A, enabled: true, actorId: OWNER });
+        yield* policy.grantRunViewerAccess({
+          projectId: PROJECT_A,
+          runId: RUN_1,
+          viewerId: VIEWER_A,
+          grantedBy: OWNER,
+        });
+        const start = Effect.gen(function* () {
+          const grant = yield* policy.issueMediaGrant({
+            projectId: PROJECT_A,
+            runId: RUN_1,
+            viewerId: VIEWER_A,
+            networkPath: "local",
+          });
+          return yield* manager.startSession({
+            grantId: grant.grantId,
+            accessToken: grant.accessToken,
+            captureSourceId: SOURCE_1,
+          });
+        });
+        const publisher = { actorId: OWNER, publisherId: "first" };
+        const cancelled = yield* start;
+        const stopped = yield* manager.authorizePublisher(cancelled.sessionId, publisher, {
+          kind: "stop",
+        });
+        assert.strictEqual(stopped.session.endReason, "publisher_stopped");
+        const { sessionId } = yield* start;
+        const queue = yield* manager.subscribeSessionQueue(sessionId);
+        const frame = makeFrame({ frameSeq: 1, seed: "first", capturedAtMs: 0 });
+        const delayed = yield* start;
+        const switching = yield* start;
+        const beforeSwitch = yield* manager.authorizePublisher(switching.sessionId, publisher, {
+          kind: "frame",
+          frame,
+        });
+        yield* manager.authorizePublisher(delayed.sessionId, publisher, { kind: "frame", frame });
+        yield* manager.authorizePublisher(sessionId, publisher, { kind: "frame", frame });
+        assert.isFalse(yield* manager.isPublishable(sessionId));
+        assertReason(
+          yield* Effect.exit(
+            manager.authorizePublisher(
+              sessionId,
+              { ...publisher, actorId: VIEWER_A },
+              { kind: "stop" },
+            ),
+          ),
+          "source_change_requires_authorization",
+        );
+        yield* TestClock.adjust(Duration.seconds(29));
+        yield* manager.reportStreamEvent({
+          sessionId: switching.sessionId,
+          kind: "capture_source_changed",
+          captureSourceId: SOURCE_2,
+        });
+        yield* manager.authorizeCaptureSource({
+          sessionId: switching.sessionId,
+          captureSourceId: SOURCE_2,
+          actorId: OWNER,
+        });
+        const staleDelivery = yield* Effect.exit(
+          manager.pushFrame({
+            sessionId: switching.sessionId,
+            frame,
+            sourceGeneration: beforeSwitch.sourceGeneration,
+          }),
+        );
+        assertReason(staleDelivery, "source_change_requires_authorization");
+        const switched = Option.getOrThrow(yield* manager.getSession(switching.sessionId));
+        assert.strictEqual(switched.state, "active");
+        assert.isNull(switched.pendingCaptureSourceId);
+        yield* manager.reportStreamEvent({
+          sessionId: switching.sessionId,
+          kind: "capture_source_changed",
+          captureSourceId: SOURCE_1,
+        });
+        yield* manager.authorizeCaptureSource({
+          sessionId: switching.sessionId,
+          captureSourceId: SOURCE_1,
+          actorId: OWNER,
+        });
+        assertReason(
+          yield* Effect.exit(
+            manager.pushFrame({
+              sessionId: switching.sessionId,
+              frame,
+              sourceGeneration: beforeSwitch.sourceGeneration,
+            }),
+          ),
+          "source_change_requires_authorization",
+        );
+        yield* manager.reportStreamEvent({ sessionId, kind: "reconnected" });
+        yield* TestClock.adjust(Duration.seconds(2));
+        // A relay may finish after the publisher deadline and before the periodic sweep.
+        assertReason(
+          yield* Effect.exit(manager.pushFrame({ sessionId: delayed.sessionId, frame })),
+          "session_ended",
+        );
+        yield* manager.evaluateAllSessionsAndPrune();
+        const reasons = yield* Effect.forEach([sessionId, switching.sessionId], (id) =>
+          manager.getSession(id).pipe(Effect.map((s) => Option.getOrThrow(s).endReason)),
+        );
+        assert.deepStrictEqual(reasons, ["publisher_timeout", "publisher_timeout"]);
+        const events = yield* Stream.runCollect(Stream.fromQueue(queue));
+        assert.deepStrictEqual(
+          events.map((event) => event.kind),
+          ["terminated"],
+        );
+        assert.strictEqual(events[0]?.session.endReason, "publisher_timeout");
+        assertReason(
+          yield* Effect.exit(
+            manager.authorizePublisher(sessionId, publisher, { kind: "frame", frame }),
+          ),
+          "session_ended",
+        );
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
+
   it.effect(
     "LV-1: enforces viewer-only input rejection and immediately terminates active sessions + live subscribers on viewer revocation",
     () =>
@@ -163,7 +333,14 @@ describe("LiveViewingSessionManager (LV-1 / LV-3 / LV-4)", () => {
 
         // Subscribe to live events for VIEWER_A before pushing a frame and revoking.
         const eventStream = yield* manager.subscribeSessionEvents(sessionA.sessionId);
-        const collectorFiber = yield* Stream.runCollect(eventStream).pipe(Effect.forkChild);
+        const received = yield* Deferred.make<void>();
+        const collectorFiber = yield* eventStream.pipe(
+          Stream.tap((event) =>
+            event.kind === "frame" ? Deferred.succeed(received, undefined) : Effect.void,
+          ),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
         yield* Effect.yieldNow;
 
         yield* stream.pushFrame({
@@ -173,6 +350,7 @@ describe("LiveViewingSessionManager (LV-1 / LV-3 / LV-4)", () => {
           nowMs: 10_510,
         });
 
+        yield* Deferred.await(received);
         // Mid-stream viewer revocation terminates VIEWER_A immediately and ends the stream.
         const revocation = yield* policy.revokeViewer({
           projectId: PROJECT_A,
@@ -404,6 +582,7 @@ describe("LiveViewingSessionManager (LV-1 / LV-3 / LV-4)", () => {
           nowMs: 32_000,
         });
 
+        assert.isTrue(Option.isNone(yield* manager.getLastFramePayload(session.sessionId)));
         const staticBytes = new Uint8Array([5, 6, 7]);
         yield* stream.pushFrame({
           sessionId: session.sessionId,
@@ -443,6 +622,25 @@ describe("LiveViewingSessionManager (LV-1 / LV-3 / LV-4)", () => {
         assert.strictEqual(frozen.isFrozen, true);
         assert.strictEqual(frozen.lastChangedFrameAtMs, 33_000);
 
+        // The last changed image is sequence 3, but 4 and 5 have also been delivered.
+        for (const frameSeq of [4, 5]) {
+          assertReason(
+            yield* Effect.exit(
+              stream.pushFrame({
+                sessionId: session.sessionId,
+                frame: makeFrame({
+                  frameSeq,
+                  seed: "late",
+                  captureSourceId: SOURCE_2,
+                  capturedAtMs: 33_500,
+                }),
+                payloadBytes: new Uint8Array([99]),
+              }),
+            ),
+            "invalid_input",
+          );
+        }
+
         // Disconnect with fallback preserves last timestamped frame and activity panel.
         const disconnected = yield* stream.reportStreamEvent({
           sessionId: session.sessionId,
@@ -460,6 +658,21 @@ describe("LiveViewingSessionManager (LV-1 / LV-3 / LV-4)", () => {
         if (Option.isSome(fallbackPayload)) {
           assert.deepStrictEqual(Array.from(fallbackPayload.value.payloadBytes ?? []), [5, 6, 7]);
         }
+        yield* stream.reportStreamEvent({
+          sessionId: session.sessionId,
+          kind: "capture_source_changed",
+          captureSourceId: SOURCE_1,
+        });
+        yield* stream.authorizeCaptureSource({
+          sessionId: session.sessionId,
+          captureSourceId: SOURCE_1,
+          actorId: OWNER,
+        });
+        const restarted = yield* stream.pushFrame({
+          sessionId: session.sessionId,
+          frame: makeFrame({ frameSeq: 0, seed: "restarted", capturedAtMs: 36_000 }),
+        });
+        assert.strictEqual(restarted.lastFrame?.frameSeq, 0);
       }).pipe(Effect.provide(makeTestLayer(2))),
   );
 
@@ -519,13 +732,19 @@ describe("LiveViewingSessionManager (LV-1 / LV-3 / LV-4)", () => {
           assert.strictEqual(stalledOpt.value.state, "disconnected_fallback");
         }
 
-        // Revoking clears lastFramePayloadBytes immediately.
+        const slowViewer = yield* manager.subscribeSessionQueue(session.sessionId);
         yield* policy.revokeViewer({
           projectId: PROJECT_A,
           runId: RUN_1,
           viewerId: VIEWER_A,
           actorId: OWNER,
         });
+        const pending = yield* Stream.runCollect(Stream.fromQueue(slowViewer));
+        assert.deepStrictEqual(
+          pending.map((event) => event.kind),
+          ["terminated"],
+        );
+        assert.isNull(pending[0]?.session.lastFrame);
         const payloadAfterRevoke = yield* manager.getLastFramePayload(session.sessionId);
         assert.isTrue(Option.isNone(payloadAfterRevoke));
 
@@ -648,10 +867,21 @@ describe("LiveViewingSessionManager (LV-1 / LV-3 / LV-4)", () => {
         const stallSweep = yield* manager.evaluateAllSessionsAndPrune();
         assert.strictEqual(stallSweep.stalledCount, 6);
         assert.strictEqual(stallSweep.expiredCount, 0);
+        assert.isTrue(yield* manager.isPublishable(sessionB1.sessionId));
 
         yield* TestClock.adjust(Duration.seconds(15));
+        assert.isFalse(yield* manager.isPublishable(sessionB1.sessionId));
+        assertReason(
+          yield* Effect.exit(
+            stream.reportStreamEvent({
+              sessionId: sessionB1.sessionId,
+              kind: "reconnected",
+            }),
+          ),
+          "session_ended",
+        );
         const expireSweep = yield* manager.evaluateAllSessionsAndPrune();
-        assert.strictEqual(expireSweep.expiredCount, 6);
+        assert.strictEqual(expireSweep.expiredCount, 5);
 
         const events = yield* Fiber.join(collector);
         assert.isTrue(

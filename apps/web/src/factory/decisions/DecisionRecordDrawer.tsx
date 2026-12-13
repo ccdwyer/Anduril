@@ -5,7 +5,15 @@ import type {
   SteeringDecisionId,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+
+import { Button } from "~/components/ui/button";
+import { Textarea } from "~/components/ui/textarea";
+
+const isPending = (d: DecisionRecordView) =>
+  d.state === "open" && d.action === null && d.supersededBy === null;
+const draftKey = (d: DecisionRecordView) =>
+  JSON.stringify([d.requestId, d.decisionId, d.intentRevision, d.headRevision, d.build]);
 
 type Translate = ReturnType<typeof useGT>;
 
@@ -20,7 +28,10 @@ export interface DecisionActionDraft {
 export interface DecisionRecordDrawerProps {
   readonly decisions: ReadonlyArray<DecisionRecordView>;
   readonly defaultOpen?: boolean;
-  readonly onDecide?: (draft: DecisionActionDraft) => void | Promise<void>;
+  readonly canDecide?: (decision: DecisionRecordView, action: SteeringDecisionAction) => boolean;
+  readonly onDecide?: (draft: DecisionActionDraft) => void | Promise<void | { error: string }>;
+  /** Replaces the read-only line; null hides it while the viewer is unknown. */
+  readonly readOnlyNote?: string | null | undefined;
 }
 
 function decisionStateLabel(decision: DecisionRecordView, gt: Translate): string {
@@ -65,24 +76,42 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
   const { decisions, defaultOpen = true, onDecide } = props;
   const [drawerOpen, setDrawerOpen] = useState(defaultOpen);
   const [expandedId, setExpandedId] = useState<SteeringDecisionId | null>(
-    decisions[0]?.decisionId ?? null,
+    decisions.find(isPending)?.decisionId ?? decisions[0]?.decisionId ?? null,
   );
   const [rationaleById, setRationaleById] = useState<Readonly<Record<string, string>>>({});
   const [alternativesById, setAlternativesById] = useState<Readonly<Record<string, string>>>({});
   const [busyDecisionId, setBusyDecisionId] = useState<SteeringDecisionId | null>(null);
 
-  const openCount = decisions.filter((d) => d.state === "open").length;
+  const openCount = decisions.filter(isPending).length;
+  const byId = new Map(decisions.map((d) => [d.decisionId, d]));
+  const [failure, setFailure] = useState<{ key: string; message?: string } | null>(null);
+
+  const shouldFocusLinkedToggle = useRef(false);
+  const focusLinkedToggle = (button: HTMLButtonElement | null) => {
+    if (button && shouldFocusLinkedToggle.current) {
+      shouldFocusLinkedToggle.current = false;
+      button.focus();
+    }
+  };
+  const followDecision = (id: SteeringDecisionId | null) => {
+    if (id === null || !byId.has(id)) return;
+    shouldFocusLinkedToggle.current = true;
+    setExpandedId(id);
+  };
 
   const handleDecide = async (decision: DecisionRecordView, action: SteeringDecisionAction) => {
-    if (!onDecide) return;
-    const rationale = (rationaleById[decision.decisionId] ?? "").trim();
-    const alternativesConsidered = (alternativesById[decision.decisionId] ?? "")
+    if (!onDecide || busyDecisionId !== null || !isPending(decision)) return;
+    const key = draftKey(decision);
+    const rationale = (rationaleById[key] ?? "").trim();
+    const alternativesConsidered = (alternativesById[key] ?? "")
       .split("\n")
       .map((line) => line.trim())
       .filter((line) => line.length > 0);
+    if (!rationale) return;
+    setFailure(null);
     setBusyDecisionId(decision.decisionId);
     try {
-      await onDecide({
+      const result = await onDecide({
         decisionId: decision.decisionId,
         action,
         seenBinding: {
@@ -93,6 +122,9 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
         rationale,
         alternativesConsidered,
       });
+      if (result) setFailure({ key, message: result.error });
+    } catch {
+      setFailure({ key });
     } finally {
       setBusyDecisionId(null);
     }
@@ -132,13 +164,18 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
         <ul className="mt-2 space-y-2">
           {decisions.map((decision) => {
             const isExpanded = expandedId === decision.decisionId;
+            const key = draftKey(decision);
+            const previous = decision.supersedes ? byId.get(decision.supersedes) : undefined;
+            const pending = isPending(decision);
             const canApprove =
-              decision.state === "open" &&
+              pending &&
               decision.permittedActions.includes("approve") &&
+              (props.canDecide?.(decision, "approve") ?? true) &&
               onDecide !== undefined;
             const canReject =
-              decision.state === "open" &&
+              pending &&
               decision.permittedActions.includes("reject") &&
+              (props.canDecide?.(decision, "reject") ?? true) &&
               onDecide !== undefined;
             const isBusy = busyDecisionId === decision.decisionId;
 
@@ -146,12 +183,13 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
               <li
                 key={decision.decisionId}
                 data-testid={`decision-item-${decision.decisionId}`}
-                className="rounded-md border border-border/80 bg-muted/20 p-2.5"
+                className="rounded-md border border-border/80 bg-muted/20 p-2.5 wrap-anywhere"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
                     data-testid={`decision-toggle-${decision.decisionId}`}
+                    ref={isExpanded ? focusLinkedToggle : undefined}
                     aria-expanded={isExpanded}
                     onClick={() => setExpandedId(isExpanded ? null : decision.decisionId)}
                     className="flex flex-wrap items-center gap-1.5 text-left"
@@ -169,74 +207,89 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                   </span>
                 </div>
 
+                <p className="mt-1 text-2xs text-muted-foreground">
+                  {gt`Revision ${{ revision: decision.intentRevision }}`} ·{" "}
+                  {decision.owner.startsWith("role:")
+                    ? gt`Routed to role ${{ role: decision.owner.slice(5) }}`
+                    : gt`Routed to ${{ owner: decision.owner }}`}
+                </p>
                 {!isExpanded ? null : (
                   <div
                     data-testid={`decision-details-${decision.decisionId}`}
                     className="mt-2 space-y-2 border-t border-border/60 pt-2 text-2xs"
                   >
-                    <dl className="grid grid-cols-1 gap-x-3 gap-y-1 sm:grid-cols-2">
-                      <div>
-                        <dt className="inline font-medium text-muted-foreground">{gt`Action:`} </dt>
-                        <dd className="inline font-mono text-foreground">
-                          {decision.action ?? gt`pending`}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="inline font-medium text-muted-foreground">{gt`Owner:`} </dt>
-                        <dd className="inline font-mono text-foreground">{decision.owner}</dd>
-                      </div>
-                      <div>
-                        <dt className="inline font-medium text-muted-foreground">{gt`Scope:`} </dt>
-                        <dd className="inline font-mono text-foreground">
-                          {decision.scopeStepIds.join(", ")}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="inline font-medium text-muted-foreground">
-                          {gt`Binding:`}{" "}
-                        </dt>
-                        <dd className="inline font-mono text-foreground">
-                          {gt`rev ${{ rev: decision.intentRevision }}`}
-                          {decision.headRevision
-                            ? gt` · head ${{ head: decision.headRevision }}`
-                            : ""}
-                          {decision.build ? gt` · build ${{ build: decision.build }}` : ""}
-                        </dd>
-                      </div>
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                      {decision.supersededBy &&
+                      (decision.action === "approve" || decision.action === "reject") ? (
+                        <>
+                          <dt className="text-muted-foreground">{gt`Original decision`}</dt>
+                          <dd>{decision.action === "approve" ? gt`Approved` : gt`Rejected`}</dd>
+                        </>
+                      ) : null}
+                      <dt className="text-muted-foreground">{gt`Scope`}</dt>
+                      <dd>{decision.scopeStepIds.join(", ")}</dd>
+                      {(
+                        [
+                          [gt`Revision`, previous?.intentRevision, decision.intentRevision],
+                          [gt`Commit`, previous?.headRevision, decision.headRevision],
+                          [gt`Build`, previous?.build, decision.build],
+                        ] as const
+                      ).map(([label, before, current]) => (
+                        <div className="contents" key={label}>
+                          <dt className="text-muted-foreground">{label}</dt>
+                          <dd className="font-mono">
+                            {before !== undefined && before !== current ? (
+                              <span className="text-muted-foreground">
+                                <span className="sr-only">{gt`Previously`} </span>
+                                {before ?? gt`None`} <span aria-hidden="true">→ </span>
+                                <span className="sr-only">{gt`Now`} </span>
+                              </span>
+                            ) : null}
+                            <strong>{current ?? gt`None`}</strong>
+                          </dd>
+                        </div>
+                      ))}
                     </dl>
+                    {decision.action === "approve" &&
+                    !decision.approvalValid &&
+                    !decision.supersededBy ? (
+                      <p className="text-warning-foreground">{gt`This approval no longer applies. Review the latest revision before continuing.`}</p>
+                    ) : null}
+                    {!pending ? (
+                      <>
+                        <div className="rounded bg-background/80 p-2">
+                          <p className="font-medium text-muted-foreground">
+                            {gt`Decision rationale`}
+                          </p>
+                          <p
+                            data-testid={`decision-rationale-${decision.decisionId}`}
+                            className="mt-0.5 whitespace-pre-wrap"
+                          >
+                            {decision.rationale && decision.rationale.trim().length > 0
+                              ? decision.rationale
+                              : gt`No rationale recorded yet.`}
+                          </p>
+                        </div>
 
-                    <div className="rounded bg-background/80 p-2">
-                      <p className="font-medium text-muted-foreground">
-                        {gt`Why chosen (rationale)`}
-                      </p>
-                      <p
-                        data-testid={`decision-rationale-${decision.decisionId}`}
-                        className="mt-0.5"
-                      >
-                        {decision.rationale && decision.rationale.trim().length > 0
-                          ? decision.rationale
-                          : gt`No rationale recorded yet.`}
-                      </p>
-                    </div>
-
-                    <div className="rounded bg-background/80 p-2">
-                      <p className="font-medium text-muted-foreground">
-                        {gt`Rejected alternatives`}
-                      </p>
-                      {decision.alternativesConsidered.length === 0 ? (
-                        <p className="mt-0.5 text-muted-foreground">{gt`None recorded.`}</p>
-                      ) : (
-                        <ul
-                          data-testid={`decision-alternatives-${decision.decisionId}`}
-                          className="mt-0.5 list-disc space-y-0.5 ps-4"
-                        >
-                          {decision.alternativesConsidered.map((alt) => (
-                            <li key={alt}>{alt}</li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-
+                        <div className="rounded bg-background/80 p-2">
+                          <p className="font-medium text-muted-foreground">
+                            {gt`Rejected alternatives`}
+                          </p>
+                          {decision.alternativesConsidered.length === 0 ? (
+                            <p className="mt-0.5 text-muted-foreground">{gt`None recorded.`}</p>
+                          ) : (
+                            <ul
+                              data-testid={`decision-alternatives-${decision.decisionId}`}
+                              className="mt-0.5 list-disc space-y-0.5 ps-4"
+                            >
+                              {decision.alternativesConsidered.map((alt) => (
+                                <li key={alt}>{alt}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      </>
+                    ) : null}
                     {decision.supersedes !== null || decision.supersededBy !== null ? (
                       <div
                         data-testid={`decision-chain-${decision.decisionId}`}
@@ -246,7 +299,8 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                           <button
                             type="button"
                             className="underline underline-offset-2"
-                            onClick={() => setExpandedId(decision.supersedes)}
+                            disabled={!previous}
+                            onClick={() => followDecision(decision.supersedes)}
                           >
                             {gt`Supersedes ${{ id: decision.supersedes }}`}
                           </button>
@@ -256,7 +310,8 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                             type="button"
                             data-testid={`decision-superseded-link-${decision.decisionId}`}
                             className="underline underline-offset-2"
-                            onClick={() => setExpandedId(decision.supersededBy)}
+                            disabled={!byId.has(decision.supersededBy)}
+                            onClick={() => followDecision(decision.supersededBy)}
                           >
                             {gt`Superseded by ${{ id: decision.supersededBy }}`}
                           </button>
@@ -264,64 +319,93 @@ export function DecisionRecordDrawer(props: DecisionRecordDrawerProps) {
                       </div>
                     ) : null}
 
+                    {pending && !canApprove && !canReject && props.readOnlyNote !== null ? (
+                      <p className="text-muted-foreground">
+                        {props.readOnlyNote ??
+                          gt`Read only. Ask an authorized project approver to review this revision.`}
+                      </p>
+                    ) : null}
+                    {pending && failure?.key === key ? (
+                      <p role="alert">
+                        {failure.message ??
+                          gt`Could not confirm the decision. Refresh to check its status before trying again.`}
+                      </p>
+                    ) : null}
                     {canApprove || canReject ? (
                       <div className="space-y-2 rounded border border-border bg-background p-2">
                         <label className="block space-y-1">
-                          <span className="text-muted-foreground">{gt`Decision rationale`}</span>
-                          <textarea
+                          <span className="text-muted-foreground">{gt`Decision rationale (required)`}</span>
+                          <Textarea
+                            size="sm"
+                            disabled={isBusy}
                             data-testid={`decision-rationale-input-${decision.decisionId}`}
+                            required
                             rows={2}
-                            value={rationaleById[decision.decisionId] ?? ""}
+                            value={rationaleById[key] ?? ""}
                             onChange={(event) =>
                               setRationaleById((prev) => ({
                                 ...prev,
-                                [decision.decisionId]: event.target.value,
+                                [key]: event.target.value,
                               }))
                             }
                             placeholder={gt`Record why this action is chosen`}
-                            className="w-full rounded border border-border bg-background px-2 py-1 text-xs"
                           />
                         </label>
                         <label className="block space-y-1">
                           <span className="text-muted-foreground">
                             {gt`Rejected alternatives (one per line)`}
                           </span>
-                          <textarea
+                          <Textarea
+                            size="sm"
+                            disabled={isBusy}
                             data-testid={`decision-alternatives-input-${decision.decisionId}`}
                             rows={2}
-                            value={alternativesById[decision.decisionId] ?? ""}
+                            value={alternativesById[key] ?? ""}
                             onChange={(event) =>
                               setAlternativesById((prev) => ({
                                 ...prev,
-                                [decision.decisionId]: event.target.value,
+                                [key]: event.target.value,
                               }))
                             }
                             placeholder={gt`Alternative not taken`}
-                            className="w-full rounded border border-border bg-background px-2 py-1 text-xs"
                           />
                         </label>
-                        <div className="flex flex-wrap justify-end gap-2">
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          {isBusy ? <span role="status">{gt`Recording decision…`}</span> : null}
+                          {rationaleById[key]?.trim() ? null : (
+                            <span
+                              id={`decision-rationale-hint-${decision.decisionId}`}
+                              className="text-muted-foreground"
+                            >{gt`Add a rationale first.`}</span>
+                          )}
                           {canReject ? (
-                            <button
+                            <Button
                               type="button"
+                              variant="destructive-outline"
+                              size="sm"
                               data-testid={`decision-reject-button-${decision.decisionId}`}
-                              disabled={isBusy}
+                              aria-describedby={
+                                rationaleById[key]?.trim()
+                                  ? undefined
+                                  : `decision-rationale-hint-${decision.decisionId}`
+                              }
+                              disabled={busyDecisionId !== null || !rationaleById[key]?.trim()}
                               onClick={() => void handleDecide(decision, "reject")}
-                              className="rounded border border-destructive/40 bg-destructive/10 px-2.5 py-1 font-medium text-destructive hover:bg-destructive/20 disabled:opacity-50"
-                            >
-                              {gt`Reject`}
-                            </button>
+                            >{gt`Reject`}</Button>
                           ) : null}
                           {canApprove ? (
-                            <button
+                            <Button
                               type="button"
+                              size="sm"
                               data-testid={`decision-approve-button-${decision.decisionId}`}
-                              disabled={isBusy}
+                              aria-describedby={
+                                rationaleById[key]?.trim()
+                                  ? undefined
+                                  : `decision-rationale-hint-${decision.decisionId}`
+                              }
+                              disabled={busyDecisionId !== null || !rationaleById[key]?.trim()}
                               onClick={() => void handleDecide(decision, "approve")}
-                              className="rounded bg-foreground px-2.5 py-1 font-medium text-background disabled:opacity-50"
-                            >
-                              {gt`Approve`}
-                            </button>
+                            >{gt`Approve revision ${{ revision: decision.intentRevision }}`}</Button>
                           ) : null}
                         </div>
                       </div>

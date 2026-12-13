@@ -3,7 +3,7 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import * as AuthoringAccessGuard from "../authoring/acl/AuthoringAccessGuard.ts";
@@ -14,6 +14,7 @@ import * as PublishController from "../authoring/registry/PublishController.ts";
 import * as TrustedActionRegistry from "../authoring/registry/TrustedActionRegistry.ts";
 import * as WorkflowDefinitionStore from "../authoring/registry/WorkflowDefinitionStore.ts";
 import * as DryRunSandbox from "../authoring/sandbox/DryRunSandbox.ts";
+import { PromptTemplateResolverPort } from "../steering/templates/promptTemplates.ts";
 import * as PromptTemplateResolverLive from "../authoring/templates/PromptTemplateResolverLive.ts";
 import * as PromptTemplateStore from "../authoring/templates/PromptTemplateStore.ts";
 import * as WorkflowValidator from "../authoring/validator/WorkflowValidator.ts";
@@ -28,12 +29,16 @@ import { TrustedActionRegistryPort } from "./ports/TrustedActionRegistryPort.ts"
 import { WorkflowInterpreterPort } from "./ports/WorkflowInterpreterPort.ts";
 import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
 import { OrgRolePolicyPort } from "../e/ports/OrgRolePolicyPort.ts";
+import { QueueClient } from "../distributed/QueueClient.ts";
+import { makeRemoteCheckHandler } from "../distributed/RemoteCheck.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
-import { FactoryTrustedScriptExecutor } from "../execution/FactoryTrustedScriptExecutor.ts";
 import {
-  ProviderMeteredDispatcher,
-  type SupportedExecutionProvider,
-} from "../execution/ProviderMeteredDispatcher.ts";
+  hasTrustedActionAccess,
+  resolveTrustedActionWorkspace,
+} from "../execution/ProjectWorkspaceBinding.ts";
+import { FactoryTrustedScriptExecutor } from "../execution/FactoryTrustedScriptExecutor.ts";
+import { executionDefaults } from "../execution/MemberProviders.ts";
+import { ProviderMeteredDispatcher } from "../execution/ProviderMeteredDispatcher.ts";
 import { WorktreeSessionCoordinator } from "../execution/WorktreeSessionCoordinator.ts";
 import { CanaryVersionOverridePort } from "../f/ports/CanaryVersionOverridePort.ts";
 import * as FactoryWorkflowInterpreter from "../interpreter/FactoryWorkflowInterpreter.ts";
@@ -302,6 +307,8 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
         };
       }
 
+      const templateResolver = yield* PromptTemplateResolverPort;
+      const definitions = yield* WorkflowDefinitionStorePort;
       const dispatcherOpt = yield* Effect.serviceOption(ProviderMeteredDispatcher);
       const scriptExecutorOpt = yield* Effect.serviceOption(FactoryTrustedScriptExecutor);
       const ledgerOpt = yield* Effect.serviceOption(ExecutionLedgerStore);
@@ -315,49 +322,46 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
         );
       }
 
-      const envProvider = (
-        (yield* readEnvString("T3CODE_FACTORY_DEFAULT_PROVIDER")) ?? "claude"
-      ).trim();
-      const defaultProviderFamily: SupportedExecutionProvider =
-        envProvider === "codex" || envProvider === "grok" || envProvider === "gemini"
-          ? envProvider
-          : "claude";
-      const defaultModel =
-        ((yield* readEnvString("T3CODE_FACTORY_DEFAULT_MODEL")) ?? "claude-sonnet-4-5").trim() ||
-        "claude-sonnet-4-5";
+      const { providerFamily: defaultProviderFamily, model: defaultModel } = executionDefaults(
+        yield* readEnvString("T3CODE_FACTORY_DEFAULT_PROVIDER"),
+        yield* readEnvString("T3CODE_FACTORY_DEFAULT_MODEL"),
+      );
       const envWorktreeRoot = ((yield* readEnvString("T3CODE_FACTORY_WORKTREE_ROOT")) ?? "").trim();
 
-      // C-1 & C-2: Resolve active leased worktree path strictly from ExecutionLedgerStore.
-      // NEVER fall back to project root or process.cwd()!
-      const resolveLeasedWorkspacePath = Effect.fn("DRuntime.resolveLeasedWorkspacePath")(
-        function* (runId: string) {
-          if (Option.isNone(ledgerOpt)) return null;
-          const corrOpt = yield* ledgerOpt.value
-            .getCorrelationByInterpretedRun(runId)
-            .pipe(Effect.orElseSucceed(() => Option.none()));
-          if (Option.isNone(corrOpt)) return null;
-          if (
-            corrOpt.value.workspacePath !== null &&
-            corrOpt.value.workspacePath.trim().length > 0
-          ) {
-            return corrOpt.value.workspacePath;
-          }
-          const manifestOpt = yield* ledgerOpt.value
-            .getLatestCandidateManifest(corrOpt.value.correlationId)
-            .pipe(Effect.orElseSucceed(() => Option.none()));
-          if (Option.isSome(manifestOpt) && manifestOpt.value.workspacePath.trim().length > 0) {
-            return manifestOpt.value.workspacePath;
-          }
-          return null;
-        },
-      );
+      const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
+
+      const queue = yield* Effect.serviceOption(QueueClient);
+      const roles = yield* ProjectRolePort;
+      const resolveWorkspaceRoot = (runId: string, projectId: string) =>
+        Option.isSome(ledgerOpt) && Option.isSome(worktreeOpt)
+          ? resolveTrustedActionWorkspace(
+              runId,
+              projectId,
+              ledgerOpt.value,
+              worktreeOpt.value,
+              sql,
+              roles,
+            )
+          : Effect.succeed(null);
+      const local = Option.isSome(scriptExecutorOpt)
+        ? scriptExecutorOpt.value.makeInterpreterTrustedActionHook({
+            resolveWorkspaceRoot,
+            verifyWorkspaceAccess: (binding) => hasTrustedActionAccess(binding, sql, roles),
+            ...(Option.isSome(ledgerOpt) ? { ledger: ledgerOpt.value } : {}),
+            ...(Option.isSome(leasePortOpt) ? { leasePort: leasePortOpt.value } : {}),
+            ...(Option.isSome(workerRegistryOpt)
+              ? { workerRegistry: workerRegistryOpt.value }
+              : {}),
+          })
+        : failClosedTrustedActionHandler;
 
       return {
         stepHandler: Option.isSome(dispatcherOpt)
           ? dispatcherOpt.value.makeInterpreterStepHook({
+              templateResolver,
+              getVersion: definitions.getVersion,
               defaultProviderFamily,
               defaultModel,
-              resolveWorkspacePath: resolveLeasedWorkspacePath,
               requireLeasedWorkspace: true,
               ...(Option.isSome(worktreeOpt) ? { worktreeCoordinator: worktreeOpt.value } : {}),
               ...(Option.isSome(leasePortOpt) ? { leasePort: leasePortOpt.value } : {}),
@@ -367,10 +371,34 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
               ...(envWorktreeRoot.length > 0 ? { defaultWorktreeRoot: envWorktreeRoot } : {}),
             })
           : failClosedStepHandler,
-        trustedActionHandler: Option.isSome(scriptExecutorOpt)
-          ? scriptExecutorOpt.value.makeInterpreterTrustedActionHook({
-              resolveWorkspaceRoot: resolveLeasedWorkspacePath,
-              requireLeasedWorkspace: true,
+        trustedActionHandler: Option.isSome(sql)
+          ? makeRemoteCheckHandler({
+              local,
+              sql: Option.getOrElse(queue, () => sql.value),
+              stateSql: sql.value,
+              resolveWorkspace: Effect.fn("resolveWorkspace")(function* (
+                runId: string,
+                projectId: string,
+              ) {
+                if (Option.isNone(ledgerOpt)) return null;
+                const workspacePath = yield* resolveWorkspaceRoot(runId, projectId);
+                if (!workspacePath) return null;
+                const record = yield* ledgerOpt.value
+                  .getCorrelationByInterpretedRun(runId)
+                  .pipe(Effect.orElseSucceed(() => Option.none()));
+                if (
+                  Option.isNone(record) ||
+                  record.value.workspacePath !== workspacePath ||
+                  record.value.projectId !== projectId ||
+                  !record.value.baseSha
+                )
+                  return null;
+                return {
+                  workspacePath,
+                  baseSha: record.value.baseSha,
+                  requestId: record.value.requestId,
+                };
+              }),
             })
           : failClosedTrustedActionHandler,
       };
@@ -387,7 +415,15 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
         layerSteeringDecisions,
         layerWorkflowComposition,
         layerProjectRoles,
-        layerInterpreterHooks,
+        layerInterpreterHooks.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerPromptTemplateResolver,
+              layerProjectRoles,
+              layerWorkflowDefinitions,
+            ),
+          ),
+        ),
         layerAmbientExecutionLedger,
       ),
     ),
@@ -401,7 +437,9 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
       if (Option.isNone(bridgeOpt)) return;
       const publishController = yield* PublishController.PublishController;
       const interpreter = yield* WorkflowInterpreterPort;
+      const definitions = yield* WorkflowDefinitionStorePort;
       bridgeOpt.value.setDelegate({
+        getVersion: definitions.getVersion,
         resolveEffectiveVersion: publishController.resolveEffectiveVersion,
         startInterpretedRun: interpreter.startInterpretedRun,
         getRunNodePin: interpreter.getRunNodePin,
@@ -409,7 +447,12 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
     }),
   ).pipe(
     Layer.provide(
-      Layer.mergeAll(layerAmbientWorkflowBridge, layerPublishController, layerInterpreter),
+      Layer.mergeAll(
+        layerAmbientWorkflowBridge,
+        layerPublishController,
+        layerInterpreter,
+        layerWorkflowDefinitions,
+      ),
     ),
   );
 

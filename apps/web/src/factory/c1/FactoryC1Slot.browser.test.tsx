@@ -35,6 +35,11 @@ const queryState = vi.hoisted(() => ({
   fleetQueryCalls: 0,
 }));
 
+vi.mock(import("../activity/FactoryActivityPanel"), async (original) => ({
+  ...(await original()),
+  useFactoryRequestActivity: (() => ({ data: queryState.activity })) as never,
+}));
+
 vi.mock(import("../activity/state"), async (original) => {
   const actual = await original();
   return {

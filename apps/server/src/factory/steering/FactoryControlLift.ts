@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
@@ -58,7 +59,8 @@ export class FactoryControlLift extends Context.Service<
     readonly recoverAtStartup: Effect.Effect<LiftOutcome, LiftError>;
     /**
      * The worker: startup recovery, then an owed lift tried again every `LIFT_SWEEP`, the first
-     * only once recovery is over (Sol confirm N1). Failures are logged; it never ends.
+     * only once recovery is over (Sol confirm N1), and pending verdicts every `VERDICT_RETRY`.
+     * Failures are logged; it never ends.
      */
     readonly recoverThenSweep: Effect.Effect<never>;
   }
@@ -66,6 +68,8 @@ export class FactoryControlLift extends Context.Service<
 
 /** How soon an owed lift from freeze is tried again (Fable 06:08 UTC, condition 2). */
 const LIFT_SWEEP = "10 seconds";
+/** A verdict a failure left pending, its publication held meanwhile; each try may call the model. */
+const VERDICT_RETRY = "1 minute";
 
 /** What the freeze still holds, factory-wide or for one request. */
 export const liftLeft = Effect.fn("FactoryControlLift.liftLeft")(function* (
@@ -112,16 +116,16 @@ const make = Effect.gen(function* () {
       report,
       left,
     }));
-    // Frozen again part way: nothing further starts, and the lift stays owed.
-    const frozenAgain = Effect.map(control.admitsNewWork, (admits) => !admits);
+    // A freeze and second lift between stages needs its own verdict pass before more work starts.
+    const superseded = Effect.map(control.pendingLift, (pending) => pending !== throughSeq);
     // Fable 23:01 UTC (Sol R2-2): verdicts stored under freeze apply first, so the confirmation
     // rule runs before any continuation chooses the Sends it carries.
     report.pendingVerdicts = yield* classification.classifyPending;
-    if (yield* frozenAgain) return yield* incomplete;
+    if (yield* superseded) return yield* incomplete;
     report.sends = yield* routing.releaseFrozen();
-    if (yield* frozenAgain) return yield* incomplete;
+    if ((yield* superseded) || (yield* liftLeft(sql, null)).sends > 0) return yield* incomplete;
     report.continuations = yield* routing.resumeContinuations(throughSeq);
-    if (yield* frozenAgain) return yield* incomplete;
+    if (yield* superseded) return yield* incomplete;
     if (Option.isSome(dispatcher)) {
       for (const released of yield* dispatcher.value.releaseFrozen()) {
         if (released.outcome._tag !== "Claimed") continue;
@@ -133,7 +137,8 @@ const make = Effect.gen(function* () {
     // transaction (Sol L2): a run that ends first left its continuation to this lift, still owed.
     const marked = yield* sql.withTransaction(
       Effect.gen(function* () {
-        if ((yield* liftLeft(sql, null)).continuations > 0) return false;
+        const left = yield* liftLeft(sql, null);
+        if (left.sends > 0 || left.continuations > 0 || (yield* superseded)) return false;
         return yield* control.markLifted(throughSeq);
       }),
     );
@@ -148,9 +153,25 @@ const make = Effect.gen(function* () {
   const recoverAtStartup: FactoryControlLift["Service"]["recoverAtStartup"] = Effect.gen(
     function* () {
       // A failed lift fails here: no continuation starts ahead of the Sends it still holds.
+      const initialLift = yield* control.pendingLift;
       const outcome = yield* liftPending;
       // Frozen (again): recovery starts nothing new, and an owed lift stays owed.
       if (!(yield* control.admitsNewWork)) return outcome;
+      // A crash can separate receipt commit from routing or classification even
+      // when the factory has never been frozen.
+      if (outcome._tag === "NotOwed") {
+        yield* classification.classifyPending;
+        if (!(yield* control.admitsNewWork)) return outcome;
+        if ((yield* control.pendingLift) !== null) return yield* liftPending;
+        yield* routing.releaseFrozen();
+      }
+      const pending = yield* control.pendingLift;
+      if (
+        pending !== null &&
+        (pending !== initialLift || (outcome._tag === "Incomplete" && outcome.left.sends > 0))
+      ) {
+        return yield* liftPending;
+      }
       yield* routing.resumeContinuations();
       return outcome._tag === "Incomplete" ? yield* liftPending : outcome;
     },
@@ -161,10 +182,23 @@ const make = Effect.gen(function* () {
       Effect.logWarning("factory.steering.worker-failed", { task, cause }),
     );
   const recoverThenSweep: FactoryControlLift["Service"]["recoverThenSweep"] = recoverAtStartup.pipe(
+    Effect.tapError((cause) =>
+      Effect.logWarning("factory.steering.worker-failed", { task: "recoverAtStartup", cause }),
+    ),
+    Effect.retry(Schedule.spaced(LIFT_SWEEP)),
     logFailure("recoverAtStartup"),
     Effect.andThen(
-      liftPending.pipe(logFailure("liftPending"), Effect.delay(LIFT_SWEEP), Effect.forever),
+      Effect.all(
+        [
+          liftPending.pipe(logFailure("liftPending"), Effect.delay(LIFT_SWEEP), Effect.forever),
+          lock
+            .withPermits(1)(classification.classifyPending)
+            .pipe(logFailure("classifyPending"), Effect.delay(VERDICT_RETRY), Effect.forever),
+        ],
+        { concurrency: "unbounded", discard: true },
+      ),
     ),
+    Effect.andThen(Effect.never),
   );
 
   return FactoryControlLift.of({ liftPending, recoverAtStartup, recoverThenSweep });

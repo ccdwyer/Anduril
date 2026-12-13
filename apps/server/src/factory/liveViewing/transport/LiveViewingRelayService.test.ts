@@ -1,5 +1,7 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 test digests.
 import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Isolated loopback test receiver.
+import * as NodeHttp from "node:http";
 
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -23,6 +25,8 @@ import {
   layerWith as relayLayerWith,
   signRelayEnvelope,
   startLoopbackRelayServer,
+  startRelayReceiver,
+  signRelayReceipt,
   verifyRelayEnvelope,
 } from "./LiveViewingRelayService.ts";
 
@@ -41,7 +45,7 @@ const makeFrame = (seq: number, capturedAtMs: number): LiveViewingFrameMeta => (
   receivedAtMs: capturedAtMs,
   captureSourceId: SOURCE_ID,
   mimeType: TrimmedNonEmptyString.make("image/jpeg"),
-  byteLength: 2_048,
+  byteLength: Buffer.byteLength(`relay-frame-${seq}`),
   width: 1280,
   height: 720,
   isFallbackFrame: false,
@@ -65,8 +69,10 @@ describe("LiveViewingRelayService (LV-2 local & relayed transports)", () => {
         relayId: DEFAULT_RELAY_ID,
         sessionId: SESSION_ID,
         frame: makeFrame(1, 10_000),
-        payloadSha256: sha256("payload-1"),
-        payloadByteLength: 2_048,
+        nonce: "nonce",
+        payloadBase64: Buffer.from("relay-frame-1").toString("base64"),
+        payloadSha256: sha256("relay-frame-1"),
+        payloadByteLength: Buffer.byteLength("relay-frame-1"),
         visibleActionAtMs: 10_000,
         sentAtMs: 10_001,
       },
@@ -92,6 +98,13 @@ describe("LiveViewingRelayService (LV-2 local & relayed transports)", () => {
       const customLayer = relayLayerWith({
         relayId: DEFAULT_RELAY_ID,
         isRelayAvailable: () => available,
+        relayForwarder: (envelope) =>
+          Effect.succeed({
+            relayId: DEFAULT_RELAY_ID,
+            deliveredAtMs: envelope.payload.visibleActionAtMs,
+            relayHopCount: 1,
+            verifiedHmac: true,
+          }),
       });
 
       return Effect.gen(function* () {
@@ -111,7 +124,7 @@ describe("LiveViewingRelayService (LV-2 local & relayed transports)", () => {
           sessionId: SESSION_ID,
           networkPath: "relayed",
           frame: makeFrame(2, 20_500),
-          payloadBytes: new Uint8Array([1, 2, 3]),
+          payloadBytes: Buffer.from("relay-frame-2"),
           visibleActionAtMs: 20_500,
         });
         assert.strictEqual(relayedRes.networkPath, "relayed");
@@ -125,6 +138,7 @@ describe("LiveViewingRelayService (LV-2 local & relayed transports)", () => {
             sessionId: SESSION_ID,
             networkPath: "relayed",
             frame: makeFrame(3, 21_000),
+            payloadBytes: Buffer.from("relay-frame-3"),
             visibleActionAtMs: 21_000,
           }),
         );
@@ -252,6 +266,124 @@ describe("LiveViewingRelayService (LV-2 local & relayed transports)", () => {
     },
   );
 
+  it.live(
+    "returns verified media from the standalone receiver and rejects missing configuration or corrupt frames",
+    () =>
+      Effect.gen(function* () {
+        const server = yield* Effect.acquireRelease(
+          Effect.promise(() =>
+            startRelayReceiver({
+              relayId: "receiver-test",
+              signingSecret: NodeCrypto.randomBytes(32).toString("hex"),
+              port: 0,
+            }),
+          ),
+          (server) => Effect.promise(() => server.close()),
+        );
+        const input = {
+          sessionId: SESSION_ID,
+          networkPath: "relayed" as const,
+          frame: makeFrame(1, 10_000),
+          payloadBytes: Buffer.from("relay-frame-1"),
+          visibleActionAtMs: 10_000,
+        };
+        const send = Effect.gen(function* () {
+          const relay = yield* LiveViewingRelayPort;
+          return yield* relay.deliverFrame(input);
+        });
+        yield* Effect.gen(function* () {
+          const relay = yield* LiveViewingRelayPort;
+          const delivered = yield* send;
+          assert.deepStrictEqual(delivered.payloadBytes, input.payloadBytes);
+          assert.notStrictEqual(delivered.payloadBytes, input.payloadBytes);
+          const corrupt = yield* Effect.flip(
+            relay.deliverFrame({ ...input, payloadBytes: Buffer.from("relay-frame-2") }),
+          );
+          assert.strictEqual(corrupt.reason, "invalid_input");
+          assert.strictEqual(server.getVerifiedCount(), 1);
+        }).pipe(
+          Effect.provide(
+            relayLayerWith({
+              relayEndpointUrl: server.forwardUrl,
+              signingSecret: server.signingSecret,
+              relayId: server.relayId,
+            }),
+          ),
+        );
+        const missing = yield* Effect.flip(send).pipe(Effect.provide(relayLayer));
+        assert.strictEqual(missing.reason, "relay_unavailable");
+      }),
+  );
+
+  it.live("rejects forged, replayed and media-substituted relay acknowledgements", () =>
+    Effect.gen(function* () {
+      const signingSecret = NodeCrypto.randomBytes(32).toString("hex");
+      let previous = "";
+      let count = 0;
+      const server = NodeHttp.createServer((req, res) => {
+        let raw = "";
+        req.setEncoding("utf8");
+        req.on("data", (chunk: string) => {
+          raw += chunk;
+        });
+        req.on("end", () => {
+          const envelope = JSON.parse(raw) as Parameters<typeof verifyRelayEnvelope>[0];
+          const receipt = signRelayReceipt(
+            {
+              relayId: DEFAULT_RELAY_ID,
+              relayHopCount: 1,
+              deliveredAtMs: 10_000,
+              verifiedHmac: true,
+            },
+            envelope,
+            signingSecret,
+          );
+          const cases = [
+            JSON.stringify({ ...receipt, receiptHmacSha256: "0".repeat(64) }),
+            previous,
+            JSON.stringify({
+              ...receipt,
+              payloadBase64: Buffer.from("relay-frame-2").toString("base64"),
+            }),
+          ];
+          res.end(cases[count++]);
+          previous = JSON.stringify(receipt);
+        });
+      });
+      yield* Effect.acquireRelease(
+        Effect.promise(
+          () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)),
+        ),
+        () => Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
+      );
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Missing loopback port");
+      yield* Effect.gen(function* () {
+        const relay = yield* LiveViewingRelayPort;
+        for (let i = 0; i < 3; i++) {
+          const failure = yield* Effect.flip(
+            relay.deliverFrame({
+              sessionId: SESSION_ID,
+              networkPath: "relayed",
+              frame: makeFrame(1, 10_000),
+              payloadBytes: Buffer.from("relay-frame-1"),
+              visibleActionAtMs: 10_000,
+            }),
+          );
+          assert.strictEqual(failure.reason, "relay_unavailable");
+        }
+        assert.strictEqual(count, 3);
+      }).pipe(
+        Effect.provide(
+          relayLayerWith({
+            relayEndpointUrl: `http://127.0.0.1:${address.port}/relay/forward`,
+            signingSecret,
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect("default layer works out of the box", () =>
     Effect.gen(function* () {
       const relay = yield* LiveViewingRelayPort;
@@ -287,6 +419,7 @@ describe("LiveViewingRelayService (LV-2 local & relayed transports)", () => {
           sessionId: SESSION_ID,
           networkPath: "relayed",
           frame: makeFrame(1, 30_000),
+          payloadBytes: Buffer.from("relay-frame-1"),
           visibleActionAtMs: 30_000,
         });
         assert.isDefined(capturedEnvelope);

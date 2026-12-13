@@ -11,9 +11,10 @@ import type {
   SteeringStopRelease,
 } from "@t3tools/contracts";
 import { part, plural, T, useGT } from "gt-react";
-import { useId } from "react";
+import { useId, useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { Checkbox } from "../../components/ui/checkbox";
 import { Radio, RadioGroup } from "../../components/ui/radio-group";
 import { Textarea } from "../../components/ui/textarea";
 import {
@@ -54,6 +55,7 @@ export interface FactorySteeringComposerViewProps {
   readonly offline: boolean;
   /** Null when the server has not said who this author is: nothing can be sent. */
   readonly canSend: boolean;
+  readonly canStop?: boolean;
   /** Q8: only this author may send a correction again; omitted, nobody is excluded. */
   readonly author?: SteeringAuthorId | null;
   readonly entries: ReadonlyArray<SteeringOutboxEntry>;
@@ -89,15 +91,21 @@ export function FactorySteeringComposerView(props: FactorySteeringComposerViewPr
   const inputId = useId();
   const options = factorySendOptions(props.state);
   const hasText = props.text.trim().length > 0;
-  const steerEnabled = props.canSend && options.steer && hasText;
-  const queueEnabled = props.canSend && options.queue && hasText;
   const ready = props.state.kind === "ready" ? props.state.target : null;
   // Condition 6 (Fable 02:44 UTC): a Send to a stopped step lets it run again, so the person
   // confirms that as they send, and the buttons say it.
   const readyHold = ready === null ? null : currentStopHold(props.stopHolds, ready.stepId);
+  const canStop = props.canStop ?? props.canSend;
+  const canSend = props.canSend && hasText && (readyHold === null || canStop);
+  const steerEnabled = canSend && options.steer;
+  const queueEnabled = canSend && options.queue;
   const canQueueFor = (entry: SteeringOutboxEntry) =>
-    props.targets.find((target) => target.stepId === entry.send.target.stepId)?.capabilities
-      .nextTurn ?? false;
+    props.targets.some(
+      (target) =>
+        target.stepId === entry.send.target.stepId &&
+        target.unavailable === null &&
+        target.capabilities.nextTurn,
+    );
 
   return (
     <section
@@ -121,19 +129,29 @@ export function FactorySteeringComposerView(props: FactorySteeringComposerViewPr
         </div>
       )}
       <TargetRow {...props} />
+      {props.canSend ? null : (
+        <p
+          role="status"
+          className="mt-1 text-xs text-warning"
+        >{gt`You can edit this draft. Sending requires an authorized factory session.`}</p>
+      )}
       {props.rootTargetable ? null : (
         <p className="mt-1 text-xs text-muted-foreground">
           <T>The request's own agent isn't running, so it can't receive a correction.</T>
         </p>
       )}
-      <Limitation options={options} />
+      <Limitation options={options} canStop={canStop} />
       {ready === null || readyHold === null ? null : (
         <p className="mt-1 text-xs font-medium text-warning" data-testid="factory-send-releases">
           {/* Fable 04:19 UTC: "stopped" only once no run of the step is live (S12). */}
           {readyHold.runLive
             ? gt`A Stop was sent to ${{ label: ready.label }}.`
             : gt`${{ label: ready.label }} is stopped.`}{" "}
-          {releaseNotice(props.controlMode, gt)}
+          {canStop
+            ? releaseNotice(props.controlMode, gt)
+            : readyHold.runLive
+              ? null
+              : gt`Only the request's PM or the project owner can let the step run again, so it is still stopped`}
         </p>
       )}
       <label htmlFor={inputId} className="sr-only">
@@ -171,7 +189,7 @@ export function FactorySteeringComposerView(props: FactorySteeringComposerViewPr
         <Button size="sm" disabled={!steerEnabled} onClick={() => props.onSend("steer")}>
           {ready === null
             ? gt`Steer`
-            : readyHold === null
+            : readyHold === null || !canStop
               ? gt`Steer ${{ label: ready.label }}`
               : gt`Steer ${{ label: ready.label }} and let it run again`}
         </Button>
@@ -182,10 +200,12 @@ export function FactorySteeringComposerView(props: FactorySteeringComposerViewPr
             disabled={!queueEnabled}
             onClick={() => props.onSend("queue")}
           >
-            {readyHold === null ? gt`Queue for next turn` : gt`Queue and let it run again`}
+            {readyHold === null || !canStop
+              ? gt`Queue for next turn`
+              : gt`Queue and let it run again`}
           </Button>
         ) : null}
-        {ready === null ? null : (
+        {ready === null || !canStop ? null : (
           <Button
             size="sm"
             variant="destructive"
@@ -218,15 +238,23 @@ function releaseNotice(controlMode: FactoryControlMode, gt: Translate): string {
   }
 }
 
-function Limitation({ options }: { readonly options: FactorySendOptions }) {
+function Limitation({
+  options,
+  canStop,
+}: {
+  readonly options: FactorySendOptions;
+  readonly canStop: boolean;
+}) {
   const gt = useGT();
   if (options.limitation === null) return null;
   const harness = harnessDisplayName(options.limitation.harness);
   return (
     <p className="mt-1 text-xs font-medium text-warning">
-      {options.limitation.unavailable === "harness_cannot_take_corrections"
-        ? gt`${{ harness }} can't take a correction during a run yet. Stop is still available.`
-        : gt`This step can't take a correction right now. Stop is still available.`}
+      {!canStop
+        ? harness + gt` · Unavailable`
+        : options.limitation.unavailable === "harness_cannot_take_corrections"
+          ? gt`${{ harness }} can't take a correction during a run yet. Stop is still available.`
+          : gt`This step can't take a correction right now. Stop is still available.`}
     </p>
   );
 }
@@ -234,6 +262,10 @@ function Limitation({ options }: { readonly options: FactorySendOptions }) {
 function TargetRow(props: FactorySteeringComposerViewProps) {
   const gt = useGT();
   const { state } = props;
+  const stopLabel = (target: FactoryComposerTarget) =>
+    props.targets.some((other) => other.stepId !== target.stepId && other.label === target.label)
+      ? gt`Stop ${{ label: target.label }} (${{ step: target.stepId }})`
+      : gt`Stop ${{ label: target.label }}`;
   if (state.kind === "idle") {
     return (
       <p className="text-xs text-muted-foreground">
@@ -243,10 +275,13 @@ function TargetRow(props: FactorySteeringComposerViewProps) {
   }
   if (state.kind === "ready") {
     return (
-      <div className="flex items-center gap-2 text-xs">
+      <div className="flex flex-wrap items-center gap-2 text-xs wrap-anywhere">
         <span className="text-muted-foreground">{gt`Recipient:`}</span>
         <span className="font-medium" data-testid="factory-steer-target">
           {state.target.label}
+        </span>
+        <span className="text-muted-foreground">
+          {harnessDisplayName(state.target.harness)} · <bdi>{state.target.stepId}</bdi>
         </span>
         {props.targets.length > 1 ? (
           <Button size="xs" variant="ghost" onClick={props.onChangeTarget}>
@@ -263,6 +298,20 @@ function TargetRow(props: FactorySteeringComposerViewProps) {
           {gt`${{ label: state.ended.label }} has ended. Choose who receives this instead.`}
         </p>
       )}
+      {state.restarted ? (
+        <p
+          role="alert"
+          className="mb-2 border-s-2 border-warning ps-2 font-medium text-foreground wrap-anywhere"
+        >
+          {gt`${{ label: state.restarted.label }} restarted. Review your draft and choose a recipient again.`}{" "}
+          <bdi>{state.restarted.attemptId}</bdi> →{" "}
+          <bdi>
+            {state.options.find((option) => option.stepId === state.restarted?.stepId)?.attemptId}
+          </bdi>
+        </p>
+      ) : state.ended === null ? (
+        <p className="mb-1 font-medium">{gt`Choose who receives this correction`}</p>
+      ) : null}
       <RadioGroup
         aria-label={gt`Who receives this correction`}
         value={null}
@@ -275,11 +324,24 @@ function TargetRow(props: FactorySteeringComposerViewProps) {
           <div key={option.stepId} className="flex items-center gap-2">
             <label className="relative flex flex-1 cursor-pointer items-center gap-2">
               <Radio value={option.stepId} />
-              {option.label}
+              <span className="min-w-0 wrap-anywhere">
+                <bdi>{option.label}</bdi>{" "}
+                <span className="block text-muted-foreground">
+                  {harnessDisplayName(option.harness)} · <bdi>{option.stepId}</bdi>
+                  {option.unavailable !== null ||
+                  (!option.capabilities.sameTurn && !option.capabilities.nextTurn)
+                    ? gt` · Unavailable`
+                    : !option.capabilities.sameTurn
+                      ? gt` · Next turn only`
+                      : null}
+                </span>
+              </span>
             </label>
-            <Button size="xs" variant="ghost" onClick={() => props.onStop(option.stepId)}>
-              {gt`Stop ${{ label: option.label }}`}
-            </Button>
+            {(props.canStop ?? props.canSend) ? (
+              <Button size="xs" variant="ghost" onClick={() => props.onStop(option.stepId)}>
+                {stopLabel(option)}
+              </Button>
+            ) : null}
           </div>
         ))}
       </RadioGroup>
@@ -295,8 +357,11 @@ function CommandList(
   const gt = useGT();
   if (props.entries.length === 0) return null;
   return (
-    <ol aria-label={gt`Your corrections`} className="mt-3 space-y-2 border-t border-border pt-2">
-      {props.entries.map((entry) => {
+    <ol
+      aria-label={gt`Your corrections`}
+      className="mt-3 max-h-[35vh] space-y-2 overflow-y-auto border-t border-border pt-2 wrap-anywhere"
+    >
+      {props.entries.toReversed().map((entry) => {
         const view = presentSteeringCommand(
           entry,
           {
@@ -308,14 +373,35 @@ function CommandList(
         );
         return (
           <li key={view.commandId} className="text-xs" data-command-id={view.commandId}>
-            <p className="truncate text-foreground">
+            <p className="max-h-24 overflow-y-auto whitespace-pre-wrap text-foreground">
               {view.kind === "queue"
-                ? gt`Queued for ${{ label: view.targetLabel }}: ${{ content: view.content }}`
+                ? gt`Next turn for ${{ label: view.targetLabel }}: ${{ content: view.content }}`
                 : gt`To ${{ label: view.targetLabel }}: ${{ content: view.content }}`}
             </p>
-            <p className="font-medium" data-testid="factory-command-status">
+            <p role="status" className="font-medium" data-testid="factory-command-status">
               {headlineText(view.headline, props.formatServerTime, gt, props.stopHolds)}
             </p>
+            <details className="text-muted-foreground">
+              <summary className="cursor-pointer">
+                {entry.record === null
+                  ? gt`Command details`
+                  : gt`Factory receipt #${{ order: entry.record.receipt.receiptOrder }}`}
+              </summary>
+              <p>
+                {gt`Command`} <bdi>{view.commandId}</bdi>
+              </p>
+              <p>
+                {gt`Step`} <bdi>{entry.send.target.stepId}</bdi>
+              </p>
+              <p>
+                {gt`Selected attempt`} <bdi>{entry.send.target.seenAttemptId}</bdi>
+              </p>
+              {entry.record?.receipt.targetAttemptId == null ? null : (
+                <p>
+                  {gt`Receipt attempt`} <bdi>{entry.record.receipt.targetAttemptId}</bdi>
+                </p>
+              )}
+            </details>
             {view.stopRelease === null ? null : <StopReleaseText release={view.stopRelease} />}
             {view.releaseDuplicate ? (
               <p className="text-muted-foreground" data-testid="factory-command-release-duplicate">
@@ -343,7 +429,9 @@ function CommandList(
             ) : null}
             {view.retargeted === null ? null : (
               <p className="text-muted-foreground">
-                <T>The step restarted, so this went to its new attempt.</T>
+                <T>
+                  The factory redirected this correction to a new attempt after the step restarted.
+                </T>
               </p>
             )}
             {view.resendOfEarlier && entry.record !== null ? (
@@ -376,7 +464,15 @@ function CommandList(
                 formatServerTime={props.formatServerTime}
               />
             )}
-            <Actions view={view} {...props} entry={entry} />
+            <Actions
+              key={
+                props.targets.find((target) => target.stepId === entry.send.target.stepId)
+                  ?.attemptId
+              }
+              view={view}
+              {...props}
+              entry={entry}
+            />
           </li>
         );
       })}
@@ -392,7 +488,7 @@ function headlineText(
 ): string {
   switch (headline.kind) {
     case "unsent":
-      return gt`Unsent: the factory has not received this yet`;
+      return gt`No receipt yet. The factory may already have this correction.`;
     // Condition 7: written before the person stopped its step, so it is no longer sent on its own.
     case "parked":
       return gt`Not sent: you stopped this step after writing it`;
@@ -433,7 +529,7 @@ function rejectedText(reason: SteeringSendRejection, gt: Translate): string {
     case "not_permitted":
       return gt`Not sent: you can't steer this request`;
     case "future_revision":
-      return gt`Not sent: this page is ahead of the server. Reload and try again`;
+      return gt`Not sent: this page is ahead of the server. Save your text before reloading.`;
     case "command_id_reused":
       return gt`Not sent: this correction conflicts with an earlier one`;
     case "resend_not_blocked":
@@ -505,6 +601,8 @@ function blockedText(
       return gt`Blocked: the agent's session ended with this still queued, and it has not run`;
     case "step_stopped":
       return gt`Blocked, not sent: the step is stopped`;
+    case "routing_failed":
+      return gt`Blocked, not sent: it could not be routed to the agent`;
   }
 }
 
@@ -661,6 +759,8 @@ function escalatedReasonText(reason: SteeringBlockedReason, gt: Translate): stri
       return gt`It was escalated because the agent's session ended with this still queued`;
     case "step_stopped":
       return gt`It was escalated because the step was stopped`;
+    case "routing_failed":
+      return gt`It was escalated because it could not be routed to the agent`;
   }
 }
 
@@ -786,9 +886,39 @@ function Actions(
 ) {
   const gt = useGT();
   const { view, entry } = props;
-  if (view.actions.length === 0) return null;
+  const [reviewed, setReviewed] = useState(false);
+  const own = props.author === entry.send.author;
+  const recover = own && view.headline.kind === "rejected" && entry.send.resendOf === undefined;
+  if (!props.canSend || (view.actions.length === 0 && !recover)) return null;
+  const current = props.targets.find((target) => target.stepId === entry.send.target.stepId);
+  const changed =
+    current !== undefined &&
+    current.attemptId !== entry.send.target.seenAttemptId &&
+    view.actions.some(
+      (action) =>
+        action === "resend" ||
+        action === "resend_release" ||
+        action === "queue_next_turn" ||
+        action === "confirm",
+    );
   return (
     <div className="mt-1 flex flex-wrap gap-1.5">
+      {recover ? (
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => props.onChooseTarget(view.commandId)}
+        >{gt`Restore to draft`}</Button>
+      ) : null}
+      {changed ? (
+        <label className="flex w-full items-center gap-2 text-foreground">
+          <Checkbox checked={reviewed} onCheckedChange={setReviewed} />
+          <span>
+            {gt`Use the restarted step`} <bdi>{entry.send.target.seenAttemptId}</bdi> →{" "}
+            <bdi>{current.attemptId}</bdi>
+          </span>
+        </label>
+      ) : null}
       {view.actions.map((action) => {
         switch (action) {
           case "confirm":
@@ -803,6 +933,7 @@ function Actions(
                     : undefined
                 }
                 disabled={
+                  (changed && !reviewed) ||
                   view.headline.kind !== "needs_confirmation" ||
                   view.headline.currentIntentRevision === null
                 }
@@ -841,6 +972,7 @@ function Actions(
               </span>
             );
           case "stop":
+            if (props.canStop === false) return null;
             return (
               <Button
                 key={action}
@@ -857,6 +989,7 @@ function Actions(
                 key={action}
                 size="xs"
                 variant="outline"
+                disabled={changed && !reviewed}
                 onClick={() => props.onQueueNextTurn(view.commandId)}
               >
                 {gt`Queue for next turn`}
@@ -868,17 +1001,20 @@ function Actions(
                 key={action}
                 size="xs"
                 variant="outline"
+                disabled={changed && !reviewed}
                 onClick={() => props.onResend(view.commandId)}
               >
                 {gt`Send again`}
               </Button>
             );
           case "resend_release":
+            if (props.canStop === false) return null;
             return (
               <Button
                 key={action}
                 size="xs"
                 variant="outline"
+                disabled={changed && !reviewed}
                 onClick={() => props.onResendRelease(view.commandId)}
               >
                 {gt`Send it again and let the step run again`}
@@ -896,6 +1032,7 @@ function Actions(
               </Button>
             );
           case "choose_target":
+            if (!own && props.author !== undefined) return null;
             return (
               <Button
                 key={action}

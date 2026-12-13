@@ -136,6 +136,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
+import { factoryLocation, isFactoryRoot } from "../factory/workspace/factoryLocation";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
@@ -151,6 +152,7 @@ import {
   useAnyEnvironmentHiding,
   useHiddenThreadKeys,
   useEnvironmentThreadRefs,
+  readThreadShell,
   useProjects,
   useServerConfigs,
   useVisibleThreadShells,
@@ -1881,6 +1883,47 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
+  actionItems.push({
+    kind: "action",
+    value: "action:factory-board",
+    searchTerms: [
+      "factory",
+      "workflow",
+      "designer",
+      "board",
+      "kanban",
+      "automation",
+      "tickets",
+      "work items",
+    ],
+    title: gt`Open Factory workspace`,
+    icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      const project = projects.find(
+        (p) =>
+          p.environmentId === currentProjectEnvironmentId &&
+          p.id === currentProjectId &&
+          !p.archivedAt &&
+          !p.isScratch,
+      );
+      if (!project) {
+        await navigate({ to: "/workflows", search: { factory: "projects" } });
+        return;
+      }
+      const root = activeThread?.lineage.rootThreadId;
+      const request =
+        root &&
+        isFactoryRoot(
+          readThreadShell(scopeThreadRef(project.environmentId, root)),
+          project.environmentId,
+          project.id,
+          root,
+        )
+          ? root
+          : undefined;
+      await navigate(factoryLocation(project.environmentId, project.id, "board", request));
+    },
+  });
   if (workflowsReachable) {
     actionItems.push({
       kind: "action",

@@ -1,9 +1,11 @@
 import {
+  CriterionSpec,
   type FactoryLeaseFence,
-  type PluginManifest,
+  PluginManifest,
+  type SteeringAuthorId,
   type VerdictRecord,
   type VerifierRunInput,
-  type VerifierRunOutput,
+  VerifierRunOutput,
   type WorkerId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
@@ -14,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { isReadableProof } from "../../evidence/artifacts/ReadableProof.ts";
 import { ArtifactStoreError, ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
 import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
 import { VerdictPort, VerdictPortError } from "../../b2/ports/VerdictPort.ts";
@@ -65,14 +68,23 @@ const FALLBACK_VERIFIER_TEMPLATE: PromptTemplate = {
 export class VerifierLauncherError extends Schema.TaggedError<VerifierLauncherError>()(
   "VerifierLauncherError",
   {
-    reason: Schema.Literals(["invalid_plugin", "template_conflict", "runner_failed", "store"]),
+    reason: Schema.Literals([
+      "invalid_plugin",
+      "template_conflict",
+      "runner_failed",
+      "store",
+      "stale_fence",
+      "frozen",
+    ]),
     message: Schema.String,
   },
 ) {}
 
 export interface VerifierExecutionContext {
+  readonly criterionPlatform?: (id: string) => CriterionSpec["platform"] | undefined;
   readonly env: Readonly<Record<string, string>>;
   readonly templateRef: string;
+  readonly verifyAuthority?: Effect.Effect<void, VerifierLauncherError>;
   readonly artifacts: ArtifactStorePort["Service"];
   readonly verdicts: VerdictPort["Service"];
   readonly secretBindings: Readonly<Record<string, string>>;
@@ -95,6 +107,7 @@ export interface VerifierPluginRunner {
 export interface LaunchVerifierInput {
   readonly runner: VerifierPluginRunner;
   readonly runInput: VerifierRunInput;
+  readonly expectedBindingUpdatedAtMs?: number;
   /** Host environment before publication-credential stripping; defaults to `process.env`. */
   readonly baseEnv?: Readonly<Record<string, string | undefined>>;
   /** Optional explicit verifier prompt template; defaults to registered `verifier@1`. */
@@ -103,6 +116,10 @@ export interface LaunchVerifierInput {
   readonly workerId?: WorkerId;
   /** Optional lease fence from committed CandidateManifest for C1 lease-fenced ArtifactStore writes. */
   readonly leaseFence?: FactoryLeaseFence;
+  readonly verifyAuthority?: Effect.Effect<void, VerifierLauncherError>;
+  readonly verifyLaunch?: Effect.Effect<void, VerifierLauncherError>;
+  /** The run's viewers are the project's members, so the store checks roles at read time. */
+  readonly viewersFromProjectRoles?: boolean;
 }
 
 export interface LaunchVerifierResult {
@@ -125,6 +142,10 @@ export class VerifierLauncher extends Context.Service<
   }
 >()("t3/factory/plugins/host/VerifierLauncher") {}
 
+const sameManifest = Schema.toEquivalence(PluginManifest);
+const sameCriterion = Schema.toEquivalence(CriterionSpec);
+const isOutput = Schema.is(VerifierRunOutput);
+
 const make = Effect.gen(function* () {
   const plugins = yield* PluginHostPort;
   const artifacts = yield* ArtifactStorePort;
@@ -134,13 +155,15 @@ const make = Effect.gen(function* () {
   const launch: VerifierLauncher["Service"]["launch"] = Effect.fn("VerifierLauncher.launch")(
     function* (input) {
       const { runner, runInput } = input;
-      if (runner.manifest.kind !== "verifier") {
+      const manifest = structuredClone(runner.manifest);
+      if (manifest.kind !== "verifier") {
         return yield* new VerifierLauncherError({
           reason: "invalid_plugin",
-          message: `Plugin ${runner.manifest.name} has kind "${runner.manifest.kind}", expected "verifier".`,
+          message: `Plugin ${manifest.name} has kind "${manifest.kind}", expected "verifier".`,
         });
       }
 
+      if (input.verifyAuthority) yield* input.verifyAuthority;
       const template =
         input.template ?? getRegisteredTemplate("verifier@1") ?? FALLBACK_VERIFIER_TEMPLATE;
       const pinnedTemplateRef = templateRef(template);
@@ -156,7 +179,7 @@ const make = Effect.gen(function* () {
       );
 
       const bindingOpt = yield* plugins
-        .getBinding(runInput.projectId, runner.manifest.name)
+        .getBinding(runInput.projectId, manifest.name)
         .pipe(
           Effect.mapError(
             (error) => new VerifierLauncherError({ reason: "store", message: error.message }),
@@ -164,6 +187,8 @@ const make = Effect.gen(function* () {
         );
       const enabled = Option.isSome(bindingOpt) && bindingOpt.value.enabled;
 
+      const recorded = new Map<string, { criterionId: string; viewer: SteeringAuthorId }>();
+      let active = false;
       const makeScopedArtifacts = (): ArtifactStorePort["Service"] => {
         const allowedCriteria = new Set<string>(runInput.criteria.map((c) => c.criterionId));
         const deny = (op: string) =>
@@ -177,7 +202,16 @@ const make = Effect.gen(function* () {
           "VerifierLauncher.scopedArtifacts.record",
         )(function* (recInput) {
           if (
+            !active ||
+            !manifest.capabilities.includes("evidence.write") ||
             recInput.requestId !== runInput.requestId ||
+            recInput.stepId !== runInput.stepId ||
+            (recInput.projectId !== undefined && recInput.projectId !== runInput.projectId) ||
+            (recInput.workerId !== undefined && recInput.workerId !== input.workerId) ||
+            (recInput.leaseFence !== undefined && recInput.leaseFence !== input.leaseFence) ||
+            recInput.binding.buildId !== runInput.buildId ||
+            recInput.binding.headRevision !== runInput.headRevision ||
+            recInput.binding.viewers.some((viewer) => !runInput.viewers.includes(viewer)) ||
             recInput.runId !== runInput.runId ||
             recInput.binding.attemptId !== runInput.attemptId ||
             recInput.binding.intentRevision !== runInput.intentRevision ||
@@ -188,9 +222,10 @@ const make = Effect.gen(function* () {
               message: `Isolated verifier runner cannot record artifacts outside (${runInput.requestId}, ${runInput.runId}, ${runInput.attemptId}).`,
             });
           }
-          return yield* artifacts.record({
+          const artifact = yield* artifacts.record({
             ...recInput,
-            projectId: recInput.projectId ?? runInput.projectId,
+            projectId: runInput.projectId,
+            viewersFromProjectRoles: input.viewersFromProjectRoles === true,
             ...(input.workerId !== undefined && recInput.workerId === undefined
               ? { workerId: input.workerId }
               : {}),
@@ -198,6 +233,11 @@ const make = Effect.gen(function* () {
               ? { leaseFence: input.leaseFence }
               : {}),
           });
+          recorded.set(artifact.artifactId, {
+            criterionId: artifact.binding.criterionId,
+            viewer: artifact.binding.viewers[0],
+          });
+          return artifact;
         });
         const denyGet: ArtifactStorePort["Service"]["get"] = () => deny("get");
         const denyListByRequest: ArtifactStorePort["Service"]["listByRequest"] = () =>
@@ -218,7 +258,6 @@ const make = Effect.gen(function* () {
       };
 
       const makeScopedVerdicts = (): VerdictPort["Service"] => {
-        const allowedCriteria = new Set<string>(runInput.criteria.map((c) => c.criterionId));
         const deny = (op: string) =>
           Effect.fail(
             new VerdictPortError({
@@ -226,27 +265,8 @@ const make = Effect.gen(function* () {
               message: `Isolated verifier runner is not permitted to invoke verdicts.${op}.`,
             }),
           );
-        const scopedSubmit: VerdictPort["Service"]["submit"] = Effect.fn(
-          "VerifierLauncher.scopedVerdicts.submit",
-        )(function* (subInput) {
-          if (
-            subInput.requestId !== runInput.requestId ||
-            subInput.runId !== runInput.runId ||
-            subInput.attemptId !== runInput.attemptId ||
-            subInput.intentRevision !== runInput.intentRevision ||
-            !allowedCriteria.has(subInput.criterionId)
-          ) {
-            return yield* new VerdictPortError({
-              reason: "owner_required",
-              message: `Isolated verifier runner cannot submit verdicts outside (${runInput.requestId}, ${runInput.runId}, ${runInput.attemptId}).`,
-            });
-          }
-          return yield* verdicts.submit({
-            ...subInput,
-            headRevision: subInput.headRevision ?? runInput.headRevision,
-            buildId: subInput.buildId ?? runInput.buildId,
-          });
-        });
+        // Only the launcher may persist verdicts after validating the complete observation set.
+        const scopedSubmit: VerdictPort["Service"]["submit"] = () => deny("submit");
         const denyFreeze: VerdictPort["Service"]["freezeCriteria"] = () => deny("freezeCriteria");
         const denyList: VerdictPort["Service"]["listCriteria"] = () => deny("listCriteria");
         const denyGrant: VerdictPort["Service"]["grantException"] = () => deny("grantException");
@@ -267,6 +287,7 @@ const make = Effect.gen(function* () {
         const nowMs = yield* Clock.currentTimeMillis;
         const blockedVerdicts: Array<VerdictRecord> = [];
         for (const criterion of runInput.criteria) {
+          if (input.verifyAuthority) yield* input.verifyAuthority;
           const submitted = yield* verdicts
             .submit({
               criterionId: criterion.criterionId,
@@ -276,12 +297,12 @@ const make = Effect.gen(function* () {
               intentRevision: runInput.intentRevision,
               headRevision: runInput.headRevision,
               buildId: runInput.buildId,
-              pluginName: runner.manifest.name,
-              pluginVersion: runner.manifest.version,
+              pluginName: manifest.name,
+              pluginVersion: manifest.version,
               verdict: "blocked",
               executed: false,
               expectedSummary: criterion.expectationText,
-              observedSummary: `Verifier plugin ${runner.manifest.name} is disabled for project ${runInput.projectId}.`,
+              observedSummary: `Verifier plugin ${manifest.name} is disabled for project ${runInput.projectId}.`,
               blockedCause: "plugin_disabled",
               artifactIds: [],
               recordedAtMs: nowMs,
@@ -301,20 +322,136 @@ const make = Effect.gen(function* () {
         };
       }
 
-      const sanitizedEnv = stripPublicationCredentials(input.baseEnv ?? process.env);
-      const runnerExit = yield* Effect.result(
-        runner.run(runInput, {
-          env: sanitizedEnv,
-          templateRef: pinnedTemplateRef,
-          artifacts: makeScopedArtifacts(),
-          verdicts: makeScopedVerdicts(),
-          secretBindings: bindingOpt.value.secretBindings,
-        }),
+      const registered = (yield* plugins.listPlugins({ kind: "verifier" }).pipe(
+        Effect.mapError(
+          () =>
+            new VerifierLauncherError({
+              reason: "store",
+              message: "Cannot check verifier registration.",
+            }),
+        ),
+      )).find((candidate) => candidate.name === manifest.name);
+      const allowedCriteria = new Map(
+        runInput.criteria.map((c) => [c.criterionId, c.expectationText]),
       );
-      if (runnerExit._tag === "Failure") {
+      const checkBinding = Effect.gen(function* () {
+        const current = yield* plugins
+          .getBinding(runInput.projectId, manifest.name)
+          .pipe(
+            Effect.mapError(() => "Cannot confirm the project connection. Reload before retrying."),
+          );
+        if (
+          Option.isNone(current) ||
+          !current.value.enabled ||
+          current.value.updatedAtMs !== bindingOpt.value.updatedAtMs ||
+          (input.expectedBindingUpdatedAtMs !== undefined &&
+            current.value.updatedAtMs !== input.expectedBindingUpdatedAtMs)
+        ) {
+          return yield* Effect.fail(
+            "The connection changed during verification. Review its settings and run again.",
+          );
+        }
+      });
+      const verifyAuthority = checkBinding.pipe(
+        Effect.mapError(
+          (message) => new VerifierLauncherError({ reason: "runner_failed", message }),
+        ),
+        Effect.andThen(input.verifyAuthority ?? Effect.void),
+      );
+      const runnerExit = yield* Effect.result(
+        Effect.gen(function* () {
+          if (!registered || !sameManifest(registered, manifest)) {
+            return yield* Effect.fail(
+              "Registration changed. Reload the verifier and review its permissions.",
+            );
+          }
+          const criteria = yield* verdicts
+            .listCriteria(runInput.requestId, runInput.intentRevision)
+            .pipe(Effect.mapError(() => "Check the verifier driver and retry the check."));
+          const frozen = new Map<string, CriterionSpec>(
+            criteria.map((criterion) => [criterion.criterionId, criterion]),
+          );
+          for (const criterion of runInput.criteria) {
+            const original = frozen.get(criterion.criterionId);
+            if (
+              !original ||
+              criterion.platform !== runInput.preset.platform ||
+              !sameCriterion(original, criterion)
+            ) {
+              return yield* Effect.fail(
+                "Check the output schema, verifier identity, platform and template.",
+              );
+            }
+          }
+          yield* checkBinding;
+          if (input.verifyAuthority) yield* input.verifyAuthority;
+          if (input.verifyLaunch) yield* input.verifyLaunch;
+          active = true;
+          const result = yield* Effect.suspend(() =>
+            runner.run(structuredClone(runInput), {
+              criterionPlatform: (id) => frozen.get(id)?.platform,
+              env: stripPublicationCredentials(input.baseEnv ?? process.env),
+              templateRef: pinnedTemplateRef,
+              verifyAuthority,
+              artifacts: makeScopedArtifacts(),
+              verdicts: makeScopedVerdicts(),
+              secretBindings: Object.fromEntries(
+                Object.entries(bindingOpt.value.secretBindings).filter(([name]) =>
+                  registered.secretNames.includes(name),
+                ),
+              ),
+            }),
+          ).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                active = false;
+              }),
+            ),
+            Effect.catch(() =>
+              checkBinding.pipe(
+                Effect.andThen(Effect.fail("Check the verifier driver and retry the check.")),
+              ),
+            ),
+          );
+          const output = structuredClone(result);
+          yield* checkBinding;
+          if (
+            !isOutput(output) ||
+            output.pluginName !== manifest.name ||
+            output.pluginVersion !== manifest.version ||
+            output.templateRef !== pinnedTemplateRef ||
+            output.platform !== runInput.preset.platform
+          ) {
+            return yield* Effect.fail(
+              "Check the output schema, verifier identity, platform and template.",
+            );
+          }
+          for (const obs of output.observations) {
+            if (
+              allowedCriteria.get(obs.criterionId) !== obs.expected ||
+              (obs.verdict !== "blocked" && (obs.blockedCause !== null || !obs.observed.trim())) ||
+              obs.artifactIds.some((id) => recorded.get(id)?.criterionId !== obs.criterionId)
+            ) {
+              return yield* Effect.fail(
+                "Return one observation per assigned criterion with evidence recorded during this launch.",
+              );
+            }
+            allowedCriteria.delete(obs.criterionId);
+          }
+          return output;
+        }).pipe(
+          Effect.catchDefect(() =>
+            Effect.fail("The runner crashed. Check its implementation before retrying."),
+          ),
+        ),
+      );
+      const blockFailedRun = Effect.fn("VerifierLauncher.blockFailedRun")(function* (
+        message: string,
+      ) {
         // S1-06: Write blocked verdicts for all criteria on runner_failed so prior passes cannot stay accepted.
         const failedAtMs = yield* Clock.currentTimeMillis;
         for (const criterion of runInput.criteria) {
+          if (input.verifyAuthority) yield* input.verifyAuthority;
           yield* verdicts
             .submit({
               criterionId: criterion.criterionId,
@@ -324,22 +461,35 @@ const make = Effect.gen(function* () {
               intentRevision: runInput.intentRevision,
               headRevision: runInput.headRevision,
               buildId: runInput.buildId,
-              pluginName: runner.manifest.name,
-              pluginVersion: runner.manifest.version,
+              pluginName: manifest.name,
+              pluginVersion: manifest.version,
               verdict: "blocked",
               executed: false,
               expectedSummary: criterion.expectationText,
-              observedSummary: `Verifier runner ${runner.manifest.name} failed before completing verification.`,
+              observedSummary: `Verifier runner ${manifest.name} failed before completing verification.`,
               blockedCause: "driver_unavailable",
               artifactIds: [],
               recordedAtMs: failedAtMs,
             })
-            .pipe(Effect.ignore);
+            .pipe(
+              Effect.mapError(
+                () =>
+                  new VerifierLauncherError({
+                    reason: "store",
+                    message:
+                      "Failed to block the failed verifier attempt. Check verdict storage before retrying.",
+                  }),
+              ),
+            );
         }
         return yield* new VerifierLauncherError({
           reason: "runner_failed",
-          message: `Verifier ${runner.manifest.name} failed: ${String(runnerExit.failure)}`,
+          message: `Verifier ${manifest.name} failed: ${message}`,
         });
+      });
+      if (runnerExit._tag === "Failure") {
+        if (typeof runnerExit.failure !== "string") return yield* runnerExit.failure;
+        return yield* blockFailedRun(runnerExit.failure);
       }
       const output = runnerExit.success;
 
@@ -351,6 +501,7 @@ const make = Effect.gen(function* () {
       const buildMatches = output.buildId === runInput.buildId;
 
       for (const criterion of runInput.criteria) {
+        if (input.verifyAuthority) yield* input.verifyAuthority;
         const obs = observedByCriterion.get(criterion.criterionId);
         if (!headMatches || !buildMatches) {
           const mismatchCause = !headMatches ? "head_mismatch" : "build_mismatch";
@@ -382,7 +533,22 @@ const make = Effect.gen(function* () {
           continue;
         }
 
-        if (obs === undefined) {
+        let missingProof = false;
+        if (obs?.executed && (obs.verdict === "pass" || obs.verdict === "fail")) {
+          missingProof = obs.artifactIds.length === 0;
+          for (const id of obs.artifactIds) {
+            const proof = yield* artifacts
+              .readBytes(id, recorded.get(id)!.viewer)
+              .pipe(Effect.result);
+            if (proof._tag === "Failure" || !(yield* isReadableProof(proof.success))) {
+              missingProof = true;
+              break;
+            }
+          }
+          yield* checkBinding.pipe(Effect.catch(blockFailedRun));
+          if (input.verifyAuthority) yield* input.verifyAuthority;
+        }
+        if (obs === undefined || missingProof) {
           const record = yield* verdicts
             .submit({
               criterionId: criterion.criterionId,
@@ -397,8 +563,10 @@ const make = Effect.gen(function* () {
               verdict: "blocked",
               executed: false,
               expectedSummary: criterion.expectationText,
-              observedSummary: "Verifier did not execute a check for this criterion.",
-              blockedCause: "no_check_executed",
+              observedSummary: missingProof
+                ? "Proof is missing or does not match this check. Run verification again to capture new proof."
+                : "Verifier did not execute a check for this criterion.",
+              blockedCause: missingProof ? "missing_artifact" : "no_check_executed",
               artifactIds: [],
               recordedAtMs: output.recordedAtMs,
             })
@@ -424,7 +592,7 @@ const make = Effect.gen(function* () {
             pluginVersion: TrimmedNonEmptyString.make(output.pluginVersion),
             verdict: obs.verdict,
             executed: obs.executed,
-            expectedSummary: obs.expected,
+            expectedSummary: criterion.expectationText,
             observedSummary: obs.observed,
             blockedCause: obs.blockedCause,
             artifactIds: obs.artifactIds,

@@ -6,6 +6,7 @@ import * as SqlClient from "effect/sql/SqlClient";
  * Independent SQLite migration ledger for the Factory Execution Plane.
  * `hasPendingFactoryExecutionMigrations` stays read-only so `PRAGMA query_only = ON` never locks.
  */
+
 export const FACTORY_EXECUTION_MIGRATIONS_TABLE = "factory_execution_sql_migrations";
 
 const migration0001ExecutionCorrelations = Effect.gen(function* () {
@@ -248,6 +249,291 @@ const migration0006CorrelationRepoBindingAndWakeupAttempts = Effect.gen(function
   yield* sql`ALTER TABLE factory_approval_wakeups ADD COLUMN last_error TEXT`;
 });
 
+// Settle cancels a run's pending approval wakeup; SQLite cannot widen a CHECK in place.
+const migration0026ApprovalWakeupCancelled = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE factory_approval_wakeups_next (
+      wakeup_id TEXT PRIMARY KEY CHECK (length(trim(wakeup_id)) > 0),
+      decision_id TEXT NOT NULL UNIQUE CHECK (length(trim(decision_id)) > 0),
+      correlation_id TEXT NOT NULL CHECK (length(trim(correlation_id)) > 0),
+      interpreted_run_id TEXT NOT NULL CHECK (length(trim(interpreted_run_id)) > 0),
+      gate_id TEXT NOT NULL CHECK (length(trim(gate_id)) > 0),
+      intent_revision INTEGER NOT NULL CHECK (intent_revision >= 0),
+      status TEXT NOT NULL CHECK (
+        status IN ('pending', 'claimed', 'completed', 'failed', 'cancelled')
+      ),
+      claimed_by TEXT,
+      claimed_at_ms INTEGER CHECK (claimed_at_ms IS NULL OR claimed_at_ms >= 0),
+      completed_at_ms INTEGER CHECK (completed_at_ms IS NULL OR completed_at_ms >= 0),
+      created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
+      attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+      last_error TEXT
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    INSERT INTO factory_approval_wakeups_next (
+      wakeup_id, decision_id, correlation_id, interpreted_run_id, gate_id, intent_revision,
+      status, claimed_by, claimed_at_ms, completed_at_ms, created_at_ms, attempt_count, last_error
+    )
+    SELECT wakeup_id, decision_id, correlation_id, interpreted_run_id, gate_id, intent_revision,
+      status, claimed_by, claimed_at_ms, completed_at_ms, created_at_ms, attempt_count, last_error
+    FROM factory_approval_wakeups
+  `;
+  yield* sql`DROP TABLE factory_approval_wakeups`;
+  yield* sql`ALTER TABLE factory_approval_wakeups_next RENAME TO factory_approval_wakeups`;
+  yield* sql`
+    CREATE INDEX factory_approval_wakeups_by_status
+    ON factory_approval_wakeups (status, created_at_ms)
+  `;
+});
+
+const migration0007DispatchRecovery = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_dispatch_outbox ADD COLUMN project_id TEXT`;
+  yield* sql`ALTER TABLE factory_dispatch_outbox ADD COLUMN request_id TEXT`;
+  yield* sql`ALTER TABLE factory_dispatch_outbox ADD COLUMN input_digest TEXT`;
+  // Existing settled dispatches may already have charged usage. Never debit those again.
+  yield* sql`ALTER TABLE factory_dispatch_outbox ADD COLUMN debit_pending INTEGER NOT NULL DEFAULT 0 CHECK (debit_pending IN (0,1))`;
+  yield* sql`
+    CREATE INDEX factory_dispatch_pending_by_project
+    ON factory_dispatch_outbox (project_id, request_id)
+    WHERE settled_at_ms IS NULL OR debit_pending = 1
+  `;
+});
+
+const migration0008CandidateJobs = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE factory_candidate_jobs (
+      candidate_id TEXT PRIMARY KEY,
+      status TEXT NOT NULL DEFAULT 'pending',
+      claimed_at_ms INTEGER,
+      detail TEXT,
+      intent_revision INTEGER
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE INDEX factory_candidate_jobs_by_status ON factory_candidate_jobs (status, claimed_at_ms)
+  `;
+  yield* sql`
+    CREATE TRIGGER factory_candidate_manifest_enqueue
+    AFTER INSERT ON factory_candidate_manifests
+    WHEN NEW.status = 'committed'
+    BEGIN
+      INSERT INTO factory_candidate_jobs (candidate_id, intent_revision)
+      VALUES (NEW.candidate_id, (
+        SELECT intent_revision FROM factory_execution_correlations
+        WHERE correlation_id = NEW.correlation_id AND project_id = NEW.project_id AND request_id = NEW.request_id
+      ));
+    END
+  `;
+});
+
+// Older ledgers can contain duplicate run IDs. Preserve both receipts for review
+// while preventing new collisions and still allowing an operator to unbind one.
+const migration0009RunOwnership = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TRIGGER factory_run_owner_insert BEFORE INSERT ON factory_execution_correlations
+    WHEN NEW.interpreted_run_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM factory_execution_correlations WHERE interpreted_run_id = NEW.interpreted_run_id
+    )
+    BEGIN SELECT RAISE(ABORT, 'Execution run already bound'); END
+  `;
+  yield* sql`
+    CREATE TRIGGER factory_run_owner_update BEFORE UPDATE OF interpreted_run_id ON factory_execution_correlations
+    WHEN NEW.interpreted_run_id IS NOT NULL AND NEW.interpreted_run_id IS NOT OLD.interpreted_run_id
+      AND EXISTS (
+        SELECT 1 FROM factory_execution_correlations WHERE interpreted_run_id = NEW.interpreted_run_id
+      )
+    BEGIN SELECT RAISE(ABORT, 'Execution run already bound'); END
+  `;
+});
+
+const migration0010MemberSettings = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Empty actor_id denotes the shared project default. Principals always have a non-empty ID.
+  yield* sql`
+    CREATE TABLE factory_member_settings (
+      project_id TEXT NOT NULL,
+      actor_id TEXT NOT NULL,
+      provider_instance TEXT,
+      model TEXT,
+      max_cost_usd REAL CHECK (max_cost_usd IS NULL OR (actor_id <> '' AND max_cost_usd >= 0)),
+      CHECK ((provider_instance IS NULL) = (model IS NULL)),
+      PRIMARY KEY(project_id, actor_id)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE TABLE factory_member_cap_history (
+      id INTEGER PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      actor_id TEXT NOT NULL,
+      changed_by TEXT NOT NULL,
+      max_cost_usd REAL,
+      changed_at_ms INTEGER NOT NULL
+    )
+  `;
+  // Freeze attribution at reservation, even if a request is later handed to another PM.
+  yield* sql`ALTER TABLE factory_dispatch_outbox ADD COLUMN billing_actor_id TEXT`;
+  yield* sql`UPDATE factory_dispatch_outbox AS d SET billing_actor_id=(
+    SELECT pm_actor_id FROM factory_execution_correlations AS c
+    WHERE c.correlation_id=d.correlation_id AND c.project_id=d.project_id AND c.request_id=d.request_id
+  ) WHERE d.input_digest IS NOT NULL`;
+  yield* sql`CREATE INDEX factory_dispatch_by_member ON factory_dispatch_outbox(project_id,billing_actor_id) WHERE input_digest IS NOT NULL`;
+});
+
+const migration0011PendingDelivery = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN pending_delivery TEXT
+    CHECK (pending_delivery IN ('create', 'merge'))`;
+});
+
+const migration0012DispatchTariff = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_dispatch_outbox ADD COLUMN tariff_json TEXT
+    CHECK (tariff_json IS NULL OR json_valid(tariff_json))`;
+});
+
+const migration0013LandedHistory = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN landed_base_sha TEXT`;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN landed_tree_sha TEXT`;
+});
+
+const migration0014RevertHistory = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_revert_operations ADD COLUMN revert_merge_method TEXT
+    CHECK (revert_merge_method IN ('squash', 'merge'))`;
+  yield* sql`ALTER TABLE factory_revert_operations ADD COLUMN revert_merge_sha TEXT`;
+  yield* sql`ALTER TABLE factory_revert_operations ADD COLUMN revert_merge_base_sha TEXT`;
+});
+
+const migration0015DispatchReceipt = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Existing ledgers can contain conflicting receipts. Keep them readable during upgrade.
+  yield* sql`CREATE INDEX factory_dispatch_by_receipt
+    ON factory_dispatch_outbox(thread_id, turn_id) WHERE turn_id IS NOT NULL`;
+});
+
+const migration0016PendingMerge = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN pending_merge_method TEXT
+    CHECK (pending_merge_method IN ('squash', 'merge'))`;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN pending_merge_base_sha TEXT`;
+});
+
+const migration0017PrRepair = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN repair_head_sha TEXT`;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN repair_reason TEXT
+    CHECK (repair_reason IN ('changes_requested', 'ci_failed'))`;
+});
+
+const migration0018DispatchProvider = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_dispatch_outbox ADD COLUMN provider_instance_id TEXT`;
+});
+
+const migration0019PrDecision = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN pr_decision_id TEXT`;
+});
+
+const migration0020PrHost = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN pr_host TEXT`;
+});
+
+// One row per owner-settled turn: the audit line and the idempotency record.
+const migration0021DispatchResolutions = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE factory_dispatch_resolutions (
+      dispatch_id TEXT PRIMARY KEY CHECK (length(trim(dispatch_id)) > 0),
+      project_id TEXT NOT NULL CHECK (length(trim(project_id)) > 0),
+      request_id TEXT NOT NULL CHECK (length(trim(request_id)) > 0),
+      actor_id TEXT NOT NULL CHECK (length(trim(actor_id)) > 0),
+      reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+      outcome TEXT NOT NULL CHECK (outcome IN ('settled_estimate', 'released')),
+      cost_usd REAL NOT NULL CHECK (cost_usd >= 0),
+      created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0)
+    ) WITHOUT ROWID
+  `;
+});
+
+// A rerun archives the blocked job before the live row becomes the next pending job.
+// The trigger refuses to leave the blocked state without that exact archived copy.
+const migration0022CandidateJobHistory = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE factory_candidate_job_history (
+      history_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      candidate_id TEXT NOT NULL CHECK (length(trim(candidate_id)) > 0),
+      intent_revision INTEGER,
+      status TEXT NOT NULL,
+      claimed_at_ms INTEGER,
+      detail TEXT,
+      rerun_command_id TEXT NOT NULL UNIQUE CHECK (length(trim(rerun_command_id)) > 0),
+      rerun_by TEXT NOT NULL CHECK (length(trim(rerun_by)) > 0),
+      rerun_at_ms INTEGER NOT NULL CHECK (rerun_at_ms >= 0)
+    )
+  `;
+  yield* sql`
+    CREATE INDEX factory_candidate_job_history_by_candidate
+    ON factory_candidate_job_history (candidate_id, history_id)
+  `;
+  yield* sql`
+    CREATE TRIGGER factory_candidate_job_history_append_only_update
+    BEFORE UPDATE ON factory_candidate_job_history
+    BEGIN SELECT RAISE(ABORT, 'candidate job history is append-only'); END
+  `;
+  yield* sql`
+    CREATE TRIGGER factory_candidate_job_history_append_only_delete
+    BEFORE DELETE ON factory_candidate_job_history
+    BEGIN SELECT RAISE(ABORT, 'candidate job history is append-only'); END
+  `;
+  yield* sql`
+    CREATE TRIGGER factory_candidate_job_rerun_requires_history
+    BEFORE UPDATE OF status ON factory_candidate_jobs
+    WHEN OLD.status = 'blocked' AND NEW.status <> 'blocked' AND NOT EXISTS (
+      SELECT 1 FROM factory_candidate_job_history h
+      WHERE h.history_id = (
+        SELECT MAX(history_id) FROM factory_candidate_job_history
+        WHERE candidate_id = OLD.candidate_id
+      )
+      AND h.status = 'blocked'
+      AND h.intent_revision IS OLD.intent_revision
+      AND h.claimed_at_ms IS OLD.claimed_at_ms
+      AND h.detail IS OLD.detail
+    )
+    BEGIN SELECT RAISE(ABORT, 'archive the blocked candidate job before rerunning it'); END
+  `;
+});
+
+const migration0023RevertCheckSkip = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_revert_operations ADD COLUMN check_skipped_by TEXT`;
+  yield* sql`ALTER TABLE factory_revert_operations ADD COLUMN check_skipped_at_ms INTEGER`;
+  yield* sql`ALTER TABLE factory_revert_operations ADD COLUMN check_skipped_reason TEXT`;
+});
+
+const migration0024PrReviewRequirement = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN required_approvals INTEGER
+    CHECK (required_approvals IS NULL OR required_approvals >= 0)`;
+  yield* sql`ALTER TABLE factory_execution_correlations ADD COLUMN review_requirement TEXT
+    CHECK (review_requirement IS NULL OR review_requirement IN ('known', 'unprotected', 'unreadable'))`;
+});
+
+const migration0025CandidateJobHistoryPresets = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // The verifier preset digests pinned before and after a rerun; earlier rows recorded none.
+  yield* sql`ALTER TABLE factory_candidate_job_history ADD COLUMN presets_json TEXT
+    CHECK (presets_json IS NULL OR json_valid(presets_json))`;
+});
+
 const FACTORY_EXECUTION_MIGRATIONS = {
   "1_ExecutionCorrelations": migration0001ExecutionCorrelations,
   "2_CandidateManifests": migration0002CandidateManifests,
@@ -255,6 +541,26 @@ const FACTORY_EXECUTION_MIGRATIONS = {
   "4_ApprovalWakeups": migration0004ApprovalWakeups,
   "5_RevertOperations": migration0005RevertOperations,
   "6_CorrelationRepoBindingAndWakeupAttempts": migration0006CorrelationRepoBindingAndWakeupAttempts,
+  "7_DispatchRecovery": migration0007DispatchRecovery,
+  "8_CandidateJobs": migration0008CandidateJobs,
+  "9_RunOwnership": migration0009RunOwnership,
+  "10_MemberSettings": migration0010MemberSettings,
+  "11_PendingDelivery": migration0011PendingDelivery,
+  "12_DispatchTariff": migration0012DispatchTariff,
+  "13_LandedHistory": migration0013LandedHistory,
+  "14_RevertHistory": migration0014RevertHistory,
+  "15_DispatchReceipt": migration0015DispatchReceipt,
+  "16_PendingMerge": migration0016PendingMerge,
+  "17_PrRepair": migration0017PrRepair,
+  "18_DispatchProvider": migration0018DispatchProvider,
+  "19_PrDecision": migration0019PrDecision,
+  "20_PrHost": migration0020PrHost,
+  "21_DispatchResolutions": migration0021DispatchResolutions,
+  "22_CandidateJobHistory": migration0022CandidateJobHistory,
+  "23_RevertCheckSkip": migration0023RevertCheckSkip,
+  "24_PrReviewRequirement": migration0024PrReviewRequirement,
+  "25_CandidateJobHistoryPresets": migration0025CandidateJobHistoryPresets,
+  "26_ApprovalWakeupCancelled": migration0026ApprovalWakeupCancelled,
 };
 
 const loader = Migrator.fromRecord(FACTORY_EXECUTION_MIGRATIONS);

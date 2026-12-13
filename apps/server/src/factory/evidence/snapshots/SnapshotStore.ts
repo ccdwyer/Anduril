@@ -250,6 +250,12 @@ const makeWith = Effect.fn("SnapshotStore.make")(function* (options: SnapshotSto
         Effect.gen(function* () {
           const config = yield* readConfig(input.projectId, at);
           const usage = yield* readUsageRow(input.runId);
+          if (usage?.project_id != null && usage.project_id !== input.projectId) {
+            return yield* new SnapshotStoreError({
+              reason: "invalid_config",
+              message: "Snapshot run belongs to a different project.",
+            });
+          }
           const currentFrames = usage?.frames ?? 0;
           const currentBytes = usage?.bytes ?? 0;
 
@@ -266,12 +272,20 @@ const makeWith = Effect.fn("SnapshotStore.make")(function* (options: SnapshotSto
             return { _tag: "Skipped", reason: "sensitive_surface" } as const;
           }
 
-          // Consecutive-frame SHA-256 deduplication.
+          // Retention can expire the last frame before the next sweep.
           if (usage?.last_frame_sha256 === frameSha256) {
-            if (usage.paused_reason === "sensitive_surface") {
-              yield* upsertPausedUsage(input.runId, input.projectId, null, at);
+            const [live] = yield* sql<{ snapshot_id: string }>`
+              SELECT snapshot_id FROM factory_snapshots
+              WHERE run_id = ${input.runId} AND project_id = ${input.projectId}
+                AND frame_sha256 = ${frameSha256} AND expires_at_ms > ${at}
+              LIMIT 1
+            `;
+            if (live) {
+              if (usage.paused_reason !== null && usage.paused_reason !== "bounds_reached") {
+                yield* upsertPausedUsage(input.runId, input.projectId, null, at);
+              }
+              return { _tag: "Duplicate", frameSha256 } as const;
             }
-            return { _tag: "Duplicate", frameSha256 } as const;
           }
 
           // Atomic bounds check (default 200 frames / 50 MiB).
@@ -378,7 +392,7 @@ const makeWith = Effect.fn("SnapshotStore.make")(function* (options: SnapshotSto
             ? ProjectId.make(usageRow.project_id)
             : rows[0] !== undefined
               ? ProjectId.make(rows[0].project_id)
-              : ProjectId.make("project:default");
+              : (opts?.fallbackProjectId ?? ProjectId.make("project:default"));
         const config = yield* readConfig(projectId, nowMs);
         return {
           snapshots: rows.map(snapshotOfRow),
@@ -409,6 +423,16 @@ const makeWith = Effect.fn("SnapshotStore.make")(function* (options: SnapshotSto
         catch: storeError,
       });
       const bytes = yield* fs.readFile(filePath).pipe(Effect.mapError(storeError));
+      if (
+        bytes.byteLength !== row.bytes ||
+        sha256Hex(bytes) !== row.frame_sha256 ||
+        row.expires_at_ms <= (yield* Clock.currentTimeMillis)
+      ) {
+        return yield* new SnapshotStoreError({
+          reason: "not_found",
+          message: "Snapshot unavailable or expired.",
+        });
+      }
       return {
         snapshot: snapshotOfRow(row),
         bytes,
@@ -544,25 +568,17 @@ const makeWith = Effect.fn("SnapshotStore.make")(function* (options: SnapshotSto
             WHERE expires_at_ms <= ${nowMs}
           `;
 
-          const decrementsByRun = new Map<string, { frames: number; bytes: number }>();
-          for (const row of rows) {
-            const current = decrementsByRun.get(row.run_id);
-            if (current === undefined) {
-              decrementsByRun.set(row.run_id, { frames: 1, bytes: row.bytes });
-            } else {
-              current.frames += 1;
-              current.bytes += row.bytes;
-            }
-          }
-          for (const [runId, dec] of decrementsByRun.entries()) {
+          for (const runId of new Set(rows.map((row) => row.run_id))) {
             yield* sql`
               UPDATE factory_snapshot_run_usage
-              SET frames = MAX(0, frames - ${dec.frames}),
-                  bytes = MAX(0, bytes - ${dec.bytes}),
-                  last_frame_sha256 = CASE
-                    WHEN frames - ${dec.frames} <= 0 THEN NULL
-                    ELSE last_frame_sha256
-                  END,
+              SET (frames, bytes) = (
+                    SELECT COUNT(*), COALESCE(SUM(bytes), 0)
+                    FROM factory_snapshots WHERE run_id = ${runId}
+                  ),
+                  last_frame_sha256 = (
+                    SELECT frame_sha256 FROM factory_snapshots WHERE run_id = ${runId}
+                    ORDER BY captured_at_ms DESC, snapshot_id DESC LIMIT 1
+                  ),
                   paused_reason = CASE
                     WHEN paused_reason = 'bounds_reached' THEN NULL
                     ELSE paused_reason

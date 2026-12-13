@@ -17,6 +17,8 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { userEvent } from "vite-plus/test/browser";
+
 import { render } from "../../../test/render";
 import { FactoryC2Slot } from "./FactoryC2Slot";
 
@@ -25,6 +27,8 @@ const WORK_ITEMS_QUERY_TOKEN = { __mockQuery: "intake.listWorkItems" } as const;
 const CURSORS_QUERY_TOKEN = { __mockQuery: "intake.listCursors" } as const;
 const PILOT_WORKFLOWS_QUERY_TOKEN = { __mockQuery: "workflows.listPilotWorkflows" } as const;
 const COMPOSITION_TREE_QUERY_TOKEN = { __mockQuery: "workflows.getCompositionTree" } as const;
+const WHOAMI_QUERY_TOKEN = { __mockQuery: "roles.whoami" } as const;
+const ACCESS_QUERY_TOKEN = { __mockQuery: "roles.listProjectMembers" } as const;
 
 const queryState = vi.hoisted(() => ({
   activity: null as FactoryActivityClientState | null,
@@ -33,6 +37,11 @@ const queryState = vi.hoisted(() => ({
   pilotWorkflows: [] as Array<PilotWorkflowSummary>,
   nodes: [] as Array<WorkflowCompositionNode>,
   c2QueryCalls: 0,
+}));
+
+vi.mock(import("../activity/FactoryActivityPanel"), async (original) => ({
+  ...(await original()),
+  useFactoryRequestActivity: (() => ({ data: queryState.activity })) as never,
 }));
 
 vi.mock(import("../activity/state"), async (original) => {
@@ -57,6 +66,14 @@ vi.mock(import("../intake/intakeRpc"), async (original) => {
     },
   };
 });
+
+vi.mock(import("../fleet/fleetRpc"), async (original) => ({
+  ...(await original()),
+  factoryRolesEnvironment: {
+    whoami: () => WHOAMI_QUERY_TOKEN,
+    listProjectMembers: () => ACCESS_QUERY_TOKEN,
+  } as never,
+}));
 
 vi.mock(import("../workflows/workflowRpc"), async (original) => {
   const actual = await original();
@@ -83,6 +100,18 @@ vi.mock(import("../../state/query"), async (original) => ({
       return { ...empty, data: queryState.activity };
     }
     queryState.c2QueryCalls += 1;
+    if (query === WHOAMI_QUERY_TOKEN) {
+      return {
+        ...empty,
+        data: { principal: { actorId: "alice", rolesByProject: { "project-alpha": ["pm"] } } },
+      };
+    }
+    if (query === ACCESS_QUERY_TOKEN) {
+      return {
+        ...empty,
+        data: { submission: { actorId: "alice", projectId: "project-alpha", access: "allowed" } },
+      };
+    }
     if (query === WORK_ITEMS_QUERY_TOKEN) {
       return { ...empty, data: { workItems: queryState.workItems } };
     }
@@ -130,6 +159,18 @@ describe("FactoryC2Slot (Wave 2 integration)", () => {
 
     expect(screen.container.querySelector('[data-testid="factory-c2-panels"]')).toBeNull();
     expect(queryState.c2QueryCalls).toBe(0);
+    await userEvent.click(screen.getByTestId("factory-start-intake"));
+    await expect.element(screen.getByTestId("manual-push-form")).toBeVisible();
+    const calls = queryState.c2QueryCalls;
+    await screen.rerender(
+      <FactoryC2Slot
+        environmentId={EnvironmentId.make("other")}
+        requestId={REQ_ID}
+        projectId={PROJECT_ID}
+      />,
+    );
+    await expect.element(screen.getByTestId("factory-start-intake")).toBeVisible();
+    expect(queryState.c2QueryCalls).toBe(calls);
   });
 
   it("mounts FactoryC2Panels once factory activity exists and renders work items, manual push composer, and composition tree", async () => {

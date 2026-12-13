@@ -11,7 +11,11 @@ import {
 import { useGT } from "gt-react";
 import { useState } from "react";
 
+import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
+
 export interface BudgetMetersPanelProps {
+  readonly outcomesState?: "loading" | "error" | "ready";
   readonly projectId: ProjectId;
   readonly requestId?: FactoryRequestId;
   readonly projectBudget: BudgetUsageView | null;
@@ -23,10 +27,16 @@ export interface BudgetMetersPanelProps {
   ) => void | Promise<BudgetUsageView | undefined>;
 }
 
+const usd = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 6,
+});
+
 function pct(spent: number, cap: number | undefined): number {
   if (cap === undefined) return 0;
-  if (cap === 0) return spent > 0 ? 100 : 0;
-  return Math.min(100, Math.round((spent / cap) * 100));
+  if (cap === 0) return 100;
+  return Math.floor((spent / cap) * 100);
 }
 
 function BudgetMeterCard(props: {
@@ -50,6 +60,7 @@ function BudgetMeterCard(props: {
   }
 
   const costPct = pct(usage.spentCostUsd, usage.cap.maxCostUsd);
+  const zeroCostLimit = usage.cap.maxCostUsd === 0;
   const turnsPct = pct(usage.spentTurns, usage.cap.maxTurns);
   const durationPct = pct(usage.spentDurationMs, usage.cap.maxDurationMs);
 
@@ -67,7 +78,11 @@ function BudgetMeterCard(props: {
             data-testid={`${testId}-breach-badge`}
             className="rounded bg-destructive/15 px-1.5 py-0.5 font-mono text-3xs font-semibold text-destructive"
           >
-            {gt`budget_cap_reached (${usage.exceededReason ?? "unknown"})`}
+            {usage.exceededReason === "max_turns"
+              ? gt`Turn limit reached`
+              : usage.exceededReason === "max_duration_ms"
+                ? gt`Time limit reached`
+                : gt`Cost limit reached`}
           </span>
         ) : (
           <span className="rounded bg-success/15 px-1.5 py-0.5 font-mono text-3xs text-success">
@@ -76,25 +91,26 @@ function BudgetMeterCard(props: {
         )}
       </div>
 
-      <div className="space-y-1.5 font-mono text-3xs">
+      <div className="space-y-1.5 font-mono text-2xs">
         <div>
-          <div className="flex justify-between">
-            <span>{gt`USD Cost`}</span>
+          <div className="flex flex-wrap justify-between gap-x-2">
+            <span>{gt`Recorded cost`}</span>
             <span>
-              ${usage.spentCostUsd.toFixed(2)} / ${usage.cap.maxCostUsd.toFixed(2)} ({costPct}%)
+              {usd.format(usage.spentCostUsd)} / {usd.format(usage.cap.maxCostUsd)}{" "}
+              {zeroCostLimit ? gt`(zero cost limit)` : `(${costPct}%)`}
             </span>
           </div>
           <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded bg-muted">
             <div
               className={`h-full ${usage.exceededReason === "max_cost_usd" ? "bg-destructive" : "bg-info"}`}
-              style={{ width: `${costPct}%` }}
+              style={{ width: `${Math.min(costPct, 100)}%` }}
             />
           </div>
         </div>
 
         {usage.cap.maxTurns !== undefined ? (
           <div>
-            <div className="flex justify-between">
+            <div className="flex flex-wrap justify-between gap-x-2">
               <span>{gt`Turns`}</span>
               <span>
                 {usage.spentTurns} / {usage.cap.maxTurns} ({turnsPct}%)
@@ -111,7 +127,7 @@ function BudgetMeterCard(props: {
 
         {usage.cap.maxDurationMs !== undefined ? (
           <div>
-            <div className="flex justify-between">
+            <div className="flex flex-wrap justify-between gap-x-2">
               <span>{gt`Duration (ms)`}</span>
               <span>
                 {usage.spentDurationMs} / {usage.cap.maxDurationMs} ({durationPct}%)
@@ -126,15 +142,13 @@ function BudgetMeterCard(props: {
           </div>
         ) : null}
       </div>
+      {usage.exceeded ? (
+        <p className="text-2xs text-destructive">{gt`Ask an operator or owner to raise the reached limits above recorded usage before retrying.`}</p>
+      ) : null}
     </div>
   );
 }
 
-/**
- * E-7 Budget Meters & Attributable Run Outcomes Panel:
- * Displays live per-project and per-request turn/duration/USD budget meters, allows operators/owners
- * to configure hard caps, and lists immutable `AttributableRunOutcome` rows handed off to Milestone F.
- */
 export function BudgetMetersPanel(props: BudgetMetersPanelProps) {
   const gt = useGT();
   const {
@@ -148,28 +162,40 @@ export function BudgetMetersPanel(props: BudgetMetersPanelProps) {
   } = props;
 
   const [scopeKind, setScopeKind] = useState<BudgetScopeKind>("project");
-  const [maxCostUsd, setMaxCostUsd] = useState("25");
-  const [maxTurns, setMaxTurns] = useState("20");
-  const [maxDurationMs, setMaxDurationMs] = useState("300000");
+  const current = scopeKind === "project" ? projectBudget : requestBudget;
+  const target = scopeKind === "project" ? projectId : requestId;
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  const handleSaveCap = async () => {
+  const handleSaveCap = async (form: HTMLFormElement) => {
+    setStatusMessage(null);
+    const fields = new FormData(form);
+    const maxCostUsd = String(fields.get("cost") ?? "").trim();
+    const maxTurns = String(fields.get("turns") ?? "").trim();
+    const maxDurationMs = String(fields.get("duration") ?? "").trim();
     if (!canManageBudgets || !onSetBudgetCap) return;
-    const parsedCost = Number.parseFloat(maxCostUsd);
-    if (!Number.isFinite(parsedCost) || parsedCost < 0) {
-      setErrorMessage(gt`Max USD cost must be a non-negative number.`);
+    const parsedCost = Number(maxCostUsd);
+    if (
+      !/^\d+(?:\.\d{1,6})?$/.test(maxCostUsd) ||
+      !Number.isSafeInteger(Math.round(parsedCost * 1e6))
+    ) {
+      setErrorMessage(gt`Enter a non-negative USD amount with up to six decimal places.`);
       return;
     }
-    const parsedTurns = maxTurns.trim().length > 0 ? Number.parseInt(maxTurns, 10) : undefined;
-    if (parsedTurns !== undefined && (!Number.isInteger(parsedTurns) || parsedTurns < 1)) {
+    const parsedTurns = maxTurns.length > 0 ? Number(maxTurns) : undefined;
+    if (
+      parsedTurns !== undefined &&
+      (!/^\d+$/.test(maxTurns) || !Number.isSafeInteger(parsedTurns) || parsedTurns < 1)
+    ) {
       setErrorMessage(gt`Max turns must be a positive integer.`);
       return;
     }
-    const parsedDuration =
-      maxDurationMs.trim().length > 0 ? Number.parseInt(maxDurationMs, 10) : undefined;
-    if (parsedDuration !== undefined && (!Number.isInteger(parsedDuration) || parsedDuration < 1)) {
+    const parsedDuration = maxDurationMs.length > 0 ? Number(maxDurationMs) : undefined;
+    if (
+      parsedDuration !== undefined &&
+      (!/^\d+$/.test(maxDurationMs) || !Number.isSafeInteger(parsedDuration) || parsedDuration < 1)
+    ) {
       setErrorMessage(gt`Max duration must be a positive integer in milliseconds.`);
       return;
     }
@@ -179,10 +205,9 @@ export function BudgetMetersPanel(props: BudgetMetersPanelProps) {
     }
 
     setErrorMessage(null);
-    setStatusMessage(null);
     setSaving(true);
     try {
-      await onSetBudgetCap({
+      const saved = await onSetBudgetCap({
         scopeKind,
         scopeId: TrimmedNonEmptyString.make(
           scopeKind === "request" && requestId ? requestId : projectId,
@@ -197,7 +222,25 @@ export function BudgetMetersPanel(props: BudgetMetersPanelProps) {
             : {}),
         },
       });
-      setStatusMessage(gt`Updated hard budget cap.`);
+      if (
+        !saved ||
+        saved.projectId !== projectId ||
+        saved.scopeKind !== scopeKind ||
+        saved.scopeId !== target ||
+        saved.cap.maxCostUsd !== parsedCost ||
+        saved.cap.maxTurns !== parsedTurns ||
+        saved.cap.maxDurationMs !== parsedDuration
+      ) {
+        setErrorMessage(gt`Save unconfirmed. Refresh and check your permissions before retrying.`);
+        return;
+      }
+      setStatusMessage(
+        saved.exceeded
+          ? gt`Saved. This scope is still at its limit.`
+          : gt`Saved limits for ${saved.scopeId}.`,
+      );
+    } catch {
+      setErrorMessage(gt`Save unconfirmed. Refresh and check your connection before retrying.`);
     } finally {
       setSaving(false);
     }
@@ -207,97 +250,141 @@ export function BudgetMetersPanel(props: BudgetMetersPanelProps) {
     <section
       data-testid="org-budget-meters-panel"
       aria-label={gt`Budgets and attributable outcomes`}
-      className="space-y-3 rounded-md border border-border bg-background p-3 text-xs"
+      className="space-y-3 rounded-md wrap-anywhere border border-border bg-background p-3 text-xs"
     >
       <div className="space-y-0.5">
-        <h3 className="font-semibold text-foreground">{gt`Per-Project & Per-Request Budgets`}</h3>
+        <h3 className="font-semibold text-foreground">{gt`Budget limits`}</h3>
         <p className="text-2xs text-muted-foreground">
-          {gt`Hard caps halt execution cleanly with budget_cap_reached and feed immutable outcomes to Milestone F.`}
+          {gt`Recorded costs can include tariff estimates and provider-reported charges. Check the provider invoice for actual billing.`}
         </p>
+        <p className="text-2xs text-muted-foreground">{gt`A turn can exceed a limit. Pending turns can hold the budget without appearing here. If reserved, reconcile the turn before retrying.`}</p>
       </div>
 
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <BudgetMeterCard
-          title={gt`Project Budget`}
+          title={gt`Project budget`}
           testId="org-budget-project-meter"
           usage={projectBudget}
         />
-        <BudgetMeterCard
-          title={gt`Request Budget`}
-          testId="org-budget-request-meter"
-          usage={requestBudget}
-        />
+        {requestId ? (
+          <BudgetMeterCard
+            title={gt`Request · ${requestId}`}
+            testId="org-budget-request-meter"
+            usage={requestBudget}
+          />
+        ) : null}
       </div>
 
       {canManageBudgets ? (
-        <div className="grid grid-cols-1 gap-2 rounded border border-border bg-muted/10 p-2.5 sm:grid-cols-5">
-          <select
-            value={scopeKind}
-            onChange={(event) => setScopeKind(event.target.value as BudgetScopeKind)}
-            data-testid="org-budget-scope-select"
-            className="rounded border border-border bg-background px-2 py-1 font-mono text-2xs"
+        <form
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleSaveCap(event.currentTarget);
+          }}
+          onChange={() => {
+            setErrorMessage(null);
+            setStatusMessage(null);
+          }}
+        >
+          <fieldset
+            disabled={saving}
+            className="min-w-0 space-y-2 rounded border border-border bg-muted/10 p-2.5"
           >
-            <option value="project">{gt`Project scope`}</option>
-            <option value="request" disabled={!requestId}>
-              {gt`Request scope`}
-            </option>
-          </select>
-          <input
-            type="number"
-            min={0}
-            step="0.5"
-            value={maxCostUsd}
-            onChange={(event) => setMaxCostUsd(event.target.value)}
-            placeholder={gt`Max USD`}
-            data-testid="org-budget-max-cost"
-            className="rounded border border-border bg-background px-2 py-1 font-mono text-2xs"
-          />
-          <input
-            type="number"
-            min={1}
-            value={maxTurns}
-            onChange={(event) => setMaxTurns(event.target.value)}
-            placeholder={gt`Max turns`}
-            data-testid="org-budget-max-turns"
-            className="rounded border border-border bg-background px-2 py-1 font-mono text-2xs"
-          />
-          <input
-            type="number"
-            min={1}
-            value={maxDurationMs}
-            onChange={(event) => setMaxDurationMs(event.target.value)}
-            placeholder={gt`Max duration ms`}
-            data-testid="org-budget-max-duration"
-            className="rounded border border-border bg-background px-2 py-1 font-mono text-2xs"
-          />
-          <button
-            type="button"
-            disabled={saving || !onSetBudgetCap}
-            onClick={() => void handleSaveCap()}
-            data-testid="org-budget-save-cap"
-            className="rounded border border-info/50 bg-info/15 px-2.5 py-1 text-2xs font-medium text-info hover:bg-info/25 disabled:opacity-50"
-          >
-            {saving ? gt`Saving…` : gt`Set hard cap`}
-          </button>
-        </div>
+            <legend className="px-1 font-semibold">{gt`Edit limits`}</legend>
+            <div className="flex flex-wrap gap-2" data-testid="org-budget-scope-select">
+              <Button
+                type="button"
+                size="sm"
+                variant={scopeKind === "project" ? "default" : "outline"}
+                aria-pressed={scopeKind === "project"}
+                onClick={() => {
+                  setScopeKind("project");
+                  setStatusMessage(null);
+                  setErrorMessage(null);
+                }}
+              >{gt`Project`}</Button>
+              {requestId ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={scopeKind === "request" ? "default" : "outline"}
+                  aria-pressed={scopeKind === "request"}
+                  onClick={() => {
+                    setScopeKind("request");
+                    setStatusMessage(null);
+                    setErrorMessage(null);
+                  }}
+                >{gt`Request`}</Button>
+              ) : null}
+            </div>
+            <div key={JSON.stringify([target, current?.cap])} className="grid gap-2 sm:grid-cols-3">
+              <label>
+                {gt`Cost (USD)`}
+                <Input
+                  size="compact"
+                  name="cost"
+                  inputMode="decimal"
+                  defaultValue={current?.cap.maxCostUsd ?? ""}
+                  data-testid="org-budget-max-cost"
+                />
+              </label>
+              <label>
+                {gt`Turns`}
+                <Input
+                  size="compact"
+                  name="turns"
+                  inputMode="numeric"
+                  defaultValue={current?.cap.maxTurns ?? ""}
+                  data-testid="org-budget-max-turns"
+                />
+              </label>
+              <label>
+                {gt`Duration (ms)`}
+                <Input
+                  size="compact"
+                  name="duration"
+                  inputMode="numeric"
+                  defaultValue={current?.cap.maxDurationMs ?? ""}
+                  data-testid="org-budget-max-duration"
+                />
+              </label>
+            </div>
+            <p className="text-2xs text-muted-foreground">{gt`$0 blocks new turns. Leave turns or duration blank to remove that limit. Saving keeps prior usage.`}</p>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={saving || !onSetBudgetCap}
+              data-testid="org-budget-save-cap"
+            >
+              {saving
+                ? gt`Saving…`
+                : scopeKind === "project"
+                  ? gt`Save project limits`
+                  : gt`Save request limits`}
+            </Button>
+          </fieldset>
+        </form>
       ) : null}
 
       {errorMessage ? (
-        <p data-testid="org-budget-error" className="text-2xs text-destructive">
+        <p role="alert" data-testid="org-budget-error" className="text-2xs text-destructive">
           {errorMessage}
         </p>
       ) : null}
       {statusMessage ? (
-        <p data-testid="org-budget-status" className="text-2xs text-success">
+        <p role="status" data-testid="org-budget-status" className="text-2xs text-success">
           {statusMessage}
         </p>
       ) : null}
 
       <div className="space-y-1.5">
-        <h4 className="font-semibold text-foreground">
-          {gt`Attributable Run Outcomes (Milestone F Ledger)`}
-        </h4>
-        {outcomes.length === 0 ? (
+        <h4 className="font-semibold text-foreground">{gt`Project run outcomes`}</h4>
+        {props.outcomesState === "error" ? (
+          <p role="alert">{gt`Outcomes unavailable. Refresh to retry.`}</p>
+        ) : props.outcomesState === "loading" ? (
+          <p role="status">{gt`Loading outcomes…`}</p>
+        ) : outcomes.length === 0 ? (
           <p data-testid="org-outcomes-empty" className="text-2xs text-muted-foreground">
             {gt`No attributable run outcomes recorded yet.`}
           </p>
@@ -307,9 +394,10 @@ export function BudgetMetersPanel(props: BudgetMetersPanelProps) {
               <div
                 key={item.outcomeId}
                 data-testid={`org-outcome-row-${item.runId}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-muted/10 px-2.5 py-1.5 font-mono text-3xs"
+                className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-muted/10 px-2.5 py-1.5 text-2xs tabular-nums"
               >
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span>{item.runId}</span>
                   <span className="font-semibold text-foreground">
                     {item.workflowId}@v{item.workflowVersion}
                   </span>
@@ -317,10 +405,11 @@ export function BudgetMetersPanel(props: BudgetMetersPanelProps) {
                   <span className="text-muted-foreground">{item.modelId}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-success">P:{item.verdictCounts.pass}</span>
-                  <span className="text-destructive">F:{item.verdictCounts.fail}</span>
-                  <span className="text-warning">B:{item.verdictCounts.blocked}</span>
-                  <span>${item.totalCostUsd.toFixed(2)}</span>
+                  <span className="text-success">{gt`Passed ${item.verdictCounts.pass}`}</span>
+                  <span className="text-destructive">{gt`Failed ${item.verdictCounts.fail}`}</span>
+                  <span className="text-warning">{gt`Blocked ${item.verdictCounts.blocked}`}</span>
+                  <span>{gt`Exceptions ${item.verdictCounts.exception}`}</span>
+                  <span>{usd.format(item.totalCostUsd)}</span>
                   <span className="text-muted-foreground">{item.totalDurationMs}ms</span>
                 </div>
               </div>

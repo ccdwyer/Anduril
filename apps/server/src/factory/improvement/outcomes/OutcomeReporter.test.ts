@@ -15,6 +15,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { makeFakeOrgRolePolicyPort } from "../../e/fakes/FakeEPorts.ts";
 import { makeFakeFPorts } from "../../f/fakes/FakeFPorts.ts";
@@ -285,6 +286,25 @@ describe("OutcomeReporter (F-10)", () => {
         );
         assert.isTrue(Option.isSome(loadedByRollout));
         assert.deepStrictEqual(Option.getOrThrow(loadedByRollout), report);
+        // A missing verdict must not replace the last complete report with partial metrics.
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          DELETE FROM factory_canary_verdicts
+          WHERE rollout_id = ${rollout.rolloutId} AND run_id = 'run-can-3'
+        `;
+        const incomplete = yield* Effect.flip(
+          reporter.generateReport({
+            proposalId: proposal.proposalId,
+            rolloutId: rollout.rolloutId,
+            nowMs: 14_000,
+          }),
+        );
+        assert.strictEqual(incomplete.reason, "store");
+        assert.include(incomplete.message, "3 of 4");
+        assert.deepStrictEqual(
+          yield* reporter.getReportByRollout(proposal.proposalId, rollout.rolloutId),
+          loadedByRollout,
+        );
         assert.isDefined(outcomeReporterLayerWith);
       }).pipe(Effect.provide(fullLayer));
     },

@@ -1,4 +1,4 @@
-import type { FactoryRunId, IntakeOutboxId } from "@t3tools/contracts";
+import { FactoryRequestId, type FactoryRunId, type IntakeOutboxId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -7,6 +7,8 @@ import * as Schema from "effect/Schema";
 
 import { IntakeStorePort, type IntakeStoreError } from "../../c2/ports/IntakeStorePort.ts";
 import { WorkflowStarterPort } from "../../c2/ports/WorkflowStarterPort.ts";
+
+const isRequestId = Schema.is(FactoryRequestId);
 
 export class IntakeOutboxWorkerError extends Schema.TaggedError<IntakeOutboxWorkerError>()(
   "IntakeOutboxWorkerError",
@@ -24,12 +26,14 @@ export interface IntakeOutboxWorkerOptions {
 export interface DrainOutboxOnceOptions {
   readonly limit?: number;
   readonly nowMs?: number;
+  /** Claims from before this process started, whose step receipt is already settled. */
+  readonly orphanedBeforeMs?: number;
 }
 
 export interface OutboxDispatchFailure {
   readonly outboxId: IntakeOutboxId;
   readonly idempotencyKey: string;
-  readonly stage: "start_workflow" | "mark_dispatched";
+  readonly stage: "start_workflow" | "mark_dispatched" | "mark_failed";
   readonly message: string;
 }
 
@@ -80,21 +84,32 @@ const make = Effect.fn("IntakeOutboxWorker.make")(function* (
   const drainOnce: IntakeOutboxWorker["Service"]["drainOnce"] = Effect.fn(
     "IntakeOutboxWorker.drainOnce",
   )(function* (drainOptions) {
-    const nowMs = yield* currentTimeMs(drainOptions?.nowMs);
+    const drainStartedAtMs = yield* currentTimeMs(drainOptions?.nowMs);
     const limit = Math.max(1, Math.trunc(drainOptions?.limit ?? defaultBatchLimit));
-
-    const claimed = yield* store
-      .claimPendingOutbox({ limit, nowMs })
-      .pipe(Effect.mapError(mapStoreError));
-
+    let claimedCount = 0;
     let dispatchedCount = 0;
     let deduplicatedCount = 0;
     const dispatchedRunIds: Array<FactoryRunId> = [];
     const failures: Array<OutboxDispatchFailure> = [];
 
-    for (const row of claimed) {
+    // Admission can take longer than a lease. Leave later rows untouched until their turn.
+    while (claimedCount < limit) {
+      const nowMs = yield* currentTimeMs(drainOptions?.nowMs);
+      const [row] = yield* store
+        .claimPendingOutbox({
+          limit: 1,
+          nowMs,
+          reclaimBeforeMs: drainStartedAtMs,
+          ...(drainOptions?.orphanedBeforeMs === undefined
+            ? {}
+            : { orphanedBeforeMs: drainOptions.orphanedBeforeMs }),
+        })
+        .pipe(Effect.mapError(mapStoreError));
+      if (!row) break;
+      claimedCount++;
       const startedResult = yield* starter
         .startWorkflow({
+          fromIntake: true,
           workflowName: row.workflowName,
           version: row.workflowVersion,
           idempotencyKey: row.idempotencyKey,
@@ -103,18 +118,47 @@ const make = Effect.fn("IntakeOutboxWorker.make")(function* (
         })
         .pipe(
           Effect.map((started) => ({ ok: true as const, started })),
-          Effect.catch((error) => Effect.succeed({ ok: false as const, message: error.message })),
+          Effect.catch((error) =>
+            Effect.succeed({
+              ok: false as const,
+              message: error.message,
+              terminal:
+                error.reason === "invalid_input" ||
+                error.reason === "version_mismatch" ||
+                error.reason === "cancelled",
+            }),
+          ),
         );
 
+      const ackNowMs = yield* currentTimeMs(drainOptions?.nowMs);
       if (!startedResult.ok) {
         if (store.markOutboxFailed !== undefined) {
-          yield* store
+          const recorded = yield* store
             .markOutboxFailed({
+              terminal: startedResult.terminal,
+              message: startedResult.message,
               outboxId: row.outboxId,
               expectedClaimedAtMs: row.claimedAtMs,
-              nowMs,
+              nowMs: ackNowMs,
             })
-            .pipe(Effect.ignore);
+            .pipe(
+              // A terminal write closes the claim. A retryable hold can retain it and refund an attempt.
+              Effect.retry({
+                times: 1,
+                while: (error) => startedResult.terminal && error.reason === "store",
+              }),
+              Effect.isSuccess,
+            );
+          if (!recorded) {
+            failures.push({
+              outboxId: row.outboxId,
+              idempotencyKey: row.idempotencyKey,
+              stage: "mark_failed",
+              message:
+                "Could not record the admission failure. Check the current claim before retrying.",
+            });
+            continue;
+          }
         }
         failures.push({
           outboxId: row.outboxId,
@@ -125,15 +169,28 @@ const make = Effect.fn("IntakeOutboxWorker.make")(function* (
         continue;
       }
 
-      const ackNowMs = yield* currentTimeMs(drainOptions?.nowMs);
+      const payload = row.payload;
+      const requestId =
+        payload !== null &&
+        typeof payload === "object" &&
+        !Array.isArray(payload) &&
+        "source" in payload &&
+        payload.source === "manual" &&
+        "requestId" in payload &&
+        isRequestId(payload.requestId)
+          ? payload.requestId
+          : undefined;
       const ackResult = yield* store
         .markOutboxDispatched({
           outboxId: row.outboxId,
           workflowRunId: startedResult.started.runId,
+          ...(requestId === undefined ? {} : { requestId }),
           expectedClaimedAtMs: row.claimedAtMs,
           nowMs: ackNowMs,
         })
         .pipe(
+          // Retry only the claim-guarded write, never admission or a lost lease.
+          Effect.retry({ times: 1, while: (error) => error.reason === "store" }),
           Effect.map((dispatched) => ({ ok: true as const, dispatched })),
           Effect.catch((error) => Effect.succeed({ ok: false as const, message: error.message })),
         );
@@ -156,7 +213,7 @@ const make = Effect.fn("IntakeOutboxWorker.make")(function* (
     }
 
     return {
-      claimedCount: claimed.length,
+      claimedCount,
       dispatchedCount,
       deduplicatedCount,
       failedCount: failures.length,

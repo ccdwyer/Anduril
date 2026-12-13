@@ -24,8 +24,8 @@ import {
   makeFakeScheduler,
   makeFakeWorkerRegistry,
 } from "../c1/fakes/FakeC1Ports.ts";
-import { LeasePort } from "../c1/ports/LeasePort.ts";
-import { SchedulerPort } from "../c1/ports/SchedulerPort.ts";
+import { LeasePort, LeasePortError } from "../c1/ports/LeasePort.ts";
+import { SchedulerPort, SchedulerPortError } from "../c1/ports/SchedulerPort.ts";
 import { runWorkflowCompositionMigrations } from "./WorkflowCompositionMigrations.ts";
 import * as WorkflowResourceManager from "./WorkflowResourceManager.ts";
 
@@ -47,9 +47,122 @@ const makeTestEnv = () => {
 };
 
 describe("WorkflowResourceManager (C2-11)", () => {
-  it.effect(
-    "transfers the sole Mac interactive simulator slot from parent to child without deadlock and leaves 0 leaked resources on cleanup",
-    () => {
+  it.effect.each(["list", "release", "lease lookup", "lease release"] as const)(
+    "retains the original slot owner for a retry after a failed %s",
+    (failure) => {
+      const env = makeTestEnv();
+      let offline = true;
+      const scheduler = env.scheduler.service;
+      return Effect.gen(function* () {
+        const resources = yield* WorkflowResourceManager.WorkflowResourceManager;
+        yield* env.registry.service.enroll({
+          workerId: WorkerId.make("web-host"),
+          hostName: TrimmedNonEmptyString.make("web.local"),
+          os: "linux",
+          capabilities: ["node.build"],
+          interactiveSlotsTotal: NonNegativeInt.make(0),
+          headlessSlotsTotal: NonNegativeInt.make(1),
+        });
+        const temporary = FactoryRunId.make("reserved");
+        const actual = FactoryRunId.make("actual");
+        const assigned = yield* scheduler.requestSlot({
+          requestId: FactoryRequestId.make("feature"),
+          runId: temporary,
+          stepId: FactoryStepId.make("check"),
+          projectId: PROJECT_ALPHA,
+          requiredPool: "headless",
+          requiredCapabilities: ["node.build"],
+        });
+        assert.strictEqual(assigned._tag, "Assigned");
+        if (assigned._tag !== "Assigned") return;
+        const leases = env.leaseStore.service;
+        yield* leases.acquire({
+          workerId: assigned.slot.workerId,
+          projectId: PROJECT_ALPHA,
+          requestId: FactoryRequestId.make("feature"),
+          runId: temporary,
+          stepId: FactoryStepId.make("check"),
+          attemptId: FactoryAttemptId.make("attempt"),
+          slotId: assigned.slot.slotId,
+          poolKind: "headless",
+          emitterId: FactoryEmitterId.make("worker:web-host"),
+          emitterEpoch: FactoryEmitterEpoch.make(1),
+          ttlMs: 60_000,
+        });
+        yield* resources.bindChildRunAliases(temporary, actual);
+        const first = yield* resources
+          .releaseRunResources(actual, "stop")
+          .pipe(Effect.match({ onSuccess: () => "released", onFailure: (error) => error.reason }));
+        offline = false;
+        const retry = yield* resources.releaseRunResources(actual, "retry");
+        assert.deepStrictEqual([first, retry.releasedSlotIds], ["store", [assigned.slot.slotId]]);
+        assert.isEmpty(yield* leases.listLeases({ activeOnly: true }));
+      }).pipe(
+        Effect.provide(Layer.fresh(WorkflowResourceManager.layer)),
+        Effect.provideService(LeasePort, {
+          ...env.leaseStore.service,
+          listLeases: (filter) =>
+            offline && failure === "lease lookup"
+              ? Effect.fail(new LeasePortError({ reason: "store", message: "offline" }))
+              : env.leaseStore.service.listLeases(filter),
+          release: (input) =>
+            offline && failure === "lease release"
+              ? Effect.fail(new LeasePortError({ reason: "store", message: "offline" }))
+              : env.leaseStore.service.release(input),
+        }),
+        Effect.provideService(SchedulerPort, {
+          ...scheduler,
+          listSlots: (filter) =>
+            offline && failure === "list"
+              ? Effect.fail(new SchedulerPortError({ reason: "store", message: "offline" }))
+              : scheduler.listSlots(filter),
+          releaseSlot: (...args) =>
+            offline && failure === "release"
+              ? Effect.fail(new SchedulerPortError({ reason: "store", message: "offline" }))
+              : scheduler.releaseSlot(...args),
+        }),
+      );
+    },
+  );
+
+  it.effect.each(["missing", "offline"] as const)(
+    "keeps transferred slots open on restart when the scheduler is %s",
+    (state) =>
+      Effect.gen(function* () {
+        yield* runWorkflowCompositionMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO factory_workflow_slot_transfers VALUES
+          ('transfer','edge','slot',${PROJECT_ALPHA},'parent','child','transfer_to_child','transferred',1,NULL)`;
+        const scheduler = makeFakeScheduler({ workerRegistry: makeFakeWorkerRegistry() });
+        const boot = WorkflowResourceManager.WorkflowResourceManager.pipe(
+          Effect.provide(Layer.fresh(WorkflowResourceManager.layer)),
+        );
+        let offline = true;
+        const resources =
+          state === "missing"
+            ? yield* boot
+            : yield* boot.pipe(
+                Effect.provideService(SchedulerPort, {
+                  ...scheduler.service,
+                  listSlots: (input) =>
+                    offline
+                      ? Effect.fail(new SchedulerPortError({ reason: "store", message: "offline" }))
+                      : scheduler.service.listSlots(input),
+                }),
+              );
+        const read = sql<{ state: string }>`SELECT state FROM factory_workflow_slot_transfers`;
+        assert.strictEqual((yield* read)[0]?.state, "transferred");
+        offline = false;
+        if (state === "missing")
+          yield* boot.pipe(Effect.provideService(SchedulerPort, scheduler.service));
+        else yield* resources.releaseRunResources(FactoryRunId.make("child"), "retry");
+        assert.strictEqual((yield* read)[0]?.state, "released");
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect.each(["normal", "retry"] as const)(
+    "releases a transferred interactive slot and its record on %s cleanup",
+    (mode) => {
       const env = makeTestEnv();
       return Effect.gen(function* () {
         // Enroll a single Mac worker with 1 interactive simulator slot.
@@ -131,6 +244,13 @@ describe("WorkflowResourceManager (C2-11)", () => {
         `;
         assert.strictEqual(transfersBefore[0]?.state, "transferred");
 
+        yield* sql`INSERT INTO factory_workflow_slot_transfers
+          SELECT 'transfer:other', 'edge:other', slot_id, project_id, from_run_id, 'run:other',
+          handoff_mode, state, created_at_ms, NULL FROM factory_workflow_slot_transfers WHERE edge_id=${edgeId}`;
+        if (mode === "retry") {
+          yield* sql`CREATE TEMP TRIGGER reject_cleanup BEFORE UPDATE ON factory_workflow_slot_transfers
+            BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END`;
+        }
         // Interrupt a guarded child execution and confirm Effect.ensuring leaves 0 leaked slots, leases, or holds.
         const started = yield* Deferred.make<void>();
         const fiber = yield* Effect.forkChild(
@@ -152,10 +272,19 @@ describe("WorkflowResourceManager (C2-11)", () => {
         assert.strictEqual(after.activeHolds.length, 0);
         assert.isTrue(holdReleased);
 
+        if (mode === "retry") {
+          yield* sql`DROP TRIGGER reject_cleanup`;
+          const retry = yield* resources.releaseRunResources(childRunId, "retry");
+          assert.isEmpty(retry.releasedSlotIds);
+        }
         const transfersAfter = yield* sql<{ readonly state: string }>`
           SELECT state FROM factory_workflow_slot_transfers WHERE edge_id = ${edgeId}
         `;
         assert.strictEqual(transfersAfter[0]?.state, "released");
+        const [other] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM factory_workflow_slot_transfers WHERE edge_id='edge:other'`;
+        assert.strictEqual(other?.state, "transferred");
       }).pipe(Effect.provide(env.layer));
     },
   );

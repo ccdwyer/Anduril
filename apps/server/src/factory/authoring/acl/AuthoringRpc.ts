@@ -95,6 +95,12 @@ const make = Effect.gen(function* () {
     "AuthoringRpc.validateDefinition",
   )(function* (input, session) {
     yield* acl.assertCanAuthor(session, input.projectId);
+    if (input.definition.projectId !== input.projectId) {
+      return yield* new FactoryAuthoringError({
+        reason: "invalid_input",
+        message: "The workflow definition belongs to a different project.",
+      });
+    }
     const access = yield* acl.getCallerEditorAccess(session, input.projectId);
     const baseOpt =
       input.baseVersion !== undefined && input.baseVersion > 0
@@ -115,6 +121,23 @@ const make = Effect.gen(function* () {
   const publishDraft: DRpcGateway["Service"]["publishDraft"] = Effect.fn(
     "AuthoringRpc.publishDraft",
   )(function* (input, session) {
+    yield* acl.assertCanPublish(session, input.projectId);
+    const review = yield* dryRunSandbox.getDraftReview(input.projectId, input.reviewedDryRunId);
+    if (
+      !review ||
+      review.dryRunId !== input.reviewedDryRunId ||
+      review.status !== "passed" ||
+      !review.sandboxIsolationVerified ||
+      review.draftOrVersion.kind !== "draft" ||
+      review.draftOrVersion.draftId !== input.draftId ||
+      review.draftOrVersion.draftRevision !== (input.expectedDraftRevision ?? 1) ||
+      review.canonicalSha256 !== input.expectedCanonicalSha256
+    )
+      return yield* new FactoryAuthoringError({
+        reason: "draft_conflict",
+        message:
+          "Run the current saved draft in the sandbox and review the passing result before publishing.",
+      });
     const published = yield* publishController.publishDraft(input, session);
     return { published };
   });
@@ -152,8 +175,28 @@ const make = Effect.gen(function* () {
             message: `Draft ${input.draftId} belongs to workflow ${draftOpt.value.workflowId}, not ${input.workflowId}.`,
           });
         }
+        if (
+          input.expectedDraftRevision !== undefined &&
+          input.expectedDraftRevision !== draftOpt.value.draftRevision
+        ) {
+          return yield* new FactoryAuthoringError({
+            reason: "draft_conflict",
+            message: "The draft changed before the dry run. Reload the latest revision.",
+          });
+        }
+        if (draftOpt.value.definition.version !== draftOpt.value.baseVersion + 1) {
+          return yield* new FactoryAuthoringError({
+            reason: "draft_conflict",
+            message:
+              "Save this draft again to assign its publication version before running the sandbox.",
+          });
+        }
         definition = draftOpt.value.definition;
-        draftOrVersion = { kind: "draft", draftId: input.draftId };
+        draftOrVersion = {
+          kind: "draft",
+          draftId: input.draftId,
+          draftRevision: draftOpt.value.draftRevision,
+        };
       } else {
         const recordOpt =
           input.version !== undefined
@@ -249,6 +292,9 @@ const make = Effect.gen(function* () {
     const template = yield* templateStore.createVersion({
       projectId: input.projectId,
       templateId: input.templateId,
+      ...(input.expectedBaseVersion !== undefined
+        ? { expectedBaseVersion: input.expectedBaseVersion }
+        : {}),
       body: input.body,
       authorId,
       ...(input.note !== undefined ? { note: input.note } : {}),

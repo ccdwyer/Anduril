@@ -38,7 +38,7 @@ const baseCard = (overrides: Partial<PreviewCard>): PreviewCard => ({
   state: "ready",
   remoteRef: TrimmedNonEmptyString.make("deploy-1"),
   previewUrl: TrimmedNonEmptyString.make("http://127.0.0.1:4173/previews/deploy-1"),
-  expiresAtMs: 1_700_050_000_000,
+  expiresAtMs: 2_100_000_000_000,
   edgeDetail: null,
   createdAtMs: 1_700_000_000_000,
   updatedAtMs: 1_700_000_000_000,
@@ -51,6 +51,7 @@ describe("PreviewCardList (B2-9, B2-10)", () => {
       cardId: PreviewCardId.make("card:ios-device"),
       artifactKind: "ios_device_build",
       artifactIdentity: TrimmedNonEmptyString.make("eas-build-999"),
+      remoteRef: TrimmedNonEmptyString.make("eas-build-999"),
       testedHead: TrimmedNonEmptyString.make("cafe12345678"),
       buildId: TrimmedNonEmptyString.make("build-ios-999"),
       binaryProvenance: {
@@ -111,6 +112,50 @@ describe("PreviewCardList (B2-9, B2-10)", () => {
       testedHead: "cafe12345678",
       buildId: "build-ios-999",
     });
+
+    const update: PreviewCard = {
+      ...deviceCard,
+      artifactKind: "eas_compatible_update",
+      artifactIdentity: TrimmedNonEmptyString.make("update-1"),
+      remoteRef: TrimmedNonEmptyString.make("update-1"),
+      previewUrl: TrimmedNonEmptyString.make("https://expo.dev/projects/app/updates/group-1"),
+    };
+    await screen.rerender(<PreviewCardList cards={[update]} />);
+    await expect.element(installBox).toBeVisible();
+
+    for (const card of [
+      { ...deviceCard, expiresAtMs: null },
+      { ...deviceCard, previewUrl: TrimmedNonEmptyString.make("https://expo.dev/builds/wrong") },
+      {
+        ...deviceCard,
+        previewUrl: TrimmedNonEmptyString.make("http://127.0.0.1/builds/eas-build-999"),
+      },
+      { ...deviceCard, remoteRef: null },
+      {
+        ...deviceCard,
+        binaryProvenance: {
+          ...deviceCard.binaryProvenance,
+          installableBinaryId: deviceCard.binaryProvenance.verifiedOnBinaryId,
+        },
+      },
+      { ...update, previewUrl: deviceCard.previewUrl },
+      {
+        ...update,
+        binaryProvenance: {
+          ...update.binaryProvenance,
+          verifiedOnBinaryId: update.binaryProvenance.installableBinaryId!,
+        },
+      },
+    ]) {
+      await screen.rerender(<PreviewCardList cards={[card]} />);
+      expect(installBox.query()).toBeNull();
+      expect(
+        screen
+          .getByTestId("preview-card-card:ios-device")
+          .element()
+          .getAttribute("data-preview-state"),
+      ).toBe("blocked");
+    }
   });
 
   it("renders all three B2-10 edge states (needs_fresh_binary, link_expired, submission_ambiguous + Reconcile)", async () => {
@@ -158,8 +203,7 @@ describe("PreviewCardList (B2-9, B2-10)", () => {
     expect(freshEdge).toContain("expo-camera");
 
     const expiredEdge = screen.getByTestId("preview-edge-card:expired").element().textContent;
-    expect(expiredEdge).toContain("link_expired");
-    await expect.element(screen.getByTestId("preview-expired-cta-card:expired")).toBeDisabled();
+    expect(expiredEdge).toContain("Publish preview");
 
     const ambigEdge = screen.getByTestId("preview-edge-card:ambig").element().textContent;
     expect(ambigEdge).toContain("submission_ambiguous");
@@ -167,6 +211,139 @@ describe("PreviewCardList (B2-9, B2-10)", () => {
 
     await userEvent.click(screen.getByTestId("preview-reconcile-card:ambig"));
     expect(onReconcile).toHaveBeenCalledWith(ambiguous.cardId);
+  });
+
+  it.each(["focus", "pageshow"])(
+    "expires on %s without a refetch and hides private URL parameters",
+    async (event) => {
+      const card = baseCard({
+        previewUrl: TrimmedNonEmptyString.make("https://preview.example.test/app?token=private"),
+      });
+      await using screen = await render(
+        <PreviewCardList cards={[card]} onRefresh={vi.fn()} onRequestRevision={vi.fn()} />,
+      );
+      const link = screen.getByRole("link", { name: "Open web preview" });
+      await expect.element(link).toHaveAttribute("href", card.previewUrl!);
+      expect(screen.container.textContent).not.toContain("private");
+      const clock = vi.spyOn(Date, "now").mockReturnValue(card.expiresAtMs!);
+      try {
+        window.dispatchEvent(
+          event === "pageshow"
+            ? new PageTransitionEvent(event, { persisted: true })
+            : new Event(event),
+        );
+        await expect.element(link).not.toBeInTheDocument();
+        await expect.element(screen.getByRole("status")).toBeVisible();
+        expect(screen.getByRole("status").element().textContent).toContain("Publish preview");
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+
+  it("prevents a device install at expiry before the timer runs and removes the QR code", async () => {
+    const card = baseCard({
+      artifactKind: "ios_device_build",
+      artifactIdentity: TrimmedNonEmptyString.make("device-1"),
+      remoteRef: TrimmedNonEmptyString.make("device-1"),
+      previewUrl: TrimmedNonEmptyString.make("https://expo.dev/builds/device-1"),
+      binaryProvenance: {
+        environment: "device",
+        runtimeVersion: null,
+        nativeFingerprint: null,
+        verifiedOnBinaryId: TrimmedNonEmptyString.make("sim-1"),
+        installableBinaryId: TrimmedNonEmptyString.make("device-1"),
+      },
+    });
+    await using screen = await render(<PreviewCardList cards={[card]} />);
+    const install = screen.getByRole("link", { name: "Install on iOS device" });
+    const box = screen.getByTestId("preview-device-install-card:default");
+    await expect.element(box).toBeVisible();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(card.expiresAtMs!);
+    try {
+      const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+      install.element().dispatchEvent(click);
+      expect(click.defaultPrevented).toBe(true);
+      await expect.element(box).not.toBeInTheDocument();
+      await expect
+        .element(screen.getByRole("status"))
+        .toHaveTextContent("Link expired. Request a fresh preview.");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("blocks remote loopback, credentials, plaintext and wrong-build links", async () => {
+    const cards = [
+      baseCard({}),
+      baseCard({
+        previewUrl: TrimmedNonEmptyString.make("https://user:pass@preview.example.test"),
+      }),
+      baseCard({ previewUrl: TrimmedNonEmptyString.make("http://preview.example.test") }),
+      baseCard({
+        previewUrl: TrimmedNonEmptyString.make("https://preview.example.test"),
+        remoteRef: TrimmedNonEmptyString.make("old-deployment"),
+      }),
+      baseCard({
+        previewUrl: TrimmedNonEmptyString.make("https://preview.example.test"),
+        remoteRef: null,
+      }),
+      baseCard({
+        previewUrl: TrimmedNonEmptyString.make("https://preview.example.test"),
+        buildId: TrimmedNonEmptyString.make("other"),
+      }),
+    ].map((card, i) => ({ ...card, cardId: PreviewCardId.make("blocked-" + i) }));
+    await using screen = await render(<PreviewCardList cards={cards} />);
+    expect(screen.container.querySelector("a")).toBeNull();
+    expect(screen.container.textContent).toContain("Factory host");
+    expect(screen.container.querySelectorAll('[data-preview-state="blocked"]')).toHaveLength(
+      cards.length,
+    );
+  });
+
+  it("states what the server checked on a hosted web preview", async () => {
+    const hosted = baseCard({
+      cardId: PreviewCardId.make("hosted"),
+      previewUrl: TrimmedNonEmptyString.make("https://preview.example.test/static/abc/"),
+    });
+    await using screen = await render(<PreviewCardList cards={[hosted, baseCard({})]} localHost />);
+    const scopes = screen.container.querySelectorAll("[data-testid^='preview-scope-']");
+    expect([...scopes].map((node) => node.getAttribute("data-testid"))).toEqual([
+      "preview-scope-hosted",
+    ]);
+    expect(scopes[0]?.textContent).toContain("Paths a script builds while it runs are not checked");
+  });
+
+  it("directs a blocked deployment to the project owner and lets the PM retry readback", async () => {
+    const card = baseCard({
+      state: "blocked",
+      previewUrl: null,
+      edgeDetail: "Deployment unavailable.",
+    });
+    const refresh = vi.fn();
+    await using screen = await render(<PreviewCardList cards={[card]} onRefresh={refresh} />);
+    expect(screen.container.querySelector("a")).toBeNull();
+    expect(screen.container.textContent).toContain("Deployment unavailable.");
+    expect(screen.container.textContent).toContain("project owner");
+    await userEvent.click(screen.getByRole("button", { name: "Refresh previews" }));
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it("shows a retry path after failed reconciliation", async () => {
+    const card = baseCard({ state: "submission_ambiguous", previewUrl: null });
+    await using screen = await render(
+      <PreviewCardList
+        cards={[card]}
+        onReconcile={async () => {
+          throw new Error("offline");
+        }}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Reconcile" });
+    await userEvent.click(button);
+    await expect.element(screen.getByRole("alert")).toBeVisible();
+    expect(screen.getByRole("alert").element().textContent).toContain("Refresh previews");
+    await expect.element(button).toBeEnabled();
   });
 
   it("blocks non-http/https previewUrl schemes from rendering anchor links", async () => {

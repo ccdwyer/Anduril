@@ -16,7 +16,8 @@ import * as Option from "effect/Option";
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import type { C1RpcSession } from "../../c1/ports/C1Gateways.ts";
 import { CheckpointPort, type CheckpointPortError } from "../../c1/ports/CheckpointPort.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { readableRequestBinding } from "../../roles/ProjectAccessGuard.ts";
+import { ProjectRolePort, type ProjectRoleError } from "../../c1/ports/ProjectRolePort.ts";
 
 /** C1-4 WS RPC handler implementing `FACTORY_CHECKPOINT_WS_METHODS` (`listForRequest`, `getCheckpoint`). */
 export class CheckpointRpc extends Context.Service<
@@ -92,6 +93,12 @@ const make = Effect.gen(function* () {
             ),
           );
 
+  const mapBindingError = (err: ProjectRoleError) =>
+    new FactoryCheckpointError({
+      reason: err.reason === "not_permitted" ? "not_permitted" : "store",
+      message: err.message,
+    });
+
   const listForRequest: CheckpointRpc["Service"]["listForRequest"] = Effect.fn(
     "CheckpointRpc.listForRequest",
   )(function* (input, session) {
@@ -104,22 +111,16 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(mapCheckpointError));
 
     if (principal !== null && Option.isSome(rolesOpt)) {
-      const allowedByRequest = yield* rolesOpt.value
-        .canAccessRequest(principal.actorId, input.requestId, "read_request")
-        .pipe(
-          Effect.mapError(
-            (err) =>
-              new FactoryCheckpointError({
-                reason: "store",
-                message: `Request access check failed: ${err.message}`,
-              }),
-          ),
-        );
-
+      const bound = yield* readableRequestBinding(
+        rolesOpt.value,
+        principal.actorId,
+        input.requestId,
+      ).pipe(Effect.mapError(mapBindingError));
       // Filter every checkpoint row individually by project access (never trust list[0] for all rows).
       const allowedByProjectCache = new Map<ProjectId, boolean>();
       const visibleCheckpoints = [];
       for (const checkpoint of list) {
+        if (Option.isSome(bound) && checkpoint.projectId !== bound.value) continue;
         let projectAllowed = allowedByProjectCache.get(checkpoint.projectId);
         if (projectAllowed === undefined) {
           projectAllowed = yield* canReadProject(principal.actorId, checkpoint.projectId);
@@ -130,7 +131,7 @@ const make = Effect.gen(function* () {
         }
       }
 
-      if (!allowedByRequest && visibleCheckpoints.length === 0) {
+      if (Option.isNone(bound) && visibleCheckpoints.length === 0) {
         return yield* new FactoryCheckpointError({
           reason: "not_permitted",
           message: `Actor ${principal.actorId} is not permitted to list checkpoints for request ${input.requestId}.`,
@@ -159,8 +160,15 @@ const make = Effect.gen(function* () {
     }
 
     const checkpoint = checkpointOpt.value;
-    if (principal !== null) {
-      const allowed = yield* canReadProject(principal.actorId, checkpoint.projectId);
+    if (principal !== null && Option.isSome(rolesOpt)) {
+      const bound = yield* readableRequestBinding(
+        rolesOpt.value,
+        principal.actorId,
+        checkpoint.requestId,
+      ).pipe(Effect.mapError(mapBindingError));
+      const allowed =
+        (Option.isNone(bound) || bound.value === checkpoint.projectId) &&
+        (yield* canReadProject(principal.actorId, checkpoint.projectId));
       if (!allowed) {
         return yield* new FactoryCheckpointError({
           reason: "not_permitted",

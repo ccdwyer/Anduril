@@ -6,29 +6,47 @@ import {
   FactoryAuthoringError,
   FactoryEmitterEpoch,
   FactoryEmitterId,
+  FactoryExecutionSettleDetail,
+  FactoryIntakeError,
   FactoryRequestId,
   FactoryStepId,
   ProjectId,
   SlotId,
-  TrimmedNonEmptyString,
-  WorkerId,
-  type LeaseRecord,
 } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { LeasePort } from "../c1/ports/LeasePort.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
+import { chatRunDenial } from "../c2/ChatExecutionAccess.ts";
+import type { WorkflowExecutionDelegate } from "../c2/ports/WorkflowStarterPort.ts";
+import { applyBuilderPatch } from "../distributed/ApplyBuilderPatch.ts";
 import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
-import type { StepHandler } from "../interpreter/ControlFlowExecutor.ts";
+import {
+  requireMobileVerifiers,
+  requiresCandidateVerification,
+  requireWebVerifier,
+} from "../intake/manual/ManualPmPushPlugin.ts";
+import { type StepHandler, StepFailed } from "../interpreter/ControlFlowExecutor.ts";
+import { checkDetachedBudget, detachedBudgetRefusal } from "../workflows/DetachedTaskBudget.ts";
+import { defaultModelUnsetMessage } from "./MemberProviders.ts";
+import { BUILDER_THREAD_DELETED } from "./FactoryThreadGuards.ts";
 import {
   ExecutionLedgerStore,
+  isExecutionStopped,
+  matchesWorkflowDefinition,
+  OWNER_SETTLED,
+  type DispatchOutboxRecord,
+  type DispatchResolutionRecord,
   type ExecutionProviderFamily,
   type PricingSource,
   type TerminalDispatchStatus,
@@ -38,21 +56,38 @@ import {
   buildSchemaRepairPrompt,
   validateStepOutputWithSchema,
 } from "./StepOutputContract.ts";
+import type { PromptTemplateResolverPort } from "../steering/templates/promptTemplates.ts";
+import { resolveServerProjectWorkspaceBinding } from "./ProjectWorkspaceBinding.ts";
+import { renderWorkflowStepPrompt } from "./WorkflowStepPrompt.ts";
 import { WorktreeSessionCoordinator } from "./WorktreeSessionCoordinator.ts";
+import {
+  LOCAL_COORDINATOR_PAUSED,
+  LOCAL_COORDINATOR_WORKER_ID,
+  ensureLocalCoordinator,
+} from "./LocalCoordinatorWorker.ts";
 
 const SUPPORTED_EXECUTION_PROVIDERS = ["claude", "codex", "grok", "gemini"] as const;
 export type SupportedExecutionProvider = (typeof SUPPORTED_EXECUTION_PROVIDERS)[number];
 
 const TARIFF_TABLE_VERSION = "2026-12-11-v2";
 
-export interface ProviderModelTariff {
-  readonly providerFamily: SupportedExecutionProvider;
-  readonly modelPrefix: string;
-  readonly inputUsdPer1M: number;
-  readonly outputUsdPer1M: number;
-  readonly cachedInputUsdPer1M: number;
-  readonly fallbackTurnEstimateUsd: number;
-}
+const rate = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const ProviderModelTariffSchema = Schema.Struct({
+  providerFamily: Schema.Literals(SUPPORTED_EXECUTION_PROVIDERS),
+  modelPrefix: Schema.NonEmptyString,
+  inputUsdPer1M: rate,
+  outputUsdPer1M: rate,
+  cachedInputUsdPer1M: rate,
+  fallbackTurnEstimateUsd: rate,
+});
+export type ProviderModelTariff = typeof ProviderModelTariffSchema.Type;
+const isTariff = Schema.is(ProviderModelTariffSchema);
+const isSavedTariff = Schema.is(
+  Schema.Struct({
+    ...ProviderModelTariffSchema.fields,
+    tariffVersion: Schema.NonEmptyString,
+  }),
+);
 
 /**
  * Pinned fallback tariff table for all 4 execution providers (`claude`, `codex`, `grok`, `gemini`).
@@ -242,10 +277,19 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
   },
 ];
 
-export interface TurnTokenUsage {
+type TokenCounts = {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly cachedInputTokens?: number;
+};
+
+export interface TurnTokenUsage extends TokenCounts {
+  readonly cancelledBeforePickup?: true;
+  /** These counts are already included in the totals. Only estimate the shortfall. */
+  readonly partialTurns?: ReadonlyArray<TokenCounts>;
+  readonly unmeasuredTurns?: number;
+  /** Of `unmeasuredTurns`: segments whose provider ran subagents without reporting their usage. */
+  readonly unreportedSubagentTurns?: number;
   readonly providerReportedCostUsd?: number | null;
 }
 
@@ -255,7 +299,7 @@ export interface ResolvedTurnPricing {
   readonly tariffVersion: string;
 }
 
-const lookupModelTariff = (
+export const lookupModelTariff = (
   providerFamily: SupportedExecutionProvider,
   model: string,
   extraTariffs?: ReadonlyArray<ProviderModelTariff>,
@@ -265,53 +309,85 @@ const lookupModelTariff = (
     .filter((entry) => entry.providerFamily === providerFamily)
     .toSorted((a, b) => b.modelPrefix.length - a.modelPrefix.length);
   for (const entry of candidates) {
-    if (normalized.startsWith(entry.modelPrefix.toLowerCase())) {
-      return entry;
-    }
+    const prefix = entry.modelPrefix.toLowerCase();
+    if (!normalized.startsWith(prefix)) continue;
+    if (extraTariffs?.includes(entry)) return entry;
+    // Built-in model names must end at a version or variant boundary. A near
+    // miss on the longest name must not fall through to a cheaper family rate.
+    const variant = normalized.slice(prefix.length);
+    const suffix = providerFamily === "claude" ? variant.replace(/\[1m\]$/, "") : variant;
+    if (providerFamily === "claude" && (suffix.includes("[") || suffix.includes("]"))) return null;
+    // Gemini's family rates already name the generation (e.g. gemini-3-flash).
+    if (prefix.endsWith("-") && providerFamily === "gemini") return suffix ? entry : null;
+    if (prefix.endsWith("-") || prefix.endsWith("."))
+      return /^\d+(?:[.-].+|\[1m\])?$/.test(suffix) ? entry : null;
+    return !suffix || /^(?:-.|\.\d)/.test(suffix) ? entry : null;
   }
   return null;
+};
+
+// Settle at BudgetTracker's six-decimal precision. Keep nearest-microdollar rounding,
+// but a positive charge must debit at least one microdollar. Explicit zero stays free.
+const settlementUsd = (usd: number): number | null => {
+  const micros = Math.round(usd * 1_000_000);
+  if (usd < 0 || !Number.isSafeInteger(micros)) return null;
+  return usd > 0 ? Math.max(1, micros) / 1_000_000 : 0;
 };
 
 const resolveTurnPricing = (input: {
   readonly providerFamily: SupportedExecutionProvider;
   readonly model: string;
   readonly usage?: TurnTokenUsage | null;
+  readonly savedTariff: Schema.Json | undefined;
   readonly extraTariffs?: ReadonlyArray<ProviderModelTariff>;
 }): ResolvedTurnPricing => {
+  const saved = isSavedTariff(input.savedTariff) ? input.savedTariff : undefined;
+  const tariffVersion = saved?.tariffVersion ?? TARIFF_TABLE_VERSION;
   const reported = input.usage?.providerReportedCostUsd;
-  if (typeof reported === "number" && Number.isFinite(reported) && reported >= 0) {
+  const reportedUsd = typeof reported === "number" ? settlementUsd(reported) : null;
+  if (reportedUsd !== null) {
     return {
-      costUsd: Math.round(reported * 1_000_000) / 1_000_000,
+      costUsd: reportedUsd,
       pricingSource: "provider_reported",
-      tariffVersion: TARIFF_TABLE_VERSION,
+      tariffVersion,
     };
   }
-  const tariff = lookupModelTariff(input.providerFamily, input.model, input.extraTariffs);
-  if (tariff === null) {
+  // Only rows created before tariff snapshots may fall back to the current table.
+  const tariff =
+    input.savedTariff === undefined
+      ? lookupModelTariff(input.providerFamily, input.model, input.extraTariffs)
+      : saved;
+  if (
+    !tariff ||
+    tariff.providerFamily !== input.providerFamily ||
+    !input.model.trim().toLowerCase().startsWith(tariff.modelPrefix.toLowerCase())
+  ) {
     return {
       costUsd: null,
       pricingSource: "unknown",
-      tariffVersion: TARIFF_TABLE_VERSION,
+      tariffVersion,
     };
   }
-  if (input.usage === undefined || input.usage === null) {
+  if (!input.usage || !validTokenCounts(input.usage)) {
     return {
-      costUsd: tariff.fallbackTurnEstimateUsd,
+      costUsd: settlementUsd(tariff.fallbackTurnEstimateUsd),
       pricingSource: "tariff_estimate",
-      tariffVersion: TARIFF_TABLE_VERSION,
+      tariffVersion,
     };
   }
-  const cachedTokens = Math.max(0, input.usage.cachedInputTokens ?? 0);
-  const billableInput = Math.max(0, input.usage.inputTokens - cachedTokens);
-  const outputTokens = Math.max(0, input.usage.outputTokens);
-  const rawCost =
-    (billableInput / 1_000_000) * tariff.inputUsdPer1M +
-    (cachedTokens / 1_000_000) * tariff.cachedInputUsdPer1M +
+  const price = ({ inputTokens, outputTokens, cachedInputTokens = 0 }: TokenCounts) =>
+    ((inputTokens - cachedInputTokens) / 1_000_000) * tariff.inputUsdPer1M +
+    (cachedInputTokens / 1_000_000) * tariff.cachedInputUsdPer1M +
     (outputTokens / 1_000_000) * tariff.outputUsdPer1M;
+  let rawCost =
+    price(input.usage) + (input.usage.unmeasuredTurns ?? 0) * tariff.fallbackTurnEstimateUsd;
+  for (const partial of input.usage.partialTurns ?? []) {
+    rawCost += Math.max(0, tariff.fallbackTurnEstimateUsd - price(partial));
+  }
   return {
-    costUsd: Math.round(rawCost * 1_000_000) / 1_000_000,
+    costUsd: settlementUsd(rawCost),
     pricingSource: "tariff_estimate",
-    tariffVersion: TARIFF_TABLE_VERSION,
+    tariffVersion,
   };
 };
 
@@ -320,13 +396,40 @@ export class AgentTurnTransportError extends Schema.TaggedError<AgentTurnTranspo
   {
     reason: Schema.Literals(["provider_error", "interrupted", "invalid_input"]),
     message: Schema.String,
+    rejectedBeforeLaunch: Schema.optional(
+      Schema.Literals([
+        "workspace_not_leased",
+        "provider_failed",
+        "budget_cap_reached",
+        "frozen",
+        "step_stopped",
+        "task_limit_reached",
+        "budget_error",
+      ]),
+    ),
     threadId: Schema.optional(Schema.String),
     turnId: Schema.optional(Schema.String),
     usage: Schema.optional(Schema.Unknown),
+    /** Why the turn's outcome and cost cannot be known, and what the owner does, in plain words. */
+    unresolvedReason: Schema.optional(Schema.String),
   },
 ) {}
 
 export interface AgentTurnDispatchRequest {
+  /** Run after asynchronous route checks, immediately before issuing the command. */
+  readonly verifyLaunch?: Effect.Effect<void, AgentTurnTransportError>;
+  /** Check the continuation after Git setup and before the final lease and budget check. */
+  readonly verifyContinuation?: (
+    verifyThread: Effect.Effect<void, AgentTurnTransportError>,
+  ) => Effect.Effect<void, AgentTurnTransportError>;
+  /** Opaque lifetime of one preflight and launch, never a persisted dispatch identity. */
+  readonly preparationKey?: object;
+  readonly providerInstanceId?: string;
+  /** Persist transport acceptance before waiting for a provider result. */
+  readonly onAccepted?: (
+    threadId: string,
+    turnId: string,
+  ) => Effect.Effect<void, AgentTurnTransportError>;
   readonly dispatchId: string;
   readonly correlationId: string;
   readonly projectId: string;
@@ -344,6 +447,7 @@ export interface AgentTurnDispatchRequest {
 }
 
 export interface AgentTurnDispatchResult {
+  readonly completedAtMs?: number;
   readonly threadId: string;
   readonly turnId: string;
   readonly text: string;
@@ -359,6 +463,42 @@ export interface AgentTurnDispatchResult {
 export class AgentTurnTransportPort extends Context.Service<
   AgentTurnTransportPort,
   {
+    /** Reject invalid routes before reserving budget. Readback bypasses new dispatch policy. */
+    readonly preflight?: (
+      request: AgentTurnDispatchRequest,
+    ) => Effect.Effect<void | { readonly providerInstanceId: string }, AgentTurnTransportError>;
+    /** Every route awaits verifyLaunch before sending a provider command or queueing a job. */
+    readonly verifiesLaunch?: boolean;
+    /** Private patch data is fetched only for a settled builder receipt under a workflow lease. */
+    readonly loadBuilderPatch?: (receipt: {
+      readonly dispatchId: string;
+      readonly threadId: string;
+      readonly turnId: string;
+      readonly correlationId: string;
+      readonly projectId: string;
+      readonly requestId: string;
+      readonly text: string;
+    }) => Effect.Effect<
+      { readonly revision: string; readonly patch: string },
+      AgentTurnTransportError
+    >;
+    /** Resolve a crash between launch and acceptance using the deterministic user message. */
+    readonly findReservation?: (
+      record: DispatchOutboxRecord,
+    ) => Effect.Effect<
+      { readonly threadId: string; readonly turnId: string } | null,
+      AgentTurnTransportError
+    >;
+    /** Read a previously accepted turn without launching, interrupting or sending anything. */
+    readonly readAcceptedTurn?: (
+      projectId: string,
+      threadId: string,
+      turnId: string,
+      expected?: Pick<
+        DispatchOutboxRecord,
+        "dispatchId" | "correlationId" | "stepId" | "model" | "providerInstanceId"
+      >,
+    ) => Effect.Effect<AgentTurnDispatchResult | null, AgentTurnTransportError>;
     readonly dispatchTurn: (
       request: AgentTurnDispatchRequest,
     ) => Effect.Effect<AgentTurnDispatchResult, AgentTurnTransportError>;
@@ -374,20 +514,64 @@ export class ProviderDispatchError extends Schema.TaggedError<ProviderDispatchEr
       "unsupported_provider",
       "pricing_unknown",
       "budget_cap_reached",
+      "frozen",
+      "step_stopped",
       "workspace_not_leased",
       "timed_out",
       "interrupted",
       "provider_failed",
+      "outcome_unknown",
       "output_contract_failed",
       "ledger_error",
       "budget_error",
+      "task_limit_reached",
     ]),
     message: Schema.String,
     dispatchId: Schema.optional(Schema.String),
+    debitPending: Schema.optional(Schema.Literal(true)),
   },
 ) {}
 
+// Settled at zero because no provider turn started: cancelled before pickup, or a refused snapshot.
+const neverRan = ({ usage }: DispatchOutboxRecord) =>
+  typeof usage === "object" &&
+  usage !== null &&
+  "cancelledBeforePickup" in usage &&
+  usage.cancelledBeforePickup === true;
+const nothingCharged = (message: string) => `${message} No turn was sent, so nothing was charged.`;
+
+/**
+ * What a refusal means for its step. A settled receipt replays on every retry of its attempt, and a
+ * missing tariff or provider needs an operator, so those fail the step; holds wait for
+ * reconciliation or an operator; lease, stop and storage errors are worth retrying.
+ */
+export const stepRefusalOutcome = (
+  reason: ProviderDispatchError["reason"],
+): "fail" | "hold" | "retry" => {
+  switch (reason) {
+    case "unsupported_provider":
+    case "pricing_unknown":
+    case "interrupted":
+    case "timed_out":
+    case "provider_failed":
+    case "output_contract_failed":
+    case "task_limit_reached":
+      return "fail";
+    case "outcome_unknown":
+    case "budget_cap_reached":
+    case "frozen":
+      return "hold";
+    case "step_stopped":
+    case "workspace_not_leased":
+    case "ledger_error":
+    case "budget_error":
+      return "retry";
+  }
+};
+
 export interface DispatchMeteredStepInput<A = Schema.Json, I = unknown> {
+  readonly verifyLease?: Effect.Effect<void, { readonly message: string }>;
+  readonly verifyWorkspace?: Effect.Effect<unknown, { readonly message: string }>;
   readonly correlationId: string;
   readonly projectId: ProjectId;
   readonly requestId: FactoryRequestId;
@@ -430,8 +614,40 @@ export interface ProviderMeteredDispatcherOptions {
   readonly now?: () => number;
 }
 
+export class VerifierSetupHold extends FactoryAuthoringError.extend<VerifierSetupHold>(
+  "VerifierSetupHold",
+)({
+  verifierHold: FactoryIntakeError,
+}) {
+  static fromRefusal(verifierHold: FactoryIntakeError) {
+    return new VerifierSetupHold({ reason: "store", message: verifierHold.message, verifierHold });
+  }
+}
+
+/** Why a project owner cannot settle a turn yet. Each refusal names what still answers for it. */
+export class DispatchSettleRefused extends Schema.TaggedError<DispatchSettleRefused>()(
+  "DispatchSettleRefused",
+  {
+    refusal: Schema.Literals(["active", "readback_available", "not_unresolved", "pricing_unknown"]),
+    message: Schema.String,
+    detail: Schema.optional(FactoryExecutionSettleDetail),
+  },
+) {}
+
+export interface SettleUnresolvedDispatchInput {
+  readonly dispatchId: string;
+  readonly actorId: string;
+  readonly reason: string;
+}
+
+export class DispatchHold extends FactoryAuthoringError.extend<DispatchHold>("DispatchHold")({
+  dispatchHold: Schema.Literals(["budget_cap_reached", "frozen", "reconciling"]),
+}) {}
+
 export interface InterpreterStepHookOptions {
-  readonly defaultProviderFamily: SupportedExecutionProvider;
+  readonly getVersion?: WorkflowExecutionDelegate["getVersion"];
+  readonly templateResolver?: PromptTemplateResolverPort["Service"];
+  readonly defaultProviderFamily: SupportedExecutionProvider | null;
   readonly defaultModel: string;
   readonly defaultTimeoutMs?: number;
   readonly resolveWorkspacePath?: (runId: string) => Effect.Effect<string | null>;
@@ -445,9 +661,23 @@ export interface InterpreterStepHookOptions {
   readonly defaultRepoPath?: string;
 }
 
+export interface UnresolvedDispatchPricing {
+  readonly providerFamily: string;
+  readonly model: string;
+  readonly tariff?: Schema.Json | undefined;
+}
+
 export class ProviderMeteredDispatcher extends Context.Service<
   ProviderMeteredDispatcher,
   {
+    readonly reconcileDispatches: () => Effect.Effect<void, ProviderDispatchError>;
+    readonly isDispatchActive: (dispatchId: string) => boolean;
+    /** Owner-only last resort: charge the pinned estimate once for a turn no receipt can settle. */
+    readonly settleUnresolvedDispatch: (
+      input: SettleUnresolvedDispatchInput,
+    ) => Effect.Effect<DispatchResolutionRecord, ProviderDispatchError | DispatchSettleRefused>;
+    /** What that settle charges at the turn's pinned tariff; null when none is pinned. */
+    readonly estimateUnresolvedDispatch: (record: UnresolvedDispatchPricing) => number | null;
     readonly dispatchStep: <A = Schema.Json, I = unknown>(
       input: DispatchMeteredStepInput<A, I>,
     ) => Effect.Effect<MeteredStepResult<A>, ProviderDispatchError>;
@@ -458,21 +688,44 @@ export class ProviderMeteredDispatcher extends Context.Service<
 const isSupportedProvider = (value: string): value is SupportedExecutionProvider =>
   (SUPPORTED_EXECUTION_PROVIDERS as ReadonlyArray<string>).includes(value);
 
-const extractTurnUsageFromUnknown = (value: unknown): TurnTokenUsage | null => {
-  if (typeof value !== "object" || value === null) return null;
-  const obj = value as Record<string, unknown>;
-  if (typeof obj.inputTokens !== "number" || typeof obj.outputTokens !== "number") return null;
-  return {
-    inputTokens: obj.inputTokens,
-    outputTokens: obj.outputTokens,
-    ...(typeof obj.cachedInputTokens === "number"
-      ? { cachedInputTokens: obj.cachedInputTokens }
-      : {}),
-    ...(typeof obj.providerReportedCostUsd === "number"
-      ? { providerReportedCostUsd: obj.providerReportedCostUsd }
-      : {}),
-  };
+const unsupportedProviderMessage = (provider: string) =>
+  `Factory cannot run steps on "${provider}". Ask the server administrator to choose one of: ${SUPPORTED_EXECUTION_PROVIDERS.join(", ")}, then start again.`;
+
+const validTokenCounts = (usage: TurnTokenUsage) => {
+  const cached = usage.cachedInputTokens ?? 0;
+  return (
+    [
+      usage.inputTokens,
+      usage.outputTokens,
+      cached,
+      usage.unmeasuredTurns ?? 0,
+      usage.unreportedSubagentTurns ?? 0,
+    ].every((count) => Number.isSafeInteger(count) && count >= 0) &&
+    (usage.unreportedSubagentTurns ?? 0) <= (usage.unmeasuredTurns ?? 0) &&
+    cached <= usage.inputTokens &&
+    (usage.partialTurns ?? []).every(validTokenCounts)
+  );
 };
+
+const pendingOutcome = (dispatchId: string, detail: string) =>
+  new ProviderDispatchError({
+    reason: "outcome_unknown",
+    dispatchId,
+    message: `${detail} Outcome and cost for ${dispatchId} are unconfirmed. Reconcile this dispatch before starting another attempt.`,
+  });
+
+const unresolvedOutcome = (
+  dispatchId: string,
+  error: { readonly unresolvedReason?: string | undefined },
+  detail: string,
+) =>
+  error.unresolvedReason === undefined
+    ? pendingOutcome(dispatchId, detail)
+    : new ProviderDispatchError({
+        reason: "outcome_unknown",
+        dispatchId,
+        message: error.unresolvedReason,
+      });
 
 const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
   options: ProviderMeteredDispatcherOptions = {},
@@ -480,6 +733,8 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
   const ledger = yield* ExecutionLedgerStore;
   const budget = yield* BudgetEnforcementPort;
   const transport = yield* AgentTurnTransportPort;
+  const ambientSql = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const projectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const ambientWorktreeOpt = yield* Effect.serviceOption(WorktreeSessionCoordinator);
   const ambientLeaseOpt = yield* Effect.serviceOption(LeasePort);
   const ambientWorkerRegistryOpt = yield* Effect.serviceOption(WorkerRegistryPort);
@@ -488,33 +743,303 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
   const currentTimeMs = (): Effect.Effect<number> =>
     options.now !== undefined ? Effect.sync(options.now) : Clock.currentTimeMillis;
 
-  const checkBudgetBeforeDispatch = Effect.fn(
-    "ProviderMeteredDispatcher.checkBudgetBeforeDispatch",
-  )(function* (input: { readonly projectId: ProjectId; readonly requestId: FactoryRequestId }) {
-    const decision = yield* budget
-      .checkCanProceed({
-        projectId: input.projectId,
-        requestId: input.requestId,
-      })
-      .pipe(
-        Effect.mapError(
-          (err) =>
-            new ProviderDispatchError({
-              reason: "budget_error",
-              message: `Budget pre-dispatch check failed: ${err.message}`,
-            }),
-        ),
-      );
-    if (!decision.allowed) {
+  const ledgerError = (err: { readonly reason: string; readonly message: string }) =>
+    new ProviderDispatchError({
+      reason:
+        err.reason === "budget_cap_reached" ||
+        err.reason === "frozen" ||
+        err.reason === "step_stopped" ||
+        err.reason === "workspace_not_leased" ||
+        err.reason === "task_limit_reached"
+          ? err.reason
+          : "ledger_error",
+      message: err.message,
+    });
+
+  const debit = (dispatchId: string) =>
+    ledger.applyDispatchDebit(dispatchId, budget).pipe(
+      Effect.mapError(
+        (err) =>
+          new ProviderDispatchError({
+            reason: "budget_error",
+            dispatchId,
+            debitPending: true,
+            message: `Pending budget debit for ${dispatchId}: ${err.message}`,
+          }),
+      ),
+    );
+
+  const settle = Effect.fn("ProviderMeteredDispatcher.settle")(function* (
+    record: DispatchOutboxRecord,
+    tariffs: ReadonlyArray<ProviderModelTariff>,
+    settlement: {
+      readonly status: TerminalDispatchStatus;
+      readonly completedAtMs?: number | undefined;
+      readonly structuredOutput?: Schema.Json | null;
+      readonly usage?: TurnTokenUsage | null;
+      readonly errorMessage?: string | null;
+    },
+  ) {
+    const settledAtMs = yield* currentTimeMs();
+    // Reconciliation may run long after the terminal receipt was persisted.
+    const endedAtMs =
+      settlement.completedAtMs !== undefined &&
+      Number.isSafeInteger(settlement.completedAtMs) &&
+      settlement.completedAtMs >= record.createdAtMs &&
+      settlement.completedAtMs <= settledAtMs
+        ? settlement.completedAtMs
+        : settledAtMs;
+    const pricing = resolveTurnPricing({
+      providerFamily: record.providerFamily,
+      model: record.model,
+      usage: settlement.usage ?? null,
+      savedTariff: record.tariff,
+      extraTariffs: tariffs,
+    });
+    if (pricing.costUsd === null || !Number.isFinite(pricing.costUsd) || pricing.costUsd < 0) {
       return yield* new ProviderDispatchError({
-        reason: "budget_cap_reached",
-        message: `Dispatch blocked before chargeable work (${decision.scopeKind}:${decision.scopeId}, ${decision.reason}): ${decision.message}`,
+        reason: "pricing_unknown",
+        message: `Cannot price dispatch ${record.dispatchId}.`,
       });
     }
+    const unclaimed =
+      (settlement.status === "interrupted" || settlement.status === "failed") &&
+      settlement.usage?.cancelledBeforePickup === true &&
+      settlement.usage.inputTokens === 0 &&
+      settlement.usage.outputTokens === 0 &&
+      pricing.costUsd === 0;
+    const { record: terminal } = yield* ledger
+      .settleDispatchOnce({
+        dispatchId: record.dispatchId,
+        status: settlement.status,
+        structuredOutput: settlement.structuredOutput ?? null,
+        usage:
+          settlement.usage == null || !validTokenCounts(settlement.usage)
+            ? null
+            : {
+                inputTokens: settlement.usage.inputTokens,
+                outputTokens: settlement.usage.outputTokens,
+                cachedInputTokens: settlement.usage.cachedInputTokens ?? 0,
+                unmeasuredTurns: settlement.usage.unmeasuredTurns ?? 0,
+                ...(settlement.usage.unreportedSubagentTurns
+                  ? { unreportedSubagentTurns: settlement.usage.unreportedSubagentTurns }
+                  : {}),
+                ...(unclaimed ? { cancelledBeforePickup: true } : {}),
+                ...(settlement.usage.partialTurns
+                  ? { partialTurns: settlement.usage.partialTurns }
+                  : {}),
+                providerReportedCostUsd:
+                  pricing.pricingSource === "provider_reported"
+                    ? (settlement.usage.providerReportedCostUsd ?? null)
+                    : null,
+                tariffVersion: pricing.tariffVersion,
+              },
+        costUsd: pricing.costUsd,
+        durationMs: unclaimed ? 0 : Math.max(0, endedAtMs - record.createdAtMs),
+        pricingSource: pricing.pricingSource,
+        errorMessage: settlement.errorMessage ?? null,
+        nowMs: settledAtMs,
+      })
+      .pipe(
+        Effect.mapError((err) =>
+          err.reason === "store"
+            ? pendingOutcome(record.dispatchId, err.message)
+            : ledgerError(err),
+        ),
+      );
+    yield* debit(record.dispatchId);
+    return terminal;
   });
+
+  const accept = Effect.fn("ProviderMeteredDispatcher.accept")(function* (
+    record: DispatchOutboxRecord,
+    threadId: string,
+    turnId: string,
+  ) {
+    if (
+      !threadId.trim() ||
+      !turnId.trim() ||
+      (record.threadId !== null && record.threadId !== threadId)
+    ) {
+      return yield* pendingOutcome(
+        record.dispatchId,
+        "Provider receipt does not match the requested thread.",
+      );
+    }
+    const markDispatched = ledger.markDispatched({
+      dispatchId: record.dispatchId,
+      threadId,
+      turnId,
+    });
+    const accepted = yield* markDispatched.pipe(
+      Effect.catch(() =>
+        Effect.gen(function* () {
+          // A concurrent replay may already have settled this exact turn.
+          const latest = yield* ledger
+            .getDispatchById(record.dispatchId)
+            .pipe(Effect.mapError(ledgerError));
+          if (Option.isSome(latest) && latest.value.settledAtMs !== null) return latest.value;
+          // Another process released the reservation as unlaunched. The turn was sent, so meter it.
+          if (Option.isNone(latest) && record.inputDigest !== null) {
+            const restored = yield* ledger
+              .restoreReleased(record)
+              .pipe(Effect.andThen(markDispatched), Effect.option);
+            if (Option.isSome(restored)) return restored.value;
+          }
+          return yield* pendingOutcome(
+            record.dispatchId,
+            "Could not confirm the provider receipt.",
+          );
+        }),
+      ),
+    );
+    if (accepted.threadId !== threadId || accepted.turnId !== turnId) {
+      return yield* pendingOutcome(record.dispatchId, "Conflicting provider receipts.");
+    }
+    return accepted;
+  });
+
+  const activeDispatches = new Set<string>();
+  const startedAtMs = yield* currentTimeMs();
+  const recover = Effect.fn("ProviderMeteredDispatcher.recover")(function* (
+    original: DispatchOutboxRecord,
+    tariffs: ReadonlyArray<ProviderModelTariff>,
+    timeoutMs = defaultTimeoutMs,
+  ) {
+    // Readback polls an existing receipt. A stalled provider must not block the whole scan.
+    const lookupTimeout = Duration.millis(Math.min(timeoutMs, 5_000));
+    let record = original;
+    if (record.status === "reserved" && transport.findReservation) {
+      const accepted = yield* transport.findReservation(record).pipe(
+        Effect.timeout(lookupTimeout),
+        Effect.mapError(() =>
+          pendingOutcome(record.dispatchId, "Provider acceptance lookup failed."),
+        ),
+      );
+      if (!accepted) {
+        // An earlier process reserved this turn and the provider has no message for it.
+        // Launches reuse the dispatch's command ID, so a retry replays any late acceptance.
+        // Server ownership allows one process per database; accept() restores a racing launch.
+        if (
+          record.createdAtMs < startedAtMs &&
+          !activeDispatches.has(record.dispatchId) &&
+          (yield* ledger.releaseUnlaunched(record).pipe(Effect.mapError(ledgerError)))
+        )
+          return null;
+        return record;
+      }
+      record = yield* accept(record, accepted.threadId, accepted.turnId);
+    }
+    if (record.debitPending) yield* debit(record.dispatchId);
+    if (
+      record.status !== "dispatched" ||
+      !record.projectId ||
+      !record.threadId ||
+      !record.turnId ||
+      !transport.readAcceptedTurn
+    )
+      return record;
+    const observed = yield* transport
+      .readAcceptedTurn(record.projectId, record.threadId, record.turnId, record)
+      .pipe(
+        Effect.timeout(lookupTimeout),
+        Effect.mapError((error) =>
+          unresolvedOutcome(
+            record.dispatchId,
+            error._tag === "AgentTurnTransportError" ? error : {},
+            "Provider readback failed.",
+          ),
+        ),
+      );
+    if (observed === null) return record;
+    if (observed.threadId !== record.threadId || observed.turnId !== record.turnId) {
+      return yield* pendingOutcome(
+        record.dispatchId,
+        "Provider returned another turn during readback.",
+      );
+    }
+    return yield* settle(record, tariffs, {
+      status: observed.status,
+      completedAtMs: observed.completedAtMs,
+      structuredOutput: observed.status === "completed" ? observed.text : null,
+      usage: observed.usage ?? null,
+      errorMessage: observed.errorMessage ?? null,
+    });
+  });
+
+  const reconcileDispatches = Effect.fn("ProviderMeteredDispatcher.reconcileDispatches")(
+    function* () {
+      const records = yield* ledger.listRecoverableDispatches().pipe(Effect.mapError(ledgerError));
+      for (const record of records) {
+        if (activeDispatches.has(record.dispatchId)) continue;
+        yield* recover(record, options.extraTariffs ?? []).pipe(
+          Effect.catchDefect(() =>
+            Effect.fail(pendingOutcome(record.dispatchId, "Unexpected receipt recovery failure.")),
+          ),
+          Effect.catch((err) =>
+            Effect.logWarning("factory.execution.dispatch-reconciliation-failed", {
+              dispatchId: record.dispatchId,
+              message: err.message,
+            }),
+          ),
+        );
+      }
+    },
+  );
+
+  const receipt = (record: DispatchOutboxRecord) => {
+    if (record.status === "reserved" || record.status === "dispatched") {
+      return Effect.fail(
+        pendingOutcome(record.dispatchId, "No terminal receipt yet. No new turn was sent."),
+      );
+    }
+    if (
+      record.status !== "completed" ||
+      typeof record.structuredOutput !== "string" ||
+      !record.threadId ||
+      !record.turnId ||
+      record.durationMs === null ||
+      record.costUsd === null
+    ) {
+      return Effect.fail(
+        new ProviderDispatchError({
+          reason:
+            record.status === "interrupted" || record.status === "timed_out"
+              ? record.status
+              : "provider_failed",
+          dispatchId: record.dispatchId,
+          message:
+            record.errorMessage === BUILDER_THREAD_DELETED
+              ? `${BUILDER_THREAD_DELETED}. Try starting again.`
+              : neverRan(record)
+                ? (record.errorMessage ?? "The turn never started. Nothing was charged.")
+                : record.status === "interrupted"
+                  ? `The provider turn was stopped before it finished${record.errorMessage ? `: ${record.errorMessage.replace(/\.$/, "")}` : ""}. Its recorded usage is kept. Start again when you are ready.`
+                  : record.status === "timed_out"
+                    ? "The provider turn did not finish within the step's time limit. Its recorded usage is kept. Start again, or ask for a longer time limit if it keeps happening."
+                    : record.errorMessage?.startsWith(OWNER_SETTLED)
+                      ? `A project owner settled this turn at its estimated cost of $${record.costUsd ?? 0} because its result could not be confirmed ("${record.errorMessage.slice(record.errorMessage.indexOf(": ") + 2)}"). It is charged once. Start again when you are ready.`
+                      : record.status === "failed"
+                        ? `The provider turn failed after it was sent: ${(record.errorMessage ?? "no reason given").replace(/\.$/, "")}. It may have been charged; its recorded usage is kept. If the error was temporary, such as a rate limit or outage, try starting again. Otherwise check the provider in Settings → Providers, then start again.`
+                        : `Dispatch ${record.dispatchId} is ${record.status}. Review the provider receipt before starting another attempt.`,
+        }),
+      );
+    }
+    return Effect.succeed({
+      dispatchId: record.dispatchId,
+      threadId: record.threadId,
+      turnId: record.turnId,
+      text: record.structuredOutput,
+      durationMs: record.durationMs,
+      costUsd: record.costUsd,
+      pricingSource: record.pricingSource,
+    });
+  };
 
   const executeSingleMeteredTurn = Effect.fn("ProviderMeteredDispatcher.executeSingleMeteredTurn")(
     function* (input: {
+      readonly verifyLease: Effect.Effect<void, { readonly message: string }>;
+      readonly verifyWorkspace: Effect.Effect<unknown, { readonly message: string }>;
       readonly correlationId: string;
       readonly projectId: ProjectId;
       readonly requestId: FactoryRequestId;
@@ -530,25 +1055,68 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
       readonly timeoutMs: number;
       readonly tariffs: ReadonlyArray<ProviderModelTariff>;
     }) {
+      const hash = (value: unknown) =>
+        NodeCrypto.createHash("sha256").update(encodeUnknownJson(value)).digest("hex");
+      const dispatchId = `disp:${hash([input.projectId, input.requestId, input.correlationId, input.nodeId, input.stepId, input.attemptId])}`;
+      const inputDigest = hash([
+        input.providerFamily,
+        input.model,
+        input.prompt,
+        input.workspacePath,
+        input.threadId,
+        input.role,
+      ]);
+      const existing = yield* ledger.getDispatchById(dispatchId).pipe(Effect.mapError(ledgerError));
+      if (Option.isSome(existing)) {
+        if (existing.value.inputDigest !== inputDigest) {
+          return yield* new ProviderDispatchError({
+            reason: "ledger_error",
+            dispatchId,
+            message: "Dispatch input changed for an existing attempt. Start a new attempt.",
+          });
+        }
+        const recovered = yield* recover(existing.value, input.tariffs, input.timeoutMs);
+        if (recovered !== null) return yield* receipt(recovered);
+      }
       // 1. Fail closed before chargeable work if pricing is unknown
       const tariff = lookupModelTariff(input.providerFamily, input.model, input.tariffs);
-      if (tariff === null) {
+      if (!isTariff(tariff)) {
         return yield* new ProviderDispatchError({
           reason: "pricing_unknown",
-          message: `Refusing dispatch for ${input.providerFamily}/${input.model}: pricing is unknown (no pinned tariff).`,
+          message: `Factory has no price for the ${input.providerFamily} model "${input.model}", so it sent no turn and charged nothing. Ask the server administrator to choose a model with a known price, then start again.`,
         });
       }
 
-      // 2. Atomic pre-dispatch budget gate
-      yield* checkBudgetBeforeDispatch({
+      const request: AgentTurnDispatchRequest = {
+        preparationKey: {},
+        dispatchId,
+        correlationId: input.correlationId,
         projectId: input.projectId,
         requestId: input.requestId,
-      });
-
-      // 3. Reserve durable dispatch row BEFORE calling provider transport
-      const startedAtMs = yield* currentTimeMs();
-      const dispatchId = `disp:${NodeCrypto.randomUUID()}`;
-      yield* ledger
+        nodeId: input.nodeId,
+        stepId: input.stepId,
+        attemptId: input.attemptId,
+        providerFamily: input.providerFamily,
+        model: input.model,
+        prompt: input.prompt,
+        workspacePath: input.workspacePath,
+        threadId: input.threadId,
+        timeoutMs: input.timeoutMs,
+        role: input.role,
+      };
+      const selected = transport.preflight
+        ? yield* transport.preflight(request).pipe(
+            Effect.mapError(
+              (error) =>
+                new ProviderDispatchError({
+                  reason: "provider_failed",
+                  dispatchId,
+                  message: nothingCharged(error.message),
+                }),
+            ),
+          )
+        : undefined;
+      const reserve = ledger
         .reserveDispatch({
           dispatchId,
           correlationId: input.correlationId,
@@ -558,192 +1126,154 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
           providerFamily: input.providerFamily,
           model: input.model,
           pricingSource: "tariff_estimate",
-          nowMs: startedAtMs,
+          nowMs: yield* currentTimeMs(),
+          metering: {
+            ...selected,
+            projectId: input.projectId,
+            requestId: input.requestId,
+            inputDigest,
+            continuationThreadId: input.threadId,
+            tariff: { ...tariff, tariffVersion: TARIFF_TABLE_VERSION },
+            budget,
+            verifyLease: input.verifyLease,
+          },
         })
-        .pipe(
+        .pipe(Effect.mapError(ledgerError));
+      // Install cleanup atomically with the reservation. A cancelled wait after launch
+      // still needs the row for readback, even without a server restart.
+      let checkingLaunch = true;
+      const reserved = yield* Effect.acquireRelease(
+        reserve.pipe(Effect.tap(() => Effect.sync(() => activeDispatches.add(dispatchId)))),
+        (record, exit) =>
+          Effect.gen(function* () {
+            activeDispatches.delete(dispatchId);
+            if (checkingLaunch && (Exit.hasInterrupts(exit) || Exit.hasDies(exit))) {
+              yield* ledger.releaseUnlaunched(record).pipe(Effect.ignore({ log: true }));
+            }
+          }),
+      );
+      const markAccepted = (threadId: string, turnId: string) =>
+        accept(reserved, threadId, turnId).pipe(
+          Effect.uninterruptible,
+          Effect.asVoid,
           Effect.mapError(
             (err) =>
-              new ProviderDispatchError({
-                reason: "ledger_error",
-                dispatchId,
-                message: `Failed to reserve dispatch: ${err.message}`,
+              new AgentTurnTransportError({
+                reason: "provider_error",
+                message: `Unable to persist provider receipt: ${err.message}`,
+                threadId,
+                turnId,
               }),
           ),
         );
-
-      const settleAndRecordBudget = Effect.fn("ProviderMeteredDispatcher.settleAndRecordBudget")(
-        function* (settlement: {
-          readonly status: TerminalDispatchStatus;
-          readonly structuredOutput?: Schema.Json | null;
-          readonly usage?: TurnTokenUsage | null;
-          readonly errorMessage?: string | null;
-        }) {
-          const endedAtMs = yield* currentTimeMs();
-          const durationMs = Math.max(0, endedAtMs - startedAtMs);
-          const pricing = resolveTurnPricing({
-            providerFamily: input.providerFamily,
-            model: input.model,
-            usage: settlement.usage ?? null,
-            extraTariffs: input.tariffs,
-          });
-          const costUsd = pricing.costUsd ?? tariff.fallbackTurnEstimateUsd;
-
-          const settled = yield* ledger
-            .settleDispatchOnce({
-              dispatchId,
-              status: settlement.status,
-              structuredOutput: settlement.structuredOutput ?? null,
-              usage:
-                settlement.usage === undefined || settlement.usage === null
-                  ? null
-                  : {
-                      inputTokens: settlement.usage.inputTokens,
-                      outputTokens: settlement.usage.outputTokens,
-                      cachedInputTokens: settlement.usage.cachedInputTokens ?? 0,
-                      providerReportedCostUsd: settlement.usage.providerReportedCostUsd ?? null,
-                      tariffVersion: pricing.tariffVersion,
-                    },
-              costUsd,
-              durationMs,
-              pricingSource: pricing.pricingSource,
-              errorMessage: settlement.errorMessage ?? null,
-              nowMs: endedAtMs,
-            })
-            .pipe(
+      const workspaceDenied = ({ message }: { readonly message: string }) =>
+        new AgentTurnTransportError({
+          reason: "invalid_input",
+          rejectedBeforeLaunch: "workspace_not_leased",
+          message,
+        });
+      const verifyLaunch = (verifyThread: Effect.Effect<void, AgentTurnTransportError>) =>
+        Effect.suspend(() => {
+          checkingLaunch = true;
+          return input.verifyWorkspace;
+        }).pipe(
+          Effect.mapError(workspaceDenied),
+          Effect.andThen(verifyThread),
+          Effect.andThen(() =>
+            ledger.verifyDispatchStart(reserved, budget, input.verifyLease).pipe(
               Effect.mapError(
-                (err) =>
-                  new ProviderDispatchError({
-                    reason: "ledger_error",
-                    dispatchId,
-                    message: `Failed to settle dispatch ${dispatchId}: ${err.message}`,
+                ({ reason, message }) =>
+                  new AgentTurnTransportError({
+                    reason: "invalid_input",
+                    rejectedBeforeLaunch:
+                      reason === "budget_cap_reached" ||
+                      reason === "frozen" ||
+                      reason === "step_stopped" ||
+                      reason === "workspace_not_leased" ||
+                      reason === "task_limit_reached"
+                        ? reason
+                        : "budget_error",
+                    message,
                   }),
               ),
-            );
-
-          if (settled.settled) {
-            yield* budget
-              .recordUsage({
-                projectId: input.projectId,
-                requestId: input.requestId,
-                turnsDelta: 1,
-                durationMsDelta: durationMs,
-                costUsdDelta: costUsd,
-                nowMs: endedAtMs,
-              })
-              .pipe(
-                Effect.mapError(
-                  (err) =>
-                    new ProviderDispatchError({
-                      reason: "budget_error",
-                      dispatchId,
-                      message: `Failed to record budget usage for dispatch ${dispatchId}: ${err.message}`,
-                    }),
-                ),
-              );
-          }
-
-          return { durationMs, costUsd, pricingSource: pricing.pricingSource };
-        },
-      );
-
-      // 4. Dispatch turn with monotonic timeout AND exact-once interrupt settlement
-      const turnOutcome = yield* transport
-        .dispatchTurn({
-          dispatchId,
-          correlationId: input.correlationId,
-          projectId: input.projectId,
-          requestId: input.requestId,
-          nodeId: input.nodeId,
-          stepId: input.stepId,
-          attemptId: input.attemptId,
-          providerFamily: input.providerFamily,
-          model: input.model,
-          prompt: input.prompt,
-          workspacePath: input.workspacePath,
-          threadId: input.threadId,
-          timeoutMs: input.timeoutMs,
-          role: input.role,
-        })
-        .pipe(
-          Effect.timeoutOption(Duration.millis(input.timeoutMs)),
-          Effect.onInterrupt(() =>
-            settleAndRecordBudget({
-              status: "interrupted",
-              errorMessage: "Turn interrupted before completion.",
-            }).pipe(Effect.ignore),
+            ),
           ),
-          Effect.catch((transportErr) =>
-            Effect.gen(function* () {
-              const status: TerminalDispatchStatus =
-                transportErr.reason === "interrupted" ? "interrupted" : "failed";
-              yield* settleAndRecordBudget({
-                status,
-                usage: extractTurnUsageFromUnknown(transportErr.usage),
-                errorMessage: transportErr.message,
-              });
-              return yield* new ProviderDispatchError({
-                reason: status === "interrupted" ? "interrupted" : "provider_failed",
-                dispatchId,
-                message: transportErr.message,
-              });
+          Effect.andThen(
+            Effect.sync(() => {
+              checkingLaunch = false;
             }),
           ),
         );
+      const turnOutcome = yield* Effect.suspend(() => {
+        checkingLaunch = transport.verifiesLaunch === true;
+        return transport.dispatchTurn({
+          ...request,
+          ...selected,
+          onAccepted: markAccepted,
+          verifyLaunch: verifyLaunch(Effect.void),
+          verifyContinuation: verifyLaunch,
+        });
+      }).pipe(
+        Effect.timeoutOption(Duration.millis(input.timeoutMs)),
+        Effect.catch((err) =>
+          Effect.gen(function* () {
+            if (
+              err.rejectedBeforeLaunch &&
+              (yield* ledger.releaseUnlaunched(reserved).pipe(Effect.mapError(ledgerError)))
+            ) {
+              return yield* new ProviderDispatchError({
+                reason: err.rejectedBeforeLaunch,
+                dispatchId,
+                message:
+                  err.rejectedBeforeLaunch === "provider_failed"
+                    ? nothingCharged(err.message)
+                    : err.message,
+              });
+            }
+            return yield* unresolvedOutcome(
+              dispatchId,
+              err,
+              err.reason === "interrupted"
+                ? "Provider interruption was requested."
+                : "Provider transport failed before returning a terminal receipt.",
+            );
+          }),
+        ),
+      );
 
       if (Option.isNone(turnOutcome)) {
-        yield* settleAndRecordBudget({
-          status: "timed_out",
-          errorMessage: `Turn exceeded monotonic wall-clock timeout (${input.timeoutMs}ms).`,
-        });
-        return yield* new ProviderDispatchError({
-          reason: "timed_out",
+        if (
+          checkingLaunch &&
+          (yield* ledger.releaseUnlaunched(reserved).pipe(Effect.mapError(ledgerError)))
+        ) {
+          return yield* new ProviderDispatchError({
+            reason: "timed_out",
+            dispatchId,
+            message:
+              "The provider did not accept the turn in time, so nothing was sent or charged. Try starting again.",
+          });
+        }
+        return yield* pendingOutcome(
           dispatchId,
-          message: `Dispatch ${dispatchId} timed out after ${input.timeoutMs}ms.`,
-        });
+          `Provider wait timed out after ${input.timeoutMs}ms. Cancellation is unconfirmed.`,
+        );
       }
 
       const turn = turnOutcome.value;
 
-      // Record thread/turn identity before settling
-      yield* ledger
-        .markDispatched({
-          dispatchId,
-          threadId: turn.threadId,
-          turnId: turn.turnId,
-          nowMs: yield* currentTimeMs(),
-        })
-        .pipe(Effect.ignore);
-
-      if (turn.status !== "completed") {
-        const status: TerminalDispatchStatus =
-          turn.status === "interrupted" ? "interrupted" : "failed";
-        yield* settleAndRecordBudget({
-          status,
+      // Simple synchronous transports can return their acceptance and result together.
+      const accepted = yield* accept(reserved, turn.threadId, turn.turnId);
+      return yield* receipt(
+        yield* settle(accepted, input.tariffs, {
+          status: turn.status,
+          completedAtMs: turn.completedAtMs,
           usage: turn.usage ?? null,
-          errorMessage: turn.errorMessage ?? `Turn ended with status "${turn.status}".`,
-        });
-        return yield* new ProviderDispatchError({
-          reason: status === "interrupted" ? "interrupted" : "provider_failed",
-          dispatchId,
-          message: turn.errorMessage ?? `Provider turn ended with status "${turn.status}".`,
-        });
-      }
-
-      const settledMeta = yield* settleAndRecordBudget({
-        status: "completed",
-        usage: turn.usage ?? null,
-      });
-
-      return {
-        dispatchId,
-        threadId: turn.threadId,
-        turnId: turn.turnId,
-        text: turn.text,
-        durationMs: settledMeta.durationMs,
-        costUsd: settledMeta.costUsd,
-        pricingSource: settledMeta.pricingSource,
-      };
+          structuredOutput: turn.status === "completed" ? turn.text : null,
+          errorMessage: turn.errorMessage ?? null,
+        }),
+      );
     },
+    Effect.scoped,
   );
 
   const dispatchStep: ProviderMeteredDispatcher["Service"]["dispatchStep"] = Effect.fn(
@@ -754,13 +1284,15 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
     if (!isSupportedProvider(input.providerFamily)) {
       return yield* new ProviderDispatchError({
         reason: "unsupported_provider",
-        message: `Unsupported execution provider "${String(input.providerFamily)}". Supported: ${SUPPORTED_EXECUTION_PROVIDERS.join(", ")}.`,
+        message: unsupportedProviderMessage(input.providerFamily),
       });
     }
     const timeoutMs = Math.max(50, input.timeoutMs ?? defaultTimeoutMs);
     const tariffs = [...(input.extraTariffs ?? []), ...(options.extraTariffs ?? [])];
 
     const firstTurn = yield* executeSingleMeteredTurn({
+      verifyLease: input.verifyLease ?? Effect.void,
+      verifyWorkspace: input.verifyWorkspace ?? Effect.void,
       correlationId: input.correlationId,
       projectId: input.projectId,
       requestId: input.requestId,
@@ -829,12 +1361,14 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
       return yield* new ProviderDispatchError({
         reason: "output_contract_failed",
         dispatchId: firstTurn.dispatchId,
-        message: `Step output failed schema validation and repair prompt did not fit budget: ${firstValidation.errors.join("; ")}`,
+        message: `The agent's answer did not match the step's required format (${firstValidation.errors.join("; ")}), and a correction would not fit the prompt limit. The turn is charged. Start again; if it keeps happening, make the step's output instructions clearer.`,
       });
     }
 
     // Bounded 1-shot repair turn — checks budget again inside executeSingleMeteredTurn!
     const repairTurn = yield* executeSingleMeteredTurn({
+      verifyLease: input.verifyLease ?? Effect.void,
+      verifyWorkspace: input.verifyWorkspace ?? Effect.void,
       correlationId: input.correlationId,
       projectId: input.projectId,
       requestId: input.requestId,
@@ -860,7 +1394,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
       return yield* new ProviderDispatchError({
         reason: "output_contract_failed",
         dispatchId: repairTurn.dispatchId,
-        message: `Step output still failed schema validation after 1 repair attempt: ${secondValidation.errors.join("; ")}`,
+        message: `The agent's answer still did not match the step's required format after one correction (${secondValidation.errors.join("; ")}). Both turns are charged. Start again; if it keeps happening, make the step's output instructions clearer.`,
       });
     }
 
@@ -876,7 +1410,11 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
       turnsUsed: 2,
       durationMs: firstTurn.durationMs + repairTurn.durationMs,
       costUsd: Math.round((firstTurn.costUsd + repairTurn.costUsd) * 1_000_000) / 1_000_000,
-      pricingSource: repairTurn.pricingSource,
+      pricingSource:
+        firstTurn.pricingSource === "provider_reported" &&
+        repairTurn.pricingSource === "provider_reported"
+          ? "provider_reported"
+          : "tariff_estimate",
       repaired: true,
     };
   });
@@ -894,304 +1432,723 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
           ),
         );
 
+        if (
+          Option.isNone(corrOpt) ||
+          corrOpt.value.projectId !== context.definition.projectId ||
+          (context.requestId !== undefined && corrOpt.value.requestId !== context.requestId)
+        ) {
+          return yield* new FactoryAuthoringError({
+            reason: "store",
+            message: "workspace_not_leased: Missing execution correlation for this project.",
+          });
+        }
+
+        const corr = corrOpt.value;
+        if (!matchesWorkflowDefinition(corr, context.definition)) {
+          return yield* new FactoryAuthoringError({
+            reason: "store",
+            message: "The selected workflow changed. Review and submit again.",
+          });
+        }
+        // A sent task's turn limit. A step already dispatched is a replay: it recovers that
+        // receipt and sends no turn, so only a new step is counted against the limit.
+        if (Option.isSome(ambientSql)) {
+          const db = ambientSql.value;
+          const exceeded = yield* Effect.gen(function* () {
+            const dispatched = yield* db`
+              SELECT 1 FROM factory_dispatch_outbox
+              WHERE correlation_id = ${corr.correlationId}
+                AND attempt_id = ${`${context.runId}:${context.node.nodeId}`}
+            `;
+            return dispatched.length > 0 ? null : yield* checkDetachedBudget(db, corr.requestId);
+          }).pipe(
+            Effect.mapError(
+              () =>
+                new FactoryAuthoringError({
+                  reason: "store",
+                  message: "Could not read this task's limits, so no turn was started. Try again.",
+                }),
+            ),
+          );
+          if (exceeded !== null)
+            return yield* new StepFailed({
+              reason: "store",
+              message: detachedBudgetRefusal(exceeded),
+            });
+        }
+
         const ext = (context.node.extensions ?? {}) as Record<string, unknown>;
         const rawProvider =
           typeof ext.providerFamily === "string"
             ? ext.providerFamily
             : hookOptions.defaultProviderFamily;
-        const model = typeof ext.model === "string" ? ext.model : hookOptions.defaultModel;
-        const prompt =
-          typeof ext.prompt === "string"
-            ? ext.prompt
-            : encodeUnknownJson({
-                workflowId: context.definition.workflowId,
-                nodeId: context.node.nodeId,
-                label: context.node.label,
-                role: context.node.role ?? null,
-                templateId: context.node.templateId ?? null,
-                pinnedTemplateVersion: context.pinnedTemplateVersion,
-                input: context.input,
-                outputs: context.outputs,
-              });
+        if (rawProvider === null || !isSupportedProvider(rawProvider)) {
+          return yield* new FactoryAuthoringError({
+            reason: "invalid_input",
+            message: unsupportedProviderMessage(rawProvider ?? "T3CODE_FACTORY_DEFAULT_PROVIDER"),
+          });
+        }
+        const modelOverride = typeof ext.model === "string" ? ext.model.trim() : "";
+        if (rawProvider !== hookOptions.defaultProviderFamily && !modelOverride) {
+          return yield* new FactoryAuthoringError({
+            reason: "invalid_input",
+            message: `Step "${context.node.nodeId}" must specify a model for ${rawProvider}.`,
+          });
+        }
+        const model = modelOverride || hookOptions.defaultModel;
+        if (!model) {
+          return yield* new FactoryAuthoringError({
+            reason: "invalid_input",
+            message: defaultModelUnsetMessage(rawProvider),
+          });
+        }
 
-        const correlationId = Option.isSome(corrOpt)
-          ? corrOpt.value.correlationId
-          : `corr:run:${context.runId}`;
-        const projectId = ProjectId.make(
-          Option.isSome(corrOpt) ? corrOpt.value.projectId : context.definition.projectId,
+        const correlationId = corr.correlationId;
+        const projectId = ProjectId.make(corr.projectId);
+        const requestId = FactoryRequestId.make(corr.requestId);
+        const prompt = yield* renderWorkflowStepPrompt(
+          context,
+          requestId,
+          corr.intentRevision,
+          hookOptions.templateResolver,
         );
-        const requestId = FactoryRequestId.make(
-          Option.isSome(corrOpt) ? corrOpt.value.requestId : `req:run:${context.runId}`,
-        );
-        const corr = Option.getOrUndefined(corrOpt);
         const worktreeCoordinator =
           hookOptions.worktreeCoordinator ?? Option.getOrUndefined(ambientWorktreeOpt);
         const leasePort = hookOptions.leasePort ?? Option.getOrUndefined(ambientLeaseOpt);
         const workerRegistry =
           hookOptions.workerRegistry ?? Option.getOrUndefined(ambientWorkerRegistryOpt);
 
+        // Re-read project authority on resume. A previously admitted run cannot grant
+        // access to a moved or removed project, even with a genuine old Git marker.
+        const sql = Option.isSome(ambientSql)
+          ? ambientSql
+          : yield* Effect.serviceOption(SqlClient.SqlClient);
+        const targets: unknown[] = [];
+        if (Predicate.isObject(context.input)) {
+          const { targetPlatforms, acceptedCriteria, frozenCriteria } = context.input;
+          if (Array.isArray(targetPlatforms)) targets.push(...targetPlatforms);
+          // A pinned run can carry the frozen criteria without a separate platform list.
+          const criteria = acceptedCriteria ?? frozenCriteria;
+          if (Array.isArray(criteria)) {
+            for (const criterion of criteria) {
+              if (Predicate.isObject(criterion) && typeof criterion.platform === "string")
+                targets.push(criterion.platform);
+            }
+          }
+        }
+        const setupError = ({ message }: { readonly message: string }) =>
+          new FactoryAuthoringError({ reason: "store", message });
+        const candidate =
+          targets.length > 0 &&
+          (yield* requiresCandidateVerification(
+            { definition: context.definition },
+            hookOptions.getVersion,
+          ).pipe(Effect.mapError(setupError)));
+        // Reservation and launch both use the ledger's lease check. Retain the
+        // typed refusal across that boundary for approval recovery.
+        let hold: VerifierSetupHold | undefined;
+        const verifyTargets = candidate
+          ? requireMobileVerifiers(projectId, targets, sql).pipe(
+              Effect.andThen(
+                targets.includes("web") ? requireWebVerifier(projectId, sql) : Effect.void,
+              ),
+              Effect.mapError(VerifierSetupHold.fromRefusal),
+              Effect.tapError((error) =>
+                Effect.sync(() => {
+                  hold = error;
+                }),
+              ),
+            )
+          : Effect.void;
+        yield* verifyTargets;
+        const readBinding = resolveServerProjectWorkspaceBinding(projectId, sql);
+        const binding = yield* readBinding;
+        const repoPath = binding?.repoPath ?? hookOptions.defaultRepoPath;
+        const worktreeRoot = binding?.worktreeRoot ?? hookOptions.defaultWorktreeRoot;
+        const baseRef = binding?.baseBranch ?? hookOptions.defaultBaseRef;
+        if (
+          !repoPath ||
+          !worktreeRoot ||
+          !baseRef ||
+          (corr.repoPath !== null && corr.repoPath !== repoPath) ||
+          (corr.worktreeRoot !== null && corr.worktreeRoot !== worktreeRoot) ||
+          (corr.baseBranch !== null && corr.baseBranch !== baseRef)
+        ) {
+          return yield* new FactoryAuthoringError({
+            reason: "store",
+            message: "workspace_not_leased: Missing or changed project workspace binding.",
+          });
+        }
+
         let workspacePath =
           hookOptions.resolveWorkspacePath !== undefined
             ? yield* hookOptions.resolveWorkspacePath(context.runId)
-            : (corr?.workspacePath ?? null);
+            : corr.workspacePath;
 
-        if ((workspacePath === null || workspacePath.trim().length === 0) && corr !== undefined) {
+        if (workspacePath === null || workspacePath.trim().length === 0) {
           const latestManifestOpt = yield* ledger
             .getLatestCandidateManifest(corr.correlationId)
             .pipe(Effect.orElseSucceed(() => Option.none()));
-          if (Option.isSome(latestManifestOpt)) {
+          // A restarted run never inherits the failed run's checkout.
+          if (Option.isSome(latestManifestOpt) && latestManifestOpt.value.runId === context.runId) {
             workspacePath = latestManifestOpt.value.workspacePath;
           }
         }
 
-        let preparedBaseSha: string | null = corr?.baseSha ?? null;
-        let preparedBranchName: string | null = corr?.prBranch ?? null;
-        let preparedWorktreeRoot: string | null =
-          corr?.worktreeRoot ?? hookOptions.defaultWorktreeRoot ?? null;
+        let preparedBaseSha = corr.baseSha;
+        let preparedBinding: Pick<typeof corr, "repoPath" | "worktreeRoot" | "baseBranch"> = corr;
+        let preparedBranchName = corr.prBranch;
         let preparedLockfileDigest: string | undefined;
-
-        // C-1 & C-2: Automatically prepare isolated worktree session BEFORE dispatching builder
-        // when WorktreeSessionCoordinator is mounted and repo/baseRef are bound on the correlation.
-        if (
-          (workspacePath === null || workspacePath.trim().length === 0) &&
-          worktreeCoordinator !== undefined
-        ) {
-          const repoPath = corr?.repoPath ?? hookOptions.defaultRepoPath ?? null;
-          const baseRef = corr?.baseBranch ?? corr?.baseSha ?? hookOptions.defaultBaseRef ?? null;
-          if (
-            repoPath !== null &&
-            repoPath.trim().length > 0 &&
-            preparedWorktreeRoot !== null &&
-            preparedWorktreeRoot.trim().length > 0 &&
-            baseRef !== null &&
-            baseRef.trim().length > 0
-          ) {
-            const prepared = yield* worktreeCoordinator
-              .prepareSession({
-                repoPath,
-                worktreeRoot: preparedWorktreeRoot,
-                correlationId,
-                baseRef,
-                ...(preparedBranchName !== null ? { branchName: preparedBranchName } : {}),
-              })
-              .pipe(
-                Effect.mapError(
-                  (err) =>
-                    new FactoryAuthoringError({
-                      reason: "store",
-                      message: `Failed preparing isolated worktree session for run ${context.runId}: ${err.message}`,
-                    }),
-                ),
-              );
-            workspacePath = prepared.workspacePath;
-            preparedBaseSha = prepared.baseSha;
-            preparedBranchName = prepared.branchName;
-            preparedLockfileDigest = prepared.lockfileDigest;
-          }
-        }
-
-        // C-2: Fail closed with `workspace_not_leased` if no isolated worktree is leased.
-        // NEVER fall back to project root or process.cwd().
-        if (
-          (hookOptions.requireLeasedWorkspace ?? true) &&
-          (workspacePath === null || workspacePath.trim().length === 0)
-        ) {
-          return yield* new FactoryAuthoringError({
-            reason: "store",
-            message: `workspace_not_leased: Refusing to dispatch step "${context.node.nodeId}" for run ${context.runId} without an active leased worktree workspace.`,
-          });
-        }
 
         const timeoutMs =
           context.node.budget?.maxDurationMs ?? hookOptions.defaultTimeoutMs ?? defaultTimeoutMs;
 
-        // Glue 2 (C-1): Resolve or auto-acquire a scoped C1 lease when WorktreeSessionCoordinator
-        // & LeasePort are mounted so interpreter builder steps genuinely finalize a CandidateManifest
-        // in production (and release auto-acquired leases cleanly on completion or failure).
-        const typedStepId = FactoryStepId.make(context.node.nodeId);
-        let activeLease: LeaseRecord | undefined;
-        let autoAcquiredLease: LeaseRecord | null = null;
-
-        if (
-          worktreeCoordinator !== undefined &&
-          leasePort !== undefined &&
-          workspacePath !== null &&
-          workspacePath.trim().length > 0 &&
-          preparedWorktreeRoot !== null &&
-          preparedBaseSha !== null &&
-          preparedBranchName !== null
-        ) {
-          const stepLeaseOpt = yield* leasePort
-            .getActiveLease(typedStepId, requestId)
-            .pipe(Effect.orElseSucceed(() => Option.none()));
-          activeLease = Option.isSome(stepLeaseOpt)
-            ? stepLeaseOpt.value
-            : (yield* leasePort
-                .listLeases({ projectId, requestId, activeOnly: true })
-                .pipe(Effect.orElseSucceed(() => [])))[0];
-
-          if (activeLease === undefined) {
-            const localWorkerId = WorkerId.make("worker:local-coordinator");
-            let workerReady = workerRegistry === undefined;
-            if (workerRegistry !== undefined) {
-              const existingWorkerOpt = yield* workerRegistry
-                .getWorker(localWorkerId)
-                .pipe(Effect.orElseSucceed(() => Option.none()));
-              if (Option.isSome(existingWorkerOpt)) {
-                workerReady = existingWorkerOpt.value.status === "active";
-              } else {
-                const platform = yield* HostProcess.Platform;
-                const workerOs =
-                  platform === "darwin" ? "macos" : platform === "win32" ? "windows" : "linux";
-                const enrolled = yield* workerRegistry
-                  .enroll({
-                    workerId: localWorkerId,
-                    hostName: "local-coordinator",
-                    os: workerOs,
-                    capabilities: [TrimmedNonEmptyString.make("headless.build")],
-                    interactiveSlotsTotal: 1,
-                    headlessSlotsTotal: 8,
-                    allowedProjectIds: null,
-                  })
-                  .pipe(
-                    Effect.as(true),
-                    Effect.catch((err) => Effect.succeed(err.reason === "already_exists")),
-                  );
-                workerReady = enrolled;
-              }
-            }
-
-            if (workerReady) {
-              const acquired = yield* leasePort
-                .acquire({
-                  workerId: localWorkerId,
-                  projectId,
-                  requestId,
-                  runId: context.runId,
-                  stepId: typedStepId,
-                  attemptId: FactoryAttemptId.make(`${context.runId}:${context.node.nodeId}`),
-                  slotId: SlotId.make(`slot:local:${context.node.nodeId}`),
-                  poolKind: "headless",
-                  emitterId: FactoryEmitterId.make(`emitter:local:${localWorkerId}`),
-                  emitterEpoch: FactoryEmitterEpoch.make(1),
-                  ttlMs: Math.max(60_000, timeoutMs + 60_000),
-                })
-                .pipe(Effect.orElseSucceed(() => null));
-              if (acquired !== null) {
-                activeLease = acquired;
-                autoAcquiredLease = acquired;
-              }
-            }
-          }
+        const stepId = FactoryStepId.make(context.node.nodeId);
+        const attemptId = FactoryAttemptId.make(`${context.runId}:${context.node.nodeId}`);
+        const workerId = LOCAL_COORDINATOR_WORKER_ID;
+        const poolKind = context.node.requiredPool ?? "headless";
+        const slotId = SlotId.make(
+          poolKind === "interactive" ? `${workerId}:interactive:1` : `slot:local:${attemptId}`,
+        );
+        const emitterId = FactoryEmitterId.make(`emitter:local:${workerId}`);
+        const emitterEpoch = FactoryEmitterEpoch.make(1);
+        const leaseFailure = (message: string) =>
+          new FactoryAuthoringError({
+            reason: "store",
+            message: `workspace_not_leased: ${context.runId}/${stepId}: ${message}`,
+          });
+        if (!worktreeCoordinator || !leasePort) {
+          return yield* leaseFailure(
+            "Missing project-bound worktree, lease service or correlation.",
+          );
         }
 
-        const runAndFinalize = Effect.gen(function* () {
-          const result = yield* dispatchStep({
-            correlationId,
+        const ttlMs = Math.max(60_000, timeoutMs + 60_000);
+        const acquire = Effect.gen(function* () {
+          const existing = yield* leasePort.getActiveLease(stepId, requestId);
+          if (Option.isSome(existing)) return { lease: existing.value, owned: false };
+          if (workerRegistry !== undefined) {
+            const worker = yield* ensureLocalCoordinator(workerRegistry);
+            if (worker?.status === "draining")
+              return yield* new FactoryAuthoringError({
+                reason: "store",
+                message: LOCAL_COORDINATOR_PAUSED,
+              });
+            if (worker?.status !== "active")
+              return yield* leaseFailure(`Worker is ${worker?.status ?? "not enrolled"}.`);
+          }
+          const lease = yield* leasePort.acquire({
+            workerId,
             projectId,
             requestId,
-            nodeId: context.node.nodeId,
-            stepId: context.node.nodeId,
-            attemptId: `${context.runId}:${context.node.nodeId}`,
-            providerFamily: rawProvider as ExecutionProviderFamily,
-            model,
-            prompt,
-            workspacePath,
-            role: context.node.role ?? null,
-            timeoutMs,
-          }).pipe(
-            Effect.mapError(
-              (err) =>
-                new FactoryAuthoringError({
-                  reason: err.reason === "unsupported_provider" ? "invalid_input" : "store",
-                  message: `Provider step "${context.node.nodeId}" failed (${err.reason}): ${err.message}`,
-                }),
-            ),
-          );
+            runId: context.runId,
+            stepId,
+            attemptId,
+            slotId,
+            poolKind,
+            slotPolicy: "exclusive",
+            emitterId,
+            emitterEpoch,
+            ttlMs,
+          });
+          return { lease, owned: true };
+        }).pipe(
+          Effect.mapError((err) =>
+            err._tag === "FactoryAuthoringError" ? err : leaseFailure(err.message),
+          ),
+        );
 
-          // C-1: Finalize CandidateManifest after builder step commits inside the leased worktree.
-          if (
-            worktreeCoordinator !== undefined &&
-            leasePort !== undefined &&
-            workspacePath !== null &&
-            workspacePath.trim().length > 0 &&
-            preparedWorktreeRoot !== null &&
-            preparedBaseSha !== null &&
-            preparedBranchName !== null
-          ) {
-            // Re-check lease in case an external worker acquired one during the step.
-            const leaseForFinalize =
-              activeLease ??
-              Option.getOrUndefined(
-                yield* leasePort
-                  .getActiveLease(typedStepId, requestId)
-                  .pipe(Effect.orElseSucceed(() => Option.none())),
-              ) ??
-              (yield* leasePort
-                .listLeases({ projectId, requestId, activeOnly: true })
-                .pipe(Effect.orElseSucceed(() => [])))[0];
+        return yield* Effect.acquireUseRelease(
+          acquire,
+          ({ lease, owned }) =>
+            Effect.gen(function* () {
+              if (
+                lease.projectId !== projectId ||
+                lease.requestId !== requestId ||
+                lease.runId !== context.runId ||
+                lease.stepId !== stepId ||
+                lease.attemptId !== attemptId ||
+                lease.workerId !== workerId ||
+                lease.slotId !== slotId ||
+                lease.poolKind !== poolKind ||
+                lease.emitterId !== emitterId ||
+                lease.emitterEpoch !== emitterEpoch
+              ) {
+                return yield* leaseFailure(
+                  "Active lease belongs to another worker, slot or attempt.",
+                );
+              }
+              const verifyBinding = Effect.gen(function* () {
+                if (corr.pmThreadId !== null) {
+                  const unavailable = () =>
+                    leaseFailure("Could not verify current project access.");
+                  if (Option.isNone(sql) || Option.isNone(projectRoles))
+                    return yield* unavailable();
+                  const denial = yield* chatRunDenial(
+                    sql.value,
+                    projectRoles.value,
+                    corr,
+                    context.input,
+                  ).pipe(Effect.mapError(unavailable));
+                  if (denial) return yield* leaseFailure(denial);
+                }
+                const required = context.node.requiredCapabilities ?? [];
+                if (workerRegistry || required.length || poolKind === "interactive") {
+                  const worker = workerRegistry
+                    ? yield* workerRegistry
+                        .getWorker(workerId)
+                        .pipe(Effect.mapError((err) => leaseFailure(err.message)))
+                    : Option.none();
+                  if (
+                    Option.isNone(worker) ||
+                    worker.value.blockedPools?.includes(poolKind) ||
+                    (poolKind === "interactive"
+                      ? worker.value.interactiveSlotsTotal
+                      : worker.value.headlessSlotsTotal) < 1
+                  )
+                    return yield* leaseFailure(
+                      `Waiting for a compatible ${poolKind} worker (${required.join(", ") || poolKind}). No active matching slots available.`,
+                    );
+                  const missing = required.filter(
+                    (cap) => !worker.value.capabilities.includes(cap),
+                  );
+                  if (missing.length)
+                    return yield* leaseFailure(
+                      `Node "${stepId}" cannot be scheduled: missing capabilities [${missing.join(", ")}].`,
+                    );
+                }
+                const current = yield* ledger
+                  .getCorrelationById(correlationId)
+                  .pipe(Effect.mapError((err) => leaseFailure(err.message)));
+                const latest = yield* readBinding;
+                if (
+                  latest?.repo !== binding?.repo ||
+                  latest?.repoPath !== binding?.repoPath ||
+                  latest?.worktreeRoot !== binding?.worktreeRoot ||
+                  latest?.baseBranch !== binding?.baseBranch ||
+                  Option.isNone(current) ||
+                  current.value.repo !== corr.repo ||
+                  current.value.repoPath !== preparedBinding.repoPath ||
+                  current.value.worktreeRoot !== preparedBinding.worktreeRoot ||
+                  current.value.baseBranch !== preparedBinding.baseBranch ||
+                  current.value.workspacePath !== workspacePath ||
+                  current.value.baseSha !== preparedBaseSha ||
+                  current.value.prBranch !== preparedBranchName
+                )
+                  return yield* leaseFailure("Missing or changed project workspace binding.");
+                if (isExecutionStopped(current.value.status))
+                  return yield* leaseFailure(
+                    `${current.value.status}. Refresh the workflow status before retrying.`,
+                  );
+                if (
+                  current.value.outerRunId !== corr.outerRunId ||
+                  current.value.interpretedRunId !== context.runId ||
+                  current.value.intentRevision !== corr.intentRevision ||
+                  current.value.specId !== corr.specId ||
+                  current.value.criteriaHash !== corr.criteriaHash ||
+                  current.value.workflowId !== corr.workflowId ||
+                  current.value.workflowVersion !== corr.workflowVersion ||
+                  current.value.workflowDigest !== corr.workflowDigest ||
+                  current.value.pmActorId !== corr.pmActorId ||
+                  current.value.pmThreadId !== corr.pmThreadId
+                )
+                  return yield* leaseFailure(
+                    "This request has a newer revision. Refresh the request before retrying.",
+                  );
+              });
+              const verifyFence = Effect.gen(function* () {
+                const fence = yield* leasePort
+                  .verifyActiveFence({
+                    requestId,
+                    stepId,
+                    attemptId,
+                    workerId,
+                    emitterId,
+                    fenceToken: lease.fenceToken,
+                  })
+                  .pipe(Effect.mapError((err) => leaseFailure(err.message)));
+                if (!fence.valid)
+                  return yield* leaseFailure(fence.message ?? "Invalid lease fence");
+              });
+              const verifyLease = Effect.andThen(verifyBinding, verifyFence);
+              yield* verifyLease;
+              if (!workspacePath?.trim()) {
+                const prepared = yield* worktreeCoordinator
+                  .prepareSession({
+                    verifyLease,
+                    repoPath,
+                    worktreeRoot,
+                    correlationId,
+                    baseRef,
+                    ...(preparedBranchName !== null ? { branchName: preparedBranchName } : {}),
+                  })
+                  .pipe(
+                    Effect.mapError(
+                      (err) =>
+                        new FactoryAuthoringError({
+                          reason: "store",
+                          message: `Failed preparing isolated worktree session for run ${context.runId}: ${err.message}`,
+                        }),
+                    ),
+                  );
+                workspacePath = prepared.workspacePath;
+                preparedBinding = prepared;
+                preparedBaseSha = prepared.baseSha;
+                preparedBranchName = prepared.branchName;
+                preparedLockfileDigest = prepared.lockfileDigest;
+                yield* verifyLease;
+              }
 
-            if (leaseForFinalize !== undefined) {
-              yield* worktreeCoordinator
-                .finalizeCandidate({
-                  worktreeRoot: preparedWorktreeRoot,
-                  workspacePath,
+              if (!workspacePath || !preparedBaseSha || !preparedBranchName) {
+                return yield* leaseFailure(
+                  "Missing project-bound worktree, lease service or correlation.",
+                );
+              }
+              // A saved path (including one recovered from a manifest) is only a hint.
+              // Verify the current checkout and its private Git marker under the active lease.
+              const verifyWorkspace = worktreeCoordinator
+                .verifyWorkspace({
                   correlationId,
                   projectId,
                   requestId,
-                  runId: context.runId,
-                  stepId: leaseForFinalize.stepId,
-                  attemptId: leaseForFinalize.attemptId,
-                  workerId: leaseForFinalize.workerId,
-                  leaseId: leaseForFinalize.leaseId,
-                  leaseFence: leaseForFinalize.fenceToken,
+                  worktreeRoot,
+                  workspacePath,
                   baseSha: preparedBaseSha,
                   branchName: preparedBranchName,
-                  ...(preparedLockfileDigest !== undefined
-                    ? { lockfileDigest: preparedLockfileDigest }
-                    : {}),
                 })
-                .pipe(
-                  Effect.catch((err) => {
-                    // Non-code steps that did not advance commits do not fail; security/fence/path errors propagate!
-                    if (err.reason === "no_commit_advance") {
-                      return Effect.void;
-                    }
-                    return Effect.fail(
-                      new FactoryAuthoringError({
+                .pipe(Effect.mapError((err) => leaseFailure(err.message)));
+              yield* verifyWorkspace;
+              const heartbeat = Effect.forever(
+                Effect.gen(function* () {
+                  yield* Effect.sleep(
+                    Duration.millis(
+                      Math.max(
+                        1,
+                        Math.min(10_000, Math.floor((lease.expiresAtMs - lease.acquiredAtMs) / 3)),
+                      ),
+                    ),
+                  );
+                  yield* verifyLease;
+                  if (owned) {
+                    yield* leasePort
+                      .renew({
+                        leaseId: lease.leaseId,
+                        workerId,
+                        fenceToken: lease.fenceToken,
+                        extendTtlMs: ttlMs,
+                      })
+                      .pipe(Effect.mapError((err) => leaseFailure(err.message)));
+                  }
+                }),
+              );
+              const result = yield* Effect.raceFirst(
+                // The provider may already have accepted the turn. Keep it for readback.
+                heartbeat.pipe(
+                  Effect.mapError(
+                    ({ message }) =>
+                      new DispatchHold({ reason: "store", message, dispatchHold: "reconciling" }),
+                  ),
+                ),
+                dispatchStep({
+                  verifyLease: Effect.andThen(verifyLease, verifyTargets),
+                  verifyWorkspace,
+                  correlationId,
+                  projectId,
+                  requestId,
+                  nodeId: context.node.nodeId,
+                  stepId: context.node.nodeId,
+                  attemptId,
+                  providerFamily: rawProvider,
+                  model,
+                  prompt,
+                  workspacePath,
+                  role: context.node.role ?? null,
+                  timeoutMs,
+                }).pipe(
+                  Effect.mapError((err) => {
+                    if (hold) return hold;
+                    const message =
+                      stepRefusalOutcome(err.reason) === "fail"
+                        ? `Step "${context.node.nodeId}" stopped: ${err.message} (code ${err.reason})`
+                        : `Provider step "${context.node.nodeId}" failed (${err.reason}): ${err.message}`;
+                    if (err.reason === "outcome_unknown" || err.debitPending)
+                      return new DispatchHold({
                         reason: "store",
-                        message: `Candidate finalization failed after step "${context.node.nodeId}" (${err.reason}): ${err.message}`,
+                        message,
+                        dispatchHold: "reconciling",
+                      });
+                    if (err.reason === "budget_cap_reached" || err.reason === "frozen")
+                      return new DispatchHold({
+                        reason: "store",
+                        message,
+                        dispatchHold: err.reason,
+                      });
+                    const failure = {
+                      reason:
+                        err.reason === "unsupported_provider"
+                          ? ("invalid_input" as const)
+                          : ("store" as const),
+                      message,
+                    };
+                    return stepRefusalOutcome(err.reason) === "fail"
+                      ? new StepFailed(failure)
+                      : new FactoryAuthoringError(failure);
+                  }),
+                ),
+              );
+
+              const receiptHold = () =>
+                new DispatchHold({
+                  reason: "store",
+                  dispatchHold: "reconciling",
+                  message:
+                    "Could not save the workflow receipt. Reconcile the existing run before resubmitting.",
+                });
+              const verifySettledLease = Effect.andThen(
+                verifyBinding,
+                verifyFence.pipe(Effect.mapError(receiptHold)),
+              );
+              yield* verifySettledLease;
+              // Only builder and legacy untyped steps may create candidates.
+              if (context.node.role === "builder" || context.node.role == null) {
+                const previous = yield* ledger
+                  .getLatestCandidateManifest(correlationId)
+                  .pipe(Effect.mapError(receiptHold));
+                // A restarted interpreter can replay a completed receipt. It must not mint
+                // another candidate or enqueue a second verification of the same attempt.
+                if (
+                  Option.isNone(previous) ||
+                  previous.value.runId !== context.runId ||
+                  previous.value.stepId !== stepId ||
+                  previous.value.attemptId !== attemptId
+                ) {
+                  // Metering recovery can run without a lease. Only the interpreter owns
+                  // the isolated checkout and may materialize a settled remote patch.
+                  if (
+                    result.threadId.startsWith("factory-build:") ||
+                    result.turnId.startsWith("build:")
+                  ) {
+                    if (context.node.role !== "builder" || !transport.loadBuilderPatch)
+                      return yield* leaseFailure("Missing remote builder patch authority.");
+                    const { revision, patch } = yield* transport
+                      .loadBuilderPatch({
+                        correlationId,
+                        projectId,
+                        requestId,
+                        dispatchId: result.dispatchId,
+                        threadId: result.threadId,
+                        turnId: result.turnId,
+                        text: result.text,
+                      })
+                      .pipe(
+                        Effect.mapError(() =>
+                          leaseFailure("Cannot verify remote builder receipt."),
+                        ),
+                      );
+                    yield* verifyWorkspace;
+                    yield* verifySettledLease;
+                    yield* Effect.raceFirst(
+                      heartbeat,
+                      applyBuilderPatch(workspacePath, revision, patch, result.dispatchId).pipe(
+                        Effect.mapError(
+                          () =>
+                            new FactoryAuthoringError({
+                              reason: "store",
+                              message:
+                                "Builder patch rejected. Inspect the isolated workspace and the completed dispatch before retrying.",
+                            }),
+                        ),
+                      ),
+                    );
+                    yield* verifySettledLease;
+                    yield* verifyWorkspace;
+                  }
+                  yield* worktreeCoordinator
+                    .finalizeCandidate({
+                      verifyBinding,
+                      worktreeRoot,
+                      workspacePath,
+                      correlationId,
+                      projectId,
+                      requestId,
+                      runId: context.runId,
+                      stepId,
+                      attemptId,
+                      workerId: lease.workerId,
+                      leaseId: lease.leaseId,
+                      leaseFence: lease.fenceToken,
+                      baseSha: preparedBaseSha,
+                      branchName: preparedBranchName,
+                      ...(preparedLockfileDigest !== undefined
+                        ? { lockfileDigest: preparedLockfileDigest }
+                        : {}),
+                    })
+                    .pipe(
+                      Effect.catch((err) => {
+                        // Non-code steps that did not advance commits do not fail; security/fence/path errors propagate!
+                        if (err.reason === "no_commit_advance" && context.node.role !== "builder") {
+                          return Effect.void;
+                        }
+                        if (err.reason === "stale_fence" || err.reason === "ledger_error") {
+                          return Effect.fail(receiptHold());
+                        }
+                        const failure = {
+                          reason: "store" as const,
+                          message: `Candidate finalization failed after step "${context.node.nodeId}" (${err.reason}): ${err.message}`,
+                        };
+                        // The settled turn replays on resume, so a builder without a commit never advances.
+                        return Effect.fail(
+                          err.reason === "no_commit_advance"
+                            ? new StepFailed(failure)
+                            : new FactoryAuthoringError(failure),
+                        );
                       }),
                     );
-                  }),
-                );
-            }
-          }
+                }
+              }
 
-          return {
-            output: result.structuredOutput as Schema.Json,
-            turnsUsed: result.turnsUsed,
-            durationMs: result.durationMs,
-            costUsd: result.costUsd,
-          };
-        });
-
-        return yield* autoAcquiredLease !== null && leasePort !== undefined
-          ? runAndFinalize.pipe(
-              Effect.ensuring(
-                leasePort
-                  .release({
-                    leaseId: autoAcquiredLease.leaseId,
-                    workerId: autoAcquiredLease.workerId,
-                    fenceToken: autoAcquiredLease.fenceToken,
-                  })
-                  .pipe(Effect.ignore),
-              ),
-            )
-          : runAndFinalize;
+              return {
+                output: result.structuredOutput as Schema.Json,
+                turnsUsed: result.turnsUsed,
+                durationMs: result.durationMs,
+                costUsd: result.costUsd,
+              };
+            }),
+          ({ lease, owned }) =>
+            owned
+              ? leasePort
+                  .release({ leaseId: lease.leaseId, workerId, fenceToken: lease.fenceToken })
+                  .pipe(
+                    Effect.catch((err) =>
+                      Effect.logWarning("factory.execution.lease-release", {
+                        message: err.message,
+                      }),
+                    ),
+                  )
+              : Effect.void,
+        );
       });
 
+  const estimateUnresolvedDispatch = (record: UnresolvedDispatchPricing) =>
+    isSupportedProvider(record.providerFamily)
+      ? resolveTurnPricing({
+          providerFamily: record.providerFamily,
+          model: record.model,
+          usage: null,
+          savedTariff: record.tariff,
+          extraTariffs: options.extraTariffs ?? [],
+        }).costUsd
+      : null;
+
+  const settleUnresolvedDispatch = Effect.fn("ProviderMeteredDispatcher.settleUnresolvedDispatch")(
+    function* (input: SettleUnresolvedDispatchInput) {
+      const refuse = (
+        refusal: DispatchSettleRefused["refusal"],
+        message: string,
+        detail?: DispatchSettleRefused["detail"],
+      ) => new DispatchSettleRefused({ refusal, message, ...(detail ? { detail } : {}) });
+      const first = yield* ledger
+        .getDispatchResolution(input.dispatchId)
+        .pipe(Effect.mapError(ledgerError));
+      if (Option.isSome(first)) return first.value;
+      const found = yield* ledger
+        .getDispatchById(input.dispatchId)
+        .pipe(Effect.mapError(ledgerError));
+      const record = Option.getOrUndefined(found);
+      if (
+        !record ||
+        record.settledAtMs !== null ||
+        record.inputDigest === null ||
+        (record.status !== "reserved" && record.status !== "dispatched")
+      ) {
+        return yield* refuse(
+          "not_unresolved",
+          `Dispatch ${input.dispatchId} has no unresolved metered turn to settle.`,
+        );
+      }
+      if (activeDispatches.has(record.dispatchId)) {
+        return yield* refuse(
+          "active",
+          "This server is still running the turn. Wait for it to finish before settling.",
+        );
+      }
+      const lookupTimeout = Duration.millis(Math.min(defaultTimeoutMs, 5_000));
+      let outcome: "settled_estimate" | "released" = "settled_estimate";
+      if (record.status === "reserved" && transport.findReservation) {
+        const accepted = yield* transport
+          .findReservation(record)
+          .pipe(Effect.timeout(lookupTimeout), Effect.option);
+        if (Option.isSome(accepted) && accepted.value !== null) {
+          return yield* refuse(
+            "readback_available",
+            "The provider accepted this turn. Reconciliation will read its result and charge it.",
+          );
+        }
+        // The provider has no message for it, so nothing was sent and nothing is charged.
+        if (Option.isSome(accepted)) outcome = "released";
+      }
+      if (
+        record.status === "dispatched" &&
+        record.projectId &&
+        record.threadId &&
+        record.turnId &&
+        transport.readAcceptedTurn
+      ) {
+        const observed = yield* transport
+          .readAcceptedTurn(record.projectId, record.threadId, record.turnId, record)
+          .pipe(Effect.timeout(lookupTimeout), Effect.option);
+        if (Option.isSome(observed) && observed.value === null) {
+          return yield* refuse(
+            "readback_available",
+            "The provider reports this turn is still running. Wait for it to finish.",
+            "still_running",
+          );
+        }
+        if (
+          Option.isSome(observed) &&
+          observed.value?.threadId === record.threadId &&
+          observed.value.turnId === record.turnId
+        ) {
+          return yield* refuse(
+            "readback_available",
+            "The provider has this turn's result. Reconciliation will settle it at the reported cost.",
+          );
+        }
+      }
+      const estimate = estimateUnresolvedDispatch(record);
+      if (outcome === "settled_estimate" && estimate === null) {
+        return yield* refuse(
+          "pricing_unknown",
+          `No tariff estimate is pinned for ${record.providerFamily}/${record.model}.`,
+        );
+      }
+      const resolution = yield* ledger
+        .resolveUnresolvedDispatch({
+          dispatchId: record.dispatchId,
+          actorId: input.actorId,
+          reason: input.reason,
+          outcome,
+          costUsd: estimate ?? 0,
+          budget,
+          reservation: record,
+          nowMs: yield* currentTimeMs(),
+        })
+        .pipe(
+          // Reconciliation settled or released it meanwhile. Its charge stands alone.
+          Effect.mapError((err) =>
+            err.reason === "conflict" ? refuse("not_unresolved", err.message) : ledgerError(err),
+          ),
+        );
+      yield* Effect.logInfo("factory.execution.dispatch-settled-by-owner", resolution);
+      return resolution;
+    },
+  );
+
   return ProviderMeteredDispatcher.of({
+    reconcileDispatches,
+    isDispatchActive: (id) => activeDispatches.has(id),
+    settleUnresolvedDispatch,
+    estimateUnresolvedDispatch,
     dispatchStep,
     makeInterpreterStepHook,
   });

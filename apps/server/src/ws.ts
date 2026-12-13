@@ -75,9 +75,14 @@ import {
   FACTORY_COMPLIANCE_WS_METHODS,
   FACTORY_DECISION_WS_METHODS,
   FACTORY_EVIDENCE_WS_METHODS,
+  FACTORY_ERROR_WATCH_WS_METHODS,
   FACTORY_EXECUTION_WS_METHODS,
   FACTORY_FLEET_WS_METHODS,
   FACTORY_IDEATION_WS_METHODS,
+  FACTORY_IDEATION_ROUND_WS_METHODS,
+  FactoryIdeationRoundError,
+  FACTORY_MOBILE_DELIVERY_WS_METHODS,
+  FactoryMobileDeliveryError,
   FACTORY_IMPROVEMENT_WS_METHODS,
   FACTORY_INTAKE_WS_METHODS,
   FACTORY_LIVE_VIEWING_WS_METHODS,
@@ -92,6 +97,7 @@ import {
   FACTORY_TEMPLATE_WS_METHODS,
   FACTORY_WORKFLOW_COMP_WS_METHODS,
   FACTORY_WS_METHODS,
+  FACTORY_INBOX_WS_METHODS,
   FactoryActivityError,
   type FactorySubscribeActivityInput,
   ORCHESTRATION_V2_WS_METHODS,
@@ -162,6 +168,7 @@ import * as ThreadManagementService from "./orchestration-v2/ThreadManagementSer
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as FactoryCoordinator from "./factory/FactoryCoordinator.ts";
+import { subscribeInboxChanges } from "./factory/inbox/InboxChanges.ts";
 import * as FactoryStockSendGate from "./factory/steering/FactoryStockSendGate.ts";
 import {
   checkClientLaunchProvenance,
@@ -175,10 +182,13 @@ import { ProjectRolePort } from "./factory/c1/ports/ProjectRolePort.ts";
 import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
 import * as DGateways from "./factory/d/ports/DGateways.ts";
 import * as EGateways from "./factory/e/ports/EGateways.ts";
+import * as ErrorWatchRpc from "./factory/errorwatch/ErrorWatchRpc.ts";
 import * as ExecutionRuntime from "./factory/execution/ExecutionRuntime.ts";
 import * as FGateways from "./factory/f/ports/FGateways.ts";
 import * as IdeationRuntime from "./factory/ideation/IdeationRuntime.ts";
+import * as IdeationRoundRunner from "./factory/ideation/IdeationRoundRunner.ts";
 import * as LiveViewingGateways from "./factory/liveViewing/ports/LiveViewingGateways.ts";
+import * as MobileDeliveryRuntime from "./factory/mobileDelivery/MobileDeliveryRuntime.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -1690,21 +1700,37 @@ export const subscribeFactoryActivityAuthorized = (
               "not_permitted: Authenticated session is not mapped to a registered project principal.",
           });
         }
-        const allowed = yield* projectRoles.value
-          .canAccessRequest(principalOpt.value.actorId, input.requestId, "read_request")
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new FactoryActivityError({
-                  message: `not_permitted: Project access check failed for request ${input.requestId}: ${cause.message}`,
-                }),
-            ),
-          );
-        if (!allowed) {
+        const actorId = principalOpt.value.actorId;
+        const roles = projectRoles.value;
+        const allowed = roles.canAccessRequest(actorId, input.requestId, "read_request").pipe(
+          Effect.mapError(
+            (cause) =>
+              new FactoryActivityError({
+                message: `not_permitted: Project access check failed for request ${input.requestId}: ${cause.message}`,
+              }),
+          ),
+        );
+        if (!(yield* allowed)) {
           return yield* new FactoryActivityError({
-            message: `not_permitted: Principal ${principalOpt.value.actorId} is not permitted to read request ${input.requestId}.`,
+            message: `not_permitted: Principal ${actorId} is not permitted to read request ${input.requestId}.`,
           });
         }
+        // Authorized once at subscribe time is not enough: a member removed mid-stream must stop
+        // receiving, so every item re-checks access and the stream ends with the reason.
+        return factoryCoordinator.subscribeActivity(input).pipe(
+          Stream.mapError((cause) => new FactoryActivityError({ message: cause.message })),
+          Stream.mapEffect((item) =>
+            Effect.flatMap(allowed, (still) =>
+              still
+                ? Effect.succeed(item)
+                : Effect.fail(
+                    new FactoryActivityError({
+                      message: `not_permitted: Access to request ${input.requestId} was removed.`,
+                    }),
+                  ),
+            ),
+          ),
+        );
       }
       return factoryCoordinator
         .subscribeActivity(input)
@@ -1777,6 +1803,17 @@ export const layerWsRpc = (
       const liveViewingRpc = yield* LiveViewingGateways.LiveViewingRpcGateway;
       const executionRpc = yield* ExecutionRuntime.ExecutionRpcGateway;
       const ideationRpc = yield* IdeationRuntime.IdeationRpcGateway;
+      const ideationRounds = yield* Effect.serviceOption(IdeationRoundRunner.IdeationRoundRunner);
+      const errorWatch = yield* ErrorWatchRpc.ErrorWatchRpc;
+      const mobileDelivery = yield* Effect.serviceOption(
+        MobileDeliveryRuntime.MobileDeliveryGateway,
+      );
+      const mobileDeliveryUnavailable = Effect.fail(
+        new FactoryMobileDeliveryError({
+          reason: "unavailable",
+          message: "Mobile delivery is not available on this server.",
+        }),
+      );
       const factoryStockSends = yield* FactoryStockSendGate.FactoryStockSendGate;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -2730,6 +2767,12 @@ export const layerWsRpc = (
             currentSession,
             input,
           ),
+        [FACTORY_INBOX_WS_METHODS.subscribeChanges]: () =>
+          subscribeInboxChanges(
+            factoryCoordinator.subscribeCommits,
+            factoryProjectRolesOpt,
+            currentSession,
+          ),
         // B1 steering: the actor is always the authenticated session, never the payload.
         [FACTORY_STEERING_WS_METHODS.getComposerState]: (input) =>
           steeringRpc.getComposerState(input, currentSession),
@@ -2747,6 +2790,8 @@ export const layerWsRpc = (
           steeringRpc.releaseStop(input, currentSession),
         [FACTORY_STEERING_WS_METHODS.setControl]: (input) =>
           steeringRpc.setControl(input, currentSession),
+        [FACTORY_STEERING_WS_METHODS.getControl]: (input) =>
+          steeringRpc.getControl(input, currentSession),
         // B2 evidence, snapshots, plugins, preview, and decisions
         [FACTORY_EVIDENCE_WS_METHODS.listArtifacts]: (input) =>
           b2Rpc.listArtifacts(input, currentSession),
@@ -2785,8 +2830,17 @@ export const layerWsRpc = (
         [FACTORY_FLEET_WS_METHODS.updateLabels]: (input) =>
           c1Rpc.updateLabels(input, currentSession),
         [FACTORY_FLEET_WS_METHODS.drainWorker]: (input) => c1Rpc.drainWorker(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.resumeWorker]: (input) =>
+          c1Rpc.resumeWorker(input, currentSession),
         [FACTORY_FLEET_WS_METHODS.revokeWorker]: (input) =>
           c1Rpc.revokeWorker(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.registerCheck]: (input) =>
+          c1Rpc.registerCheck(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.reissueWorkerSetup]: (input) =>
+          c1Rpc.reissueWorkerSetup(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.removeCheck]: (input) => c1Rpc.removeCheck(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.setCheckRoute]: (input) =>
+          c1Rpc.setCheckRoute(input, currentSession),
         [FACTORY_FLEET_WS_METHODS.listLeases]: (input) => c1Rpc.listLeases(input, currentSession),
         [FACTORY_FLEET_WS_METHODS.getSchedulerState]: (input) =>
           c1Rpc.getSchedulerState(input, currentSession),
@@ -2814,6 +2868,8 @@ export const layerWsRpc = (
           c2Rpc.listCursors(input, currentSession),
         [FACTORY_INTAKE_WS_METHODS.triggerPollNow]: (input) =>
           c2Rpc.triggerPollNow(input, currentSession),
+        [FACTORY_INTAKE_WS_METHODS.restartWorkItem]: (input) =>
+          c2Rpc.restartWorkItem(input, currentSession),
         [FACTORY_WORKFLOW_COMP_WS_METHODS.getCompositionTree]: (input) =>
           c2Rpc.getCompositionTree(input, currentSession),
         [FACTORY_WORKFLOW_COMP_WS_METHODS.cancelNode]: (input) =>
@@ -2928,16 +2984,26 @@ export const layerWsRpc = (
           liveViewingRpc.reportStreamEvent(input, currentSession),
         [FACTORY_LIVE_VIEWING_WS_METHODS.getSessionState]: (input) =>
           liveViewingRpc.getSessionState(input, currentSession),
+        [FACTORY_EXECUTION_WS_METHODS.getRunTrace]: (input) =>
+          executionRpc.getRunTrace(input, currentSession),
         [FACTORY_EXECUTION_WS_METHODS.getCorrelation]: (input) =>
           executionRpc.getCorrelation(input, currentSession),
         [FACTORY_EXECUTION_WS_METHODS.getCandidateManifest]: (input) =>
           executionRpc.getCandidateManifest(input, currentSession),
+        [FACTORY_EXECUTION_WS_METHODS.openPr]: (input) =>
+          executionRpc.openPr(input, currentSession),
+        [FACTORY_EXECUTION_WS_METHODS.checkPr]: (input) =>
+          executionRpc.checkPr(input, currentSession),
         [FACTORY_EXECUTION_WS_METHODS.deliverMergedPr]: (input) =>
           executionRpc.deliverMergedPr(input, currentSession),
         [FACTORY_EXECUTION_WS_METHODS.revertRun]: (input) =>
           executionRpc.revertRun(input, currentSession),
         [FACTORY_EXECUTION_WS_METHODS.resumeApprovedRuns]: (input) =>
           executionRpc.resumeApprovedRuns(input, currentSession),
+        [FACTORY_EXECUTION_WS_METHODS.settleUnresolvedDispatch]: (input) =>
+          executionRpc.settleUnresolvedDispatch(input, currentSession),
+        [FACTORY_EXECUTION_WS_METHODS.rerunCandidateVerification]: (input) =>
+          executionRpc.rerunCandidateVerification(input, currentSession),
         [FACTORY_IDEATION_WS_METHODS.getSession]: (input) =>
           ideationRpc.getSession(input, currentSession),
         [FACTORY_IDEATION_WS_METHODS.listScreenshotAnnotations]: (input) =>
@@ -2960,6 +3026,34 @@ export const layerWsRpc = (
           ideationRpc.setYeet(input, currentSession),
         [FACTORY_IDEATION_WS_METHODS.submitScreenshotAnnotations]: (input) =>
           ideationRpc.submitScreenshotAnnotations(input, currentSession),
+        [FACTORY_IDEATION_ROUND_WS_METHODS.runRound]: (input) =>
+          Option.isSome(ideationRounds)
+            ? ideationRounds.value.runRound(input, currentSession)
+            : Effect.fail(
+                new FactoryIdeationRoundError({
+                  reason: "unimplemented",
+                  message: "Refinement rounds are not available on this server.",
+                }),
+              ),
+        [FACTORY_MOBILE_DELIVERY_WS_METHODS.recordReceipt]: (input) =>
+          Option.isSome(mobileDelivery)
+            ? mobileDelivery.value.recordDeviceReceipt(input, currentSession)
+            : mobileDeliveryUnavailable,
+        [FACTORY_MOBILE_DELIVERY_WS_METHODS.status]: (input) =>
+          Option.isSome(mobileDelivery)
+            ? mobileDelivery.value.deliveryStatus(input, currentSession)
+            : mobileDeliveryUnavailable,
+        // Error watch: every method checks the caller is a project owner through the role store.
+        [FACTORY_ERROR_WATCH_WS_METHODS.list]: (input) => errorWatch.list(input, currentSession),
+        [FACTORY_ERROR_WATCH_WS_METHODS.decide]: (input) => errorWatch.decide(input, currentSession),
+        [FACTORY_ERROR_WATCH_WS_METHODS.listDrafts]: (input) =>
+          errorWatch.listDrafts(input, currentSession),
+        [FACTORY_ERROR_WATCH_WS_METHODS.approveDraft]: (input) =>
+          errorWatch.approveDraft(input, currentSession),
+        [FACTORY_ERROR_WATCH_WS_METHODS.discardDraft]: (input) =>
+          errorWatch.discardDraft(input, currentSession),
+        [FACTORY_ERROR_WATCH_WS_METHODS.reopenDraft]: (input) =>
+          errorWatch.reopenDraft(input, currentSession),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,

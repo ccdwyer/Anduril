@@ -18,6 +18,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
@@ -45,7 +46,7 @@ const VerifyInputSchema = Schema.Struct({
 
 const VerifyOutputSchema = Schema.Struct({
   verdict: Schema.Literals(["pass", "fail"]),
-  checkedVersion: Schema.Number,
+  checkedVersion: Schema.NumberFromString,
 });
 
 const makeEnv = (options?: {
@@ -85,11 +86,11 @@ describe("WorkflowCall (C2-9)", () => {
       const env = makeEnv();
       env.fakeStarter.registerChildWorkflow("factory.validation.verify-preview", 1, () => ({
         verdict: "pass",
-        checkedVersion: 1,
+        checkedVersion: "1",
       }));
       env.fakeStarter.registerChildWorkflow("factory.validation.verify-preview", 2, () => ({
         verdict: "pass",
-        checkedVersion: 2,
+        checkedVersion: "2",
       }));
 
       return Effect.gen(function* () {
@@ -126,6 +127,11 @@ describe("WorkflowCall (C2-9)", () => {
         assert.strictEqual(result.output.verdict, "pass");
         assert.strictEqual(result.output.checkedVersion, 1);
         assert.strictEqual(result.status, "completed");
+        const replay = yield* callSvc.callTyped(spec, {
+          inputSchema: VerifyInputSchema,
+          outputSchema: VerifyOutputSchema,
+        });
+        assert.deepStrictEqual(replay, result);
 
         // Edge persisted in factory_workflow_calls.
         const calls = yield* callSvc.listCallsForParent(FactoryRunId.make("run:parent-v1"));
@@ -153,6 +159,136 @@ describe("WorkflowCall (C2-9)", () => {
           }),
         );
         assert.isTrue(Exit.isFailure(badVersion));
+      }).pipe(Effect.provide(env.layer));
+    },
+  );
+
+  it.effect(
+    "recovers typed output after losing the parent receipt without repeating the child",
+    () => {
+      const starter = makeFakeWorkflowStarter();
+      const bothReading = Deferred.makeUnsafe<void>();
+      let readers = 0;
+      const env = makeEnv({
+        starterOverride: {
+          ...starter.service,
+          getRunStatus: (id) =>
+            Effect.gen(function* () {
+              if (id.startsWith("child-run:")) {
+                if (++readers === 2) yield* Deferred.succeed(bothReading, undefined);
+                yield* Deferred.await(bothReading);
+              }
+              return yield* starter.service.getRunStatus(id);
+            }),
+        },
+      });
+      let starts = 0;
+      starter.registerChildWorkflow("verify", 1, () => ({
+        verdict: "pass",
+        checkedVersion: String(++starts),
+      }));
+      return Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const calls = yield* WorkflowCall.WorkflowCall;
+        const parentRunId = FactoryRunId.make("checkout");
+        const verify = calls.callTyped(
+          {
+            parentRunId,
+            parentStepId: FactoryStepId.make("step:verify"),
+            projectId: PROJECT_ALPHA,
+            child: { workflowName: "verify", version: 1 },
+            input: { previewUrl: "https://preview.example.test/1", platform: "web" },
+            timeoutMs: 1000,
+            slotHandoff: "none",
+            slotId: null,
+          },
+          { inputSchema: VerifyInputSchema, outputSchema: VerifyOutputSchema },
+        );
+        yield* sql`CREATE TEMP TRIGGER reject_completion BEFORE UPDATE ON factory_workflow_calls
+        WHEN NEW.status='completed' BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END`;
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(verify)));
+        yield* sql`DROP TRIGGER reject_completion`;
+        const [recovered, concurrent] = yield* Effect.all([verify, verify], { concurrency: 2 });
+        assert.deepStrictEqual(concurrent, recovered);
+        assert.deepStrictEqual(recovered.output, { verdict: "pass", checkedVersion: 1 });
+        assert.deepStrictEqual(yield* verify, recovered);
+        assert.strictEqual(starts, 1);
+        assert.deepStrictEqual(
+          (yield* calls.listCallsForParent(parentRunId)).map((call) => call.status),
+          ["completed"],
+        );
+      }).pipe(Effect.provide(env.layer));
+    },
+  );
+
+  it.effect.each(["completed", "failed"] as const)(
+    "retries a failed transfer receipt without running the %s child again",
+    (outcome) => {
+      const env = makeEnv();
+      let starts = 0;
+      env.fakeStarter.registerChildWorkflow("verify", 1, () => ({ attempt: ++starts }));
+      return Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const calls = yield* WorkflowCall.WorkflowCall;
+        yield* env.registry.service.enroll({
+          workerId: WorkerId.make("web"),
+          hostName: TrimmedNonEmptyString.make("web.local"),
+          os: "linux",
+          capabilities: ["node.build"],
+          interactiveSlotsTotal: NonNegativeInt.make(1),
+          headlessSlotsTotal: NonNegativeInt.make(0),
+        });
+        const parentRunId = FactoryRunId.make("checkout");
+        const parentStepId = FactoryStepId.make("step:verify");
+        const assigned = yield* env.scheduler.service.requestSlot({
+          requestId: FactoryRequestId.make("feature"),
+          runId: parentRunId,
+          stepId: parentStepId,
+          projectId: PROJECT_ALPHA,
+          requiredPool: "interactive",
+          requiredCapabilities: ["node.build"],
+        });
+        assert.strictEqual(assigned._tag, "Assigned");
+        if (assigned._tag !== "Assigned") return;
+        if (outcome === "failed") {
+          yield* calls.registerContract({
+            pin: { workflowName: "verify", version: 1 },
+            inputSchema: Schema.Json,
+            outputSchema: VerifyOutputSchema,
+          });
+        }
+        const verify = calls.callChild({
+          parentRunId,
+          parentStepId,
+          projectId: PROJECT_ALPHA,
+          child: { workflowName: "verify", version: 1 },
+          input: {},
+          timeoutMs: 1000,
+          slotHandoff: "transfer_to_child",
+          slotId: assigned.slot.slotId,
+        });
+        yield* sql`CREATE TEMP TRIGGER reject_cleanup BEFORE UPDATE ON factory_workflow_slot_transfers
+        BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END`;
+        const first = yield* verify.pipe(
+          Effect.match({ onSuccess: () => "completed", onFailure: (error) => error.reason }),
+        );
+        yield* sql`DROP TRIGGER reject_cleanup`;
+        const replay = yield* verify.pipe(
+          Effect.match({
+            onSuccess: (result) => result.output,
+            onFailure: (error) => error.reason,
+          }),
+        );
+        const [edge] = yield* calls.listCallsForParent(parentRunId);
+        const [transfer] = yield* sql<{
+          state: string;
+        }>`SELECT state FROM factory_workflow_slot_transfers WHERE edge_id=${edge!.edgeId}`;
+        assert.deepStrictEqual(
+          [first, edge?.status, transfer?.state, replay, starts],
+          outcome === "completed"
+            ? ["store", "completed", "released", { attempt: 1 }, 1]
+            : ["invalid_input", "failed", "released", "store", 1],
+        );
       }).pipe(Effect.provide(env.layer));
     },
   );
@@ -312,10 +448,68 @@ describe("WorkflowCall (C2-9)", () => {
         assert.deepStrictEqual(first.output, { iteration: 10, callNum: 1 });
         assert.deepStrictEqual(replaySame.output, { iteration: 10, callNum: 1 });
         assert.deepStrictEqual(secondDifferent.output, { iteration: 20, callNum: 2 });
+        const sql = yield* SqlClient.SqlClient;
+        const wrongProject = yield* Effect.flip(
+          callSvc.callChild({ ...baseSpec, projectId: ProjectId.make("other") }),
+        );
+        assert.strictEqual(wrongProject.reason, "not_permitted");
+        yield* sql`UPDATE factory_workflow_calls SET status = 'cancelled' WHERE edge_id = ${first.edgeId}`;
+        assert.strictEqual((yield* Effect.flip(callSvc.callChild(baseSpec))).reason, "cancelled");
+        // A cancellation can also land after the edge becomes visible but before handoff completes.
+        yield* sql`CREATE TEMP TRIGGER cancel_before_dispatch AFTER INSERT ON factory_workflow_calls
+          BEGIN
+            UPDATE factory_workflow_calls SET status='cancelled' WHERE edge_id=NEW.edge_id;
+          END`;
+        const stopped = yield* Effect.flip(callSvc.callChild({ ...baseSpec, input: { item: 3 } }));
+        assert.strictEqual(stopped.reason, "cancelled");
         assert.strictEqual(invocations, 2);
       }).pipe(Effect.provide(env.layer));
     },
   );
+
+  it.effect("rejects non-JSON inputs before hashing or replaying a null receipt", () => {
+    const env = makeEnv();
+    let invocations = 0;
+    env.fakeStarter.registerChildWorkflow("factory.echo", 1, () => ++invocations);
+
+    return Effect.gen(function* () {
+      const callSvc = yield* WorkflowCall.WorkflowCall;
+      const spec: WorkflowCallSpec = {
+        parentRunId: FactoryRunId.make("run:json-parent"),
+        parentStepId: FactoryStepId.make("step:echo"),
+        projectId: PROJECT_ALPHA,
+        child: {
+          workflowName: TrimmedNonEmptyString.make("factory.echo"),
+          version: PositiveInt.make(1),
+        },
+        input: { item: null },
+        timeoutMs: PositiveInt.make(5_000),
+        slotHandoff: "none",
+        slotId: null,
+      };
+      yield* callSvc.callChild(spec);
+      const cycle: Record<string, Schema.Json> = {};
+      cycle.self = cycle;
+      for (const input of [{ item: NaN }, { item: Infinity }, cycle]) {
+        const error = yield* Effect.flip(callSvc.callChild({ ...spec, input }));
+        assert.strictEqual(error.reason, "invalid_input");
+      }
+      for (const step of ["step:\ud800", "step:build\0other"]) {
+        const badStep = yield* Effect.flip(
+          callSvc.callChild({ ...spec, parentStepId: FactoryStepId.make(step) }),
+        );
+        assert.strictEqual(badStep.reason, "invalid_input");
+      }
+      assert.strictEqual(invocations, 1);
+      assert.strictEqual((yield* callSvc.listCallsForParent(spec.parentRunId)).length, 1);
+
+      env.fakeStarter.registerChildWorkflow("factory.echo", 1, () => ({ item: Infinity }));
+      const invalidOutput = yield* Effect.flip(callSvc.callChild({ ...spec, input: { item: 2 } }));
+      assert.strictEqual(invalidOutput.reason, "invalid_input");
+      const calls = yield* callSvc.listCallsForParent(spec.parentRunId);
+      assert.deepStrictEqual(calls.map((call) => call.status).sort(), ["completed", "failed"]);
+    }).pipe(Effect.provide(env.layer));
+  });
 
   it.effect(
     "N-1: rejects non-completed child statuses (failed, waiting/running) as failures instead of returning success",

@@ -198,11 +198,30 @@ const migration0004TrustedActionRegistry = Effect.gen(function* () {
   `;
 });
 
+const migration0005PublicationReview = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    ALTER TABLE factory_workflow_definitions ADD COLUMN reviewed_dry_run_id TEXT
+      CHECK (reviewed_dry_run_id IS NULL OR length(trim(reviewed_dry_run_id)) > 0)
+  `;
+});
+
+// The checkout a check was registered from, so execution re-verifies that file, not the server's cwd.
+const migration0006TrustedActionRoot = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    ALTER TABLE factory_trusted_actions ADD COLUMN workspace_dir TEXT
+      CHECK (workspace_dir IS NULL OR length(trim(workspace_dir)) > 0)
+  `;
+});
+
 const AUTHORING_MIGRATIONS = {
   "1_WorkflowDefinitions": migration0001WorkflowDefinitions,
   "2_WorkflowDrafts": migration0002WorkflowDrafts,
   "3_PromptTemplateVersions": migration0003PromptTemplateVersions,
   "4_TrustedActionRegistry": migration0004TrustedActionRegistry,
+  "5_PublicationReview": migration0005PublicationReview,
+  "6_TrustedActionRoot": migration0006TrustedActionRoot,
 };
 
 const loader = Migrator.fromRecord(AUTHORING_MIGRATIONS);

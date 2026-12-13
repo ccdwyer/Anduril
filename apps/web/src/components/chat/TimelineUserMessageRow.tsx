@@ -11,6 +11,7 @@ import {
   type ScheduledTaskId,
   type ServerProviderSkill,
   ThreadId,
+  type OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
@@ -368,7 +369,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
       row.message.inputIntent === "promoted_queued_to_steer" ? (
         <UserMessageIntentMarker
           intent={row.message.inputIntent}
-          unread={row.projectedItem?.item.status === "pending"}
+          status={row.projectedItem?.item.status}
         />
       ) : null}
       <div
@@ -982,7 +983,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       !row.continuesSteer ? (
         <UserMessageIntentMarker
           intent={row.message.inputIntent}
-          unread={row.projectedItem?.item.status === "pending"}
+          status={row.projectedItem?.item.status}
         />
       ) : null}
       {mediaAboveText ? (
@@ -1198,12 +1199,15 @@ const ACTIONS_REVEAL_CLASS_NAME =
 
 function UserMessageIntentMarker({
   intent,
-  unread,
+  status,
 }: {
   readonly intent: "steer" | "promoted_queued_to_steer";
-  readonly unread: boolean;
+  readonly status: OrchestrationV2TurnItemStatus | undefined;
 }) {
   const gt = useGT();
+  const unread = status === "pending";
+  // The turn ended first: Stop dropped it, or factory routing carries it to a later turn.
+  const notRead = status === "cancelled";
   return (
     <SharedTooltipTrigger
       render={
@@ -1213,17 +1217,21 @@ function UserMessageIntentMarker({
         />
       }
       label={
-        unread
-          ? gt`Waiting for the agent to read this. It reads steers between steps, after a running command finishes.`
-          : intent === "promoted_queued_to_steer"
-            ? gt`Originally queued, then promoted to steer the active turn`
-            : gt`Steered the active turn`
+        notRead
+          ? gt`The turn ended before the agent read this steer.`
+          : unread
+            ? gt`Waiting for the agent to read this. It reads steers between steps, after a running command finishes.`
+            : intent === "promoted_queued_to_steer"
+              ? gt`Originally queued, then promoted to steer the active turn`
+              : gt`Steered the active turn`
       }
     >
       <Redo2Icon aria-hidden="true" className="size-3" />
-      {unread
-        ? gt`Steer · waiting to be read`
-        : gt({ context: "noun, a message that steers the running turn" })`Steer`}
+      {notRead
+        ? gt`Steer · not read in this turn`
+        : unread
+          ? gt`Steer · waiting to be read`
+          : gt({ context: "noun, a message that steers the running turn" })`Steer`}
     </SharedTooltipTrigger>
   );
 }

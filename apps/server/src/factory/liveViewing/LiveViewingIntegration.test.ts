@@ -12,6 +12,7 @@ import {
   FactoryRunId,
   LIVE_VIEWING_TRIAL_TARGET_P95_MS,
   type LiveViewingFrameMeta,
+  LiveViewingSessionId,
   type LiveViewingSessionView,
   NonNegativeInt,
   ProjectId,
@@ -22,9 +23,11 @@ import {
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -44,6 +47,7 @@ import * as ERuntime from "../e/ERuntime.ts";
 import * as FRuntime from "../f/FRuntime.ts";
 import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
 import * as AuditLogStore from "../ops/audit/AuditLogStore.ts";
+import { ProjectRoleStore, sessionPrincipalSubject } from "../roles/ProjectRoleStore.ts";
 import * as OrgRolePolicyEngine from "../org/policies/OrgRolePolicyEngine.ts";
 import {
   hasPendingLiveViewingMigrations,
@@ -204,7 +208,9 @@ const makeWebHandler = (httpGateway: LiveViewingHttpGateway["Service"]) =>
                 Effect.flatMap((opt) =>
                   Option.isSome(opt)
                     ? Effect.succeed({
-                        sessionId: AuthSessionId.make("lv-e2e-session"),
+                        sessionId: AuthSessionId.make(
+                          request.headers["x-test-session"] ?? "lv-e2e-session",
+                        ),
                         subject: opt.value.subject,
                         method: "bearer-access-token" as const,
                         scopes: opt.value.scopes,
@@ -437,7 +443,29 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
           },
           makeSession(VIEWER_ALPHA),
         );
-        yield* TestClock.adjust(Duration.millis(30));
+        const locked = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const holder = yield* sql
+          .withTransaction(
+            Deferred.succeed(locked, undefined).pipe(Effect.andThen(Deferred.await(release))),
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(locked);
+        const queued = yield* Effect.forkChild(
+          stream
+            .startSession({
+              grantId: shortGrant.grantId,
+              accessToken: shortGrant.accessToken,
+              captureSourceId: SOURCE_PRIMARY,
+              expectedViewerId: VIEWER_ALPHA,
+            })
+            .pipe(Effect.exit),
+          { startImmediately: true },
+        );
+        yield* TestClock.adjust(Duration.millis(15));
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(holder);
+        assertFailureReason(yield* Fiber.join(queued), "grant_expired");
         const expiredExit = yield* Effect.exit(
           rpc.startSession(
             {
@@ -563,6 +591,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                       payloadBytes: liveFrameBytes,
                       capturedAtMs: 50_000,
                     }),
+                    publisherId: "00000000-0000-4000-8000-000000000001",
                     payloadBase64: Buffer.from(liveFrameBytes).toString("base64"),
                   }),
                 },
@@ -571,6 +600,10 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
           );
           assert.strictEqual(pushRes.status, 200);
 
+          const frameChunk = yield* Effect.promise(() => reader.read());
+          assert.isFalse(frameChunk.done);
+          sseText += decoder.decode(frameChunk.value, { stream: true });
+          assert.include(sseText, "event: frame\n");
           const revokeRes = yield* rpc.revokeViewer(
             {
               projectId: PROJECT_ALPHA,
@@ -629,6 +662,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                       payloadBytes: postRevokeFrameBytes,
                       capturedAtMs: 51_000,
                     }),
+                    publisherId: "00000000-0000-4000-8000-000000000001",
                     payloadBase64: Buffer.from(postRevokeFrameBytes).toString("base64"),
                   }),
                 },
@@ -804,6 +838,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                           payloadBytes: localFrameBytes,
                           capturedAtMs: 60_000,
                         }),
+                        publisherId: "00000000-0000-4000-8000-000000000001",
                         payloadBase64: Buffer.from(localFrameBytes).toString("base64"),
                         networkPath: "local",
                       }),
@@ -843,6 +878,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                           payloadBytes: relayedFrameBytes,
                           capturedAtMs: 60_500,
                         }),
+                        publisherId: "00000000-0000-4000-8000-000000000001",
                         payloadBase64: Buffer.from(relayedFrameBytes).toString("base64"),
                         networkPath: "relayed",
                       }),
@@ -892,6 +928,298 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
             assert.isBelow(relayedLatency.p95Ms, LIVE_VIEWING_TRIAL_TARGET_P95_MS);
             assert.strictEqual(relayServer.getVerifiedCount(), 31);
             assert.strictEqual(relayServer.getRejectedCount(), 0);
+          }).pipe(
+            Effect.provide(
+              makeFullLiveStack({
+                liveViewing: {
+                  relay: {
+                    relayEndpointUrl: relayServer.forwardUrl,
+                    signingSecret: relayServer.signingSecret,
+                  },
+                },
+              }),
+            ),
+          ),
+        (relayServer) => Effect.promise(() => relayServer.close()),
+      ),
+  );
+
+  it.effect("keeps paired users with the same credential class separate across RPC and HTTP", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const roles = yield* ProjectRoleStore;
+      const rpc = yield* LiveViewingRpcGateway;
+      const paired = (id: string) => ({
+        ...makeSession("one-time-token"),
+        sessionId: AuthSessionId.make(id),
+      });
+      const alice = paired("alice-browser");
+      const bob = paired("bob-browser");
+      yield* roles.setRole({ projectId: PROJECT_ALPHA, actorId: OWNER_ALPHA, role: "owner" });
+      yield* rpc.setProjectEnabled(
+        { projectId: PROJECT_ALPHA, enabled: true },
+        makeSession(OWNER_ALPHA),
+      );
+      for (const [who, actorId] of [
+        [alice, VIEWER_ALPHA],
+        [bob, DEV_ALPHA],
+      ] as const) {
+        yield* roles.registerPrincipal({
+          subject: sessionPrincipalSubject(who.sessionId),
+          actorId,
+          displayName: actorId,
+        });
+        yield* roles.setRole({ projectId: PROJECT_ALPHA, actorId, role: "pm" });
+        yield* rpc.grantRunViewer(
+          { projectId: PROJECT_ALPHA, runId: RUN_1, viewerId: actorId },
+          makeSession(OWNER_ALPHA),
+        );
+      }
+      const issue = { projectId: PROJECT_ALPHA, runId: RUN_1, networkPath: "local" as const };
+      assertFailureReason(
+        yield* Effect.exit(rpc.issueViewerGrant(issue, paired("unbound"))),
+        "unauthorized",
+      );
+      const { grant } = yield* rpc.issueViewerGrant(issue, alice);
+      assert.strictEqual(grant.viewerId, VIEWER_ALPHA);
+      const { session } = yield* rpc.startSession(
+        { grantId: grant.grantId, accessToken: grant.accessToken, captureSourceId: SOURCE_PRIMARY },
+        alice,
+      );
+      assertFailureReason(
+        yield* Effect.exit(rpc.getSessionState({ sessionId: session.sessionId }, bob)),
+        "unauthorized",
+      );
+      const web = makeWebHandler(yield* LiveViewingHttpGateway);
+      try {
+        const read = (who: typeof alice) =>
+          Effect.promise(() =>
+            web.handler(
+              new Request(
+                "http://localhost/api/factory/live-viewing/sessions/" +
+                  session.sessionId +
+                  "/state",
+                { headers: { "x-test-session": who.sessionId, "x-test-subject": who.subject } },
+              ),
+            ),
+          );
+        assert.strictEqual((yield* read(alice)).status, 200);
+        assert.strictEqual((yield* read(bob)).status, 403);
+        assert.strictEqual((yield* read(paired("unbound"))).status, 403);
+        assert.strictEqual(
+          (yield* read({ ...paired("unbound"), subject: VIEWER_ALPHA })).status,
+          403,
+        );
+      } finally {
+        yield* Effect.promise(() => web.dispose());
+      }
+    }).pipe(Effect.provide(makeFullLiveStack())),
+  );
+
+  it.effect(
+    "delivers one upload to independently authorized local and relayed viewers, isolates revocation and viewer departure",
+    () =>
+      Effect.acquireUseRelease(
+        Effect.promise(() => startLoopbackRelayServer()),
+        (relayServer) =>
+          Effect.gen(function* () {
+            yield* runMigrations();
+            const roles = yield* ProjectRolePort;
+            const rpc = yield* LiveViewingRpcGateway;
+            const stream = yield* LiveViewingStreamPort;
+            yield* roles.setRole({ projectId: PROJECT_ALPHA, actorId: OWNER_ALPHA, role: "owner" });
+            yield* roles.setRole({ projectId: PROJECT_ALPHA, actorId: VIEWER_ALPHA, role: "pm" });
+            yield* roles.setRole({
+              projectId: PROJECT_ALPHA,
+              actorId: DEV_ALPHA,
+              role: "developer",
+            });
+            yield* rpc.setProjectEnabled(
+              { projectId: PROJECT_ALPHA, enabled: true },
+              makeSession(OWNER_ALPHA),
+            );
+            const join = Effect.fn("test.join")(function* (
+              viewerId: SteeringAuthorId,
+              runId: FactoryRunId,
+              source: CaptureSourceId,
+              networkPath: "local" | "relayed",
+            ) {
+              yield* rpc.grantRunViewer(
+                { projectId: PROJECT_ALPHA, runId, viewerId },
+                makeSession(OWNER_ALPHA),
+              );
+              const { grant } = yield* rpc.issueViewerGrant(
+                { projectId: PROJECT_ALPHA, runId, networkPath },
+                makeSession(viewerId),
+              );
+              return (yield* rpc.startSession(
+                { grantId: grant.grantId, accessToken: grant.accessToken, captureSourceId: source },
+                makeSession(viewerId),
+              )).session;
+            });
+            const a = yield* join(VIEWER_ALPHA, RUN_1, SOURCE_PRIMARY, "local");
+            const b = yield* join(DEV_ALPHA, RUN_1, SOURCE_SECONDARY, "relayed");
+            const outside = yield* join(DEV_ALPHA, RUN_2, SOURCE_SECONDARY, "local");
+            assert.notStrictEqual(a.grantId, b.grantId);
+            const web = makeWebHandler(yield* LiveViewingHttpGateway);
+            const path = (session: LiveViewingSessionView) =>
+              "http://localhost/api/factory/live-viewing/sessions/" +
+              encodeURIComponent(session.sessionId);
+            const payload = (seq: number) => new Uint8Array([255, 216, 255, 224, seq]);
+            const publish = (
+              targets: readonly LiveViewingSessionView[],
+              seq = 7,
+              actor = OWNER_ALPHA,
+            ) =>
+              Effect.promise(() =>
+                web.handler(
+                  new Request(path(a) + "/frames", {
+                    method: "POST",
+                    headers: {
+                      "content-type": "application/json",
+                      "x-test-operate": "true",
+                      "x-test-subject": actor,
+                    },
+                    body: JSON.stringify({
+                      publisherId: "00000000-0000-4000-8000-000000000001",
+                      targets,
+                      networkPath: "local",
+                      frame: makeFrame({
+                        frameSeq: seq,
+                        payloadBytes: payload(seq),
+                        capturedAtMs: 65000 + seq,
+                      }),
+                      payloadBase64: Buffer.from(payload(seq)).toString("base64"),
+                    }),
+                  }),
+                ),
+              );
+            const get = (session: LiveViewingSessionView, actor = session.viewerId) =>
+              Effect.promise(() =>
+                web.handler(
+                  new Request(path(session) + "/last-frame?format=binary", {
+                    headers: { "x-test-subject": actor },
+                  }),
+                ),
+              );
+            const leave = (actor: SteeringAuthorId) =>
+              Effect.promise(() =>
+                web.handler(
+                  new Request(path(b) + "/leave", {
+                    method: "POST",
+                    headers: { "x-test-subject": actor },
+                  }),
+                ),
+              );
+            const read = Effect.fn("test.read")(function* (session: LiveViewingSessionView) {
+              const res = yield* get(session);
+              assert.strictEqual(res.status, 200);
+              return new Uint8Array(yield* Effect.promise(() => res.arrayBuffer()));
+            });
+            const send = Effect.fn("test.send")(function* (
+              targets: readonly LiveViewingSessionView[],
+              seq: number,
+            ) {
+              const res = yield* publish(targets, seq);
+              assert.strictEqual(res.status, 200);
+              return (yield* Effect.promise(() => res.json())) as {
+                sessions: LiveViewingSessionView[];
+                rejectedSessionIds: string[];
+              };
+            });
+            try {
+              assert.strictEqual((yield* publish([a, b], 7, DEV_ALPHA)).status, 403);
+              assert.strictEqual((yield* publish([])).status, 400);
+              assert.strictEqual((yield* publish([a, a])).status, 400);
+              assert.strictEqual((yield* publish([a, outside])).status, 400);
+              assert.strictEqual(
+                (yield* publish([
+                  a,
+                  ...Array.from({ length: 16 }, (_, i) => ({
+                    ...b,
+                    sessionId: LiveViewingSessionId.make("unused-" + i),
+                  })),
+                ])).status,
+                400,
+              );
+              assert.isNull(Option.getOrThrow(yield* stream.getSession(a.sessionId)).lastFrame);
+              const filtered = yield* send(
+                [a, { ...b, viewerId: VIEWER_ALPHA }, { ...outside, runId: RUN_1 }],
+                6,
+              );
+              assert.deepStrictEqual(filtered.rejectedSessionIds, [b.sessionId, outside.sessionId]);
+              assert.strictEqual(relayServer.getVerifiedCount(), 0);
+              assert.isNull(
+                Option.getOrThrow(yield* stream.getSession(outside.sessionId)).lastFrame,
+              );
+              const c = yield* join(
+                DEV_ALPHA,
+                RUN_1,
+                CaptureSourceId.make("window:third"),
+                "local",
+              );
+              const receipt = yield* send([a, b, c], 7);
+              assert.deepStrictEqual(receipt.rejectedSessionIds, []);
+              assert.deepStrictEqual(
+                receipt.sessions.map((s) => s.lastFrame?.captureSourceId),
+                [SOURCE_PRIMARY, SOURCE_SECONDARY, c.authorizedCaptureSourceId],
+              );
+              assert.strictEqual(relayServer.getVerifiedCount(), 1);
+              assert.deepStrictEqual(yield* read(a), payload(7));
+              assert.deepStrictEqual(yield* read(b), payload(7));
+              assert.deepStrictEqual(yield* read(c), payload(7));
+              // The host can drop one tile while the same viewer continues in another.
+              const stopped = yield* Effect.promise(() =>
+                web.handler(
+                  new Request(path(c) + "/stop", {
+                    method: "POST",
+                    headers: {
+                      "x-test-subject": OWNER_ALPHA,
+                      "x-test-operate": "true",
+                      "content-type": "application/json",
+                    },
+                    body: JSON.stringify({ publisherId: "00000000-0000-4000-8000-000000000001" }),
+                  }),
+                ),
+              );
+              assert.strictEqual(stopped.status, 200);
+              assert.strictEqual((yield* get(c)).status, 410);
+              assert.deepStrictEqual(yield* read(b), payload(7));
+              assert.strictEqual((yield* get(b, VIEWER_ALPHA)).status, 403);
+              assert.strictEqual((yield* leave(VIEWER_ALPHA)).status, 403);
+              assert.strictEqual((yield* leave(OWNER_ALPHA)).status, 403);
+              yield* rpc.revokeViewer(
+                {
+                  projectId: PROJECT_ALPHA,
+                  runId: RUN_1,
+                  viewerId: VIEWER_ALPHA,
+                  reason: "viewer removed",
+                },
+                makeSession(OWNER_ALPHA),
+              );
+              const next = yield* send([a, b], 8);
+              assert.deepStrictEqual(next.rejectedSessionIds, [a.sessionId]);
+              assert.deepStrictEqual(
+                next.sessions.map((s) => s.sessionId),
+                [b.sessionId],
+              );
+              assert.strictEqual((yield* get(a)).status, 410);
+              assert.deepStrictEqual(yield* read(b), payload(8));
+              assert.strictEqual((yield* leave(DEV_ALPHA)).status, 204);
+              assert.strictEqual((yield* leave(DEV_ALPHA)).status, 204);
+              assert.strictEqual((yield* get(b)).status, 410);
+              assert.deepStrictEqual((yield* send([a, b], 9)).rejectedSessionIds, [
+                a.sessionId,
+                b.sessionId,
+              ]);
+              assert.strictEqual(relayServer.getVerifiedCount(), 2);
+              assert.strictEqual(
+                Option.getOrThrow(yield* stream.getSession(outside.sessionId)).state,
+                "active",
+              );
+            } finally {
+              yield* Effect.promise(() => web.dispose());
+            }
           }).pipe(
             Effect.provide(
               makeFullLiveStack({
@@ -975,6 +1303,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                   },
                   body: JSON.stringify({
                     frame: initialFrame,
+                    publisherId: "00000000-0000-4000-8000-000000000001",
                     payloadBase64: Buffer.from(initialFrameBytes).toString("base64"),
                   }),
                 },
@@ -1050,6 +1379,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                       capturedAtMs: 71_000,
                       captureSourceId: SOURCE_SECONDARY,
                     }),
+                    publisherId: "00000000-0000-4000-8000-000000000001",
                     payloadBase64: Buffer.from(unauthorizedSourceBytes).toString("base64"),
                   }),
                 },
@@ -1094,6 +1424,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                         capturedAtMs: 72_000 + seq * 100,
                         captureSourceId: SOURCE_SECONDARY,
                       }),
+                      publisherId: "00000000-0000-4000-8000-000000000001",
                       payloadBase64: Buffer.from(frozenSeedBytes).toString("base64"),
                     }),
                   },
@@ -1136,6 +1467,7 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
                   },
                   body: JSON.stringify({
                     frame: finalFrame,
+                    publisherId: "00000000-0000-4000-8000-000000000001",
                     payloadBase64: Buffer.from(finalFrameBytes).toString("base64"),
                   }),
                 },

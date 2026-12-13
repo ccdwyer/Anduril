@@ -48,6 +48,7 @@ export type FactoryComposerRecord = SteeringCommandRecord & { readonly send: Ste
  * cannot take a steer still closes the hold-free stock path (Fable, 2026-12-06).
  */
 export interface FactoryComposerSnapshot {
+  readonly canStop?: boolean;
   readonly active: boolean;
   readonly intentRevision: FactoryIntentRevision;
   readonly controlMode: FactoryControlMode;

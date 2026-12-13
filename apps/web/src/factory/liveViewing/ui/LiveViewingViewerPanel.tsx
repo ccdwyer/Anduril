@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
   CaptureSourceId,
+  FACTORY_LIVE_VIEWING_HTTP_PREFIX,
   type EnvironmentId,
   type FactoryProjectRole,
   type FactoryRunId,
@@ -9,18 +10,30 @@ import {
   type LiveViewingNetworkPath,
   type LiveViewingProjectSetting,
   type LiveViewingSessionId,
-  type LiveViewingSessionView,
+  LiveViewingSessionView,
   type LiveViewingStreamState,
   NonNegativeInt,
   type ProjectId,
   type SteeringAuthorId,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
+import { Button } from "../../../components/ui/button";
+import { Checkbox } from "../../../components/ui/checkbox";
+import { connectVideo } from "./liveViewingWebRtc";
+import { fetchLiveViewing } from "./liveViewingHttp";
+import { LiveViewingPublisher } from "./LiveViewingPublisher";
+import {
+  readLiveViewingFrame,
+  readLiveViewingStream,
+  ViewingAccessLost,
+} from "./liveViewingPlayback";
+import { RunViewerAccess } from "./RunViewerAccess";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useStableCallback } from "../../../hooks/useStableCallback";
+import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../../state/query";
+import { useEnvironmentQuery } from "../../../state/query";
 import {
   authorizeLiveViewingCaptureSource,
   factoryLiveViewingEnvironment,
@@ -42,7 +55,77 @@ export interface LiveViewingActivityEntry {
   readonly status?: "info" | "running" | "warning" | "error" | "success";
 }
 
+function VideoOverlay({
+  environmentId,
+  sessionId,
+  room,
+}: {
+  environmentId: EnvironmentId;
+  sessionId: LiveViewingSessionId;
+  room: string;
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A media connection belongs to this mounted viewer grant.
+  useEffect(() => {
+    const video = ref.current;
+    if (!video) return;
+    const controller = new AbortController();
+    let pending: number | undefined;
+    let watchdog: number | undefined;
+    const frame = () => {
+      if (!video.srcObject || controller.signal.aborted) return;
+      video.hidden = false;
+      window.clearTimeout(watchdog);
+      watchdog = window.setTimeout(() => {
+        video.hidden = true;
+      }, 2000);
+      pending = video.requestVideoFrameCallback(frame);
+    };
+    const hide = () => {
+      if (pending !== undefined) video.cancelVideoFrameCallback(pending);
+      window.clearTimeout(watchdog);
+      video.hidden = true;
+      video.srcObject = null;
+    };
+    void connectVideo({
+      environmentId,
+      sessionId,
+      room,
+      signal: controller.signal,
+      onVideo: (stream) => {
+        if (!stream || controller.signal.aborted) return hide();
+        video.srcObject = stream;
+        if (typeof video.requestVideoFrameCallback === "function")
+          pending = video.requestVideoFrameCallback(frame);
+        void video.play().catch(() => controller.abort());
+      },
+    }).catch(hide);
+    return () => {
+      controller.abort();
+      hide();
+    };
+  }, [environmentId, sessionId, room]);
+  return (
+    <video
+      ref={ref}
+      autoPlay
+      muted
+      playsInline
+      hidden
+      disablePictureInPicture
+      onPlaying={(e) => {
+        if (e.currentTarget.srcObject) e.currentTarget.hidden = false;
+      }}
+      onWaiting={(e) => {
+        e.currentTarget.hidden = true;
+      }}
+      className="pointer-events-none absolute inset-0 h-full w-full bg-background object-contain"
+    />
+  );
+}
+
 export interface LiveViewingViewerPanelProps {
+  readonly video?: { environmentId: EnvironmentId; room: string };
   readonly projectSetting: LiveViewingProjectSetting;
   readonly session: LiveViewingSessionView | null;
   readonly grant?: LiveViewingGrant | null;
@@ -56,7 +139,9 @@ export interface LiveViewingViewerPanelProps {
     captureSourceId: CaptureSourceId,
   ) => void | Promise<void>;
   readonly onRevokeViewer?: (viewerId: SteeringAuthorId) => void | Promise<void>;
-  readonly onStartWatching?: () => void | Promise<void>;
+  readonly hideActivity?: boolean;
+  readonly onRetry?: () => void;
+  readonly onStartWatching?: (networkPath: LiveViewingNetworkPath) => void | Promise<void>;
   readonly canManageProjectSetting?: boolean;
   readonly canAuthorizeSource?: boolean;
   readonly canRevokeViewer?: boolean;
@@ -71,7 +156,6 @@ export interface LiveViewingViewerPanelConnectedProps {
   readonly sessionId?: LiveViewingSessionId | null;
   readonly activityEntries?: ReadonlyArray<LiveViewingActivityEntry>;
   readonly actorRoles?: ReadonlyArray<FactoryProjectRole>;
-  readonly baseUrl?: string;
   readonly nowMs?: number;
   /** Client-side frame staleness threshold in ms (default 30_000ms; R2-S4-12). */
   readonly staleTimeoutMs?: number;
@@ -227,19 +311,15 @@ function canRenderFallbackFrame(
   session: LiveViewingSessionView,
   frame: LiveViewingFrameMeta | null,
 ): frame is LiveViewingFrameMeta {
-  if (frame === null) return false;
-  if (session.state === "source_change_stopped") {
-    return frame.captureSourceId === session.authorizedCaptureSourceId;
-  }
-  return true;
+  return frame !== null && frame.captureSourceId === session.authorizedCaptureSourceId;
 }
 
 function LastTimestampedFrameFallbackCard(props: {
   readonly session: LiveViewingSessionView;
   readonly lastFrameDataUrl: string | null | undefined;
-  readonly gt: Translate;
 }) {
-  const { session, lastFrameDataUrl, gt } = props;
+  const gt = useGT();
+  const { session, lastFrameDataUrl } = props;
   const authorizedFrame = canRenderFallbackFrame(session, session.lastFrame)
     ? session.lastFrame
     : null;
@@ -326,9 +406,9 @@ function LastTimestampedFrameFallbackCard(props: {
 
 function LiveViewingActivityPanel(props: {
   readonly entries: ReadonlyArray<LiveViewingActivityEntry>;
-  readonly gt: Translate;
 }) {
-  const { entries, gt } = props;
+  const gt = useGT();
+  const { entries } = props;
 
   return (
     <div
@@ -415,6 +495,8 @@ function LiveViewingViewerPanelBody(props: LiveViewingViewerPanelProps) {
   const [togglingProject, setTogglingProject] = useState(false);
   const [authorizingSource, setAuthorizingSource] = useState(false);
   const [revokingViewer, setRevokingViewer] = useState(false);
+  const [networkPath, setNetworkPath] = useState<LiveViewingNetworkPath>("local");
+  const [consent, setConsent] = useState(false);
   const [startingSession, setStartingSession] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -485,11 +567,12 @@ function LiveViewingViewerPanelBody(props: LiveViewingViewerPanelProps) {
   };
 
   const handleStartWatching = async () => {
-    if (!canStartWatching || !onStartWatching || isProjectDisabled) return;
+    if (!consent || !canStartWatching || !onStartWatching || isProjectDisabled) return;
+    setConsent(false);
     setStartingSession(true);
     setActionError(null);
     try {
-      await onStartWatching();
+      await onStartWatching(networkPath);
     } catch (error) {
       setActionError(
         error instanceof Error && error.message.trim().length > 0
@@ -514,7 +597,29 @@ function LiveViewingViewerPanelBody(props: LiveViewingViewerPanelProps) {
     return gt`Grant expires in ${{ seconds: remainingSec }}s (${{ expiresAt }})`;
   })();
 
-  const bannerCopy = effectiveState !== null ? stateBannerCopy(effectiveState, gt) : null;
+  const bannerCopy =
+    session?.state === "revoked" &&
+    (session.endReason === "publisher_stopped" || session.endReason === "publisher_timeout")
+      ? {
+          heading:
+            session.endReason === "publisher_stopped"
+              ? gt`The host stopped sharing`
+              : gt`The host stopped sending images`,
+          description: gt`Playback has been cleared. Start a new session and ask the host to choose a source again.`,
+        }
+      : session?.state === "revoked" && session.endReason === "session_ttl_expired"
+        ? {
+            heading: gt`Viewing session expired`,
+            description: gt`Playback has been cleared. Start a new session to continue.`,
+          }
+        : session?.state === "active" && !session.lastFrame
+          ? {
+              heading: gt`Waiting for the first frame`,
+              description: gt`Ask the host to open “Share a screen or window” for this run, choose “Find viewers”, then select your session and share a source.`,
+            }
+          : effectiveState !== null
+            ? stateBannerCopy(effectiveState, gt)
+            : null;
   const bannerRole =
     effectiveState !== null && ALERT_STATES.has(effectiveState) ? "alert" : "status";
   const isDegradedFallback = session !== null && DEGRADED_FALLBACK_STATES.has(session.state);
@@ -602,7 +707,7 @@ function LiveViewingViewerPanelBody(props: LiveViewingViewerPanelProps) {
               onClick={() => void handleRevokeViewer()}
               className="rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-2xs font-medium text-destructive hover:bg-destructive/20 disabled:opacity-50"
             >
-              {revokingViewer ? gt`Revoking…` : gt`Revoke viewer`}
+              {revokingViewer ? gt`Revoking…` : gt`Revoke viewer`} · {session.viewerId}
             </button>
           ) : null}
         </div>
@@ -739,15 +844,41 @@ function LiveViewingViewerPanelBody(props: LiveViewingViewerPanelProps) {
                 {gt`Live viewing is enabled for this project. No active viewing session is attached.`}
               </p>
               {canStartWatching && onStartWatching ? (
-                <button
-                  type="button"
-                  data-testid="lv-start-watching-button"
-                  disabled={startingSession}
-                  onClick={() => void handleStartWatching()}
-                  className="rounded border border-primary/50 bg-primary/15 px-2.5 py-1 text-2xs font-medium text-foreground hover:bg-primary/25 disabled:opacity-50"
-                >
-                  {startingSession ? gt`Starting…` : gt`Start Watching`}
-                </button>
+                <div className="flex flex-col items-center gap-3">
+                  <p>{gt`Ask an owner or operator for access to this run. The shared screen or window may include private information and notifications.`}</p>
+                  <label className="flex items-center gap-2 text-foreground">
+                    {gt`Network path`}
+                    <select
+                      value={networkPath}
+                      disabled={startingSession}
+                      onChange={(event) => {
+                        setNetworkPath(event.target.value === "relayed" ? "relayed" : "local");
+                        setConsent(false);
+                      }}
+                      className="rounded border border-border bg-background p-1"
+                    >
+                      <option value="local">{gt`Local`}</option>
+                      <option value="relayed">{gt`Relayed`}</option>
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-2 text-foreground">
+                    <Checkbox
+                      checked={consent}
+                      disabled={startingSession}
+                      onCheckedChange={setConsent}
+                    />
+                    {gt`I have permission to view this screen or window`}
+                  </label>
+                  <Button
+                    size="sm"
+                    type="button"
+                    data-testid="lv-start-watching-button"
+                    disabled={startingSession || !consent}
+                    onClick={() => void handleStartWatching()}
+                  >
+                    {startingSession ? gt`Starting…` : gt`Start Watching`}
+                  </Button>
+                </div>
               ) : null}
             </div>
           )}
@@ -769,8 +900,8 @@ function LiveViewingViewerPanelBody(props: LiveViewingViewerPanelProps) {
                 ) : null}
               </div>
 
-              {lastFrameDataUrl ? (
-                <div className="overflow-hidden rounded border border-border bg-background">
+              {lastFrameDataUrl && canRenderFallbackFrame(session, session.lastFrame) ? (
+                <div className="relative overflow-hidden rounded border border-border bg-background">
                   <img
                     src={lastFrameDataUrl}
                     alt={
@@ -783,6 +914,15 @@ function LiveViewingViewerPanelBody(props: LiveViewingViewerPanelProps) {
                     data-testid="lv-live-frame-image"
                     className="pointer-events-none block max-h-80 w-full select-none object-contain"
                   />
+                  {props.video &&
+                    session.state === "active" &&
+                    session.networkPath === "relayed" && (
+                      <VideoOverlay
+                        key={props.video.room}
+                        {...props.video}
+                        sessionId={session.sessionId}
+                      />
+                    )}
                 </div>
               ) : (
                 <div
@@ -803,38 +943,56 @@ function LiveViewingViewerPanelBody(props: LiveViewingViewerPanelProps) {
             <LastTimestampedFrameFallbackCard
               session={session}
               lastFrameDataUrl={lastFrameDataUrl}
-              gt={gt}
             />
           ) : null}
 
-          <LiveViewingActivityPanel entries={activityEntries} gt={gt} />
+          {props.onRetry &&
+          (session?.state === "disconnected_fallback" ||
+            session?.state === "reconnecting" ||
+            canStartFresh(session)) ? (
+            <Button size="xs" variant="outline" onClick={props.onRetry}>
+              {canStartFresh(session) ? gt`Set up new session` : gt`Reconnect`}
+            </Button>
+          ) : null}
+          {!props.hideActivity && <LiveViewingActivityPanel entries={activityEntries} />}
         </>
       )}
     </section>
   );
 }
 
-function formatLiveViewingRpcFailure(cause: Cause.Cause<unknown>): string {
-  const squashed = Cause.squash(cause);
-  if (squashed instanceof Error && squashed.message.trim().length > 0) {
-    return squashed.message;
-  }
-  if (
-    typeof squashed === "object" &&
-    squashed !== null &&
-    "message" in squashed &&
-    typeof squashed.message === "string" &&
-    squashed.message.trim().length > 0
-  ) {
-    return squashed.message;
-  }
-  return formatEnvironmentQueryError(cause);
+function canStartFresh(session: LiveViewingSessionView | null) {
+  return (
+    session?.state === "revoked" &&
+    (session.endReason === "session_ttl_expired" ||
+      session.endReason === "publisher_stopped" ||
+      session.endReason === "publisher_timeout")
+  );
+}
+
+function ended(session: LiveViewingSessionView | null | undefined) {
+  return session?.state === "revoked" || session?.state === "disabled_by_project";
+}
+
+function preferCurrentSession(current: LiveViewingSessionView, incoming: LiveViewingSessionView) {
+  if (ended(current)) return true;
+  if (ended(incoming)) return false;
+  if (current.updatedAtMs !== incoming.updatedAtMs)
+    return current.updatedAtMs > incoming.updatedAtMs;
+  // Frame sequences restart when the publisher changes sources.
+  return (
+    current.state === "active" &&
+    incoming.state === "active" &&
+    current.authorizedCaptureSourceId === incoming.authorizedCaptureSourceId &&
+    current.lastFrame !== null &&
+    incoming.lastFrame !== null &&
+    current.lastFrame.frameSeq > incoming.lastFrame.frameSeq
+  );
 }
 
 interface LiveViewingSseUpdate {
   readonly sessionId: LiveViewingSessionId;
   readonly session: LiveViewingSessionView;
-  readonly revision: number;
 }
 
 interface LiveViewingLocalStreamOverride {
@@ -844,17 +1002,9 @@ interface LiveViewingLocalStreamOverride {
 
 const MAX_SSE_RECONNECT_ERRORS = 3 as const;
 const DEFAULT_CLIENT_FRAME_STALE_MS = 30_000 as const;
-const DEFAULT_CAPTURE_SOURCE_ID = CaptureSourceId.make("display:primary");
 
-const LIVE_VIEWING_SSE_EVENT_NAMES = [
-  "snapshot",
-  "frame",
-  "state",
-  "terminated",
-  "revoked",
-  "disabled_by_project",
-  "message",
-] as const;
+const isViewingAccessLost = Schema.is(ViewingAccessLost);
+const isSessionView = Schema.is(LiveViewingSessionView);
 
 function parseLiveViewingSseSession(rawData: unknown): LiveViewingSessionView | null {
   if (typeof rawData !== "string" || rawData.trim().length === 0) {
@@ -870,11 +1020,7 @@ function parseLiveViewingSseSession(rawData: unknown): LiveViewingSessionView | 
     ) {
       return null;
     }
-    const candidate = parsed.session as Partial<LiveViewingSessionView>;
-    if (typeof candidate.sessionId !== "string" || typeof candidate.state !== "string") {
-      return null;
-    }
-    return candidate as LiveViewingSessionView;
+    return isSessionView(parsed.session) ? parsed.session : null;
   } catch {
     return null;
   }
@@ -888,30 +1034,17 @@ function parseLiveViewingSseSession(rawData: unknown): LiveViewingSessionView | 
  */
 export function LiveViewingViewerPanelConnected(props: LiveViewingViewerPanelConnectedProps) {
   // R2-S4-25: Key connected state by projectId so stream/session/grant state resets on project switch.
-  return <LiveViewingViewerPanelConnectedBody key={props.projectId} {...props} />;
+  return (
+    <LiveViewingGrid
+      key={JSON.stringify([props.environmentId, props.projectId, props.runId, props.sessionId])}
+      {...props}
+    />
+  );
 }
 
-function LiveViewingViewerPanelConnectedBody(props: LiveViewingViewerPanelConnectedProps) {
-  const registry = useContext(RegistryContext);
-  const {
-    environmentId,
-    projectId,
-    runId,
-    sessionId = null,
-    activityEntries = [],
-    actorRoles,
-    baseUrl,
-    nowMs,
-    staleTimeoutMs = DEFAULT_CLIENT_FRAME_STALE_MS,
-  } = props;
+const MAX_VIEWING_TILES = 4;
 
-  const [startedSession, setStartedSession] = useState<LiveViewingSessionView | null>(null);
-  const [startedGrant, setStartedGrant] = useState<LiveViewingGrant | null>(null);
-  const [sseUpdate, setSseUpdate] = useState<LiveViewingSseUpdate | null>(null);
-  const [localStreamOverride, setLocalStreamOverride] =
-    useState<LiveViewingLocalStreamOverride | null>(null);
-  const [staleFrameKey, setStaleFrameKey] = useState<string | null>(null);
-
+function useViewingSetting(environmentId: EnvironmentId, projectId: ProjectId) {
   const projectSettingQuery = useEnvironmentQuery(
     factoryLiveViewingEnvironment.getProjectSetting({
       environmentId,
@@ -926,6 +1059,165 @@ function LiveViewingViewerPanelConnectedBody(props: LiveViewingViewerPanelConnec
     updatedAtMs: NonNegativeInt.make(0),
   };
 
+  return { projectSetting, projectSettingQuery };
+}
+
+function LiveViewingGrid(props: LiveViewingViewerPanelConnectedProps) {
+  const gt = useGT();
+  const { environmentId, projectId, runId, actorRoles } = props;
+  const setting = useViewingSetting(environmentId, projectId);
+  const { projectSetting, projectSettingQuery } = setting;
+  const [{ ids: tiles }, setTiles] = useState({ ids: [1], next: 2 });
+  const [revocations, setRevocations] = useState<ReadonlyMap<SteeringAuthorId, number>>(new Map());
+  const onRevoke = (viewerId: SteeringAuthorId) =>
+    setRevocations((previous) =>
+      new Map(previous).set(viewerId, (previous.get(viewerId) ?? 0) + 1),
+    );
+  const [leaveFailed, setLeaveFailed] = useState(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Browser history may restore this page after pagehide closed its sessions.
+  useEffect(() => {
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) setTiles(({ next }) => ({ ids: [next], next: next + 1 }));
+    };
+    window.addEventListener("pageshow", restore);
+    return () => window.removeEventListener("pageshow", restore);
+  }, []);
+  const enabled =
+    projectSetting.enabled && projectSetting.projectId === projectId && !projectSettingQuery.error;
+  const canAdd = enabled && runId !== undefined && !props.sessionId;
+  const visible = canAdd ? tiles : tiles.slice(0, 1);
+
+  const closeTile = (id: number) => {
+    setTiles(({ ids, next }) =>
+      ids.length === 1
+        ? { ids: [next], next: next + 1 }
+        : { ids: ids.filter((value) => value !== id), next },
+    );
+  };
+  return (
+    <div className="space-y-2">
+      {canAdd && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-muted-foreground">{gt`Open up to four views. Give each host the session code on their tile.`}</span>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={tiles.length >= MAX_VIEWING_TILES}
+            onClick={() => {
+              setTiles((previous) =>
+                previous.ids.length < MAX_VIEWING_TILES
+                  ? { ids: [...previous.ids, previous.next], next: previous.next + 1 }
+                  : previous,
+              );
+            }}
+          >{gt`Add view`}</Button>
+        </div>
+      )}
+      {leaveFailed && (
+        <p
+          role="alert"
+          className="text-xs text-destructive"
+        >{gt`A view closed locally, but the server did not confirm it. Ask the host to stop sharing that session.`}</p>
+      )}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] gap-2">
+        {visible.map((id, index) => (
+          <LiveViewingTile
+            key={JSON.stringify([id, enabled])}
+            {...props}
+            {...setting}
+            tileNumber={id}
+            primary={index === 0}
+            multiple={visible.length > 1}
+            revocations={revocations}
+            onRevoke={onRevoke}
+            onClose={() => closeTile(id)}
+            onLeaveFailed={() => setLeaveFailed(true)}
+          />
+        ))}
+      </div>
+      {enabled && <LiveViewingActivityPanel entries={props.activityEntries ?? []} />}
+      {enabled && runId && canManageLiveViewingProject(actorRoles) && (
+        <LiveViewingPublisher environmentId={environmentId} projectId={projectId} runId={runId} />
+      )}
+      {enabled && runId && canRevokeLiveViewingViewer(actorRoles) && (
+        <RunViewerAccess
+          environmentId={environmentId}
+          projectId={projectId}
+          runId={runId}
+          onRevoked={onRevoke}
+        />
+      )}
+    </div>
+  );
+}
+
+interface TileProps
+  extends LiveViewingViewerPanelConnectedProps, ReturnType<typeof useViewingSetting> {
+  readonly primary: boolean;
+  readonly multiple: boolean;
+  readonly tileNumber: number;
+  readonly revocations: ReadonlyMap<SteeringAuthorId, number>;
+  readonly onRevoke: (viewerId: SteeringAuthorId) => void;
+  readonly onClose: () => void;
+  readonly onLeaveFailed: () => void;
+}
+
+function LiveViewingTile(props: TileProps) {
+  const { projectSetting, projectSettingQuery, revocations, onLeaveFailed } = props;
+  const registry = useContext(RegistryContext);
+  const {
+    environmentId,
+    projectId,
+    runId,
+    sessionId = null,
+    activityEntries = [],
+    actorRoles,
+    nowMs,
+    staleTimeoutMs = DEFAULT_CLIENT_FRAME_STALE_MS,
+  } = props;
+
+  const [startedSession, setStartedSession] = useState<LiveViewingSessionView | null>(null);
+  const gt = useGT();
+  const [retry, setRetry] = useState(0);
+  const [blockedAt, setBlockedAt] = useState<number | null>(null);
+  const [revocationsAtStart, setRevocationsAtStart] = useState(0);
+  const lifetime = useRef<{ sessionId: LiveViewingSessionId | null } | null>(null);
+  const leave = useStableCallback((id: LiveViewingSessionId) => {
+    void fetchLiveViewing(
+      environmentId,
+      FACTORY_LIVE_VIEWING_HTTP_PREFIX + "/sessions/" + encodeURIComponent(id) + "/leave",
+      {
+        method: "POST",
+        keepalive: true,
+        signal: AbortSignal.timeout(5000),
+      },
+    )
+      .then((response) => {
+        if (!response.ok && response.status !== 410 && response.status !== 404) onLeaveFailed();
+      })
+      .catch(onLeaveFailed);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Each tile owns only sessions it created, never an externally attached session.
+  useEffect(() => {
+    const owner: { sessionId: LiveViewingSessionId | null } = { sessionId: null };
+    lifetime.current = owner;
+    const close = () => {
+      lifetime.current = null;
+      if (owner.sessionId) leave(owner.sessionId);
+      owner.sessionId = null;
+    };
+    window.addEventListener("pagehide", close);
+    return () => {
+      window.removeEventListener("pagehide", close);
+      close();
+    };
+  }, [leave]);
+  const [sseUpdate, setSseUpdate] = useState<LiveViewingSseUpdate | null>(null);
+  const [localStreamOverride, setLocalStreamOverride] =
+    useState<LiveViewingLocalStreamOverride | null>(null);
+  const [staleFrameKey, setStaleFrameKey] = useState<string | null>(null);
+
   const effectiveSessionId = sessionId ?? startedSession?.sessionId ?? null;
 
   const sessionQuery = useEnvironmentQuery(
@@ -938,108 +1230,198 @@ function LiveViewingViewerPanelConnectedBody(props: LiveViewingViewerPanelConnec
   );
 
   const refreshSessionRef = useRef(sessionQuery.refresh);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest sessionQuery.refresh callback accessible to the mounted EventSource error listener without reconnecting
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest sessionQuery.refresh callback accessible to the mounted SSE error listener without reconnecting
   useEffect(() => {
     refreshSessionRef.current = sessionQuery.refresh;
   }, [sessionQuery.refresh]);
 
+  const accessLost =
+    blockedAt !== null && !(sessionQuery.isSuccess && sessionQuery.dataUpdatedAt > blockedAt);
+  const queried = sessionQuery.data?.session ?? startedSession;
+  const revoked = queried && (revocations.get(queried.viewerId) ?? 0) > revocationsAtStart;
+  const queryError = projectSettingQuery.error ?? sessionQuery.error;
+  const mismatch =
+    projectSetting.projectId !== projectId ||
+    (queried !== null &&
+      (queried.sessionId !== effectiveSessionId ||
+        queried.projectId !== projectId ||
+        (runId !== undefined && queried.runId !== runId)));
+  const activeSseUpdate = sseUpdate?.sessionId === effectiveSessionId ? sseUpdate : null;
+  const streamed = activeSseUpdate?.session;
+  const baseSession =
+    !projectSetting.enabled || mismatch || queryError || accessLost || !queried
+      ? null
+      : revoked
+        ? { ...queried, state: "revoked" as const, lastFrame: null, endReason: null }
+        : !streamed || preferCurrentSession(queried, streamed)
+          ? queried
+          : streamed;
   const streamUrl =
-    projectSetting.enabled && effectiveSessionId !== null
-      ? liveViewingSessionStreamUrl(effectiveSessionId, baseUrl)
+    baseSession && !ended(baseSession)
+      ? liveViewingSessionStreamUrl(baseSession.sessionId) + (retry ? `?retry=${retry}` : "")
       : null;
+  const streamRunId = queried?.runId;
+  const viewerId = queried?.viewerId;
+  const grantId = queried?.grantId;
 
-  // R2-S4-12: Subscribe to EventSource SSE stream with explicit `error` handling that transitions
-  // to `reconnecting`, refreshes `getSessionState`, and escalates to `disconnected_fallback`.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the live-viewing EventSource SSE stream and closes it on cleanup
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to authenticated session events and cancel pending reads on cleanup
   useEffect(() => {
-    if (streamUrl === null || effectiveSessionId === null || typeof EventSource === "undefined") {
-      return;
-    }
-
-    const source = new EventSource(streamUrl);
+    if (!streamUrl || !effectiveSessionId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number | undefined;
     let consecutiveErrors = 0;
-
-    const handleEvent = (event: Event) => {
-      const message = event as MessageEvent<unknown>;
-      const nextSession = parseLiveViewingSseSession(message.data);
-      if (nextSession === null) return;
+    const handleSession = (data: string) => {
+      const nextSession = parseLiveViewingSseSession(data);
+      if (
+        signal.aborted ||
+        !nextSession ||
+        nextSession.sessionId !== effectiveSessionId ||
+        nextSession.projectId !== projectId ||
+        nextSession.viewerId !== viewerId ||
+        nextSession.grantId !== grantId ||
+        nextSession.runId !== streamRunId ||
+        (!ended(nextSession) &&
+          nextSession.lastFrame &&
+          nextSession.lastFrame.captureSourceId !== nextSession.authorizedCaptureSourceId)
+      )
+        return;
       consecutiveErrors = 0;
       setLocalStreamOverride(null);
-      setSseUpdate((previous) => ({
-        sessionId: effectiveSessionId,
-        session: nextSession,
-        revision: (previous?.sessionId === effectiveSessionId ? previous.revision : 0) + 1,
-      }));
-      if (nextSession.state === "revoked" || nextSession.state === "disabled_by_project") {
-        source.close();
-      }
+      setSseUpdate((previous) =>
+        previous && preferCurrentSession(previous.session, nextSession)
+          ? previous
+          : {
+              sessionId: effectiveSessionId,
+              session: nextSession,
+            },
+      );
+      if (ended(nextSession)) controller.abort();
     };
 
-    const handleError = () => {
-      consecutiveErrors += 1;
+    const connect = async () => {
+      try {
+        await readLiveViewingStream(environmentId, streamUrl, signal, handleSession);
+      } catch (error) {
+        if (signal.aborted) return;
+        if (isViewingAccessLost(error)) {
+          controller.abort();
+          setBlockedAt(Date.now());
+          setSseUpdate(null);
+          return;
+        }
+      }
+      if (signal.aborted) return;
       refreshSessionRef.current();
-      const nextState: "reconnecting" | "disconnected_fallback" =
-        consecutiveErrors >= MAX_SSE_RECONNECT_ERRORS ? "disconnected_fallback" : "reconnecting";
+      const retrying = ++consecutiveErrors < MAX_SSE_RECONNECT_ERRORS;
       setLocalStreamOverride({
         sessionId: effectiveSessionId,
-        state: nextState,
+        state: retrying ? "reconnecting" : "disconnected_fallback",
       });
-      if (consecutiveErrors >= MAX_SSE_RECONNECT_ERRORS) {
-        source.close();
-      }
+      if (retrying) timer = window.setTimeout(connect, 1_000 * consecutiveErrors);
     };
-
-    for (const eventName of LIVE_VIEWING_SSE_EVENT_NAMES) {
-      source.addEventListener(eventName, handleEvent);
-    }
-    source.addEventListener("error", handleError);
-
+    void connect();
     return () => {
-      for (const eventName of LIVE_VIEWING_SSE_EVENT_NAMES) {
-        source.removeEventListener(eventName, handleEvent);
-      }
-      source.removeEventListener("error", handleError);
-      source.close();
+      controller.abort();
+      window.clearTimeout(timer);
     };
-  }, [effectiveSessionId, streamUrl]);
+  }, [environmentId, effectiveSessionId, streamUrl, projectId, viewerId, grantId, streamRunId]);
 
-  const activeSseUpdate =
-    projectSetting.enabled &&
-    effectiveSessionId !== null &&
-    sseUpdate?.sessionId === effectiveSessionId
-      ? sseUpdate
+  const frame =
+    baseSession && !ended(baseSession) && canRenderFallbackFrame(baseSession, baseSession.lastFrame)
+      ? baseSession.lastFrame
+      : null;
+  const framePath =
+    frame && effectiveSessionId
+      ? `${liveViewingSessionLastFrameUrl(effectiveSessionId)}?format=binary&seq=${frame.frameSeq}&sha=${frame.contentSha256.slice(0, 12)}`
+      : null;
+  const sourceKey =
+    frame && JSON.stringify([effectiveSessionId, grantId, viewerId, frame.captureSourceId]);
+  const frameKey =
+    frame &&
+    JSON.stringify([
+      sourceKey,
+      framePath,
+      frame.contentSha256,
+      frame.byteLength,
+      frame.mimeType,
+      frame.width,
+      frame.height,
+      retry,
+    ]);
+  const [playback, setPlayback] = useState<{
+    sourceKey: string;
+    room: string | null;
+    key: string;
+    url: string | null;
+    frame: LiveViewingFrameMeta;
+  } | null>(null);
+  if (playback && playback.sourceKey !== sourceKey) setPlayback(null);
+  const latestFrame = useEffectEvent(() => frame);
+  const ownedUrl = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the last displayed frame when authorization or source changes
+  useEffect(() => {
+    if (!sourceKey) return;
+    return () => {
+      if (ownedUrl.current) URL.revokeObjectURL(ownedUrl.current);
+      ownedUrl.current = null;
+    };
+  }, [sourceKey]);
+  // Retain the previous verified frame and its own timestamp during a same-source download.
+  const current =
+    frame &&
+    playback?.sourceKey === sourceKey &&
+    (playback.key === frameKey ||
+      (playback.url &&
+        (baseSession?.state === "active" ||
+          baseSession?.state === "reconnecting" ||
+          baseSession?.state === "disconnected_fallback") &&
+        playback.frame.frameSeq < frame.frameSeq))
+      ? playback
       : null;
 
-  const baseSession: LiveViewingSessionView | null = projectSetting.enabled
-    ? (activeSseUpdate?.session ?? sessionQuery.data?.session ?? startedSession ?? null)
-    : null;
-
+  // A fresh announcement cannot extend the lifetime of an older frame still on screen.
+  const displaySession =
+    baseSession && current?.url && current.key !== frameKey
+      ? { ...baseSession, lastFrame: current.frame }
+      : baseSession;
   const currentFrameKey =
-    baseSession !== null && baseSession.state === "active" && baseSession.lastFrame !== null
-      ? `${baseSession.sessionId}:${baseSession.lastFrame.capturedAtMs}:${baseSession.lastFrame.frameSeq}`
+    displaySession !== null &&
+    displaySession.state === "active" &&
+    displaySession.lastFrame !== null
+      ? `${displaySession.sessionId}:${displaySession.lastFrame.capturedAtMs}:${displaySession.lastFrame.frameSeq}`
       : null;
 
+  const capturedAt = displaySession?.lastFrame?.capturedAtMs;
   // R2-S4-12: Client-side staleness watchdog based on `lastFrame.capturedAtMs`.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms a client-side staleness watchdog timer on active live frames
   useEffect(() => {
-    if (currentFrameKey === null || nowMs !== undefined || staleTimeoutMs <= 0) {
+    if (
+      currentFrameKey === null ||
+      capturedAt === undefined ||
+      nowMs !== undefined ||
+      staleTimeoutMs <= 0
+    ) {
       return;
     }
-    const timer = window.setTimeout(() => {
-      setStaleFrameKey(currentFrameKey);
-    }, staleTimeoutMs);
+    const timer = window.setTimeout(
+      () => {
+        setStaleFrameKey(currentFrameKey);
+      },
+      Math.max(0, Math.min(staleTimeoutMs, capturedAt + staleTimeoutMs - Date.now())),
+    );
     return () => {
       window.clearTimeout(timer);
     };
-  }, [currentFrameKey, nowMs, staleTimeoutMs]);
+  }, [currentFrameKey, capturedAt, nowMs, staleTimeoutMs]);
 
   const isStaleByClock =
-    baseSession !== null &&
-    baseSession.state === "active" &&
-    baseSession.lastFrame !== null &&
+    displaySession !== null &&
+    displaySession.state === "active" &&
+    displaySession.lastFrame !== null &&
     nowMs !== undefined &&
     staleTimeoutMs > 0 &&
-    nowMs - baseSession.lastFrame.capturedAtMs >= staleTimeoutMs;
+    nowMs - displaySession.lastFrame.capturedAtMs >= staleTimeoutMs;
   const isStaleByTimer = currentFrameKey !== null && staleFrameKey === currentFrameKey;
 
   const activeLocalOverride =
@@ -1048,88 +1430,146 @@ function LiveViewingViewerPanelConnectedBody(props: LiveViewingViewerPanelConnec
       : null;
 
   const session: LiveViewingSessionView | null = (() => {
-    if (baseSession === null) return null;
-    if (baseSession.state === "revoked" || baseSession.state === "disabled_by_project") {
-      return baseSession;
+    if (displaySession === null) return null;
+    if (displaySession.state === "revoked" || displaySession.state === "disabled_by_project") {
+      return displaySession;
     }
-    if (activeLocalOverride !== null) {
+    if (
+      activeLocalOverride !== null &&
+      (displaySession.state === "active" ||
+        displaySession.state === "frozen_not_updating" ||
+        displaySession.state === "reconnecting" ||
+        displaySession.state === "disconnected_fallback")
+    ) {
       return {
-        ...baseSession,
+        ...displaySession,
         state: activeLocalOverride,
-        ...(baseSession.lastFrame !== null
-          ? { lastFrame: { ...baseSession.lastFrame, isFallbackFrame: true } }
+        ...(displaySession.lastFrame !== null
+          ? { lastFrame: { ...displaySession.lastFrame, isFallbackFrame: true } }
           : {}),
       };
     }
     if (isStaleByClock || isStaleByTimer) {
       return {
-        ...baseSession,
+        ...displaySession,
         state: "disconnected_fallback",
-        ...(baseSession.lastFrame !== null
-          ? { lastFrame: { ...baseSession.lastFrame, isFallbackFrame: true } }
+        ...(displaySession.lastFrame !== null
+          ? { lastFrame: { ...displaySession.lastFrame, isFallbackFrame: true } }
           : {}),
       };
     }
-    return baseSession;
+    return displaySession;
   })();
 
-  const lastFrameDataUrl =
-    projectSetting.enabled &&
-    session !== null &&
-    session.state !== "revoked" &&
-    session.state !== "disabled_by_project" &&
-    session.lastFrame !== null
-      ? `${liveViewingSessionLastFrameUrl(session.sessionId, baseUrl)}?seq=${session.lastFrame.frameSeq}&sha=${encodeURIComponent(session.lastFrame.contentSha256.slice(0, 12))}${activeSseUpdate !== null ? `&v=${activeSseUpdate.revision}` : ""}`
-      : null;
+  const offline =
+    activeLocalOverride !== null ||
+    baseSession?.state === "reconnecting" ||
+    baseSession?.state === "disconnected_fallback";
+  const verified = current?.key === frameKey && !!current?.url;
+  const isStale = useEffectEvent(() => isStaleByTimer || isStaleByClock);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetch only the current authorized frame and cancel stale reads
+  useEffect(() => {
+    const requested = latestFrame();
+    if (!sourceKey || !frameKey || !framePath || !requested || verified) return;
+    const controller = new AbortController();
+    let room: string | null = null;
+    const display = (blob: Blob | null) => {
+      if (controller.signal.aborted) return;
+      if (ownedUrl.current) URL.revokeObjectURL(ownedUrl.current);
+      ownedUrl.current = blob && URL.createObjectURL(blob);
+      setPlayback({ sourceKey, room, key: frameKey, url: ownedUrl.current, frame: requested });
+    };
+    void readLiveViewingFrame(environmentId, framePath, requested, controller.signal, (id) => {
+      room = id;
+    })
+      .then(display)
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        if (isViewingAccessLost(error)) {
+          setBlockedAt(Date.now());
+          setSseUpdate(null);
+        } else if (!ownedUrl.current || (!offline && !isStale())) {
+          display(null);
+        }
+      });
+    return () => controller.abort();
+  }, [environmentId, sourceKey, frameKey, framePath, offline, verified]);
 
   const handleToggleProjectEnabled = async (enabled: boolean) => {
     const result = await setLiveViewingProjectEnabled(registry, environmentId, {
       projectId,
       enabled,
     });
-    if (!enabled) {
+    if (!enabled && AsyncResult.isSuccess(result)) {
       setStartedSession(null);
-      setStartedGrant(null);
+      setSseUpdate(null);
       setLocalStreamOverride(null);
     }
     projectSettingQuery.refresh();
     sessionQuery.refresh();
     if (AsyncResult.isFailure(result)) {
-      throw new Error(formatLiveViewingRpcFailure(result.cause));
+      throw new Error(gt`Change unconfirmed. Check your permissions and connection, then retry.`);
     }
     if (!AsyncResult.isSuccess(result)) {
       throw new Error("Live viewing project setting update did not complete.");
     }
   };
 
-  const handleStartWatching = async () => {
-    if (runId === undefined || !projectSetting.enabled) return;
+  const handleStartWatching = async (networkPath: LiveViewingNetworkPath) => {
+    const owner = lifetime.current;
+    if (!owner || runId === undefined || !projectSetting.enabled) return;
     const grantResult = await issueLiveViewingViewerGrant(registry, environmentId, {
       projectId,
       runId,
-      networkPath: "local",
+      networkPath,
     });
     if (AsyncResult.isFailure(grantResult)) {
-      throw new Error(formatLiveViewingRpcFailure(grantResult.cause));
+      throw new Error(gt`Ask an owner or operator to allow viewing for this run, then retry.`);
     }
     if (!AsyncResult.isSuccess(grantResult)) {
       throw new Error("Live viewing grant request did not complete.");
     }
+    if (lifetime.current !== owner) return;
     const grant = grantResult.value.grant;
-    setStartedGrant(grant);
+    if (
+      grant.projectId !== projectId ||
+      grant.runId !== runId ||
+      grant.networkPath !== networkPath ||
+      grant.expiresAtMs <= (nowMs ?? Date.now())
+    ) {
+      throw new Error(gt`This viewing grant is no longer valid. Start again to request a new one.`);
+    }
 
     const startResult = await startLiveViewingSession(registry, environmentId, {
       grantId: grant.grantId,
       accessToken: grant.accessToken,
-      captureSourceId: DEFAULT_CAPTURE_SOURCE_ID,
+      // A fresh slot for the host's explicit selection. The viewer cannot choose a hardware display.
+      captureSourceId: CaptureSourceId.make("host-selected:" + grant.grantId),
     });
     if (AsyncResult.isFailure(startResult)) {
-      throw new Error(formatLiveViewingRpcFailure(startResult.cause));
+      throw new Error(
+        gt`Could not start the session. Check your access and try again for a fresh grant.`,
+      );
     }
     if (!AsyncResult.isSuccess(startResult)) {
       throw new Error("Live viewing session start did not complete.");
     }
-    setStartedSession(startResult.value.session);
+    const created = startResult.value.session;
+    if (
+      created.projectId !== projectId ||
+      created.runId !== runId ||
+      created.grantId !== grant.grantId ||
+      created.viewerId !== grant.viewerId ||
+      created.networkPath !== networkPath
+    )
+      throw new Error(gt`The viewing session did not match this request.`);
+    if (lifetime.current !== owner) {
+      if (!ended(created)) leave(created.sessionId);
+      return;
+    }
+    owner.sessionId = ended(created) ? null : created.sessionId;
+    setRevocationsAtStart(revocations.get(created.viewerId) ?? 0);
+    setStartedSession(created);
     sessionQuery.refresh();
   };
 
@@ -1143,7 +1583,7 @@ function LiveViewingViewerPanelConnectedBody(props: LiveViewingViewerPanelConnec
     });
     sessionQuery.refresh();
     if (AsyncResult.isFailure(result)) {
-      throw new Error(formatLiveViewingRpcFailure(result.cause));
+      throw new Error(gt`Change unconfirmed. Check your permissions and connection, then retry.`);
     }
     if (!AsyncResult.isSuccess(result)) {
       throw new Error("Capture source authorization did not complete.");
@@ -1151,39 +1591,103 @@ function LiveViewingViewerPanelConnectedBody(props: LiveViewingViewerPanelConnec
   };
 
   const handleRevokeViewer = async (viewerId: SteeringAuthorId) => {
+    if (!session) return;
     const result = await revokeLiveViewingViewer(registry, environmentId, {
       projectId,
-      ...(runId !== undefined ? { runId } : {}),
+      runId: session.runId,
       viewerId,
     });
     sessionQuery.refresh();
     if (AsyncResult.isFailure(result)) {
-      throw new Error(formatLiveViewingRpcFailure(result.cause));
+      throw new Error(gt`Change unconfirmed. Check your permissions and connection, then retry.`);
     }
     if (!AsyncResult.isSuccess(result)) {
       throw new Error("Viewer revocation did not complete.");
     }
+    props.onRevoke(viewerId);
   };
 
-  const queryError = projectSettingQuery.error ?? sessionQuery.error;
-
+  if (queryError || mismatch || accessLost)
+    return (
+      <div role="alert" className="space-y-2">
+        {(props.multiple || startedSession) && (
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={props.onClose}
+          >{gt`Close view ${{ number: props.tileNumber }}`}</Button>
+        )}
+        <p>{gt`Viewing access could not be verified. Playback is hidden. Check your connection and run access.`}</p>
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => {
+            projectSettingQuery.refresh();
+            sessionQuery.refresh();
+          }}
+        >{gt`Retry`}</Button>
+      </div>
+    );
+  if (!projectSettingQuery.data && projectSettingQuery.isPending)
+    return <p role="status">{gt`Checking project access…`}</p>;
+  if (projectSetting.enabled && effectiveSessionId && !session)
+    return <p role="status">{gt`Checking viewing session…`}</p>;
+  const retryConnection = () => {
+    if (canStartFresh(session)) {
+      setStartedSession(null);
+      setLocalStreamOverride(null);
+      setSseUpdate(null);
+    } else {
+      if (session) setLocalStreamOverride({ sessionId: session.sessionId, state: "reconnecting" });
+      sessionQuery.refresh();
+    }
+    setRetry((n) => n + 1);
+  };
   return (
-    <LiveViewingViewerPanel
-      projectSetting={projectSetting}
-      session={session}
-      grant={startedGrant}
-      lastFrameDataUrl={lastFrameDataUrl}
-      queryError={queryError}
-      activityEntries={activityEntries}
-      canManageProjectSetting={canManageLiveViewingProject(actorRoles)}
-      canAuthorizeSource={canAuthorizeLiveViewingSource(actorRoles)}
-      canRevokeViewer={canRevokeLiveViewingViewer(actorRoles)}
-      canStartWatching={projectSetting.enabled && runId !== undefined && session === null}
-      onToggleProjectEnabled={handleToggleProjectEnabled}
-      onAuthorizeCaptureSource={handleAuthorizeCaptureSource}
-      onRevokeViewer={handleRevokeViewer}
-      onStartWatching={handleStartWatching}
-      {...(nowMs !== undefined ? { nowMs } : {})}
-    />
+    <div className="min-w-0 space-y-2" data-testid={`lv-tile-${props.tileNumber}`}>
+      {projectSetting.enabled && runId && !sessionId && (
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <h3 className="font-medium">
+            {gt`View ${{ number: props.tileNumber }}`}
+            {startedSession && (
+              <>
+                {" "}
+                · <code>{startedSession.sessionId.slice(-8)}</code>
+              </>
+            )}
+          </h3>
+          {(props.multiple || startedSession) && (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={props.onClose}
+            >{gt`Close view ${{ number: props.tileNumber }}`}</Button>
+          )}
+        </div>
+      )}
+      <LiveViewingViewerPanel
+        hideActivity
+        projectSetting={projectSetting}
+        session={session}
+        {...(sessionId === null || !canStartFresh(session) ? { onRetry: retryConnection } : {})}
+        {...(current?.url && current.room ? { video: { environmentId, room: current.room } } : {})}
+        lastFrameDataUrl={current?.url ?? null}
+        queryError={
+          current?.url === null
+            ? gt`Could not verify this frame. Waiting for the next frame.`
+            : null
+        }
+        activityEntries={activityEntries}
+        canManageProjectSetting={props.primary && canManageLiveViewingProject(actorRoles)}
+        canAuthorizeSource={!startedSession && canAuthorizeLiveViewingSource(actorRoles)}
+        canRevokeViewer={!startedSession && canRevokeLiveViewingViewer(actorRoles)}
+        canStartWatching={projectSetting.enabled && runId !== undefined && session === null}
+        onToggleProjectEnabled={handleToggleProjectEnabled}
+        onAuthorizeCaptureSource={handleAuthorizeCaptureSource}
+        onRevokeViewer={handleRevokeViewer}
+        onStartWatching={handleStartWatching}
+        {...(nowMs !== undefined ? { nowMs } : {})}
+      />
+    </div>
   );
 }

@@ -47,7 +47,7 @@ const sampleStill: AmbientSnapshot = {
   frameSha256: SHA,
   bytes: 512_000,
   mimeType: TrimmedNonEmptyString.make("image/png"),
-  expiresAtMs: 1_700_604_830_000,
+  expiresAtMs: 4_102_444_800_000,
   contentPath: TrimmedNonEmptyString.make("/api/factory/snapshots/snap%3A1/content"),
 };
 
@@ -66,6 +66,28 @@ describe("AmbientSnapshotsStrip (B2-1)", () => {
     await expect
       .element(screen.getByTestId("ambient-still-timestamp-snap:1"))
       .toHaveTextContent("2023-11-14 22:13:50 UTC");
+  });
+
+  it("hides stale, foreign and redirected snapshots before an image can load", async () => {
+    await using screen = await render(
+      <AmbientSnapshotsStrip
+        usage={baseUsage}
+        config={baseConfig}
+        snapshots={[
+          { ...sampleStill, expiresAtMs: 1_700_604_830_000 },
+          { ...sampleStill, runId: FactoryRunId.make("run:other") },
+          { ...sampleStill, projectId: ProjectId.make("other") },
+          {
+            ...sampleStill,
+            contentPath: TrimmedNonEmptyString.make("https://invalid.example/image"),
+          },
+        ]}
+      />,
+    );
+    expect(screen.container.querySelector("img")).toBeNull();
+    expect(screen.getByRole("status").element().textContent).toContain(
+      "mismatched snapshots hidden",
+    );
   });
 
   it("displays sensitive_surface, unknown_source, and bounds_reached pause notices", async () => {

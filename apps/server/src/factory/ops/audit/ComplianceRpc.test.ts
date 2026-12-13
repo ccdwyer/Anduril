@@ -361,6 +361,40 @@ describe("ComplianceRpc", () => {
           GLOBAL_OPERATOR_SESSION,
         );
         assert.strictEqual(lifted.recovery.mode, "normal");
+
+        const reqB = FactoryRequestId.make("req-b-private");
+        const nextA = FactoryRequestId.make("req-a-next");
+        yield* roles.service.bindRequestProject(reqB, projB);
+        yield* roles.service.bindRequestProject(nextA, projA);
+        yield* recoveryGuard.enterReadOnlyRecovery({
+          backupId: BackupId.make("bkp-mixed"),
+          pendingRequestIds: [reqA, reqB, nextA],
+          missingBlobCount: 3,
+          enteredAtMs: 1000,
+        });
+        const before = yield* service.getRecoveryStatus({}, OPERATOR_SESSION);
+        const reconcileA = (requestId: FactoryRequestId) =>
+          service.markManualReconciliationComplete(
+            { requestId, note: TrimmedNonEmptyString.make("Checked A") },
+            OPERATOR_SESSION,
+          );
+        const first = yield* reconcileA(reqA);
+        const last = yield* reconcileA(nextA);
+        for (const [result, ids] of [
+          [first, [nextA]],
+          [last, []],
+          [before, [reqA, nextA]],
+        ] as const) {
+          assert.deepStrictEqual(result.recovery.pendingReconciliationRequestIds, ids);
+          assert.strictEqual(result.recovery.mode, "read_only_recovery");
+          assert.isNull(result.recovery.restoredFromBackupId);
+          assert.strictEqual(result.recovery.missingBlobCount, 0);
+          assert.isUndefined(result.recovery.enteredAtMs);
+        }
+        const global = yield* service.getRecoveryStatus({}, GLOBAL_OPERATOR_SESSION);
+        assert.deepStrictEqual(global.recovery.pendingReconciliationRequestIds, [reqB]);
+        assert.strictEqual(global.recovery.restoredFromBackupId, "bkp-mixed");
+        assert.strictEqual(global.recovery.missingBlobCount, 3);
       }).pipe(Effect.provide(testLayer));
     },
   );

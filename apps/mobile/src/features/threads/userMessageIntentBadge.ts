@@ -1,4 +1,7 @@
-import type { OrchestrationV2UserMessageInputIntent } from "@t3tools/contracts";
+import type {
+  OrchestrationV2TurnItemStatus,
+  OrchestrationV2UserMessageInputIntent,
+} from "@t3tools/contracts";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -10,10 +13,17 @@ export interface UserMessageIntentBadgePresentation {
 
 export function resolveUserMessageIntentBadge(
   intent: OrchestrationV2UserMessageInputIntent | undefined,
-  unread = false,
+  status?: OrchestrationV2TurnItemStatus,
   resolve: MessageResolver = m,
 ): UserMessageIntentBadgePresentation | null {
-  if (unread && (intent === "steer" || intent === "promoted_queued_to_steer")) {
+  // The turn ended first: Stop dropped it, or factory routing carries it to a later turn.
+  if (status === "cancelled" && (intent === "steer" || intent === "promoted_queued_to_steer")) {
+    return {
+      label: resolve(msg("Steer · not read in this turn")),
+      accessibilityLabel: resolve(msg("The turn ended before the agent read this steer.")),
+    };
+  }
+  if (status === "pending" && (intent === "steer" || intent === "promoted_queued_to_steer")) {
     return {
       label: resolve(msg("Steer · waiting to be read")),
       accessibilityLabel: resolve(

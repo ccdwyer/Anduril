@@ -18,6 +18,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as OrchestrationEventStore from "../../persistence/OrchestrationEventStore.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
+import { dispatchHash } from "../execution/DispatchIdentity.ts";
+import { isProjectRoot } from "../roles/RequestRoot.ts";
 import { readControlMode } from "../steering/FactoryDrainControl.ts";
 import {
   FactoryThreadRoleRefused,
@@ -126,7 +128,7 @@ const project = (id: string, parent: string | null, root: string) =>
         thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
         created_at, updated_at, payload_json
       ) VALUES (
-        ${id}, 'project', ${id}, 'codex', 'full-access', 'default',
+        ${id}, ${projectId}, ${id}, 'codex', 'full-access', 'default',
         '2026-12-07T18:00:00.000Z', '2026-12-07T18:00:00.000Z', ${JSON.stringify(payload)}
       )
     `;
@@ -271,6 +273,57 @@ it.layer(layerWith(true))("factory thread roles, factory on", (it) => {
       yield* create({ id: "child-5", creationSource: "provider", parent: "stock-5" });
       assert.isUndefined(yield* roleOf("child-5"));
     }),
+  );
+
+  it.effect.each(["open", "drain"] as const)(
+    "keeps a metered builder on the original request during %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const requestId = `pm-${mode}`;
+        yield* setMode("open");
+        yield* create({ id: requestId });
+        const reserve = (dispatchId: string) =>
+          Effect.gen(function* () {
+            yield* sql`INSERT INTO factory_dispatch_outbox
+              (dispatch_id,correlation_id,node_id,step_id,attempt_id,provider_family,model,
+               project_id,request_id,input_digest,status,created_at_ms,updated_at_ms)
+              VALUES (${dispatchId},${requestId},'build','build',${dispatchId},'codex','gpt-5',
+                ${projectId},${requestId},'digest','reserved',0,0)`;
+            return `factory:${dispatchHash({ dispatchId, correlationId: requestId, stepId: "build" })}`;
+          });
+        const id = yield* reserve(`disp-${mode}`);
+        const lookalike = yield* reserve(`user-${mode}`);
+        const other = yield* reserve(`other-${mode}`);
+        yield* setMode(mode);
+        yield* create(
+          { id, creationSource: "server", extra: { createdBy: "system" } },
+          { id: lookalike, creationSource: "web" },
+          {
+            id: other,
+            creationSource: "server",
+            extra: { createdBy: "system", projectId: "other" },
+          },
+        );
+        yield* setMode("open");
+        assert.equal(yield* launchRole(id), "builder");
+        const rows = yield* sql<{ thread_id: string }>`
+          SELECT thread_id FROM factory_thread_roles WHERE request_key=${requestId} AND thread_id<>${requestId}
+        `;
+        assert.deepStrictEqual(
+          rows.map((row) => row.thread_id),
+          [id],
+        );
+        assert.isEmpty(yield* sql`SELECT 1 FROM factory_stock_threads WHERE thread_id=${id}`);
+        yield* project(requestId, null, requestId);
+        yield* project(id, null, id);
+        assert.isTrue(yield* isProjectRoot(sql, requestId, projectId));
+        assert.isFalse(yield* isProjectRoot(sql, id, projectId));
+        if (mode === "open") {
+          yield* project(lookalike, null, lookalike);
+          assert.isTrue(yield* isProjectRoot(sql, lookalike, projectId));
+        }
+      }),
   );
 
   // Fable 02:39: a root the drain refuses gets no row, and stays stock for the ingestor too.

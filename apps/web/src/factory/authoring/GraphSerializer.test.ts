@@ -1,4 +1,5 @@
 import {
+  createIntakeWorkflow,
   PositiveInt,
   ProjectId,
   Sha256Hex,
@@ -22,7 +23,10 @@ import {
   serializeCanvasToDefinition,
   updateCanvasNode,
   updateCanvasNodePosition,
+  workflowDefinitionDigest,
 } from "./GraphSerializer";
+
+import { decodeYamlWorkflow } from "./workflowYaml";
 
 const TRUSTED_SHA = Sha256Hex.make("a".repeat(64));
 
@@ -205,6 +209,44 @@ function makeRichWorkflow(): WorkflowDefinitionV1 {
 }
 
 describe("GraphSerializer (D-3 / D-4 lossless round-trip)", () => {
+  it("round trips sparse layout and literal YAML keys without creating routes or metadata", () => {
+    const original = {
+      ...makeRichWorkflow(),
+      layout: {},
+      extensions: {
+        "audit: enabled\ninjected": [{}, []],
+        "#comment": true,
+        null: "literal",
+      },
+    };
+    const model = loadDefinitionToCanvas(original);
+    expect(serializeCanvasToDefinition(model)).toEqual(original);
+    expect(decodeYamlWorkflow(formatDefinitionExport(original, "yaml"))).toEqual(original);
+    const moved = updateCanvasNodePosition(model, original.entryNodeId, { x: 9, y: 10 });
+    expect(serializeCanvasToDefinition(moved).layout).toEqual({
+      [original.entryNodeId]: { x: 9, y: 10 },
+    });
+  });
+
+  it("keeps display-only positions out of sparse layouts after copying canvas coordinates", () => {
+    const original = { ...makeRichWorkflow(), layout: {} };
+    const model = loadDefinitionToCanvas(original);
+    const copied = {
+      ...model,
+      nodes: model.nodes.map((entry) => ({ ...entry, position: { ...entry.position } })),
+    };
+
+    expect(serializeCanvasToDefinition(copied).layout).toEqual({});
+    const moved = updateCanvasNodePosition(copied, original.entryNodeId, { x: 80, y: 90 });
+    expect(serializeCanvasToDefinition(moved).layout).toEqual({
+      [original.entryNodeId]: { x: 80, y: 90 },
+    });
+    const returned = updateCanvasNodePosition(moved, original.entryNodeId, { x: 80, y: 80 });
+    expect(serializeCanvasToDefinition(returned).layout).toEqual({
+      [original.entryNodeId]: { x: 80, y: 80 },
+    });
+  });
+
   it("preserves 100% of unknown extensions, layout coordinates, immutable nodeIds, and opaque trusted_action refs across load/save round-trip", () => {
     const original = makeRichWorkflow();
     const model = loadDefinitionToCanvas(original);
@@ -280,6 +322,14 @@ describe("GraphSerializer (D-3 / D-4 lossless round-trip)", () => {
       /remove_approval_gate/,
     );
 
+    expect(() =>
+      updateCanvasNode(model, gateId, (node) => ({
+        kind: "step",
+        nodeId: node.nodeId,
+        label: node.label,
+      })),
+    ).toThrow(/permission-checked/);
+
     const removed = removeCanvasNode(model, gateId, { canRemoveApprovalGate: true });
     expect(removed.nodes.some((entry) => entry.nodeId === gateId)).toBe(false);
 
@@ -310,5 +360,54 @@ describe("GraphSerializer (D-3 / D-4 lossless round-trip)", () => {
     const jsonExport = formatDefinitionExport(original, "json");
     expect(yamlExport).toContain("workflowId:");
     expect(jsonExport).toContain('"workflowId": "feature-verified-preview"');
+  });
+
+  it("computes the server's canonical SHA-256 for every graph shape", async () => {
+    // The server is another TypeScript project, so its digest is loaded by URL.
+    const server = new URL(
+      "../../../../server/src/factory/authoring/registry/CanonicalSerializer.ts",
+      import.meta.url,
+    );
+    const { canonicalDefinitionSha256 } = (await import(/* @vite-ignore */ server.href)) as {
+      canonicalDefinitionSha256: (definition: WorkflowDefinitionV1) => string;
+    };
+    const reverseKeys = (value: unknown): unknown =>
+      Array.isArray(value)
+        ? value.map(reverseKeys)
+        : value !== null && typeof value === "object"
+          ? Object.fromEntries(
+              Object.entries(value)
+                .toReversed()
+                .map(([key, entry]) => [key, reverseKeys(entry)]),
+            )
+          : value;
+    const starter = createIntakeWorkflow(ProjectId.make("proj-digest"));
+    const rich = makeRichWorkflow();
+    const shapes = {
+      starter,
+      reordered: {
+        ...starter,
+        nodes: starter.nodes.toReversed(),
+        edges: starter.edges.toReversed(),
+      },
+      rich,
+      keyOrder: reverseKeys(rich) as WorkflowDefinitionV1,
+      unicode: {
+        ...rich,
+        name: TrimmedNonEmptyString.make('Prüfen ✓ 検証 "quoted"\nnext'),
+        description: undefined,
+        extensions: { "x-ü": { b: 1, a: [2, 1.5, null] }, "x-meta": { z: -0, a: 1e21 } },
+      },
+    };
+    const digests = Object.fromEntries(
+      Object.entries(shapes).map(([name, definition]) => {
+        expect(workflowDefinitionDigest(definition), name).toBe(
+          canonicalDefinitionSha256(definition),
+        );
+        return [name, workflowDefinitionDigest(definition)];
+      }),
+    );
+    expect(digests.reordered).not.toBe(digests.starter);
+    expect(digests.keyOrder).toBe(digests.rich);
   });
 });

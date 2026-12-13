@@ -1,0 +1,1291 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { Link, useLocation } from "@tanstack/react-router";
+import {
+  AuthEnvironmentMaintainScope,
+  AuthOrchestrationOperateScope,
+  FactoryRolesError,
+  TrimmedNonEmptyString,
+  type EnvironmentId,
+  type FactoryRolesListProjectMembersResult,
+  type FactoryRequestId,
+  type ProjectId,
+  SteeringAuthorId,
+} from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import * as Schema from "effect/Schema";
+import { useGT } from "gt-react";
+import {
+  ActivityIcon,
+  CheckIcon,
+  CircleIcon,
+  ClockIcon,
+  FactoryIcon,
+  WorkflowIcon,
+} from "lucide-react";
+
+import { useContext, useEffect, useRef, useState } from "react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { Button } from "../../components/ui/button";
+import { useQuietThreadShell } from "../../state/entities";
+import { type EnvironmentQueryView, useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
+import { useEnvironmentProviders } from "../../state/environments";
+import { isWorkflowAuthoringAdmin } from "../authoring/AdminRouteGuard";
+import { PublishRecommendedWorkflow } from "../authoring/IntakeStarter";
+import { factoryRolesEnvironment, setFactoryProjectRole } from "../fleet/fleetRpc";
+import { mobileVerifierFix } from "../intake/MobileVerifierNotice";
+import { StartFactoryRequestLink } from "../ideation/StartFactoryRequest";
+import { memberDisplayName, memberName, memberNameWithId } from "../org/memberName";
+import { useResolvedFactoryProjectRoles } from "../useResolvedFactoryProjectRoles";
+import { RepositorySetup } from "./RepositorySetup";
+import { WebReviewLink, WebVerifierRepair, webPreset } from "./WebVerifierRepair";
+import { WebVerifierSettings } from "./WebVerifierSettings";
+import { MobileVerifierSettings } from "./MobileVerifierSettings";
+import { connectionQueries, saveConnection } from "./connectionRpc";
+import { factoryLocation, isFactoryRoot } from "./factoryLocation";
+
+const isRolesError = Schema.is(FactoryRolesError);
+
+export function MissingProjectOwner() {
+  const gt = useGT();
+  return (
+    <span>{gt`No project owner can receive escalations. Ask a global operator to assign the owner role in Team → Role Policies.`}</span>
+  );
+}
+
+function OwnerAssignment({
+  environmentId,
+  projectId,
+  source,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  source: "team" | "chat" | "workspace";
+}) {
+  const gt = useGT();
+  const identity = useEnvironmentQuery(
+    factoryRolesEnvironment.whoami({ environmentId, input: {} }),
+  );
+  const allowed = useAtomValue(
+    factoryRolesEnvironment.setProjectRole.permissionAtom(environmentId),
+  );
+  const operator = !identity.error && identity.data?.principal.globalOperator;
+  if (operator && !allowed)
+    return gt`This is a read-only connection. Ask the administrator for permission to operate.`;
+  return (
+    <>
+      {operator ? <span>{gt`Assign a project owner first.`}</span> : <MissingProjectOwner />}
+      <Link
+        {...factoryLocation(environmentId, projectId, "team")}
+        hash={operator ? "factory-owner-role" : ""}
+        {...(source !== "workspace" ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+        className="underline"
+      >
+        {source === "team" ? gt`Role Policies` : gt`Team`}
+      </Link>
+    </>
+  );
+}
+
+function BecomeOwner({ environmentId, setup, refresh, title }: SetupProps & { title: string }) {
+  const gt = useGT();
+  const registry = useContext(RegistryContext);
+  const allowed = useAtomValue(
+    factoryRolesEnvironment.setProjectRole.permissionAtom(environmentId),
+  );
+  const identity = useEnvironmentQuery(
+    factoryRolesEnvironment.whoami({ environmentId, input: {} }),
+  );
+  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  const pending = status === "saving" || status === "saved";
+  const { actorId, projectId } = setup;
+  if (!allowed || identity.error || identity.data?.principal.actorId !== actorId) return null;
+  const claim = async () => {
+    if (pending) return;
+    setStatus("saving");
+    try {
+      const result = await setFactoryProjectRole(registry, environmentId, {
+        actorId,
+        projectId,
+        role: "owner",
+        becomeOwner: true,
+      });
+      const member = AsyncResult.isSuccess(result) && result.value.member;
+      setStatus(
+        member &&
+          member.actorId === actorId &&
+          member.projectId === projectId &&
+          member.roles.includes("owner")
+          ? "saved"
+          : "failed",
+      );
+    } catch {
+      setStatus("failed");
+    } finally {
+      identity.refresh();
+      refresh();
+    }
+  };
+  return (
+    <div className="flex w-full flex-wrap items-center gap-2 border-b py-2">
+      <strong className="wrap-anywhere">{title}</strong>
+      <span>{gt`As owner, you can manage access, publish workflows and receive escalations.`}</span>
+      <Button
+        size="compact"
+        disabled={pending}
+        onClick={claim}
+      >{gt`Become owner of this project`}</Button>
+      {status === "saved" && <span role="status">{gt`Refreshing…`}</span>}
+      {status === "failed" && (
+        <span role="alert">{gt`Change unconfirmed. Refresh members before retrying.`}</span>
+      )}
+    </div>
+  );
+}
+
+export function ProjectOwnerCheck({
+  environmentId,
+  projectId,
+  readinessFor,
+  showSetup,
+  projectTitle,
+  startRequestId,
+  submissionFor,
+  inChat = false,
+  boardRoster,
+  refreshTeam,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  readinessFor?: SteeringAuthorId | undefined;
+  showSetup?: boolean;
+  projectTitle?: string | undefined;
+  startRequestId?: string | undefined;
+  submissionFor?: SteeringAuthorId | undefined;
+  inChat?: boolean;
+  boardRoster?: EnvironmentQueryView<FactoryRolesListProjectMembersResult> | undefined;
+  refreshTeam?: () => void;
+}) {
+  const gt = useGT();
+  const query = useEnvironmentQuery(
+    boardRoster
+      ? null
+      : factoryRolesEnvironment.listProjectMembers({
+          environmentId,
+          input: {
+            projectId,
+            ...(readinessFor ? { readinessFor } : {}),
+            ...(submissionFor ? { submissionFor } : {}),
+          },
+        }),
+  );
+  const roster = boardRoster ?? query;
+  const providers = useEnvironmentProviders().get(environmentId);
+  const providersChecking = roster.data?.readiness?.defaultProvider === "checking";
+  const seenProviders = useRef(providers);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Readiness is a server snapshot; refetch it when a provider check lands so "checking" clears without Refresh.
+  useEffect(() => {
+    if (seenProviders.current === providers) return;
+    seenProviders.current = providers;
+    if (providersChecking) roster.refresh();
+  }, [providers, providersChecking, roster]);
+  const owner = roster.data?.members.find(
+    (member) => member.projectId === projectId && member.roles.includes("owner"),
+  );
+  const missingOwner = roster.data && !owner;
+  const viewerOwns = !!owner && owner.actorId === (submissionFor ?? readinessFor);
+  const denied =
+    roster.error && isRolesError(roster.failure) && roster.failure.reason === "not_permitted";
+  const setup = roster.data?.readiness;
+  const offer =
+    !roster.error &&
+    missingOwner &&
+    roster.data?.canBecomeOwner &&
+    setup &&
+    setup.actorId === readinessFor &&
+    setup.projectId === projectId;
+  const submission = roster.data?.submission;
+  const hasRequestAccessCheck =
+    startRequestId && setup && setup.actorId === readinessFor && setup.projectId === projectId;
+  const access = hasRequestAccessCheck
+    ? setup.actions?.queueBuild
+    : submission && submission.actorId === submissionFor && submission.projectId === projectId
+      ? submission.access
+      : undefined;
+  const requestAccess = access && roster.data?.requestAccess;
+  const permissions = [
+    requestAccess?.steer === "role_required" && gt`Steer work`,
+    requestAccess?.approve === "role_required" && gt`Approve decisions`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const unavailable =
+    requestAccess?.steer === "unavailable" || requestAccess?.approve === "unavailable";
+  const warn =
+    (hasRequestAccessCheck || submissionFor) &&
+    !roster.error &&
+    (access !== "allowed" || permissions || unavailable);
+  if (!roster.error && !missingOwner && !showSetup && !warn) return null;
+  return (
+    <div className="flex max-h-[40vh] max-w-full shrink-0 flex-wrap items-start gap-2 overflow-auto border-b px-3 py-1.5 text-xs has-[>details]:block has-[>details]:space-y-2">
+      {offer && (
+        <BecomeOwner
+          key={JSON.stringify(["claim", environmentId, projectId, readinessFor])}
+          environmentId={environmentId}
+          setup={setup}
+          title={projectTitle ?? projectId}
+          refresh={() => {
+            roster.refresh();
+            refreshTeam?.();
+          }}
+        />
+      )}
+      {(roster.error || (missingOwner && !offer)) && (
+        <div
+          role="status"
+          className="flex min-w-0 basis-full flex-wrap items-center gap-2 text-warning"
+        >
+          {denied ? (
+            gt`Refresh members. If access is still blocked, ask a project owner to check Read requests in Role Policies.`
+          ) : roster.error ? (
+            <>
+              {gt`Membership unavailable.`}
+              <Link
+                {...factoryLocation(environmentId, projectId, "team")}
+                className="underline"
+              >{gt`Team`}</Link>
+            </>
+          ) : (
+            <OwnerAssignment
+              environmentId={environmentId}
+              projectId={projectId}
+              source={refreshTeam ? "team" : inChat ? "chat" : "workspace"}
+            />
+          )}
+        </div>
+      )}
+      {warn && (
+        <p role="status" className="min-w-0 basis-full text-warning wrap-anywhere">
+          {permissions || (access === "role_required" && !unavailable) ? (
+            <>
+              {permissions ? (
+                <>
+                  {gt`To start a request, you need ${{ permissions }}.`}{" "}
+                  <Link
+                    {...factoryLocation(environmentId, projectId, "team")}
+                    hash="factory-request-permissions"
+                    {...(submissionFor ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                    className="inline-block max-w-full underline"
+                  >
+                    {gt`Team`} → {gt`Role Policies`}
+                  </Link>
+                  {owner && !viewerOwns && <> · {memberDisplayName(owner) && gt`Project owner`}</>}
+                </>
+              ) : viewerOwns ? (
+                gt`You can draft a brief. To submit it, give yourself submission access in Team → Role Policies.`
+              ) : owner ? (
+                gt`You can draft a brief. Ask a project owner for permission to submit work.`
+              ) : (
+                gt`You can draft a brief but cannot submit it yet.`
+              )}{" "}
+              {owner && !viewerOwns && <strong>{memberNameWithId(owner, gt)}</strong>}
+            </>
+          ) : access === "read_only" ? (
+            gt`This is a read-only connection. Ask the administrator for permission to operate.`
+          ) : roster.isPending ? (
+            gt`Checking project access…`
+          ) : (
+            gt`Permission check unavailable. Refresh or contact the server administrator.`
+          )}
+        </p>
+      )}
+      <Button
+        size="xs"
+        variant="outline"
+        className="order-last float-right"
+        disabled={roster.isPending}
+        onClick={roster.refresh}
+      >{gt`Refresh members`}</Button>
+      {showSetup &&
+        readinessFor &&
+        !roster.error &&
+        (roster.isPending && !setup ? (
+          <span role="status">{gt`Checking project access…`}</span>
+        ) : setup && setup.actorId === readinessFor && setup.projectId === projectId ? (
+          <ProjectSetup
+            key={JSON.stringify([environmentId, projectId, readinessFor])}
+            environmentId={environmentId}
+            setup={setup}
+            roster={roster.data}
+            startRequestId={startRequestId}
+            refresh={roster.refresh}
+          />
+        ) : (
+          <span role="status">{gt`Project setup unavailable. Refresh or check the server version.`}</span>
+        ))}
+    </div>
+  );
+}
+
+type Setup = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;
+
+interface SetupProps {
+  environmentId: EnvironmentId;
+  setup: Setup;
+  refresh: () => void;
+}
+
+function WebVerifierSetup({
+  environmentId,
+  setup,
+  refresh,
+  owner,
+}: SetupProps & { owner: boolean }) {
+  const gt = useGT();
+  const registry = useContext(RegistryContext);
+  const serverAdmin = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
+  const { projectId, webBuildCommand } = setup;
+  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  if (!setup.webVerifier) {
+    const reason = setup.webVerifierDisabledBy;
+    return (
+      <>
+        {(reason === "web" || reason === "both") && gt`Remove T3CODE_FACTORY_WEB_VERIFIER=0.`}{" "}
+        {(reason === "all" || reason === "both") && gt`Set T3CODE_FACTORY_VERIFIERS_ENABLED=1.`}{" "}
+        {serverAdmin
+          ? gt`Then restart the server.`
+          : gt`Ask the server administrator to enable web verification and restart the server.`}
+      </>
+    );
+  }
+  if (setup.webBuild !== "missing") {
+    if (
+      owner &&
+      setup.webBindingUpdatedAtMs !== undefined &&
+      (setup.webBuild === "disabled" || setup.webBuild === "review" || setup.webBuild === "invalid")
+    )
+      return (
+        <WebVerifierRepair
+          key={setup.webBindingUpdatedAtMs}
+          environmentId={environmentId}
+          setup={setup}
+          refresh={refresh}
+        />
+      );
+    if (setup.webBuild === "configured")
+      return owner && setup.webBindingUpdatedAtMs !== undefined ? (
+        <WebVerifierSettings
+          key={setup.webBindingUpdatedAtMs}
+          environmentId={environmentId}
+          setup={setup}
+          refresh={refresh}
+        />
+      ) : (
+        <>
+          {gt`Configured`} {gt`Only a project owner can change web verification settings.`}
+        </>
+      );
+    const status = {
+      disabled: gt`Ask a project owner to enable factory.verifier.web.`,
+      review: (
+        <>
+          {gt`Ask a project owner to review and save the updated factory.verifier.web settings.`}
+          <WebReviewLink environmentId={environmentId} setup={setup} />
+        </>
+      ),
+      invalid: gt`Ask a project owner to set a supported build command and an HTTP or HTTPS preview URL in factory.verifier.web.`,
+      configured: gt`Configured`,
+      unavailable: gt`Could not check the web preset. Refresh or contact the server administrator.`,
+    };
+    return status[setup.webBuild ?? "unavailable"];
+  }
+  if (!owner) return gt`Ask a project owner to configure factory.verifier.web for this project.`;
+  if (!webBuildCommand)
+    return (
+      <>
+        {gt`Add a build script to package.json or a build.mjs file at the project root, then refresh.`}
+        <Button size="xs" variant="outline" onClick={refresh}>{gt`Refresh`}</Button>
+      </>
+    );
+  const busy = status === "saving" || status === "saved";
+  const enable = async () => {
+    if (busy) return;
+    setStatus("saving");
+    try {
+      const result = await saveConnection(registry, environmentId, {
+        projectId,
+        pluginName: TrimmedNonEmptyString.make("factory.verifier.web"),
+        enabled: true,
+        expectedUpdatedAtMs: null,
+        secretBindings: {},
+        config: webPreset(webBuildCommand),
+      });
+      const saved = AsyncResult.isSuccess(result) && result.value.binding;
+      setStatus(
+        saved &&
+          saved.projectId === projectId &&
+          saved.pluginName === "factory.verifier.web" &&
+          saved.enabled
+          ? "saved"
+          : "failed",
+      );
+    } catch {
+      setStatus("failed");
+    } finally {
+      refresh();
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <code>factory.verifier.web</code>
+      <code>{webBuildCommand}</code>
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={busy}
+        onClick={enable}
+      >{gt`Enable web verification`}</Button>
+      {status === "saved" && <span role="status">{gt`Refreshing…`}</span>}
+      {status === "failed" && (
+        <span role="alert">{gt`Save unconfirmed. Refresh and check the connection before retrying.`}</span>
+      )}
+    </div>
+  );
+}
+
+function ProjectSetup({
+  environmentId,
+  setup,
+  refresh,
+  roster,
+  startRequestId,
+  inChat = false,
+}: SetupProps & {
+  roster: FactoryRolesListProjectMembersResult;
+  startRequestId: string | undefined;
+  /** In a request chat: shown only while unfinished setup blocks queueing, and never opened for the viewer. */
+  inChat?: boolean;
+}) {
+  const submitter = roster.members.find(
+    (m) => m.projectId === setup.projectId && m.actorId === roster.submitterId,
+  );
+  const projectOwner = roster.members.find(
+    (m) => m.projectId === setup.projectId && m.roles.includes("owner"),
+  );
+  const gt = useGT();
+  const hash = useLocation({ select: (location) => location.hash });
+  const access = useEnvironmentQuery(factoryRolesEnvironment.whoami({ environmentId, input: {} }));
+  const principal = access.error ? undefined : access.data?.principal;
+  const roles =
+    principal?.actorId === setup.actorId ? (principal.rolesByProject[setup.projectId] ?? []) : [];
+  const owner = roles.includes("owner");
+  const canSaveVerifier = useAtomValue(connectionQueries.save.permissionAtom(environmentId));
+  // Whoever can maintain the server is the administrator: tell them what to set, not whom to ask.
+  const serverAdmin = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
+  const verifierUnavailable =
+    !setup.webVerifier || !setup.webBuild || setup.webBuild === "unavailable";
+  const verifierReadOnly =
+    owner && !canSaveVerifier && !verifierUnavailable && setup.webBuild !== "configured";
+  const globalOperator = principal?.actorId === setup.actorId && principal.globalOperator;
+  const author = globalOperator || isWorkflowAuthoringAdmin(roles);
+  const pendingOwnership = !projectOwner && roster.canBecomeOwner;
+  const confirmFirst = gt`Confirm ownership first.`;
+  const assignOwner = projectOwner ? undefined : gt`Assign a project owner first.`;
+  const panel = useRef<HTMLDetailsElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The asynchronous roster can mount after router hash scrolling.
+  useEffect(() => {
+    if (!panel.current) return;
+    const linked = [
+      "factory-web-verifier",
+      "factory-ios-verifier",
+      "factory-android-verifier",
+      "factory-execution",
+      "factory-proof-storage",
+      "factory-web-preview",
+      "factory-preview-host",
+      "factory-capacity",
+      "factory-repository",
+      "factory-submit-access",
+    ].includes(hash);
+    if (linked || pendingOwnership) panel.current.open = true;
+    if (pendingOwnership) panel.current.parentElement?.scrollTo({ top: 0 });
+    else if (linked) panel.current.querySelector("#" + hash)?.scrollIntoView({ block: "start" });
+  }, [hash, pendingOwnership]);
+  const permissions = [
+    [gt`Queue a build`, setup.actions?.queueBuild],
+    [gt`Publish a preview`, setup.actions?.publishPreview],
+    [gt`Open a pull request`, setup.actions?.openPr],
+    [gt`Deliver a pull request`, setup.actions?.deliverPr],
+  ] as const;
+  const permissionStatus = {
+    allowed: gt`Allowed`,
+    read_only: gt`This is a read-only connection. Ask the administrator for permission to operate.`,
+    role_required: pendingOwnership
+      ? confirmFirst
+      : (assignOwner ??
+        (owner
+          ? gt`Your roles don't include this yet. Grant it in Team → Role Policies.`
+          : gt`Ask a project owner to grant this permission.`)),
+    unavailable: gt`Permission check unavailable. Refresh or contact the server administrator.`,
+  };
+  const storageStatus = {
+    protected: gt`Configured`,
+    permissions: serverAdmin
+      ? gt`Restrict the server state directory to its owner.`
+      : gt`Ask the administrator to restrict the server state directory to its owner.`,
+    inaccessible: serverAdmin
+      ? gt`Restore a writable factory/evidence directory inside server state, without symbolic links.`
+      : gt`Ask the administrator to restore a writable factory/evidence directory inside server state, without symbolic links.`,
+    unavailable: serverAdmin
+      ? gt`Check that the proof storage is private and writable.`
+      : gt`Ask the administrator to verify that the proof storage is private and writable.`,
+  };
+  const previewStatus = {
+    local: serverAdmin
+      ? gt`Previews open only on the server. For remote access, set T3CODE_FACTORY_WEB_PREVIEW_BASE_URL, then restart the server.`
+      : gt`Previews open only on the server. For remote access, ask the administrator to configure T3CODE_FACTORY_WEB_PREVIEW_BASE_URL.`,
+    external: gt`External preview URL configured. Reachability was not tested.`,
+    invalid: serverAdmin
+      ? gt`Set T3CODE_FACTORY_WEB_PREVIEW_BASE_URL to an HTTPS directory without a query or fragment, then restart the server.`
+      : gt`Ask the administrator to set T3CODE_FACTORY_WEB_PREVIEW_BASE_URL to an HTTPS directory without a query or fragment.`,
+  };
+  const workerStatus = {
+    on_demand: gt`The local worker registers on the first build with free build slots. No need to add a worker.`,
+    available: gt`A local build slot is available. This check does not reserve it.`,
+    busy: gt`All local build slots are busy. Refresh after a build finishes.`,
+    inactive: serverAdmin
+      ? gt`Restore an active local worker with a headless build slot.`
+      : gt`Ask the server administrator to restore an active local worker with a headless build slot.`,
+    restricted: serverAdmin
+      ? gt`Allow this project on the local worker.`
+      : gt`Ask the server administrator to allow this project on the local worker.`,
+    unavailable: gt`Could not check worker capacity. Refresh or contact the server administrator.`,
+  };
+  const providerStatus = {
+    configured: gt`Configured`,
+    unassigned: serverAdmin
+      ? gt`Assign your project account in T3CODE_FACTORY_MEMBER_PROVIDERS, then restart the server.`
+      : gt`Ask the server administrator to assign your project account in T3CODE_FACTORY_MEMBER_PROVIDERS.`,
+    ambiguous: serverAdmin
+      ? gt`Several providers match. Select one in T3CODE_FACTORY_MEMBER_PROVIDERS, then restart the server.`
+      : gt`Several providers match. Ask the server administrator to select one in T3CODE_FACTORY_MEMBER_PROVIDERS.`,
+    unsupported: serverAdmin
+      ? gt`Connect a provider that supports the default model and full access in Settings → Providers.`
+      : gt`Ask the server administrator to connect a provider that supports the default model and full access.`,
+    unavailable: gt`Provider list unavailable. Refresh or contact the server administrator.`,
+    checking: gt`Checking providers…`,
+  };
+  const pricing = setup.defaultPricing;
+  const administrator = gt`Server administrator`;
+  const ownerLabel = projectOwner ? memberNameWithId(projectOwner, gt) : gt`Unassigned`;
+  const operator = gt`Global operator`;
+  const ownerName = !projectOwner
+    ? operator
+    : memberDisplayName(projectOwner)
+      ? ownerLabel
+      : gt`Project owner`;
+  const configured = gt`Configured`;
+  const repositoryFix =
+    setup.repositoryIssue === "origin"
+      ? gt`Use a single origin push URL matching the repository.`
+      : setup.repositoryIssue === "branch"
+        ? gt`Choose a local base branch with a commit.`
+        : undefined;
+  const repositoryLink = (
+    <Link
+      {...factoryLocation(environmentId, setup.projectId)}
+      hash="factory-repository"
+      className="underline"
+    >
+      {gt`Review repository settings`}
+    </Link>
+  );
+  const needsBuildRepository =
+    setup.webVerifier &&
+    setup.webBuild === "missing" &&
+    !setup.webBuildCommand &&
+    !setup.repository;
+  const webReady = setup.webVerifier && setup.webBuild === "configured";
+  const required = [
+    {
+      id: "factory-repository",
+      label: gt`Repository and base branch`,
+      blocksQueue: true,
+      ready: setup.repository,
+      responsible: setup.repositoryManaged ? administrator : undefined,
+      detail: owner ? (
+        <>
+          {setup.repositoryManaged && repositoryFix}
+          <RepositorySetup
+            environmentId={environmentId}
+            projectId={setup.projectId}
+            actorId={setup.actorId}
+            canManage={owner}
+            refresh={refresh}
+            webBuildCommand={
+              canSaveVerifier && setup.webVerifier && setup.webBuild === "missing"
+                ? setup.webBuildCommand
+                : undefined
+            }
+          />
+        </>
+      ) : setup.repository ? (
+        configured
+      ) : repositoryFix ? (
+        repositoryFix
+      ) : !setup.repositoryManaged ? (
+        (assignOwner ??
+        gt`Ask a project owner to confirm the repository and base branch on the Board.`)
+      ) : (
+        <>
+          <code>T3CODE_FACTORY_PROJECT_REPOS_JSON</code>{" "}
+          {gt`Set repoPath to the absolute path to the repository root and check baseBranch.`}
+        </>
+      ),
+    },
+    {
+      label: gt`Worktree directory`,
+      blocksQueue: true,
+      ready: setup.worktree,
+      needs: setup.repository,
+      responsible: setup.repositoryManaged ? administrator : undefined,
+      detail: setup.worktree ? (
+        configured
+      ) : owner && !setup.repositoryManaged ? (
+        repositoryLink
+      ) : !setup.repositoryManaged ? (
+        (assignOwner ??
+        gt`Ask a project owner to confirm the worktree directory in the repository settings.`)
+      ) : (
+        <>
+          <code>T3CODE_FACTORY_WORKTREE_ROOT</code>{" "}
+          {gt`Use an absolute path to a dedicated directory outside the repository.`}{" "}
+          {gt`The worktreeRoot setting in T3CODE_FACTORY_PROJECT_REPOS_JSON takes precedence over the server default.`}
+        </>
+      ),
+    },
+    {
+      id: "factory-web-verifier",
+      label: gt`Web verification`,
+      blocksQueue: true,
+      needs: !needsBuildRepository,
+      ready: webReady,
+      responsible:
+        verifierUnavailable || verifierReadOnly || (needsBuildRepository && setup.repositoryManaged)
+          ? administrator
+          : undefined,
+      detail: verifierReadOnly ? (
+        <>
+          {permissionStatus.read_only}
+          {setup.webBuild === "review" && (
+            <WebReviewLink environmentId={environmentId} setup={setup} />
+          )}
+        </>
+      ) : assignOwner && !verifierUnavailable && setup.webBuild !== "configured" ? (
+        assignOwner
+      ) : needsBuildRepository ? (
+        repositoryLink
+      ) : (
+        <WebVerifierSetup
+          key={setup.webBuild}
+          owner={owner && canSaveVerifier}
+          environmentId={environmentId}
+          setup={setup}
+          refresh={refresh}
+        />
+      ),
+    },
+    {
+      label: gt`Default workflow`,
+      blocksQueue: true,
+      ready: typeof setup.workflowVersion === "number",
+      // The recommended workflow takes its web preset from the verifier.
+      needs: webReady || verifierUnavailable,
+      detail: (
+        <>
+          {typeof setup.workflowVersion === "number" ? (
+            <code>factory.intake.triage v{setup.workflowVersion}</code>
+          ) : setup.workflowVersion === null ? (
+            author ? null : (
+              (assignOwner ?? gt`Ask a project owner to publish the recommended workflow.`)
+            )
+          ) : (
+            gt`Could not check the published workflow. Refresh or contact the server administrator.`
+          )}
+          {author && webReady && setup.workflowVersion === null && (
+            <PublishRecommendedWorkflow
+              environmentId={environmentId}
+              projectId={setup.projectId}
+              actorId={setup.actorId}
+              onPublished={refresh}
+            />
+          )}
+          {author && (
+            <Link
+              {...factoryLocation(environmentId, setup.projectId, "designer")}
+              hash="factory-default-workflow"
+              className="underline"
+            >
+              {setup.workflowVersion !== null
+                ? gt`Designer`
+                : webReady
+                  ? gt`Customize workflow`
+                  : gt`Publish the recommended workflow in Designer`}
+            </Link>
+          )}
+        </>
+      ),
+    },
+    {
+      id: "factory-capacity",
+      label: gt`Local build capacity`,
+      // On one machine the coordinator enrolls itself with free headless slots at the first build.
+      ready: setup.localWorker === "available" || setup.localWorker === "on_demand",
+      waiting: setup.localWorker === "busy" ? gt`Waiting for a build slot` : undefined,
+      responsible: setup.localWorker === "busy" ? gt`Waiting` : administrator,
+      detail: (
+        <>
+          {workerStatus[setup.localWorker ?? "unavailable"]}
+          {(owner || globalOperator || roles.includes("operator")) && (
+            <Link
+              {...factoryLocation(environmentId, setup.projectId, "connections")}
+              hash="factory-workers"
+              className="underline"
+            >
+              {setup.localWorker === "on_demand" ? gt`Workers for remote checks` : gt`Workers`}
+            </Link>
+          )}
+        </>
+      ),
+    },
+    {
+      label: gt`Your default provider`,
+      ready: setup.defaultProvider === "configured",
+      responsible: setup.defaultProvider === "checking" ? gt`Waiting` : administrator,
+      detail: providerStatus[setup.defaultProvider ?? "unavailable"],
+    },
+    {
+      label: gt`Default model rates (USD per million tokens)`,
+      ready: !!pricing,
+      responsible: administrator,
+      detail: pricing ? (
+        <span>
+          {gt`Uncached input`} {pricing.inputUsdPer1M} · {gt`Cached input`}{" "}
+          {pricing.cachedInputUsdPer1M} · {gt`Output`} {pricing.outputUsdPer1M}
+        </span>
+      ) : pricing === null ? (
+        serverAdmin ? (
+          gt`Set T3CODE_FACTORY_DEFAULT_MODEL to a model with a known price, then restart the server.`
+        ) : (
+          gt`Ask the server administrator to choose a default model with a known price.`
+        )
+      ) : (
+        gt`Project setup unavailable. Refresh or check the server version.`
+      ),
+    },
+    {
+      label: gt`Project owner`,
+      blocksQueue: true,
+      ready: !!projectOwner,
+      responsible: roster.canBecomeOwner ? setup.actorId : operator,
+      detail: ownerLabel,
+    },
+    {
+      id: "factory-submit-access",
+      label: gt`Someone can submit work`,
+      blocksQueue: true,
+      ready: !!submitter,
+      detail: (
+        <>
+          {submitter ? (
+            <span>
+              {submitter.actorId === projectOwner?.actorId ? ownerName : memberName(submitter, gt)}
+            </span>
+          ) : roster.submitterId === null ? (
+            owner && !pendingOwnership && !assignOwner ? (
+              gt`No one can submit work yet.`
+            ) : (
+              permissionStatus.role_required
+            )
+          ) : (
+            gt`Permission check unavailable. Refresh or contact the server administrator.`
+          )}
+          {!owner && setup.actions?.queueBuild === "role_required" && projectOwner && submitter && (
+            <span>
+              {gt`Ask a project owner to grant this permission.`}{" "}
+              {submitter.actorId !== projectOwner.actorId && ownerName}
+            </span>
+          )}
+          {(owner || setup.actions?.queueBuild === "role_required") && (
+            <Link
+              {...factoryLocation(environmentId, setup.projectId, "team")}
+              hash="factory-submit-access"
+              className="underline"
+            >
+              {owner ? (
+                gt`Review PM submission access`
+              ) : (
+                <>
+                  {gt`Team`} → {gt`Role Policies`}
+                </>
+              )}
+            </Link>
+          )}
+        </>
+      ),
+    },
+    {
+      id: "factory-execution",
+      label: gt`Live execution`,
+      ready: setup.execution,
+      responsible: administrator,
+      detail: setup.execution ? configured : <code>T3CODE_FACTORY_EXECUTION_ENABLED=1</code>,
+    },
+    {
+      id: "factory-proof-storage",
+      label: gt`Local proof storage`,
+      ready: setup.proofStorage === "protected",
+      responsible: administrator,
+      detail: storageStatus[setup.proofStorage ?? "unavailable"],
+    },
+    {
+      id: "factory-web-preview",
+      label: gt`Web preview directory`,
+      ready: setup.webPreview,
+      responsible: administrator,
+      detail: setup.webPreview ? (
+        configured
+      ) : (
+        <>
+          <code>T3CODE_FACTORY_WEB_PREVIEW_DIR</code>{" "}
+          {serverAdmin
+            ? gt`Set it to a directory the server can write to, then restart the server. Check the path for files or broken links.`
+            : gt`Ask the server administrator to choose a directory the server can write to. Check the path for files or broken links.`}
+        </>
+      ),
+    },
+    {
+      id: "factory-preview-host",
+      label: gt`Preview host`,
+      ready: setup.previewHost === "local" || setup.previewHost === "external",
+      responsible: administrator,
+      detail: setup.previewHost
+        ? previewStatus[setup.previewHost]
+        : gt`Project setup unavailable. Refresh or check the server version.`,
+    },
+  ];
+  const remaining = required.filter((item) => !item.ready);
+  const lastWait = remaining.length === 1 && remaining[0]?.waiting;
+  const nextStep =
+    owner &&
+    !pendingOwnership &&
+    remaining.find((item) => !item.responsible && !item.waiting && item.needs !== false);
+  const manages = owner || globalOperator;
+  const startable =
+    !manages &&
+    remaining.length === 0 &&
+    !!startRequestId &&
+    setup.actions?.queueBuild === "allowed";
+  const finishers = manages
+    ? []
+    : [
+        ...new Set(
+          remaining.filter((item) => !item.waiting).map((i) => i.responsible ?? ownerName),
+        ),
+      ];
+  const opensForOwner = !!nextStep;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Opens the native details once for an owner with a step to take; they may close it again. A phone keeps the one-line Next row so the Board stays on screen.
+  useEffect(() => {
+    if (
+      !inChat &&
+      opensForOwner &&
+      panel.current &&
+      window.matchMedia("(min-width: 640px)").matches
+    )
+      panel.current.open = true;
+  }, [opensForOwner, inChat]);
+  const optional = [
+    [gt`Pull requests (optional)`, setup.pullRequests, "T3CODE_FACTORY_GITHUB_PR_ENABLED=1"],
+    [
+      gt`Pull request destination (optional)`,
+      setup.pullRequestTarget,
+      "T3CODE_FACTORY_PROJECT_REPOS_JSON · repo = owner/repository",
+    ],
+  ] as const;
+  if (inChat && remaining.every((item) => item.waiting)) return null;
+  const checklist = (
+    <details ref={panel} className="leading-5 wrap-anywhere">
+      <summary className="cursor-pointer font-medium max-sm:truncate">
+        {startable && <>{gt`Ready to start a request`} · </>}
+        <span className={startable ? "font-normal text-muted-foreground" : undefined}>
+          {gt`Project setup`}
+        </span>{" "}
+        <span className="text-muted-foreground">
+          <span>
+            {required.length - remaining.length}/{required.length}
+          </span>
+          {lastWait ? (
+            <> · {lastWait}</>
+          ) : nextStep ? (
+            <> · {gt`Next: ${{ step: nextStep.label }}`}</>
+          ) : (
+            finishers.length > 0 && <> · {gt`Waiting on ${{ people: finishers.join(", ") }}`}</>
+          )}
+        </span>
+      </summary>
+      <p className="clear-both my-1 text-muted-foreground">
+        {serverAdmin
+          ? gt`This checks configuration without running a build. Restart the server after changing server settings.`
+          : gt`This checks configuration without running a build. Ask the server administrator to restart the server after changing server settings.`}
+      </p>
+      <h3 className="mt-2 font-medium">{gt`Required`}</h3>
+      <dl className="divide-y">
+        {required.map(({ id, label, ready, detail, responsible, waiting }) => (
+          <div
+            key={label}
+            id={id}
+            className="grid gap-x-3 py-2 sm:grid-cols-[minmax(9rem,1fr)_3fr]"
+          >
+            <dt className="flex items-start gap-1.5 font-medium">
+              {ready ? (
+                <CheckIcon className="mt-1 size-3 shrink-0 text-success" aria-label={configured} />
+              ) : waiting ? (
+                <ClockIcon className="mt-1 size-3 shrink-0 text-muted-foreground" aria-hidden />
+              ) : (
+                <CircleIcon
+                  className="mt-1 size-3 shrink-0 text-warning"
+                  aria-label={gt`Setup required`}
+                />
+              )}
+              {label}
+            </dt>
+            <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              {!ready && (
+                <strong className="text-muted-foreground">{responsible ?? ownerName}</strong>
+              )}
+              {pendingOwnership && !ready && !responsible ? confirmFirst : detail}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {startRequestId &&
+        setup.actions?.queueBuild === "allowed" &&
+        required.every((item) => item.ready) && (
+          <StartFactoryRequestLink startRequestId={startRequestId} />
+        )}
+      <h3 className="mt-2 font-medium">{gt`Optional`}</h3>
+      <dl className="divide-y">
+        {!pendingOwnership &&
+          roster.mobileVerifiers &&
+          (["ios", "android"] as const).map((platform) => {
+            const hold = roster.mobileVerifiers?.[platform] ?? null;
+            const serverHold = hold === "server" || hold === "unavailable";
+            return (
+              <div
+                key={platform}
+                id={`factory-${platform}-verifier`}
+                className="grid gap-x-3 py-2 sm:grid-cols-[minmax(9rem,1fr)_3fr]"
+              >
+                <dt>{platform === "ios" ? gt`iOS` : gt`Android`}</dt>
+                <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  {hold && (
+                    <strong className="text-muted-foreground">
+                      {serverHold ? administrator : ownerName}
+                    </strong>
+                  )}
+                  {owner && canSaveVerifier && hold !== "server" && hold !== "unavailable" ? (
+                    <MobileVerifierSettings
+                      environmentId={environmentId}
+                      projectId={setup.projectId}
+                      platform={platform}
+                      hold={hold}
+                      refresh={refresh}
+                    />
+                  ) : hold === "server" && serverAdmin ? (
+                    gt`Set this in the server environment, then restart the server.`
+                  ) : hold && !serverHold && assignOwner ? (
+                    assignOwner
+                  ) : hold ? (
+                    mobileVerifierFix(platform, hold, gt)
+                  ) : (
+                    configured
+                  )}
+                  {hold === "server" && (
+                    <code>
+                      {(setup.webVerifierDisabledBy === "all" ||
+                        setup.webVerifierDisabledBy === "both") &&
+                        "T3CODE_FACTORY_VERIFIERS_ENABLED=1 · "}
+                      T3CODE_FACTORY_{platform.toUpperCase()}_VERIFIER=1
+                    </code>
+                  )}
+                  {/* No device read exists before verify time; never imply one was checked. */}
+                  <span className="basis-full text-muted-foreground">
+                    {platform === "ios" ? gt`Simulator · Not checked` : gt`Emulator · Not checked`}
+                  </span>
+                </dd>
+              </div>
+            );
+          })}
+        {optional.map(([label, enabled, fix]) => (
+          <div key={fix} className="flex flex-wrap justify-between gap-x-3 py-1">
+            <dt>{label}</dt>
+            <dd>
+              {enabled ? (
+                configured
+              ) : (
+                <>
+                  {administrator} · <code>{fix}</code>
+                </>
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-2 font-medium">{gt`Your project permissions`}</p>
+      <p className="text-muted-foreground">{gt`Individual requests can require further approval. GitHub access was not tested.`}</p>
+      <dl className="divide-y">
+        {permissions.map(([label, status]) => (
+          <div key={label} className="flex flex-wrap justify-between gap-x-3 py-1">
+            <dt>{label}</dt>
+            <dd>{permissionStatus[status ?? "unavailable"]}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+  if (!inChat) return checklist;
+  return (
+    <div className="max-h-[40vh] min-w-0 basis-full overflow-auto text-xs">
+      <p role="status" className="text-warning">
+        {remaining.some((item) => item.blocksQueue)
+          ? gt`Work can't be queued until setup is finished.`
+          : gt`You can queue work, but builds won't complete until setup is finished.`}
+      </p>
+      {checklist}
+    </div>
+  );
+}
+
+/** The setup checklist in a request chat, so a member learns what blocks queueing before writing a brief. */
+function ChatProjectSetup({
+  environmentId,
+  projectId,
+  actorId,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  actorId: SteeringAuthorId;
+}) {
+  const roster = useEnvironmentQuery(
+    factoryRolesEnvironment.listProjectMembers({
+      environmentId,
+      input: { projectId, readinessFor: actorId },
+    }),
+  );
+  const setup = roster.error ? undefined : roster.data?.readiness;
+  if (!roster.data || !setup || setup.actorId !== actorId || setup.projectId !== projectId)
+    return null;
+  return (
+    <ProjectSetup
+      key={JSON.stringify([environmentId, projectId, actorId])}
+      environmentId={environmentId}
+      setup={setup}
+      roster={roster.data}
+      startRequestId={undefined}
+      refresh={roster.refresh}
+      inChat
+    />
+  );
+}
+
+export function JoinFactoryLink({ environmentId }: { environmentId: EnvironmentId }) {
+  const gt = useGT();
+  return (
+    <Link
+      to="/settings/access"
+      search={{ machine: environmentId }}
+      hash="factory-join"
+      className="underline"
+    >
+      {gt`Join a Factory project`}
+    </Link>
+  );
+}
+
+function ClaimFirstOwner({
+  environmentId,
+  projectId,
+  desktopHost,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  desktopHost: boolean;
+}) {
+  const gt = useGT();
+  const registry = useContext(RegistryContext);
+  const identity = useEnvironmentQuery(
+    factoryRolesEnvironment.whoami({ environmentId, input: {} }),
+  );
+  const [status, setStatus] = useState<"idle" | "saving" | "failed">("idle");
+  const claim = async () => {
+    if (status === "saving") return;
+    setStatus("saving");
+    try {
+      const result = await setFactoryProjectRole(registry, environmentId, {
+        projectId,
+        actorId: SteeringAuthorId.make("owner"),
+        role: "owner",
+        becomeOwner: true,
+      });
+      setStatus(
+        AsyncResult.isSuccess(result) && result.value.member.roles.includes("owner")
+          ? "idle"
+          : "failed",
+      );
+    } catch {
+      setStatus("failed");
+    } finally {
+      identity.refresh();
+    }
+  };
+  return (
+    <>
+      {desktopHost
+        ? gt`Factory has no owner yet. You opened Anduril in the desktop app that runs this server, so you can take ownership. You become the owner of this project and an administrator of this server who can manage every project on it.`
+        : gt`Factory has no owner yet. This browser opened Anduril from the server’s startup link, so you can take ownership. You become the owner of this project and an administrator of this server who can manage every project on it.`}
+      <span className="mt-3 flex flex-wrap items-center gap-2">
+        <Button size="compact" disabled={status === "saving"} onClick={claim}>
+          {gt`Become the first owner of this project`}
+        </Button>
+        {status === "failed" && (
+          <span role="alert">{gt`Change unconfirmed. Refresh members before retrying.`}</span>
+        )}
+      </span>
+    </>
+  );
+}
+
+export function FactoryAccessIssue({
+  environmentId,
+  projectId,
+  chat,
+  failure,
+  fallback,
+}: {
+  environmentId: EnvironmentId;
+  projectId?: ProjectId;
+  chat?: { projectId: ProjectId; requestId: FactoryRequestId };
+  failure: unknown;
+  fallback: string;
+}) {
+  const gt = useGT();
+  const readOnly = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
+  if (!isRolesError(failure) || failure.reason !== "not_found") return fallback;
+  if (readOnly || failure.signInRequired)
+    return (
+      <>
+        {readOnly
+          ? gt`This is a read-only connection. Ask the administrator for permission to operate.`
+          : gt`Sign in with SSO to check your project access.`}{" "}
+        {chat && (
+          <Link
+            {...factoryLocation(environmentId, chat.projectId, "board", chat.requestId)}
+            className="underline"
+          >
+            {gt`Open Factory workspace`}
+          </Link>
+        )}
+      </>
+    );
+  const desktopHost = failure.initialOwnerOnDesktopHost === true;
+  const claimProject = projectId ?? chat?.projectId;
+  if (failure.initialOwnerRequired && failure.initialOwnerClaim && claimProject)
+    return (
+      <ClaimFirstOwner
+        environmentId={environmentId}
+        projectId={claimProject}
+        desktopHost={desktopHost}
+      />
+    );
+  return failure.initialOwnerRequired ? (
+    failure.initialOwnerRefused ? (
+      desktopHost ? (
+        gt`The server refused T3CODE_FACTORY_INITIAL_OWNER_SUBJECT because it names a shared sign-in, not a person. Set it to the first owner’s identity provider subject, or remove it, restart the desktop app and open this project there.`
+      ) : (
+        gt`The server refused T3CODE_FACTORY_INITIAL_OWNER_SUBJECT because it names a shared sign-in, not a person. Ask the server administrator to set it to the first owner’s identity provider subject, or to remove it and open Factory from the server’s startup link, then restart the server.`
+      )
+    ) : desktopHost ? (
+      gt`Factory has no owner yet. To take ownership, open this project in the Anduril desktop app on the computer running this server.`
+    ) : (
+      gt`Factory has no owner yet. To take ownership, open Anduril from the link the server prints when it starts: the startup link, in this browser. Restarting the server prints a new link. If the server runs as a background service, ask the server administrator to set T3CODE_FACTORY_INITIAL_OWNER_SUBJECT and restart it.`
+    )
+  ) : (
+    <>
+      {gt`Ask a project owner for an invitation. Find your invitation ID in Settings → Access.`}{" "}
+      <JoinFactoryLink environmentId={environmentId} />
+    </>
+  );
+}
+
+export function FactoryEntry({
+  environmentId,
+  projectId,
+  requestId,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  requestId: FactoryRequestId;
+}) {
+  const gt = useGT();
+  const roles = useResolvedFactoryProjectRoles({ environmentId, projectId, forAuthoring: true });
+  const identity = useEnvironmentQuery(
+    factoryRolesEnvironment.whoami({ environmentId, input: {} }),
+  );
+  const thread = useQuietThreadShell(scopeThreadRef(environmentId, requestId));
+  const request = isFactoryRoot(thread, environmentId, projectId, requestId)
+    ? requestId
+    : undefined;
+  if (!Array.isArray(roles) || !roles.length) return null;
+  return (
+    <nav aria-label={gt`Factory`} className="flex flex-wrap items-center gap-2 py-1 text-xs">
+      <ProjectOwnerCheck
+        environmentId={environmentId}
+        projectId={projectId}
+        inChat
+        submissionFor={roles.includes("pm") ? identity.data?.principal.actorId : undefined}
+      />
+      {roles.includes("pm") && identity.data && (
+        <ChatProjectSetup
+          environmentId={environmentId}
+          projectId={projectId}
+          actorId={identity.data.principal.actorId}
+        />
+      )}
+      <Link
+        {...factoryLocation(environmentId, projectId, "board", request)}
+        className="inline-flex items-center gap-1.5 rounded-md border bg-card px-2.5 py-1.5 font-medium hover:bg-accent"
+      >
+        <FactoryIcon className="size-3.5 text-info" />
+        {gt`Factory board`}
+      </Link>
+      {request && (
+        <Link
+          {...factoryLocation(environmentId, projectId, "run", request)}
+          className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <ActivityIcon className="size-3.5" />
+          {gt`Run detail`}
+        </Link>
+      )}
+      {isWorkflowAuthoringAdmin(roles) ? (
+        <Link
+          {...factoryLocation(environmentId, projectId, "designer", request)}
+          className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <WorkflowIcon className="size-3.5" />
+          {gt`Workflow designer`}
+        </Link>
+      ) : null}
+    </nav>
+  );
+}

@@ -1,8 +1,14 @@
 import type { FactoryEvent } from "@t3tools/contracts";
 import { emptyFactoryActivityProjection } from "@t3tools/shared/factoryActivity";
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyFactoryActivityItem } from "./factoryActivity.ts";
+import { applyFactoryActivityItem, retryFactoryActivity } from "./factoryActivity.ts";
 
 const action = (seq: number, label: string) =>
   ({
@@ -64,4 +70,42 @@ describe("applyFactoryActivityItem", () => {
     expect(reconnected.projection.cursor).toBe(7);
     expect(reconnected.projection.lastDecision).toBeNull();
   });
+});
+
+describe("retryFactoryActivity", () => {
+  const source = (failures: ReadonlyArray<{ readonly message: string }>) => {
+    let attempts = 0;
+    const stream = Stream.suspend(() => {
+      const failure = failures[attempts++];
+      return failure ? Stream.fail(failure) : Stream.make("snapshot");
+    });
+    return { stream, attempts: () => attempts };
+  };
+
+  effectIt.effect("resubscribes after a dropped stream with growing delays", () =>
+    Effect.gen(function* () {
+      const drop = { message: "Stream closed" };
+      const { stream, attempts } = source([drop, drop]);
+      const fiber = yield* Stream.runCollect(retryFactoryActivity(stream)).pipe(Effect.forkChild);
+      yield* TestClock.adjust("999 millis");
+      expect(attempts()).toBe(1);
+      yield* TestClock.adjust("1 milli");
+      expect(attempts()).toBe(2);
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Fiber.join(fiber)).toEqual(["snapshot"]);
+      expect(attempts()).toBe(3);
+    }),
+  );
+
+  effectIt.effect("reports a refusal at once without retrying", () =>
+    Effect.gen(function* () {
+      const refusal = {
+        message: "not_permitted: Principal pm is not permitted to read request r.",
+      };
+      const { stream, attempts } = source([refusal]);
+      const exit = yield* Stream.runCollect(retryFactoryActivity(stream)).pipe(Effect.exit);
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(attempts()).toBe(1);
+    }),
+  );
 });

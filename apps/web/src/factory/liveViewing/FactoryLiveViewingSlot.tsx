@@ -1,11 +1,16 @@
 import type {
   EnvironmentId,
   FactoryProjectRole,
-  FactoryRunId,
+  FactoryRequestId,
+  FactoryExecutionGetCorrelationResult,
   LiveViewingSessionId,
   ProjectId,
 } from "@t3tools/contracts";
+import { FactoryRunId } from "@t3tools/contracts";
+import { useEnvironmentQuery } from "../../state/query";
+import { factoryExecutionEnvironment } from "../execution/executionRpc";
 import { useGT } from "gt-react";
+import { Button } from "../../components/ui/button";
 import { useState } from "react";
 
 import { useResolvedFactoryProjectRoles } from "../useResolvedFactoryProjectRoles";
@@ -17,6 +22,7 @@ import {
 export interface FactoryLiveViewingSlotProps {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
+  readonly requestId?: FactoryRequestId;
   readonly runId?: FactoryRunId;
   readonly sessionId?: LiveViewingSessionId | null;
   readonly activityEntries?: ReadonlyArray<LiveViewingActivityEntry>;
@@ -24,6 +30,41 @@ export interface FactoryLiveViewingSlotProps {
   readonly baseUrl?: string;
   readonly defaultOpen?: boolean;
   readonly nowMs?: number;
+}
+
+function RequestViewer({
+  requestId,
+  environmentId,
+  projectId,
+}: Required<Pick<FactoryLiveViewingSlotProps, "requestId" | "environmentId" | "projectId">>) {
+  const gt = useGT();
+  const { data, isPending, error, refresh } = useEnvironmentQuery<
+    FactoryExecutionGetCorrelationResult,
+    unknown
+  >(factoryExecutionEnvironment.getCorrelation({ environmentId, input: { requestId } }));
+  if (error)
+    return (
+      <div role="alert">
+        {gt`Could not verify the linked run.`}{" "}
+        <Button size="xs" variant="outline" onClick={refresh}>{gt`Retry`}</Button>
+      </div>
+    );
+  if (isPending && !data) return <p role="status">{gt`Checking the linked run…`}</p>;
+  const correlation = data?.correlation;
+  if (
+    !correlation?.interpretedRunId ||
+    correlation.projectId !== projectId ||
+    correlation.requestId !== requestId
+  )
+    return <p>{gt`No linked workflow run is available for this request.`}</p>;
+  return (
+    <LiveViewingPanelWithResolvedRoles
+      key={correlation.interpretedRunId}
+      projectId={projectId}
+      environmentId={environmentId}
+      runId={FactoryRunId.make(correlation.interpretedRunId)}
+    />
+  );
 }
 
 function LiveViewingPanelWithResolvedRoles(
@@ -77,7 +118,7 @@ export function FactoryLiveViewingSlot(props: FactoryLiveViewingSlotProps) {
         <div className="flex items-center gap-1.5">
           <span className="font-medium text-foreground">{gt`Ambient Live Viewing`}</span>
           <span className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
-            {gt`Viewer-only`}
+            {gt`No remote control`}
           </span>
         </div>
         <button
@@ -93,7 +134,13 @@ export function FactoryLiveViewingSlot(props: FactoryLiveViewingSlotProps) {
 
       {open ? (
         <div data-testid="factory-live-viewing-body" className="border-t border-border/60 p-2.5">
-          {actorRoles === undefined ? (
+          {props.requestId ? (
+            <RequestViewer
+              environmentId={environmentId}
+              projectId={projectId}
+              requestId={props.requestId}
+            />
+          ) : actorRoles === undefined ? (
             <LiveViewingPanelWithResolvedRoles
               environmentId={environmentId}
               projectId={projectId}

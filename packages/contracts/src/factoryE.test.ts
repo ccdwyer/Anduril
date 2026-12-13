@@ -92,6 +92,47 @@ describe("Milestone E contracts", () => {
     expect(isSteeringEffectRefusal("budget_cap_reached")).toBe(true);
   });
 
+  it("keeps the shared source folders a mobile preset declares as part of its app", () => {
+    const presets = [
+      { platform: "ios", bundleId: "com.example.app" },
+      { platform: "android", packageName: "com.example.app" },
+    ].map((app) => ({
+      schemaVersion: 1,
+      presetId: `custom-${app.platform}`,
+      buildCommand: "pnpm build",
+      appLinkSchemes: [],
+      accountProvider: { mode: "none" },
+      login: { mode: "none" },
+      ...app,
+    }));
+    for (const preset of presets) {
+      const decoded = decodeVerifierPreset({ ...preset, sourcePaths: ["packages/shared"] });
+      expect(Exit.isSuccess(decoded) && decoded.value).toMatchObject({
+        sourcePaths: ["packages/shared"],
+      });
+      expect(Exit.isFailure(decodeVerifierPreset({ ...preset, sourcePaths: "packages" }))).toBe(
+        true,
+      );
+    }
+  });
+
+  it("lets an iOS preset name a local WebDriverAgent port, never a URL", () => {
+    const preset = {
+      schemaVersion: 1,
+      presetId: "custom-ios",
+      platform: "ios",
+      buildCommand: "pnpm build",
+      bundleId: "com.example.app",
+      appLinkSchemes: [],
+      accountProvider: { mode: "none" },
+      login: { mode: "none" },
+    };
+    const decoded = decodeVerifierPreset({ ...preset, wdaPort: 8100 });
+    expect(Exit.isSuccess(decoded) && decoded.value).toMatchObject({ wdaPort: 8100 });
+    for (const wdaPort of [0, -1, 8100.5, "http://10.0.0.2:8100"])
+      expect(Exit.isFailure(decodeVerifierPreset({ ...preset, wdaPort }))).toBe(true);
+  });
+
   it("decodes portable AndroidVerifierPresetConfig via VerifierPresetConfig union", () => {
     const preset = {
       schemaVersion: 1,

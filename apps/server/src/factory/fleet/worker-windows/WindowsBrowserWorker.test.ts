@@ -16,18 +16,25 @@ import {
   type CriterionSpec,
   type WebVerifierPresetConfig,
 } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 import { makeFakeB2Layer } from "../../b2/fakes/FakeB2Ports.ts";
 import { VerdictPort } from "../../b2/ports/VerdictPort.ts";
 import { makeFakeC1Layer } from "../../c1/fakes/FakeC1Ports.ts";
+import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
+import { WEB_VERIFIER_MANIFEST } from "../../plugins/verifiers/web/manifest.ts";
 import { layerFakeWebAccountProvider } from "../../plugins/verifiers/web/WebAccountProvider.ts";
 import {
   MINIMAL_PNG_BYTES,
   makeFakeWebBrowserDriver,
 } from "../../plugins/verifiers/web/WebBrowserDriver.ts";
 import * as WebVerifierPlugin from "../../plugins/verifiers/web/WebVerifierPlugin.ts";
+import { runFleetMigrations } from "../registry/FleetMigrations.ts";
+import * as WorkerRegistry from "../registry/WorkerRegistry.ts";
 import * as WorkerAgent from "../worker/WorkerAgent.ts";
 import * as WindowsBrowserWorker from "./WindowsBrowserWorker.ts";
 
@@ -87,6 +94,7 @@ describe("WindowsBrowserWorker (E-3 Interactive User-Session Windows Browser Wor
     "enrolls strictly with [os.windows, browser.chromium, node.build], rejects ios.simulator, and runs B2 React Web pack headed",
     () => {
       let currentDiagnostics = HEALTHY_WINDOWS_DIAGNOSTICS;
+      let probeFailed = false;
       const fakeC1 = makeFakeC1Layer();
       const fakeB2 = makeFakeB2Layer();
       const fakeBrowser = makeFakeWebBrowserDriver({
@@ -116,8 +124,23 @@ describe("WindowsBrowserWorker (E-3 Interactive User-Session Windows Browser Wor
           })),
         ),
       );
-      const workerAgentLayer = WorkerAgent.makeLayer().pipe(Layer.provideMerge(fakeC1.layer));
-      const probeLayer = WindowsBrowserWorker.makeFakeWindowsSessionProbe(() => currentDiagnostics);
+      const registry = WorkerRegistry.layerWith({ signingSecret: "windows-test" }).pipe(
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      );
+      const workerAgentLayer = WorkerAgent.makeLayer().pipe(
+        Layer.provideMerge(registry),
+        Layer.provideMerge(fakeC1.layer),
+      );
+      const probeLayer = WindowsBrowserWorker.makeFakeWindowsSessionProbe(() =>
+        probeFailed
+          ? Effect.fail(
+              new WindowsBrowserWorker.WindowsBrowserWorkerError({
+                reason: "probe_failed",
+                message: "Session probe timed out",
+              }),
+            )
+          : currentDiagnostics,
+      );
       const testLayer = WindowsBrowserWorker.layer.pipe(
         Layer.provideMerge(workerAgentLayer),
         Layer.provideMerge(probeLayer),
@@ -125,6 +148,7 @@ describe("WindowsBrowserWorker (E-3 Interactive User-Session Windows Browser Wor
       );
 
       return Effect.gen(function* () {
+        yield* runFleetMigrations();
         const winWorker = yield* WindowsBrowserWorker.WindowsBrowserWorker;
         const verdictPort = yield* VerdictPort;
 
@@ -157,6 +181,33 @@ describe("WindowsBrowserWorker (E-3 Interactive User-Session Windows Browser Wor
         );
         assert.isFalse(enrolled.advertisedCapabilities.includes("ios.simulator"));
 
+        for (const chromiumExecutable of [null, "   "]) {
+          currentDiagnostics = { ...HEALTHY_WINDOWS_DIAGNOSTICS, chromiumExecutable };
+          const missing = yield* winWorker.diagnoseAndCheckIn();
+          assert.deepStrictEqual(missing.checkIn.checkIn?.worker.blockedPools, ["interactive"]);
+          assert.isTrue(missing.healthReport.blocksInteractive);
+          assert.isFalse(missing.healthReport.blocksHeadless);
+        }
+        currentDiagnostics = HEALTHY_WINDOWS_DIAGNOSTICS;
+        const recovered = yield* winWorker.diagnoseAndCheckIn();
+        assert.isUndefined(recovered.checkIn.checkIn?.worker.blockedPools);
+        assert.isFalse(recovered.healthReport.blocksInteractive);
+        assert.include(recovered.checkIn.checkIn?.worker.capabilities ?? [], "browser.chromium");
+
+        probeFailed = true;
+        assert.strictEqual(
+          (yield* Effect.flip(winWorker.diagnoseAndCheckIn())).reason,
+          "probe_failed",
+        );
+        const agent = yield* WorkerAgent.WorkerAgent;
+        const unverified = yield* agent.getState();
+        assert.deepStrictEqual(unverified.worker?.blockedPools, ["interactive"]);
+        assert.isTrue(unverified.health.blocksInteractive);
+        probeFailed = false;
+        assert.isUndefined(
+          (yield* winWorker.diagnoseAndCheckIn()).checkIn.checkIn?.worker.blockedPools,
+        );
+
         // Freeze a web criterion and execute the B2 React Web pack headed on Windows.
         const criterion = makeWebCriterion("crit:web:cta", "Page renders 'Checkout Ready'.");
         yield* verdictPort.freezeCriteria({
@@ -165,7 +216,7 @@ describe("WindowsBrowserWorker (E-3 Interactive User-Session Windows Browser Wor
           criteria: [criterion],
         });
 
-        const packResult = yield* winWorker.runWebVerificationPack({
+        const pack: WindowsBrowserWorker.RunWindowsWebPackInput = {
           verification: {
             requestId: REQUEST_ID,
             runId: RUN_ID,
@@ -180,7 +231,8 @@ describe("WindowsBrowserWorker (E-3 Interactive User-Session Windows Browser Wor
             criteria: [criterion],
             preset: WEB_PRESET,
           },
-        });
+        };
+        const packResult = yield* winWorker.runWebVerificationPack(pack);
         assert.isFalse(packResult.effectiveHeadless);
         assert.strictEqual(packResult.output.platform, "web");
         assert.strictEqual(packResult.output.observations[0]?.verdict, "pass");
@@ -200,30 +252,142 @@ describe("WindowsBrowserWorker (E-3 Interactive User-Session Windows Browser Wor
         assert.strictEqual(lockedCheckIn.healthReport.signal, "screen_lock");
         assert.isTrue(lockedCheckIn.healthReport.blocksInteractive);
 
-        const lockedPack = yield* Effect.result(
-          winWorker.runWebVerificationPack({
-            verification: {
-              requestId: REQUEST_ID,
-              runId: RUN_ID,
-              stepId: STEP_ID,
-              attemptId: ATTEMPT_ID,
-              projectId: PROJECT_ID,
-              intentRevision: INTENT_REV,
-              headRevision: HEAD_REV,
-              buildId: BUILD_ID,
-              repoPath: TrimmedNonEmptyString.make("C:\\factory\\workspaces\\react-web"),
-              viewers: [OWNER],
-              criteria: [criterion],
-              preset: WEB_PRESET,
-            },
+        const lockedPack = yield* Effect.flip(winWorker.runWebVerificationPack(pack));
+        assert.strictEqual(lockedPack.reason, "desktop_locked");
+
+        currentDiagnostics = HEALTHY_WINDOWS_DIAGNOSTICS;
+        const workers = yield* WorkerRegistryPort;
+        const runPack = () =>
+          winWorker.runWebVerificationPack(pack).pipe(
+            Effect.as("started"),
+            Effect.catch((error) => Effect.succeed(error.reason)),
+          );
+        const eligibility = {
+          workerId: enrolled.worker.workerId,
+          labels: enrolled.worker.labels,
+          capabilities: enrolled.advertisedCapabilities,
+          allowedProjectIds: [PROJECT_ID],
+        };
+        const opened = fakeBrowser.stats().openedSessions;
+        yield* workers.updateLabels({ ...eligibility, capabilities: ["os.windows", "node.build"] });
+        const disabled = yield* runPack();
+        yield* workers.updateLabels({
+          ...eligibility,
+          allowedProjectIds: [ProjectId.make("other")],
+        });
+        const reassigned = yield* runPack();
+        assert.deepStrictEqual(
+          [disabled, reassigned, fakeBrowser.stats().openedSessions - opened],
+          ["worker_error", "worker_error", 0],
+        );
+        yield* workers.updateLabels(eligibility);
+        assert.strictEqual(yield* runPack(), "started");
+        const checked = yield* Deferred.make<void>();
+        const deliver = yield* Deferred.make<void>();
+        let hold = true;
+        const delayed = yield* WindowsBrowserWorker.makeWindowsBrowserWorker().pipe(
+          Effect.provideService(WorkerAgent.WorkerAgent, {
+            ...agent,
+            checkIn: () =>
+              agent.checkIn().pipe(
+                Effect.tap(() => {
+                  if (!hold) return Effect.void;
+                  hold = false;
+                  return Deferred.succeed(checked, undefined).pipe(
+                    Effect.andThen(Deferred.await(deliver)),
+                  );
+                }),
+              ),
           }),
         );
-        assert.strictEqual(lockedPack._tag, "Failure");
-        if (lockedPack._tag === "Failure") {
-          assert.strictEqual(lockedPack.failure.reason, "desktop_locked");
-        }
+        const beforeLock = fakeBrowser.stats().openedSessions;
+        const pending = yield* Effect.forkChild(
+          Effect.result(delayed.runWebVerificationPack(pack)),
+        );
+        yield* Deferred.await(checked);
+        currentDiagnostics = { ...HEALTHY_WINDOWS_DIAGNOSTICS, desktopLocked: true };
+        yield* delayed.diagnoseAndCheckIn();
+        yield* Deferred.succeed(deliver, undefined);
+        const stale = yield* Fiber.join(pending);
+        assert.strictEqual(fakeBrowser.stats().openedSessions, beforeLock);
+        assert.strictEqual(stale._tag, "Failure");
+        currentDiagnostics = HEALTHY_WINDOWS_DIAGNOSTICS;
+        yield* workers.drain(enrolled.worker.workerId);
+        const drained = yield* runPack();
+        yield* workers.revoke(enrolled.worker.workerId, "retired");
+        const revoked = yield* runPack();
+        assert.deepStrictEqual([drained, revoked], ["worker_error", "worker_error"]);
+        assert.isTrue((yield* agent.getState()).revoked);
       }).pipe(Effect.provide(testLayer));
     },
+  );
+
+  it.effect.each([
+    ["healthy", "heartbeat"],
+    ["failed", "heartbeat"],
+    ["healthy", "enrollment"],
+    ["failed", "enrollment"],
+  ] as const)("ignores a delayed %s session probe after a newer %s", ([earlier, newer]) =>
+    Effect.gen(function* () {
+      const fake = makeFakeC1Layer();
+      const agent = yield* WorkerAgent.makeWorkerAgent().pipe(Effect.provide(fake.layer));
+      const inspected = yield* Deferred.make<void>();
+      const deliver = yield* Deferred.make<void>();
+      let calls = 0;
+      const win = yield* WindowsBrowserWorker.makeWindowsBrowserWorker().pipe(
+        Effect.provideService(WorkerAgent.WorkerAgent, agent),
+        Effect.provideService(WebVerifierPlugin.WebVerifierPlugin, {
+          manifest: WEB_VERIFIER_MANIFEST,
+          verify: () => Effect.die("unexpected browser run"),
+        }),
+        Effect.provide(
+          WindowsBrowserWorker.makeFakeWindowsSessionProbe(() =>
+            Effect.gen(function* () {
+              if (++calls === 1) return HEALTHY_WINDOWS_DIAGNOSTICS;
+              if (calls === 2) {
+                yield* Deferred.succeed(inspected, undefined);
+                yield* Deferred.await(deliver);
+                if (earlier === "failed") {
+                  return yield* new WindowsBrowserWorker.WindowsBrowserWorkerError({
+                    reason: "probe_failed",
+                    message: "Timed out",
+                  });
+                }
+                return HEALTHY_WINDOWS_DIAGNOSTICS;
+              }
+              return {
+                ...HEALTHY_WINDOWS_DIAGNOSTICS,
+                desktopLocked: newer === "heartbeat" && earlier === "healthy",
+              };
+            }),
+          ),
+        ),
+      );
+      const config = {
+        hostName: "win.local",
+        interactiveSlotsTotal: 1,
+        headlessSlotsTotal: 1,
+      };
+      const enrolled = yield* win.enroll(config);
+      const pending = yield* Effect.forkChild(Effect.result(win.diagnoseAndCheckIn()));
+      yield* Deferred.await(inspected);
+      if (newer === "enrollment") {
+        yield* agent.reportHealthSignal("screen_lock");
+        yield* fake.workerRegistry.service.revoke(enrolled.worker.workerId, "retired");
+        yield* agent.handleRevocationWipe();
+        yield* win.enroll(config);
+        assert.strictEqual((yield* agent.getState()).health.signal, "healthy");
+      } else {
+        yield* win.diagnoseAndCheckIn();
+      }
+      const latest = yield* agent.getState();
+      yield* Deferred.succeed(deliver, undefined);
+      const late = yield* Fiber.join(pending);
+      const current = yield* agent.getState();
+      assert.deepStrictEqual(current.health, latest.health);
+      assert.deepStrictEqual(current.worker, latest.worker);
+      assert.strictEqual(late._tag, "Failure");
+    }),
   );
 
   it.effect(

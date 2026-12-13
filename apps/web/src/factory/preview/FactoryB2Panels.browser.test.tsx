@@ -1,17 +1,196 @@
-import { EnvironmentId, FactoryRequestId, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  CommandId,
+  CriterionId,
+  DEFAULT_SNAPSHOT_BOUNDS,
+  EnvironmentId,
+  FactoryRequestId,
+  FactoryRunId,
+  ProjectId,
+  ThreadId,
+  VerdictId,
+  waiverDecisionId,
+  FactorySnapshotError,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { userEvent } from "vite-plus/test/browser";
+import type { FactoryComposerConnection } from "../steering/FactoryComposerSlot";
 import { render } from "../../../test/render";
+import { readComposerDraftPrompt, useComposerDraftStore } from "../../composerDraftStore";
+import { FactoryB2Slot } from "../b2/FactoryB2Slot";
 import { FactoryB2Panels } from "./FactoryB2Panels";
 import { publishFactoryPreview } from "./previewRpc";
 
+const fixture = vi.hoisted(() => ({
+  actorId: "owner",
+  roles: ["owner"],
+  globalOperator: false,
+  report: null as unknown,
+  artifacts: null as unknown,
+  decisions: null as unknown,
+  previews: null as unknown,
+  snapshots: null as unknown,
+  snapshotInput: null as unknown,
+  snapshotError: null as string | null,
+  snapshotFailure: null as unknown,
+  annotations: null as unknown,
+  annotationError: null as string | null,
+  setCapture: vi.fn(),
+  decide: vi.fn(),
+  reconcile: vi.fn(),
+  access: null as unknown,
+  accessError: null as string | null,
+  actorError: null as string | null,
+  correlation: null as unknown,
+  candidate: null as unknown,
+  loadReport: vi.fn(() => "report"),
+  reportError: null as string | null,
+  correlationError: null as string | null,
+  error: null as string | null,
+  refresh: vi.fn(),
+  grant: vi.fn(),
+  open: vi.fn(),
+}));
+vi.mock(import("../evidence/evidenceRpc"), async (original) => {
+  const rpc = await original();
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  return {
+    ...rpc,
+    grantEvidenceException: fixture.grant,
+    openEvidenceWaiver: fixture.open,
+    setSnapshotProjectConfig: fixture.setCapture,
+    factorySnapshotEnvironment: {
+      ...rpc.factorySnapshotEnvironment,
+      listByRun: ((args: { input: unknown }) => {
+        fixture.snapshotInput = args.input;
+        return "snapshots";
+      }) as never,
+      setProjectConfig: {
+        ...rpc.factorySnapshotEnvironment.setProjectConfig,
+        permissionAtom: () => allowed,
+      },
+    },
+    factoryEvidenceEnvironment: {
+      ...rpc.factoryEvidenceEnvironment,
+      getRunReport: fixture.loadReport as never,
+      listArtifacts: (() => "artifacts") as never,
+    },
+  };
+});
+vi.mock(import("../execution/executionRpc"), async (original) => {
+  const rpc = await original();
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  return {
+    ...rpc,
+    factoryExecutionEnvironment: {
+      ...rpc.factoryExecutionEnvironment,
+      deliverMergedPr: {
+        ...rpc.factoryExecutionEnvironment.deliverMergedPr,
+        permissionAtom: () => allowed,
+      },
+      rerunCandidateVerification: {
+        ...rpc.factoryExecutionEnvironment.rerunCandidateVerification,
+        permissionAtom: () => allowed,
+      },
+      getCorrelation: (() => "correlation") as never,
+      getCandidateManifest: (() => "candidate") as never,
+    },
+  };
+});
+vi.mock(import("../fleet/fleetRpc"), async (original) => ({
+  ...(await original()),
+  factoryRolesEnvironment: { whoami: () => "actor", listProjectMembers: () => "access" } as never,
+}));
+vi.mock(import("./previewRpc"), async (original) => {
+  const rpc = await original();
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  return {
+    ...rpc,
+    reconcileFactoryPreview: fixture.reconcile,
+    factoryPreviewEnvironment: {
+      ...rpc.factoryPreviewEnvironment,
+      publish: { ...rpc.factoryPreviewEnvironment.publish, permissionAtom: () => allowed },
+      reconcile: { ...rpc.factoryPreviewEnvironment.reconcile, permissionAtom: () => allowed },
+      listByRequest: (() => "previews") as never,
+    },
+  };
+});
+vi.mock(import("../decisions/decisionRpc"), async (original) => {
+  const rpc = await original();
+  return {
+    ...rpc,
+    decideFactoryDecision: fixture.decide,
+    factoryDecisionEnvironment: {
+      ...rpc.factoryDecisionEnvironment,
+      listForRequest: (() => "decisions") as never,
+    },
+  };
+});
+vi.mock(import("../ideation/ideationRpc"), async (original) => {
+  const rpc = await original();
+  return {
+    ...rpc,
+    factoryIdeationEnvironment: {
+      ...rpc.factoryIdeationEnvironment,
+      listScreenshotAnnotations: (() => "annotations") as never,
+    },
+  };
+});
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: (() => ({
-    data: null,
-    failure: null,
-    error: null,
-    refresh: vi.fn(),
+  useEnvironmentQuery: ((query: unknown) => ({
+    data:
+      query === "artifacts"
+        ? fixture.artifacts
+        : query === "report"
+          ? fixture.report
+          : query === "decisions"
+            ? fixture.decisions
+            : query === "previews"
+              ? fixture.previews
+              : query === "candidate"
+                ? fixture.candidate
+                : query === "correlation"
+                  ? fixture.correlation
+                  : query === "actor"
+                    ? {
+                        principal: {
+                          actorId: fixture.actorId,
+                          rolesByProject: { project: fixture.roles },
+                          globalOperator: fixture.globalOperator,
+                        },
+                      }
+                    : query === "access"
+                      ? fixture.access
+                      : query === "snapshots"
+                        ? fixture.snapshots
+                        : query === "annotations"
+                          ? fixture.annotations
+                          : null,
+    failure: query === "snapshots" ? fixture.snapshotFailure : null,
+    error:
+      query === "snapshots"
+        ? fixture.snapshotError
+        : query === "report"
+          ? (fixture.reportError ?? fixture.error)
+          : query === "correlation"
+            ? fixture.correlationError
+            : query === "decisions"
+              ? fixture.error
+              : query === "access"
+                ? fixture.accessError
+                : query === "actor"
+                  ? fixture.actorError
+                  : query === "annotations"
+                    ? fixture.annotationError
+                    : null,
+    refresh: () => fixture.refresh(query),
   })) as never,
 }));
 
@@ -28,5 +207,1490 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
 
     expect(screen.container.querySelector('[data-testid="factory-b2-panels"]')).toBeNull();
     expect(typeof publishFactoryPreview).toBe("function");
+  });
+
+  it("opens the current run's report before it has proof, even with a prior preview", async () => {
+    const requestId = FactoryRequestId.make("request:corrected");
+    const projectId = ProjectId.make("project");
+    const environmentId = EnvironmentId.make("env");
+    const runId = FactoryRunId.make("run:corrected");
+    fixture.correlation = {
+      correlation: { requestId, projectId, correlationId: "corr", interpretedRunId: runId },
+    };
+    fixture.previews = {
+      cards: [
+        {
+          cardId: "old",
+          requestId,
+          runId: "run:old",
+          intentRevision: 0,
+          state: "blocked",
+          artifactKind: "web_preview",
+          artifactIdentity: "old deployment",
+          testedHead: "abc",
+          buildId: "build:old",
+          previewUrl: null,
+          expiresAtMs: null,
+          binaryProvenance: { environment: "web", verifiedOnBinaryId: "build:old" },
+        },
+      ],
+    };
+    fixture.loadReport.mockClear();
+    await using screen = await render(
+      <FactoryB2Panels
+        environmentId={environmentId}
+        requestId={requestId}
+        projectId={projectId}
+        activeThreadId={ThreadId.make(requestId)}
+        composerConnection={null}
+        reviewOpen
+      />,
+    );
+    expect(fixture.loadReport).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { requestId, runId },
+    });
+    expect(screen.container.querySelector('[data-testid="preview-card-old"]')).toBeNull();
+    fixture.correlation = null;
+    fixture.previews = null;
+  });
+
+  it("names the run's project for snapshots and stays quiet when snapshots are refused", async () => {
+    const requestId = FactoryRequestId.make("request:pm");
+    const projectId = ProjectId.make("project");
+    const runId = FactoryRunId.make("run:pm");
+    fixture.correlation = {
+      correlation: { requestId, projectId, correlationId: "corr", interpretedRunId: runId },
+    };
+    fixture.snapshotError = "Snapshot access denied.";
+    fixture.snapshotFailure = new FactorySnapshotError({
+      reason: "not_permitted",
+      message: "Snapshot access denied.",
+    });
+    await using screen = await render(
+      <FactoryB2Panels
+        environmentId={EnvironmentId.make("env")}
+        requestId={requestId}
+        projectId={projectId}
+        activeThreadId={ThreadId.make(requestId)}
+        composerConnection={null}
+        reviewOpen
+      />,
+    );
+    expect(fixture.snapshotInput).toEqual({ runId, projectId });
+    expect(screen.container.textContent).not.toContain("Snapshot access denied.");
+    expect(
+      [...screen.container.querySelectorAll("button")].map((button) => button.textContent),
+    ).not.toContain("Retry");
+    fixture.correlation = null;
+    fixture.snapshotError = null;
+    fixture.snapshotFailure = null;
+  });
+
+  it("keeps cached snapshots and capture controls within the selected review", async () => {
+    const requestId = FactoryRequestId.make("req:current");
+    const projectId = ProjectId.make("project");
+    const runId = FactoryRunId.make("run:current");
+    const panel = (request = requestId, project = projectId, run = runId) => (
+      <FactoryB2Panels
+        environmentId={EnvironmentId.make("env")}
+        requestId={request}
+        projectId={project}
+        runId={run}
+        activeThreadId={ThreadId.make(request)}
+        composerConnection={{ author: "owner" } as FactoryComposerConnection}
+      />
+    );
+    fixture.snapshots = {
+      usage: { runId, frames: 1, bytes: 300, pausedReason: null },
+      config: { projectId, enabled: true, bounds: DEFAULT_SNAPSHOT_BOUNDS },
+      snapshots: [
+        {
+          snapshotId: "still",
+          requestId,
+          projectId,
+          runId,
+          store: "ambient",
+          capturedAtMs: 1,
+          expiresAtMs: 4_102_444_800_000,
+          contentPath: "/api/factory/snapshots/still/content",
+        },
+      ],
+    };
+    try {
+      await using screen = await render(panel());
+      const toggle = screen.getByTestId("ambient-capture-toggle");
+      const still = screen.getByTestId("ambient-still-still");
+      await expect.element(toggle).toBeEnabled();
+      await expect.element(still).toBeVisible();
+      for (const other of [
+        panel(FactoryRequestId.make("other")),
+        panel(requestId, ProjectId.make("other")),
+        panel(requestId, projectId, FactoryRunId.make("other")),
+      ]) {
+        await screen.rerender(other);
+        expect(still.query()).toBeNull();
+        expect(toggle.query()).toBeNull();
+      }
+      await screen.rerender(panel());
+      await expect.element(toggle).toBeEnabled();
+      fixture.setCapture.mockResolvedValueOnce(AsyncResult.failure(Cause.interrupt()));
+      await userEvent.click(toggle);
+      await expect.element(toggle).toBeEnabled();
+      expect(fixture.setCapture).toHaveBeenCalledWith(expect.anything(), "env", {
+        projectId,
+        enabled: false,
+      });
+      expect(toggle.element().getAttribute("aria-checked")).toBe("true");
+      expect(screen.container.textContent).toContain("Capture change failed");
+      fixture.setCapture.mockResolvedValueOnce(AsyncResult.success({}));
+      await userEvent.click(toggle);
+      await expect.element(toggle).toBeEnabled();
+      expect(screen.container.textContent).not.toContain("Capture change failed");
+      fixture.roles = ["pm"];
+      await screen.rerender(panel());
+      expect((toggle.element() as HTMLButtonElement).disabled).toBe(true);
+      fixture.roles = ["operator"];
+      await screen.rerender(
+        <FactoryB2Panels
+          environmentId={EnvironmentId.make("env")}
+          requestId={requestId}
+          projectId={projectId}
+          runId={runId}
+          activeThreadId={ThreadId.make(requestId)}
+          composerConnection={null}
+          reviewOpen
+        />,
+      );
+      await expect.element(toggle).toBeEnabled();
+    } finally {
+      fixture.roles = ["owner"];
+      fixture.snapshots = null;
+    }
+  });
+
+  it("keeps an unsent correction and its context when requesting a revision twice", async () => {
+    const requestId = FactoryRequestId.make("request:draft");
+    const runId = FactoryRunId.make("run:draft");
+    const projectId = ProjectId.make("project");
+    const environmentId = EnvironmentId.make("env");
+    const activeThreadId = ThreadId.make(requestId);
+    const target = scopeThreadRef(environmentId, activeThreadId);
+    const original = "Keep the heading [npm test](t3-context://v1/terminal/terminal_1)";
+    fixture.correlation = { correlation: { requestId, projectId, interpretedRunId: runId } };
+    const initial = {
+      cards: [
+        {
+          cardId: "draft",
+          requestId,
+          runId,
+          intentRevision: 1,
+          artifactKind: "web_preview",
+          artifactIdentity: "checkout",
+          state: "blocked",
+          previewUrl: null,
+          expiresAtMs: null,
+          testedHead: "head",
+          buildId: "build",
+          binaryProvenance: { environment: "web", verifiedOnBinaryId: "build" },
+        },
+      ],
+    };
+    fixture.previews = initial;
+    const { setPrompt } = useComposerDraftStore.getState();
+    try {
+      await using screen = await render(
+        <FactoryB2Slot
+          {...{ environmentId, requestId, activeThreadId, projectId }}
+          composerConnection={null}
+        />,
+      );
+      await screen.getByTestId("factory-review-build").click();
+      setPrompt(target, original);
+      const revision = screen.getByRole("button", { name: "Request revision" });
+      await revision.click();
+      const revised = readComposerDraftPrompt(target);
+      expect(revised).toContain("checkout");
+      expect(revised).toContain(original);
+      await revision.click();
+      expect(readComposerDraftPrompt(target)).toBe(revised);
+      const edit = " and change the banner";
+      setPrompt(target, revised + edit);
+      fixture.previews = {
+        cards: [
+          {
+            ...initial.cards[0],
+            cardId: "replacement",
+            artifactIdentity: "cart",
+            intentRevision: 2,
+          },
+        ],
+      };
+      await screen.rerender(
+        <FactoryB2Slot
+          {...{ environmentId, requestId, activeThreadId, projectId }}
+          composerConnection="checking"
+        />,
+      );
+      await revision.click();
+      const updated = readComposerDraftPrompt(target);
+      expect(updated).toContain("cart");
+      expect(updated).not.toContain("checkout");
+      expect(updated).toContain(original + edit);
+    } finally {
+      setPrompt(target, "");
+      fixture.previews = null;
+      fixture.correlation = null;
+    }
+  });
+
+  it("lets a permitted reviewer reconcile without a composer and withdraws access after revocation", async () => {
+    const requestId = FactoryRequestId.make("request:interrupted");
+    const runId = FactoryRunId.make("run:interrupted");
+    const projectId = ProjectId.make("project");
+    const panel = (composerConnection: FactoryComposerConnection | null) => (
+      <FactoryB2Panels
+        environmentId={EnvironmentId.make("env")}
+        requestId={requestId}
+        runId={runId}
+        projectId={projectId}
+        activeThreadId={ThreadId.make(requestId)}
+        composerConnection={composerConnection}
+        reviewOpen
+      />
+    );
+    fixture.previews = {
+      cards: [
+        {
+          cardId: "interrupted",
+          requestId,
+          runId,
+          artifactKind: "web_preview",
+          artifactIdentity: "deployment",
+          state: "submission_ambiguous",
+          previewUrl: null,
+          testedHead: "head",
+          buildId: "build",
+          binaryProvenance: { environment: "web", verifiedOnBinaryId: "build" },
+        },
+      ],
+    };
+    const access = (publishPreview: string) => ({
+      readiness: { actorId: "owner", projectId, actions: { publishPreview } },
+    });
+    fixture.access = access("allowed");
+    await using screen = await render(panel(null));
+    const retry = screen.getByRole("button", { name: "Reconcile" });
+    await expect.element(retry).toBeEnabled();
+    fixture.reconcile.mockResolvedValueOnce(AsyncResult.failure(Cause.interrupt()));
+    await userEvent.click(retry);
+    await expect.element(screen.getByText(/Reconciliation failed/)).toBeVisible();
+    fixture.actorId = "another-owner";
+    await screen.rerender(panel(null));
+    fixture.actorId = "owner";
+    expect(screen.getByText(/Reconciliation failed/).query()).toBeNull();
+    fixture.access = access("role_required");
+    await screen.rerender(panel({ author: "owner" } as FactoryComposerConnection));
+    await expect.element(retry).toBeDisabled();
+    fixture.access = null;
+    fixture.previews = null;
+  });
+
+  it("closes an expanded proof when the reviewer changes", async () => {
+    const bytes = Uint8Array.from(
+      atob(document.createElement("canvas").toDataURL().split(",")[1]!),
+      (c) => c.charCodeAt(0),
+    );
+    const contentSha256 = Array.from(
+      new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+      (b) => b.toString(16).padStart(2, "0"),
+    ).join("");
+    const original = globalThis.fetch;
+    const read = vi.fn(
+      async () => new Response(bytes, { headers: { "content-type": "image/png" } }),
+    );
+    using _fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((input, init) =>
+        input === "/api/factory/evidence/private/content" ? read() : original(input, init),
+      );
+    const runId = FactoryRunId.make("run:proof");
+    fixture.artifacts = {
+      artifacts: [
+        {
+          runId,
+          requestId: FactoryRequestId.make("request:proof"),
+          artifactId: "private",
+          kind: "screenshot",
+          mimeType: "image/png",
+          bytes: bytes.length,
+          valid: true,
+          invalidatedAtMs: null,
+          binding: { contentSha256, intentRevision: 1 },
+        },
+      ],
+    };
+    const panel = () => (
+      <FactoryB2Panels
+        environmentId={EnvironmentId.make("env")}
+        requestId={FactoryRequestId.make("request:proof")}
+        runId={runId}
+        projectId={ProjectId.make("project")}
+        activeThreadId={ThreadId.make("thread:proof")}
+        composerConnection={null}
+        reviewOpen
+      />
+    );
+    try {
+      await using screen = await render(panel());
+      const image = screen.getByRole("img", { name: "Proof private" });
+      await screen.getByRole("button", { name: "Preview private" }).click();
+      await expect.element(image).toBeVisible();
+      fixture.actorId = "another-owner";
+      await screen.rerender(panel());
+      expect(image.query()).toBeNull();
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      fixture.actorId = "owner";
+      fixture.artifacts = null;
+    }
+  });
+
+  it.each([
+    "reviewer",
+    "environment",
+    "withdrawn proof",
+    "replacement run",
+    "replacement attempt",
+    "new revision",
+    "read-only access",
+  ])("closes screenshot feedback when its context changes (%s)", async (change) => {
+    const runId = FactoryRunId.make("run:proof");
+    const requestId = FactoryRequestId.make("request:proof");
+    const projectId = ProjectId.make("project");
+    const correlation = {
+      requestId,
+      projectId,
+      correlationId: "corr",
+      interpretedRunId: runId,
+      intentRevision: 1,
+    };
+    fixture.correlation = { correlation };
+    const manifest = {
+      requestId,
+      projectId,
+      correlationId: "corr",
+      runId,
+      status: "committed",
+      attemptId: "attempt",
+      headSha: "head",
+      buildId: "build",
+      changedPaths: ["index.html"],
+    };
+    fixture.candidate = { manifest, verification: { status: "failed" } };
+    const access = (steer: string) => ({
+      readiness: { actorId: "owner", projectId, actions: {} },
+      requestAccess: { steer },
+    });
+    fixture.access = access("allowed");
+    const artifact = {
+      runId,
+      requestId,
+      artifactId: "private",
+      kind: "screenshot",
+      mimeType: "image/png",
+      bytes: 12,
+      valid: true,
+      invalidatedAtMs: null,
+      binding: {
+        contentSha256: "1".repeat(64),
+        intentRevision: 1,
+        headRevision: "head",
+        buildId: "build",
+        criterionId: "visible:sess:checkout:1",
+        attemptId: "attempt",
+      },
+    };
+    fixture.artifacts = { artifacts: [artifact] };
+    const previous = {
+      projectId,
+      requestId,
+      artifactId: "prior",
+      annotationId: "note:0",
+      criterionId: "visible:sess:checkout:0",
+      intentRevision: 0,
+      historical: true,
+      marks: [{ n: 1, kind: "pin", x: 0.5, y: 0.5, comment: "Update banner" }],
+      dispositions: [{ markNumber: 1, result: "changed", reason: "Banner corrected" }],
+    };
+    if (change === "replacement run")
+      fixture.annotations = {
+        annotations: [
+          previous,
+          ...[
+            { criterionId: "visible:sess:other:0" },
+            { requestId: "other", criterionId: artifact.binding.criterionId },
+            { projectId: "other", criterionId: artifact.binding.criterionId },
+            { intentRevision: 2, criterionId: "visible:sess:checkout:2" },
+          ].map((patch, i) => ({
+            ...previous,
+            ...patch,
+            annotationId: `foreign:${i}`,
+            dispositions: [{ markNumber: 1, result: "unchanged", reason: "Wrong context" }],
+          })),
+        ],
+      };
+    const original = globalThis.fetch;
+    using _fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((input, init) =>
+        input === "/api/factory/evidence/private/content"
+          ? Promise.resolve(new Response(null, { status: 403 }))
+          : original(input, init),
+      );
+    const draftStorage = vi.spyOn(Storage.prototype, "setItem");
+    const slot = (refresh = false) => (
+      <FactoryB2Slot
+        environmentId={EnvironmentId.make(refresh && change === "environment" ? "other" : "env")}
+        requestId={requestId}
+        projectId={projectId}
+        activeThreadId={ThreadId.make(requestId)}
+        composerConnection={refresh ? "checking" : null}
+      />
+    );
+    try {
+      await using screen = await render(slot());
+      await screen.getByTestId("factory-review-build").click();
+      await screen.getByTestId("artifact-annotate-private").click();
+      const editor = screen.getByTestId("annotate-screenshot-modal");
+      await expect.element(editor).toBeVisible();
+      if (change === "replacement run") {
+        expect(editor.element().textContent).toContain("Banner corrected");
+        expect(editor.element().textContent).not.toContain("Wrong context");
+        fixture.annotationError = "Access withdrawn";
+        await screen.rerender(slot(true));
+        expect(editor.element().textContent).not.toContain("Banner corrected");
+      }
+      const note = screen.getByTestId("annotate-whole-note");
+      if (change === "environment") {
+        await note.fill("Draft for the original environment");
+        await screen.getByRole("button", { name: "Keep draft" }).click();
+        await screen.getByTestId("artifact-annotate-private").click();
+        await expect.element(note).toHaveValue("Draft for the original environment");
+      }
+      if (change === "reviewer") fixture.actorId = "another-owner";
+      if (change === "read-only access") fixture.access = access("read_only");
+      if (change === "replacement attempt")
+        fixture.candidate = { manifest: { ...manifest, attemptId: "another" } };
+      if (change === "new revision")
+        fixture.correlation = { correlation: { ...correlation, intentRevision: 2 } };
+      if (change === "replacement run")
+        fixture.correlation = {
+          correlation: { requestId, projectId, interpretedRunId: "other" },
+        };
+      if (change === "withdrawn proof")
+        fixture.artifacts = { artifacts: [{ ...artifact, valid: false, invalidatedAtMs: 1 }] };
+      await screen.rerender(slot(change !== "replacement run"));
+      expect(editor.query()).toBeNull();
+      if (["read-only access", "replacement attempt", "new revision"].includes(change)) {
+        expect(screen.getByTestId("artifact-annotate-private").query()).toBeNull();
+        await expect.element(screen.getByRole("button", { name: "Preview private" })).toBeVisible();
+      }
+      if (change === "environment") {
+        await screen.getByTestId("artifact-annotate-private").click();
+        expect(note.element()).toHaveValue("");
+      }
+    } finally {
+      for (const [key] of draftStorage.mock.calls) {
+        if (key.startsWith("factory:annotate-draft:")) localStorage.removeItem(key);
+      }
+      draftStorage.mockRestore();
+      fixture.annotations = null;
+      fixture.annotationError = null;
+      fixture.access = null;
+      fixture.candidate = null;
+      fixture.correlation = null;
+      fixture.actorId = "owner";
+      fixture.artifacts = null;
+    }
+  });
+
+  it("waits for proof of this build before approving a release that did not start in PM chat", async () => {
+    const requestId = FactoryRequestId.make("request:intake");
+    const runId = FactoryRunId.make("run:intake");
+    const projectId = ProjectId.make("project");
+    const decisionId = `gate:${runId}:review:release`;
+    const scope = { requestId, runId, intentRevision: 0 };
+    fixture.access = {
+      members: [{ actorId: "owner", projectId, roles: ["owner"] }],
+      requestAccess: { approve: "allowed", steer: "allowed" },
+      readiness: {
+        actorId: "owner",
+        projectId,
+        actions: { publishPreview: "allowed", deliverPr: "allowed" },
+      },
+    };
+    const card = (id: string, stepId: string, build: string | null) => ({
+      ...scope,
+      decisionId: id,
+      sourceThreadId: `thread:${runId}`,
+      stepId,
+      project: projectId,
+      title: id,
+      owner: "owner",
+      state: "open",
+      action: null,
+      headRevision: build && "head",
+      build,
+      supersededBy: null,
+      supersedes: null,
+      permittedActions: ["approve", "reject"],
+      scopeStepIds: [stepId],
+      alternativesConsidered: [],
+      openedAtMs: 1,
+      decidedAt: null,
+      rationale: null,
+    });
+    const shipCard = "dec:intake-ship";
+    const planGate = `gate:${runId}:plan:gate.accept_plan`;
+    fixture.decisions = {
+      decisions: [
+        {
+          ...scope,
+          decisionId,
+          sourceThreadId: `thread:${runId}`,
+          stepId: "step:review",
+          project: projectId,
+          title: "Review",
+          owner: "owner",
+          state: "open",
+          action: null,
+          headRevision: "head",
+          build: "current",
+          supersededBy: null,
+          supersedes: null,
+          permittedActions: ["approve", "reject"],
+          scopeStepIds: ["step:review"],
+          alternativesConsidered: [],
+          openedAtMs: 1,
+          decidedAt: null,
+          rationale: null,
+        },
+        card(shipCard, "step:review", "current"),
+        card(planGate, "step:plan", null),
+      ],
+    };
+    const accounting = { total: 1, passed: 0, failed: 0, blocked: 1, excepted: 0, executed: 0 };
+    fixture.report = {
+      acceptance: { ...scope, accepted: false, accounting, blockingReasons: [] },
+      criteria: [
+        { ...scope, criterionId: "checkout", title: "Checkout", platform: "web", scopeStepIds: [] },
+      ],
+      accounting,
+      verdicts: [],
+    };
+    await using screen = await render(
+      <FactoryB2Panels
+        environmentId={EnvironmentId.make("env")}
+        requestId={requestId}
+        runId={runId}
+        projectId={projectId}
+        activeThreadId={ThreadId.make(requestId)}
+        composerConnection={null}
+        reviewOpen
+      />,
+    );
+    await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
+    expect(screen.getByTestId(`decision-approve-button-${decisionId}`).query()).toBeNull();
+    // Any card that binds a build approves that build; a plan gate binds none.
+    await userEvent.click(screen.getByRole("button", { name: `Open${shipCard}` }));
+    await expect.element(screen.getByTestId(`decision-reject-button-${shipCard}`)).toBeVisible();
+    expect(screen.getByTestId(`decision-approve-button-${shipCard}`).query()).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: `Open${planGate}` }));
+    await expect.element(screen.getByTestId(`decision-approve-button-${planGate}`)).toBeVisible();
+  });
+
+  it("keeps rejection available while release approval waits for proof of this build", async () => {
+    const requestId = FactoryRequestId.make("request:release");
+    const runId = FactoryRunId.make("run:release");
+    const projectId = ProjectId.make("project");
+    const decisionId = `gate:${runId}:review:release`;
+    const scope = { requestId, runId, intentRevision: 2 };
+    const access = (approve: string, actorId = "owner", role = "owner") => ({
+      members: [{ actorId, projectId, roles: [role] }],
+      requestAccess: { approve, steer: "allowed" },
+      readiness: { actorId, projectId, actions: { publishPreview: "allowed", deliverPr: approve } },
+    });
+    fixture.access = access("allowed");
+    fixture.decisions = {
+      decisions: [
+        {
+          ...scope,
+          decisionId,
+          sourceThreadId: requestId,
+          stepId: "step:review",
+          project: projectId,
+          title: "Review",
+          owner: "owner",
+          state: "open",
+          action: null,
+          headRevision: "head",
+          build: "current",
+          supersededBy: null,
+          supersedes: null,
+          permittedActions: ["approve", "reject"],
+          scopeStepIds: ["step:review"],
+          alternativesConsidered: [],
+          openedAtMs: 1,
+          decidedAt: null,
+          rationale: null,
+        },
+      ],
+    };
+    const panel = (request = requestId, project = projectId, run = runId) => (
+      <FactoryB2Panels
+        environmentId={EnvironmentId.make("env")}
+        requestId={request}
+        runId={run}
+        projectId={project}
+        activeThreadId={ThreadId.make(request)}
+        composerConnection={null}
+        reviewOpen
+      />
+    );
+    const report = (accepted: boolean, buildId: string) => {
+      const accounting = {
+        total: 1,
+        passed: Number(accepted),
+        failed: Number(!accepted),
+        blocked: 0,
+        excepted: 0,
+        executed: 1,
+      };
+      return {
+        acceptance: { ...scope, accepted, accounting, blockingReasons: [] },
+        criteria: [
+          {
+            ...scope,
+            criterionId: "checkout",
+            title: "Checkout",
+            platform: "web",
+            scopeStepIds: ["step"],
+          },
+        ],
+        accounting,
+        verdicts: [
+          {
+            ...scope,
+            criterionId: "checkout",
+            artifactIds: ["capture"],
+            attemptId: "attempt",
+            headRevision: "head",
+            buildId,
+            verdict: accepted ? "pass" : "fail",
+            executed: true,
+            valid: true,
+            invalidatedAtMs: null,
+          },
+        ],
+      };
+    };
+    const preview = {
+      ...scope,
+      cardId: "release",
+      stepId: "preview:candidate",
+      artifactKind: "web_preview",
+      artifactIdentity: "deployed",
+      remoteRef: "deployed",
+      state: "ready",
+      previewUrl: "https://preview.example.test",
+      testedHead: "head",
+      buildId: "current",
+      binaryProvenance: { environment: "web", verifiedOnBinaryId: "current" },
+      expiresAtMs: 2_100_000_000_000,
+    };
+    const capture = {
+      requestId,
+      runId,
+      artifactId: "capture",
+      valid: true,
+      invalidatedAtMs: null,
+      mimeType: "image/png",
+      kind: "screenshot",
+      bytes: 12,
+      store: "verification",
+      binding: {
+        buildId: "current",
+        headRevision: "head",
+        criterionId: "checkout",
+        attemptId: "attempt",
+        intentRevision: 2,
+        contentSha256: "1".repeat(64),
+      },
+    };
+    fixture.artifacts = { artifacts: [capture] };
+    fixture.previews = { cards: [preview] };
+    fixture.report = report(false, "current");
+    await using screen = await render(panel());
+    const link = screen.getByRole("link", { name: "Open web preview" });
+    const approve = screen.getByTestId(`decision-approve-button-${decisionId}`);
+    await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
+    // The prior query result can remain in the cache as a reviewer switches context.
+    await screen.rerender(panel(FactoryRequestId.make("other")));
+    expect(screen.getByTestId("decision-record-drawer").query()).toBeNull();
+    expect(screen.getByTestId("verdict-summary-table").query()).toBeNull();
+    await screen.rerender(panel(requestId, ProjectId.make("other")));
+    expect(screen.getByTestId("decision-record-drawer").query()).toBeNull();
+    await screen.rerender(panel(requestId, projectId, FactoryRunId.make("other")));
+    expect(screen.getByTestId("verdict-summary-table").query()).toBeNull();
+    await screen.rerender(panel());
+    await expect.element(screen.getByTestId("verdict-summary-table")).toBeVisible();
+    await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
+    expect(approve.query()).toBeNull();
+    expect(link.query()).toBeNull();
+    const workerPreview = { ...preview, stepId: "step:build" };
+    const device = {
+      ...workerPreview,
+      artifactKind: "ios_device_build",
+      artifactIdentity: "device",
+      remoteRef: "device",
+      previewUrl: "https://expo.dev/builds/device",
+      binaryProvenance: {
+        environment: "device",
+        verifiedOnBinaryId: "simulator",
+        installableBinaryId: "device",
+      },
+    };
+    const install = screen.getByTestId("preview-device-install-release");
+    for (const card of [
+      device,
+      {
+        ...device,
+        artifactKind: "eas_compatible_update",
+        artifactIdentity: "group",
+        remoteRef: "group",
+        previewUrl: "https://expo.dev/updates/group",
+      },
+    ]) {
+      fixture.previews = { cards: [card] };
+      const verified = report(true, "current");
+      const mobile = {
+        ...verified,
+        criteria: verified.criteria.map((criterion) => ({ ...criterion, platform: "ios" })),
+      };
+      fixture.report = mobile;
+      await screen.rerender(panel());
+      await expect.element(install).toBeVisible();
+      for (const changed of [
+        null,
+        report(false, "current"),
+        verified,
+        {
+          ...verified,
+          criteria: verified.criteria.map((criterion) => ({ ...criterion, platform: "android" })),
+        },
+        {
+          ...mobile,
+          verdicts: mobile.verdicts.map((record) => ({ ...record, buildId: "old" })),
+        },
+      ]) {
+        fixture.report = changed;
+        await screen.rerender(panel());
+        expect(install.query()).toBeNull();
+      }
+    }
+    fixture.report = report(false, "current");
+    fixture.previews = { cards: [workerPreview] };
+    await screen.rerender(panel());
+    expect(link.query()).toBeNull();
+    fixture.report = report(true, "current");
+    await screen.rerender(panel());
+    await expect.element(link).toBeVisible();
+    fixture.previews = { cards: [preview] };
+    fixture.refresh.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh previews" }));
+    expect(fixture.refresh).toHaveBeenCalledWith("previews");
+    expect(fixture.refresh).toHaveBeenCalledWith("report");
+    expect(fixture.refresh).toHaveBeenCalledWith("artifacts");
+    fixture.report = report(true, "old");
+    await screen.rerender(panel());
+    expect(approve.query()).toBeNull();
+    expect(link.query()).toBeNull();
+    fixture.report = report(true, "current");
+    const identity = { requestId, projectId, correlationId: "corr" };
+    fixture.correlation = {
+      correlation: { ...identity, interpretedRunId: runId, intentRevision: 2 },
+    };
+    const candidate = {
+      manifest: {
+        ...identity,
+        runId,
+        status: "committed",
+        candidateId: "candidate",
+        attemptId: "attempt",
+        headSha: "head",
+        buildId: "current",
+        changedPaths: [],
+        sensitivePaths: [],
+      },
+      verification: { status: "verified" },
+    };
+    fixture.candidate = candidate;
+    await screen.rerender(panel());
+    await expect.element(approve).toBeVisible();
+    await expect.element(link).toBeVisible();
+    for (const unavailable of [
+      access("role_required"),
+      access("read_only"),
+      access("unavailable"),
+      access("allowed", "another-owner"),
+      access("allowed", "owner", "pm"),
+      null,
+    ]) {
+      fixture.access = unavailable;
+      await screen.rerender(panel());
+      expect(approve.query()).toBeNull();
+      expect(screen.getByTestId(`decision-reject-button-${decisionId}`).query()).toBeNull();
+    }
+    fixture.access = access("allowed");
+    fixture.accessError = "Review access could not be checked";
+    await screen.rerender(panel());
+    expect(approve.query()).toBeNull();
+    expect(screen.container.textContent).toContain(fixture.accessError);
+    fixture.refresh.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
+    expect(fixture.refresh).toHaveBeenCalledWith("access");
+    fixture.accessError = null;
+    fixture.actorError = "Could not confirm reviewer role";
+    await screen.rerender(panel());
+    expect(approve.query()).toBeNull();
+    expect(screen.container.textContent).toContain(fixture.actorError);
+    fixture.refresh.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
+    expect(fixture.refresh).toHaveBeenCalledWith("actor");
+    fixture.actorError = null;
+    fixture.roles = ["pm"];
+    await screen.rerender(panel());
+    expect(approve.query()).toBeNull();
+    fixture.refresh.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh", exact: true }));
+    expect(fixture.refresh).toHaveBeenCalledWith("actor");
+    expect(fixture.refresh).toHaveBeenCalledWith("access");
+    // Mirrors the server: without an org policy a global operator needs a project role to approve.
+    for (const viewer of [
+      { roles: ["owner"], globalOperator: false, approve: "allowed", decides: true },
+      { roles: [], globalOperator: true, approve: "role_required", decides: false },
+      { roles: [], globalOperator: true, approve: "allowed", decides: true },
+      { roles: ["owner"], globalOperator: true, approve: "allowed", decides: true },
+    ]) {
+      fixture.roles = viewer.roles;
+      fixture.globalOperator = viewer.globalOperator;
+      fixture.access = {
+        ...access(viewer.approve),
+        ...(viewer.roles.length ? {} : { members: [] }),
+      };
+      await screen.rerender(panel());
+      const reject = screen.getByTestId(`decision-reject-button-${decisionId}`);
+      if (!viewer.decides) {
+        expect(approve.query()).toBeNull();
+        expect(reject.query()).toBeNull();
+        continue;
+      }
+      const input = screen.getByTestId(`decision-rationale-input-${decisionId}`);
+      await userEvent.type(input, "Reviewed");
+      await expect.element(approve).toBeEnabled();
+      await expect.element(reject).toBeEnabled();
+      fixture.decide.mockResolvedValueOnce(AsyncResult.initial(false));
+      await userEvent.click(approve);
+      expect(fixture.decide.mock.lastCall?.[2]).toMatchObject({ decisionId, action: "approve" });
+      await userEvent.clear(input);
+    }
+    fixture.globalOperator = false;
+    fixture.access = access("allowed");
+    fixture.roles = ["owner"];
+    await screen.rerender(panel());
+    const rationale = screen.getByTestId(`decision-rationale-input-${decisionId}`);
+    await userEvent.type(rationale, "First owner's assessment");
+    await expect.element(approve).toBeEnabled();
+    fixture.decide.mockResolvedValueOnce(AsyncResult.initial(false));
+    await userEvent.click(approve);
+    await expect.element(screen.getByText("Action failed")).toBeVisible();
+    await expect.element(rationale).toHaveValue("First owner's assessment");
+    const lost = fixture.decide.mock.lastCall?.[2];
+    fixture.decide.mockResolvedValueOnce(AsyncResult.initial(false));
+    await userEvent.click(approve);
+    expect(fixture.decide.mock.lastCall?.[2]).toEqual(lost);
+    await userEvent.type(rationale, " with edits");
+    fixture.decide.mockResolvedValueOnce(AsyncResult.initial(false));
+    await userEvent.click(approve);
+    expect(fixture.decide.mock.lastCall?.[2].commandId).not.toBe(lost.commandId);
+    fixture.snapshots = {
+      usage: { runId, frames: 0, bytes: 0, pausedReason: null },
+      config: { projectId, enabled: true, bounds: DEFAULT_SNAPSHOT_BOUNDS },
+      snapshots: [],
+    };
+    await screen.rerender(panel());
+    expect(
+      screen.container.querySelectorAll('[data-testid="verification-artifact-viewer"]'),
+    ).toHaveLength(1);
+    await expect.element(link).toBeVisible();
+    fixture.actorId = "another-owner";
+    fixture.access = access("allowed", fixture.actorId);
+    fixture.artifacts = null;
+    fixture.previews = null;
+    fixture.snapshots = null;
+    await screen.rerender(panel());
+    expect(screen.getByTestId("verification-artifact-viewer").query()).toBeNull();
+    expect(link.query()).toBeNull();
+    fixture.artifacts = { artifacts: [capture] };
+    fixture.previews = { cards: [preview] };
+    fixture.actorId = "owner";
+    fixture.access = access("allowed");
+    expect(screen.getByText("Action failed").query()).toBeNull();
+    expect((rationale.element() as HTMLTextAreaElement).value).toBe("");
+    await expect.element(approve).toBeDisabled();
+    await screen.rerender(panel());
+    await expect.element(approve).toBeDisabled();
+    const acceptance = screen.getByTestId("verdict-acceptance-banner");
+    const review = screen.getByTestId("candidate-review");
+    expect(review.element().textContent).toContain("Verified");
+    expect(acceptance.element().textContent).toContain("Run accepted");
+    const publish = screen.getByRole("button", { name: "Publish preview" });
+    await expect.element(publish).toBeVisible();
+    for (const artifacts of [
+      [{ ...capture, valid: false, invalidatedAtMs: 1 }],
+      [],
+      [{ ...capture, runId: "other" }],
+      [{ ...capture, requestId: "other" }],
+      [{ ...capture, binding: { ...capture.binding, attemptId: "previous" } }],
+    ]) {
+      fixture.artifacts = { artifacts };
+      await screen.rerender(panel());
+      expect(approve.query()).toBeNull();
+      expect(link.query()).toBeNull();
+      expect(publish.query()).toBeNull();
+      expect(acceptance.element().textContent).toContain("Run not accepted");
+      await expect
+        .element(screen.getByTestId(`decision-reject-button-${decisionId}`))
+        .toBeVisible();
+    }
+    const checked = report(true, "current");
+    const waived = { ...checked.accounting, passed: 0, excepted: 1 };
+    fixture.report = {
+      ...checked,
+      accounting: waived,
+      acceptance: { ...checked.acceptance, accounting: waived },
+      verdicts: checked.verdicts.map((record) => ({
+        ...record,
+        verdict: "exception",
+        waiver: { grantedBy: "owner", intentRevision: 2, rationale: "Reviewed the evidence" },
+      })),
+    };
+    fixture.artifacts = { artifacts: [{ ...capture, valid: false, invalidatedAtMs: 1 }] };
+    await screen.rerender(panel());
+    expect(approve.query()).toBeNull();
+    expect(publish.query()).toBeNull();
+    expect(link.query()).toBeNull();
+    expect(acceptance.element().textContent).toContain("Run not accepted");
+    expect(screen.getByTestId("verdict-suite-accounting").element().textContent).toContain(
+      "Excepted: 0",
+    );
+    fixture.report = checked;
+    fixture.artifacts = { artifacts: [capture] };
+    await screen.rerender(panel());
+    await expect.element(publish).toBeVisible();
+    fixture.correlation = {
+      correlation: { ...identity, interpretedRunId: "run:replacement", intentRevision: 2 },
+    };
+    fixture.candidate = {
+      ...candidate,
+      manifest: { ...candidate.manifest, runId: "run:replacement" },
+    };
+    await screen.rerender(panel());
+    expect(publish.query()).toBeNull();
+    expect(approve.query()).toBeNull();
+    expect(link.query()).toBeNull();
+    fixture.correlation = {
+      correlation: { ...identity, interpretedRunId: runId, intentRevision: 2 },
+    };
+    fixture.candidate = candidate;
+    await screen.rerender(panel());
+    fixture.refresh.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh previews" }));
+    expect(fixture.refresh).toHaveBeenCalledWith("correlation");
+    expect(fixture.refresh).toHaveBeenCalledWith("candidate");
+    fixture.correlationError = "Could not load the current run";
+    fixture.previews = { cards: [workerPreview] };
+    await screen.rerender(panel());
+    expect(acceptance.element().textContent).toContain("Run not accepted");
+    expect(approve.query()).toBeNull();
+    expect(link.query()).toBeNull();
+    await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
+    fixture.correlationError = null;
+    await screen.rerender(panel());
+    await expect.element(link).toBeVisible();
+    expect(acceptance.element().textContent).toContain("Run accepted");
+    fixture.previews = { cards: [preview] };
+    for (const change of [
+      { ...candidate, verification: { status: "blocked" } },
+      { ...candidate, manifest: { ...candidate.manifest, attemptId: "replacement" } },
+      { ...candidate, manifest: { ...candidate.manifest, buildId: "replacement" } },
+    ]) {
+      fixture.candidate = change;
+      await screen.rerender(panel());
+      expect(approve.query()).toBeNull();
+      expect(link.query()).toBeNull();
+      expect(acceptance.element().textContent).toContain("Run not accepted");
+      await expect
+        .element(screen.getByTestId(`decision-reject-button-${decisionId}`))
+        .toBeVisible();
+    }
+    fixture.candidate = candidate;
+    fixture.reportError = "Proof is unavailable";
+    await screen.rerender(panel());
+    expect(review.element().textContent).toContain("Blocked");
+    expect(approve.query()).toBeNull();
+    expect(link.query()).toBeNull();
+    await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
+    fixture.reportError = null;
+    const empty = {
+      ...report(false, "current"),
+      accounting: { total: 0, passed: 0, blocked: 0, failed: 0, excepted: 0, executed: 0 },
+      verdicts: [],
+    };
+    const withdrawn = report(true, "current");
+    for (const patch of [
+      { blockedCause: "driver_unavailable" },
+      { executed: false },
+      { artifactIds: [] },
+      { valid: false },
+      { invalidatedAtMs: 1 },
+    ]) {
+      fixture.report = {
+        ...withdrawn,
+        verdicts: withdrawn.verdicts.map((record) => ({ ...record, ...patch })),
+      };
+      await screen.rerender(panel());
+      expect(approve.query()).toBeNull();
+      expect(link.query()).toBeNull();
+      expect(acceptance.element().textContent).toContain("Run not accepted");
+      expect(screen.getByTestId("verdict-badge-checkout").element().textContent).toBe("blocked");
+      const counts = screen.getByTestId("verdict-suite-accounting").element().textContent;
+      expect(counts).toContain("Passed: 0");
+      expect(counts).toContain("Blocked: 1");
+      if (patch.executed === false) expect(counts).toContain("Executed: 0");
+      await expect
+        .element(screen.getByTestId(`decision-reject-button-${decisionId}`))
+        .toBeVisible();
+    }
+    for (const inconsistent of [
+      ...[
+        { intentRevision: 1 },
+        { runId: "other-run" },
+        { criterionId: "other-check" },
+        { verdict: "fail" },
+      ].map((patch) => ({
+        ...withdrawn,
+        verdicts: withdrawn.verdicts.map((record) => ({ ...record, ...patch })),
+      })),
+      { ...withdrawn, verdicts: [] },
+      { ...withdrawn, accounting: { ...withdrawn.accounting, total: 2 } },
+      { ...withdrawn, accounting: { ...withdrawn.accounting, failed: 1, passed: 0 } },
+      { ...withdrawn, accounting: { ...withdrawn.accounting, executed: 0 } },
+      {
+        ...withdrawn,
+        acceptance: {
+          ...withdrawn.acceptance,
+          accounting: { ...withdrawn.accounting, blocked: 1, passed: 0 },
+        },
+      },
+      {
+        ...withdrawn,
+        acceptance: { ...withdrawn.acceptance, blockingReasons: ["The proof was withdrawn."] },
+      },
+      ...[{ requestId: "other-request" }, { intentRevision: 1 }].map((patch) => ({
+        ...withdrawn,
+        criteria: withdrawn.criteria.map((criterion) => ({ ...criterion, ...patch })),
+      })),
+      {
+        ...withdrawn,
+        acceptance: {
+          ...withdrawn.acceptance,
+          accounting: { ...withdrawn.accounting, total: 2, passed: 2, executed: 2 },
+        },
+        criteria: [...withdrawn.criteria, ...withdrawn.criteria],
+        verdicts: [
+          ...withdrawn.verdicts,
+          ...withdrawn.verdicts.map((record) => ({ ...record, criterionId: "other" })),
+        ],
+        accounting: { ...withdrawn.accounting, total: 2, passed: 2, executed: 2 },
+      },
+    ]) {
+      fixture.report = inconsistent;
+      await screen.rerender(panel());
+      expect(approve.query()).toBeNull();
+      expect(link.query()).toBeNull();
+      expect(acceptance.element().textContent).toContain("Run not accepted");
+      await expect
+        .element(screen.getByTestId(`decision-reject-button-${decisionId}`))
+        .toBeVisible();
+    }
+    for (const missing of [
+      empty,
+      null,
+      { ...withdrawn, acceptance: { ...withdrawn.acceptance, accepted: false } },
+    ]) {
+      fixture.report = missing;
+      await screen.rerender(panel());
+      expect(review.element().textContent).toContain("Blocked");
+      expect(approve.query()).toBeNull();
+      expect(link.query()).toBeNull();
+      await expect
+        .element(screen.getByTestId(`decision-reject-button-${decisionId}`))
+        .toBeVisible();
+    }
+    fixture.report = report(true, "current");
+    await screen.rerender(panel());
+    expect(review.element().textContent).toContain("Verified");
+    await expect.element(approve).toBeVisible();
+    fixture.previews = {
+      cards: [
+        { ...preview, state: "blocked", previewUrl: null, blockedReason: "proof_unavailable" },
+      ],
+    };
+    await screen.rerender(panel());
+    expect(approve.query()).toBeNull();
+    expect(acceptance.element().textContent).toContain("Run not accepted");
+    expect(review.element().textContent).toContain("Blocked");
+    await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
+    expect(screen.container.textContent).toContain("access to this build’s proof");
+    expect(screen.container.textContent).not.toContain("check the preview host");
+    const verifyAgain = screen.getByRole("button", { name: "Verify again" });
+    await expect.element(verifyAgain).toBeVisible();
+    fixture.previews = { cards: [preview] };
+    await screen.rerender(panel());
+    await expect.element(approve).toBeVisible();
+    expect(verifyAgain.query()).toBeNull();
+    expect(acceptance.element().textContent).toContain("Run accepted");
+    expect(review.element().textContent).toContain("Verified");
+    fixture.previews = { cards: [] };
+    const failed = report(false, "current");
+    fixture.report = failed;
+    fixture.artifacts = { artifacts: [{ ...capture, valid: false, invalidatedAtMs: 1 }] };
+    await screen.rerender(panel());
+    expect(review.element().textContent).toContain("Blocked");
+    expect(screen.getByTestId("verdict-badge-checkout").element().textContent).toBe("blocked");
+    expect(screen.getByTestId("verdict-suite-accounting").element().textContent).toContain(
+      "Failed: 0",
+    );
+    fixture.candidate = { ...candidate, verification: { status: "failed" } };
+    await screen.rerender(panel());
+    expect(review.element().textContent).toContain("Blocked");
+    expect(review.element().textContent).toContain("access to this build’s proof");
+    expect(approve.query()).toBeNull();
+    fixture.artifacts = { artifacts: [capture] };
+    await screen.rerender(panel());
+    expect(review.element().textContent).toContain("Failed");
+    fixture.candidate = candidate;
+    for (const attemptId of ["previous", "attempt"]) {
+      fixture.report = {
+        ...failed,
+        verdicts: failed.verdicts.map((record) => ({ ...record, attemptId })),
+      };
+      await screen.rerender(panel());
+      expect(review.element().textContent).toContain(
+        attemptId === "previous" ? "Verified" : "Failed",
+      );
+      expect(approve.query()).toBeNull();
+      await expect
+        .element(screen.getByTestId(`decision-reject-button-${decisionId}`))
+        .toBeVisible();
+    }
+    for (const attemptId of ["previous", "attempt"]) {
+      fixture.report = {
+        ...report(false, "current"),
+        accounting: { total: 1, passed: 0, blocked: 1, failed: 0, excepted: 0, executed: 1 },
+        verdicts: [
+          {
+            ...scope,
+            attemptId,
+            verdict: "blocked",
+            blockedCause: "missing_artifact",
+            executed: true,
+          },
+        ],
+      };
+      await screen.rerender(panel());
+      expect(review.element().textContent).toContain(
+        attemptId === "previous" ? "Verified" : "Blocked",
+      );
+    }
+    fixture.report = {
+      ...failed,
+      accounting: { total: 1, passed: 0, blocked: 1, failed: 0, excepted: 0, executed: 0 },
+      verdicts: [
+        {
+          ...scope,
+          attemptId: "attempt",
+          verdict: "blocked",
+          blockedCause: "driver_unavailable",
+          executed: false,
+        },
+      ],
+    };
+    await screen.rerender(panel());
+    expect(review.element().textContent).toContain("Blocked");
+    // The hint is shown inside the build review, so it must not point back at it.
+    expect(review.element().textContent).toContain("Check the verifier setup.");
+    expect(review.element().textContent).not.toContain("The build review shows");
+    fixture.report = report(true, "current");
+    fixture.previews = { cards: [preview] };
+    fixture.correlation = null;
+    fixture.candidate = null;
+    fixture.error = "Proof is unavailable";
+    await screen.rerender(panel());
+    expect(link.query()).toBeNull();
+    fixture.error = null;
+    fixture.artifacts = null;
+    fixture.previews = null;
+    fixture.report = null;
+    fixture.decisions = null;
+    fixture.access = null;
+  });
+
+  it("points a viewer who may decide to the review instead of calling the decision read only", async () => {
+    const requestId = FactoryRequestId.make("request:thread");
+    const runId = FactoryRunId.make("run:thread");
+    const decisionId = `gate:${runId}:review:release`;
+    Object.assign(fixture, {
+      actorId: "owner",
+      globalOperator: false,
+      actorError: null,
+      accessError: null,
+      access: null,
+      report: null,
+      artifacts: null,
+      previews: null,
+      snapshots: null,
+      correlation: null,
+      candidate: null,
+    });
+    fixture.decisions = {
+      decisions: [
+        {
+          requestId,
+          runId,
+          intentRevision: 0,
+          decisionId,
+          sourceThreadId: requestId,
+          stepId: "step:review",
+          project: "project",
+          title: "Approve this verified build for delivery?",
+          owner: "owner",
+          state: "open",
+          action: null,
+          headRevision: "head",
+          build: "build",
+          supersededBy: null,
+          supersedes: null,
+          permittedActions: ["approve", "reject"],
+          scopeStepIds: ["step:review"],
+          alternativesConsidered: [],
+          openedAtMs: 1,
+          decidedAt: null,
+          rationale: null,
+        },
+      ],
+    };
+    // The first owner of a fresh install holds the owner role without being a global operator.
+    for (const [roles, mayDecide] of [
+      [["owner"], true],
+      [["developer"], false],
+    ] as const) {
+      fixture.roles = [...roles];
+      await using screen = await render(
+        <FactoryB2Panels
+          environmentId={EnvironmentId.make("env")}
+          requestId={requestId}
+          runId={runId}
+          projectId={ProjectId.make("project")}
+          activeThreadId={ThreadId.make(requestId)}
+          composerConnection={null}
+        />,
+      );
+      await expect.element(screen.getByTestId(`decision-item-${decisionId}`)).toBeVisible();
+      if (mayDecide) {
+        await expect
+          .element(screen.getByText("Open Review build to approve or reject this revision."))
+          .toBeVisible();
+        expect(screen.container.textContent).not.toContain("Read only");
+      } else {
+        await expect.element(screen.getByText(/^Read only\./)).toBeVisible();
+      }
+    }
+  });
+
+  it("requires a matching waiver approval and hides cached results after review access fails", async () => {
+    const requestId = FactoryRequestId.make("request:one");
+    const runId = FactoryRunId.make("run:one");
+    const criterionId = CriterionId.make("check:one");
+    const scope = {
+      requestId,
+      runId,
+      criterionId,
+      intentRevision: 1,
+      verdictId: VerdictId.make("first"),
+    };
+    const accounting = { total: 1, passed: 0, failed: 1, blocked: 0, excepted: 0, executed: 1 };
+    const report = {
+      acceptance: { ...scope, accepted: false, accounting, blockingReasons: [] },
+      accounting,
+      criteria: [{ ...scope, title: "Check", platform: "web", scopeStepIds: ["step"] }],
+      verdicts: [
+        {
+          ...scope,
+          valid: true,
+          invalidatedAtMs: null,
+          verdict: "fail",
+          headRevision: "abc",
+          buildId: "build",
+          artifactIds: [],
+        },
+      ],
+    };
+    fixture.report = report;
+    const props = {
+      requestId,
+      runId,
+      environmentId: EnvironmentId.make("env"),
+      activeThreadId: ThreadId.make("thread"),
+      composerConnection: { author: "owner" } as FactoryComposerConnection,
+    };
+    const decision = {
+      requestId,
+      project: "project",
+      intentRevision: 1,
+      headRevision: "abc",
+      build: "build",
+      supersededBy: null,
+      supersedes: null,
+      state: "closed",
+      action: "approve",
+      approvalValid: true,
+      title: "Waiver",
+      owner: "owner",
+      scopeStepIds: ["step"],
+      permittedActions: ["approve"],
+      alternativesConsidered: [],
+      rationale: "Reason",
+      openedAtMs: 1,
+      decidedAt: 2,
+      decisionId: waiverDecisionId({
+        ...scope,
+        runId: FactoryRunId.make("other"),
+        commandId: CommandId.make("wrong"),
+      }),
+    };
+    fixture.decisions = { decisions: [decision] };
+    await using screen = await render(<FactoryB2Panels {...props} />);
+    fixture.open.mockRejectedValueOnce(new Error("Interrupted"));
+    await userEvent.click(screen.getByText("Request waiver approval"));
+    await expect.element(screen.getByText(/Waiver request was not confirmed/)).toBeVisible();
+    const firstRequest = fixture.open.mock.lastCall?.[2];
+    fixture.open.mockClear().mockResolvedValueOnce(undefined);
+    await userEvent.click(screen.getByText("Request waiver approval"));
+    expect(fixture.open.mock.lastCall?.[2]).toEqual(firstRequest);
+    expect(screen.getByText(/Waiver request was not confirmed/).query()).toBeNull();
+    expect(fixture.grant).not.toHaveBeenCalled();
+    expect(fixture.open).toHaveBeenCalledWith(
+      expect.anything(),
+      props.environmentId,
+      expect.objectContaining({
+        runId,
+        criterionId,
+        verdictId: scope.verdictId,
+        headRevision: "abc",
+        build: "build",
+      }),
+    );
+    const commandId = fixture.open.mock.calls[0]?.[2].commandId;
+    const matching = { ...decision, decisionId: waiverDecisionId({ ...scope, commandId }) };
+    fixture.decisions = {
+      decisions: [{ ...matching, action: "reject", approvalValid: false }],
+    };
+    await screen.rerender(<FactoryB2Panels {...props} />);
+    await userEvent.click(screen.getByText("Request waiver approval"));
+    expect(fixture.open.mock.lastCall?.[2].commandId).not.toBe(commandId);
+    fixture.decisions = {
+      decisions: [decision, { ...matching, state: "open", action: null, approvalValid: false }],
+    };
+    await screen.rerender(<FactoryB2Panels {...props} />);
+    await expect.element(screen.getByText("Awaiting approval in Decisions")).toBeVisible();
+    fixture.decisions = { decisions: [decision, matching] };
+    await screen.rerender(<FactoryB2Panels {...props} />);
+    await userEvent.click(screen.getByTestId("grant-exception-button-check:one"));
+    const waiver = screen.getByTestId("waiver-rationale-check:one");
+    await userEvent.type(waiver, "Private draft");
+    await screen.rerender(
+      <FactoryB2Panels
+        {...props}
+        composerConnection={{ author: "other" } as FactoryComposerConnection}
+      />,
+    );
+    expect(waiver.query()).toBeNull();
+    await screen.rerender(<FactoryB2Panels {...props} />);
+    expect(waiver.query()).toBeNull();
+    await userEvent.click(screen.getByTestId("grant-exception-button-check:one"));
+    await userEvent.type(screen.getByTestId("waiver-rationale-check:one"), "Manual review");
+    await userEvent.click(screen.getByTestId("waiver-submit-check:one"));
+    expect(fixture.grant).toHaveBeenCalledWith(
+      expect.anything(),
+      props.environmentId,
+      expect.objectContaining({
+        commandId,
+        requestId,
+        runId,
+        criterionId,
+        verdictId: scope.verdictId,
+      }),
+    );
+    fixture.report = {
+      ...report,
+      verdicts: [{ ...report.verdicts[0], verdictId: VerdictId.make("retry") }],
+    };
+    await screen.rerender(<FactoryB2Panels {...props} />);
+    expect(
+      screen.container.querySelector('[data-testid="grant-exception-button-check:one"]'),
+    ).toBeNull();
+    await expect.element(screen.getByText("Request waiver approval")).toBeVisible();
+    const waived = { ...accounting, executed: 0, excepted: 1, failed: 0 };
+    fixture.report = {
+      acceptance: { ...scope, accepted: true, accounting: waived, blockingReasons: [] },
+      accounting: waived,
+      criteria: report.criteria,
+      verdicts: [
+        {
+          ...report.verdicts[0],
+          executed: false,
+          verdict: "exception",
+          waiver: { grantedBy: "owner", intentRevision: 1, rationale: "Checked manually" },
+        },
+      ],
+    };
+    await screen.rerender(<FactoryB2Panels {...props} />);
+    expect(screen.getByTestId("verdict-acceptance-banner").element().textContent).toContain(
+      "Run accepted",
+    );
+    fixture.error = "Review access was revoked";
+    await screen.rerender(<FactoryB2Panels {...props} />);
+    expect(screen.container.querySelector('[data-testid="verdict-acceptance-banner"]')).toBeNull();
+    expect(screen.container.querySelector('[data-testid="decision-record-drawer"]')).toBeNull();
+    expect(screen.container.querySelector('[role="alert"]')?.textContent).toContain(fixture.error);
+    fixture.refresh.mockClear();
+    await userEvent.click(screen.getByText("Retry"));
+    expect(fixture.refresh).toHaveBeenCalledTimes(2);
+    fixture.error = null;
+    fixture.report = null;
+    fixture.decisions = null;
   });
 });

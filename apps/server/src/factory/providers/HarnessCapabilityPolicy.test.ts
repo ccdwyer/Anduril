@@ -45,6 +45,66 @@ const makeSqlitePolicyLayer = () => {
 };
 
 describe("HarnessCapabilityPolicy", () => {
+  it.effect("isolates an explicit harness selection from invalid sibling evidence", () =>
+    Effect.gen(function* () {
+      yield* runProviderQualMigrations();
+      const policy = yield* HarnessCapabilityPolicyPort;
+      const sql = yield* SqlClient.SqlClient;
+      const profile = makeProfile();
+      yield* policy.recordQualificationResult(profile, { executionMode: "live_external" });
+      yield* policy.recordQualificationResult(
+        makeProfile({ harnessName: TrimmedNonEmptyString.make("Sibling") }),
+      );
+      yield* sql`UPDATE factory_compatibility_matrix_rows SET execution_mode = 'live_external'
+                 WHERE harness_name = 'Sibling'`;
+      const input = {
+        family: profile.family,
+        os: profile.os,
+        role: "builder",
+        interactiveRequired: true,
+      } as const;
+      const result = yield* policy.assertEligibleForRole({
+        ...input,
+        harnessName: profile.harnessName,
+      });
+      assert.isTrue(result.eligible);
+      const invalid = yield* Effect.flip(
+        policy.assertEligibleForRole({ ...input, harnessName: "Sibling" }),
+      );
+      assert.strictEqual(invalid.reason, "store");
+      assert.strictEqual((yield* Effect.flip(policy.assertEligibleForRole(input))).reason, "store");
+    }).pipe(Effect.provide(makeSqlitePolicyLayer())),
+  );
+
+  it.effect(
+    "rejects a promoted mock record, missing models and interactive requests on a batch track",
+    () =>
+      Effect.gen(function* () {
+        yield* runProviderQualMigrations();
+        const policy = yield* HarnessCapabilityPolicyPort;
+        const sql = yield* SqlClient.SqlClient;
+        const input = {
+          family: "anthropic_claude_code",
+          os: "macos",
+          role: "reviewer",
+          interactiveRequired: true,
+        } as const;
+        for (const profile of [
+          makeProfile({ modelId: null }),
+          makeProfile({ track: "noninteractive" }),
+          makeProfile({ nativeSteering: "fallback_only", safeFallback: false }),
+        ]) {
+          yield* policy.recordQualificationResult(profile, { executionMode: "live_external" });
+          assert.isTrue(Exit.isFailure(yield* Effect.exit(policy.assertEligibleForRole(input))));
+        }
+        yield* policy.recordQualificationResult(makeProfile());
+        yield* sql`UPDATE factory_compatibility_matrix_rows SET execution_mode = 'live_external'`;
+        const result = yield* Effect.result(policy.assertEligibleForRole(input));
+        assert.strictEqual(result._tag, "Failure");
+        if (result._tag === "Failure") assert.strictEqual(result.failure.reason, "store");
+      }).pipe(Effect.provide(makeSqlitePolicyLayer())),
+  );
+
   it.effect(
     "returns untested rows for all unexecuted (family, os) pairs and rejects untested eligibility",
     () =>

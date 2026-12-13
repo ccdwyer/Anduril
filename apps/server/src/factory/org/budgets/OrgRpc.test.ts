@@ -355,10 +355,71 @@ describe("OrgRpc (all 8 FACTORY_ORG_WS_METHODS)", () => {
           [PROJ_B],
         );
 
+        yield* rpc.setProjectPolicy(
+          { projectId: PROJ_A, role: "pm", allowedActions: [] },
+          OWNER_A_SESSION,
+        );
+        yield* Effect.flip(rpc.listAttributableOutcomes({ projectId: PROJ_A }, PM_A_SESSION));
+        assert.deepStrictEqual(
+          (yield* rpc.listAttributableOutcomes({}, PM_A_SESSION)).outcomes,
+          [],
+        );
+
         // MCP tokens refused on every org endpoint.
         const mcpExit = yield* Effect.exit(rpc.getRolePolicies({}, MCP_SESSION));
         assert.isTrue(Exit.isFailure(mcpExit));
       }).pipe(Effect.provide(makeOrgRpcTestLayer())),
+  );
+
+  it.effect("keeps another owner's newer PM policy when a stale form saves", () =>
+    Effect.gen(function* () {
+      yield* runRolesMigrations();
+      yield* runOrgPolicyMigrations();
+      const store = yield* ProjectRoleStore.ProjectRoleStore;
+      const rpc = yield* OrgRpc.OrgRpc;
+      for (const session of [OWNER_A_SESSION, OWNER_B_SESSION]) {
+        const actorId = SteeringAuthorId.make(session.subject);
+        yield* store.registerPrincipal({
+          subject: session.subject,
+          actorId,
+          displayName: session.subject,
+        });
+        yield* store.setRole({ projectId: PROJ_A, actorId, role: "owner" });
+      }
+      const policy = { projectId: PROJ_A, role: "pm" } as const;
+      const initial = yield* rpc.getRolePolicies({ projectId: PROJ_A }, OWNER_A_SESSION);
+      const expectedActions = initial.defaults.find((rule) => rule.role === "pm")!.allowedActions;
+      const first = yield* rpc.setProjectPolicy(
+        {
+          ...policy,
+          expectedActions: [...expectedActions].reverse(),
+          allowedActions: ["read_request"],
+        },
+        OWNER_A_SESSION,
+      );
+      const stale = yield* Effect.flip(
+        rpc.setProjectPolicy(
+          {
+            ...policy,
+            expectedActions,
+            allowedActions: [...expectedActions, "manage_intake"],
+          },
+          OWNER_B_SESSION,
+        ),
+      );
+      assert.strictEqual(stale.reason, "invalid_input");
+      const latest = yield* rpc.getRolePolicies({ projectId: PROJ_A }, OWNER_B_SESSION);
+      assert.deepStrictEqual(latest.overrides, [first.override]);
+      const saved = yield* rpc.setProjectPolicy(
+        {
+          ...policy,
+          expectedActions: first.override.allowedActions,
+          allowedActions: ["read_request", "manage_intake"],
+        },
+        OWNER_B_SESSION,
+      );
+      assert.deepStrictEqual(saved.override.allowedActions, ["manage_intake", "read_request"]);
+    }).pipe(Effect.provide(makeOrgRpcTestLayer())),
   );
 
   it.effect("wires default OrgRpc.layer cleanly for E Wave 2 ERpcGateway integration", () => {

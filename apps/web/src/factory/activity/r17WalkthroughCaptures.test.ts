@@ -1,14 +1,24 @@
+import { FactoryWaitClass } from "@t3tools/contracts";
 import { factoryActivityViewAt } from "@t3tools/shared/factoryActivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildWalkthroughSnapshot,
   formatElapsedTenthsNoRound,
+  normalizeWaitClass,
   pickRandomizedScoredOrder,
   R17_FIXED_OFFSET_MS,
 } from "./r17WalkthroughCaptures";
 
 describe("r17WalkthroughCaptures", () => {
+  it("keeps every wait class the contract defines, scheduler_slot included, and folds others to unclassified", () => {
+    for (const waitClass of FactoryWaitClass.literals) {
+      expect(normalizeWaitClass(waitClass)).toBe(waitClass);
+    }
+    expect(normalizeWaitClass("scheduler_slot")).toBe("scheduler_slot");
+    expect(normalizeWaitClass("gpu_queue")).toBe("unclassified");
+  });
+
   it("folds unmodified quiet-build.json cleanly at +30s, +120s, and past warning (+180.2s)", () => {
     const at30 = buildWalkthroughSnapshot("quiet-build", 30_000);
     const view30 = factoryActivityViewAt(at30.clientState.projection, at30.fixedNowMs);

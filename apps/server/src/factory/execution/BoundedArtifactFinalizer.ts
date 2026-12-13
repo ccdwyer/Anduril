@@ -311,7 +311,11 @@ const make = Effect.gen(function* () {
         | { readonly ok: true; readonly stat: NodeFS.Stats }
         | { readonly ok: false; readonly err: unknown } => {
         try {
-          return { ok: true, stat: NodeFS.statSync(absPath) };
+          const stat = NodeFS.lstatSync(absPath);
+          if (!stat.isFile() || stat.nlink !== 1 || NodeFS.realpathSync(absPath) !== absPath) {
+            return { ok: false, err: "Artifact must be a regular, unshared file inside scratch." };
+          }
+          return { ok: true, stat };
         } catch (err) {
           return { ok: false, err };
         }
@@ -319,13 +323,36 @@ const make = Effect.gen(function* () {
 
       const safeReadAndStatSync = (
         absPath: string,
+        expected: NodeFS.Stats,
       ):
         | { readonly ok: true; readonly bytes: Uint8Array; readonly stat: NodeFS.Stats }
         | { readonly ok: false; readonly err: unknown } => {
         try {
-          const bytes = new Uint8Array(NodeFS.readFileSync(absPath));
-          const stat = NodeFS.statSync(absPath);
-          return { ok: true, bytes, stat };
+          const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = NodeFS.constants;
+          const fd = NodeFS.openSync(absPath, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+          try {
+            const opened = NodeFS.fstatSync(fd);
+            if (
+              !opened.isFile() ||
+              opened.dev !== expected.dev ||
+              opened.ino !== expected.ino ||
+              opened.nlink !== 1 ||
+              NodeFS.realpathSync(absPath) !== absPath
+            ) {
+              return { ok: false, err: "Artifact identity changed before read." };
+            }
+            // Never allocate or read beyond the size admitted against both budgets.
+            const bytes = new Uint8Array(expected.size);
+            let offset = 0;
+            while (offset < bytes.length) {
+              const count = NodeFS.readSync(fd, bytes, offset, bytes.length - offset, offset);
+              if (count === 0) break;
+              offset += count;
+            }
+            return { ok: true, bytes: bytes.subarray(0, offset), stat: NodeFS.fstatSync(fd) };
+          } finally {
+            NodeFS.closeSync(fd);
+          }
         } catch (err) {
           return { ok: false, err };
         }
@@ -367,7 +394,7 @@ const make = Effect.gen(function* () {
           input.onBeforeStabilityRecheck(entry.relativePath);
         }
 
-        const read2Res = safeReadAndStatSync(entry.absolutePath);
+        const read2Res = safeReadAndStatSync(entry.absolutePath, stat1);
         if (!read2Res.ok) {
           skips.push({
             relativePath: entry.relativePath,
@@ -379,6 +406,7 @@ const make = Effect.gen(function* () {
         const { bytes, stat: stat2 } = read2Res;
 
         if (
+          stat2.ctimeMs !== stat1.ctimeMs ||
           stat2.size !== stat1.size ||
           stat2.mtimeMs !== stat1.mtimeMs ||
           bytes.byteLength !== stat2.size

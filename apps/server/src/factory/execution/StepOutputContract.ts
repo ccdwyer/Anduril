@@ -118,6 +118,8 @@ export const extractJsonOutputBlock = (
         inFence = true;
         fenceTicks = ticks;
         isJsonFence = info === "json" || info === "jsonc";
+        // An incomplete final answer must not silently authorize an earlier draft.
+        if (isJsonFence) lastBlock = undefined;
         currentLines = [];
       }
     } else {
@@ -140,7 +142,7 @@ export const extractJsonOutputBlock = (
   }
 
   let candidateRaw = lastBlock;
-  if (candidateRaw === undefined && options.allowBareJson === true) {
+  if (candidateRaw === undefined && !scanTruncated && options.allowBareJson === true) {
     const trimmedAll = normalized.trim();
     if (trimmedAll.startsWith("{") && trimmedAll.endsWith("}")) {
       candidateRaw = trimmedAll;
@@ -260,17 +262,22 @@ export const validateStepOutput = (
         if (values.length === 0) {
           push(`field "${name}": enum has no allowed values`);
         } else if (typeof value !== "string" || !values.includes(value)) {
-          push(
-            `field "${name}": expected one of ${JSON.stringify([...values])}, got ${JSON.stringify(value)}`,
-          );
+          const actual = typeof value === "string" ? JSON.stringify(value) : typeLabel(value);
+          push(`field "${name}": expected one of ${JSON.stringify(values)}, got ${actual}`);
         }
         break;
       }
-      case "string[]":
-        if (!Array.isArray(value) || !value.every((v) => typeof v === "string")) {
+      case "string[]": {
+        if (!Array.isArray(value)) {
           push(`field "${name}": expected string[], got ${typeLabel(value)}`);
+          break;
+        }
+        const index = value.findIndex((item) => typeof item !== "string");
+        if (index !== -1) {
+          push(`field "${name}"[${index}]: expected string, got ${typeLabel(value[index])}`);
         }
         break;
+      }
     }
   }
 
@@ -344,7 +351,7 @@ export const validateStepOutputWithSchema = <A, I>(
   };
 };
 
-export const renderContractInstruction = (contract: StepOutputContractSpec): string => {
+const fullContractInstruction = (contract: StepOutputContractSpec): string => {
   const parts: Array<string> = [];
   for (const [name, field] of Object.entries(contract.fields)) {
     const optional = field.required === false ? "?" : "";
@@ -357,7 +364,11 @@ export const renderContractInstruction = (contract: StepOutputContractSpec): str
     }
     parts.push(`${name}${optional}: ${typeStr}`);
   }
-  const full = `The json object must match: { ${parts.join(", ")} }`;
+  return `The json object must match: { ${parts.join(", ")} }`;
+};
+
+export const renderContractInstruction = (contract: StepOutputContractSpec): string => {
+  const full = fullContractInstruction(contract);
   if (full.length <= CONTRACT_INSTRUCTION_MAX_CHARS) {
     return full;
   }
@@ -465,7 +476,7 @@ export const lintContractShape = (contract: StepOutputContractSpec): ReadonlyArr
       errors.push(`field "${name}": values only allowed on enum`);
     }
   }
-  if (renderContractInstruction(contract).length > CONTRACT_INSTRUCTION_MAX_CHARS) {
+  if (fullContractInstruction(contract).length > CONTRACT_INSTRUCTION_MAX_CHARS) {
     errors.push(`rendered contract instruction exceeds ${CONTRACT_INSTRUCTION_MAX_CHARS} chars`);
   }
   return errors;

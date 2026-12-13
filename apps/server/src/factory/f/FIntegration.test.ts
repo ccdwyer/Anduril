@@ -28,6 +28,7 @@ import {
   type ScopedDecisionItem,
   type WorkflowDefinitionV1,
 } from "@t3tools/contracts";
+import { canonicalDefinitionSha256 } from "../authoring/registry/CanonicalSerializer.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -929,6 +930,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
           {
             projectId: PROJECT_CANARY,
             draftId: canaryWfDraft1.draftId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(canaryWfDraft1.definition),
             expectedBaseVersion: 0,
           },
           ownerSession,
@@ -945,6 +947,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
           {
             projectId: PROJECT_CANARY,
             draftId: canaryWfDraft2.draftId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(canaryWfDraft2.definition),
             expectedBaseVersion: 1,
           },
           ownerSession,
@@ -954,6 +957,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
           {
             projectId: PROJECT_CANARY,
             workflowId: wfBuildRetryId,
+            expectedActiveVersion: 2,
             targetVersion: 1,
             reason: "Hold v1 as baseline prior to canary rollout",
           },
@@ -972,6 +976,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
           {
             projectId: PROJECT_CONTROL,
             draftId: controlWfDraft1.draftId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(controlWfDraft1.definition),
             expectedBaseVersion: 0,
           },
           ownerSession,

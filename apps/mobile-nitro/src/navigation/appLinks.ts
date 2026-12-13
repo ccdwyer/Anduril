@@ -1,15 +1,31 @@
 import { promptLinkSearchFromQuery } from "../features/prompt-links/prompt-link-model.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
+import { parseFactoryDeliveryTrackingLink } from "@t3tools/contracts";
+
+import { validFactoryId } from "./factoryLinks.ts";
 
 /**
  * Where a link opens. apps/mobile's paths (Stack.tsx), mapped onto Nitro's tabs: threads and
  * workflow runs in Chats, pull requests and issues in PRs, settings pages in Settings.
  */
 export type AppLink =
+  /** Remembered for the next delivery receipt; it opens no screen and sends nothing. */
+  | {
+      readonly kind: "factory-delivery";
+      readonly environmentId: string;
+      readonly deliveryId: string;
+    }
   | { readonly kind: "chats" }
   | { readonly kind: "usage" }
   | { readonly kind: "workflows" }
   | { readonly kind: "workflow-run"; readonly environmentId: string; readonly runId: string }
+  /** The web's Factory address: a project's work, or one request in it. */
+  | {
+      readonly kind: "factory";
+      readonly environmentId: string;
+      readonly projectId: string;
+      readonly requestId?: string;
+    }
   | { readonly kind: "new-chat"; readonly promptSearch?: string }
   | {
       readonly kind: "thread";
@@ -176,6 +192,8 @@ function withHost<A extends object>(link: A, host: string | null): A & { readonl
  */
 export function parseAppLink(href: string): AppLink | null {
   const trimmed = href.trim();
+  const delivery = parseFactoryDeliveryTrackingLink(trimmed);
+  if (delivery !== null) return { kind: "factory-delivery", ...delivery };
   const routeOnly = trimmed.split(/[?#]/)[0] ?? "";
   if (IGNORED_LIFECYCLE_LINK.test(routeOnly)) return null;
 
@@ -207,7 +225,17 @@ export function parseAppLink(href: string): AppLink | null {
       return promptSearch ? { kind: "new-chat", promptSearch } : { kind: "new-chat" };
     }
     case "workflows": {
-      if (segments.length === 1) return { kind: "workflows" };
+      if (segments.length === 1) {
+        const environmentId = query.get("env");
+        const projectId = query.get("factoryProject");
+        if (!validFactoryId(environmentId) || !validFactoryId(projectId)) {
+          return { kind: "workflows" };
+        }
+        const requestId = query.get("request");
+        return query.get("section") === "run" && validFactoryId(requestId)
+          ? { kind: "factory", environmentId, projectId, requestId }
+          : { kind: "factory", environmentId, projectId };
+      }
       const environmentId = decode(segments[1]);
       const runId = decode(segments[2]);
       if (!environmentId || !runId || segments.length !== 3) return null;

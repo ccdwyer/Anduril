@@ -29,6 +29,8 @@ export interface EnvironmentConnectionPresentation {
    * says where to approve it and shows the code, and is not a failure.
    */
   readonly awaitingApproval?: true;
+  /** The host itself refused this device's credential: it was revoked or signed out there. */
+  readonly credentialRefused?: true;
 }
 
 /**
@@ -90,6 +92,11 @@ export function presentConnectionState(
       return {
         phase: state.lastFailure?.reason === "unsupported" ? "unsupported" : "error",
         ...failureError(state.lastFailure),
+        ...(state.lastFailure?.reason === "authentication" &&
+        state.lastFailure.hop === "server" &&
+        state.lastFailure.failureCause !== "clock_skew"
+          ? { credentialRefused: true as const }
+          : {}),
       };
   }
 }
@@ -146,6 +153,33 @@ export function connectionStatusTitle(
     return resolve(msg("Failed to connect. Reconnecting..."));
   }
   return connectionStatusText({ ...connection, error: null }, resolve);
+}
+
+/** What a phone shows when the computer itself refused its credential, and how to recover. */
+export function credentialRefusedNotice(resolve: M = mFallback): {
+  readonly title: string;
+  readonly detail: string;
+} {
+  return {
+    title: resolve(msg("This computer no longer accepts this phone")),
+    detail: resolve(
+      msg(
+        "Its access was revoked or signed out on that computer. Pair this phone again with a new pairing link from the computer.",
+      ),
+    ),
+  };
+}
+
+/** A phone's one-line status: plain words for a refused credential, a named unsupported error. */
+export function phoneConnectionStatusText(
+  connection: EnvironmentConnectionPresentation,
+  resolve: M = mFallback,
+): string {
+  if (connection.credentialRefused) return credentialRefusedNotice(resolve).title;
+  const error = connectionErrorText(connection, resolve);
+  return connection.phase === "unsupported" && error !== null
+    ? error
+    : connectionStatusText(connection, resolve);
 }
 
 /**

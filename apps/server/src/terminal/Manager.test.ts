@@ -2029,6 +2029,7 @@ it.layer(
           PORT: "5173",
           T3CODE_PORT: "3773",
           T3CODE_THREAD_ID: "server-thread",
+          FACTORY_LIVE_SFU_TOKEN: "canary",
           VITE_DEV_SERVER_URL: "http://localhost:5173",
           TEST_TERMINAL_KEEP: "keep-me",
           TMUX: "/tmp/tmux-1000/default,1234,0",
@@ -2041,7 +2042,11 @@ it.layer(
       yield* manager.open(
         openInput({
           terminalId: "explicit",
-          env: { TMUX_PANE: "%9", T3CODE_THREAD_ID: "client-thread" },
+          env: {
+            TMUX_PANE: "%9",
+            T3CODE_THREAD_ID: "client-thread",
+            factory_worker_signing_secret: "canary",
+          },
         }),
       );
       const spawnInput = ptyAdapter.spawnInputs[0];
@@ -2050,6 +2055,8 @@ it.layer(
 
       expect(spawnInput.env.PORT).toBeUndefined();
       expect(spawnInput.env.T3CODE_PORT).toBeUndefined();
+      expect(spawnInput.env.FACTORY_LIVE_SFU_TOKEN).toBeUndefined();
+      expect(ptyAdapter.spawnInputs[1]?.env.factory_worker_signing_secret).toBeUndefined();
       expect(spawnInput.env.T3CODE_THREAD_ID).toBe("thread-1");
       expect(ptyAdapter.spawnInputs[1]?.env.T3CODE_THREAD_ID).toBe("thread-1");
       expect(spawnInput.env.VITE_DEV_SERVER_URL).toBeUndefined();

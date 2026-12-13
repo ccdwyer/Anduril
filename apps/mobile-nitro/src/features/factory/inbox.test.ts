@@ -1,0 +1,103 @@
+import type {
+  FactoryIntakeListWorkItemsResult,
+  FactoryWorkItem,
+  FactoryWorkItemOperation,
+} from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { inboxRows, requestStatus } from "./inbox.ts";
+
+const item = (id: string, overrides: Partial<FactoryWorkItem> = {}) =>
+  ({
+    workItemId: id,
+    projectId: "proj-1",
+    redactedSummary: `Work ${id}`,
+    requestId: `req-${id}`,
+    createdAtMs: 100,
+    updatedAtMs: 100,
+    ...overrides,
+  }) as FactoryWorkItem;
+
+const operation = (id: string, overrides: Partial<FactoryWorkItemOperation> = {}) =>
+  ({
+    workItemId: id,
+    projectId: "proj-1",
+    requestId: `req-${id}`,
+    intake: "dispatched",
+    run: "running",
+    execution: null,
+    verification: null,
+    pendingApprovals: 0,
+    updatedAtMs: 100,
+    ...overrides,
+  }) as FactoryWorkItemOperation;
+
+const result = (
+  items: ReadonlyArray<FactoryWorkItem>,
+  operations: ReadonlyArray<FactoryWorkItemOperation>,
+): FactoryIntakeListWorkItemsResult => ({ workItems: items, operations });
+
+describe("factory inbox", () => {
+  it("puts work waiting on a decision first, oldest request first", () => {
+    const rows = inboxRows(
+      result(
+        [item("a"), item("b"), item("c")],
+        [
+          operation("a"),
+          operation("b", { pendingApprovals: 1, approvalOpenedAtMs: 500 }),
+          operation("c", { pendingApprovals: 2, approvalOpenedAtMs: 200 }),
+        ],
+      ),
+    );
+    expect(rows.map((row) => [row.requestId, row.group])).toEqual([
+      ["req-c", "decision"],
+      ["req-b", "decision"],
+      ["req-a", "active"],
+    ]);
+  });
+
+  it("shows a settled request as settled, never as waiting for a decision", () => {
+    const op = operation("a", { intake: "settled", pendingApprovals: 1 });
+    expect(requestStatus(op)).toEqual({ kind: "settled" });
+    expect(inboxRows(result([item("a")], [op]))[0]?.group).toBe("finished");
+  });
+
+  it("names the steering hold a request is under", () => {
+    expect(requestStatus(operation("a", { controlHold: "freeze" }))).toEqual({
+      kind: "paused",
+      hold: "freeze",
+    });
+    expect(requestStatus(operation("a", { workerPaused: true }))).toEqual({
+      kind: "paused",
+      hold: "worker",
+    });
+    expect(requestStatus(operation("a", { holdSinceMs: 50 }))).toEqual({
+      kind: "held",
+      sinceMs: 50,
+    });
+  });
+
+  it("leaves out work with no request and operations for another item", () => {
+    const rows = inboxRows(
+      result(
+        [item("a", { requestId: null }), item("b")],
+        [operation("b", { workItemId: "other" as FactoryWorkItemOperation["workItemId"] })],
+      ),
+    );
+    expect(rows.map((row) => [row.requestId, row.status.kind])).toEqual([["req-b", "unknown"]]);
+  });
+});
+
+describe("factory request status", () => {
+  it("never calls work finished while its pull request still waits", () => {
+    expect(
+      requestStatus(operation("a", { run: "completed", execution: "pr_pending_review" })),
+    ).toEqual({ kind: "pullRequestReview" });
+    expect(requestStatus(operation("a", { run: "completed", execution: "pr_ci_failed" }))).toEqual({
+      kind: "stuck",
+    });
+    expect(requestStatus(operation("a", { run: "completed", execution: "merged" }))).toEqual({
+      kind: "done",
+    });
+  });
+});

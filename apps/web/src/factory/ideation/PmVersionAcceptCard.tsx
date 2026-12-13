@@ -1,4 +1,5 @@
-import { useGT } from "gt-react";
+import { Button } from "~/components/ui/button";
+import { useGT, useMessages } from "gt-react";
 
 import { STAGE_LABELS, type IdeationShortPathOffer, type IdeationStage } from "./ideationTypes";
 
@@ -15,13 +16,9 @@ export interface PmVersionAcceptCardProps {
   readonly onSelectShortPath?: (offeredVersion: number) => void | Promise<void>;
 }
 
-/**
- * Port of `damage-control/web/src/cards/AcceptVersionBody.tsx`: allows the owning PM to accept
- * the current understanding/feasibility/plan version, request changes, or pick the offered
- * Short Path strictly when 0 open questions remain.
- */
 export function PmVersionAcceptCard(props: PmVersionAcceptCardProps) {
   const gt = useGT();
+  const m = useMessages();
   const {
     stage,
     versionNumber,
@@ -35,9 +32,12 @@ export function PmVersionAcceptCard(props: PmVersionAcceptCardProps) {
     onSelectShortPath,
   } = props;
 
-  const stageLabel = STAGE_LABELS[stage];
+  const stageLabel = m(STAGE_LABELS[stage]);
+  const blocked = openQuestionCount > 0;
+  const reviewOnly = stage === "spec_review" || stage === "ready_for_build" || stage === "draft";
   const shortPathEligible =
     stage === "discuss" &&
+    onSelectShortPath !== undefined &&
     shortPathOffer !== null &&
     shortPathOffer.offeredVersion === versionNumber &&
     openQuestionCount === 0;
@@ -52,10 +52,19 @@ export function PmVersionAcceptCard(props: PmVersionAcceptCardProps) {
         <h3 className="font-semibold text-foreground">
           {gt`${{ stage: stageLabel }} version ${{ version: versionNumber }}`}
         </h3>
-        <p className="text-muted-foreground">
-          {gt`Read ${{ stage: stageLabel }} version ${{ version: versionNumber }} in the thread, then choose the next step.`}
-        </p>
-        {summary && <p className="rounded bg-muted/40 p-2 text-foreground">{summary}</p>}
+        {summary ? (
+          <p className="whitespace-pre-wrap rounded bg-muted/40 p-2 text-foreground [overflow-wrap:anywhere]">
+            {summary}
+          </p>
+        ) : (
+          <p className="text-muted-foreground">{gt`Read the full version in the thread before continuing.`}</p>
+        )}
+        {blocked && (
+          <p role="status">{gt`Answer the remaining questions before accepting this version. Open questions · ${{ count: openQuestionCount }}`}</p>
+        )}
+        {reviewOnly && (
+          <p role="status">{gt`Review and freeze the acceptance criteria before starting a build.`}</p>
+        )}
       </div>
 
       {shortPathEligible && (
@@ -71,18 +80,18 @@ export function PmVersionAcceptCard(props: PmVersionAcceptCardProps) {
               v{shortPathOffer.offeredVersion}
             </span>
           </div>
-          <p data-testid="short-path-reason" className="text-foreground">
+          <p data-testid="short-path-reason" className="text-foreground [overflow-wrap:anywhere]">
             {shortPathOffer.reason}
           </p>
-          <button
+          <Button
+            size="compact"
             type="button"
             data-testid="select-short-path-btn"
             disabled={busy || !isOwner || onSelectShortPath === undefined}
             onClick={() => void onSelectShortPath?.(shortPathOffer.offeredVersion)}
-            className="rounded bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
           >
             {gt`Use Short Path (skip Feasibility & Plan)`}
-          </button>
+          </Button>
           {!isOwner && (
             <p className="text-3xs text-muted-foreground">
               {gt`Only the owning PM can choose the Short Path.`}
@@ -92,26 +101,27 @@ export function PmVersionAcceptCard(props: PmVersionAcceptCardProps) {
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <button
+        <Button
+          size="compact"
           type="button"
           data-testid="accept-version-btn"
-          disabled={busy || !isOwner}
+          disabled={busy || !isOwner || blocked || reviewOnly}
           onClick={() => void onAcceptVersion(versionNumber)}
-          className="rounded bg-primary px-3 py-1.5 font-medium text-primary-foreground disabled:opacity-50"
         >
           {gt`Accept version ${{ version: versionNumber }}`}
-        </button>
+        </Button>
 
         {onRequestChanges && (
-          <button
+          <Button
+            size="compact"
             type="button"
             data-testid="request-changes-btn"
-            disabled={busy}
+            disabled={busy || !isOwner}
             onClick={onRequestChanges}
-            className="rounded border border-border bg-background px-3 py-1.5 font-medium hover:bg-muted disabled:opacity-50"
+            variant="outline"
           >
             {gt`Request changes`}
-          </button>
+          </Button>
         )}
       </div>
 

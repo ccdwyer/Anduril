@@ -13,8 +13,11 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { BudgetEnforcementPort } from "../../e/ports/BudgetEnforcementPort.ts";
+import * as ExecutionLedgerStore from "../../execution/ExecutionLedgerStore.ts";
+import { runExecutionLedgerMigrations } from "../../execution/testkit/LedgerMigrations.ts";
 import { runOrgPolicyMigrations } from "../policies/OrgPolicyMigrations.ts";
 import * as BudgetTracker from "./BudgetTracker.ts";
 import * as RunOutcomeLedger from "./RunOutcomeLedger.ts";
@@ -181,6 +184,35 @@ describe("BudgetTracker (E-7)", () => {
     },
   );
 
+  it.effect("rejects unrepresentable usage before writing either budget ledger", () => {
+    const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+    const ledger = RunOutcomeLedger.layer.pipe(Layer.provide(sqlite));
+    const tracker = BudgetTracker.layer.pipe(Layer.provide(Layer.merge(sqlite, ledger)));
+    return Effect.gen(function* () {
+      yield* runOrgPolicyMigrations();
+      const budget = yield* BudgetTracker.BudgetTracker;
+      const scope = { projectId: PROJ_A, requestId: REQ_1 };
+      yield* budget.setBudgetCap({
+        ...scope,
+        scopeKind: "request",
+        scopeId: REQ_1,
+        cap: { maxCostUsd: 0.000001 },
+      });
+      for (const costUsdDelta of [0.0000001, Number.MAX_VALUE]) {
+        const error = yield* Effect.flip(budget.recordUsage({ ...scope, costUsdDelta }));
+        assert.strictEqual(error.reason, "invalid_input");
+      }
+      const events = yield* budget.listBudgetEvents(scope);
+      assert.deepStrictEqual(
+        events.map((event) => event.eventKind),
+        ["cap_set"],
+      );
+      const result = yield* budget.recordUsage({ ...scope, costUsdDelta: 0.000001 });
+      assert.strictEqual(result.requestBudget?.spentCostUsd, 0.000001);
+      assert.strictEqual(result.breachReason, "max_cost_usd");
+    }).pipe(Effect.provide(Layer.merge(sqlite, tracker)));
+  });
+
   it.effect("enforces max_duration_ms cap and rejects negative usage deltas", () => {
     const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
     const ledgerLayer = RunOutcomeLedger.layer.pipe(Layer.provide(sqliteLayer));
@@ -203,6 +235,26 @@ describe("BudgetTracker (E-7)", () => {
         },
       });
 
+      const foreign = { projectId: PROJ_B, requestId: REQ_1 };
+      assert.strictEqual(
+        (yield* Effect.flip(port.checkCanProceed(foreign))).reason,
+        "invalid_input",
+      );
+      assert.strictEqual(
+        (yield* Effect.flip(port.recordUsage({ ...foreign, turnsDelta: 1 }))).reason,
+        "invalid_input",
+      );
+      assert.strictEqual(
+        (yield* Effect.flip(
+          port.setBudgetCap({
+            scopeKind: "project",
+            scopeId: PROJ_A,
+            projectId: PROJ_B,
+            cap: { maxCostUsd: 1 },
+          }),
+        )).reason,
+        "invalid_input",
+      );
       const negExit = yield* Effect.exit(
         port.recordUsage({
           projectId: PROJ_A,
@@ -289,6 +341,91 @@ describe("BudgetTracker (E-7)", () => {
         const check = yield* port.checkCanProceed({ projectId: PROJ_A, requestId: REQ_1 });
         assert.isFalse(check.allowed);
       }).pipe(Effect.provide(Layer.mergeAll(sqliteLayer, ledgerLayer, trackerLayer)));
+    },
+  );
+
+  it.effect(
+    "serializes project holds, recovers failed debits once and reopens only above spend",
+    () => {
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const ledger = RunOutcomeLedger.layer.pipe(Layer.provide(sqlite));
+      const tracker = BudgetTracker.layer.pipe(Layer.provide(Layer.merge(sqlite, ledger)));
+      const execution = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+      return Effect.gen(function* () {
+        yield* runOrgPolicyMigrations();
+        yield* runExecutionLedgerMigrations();
+        const budget = yield* BudgetEnforcementPort;
+        const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+        const cap = (maxCostUsd: number) =>
+          budget.setBudgetCap({
+            scopeKind: "project",
+            scopeId: PROJ_A,
+            projectId: PROJ_A,
+            cap: { maxCostUsd },
+          });
+        const reserve = (dispatchId: string, requestId = REQ_1) =>
+          store.reserveDispatch({
+            dispatchId,
+            correlationId: dispatchId,
+            nodeId: "build",
+            stepId: "build",
+            attemptId: dispatchId,
+            providerFamily: "codex",
+            model: "fixture",
+            metering: {
+              budget,
+              projectId: PROJ_A,
+              requestId,
+              inputDigest: "a".repeat(64),
+              continuationThreadId: null,
+            },
+          });
+        assert.strictEqual((yield* Effect.flip(cap(0.0000001))).reason, "invalid_input");
+        assert.isTrue((yield* cap(0)).exceeded);
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE factory_org_project_budgets SET exceeded = 0, exceeded_reason = NULL WHERE project_id = ${PROJ_A}`;
+        assert.isTrue(
+          (yield* budget.getBudgetUsage({ projectId: PROJ_A })).projectBudget?.exceeded,
+        );
+        assert.strictEqual((yield* Effect.flip(reserve("zero"))).reason, "budget_cap_reached");
+        yield* cap(1);
+        const results = yield* Effect.all(
+          [Effect.exit(reserve("a")), Effect.exit(reserve("b", REQ_2))],
+          { concurrency: 2 },
+        );
+        assert.strictEqual(results.filter(Exit.isSuccess).length, 1);
+        const holds = yield* store.listRecoverableDispatches();
+        assert.strictEqual(holds.length, 1);
+        const dispatchId = holds[0]!.dispatchId;
+        yield* store.markDispatched({ dispatchId, threadId: "thread", turnId: "turn" });
+        yield* store.settleDispatchOnce({
+          dispatchId,
+          status: "completed",
+          costUsd: 1,
+          durationMs: 50,
+          pricingSource: "provider_reported",
+        });
+        yield* Effect.flip(
+          store.applyDispatchDebit(dispatchId, {
+            ...budget,
+            recordUsage: (delta) => budget.recordUsage({ ...delta, turnsDelta: -1 }),
+          }),
+        );
+        assert.strictEqual((yield* Effect.flip(reserve("pending"))).reason, "budget_cap_reached");
+        yield* Effect.all(
+          [
+            store.applyDispatchDebit(dispatchId, budget),
+            store.applyDispatchDebit(dispatchId, budget),
+          ],
+          { concurrency: 2 },
+        );
+        assert.strictEqual((yield* store.listRecoverableDispatches()).length, 0);
+        assert.strictEqual((yield* Effect.flip(reserve("full"))).reason, "budget_cap_reached");
+        const reopened = yield* cap(2);
+        assert.strictEqual(reopened.spentCostUsd, 1);
+        assert.strictEqual(reopened.spentTurns, 1);
+        assert.strictEqual((yield* reserve("retry")).status, "reserved");
+      }).pipe(Effect.provide(Layer.mergeAll(sqlite, tracker, execution)));
     },
   );
 });

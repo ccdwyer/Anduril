@@ -60,7 +60,7 @@ describe("AffinityPolicy", () => {
     assert.strictEqual(draining.reason, "preferred_worker_draining");
     assert.strictEqual(
       draining.message,
-      "Moved from mac-runner-01 to mac-runner-02 (mac-runner-01 is draining).",
+      "Moved from mac-runner-01 to mac-runner-02 (mac-runner-01 is paused).",
     );
 
     const revoked = AffinityPolicy.classifyReassignment({
@@ -189,7 +189,7 @@ describe("AffinityPolicy", () => {
       assert.strictEqual(secondPlacement.reassignmentReason, "preferred_worker_draining");
       assert.strictEqual(
         secondPlacement.reasonText,
-        "Moved from mac-runner-01 to mac-runner-02 (mac-runner-01 is draining).",
+        "Moved from mac-runner-01 to mac-runner-02 (mac-runner-01 is paused).",
       );
 
       // Sticky affinity updated to new worker.

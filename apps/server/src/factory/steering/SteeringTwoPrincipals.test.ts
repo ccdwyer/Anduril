@@ -18,12 +18,13 @@ import {
   ProjectId,
   ProviderInstanceId,
   SteeringAuthorId,
-  type SteeringSendRequest,
+  SteeringSendRequest,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
@@ -167,6 +168,7 @@ const seed = Effect.gen(function* () {
   yield* coordinator.beginTurn(childAttempt, "provider-turn:child");
 });
 
+const decodeSendRequest = Schema.decodeEffect(SteeringSendRequest);
 const sendTo = (
   commandId: string,
   kind: "steer" | "scope_change" = "steer",
@@ -220,7 +222,30 @@ const writesOnA = {
   releaseStop: (rpc, session) => rpc.releaseStop({ stopCommandId: aStop }, session),
   setControl: (rpc, session) =>
     rpc.setControl({ mode: "drain", reason: TrimmedNonEmptyString.make("drill") }, session),
+  getControl: null,
 } satisfies Record<keyof typeof FACTORY_STEERING_WS_METHODS, Write | null>;
+
+it.effect("keeps a stored correction with its original author across an account switch", () => {
+  const { layer, dispatched } = makeLayer();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    yield* seed;
+    const pending = yield* decodeSendRequest({
+      ...sendTo(aCommand),
+      expectedAuthor: personA,
+    });
+    const refused = yield* Effect.flip(rpc.send(pending, sessionB));
+    assert.equal(refused.reason, "not_permitted");
+    assert.deepEqual(yield* actors, []);
+    assert.deepEqual(dispatched, []);
+    yield* rpc.send(pending, sessionA);
+    const state = yield* rpc.getComposerState({ requestId }, sessionA);
+    assert.deepEqual(
+      state.receipts.map((record) => record.send.author),
+      [personA],
+    );
+  }).pipe(Effect.provide(layer));
+});
 
 it.effect("person B holds none of person A's powers, on every steering write", () => {
   const { layer, dispatched, interrupted } = makeLayer();

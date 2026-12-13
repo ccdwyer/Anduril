@@ -22,6 +22,7 @@ import { PreviewStorePort } from "../b2/ports/PreviewStorePort.ts";
 import { VerdictPort } from "../b2/ports/VerdictPort.ts";
 import * as VerifierLauncher from "../plugins/host/VerifierLauncher.ts";
 import { WEB_VERIFIER_MANIFEST } from "../plugins/verifiers/web/manifest.ts";
+import { computeWebPreviewEffectKey } from "../preview/WebPreviewSender.ts";
 import {
   PilotConnectorError,
   PilotConnectorService,
@@ -68,7 +69,16 @@ const makeSanitizedPilotConnector = Effect.fn("makeSanitizedPilotConnector")(fun
   const mode = options?.simulateOutcome ?? "pass";
 
   const connector: PilotConnector = {
-    ingestRequest: Effect.fn("SanitizedPilotConnector.ingestRequest")(function* (_config, request) {
+    ingestRequest: Effect.fn("SanitizedPilotConnector.ingestRequest")(function* (config, request) {
+      if (
+        config.verifierPlugins.length !== 1 ||
+        config.verifierPlugins[0] !== SANITIZED_WEB_VERIFIER_MANIFEST.name
+      ) {
+        return yield* new PilotConnectorError({
+          stage: "config",
+          message: "The sanitized web fixture requires its web verifier.",
+        });
+      }
       const nowMs = yield* Clock.currentTimeMillis;
       const expectation = `Fixture satisfies PM request: ${request.pmRequestText}`;
       const criteria: ReadonlyArray<CriterionSpec> = [
@@ -205,14 +215,14 @@ const makeSanitizedPilotConnector = Effect.fn("makeSanitizedPilotConnector")(fun
                     continue;
                   }
                   const proofBytes = new TextEncoder().encode(
-                    `fixture-proof:${criterion.criterionId}:${input.headRevision}:${input.buildId}`,
+                    `Simulated verifier ${mode} for ${criterion.criterionId} on ${input.headRevision} (${input.buildId})`,
                   );
                   const artifact = yield* ctx.artifacts.record({
                     requestId: input.requestId,
                     runId: input.runId,
                     stepId: input.stepId,
-                    kind: "screenshot",
-                    mimeType: "image/png",
+                    kind: "console_log",
+                    mimeType: "text/plain",
                     binding: {
                       buildId: input.buildId,
                       headRevision: input.headRevision,
@@ -265,6 +275,8 @@ const makeSanitizedPilotConnector = Effect.fn("makeSanitizedPilotConnector")(fun
             requestId: ingested.request.requestId,
             runId: ingested.request.runId,
             intentRevision: ingested.request.intentRevision,
+            expectedHeadRevision: workspace.headRevision,
+            expectedBuildId: workspace.buildId,
           })
           .pipe(
             Effect.mapError(
@@ -273,6 +285,15 @@ const makeSanitizedPilotConnector = Effect.fn("makeSanitizedPilotConnector")(fun
             ),
           );
 
+        if (
+          evaluated.acceptance.accepted &&
+          evaluated.verdicts.some((verdict) => verdict.attemptId !== ingested.request.attemptId)
+        ) {
+          return yield* new PilotConnectorError({
+            stage: "runVerification",
+            message: "Verification belongs to a different pilot attempt.",
+          });
+        }
         return {
           acceptance: evaluated.acceptance,
           diagnostics: [
@@ -287,10 +308,16 @@ const makeSanitizedPilotConnector = Effect.fn("makeSanitizedPilotConnector")(fun
         const nowMs = yield* Clock.currentTimeMillis;
         const cards: Array<PreviewCard> = [];
         for (const kind of config.previewTargetKinds) {
+          if (kind !== "web_preview") continue;
+          const key = computeWebPreviewEffectKey({
+            requestId: ingested.request.requestId,
+            runId: ingested.request.runId,
+            stepId: ingested.request.stepId,
+            testedHead: workspace.headRevision,
+            buildId: workspace.buildId,
+          });
           const card: PreviewCard = {
-            cardId: PreviewCardId.make(
-              `preview:${ingested.request.requestId}:${ingested.request.runId}:${kind}`,
-            ),
+            cardId: PreviewCardId.make(`preview:fixture:${key}`),
             requestId: ingested.request.requestId,
             runId: ingested.request.runId,
             stepId: ingested.request.stepId,
@@ -302,14 +329,12 @@ const makeSanitizedPilotConnector = Effect.fn("makeSanitizedPilotConnector")(fun
             testedHead: TrimmedNonEmptyString.make(workspace.headRevision),
             buildId: TrimmedNonEmptyString.make(workspace.buildId),
             binaryProvenance: {
-              environment: kind === "web_preview" ? "web" : "simulator",
+              environment: "web",
               runtimeVersion: null,
               nativeFingerprint: null,
               verifiedOnBinaryId: TrimmedNonEmptyString.make(workspace.buildId),
             },
-            effectKey: SteeringEffectKey.make(
-              `preview:${ingested.request.requestId}:${ingested.request.stepId}:${workspace.headRevision}:${kind}`,
-            ),
+            effectKey: SteeringEffectKey.make(`fixture:${key}`),
             state: "ready",
             remoteRef: TrimmedNonEmptyString.make(`fixture-deploy:${workspace.buildId}`),
             previewUrl: TrimmedNonEmptyString.make(

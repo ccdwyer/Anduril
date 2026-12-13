@@ -76,7 +76,46 @@ const migration0002 = Effect.gen(function* () {
   `;
 });
 
+const migration0003 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_project_memberships ADD COLUMN expires_at_ms INTEGER CHECK (expires_at_ms IS NULL OR (expires_at_ms > 0 AND role IN ('developer','pm')))`;
+  yield* sql`CREATE TABLE factory_project_invitations (
+    invite_id TEXT PRIMARY KEY NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    project_id TEXT NOT NULL,
+    issuer_id TEXT NOT NULL,
+    recipient_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('pm','developer')),
+    guest_duration_ms INTEGER CHECK (guest_duration_ms IS NULL OR guest_duration_ms > 0),
+    created_at_ms INTEGER NOT NULL,
+    expires_at_ms INTEGER NOT NULL,
+    revoked_at_ms INTEGER,
+    revoked_by TEXT,
+    accepted_at_ms INTEGER,
+    accepted_by TEXT,
+    CHECK (accepted_at_ms IS NULL OR revoked_at_ms IS NULL)
+  ) WITHOUT ROWID`;
+  yield* sql`CREATE INDEX factory_project_invitations_by_project ON factory_project_invitations(project_id, expires_at_ms)`;
+});
+
+const migration0004 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_project_memberships
+    ADD COLUMN submit_work INTEGER NOT NULL DEFAULT 0
+    CHECK (submit_work = 0 OR (role = 'pm' AND submit_work = 1))`;
+});
+
+const migration0005 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_project_invitations
+    ADD COLUMN submit_work INTEGER NOT NULL DEFAULT 0
+    CHECK (submit_work = 0 OR (role = 'pm' AND submit_work = 1))`;
+});
+
 const ROLES_MIGRATIONS = {
+  "5_InvitationSubmission": migration0005,
+  "4_PmSubmission": migration0004,
+  "3_ProjectInvitations": migration0003,
   "1_ProjectRoles": migration0001,
   "2_AuthoringRoles": migration0002,
 };

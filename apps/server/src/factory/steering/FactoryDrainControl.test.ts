@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { AuditLogPort, AuditLogPortError, type AppendAuditEventInput } from "../e/ports/AuditLogPort.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
 import * as FakeSteeringCoordinator from "./testing/FakeSteeringCoordinator.ts";
@@ -164,3 +165,73 @@ it.effect("tells active requests, and on lift also those whose attempt ended und
     );
   }).pipe(Effect.provide(makeLayer(state)));
 });
+
+it.effect("an unknown persisted mode cannot admit work or complete a pending lift", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const control = yield* FactoryDrainControl.FactoryDrainControl;
+    yield* sql`INSERT INTO factory_steering_control_changes
+      (mode, previous_mode, set_by, role, set_at, reason)
+      VALUES ('open','freeze','owner','owner','0','resume'), ('unknown','open','owner','owner','1','future mode')`;
+    assert.deepEqual(yield* admits, { mode: "freeze", newRequest: false, newWork: false });
+    assert.isNull(yield* control.pendingLift);
+    assert.isFalse(yield* control.markLifted(1));
+    const refused = yield* Effect.flip(
+      control.set({
+        mode: "drain",
+        role: "lead",
+        setBy: SteeringAuthorId.make("lead"),
+        reason: "resume",
+      }),
+    );
+    assert.equal(refused._tag, "FactoryDrainControlRefused");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+const auditPort = (rows: AppendAuditEventInput[], fail = false) =>
+  AuditLogPort.of({
+    append: (event) =>
+      fail
+        ? Effect.fail(new AuditLogPortError({ reason: "store", message: "audit store down" }))
+        : Effect.sync(() => {
+            rows.push(event);
+            return { ...event, seq: rows.length, createdAtMs: 0 } as never;
+          }),
+    query: () => Effect.succeed([]),
+    verifyHashChain: () =>
+      Effect.succeed({ valid: true, checkedCount: 0, brokenAtSeq: null, reason: null }),
+  });
+
+it.effect("audits each control change with the change, and keeps no change it cannot audit", () =>
+  Effect.gen(function* () {
+    const control = yield* FactoryDrainControl.FactoryDrainControl;
+    const sql = yield* SqlClient.SqlClient;
+    const rows: AppendAuditEventInput[] = [];
+    const set = (mode: "open" | "drain" | "freeze", reason: string) =>
+      control.set({ mode, setBy: SteeringAuthorId.make("owner:a"), role: "owner", reason });
+    yield* set("drain", "bad deploy").pipe(Effect.provideService(AuditLogPort, auditPort(rows)));
+    yield* set("drain", "again").pipe(Effect.provideService(AuditLogPort, auditPort(rows)));
+    assert.lengthOf(rows, 1);
+    const { actorId, projectId, category, entityId } = rows[0]!;
+    assert.deepStrictEqual(
+      { actorId, projectId, category, entityId },
+      { actorId: "owner:a", projectId: null, category: "command", entityId: "factory-control" },
+    );
+    assert.include(rows[0]!.summary, "drain");
+    assert.match(rows[0]!.payloadSha256, /^[0-9a-f]{64}$/);
+
+    const failed = yield* set("freeze", "audit down").pipe(
+      Effect.provideService(AuditLogPort, auditPort(rows, true)),
+      Effect.flip,
+    );
+    assert.strictEqual(failed._tag, "FactoryDrainControlError");
+    assert.strictEqual(yield* control.mode, "drain");
+    const changes = yield* sql<{ readonly mode: string }>`
+      SELECT mode FROM factory_steering_control_changes ORDER BY seq
+    `;
+    assert.deepStrictEqual(
+      changes.map((row) => row.mode),
+      ["drain"],
+    );
+  }).pipe(Effect.provide(testLayer)),
+);

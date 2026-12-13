@@ -11,7 +11,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import type { ScreenFrame, ScreenText } from "../VerifierAssertions.ts";
+import { pngSize } from "../web/InkCheck.ts";
 import { MINIMAL_PNG_BYTES } from "../web/WebBrowserDriver.ts";
+import { parseUiAutomatorDump } from "./AndroidUiDump.ts";
 
 export class AndroidEmulatorDriverError extends Schema.TaggedError<AndroidEmulatorDriverError>()(
   "AndroidEmulatorDriverError",
@@ -41,6 +44,16 @@ export interface AndroidUiNode {
   readonly clickable: boolean;
   readonly enabled: boolean;
   readonly visible: boolean;
+  /** Device pixels on the screenshot, from the dump's bounds. */
+  readonly frame?: ScreenFrame;
+  /** Visible in the dump, but a later view drawn on top may cover it, so it is not judged shown. */
+  readonly underLayer?: boolean;
+  /** On screen but drawn by another package (system UI, a dialog, another app); never the app's text. */
+  readonly foreign?: boolean;
+  /** The root of a window in the dump. */
+  readonly topLevel?: boolean;
+  /** Draws content the dump cannot read: a surface, texture or canvas, or a web view with no text. */
+  readonly unreadable?: boolean;
 }
 
 export interface AndroidBackNavigationResult {
@@ -61,12 +74,19 @@ export interface AndroidEmulatorObservation {
   readonly activityStack: ReadonlyArray<string>;
   readonly visibleTexts: ReadonlyArray<string>;
   readonly uiHierarchy: ReadonlyArray<AndroidUiNode>;
+  /** Innermost visible texts placed on the screenshot, when the dump and its size were read. */
+  readonly screenText?: ScreenText;
   readonly backNavigation: AndroidBackNavigationResult | null;
-  readonly crashReports: ReadonlyArray<string>;
-  readonly logcatErrors: ReadonlyArray<string>;
-  readonly layoutIssues: ReadonlyArray<string>;
+  /** null: the driver did not read this source, so nothing that depends on it was checked. */
+  readonly crashReports: ReadonlyArray<string> | null;
+  readonly logcatErrors: ReadonlyArray<string> | null;
+  readonly layoutIssues: ReadonlyArray<string> | null;
   readonly screenshotPng: Uint8Array;
   readonly assertionsExecuted?: number;
+  /** Whether the app's process was running when checked; absent or null when not read. */
+  readonly appProcessAlive?: boolean | null;
+  /** The focused window's title before and after the dump; null where it was not read. */
+  readonly focus?: { readonly before: string | null; readonly after: string | null };
 }
 
 export interface AndroidEmulatorInspectInput {
@@ -235,9 +255,55 @@ const parseResumedActivities = (dumpsysOutput: string): ReadonlyArray<string> =>
   return activities;
 };
 
+/** The app's pid from `ps -A -o PID,NAME` output: null when unreadable, undefined when not running. */
+export const parseAppPid = (psOutput: string, packageName: string): string | null | undefined => {
+  const lines = psOutput.split("\n").map((line) => line.trim());
+  if (!lines.some((line) => /^PID\s+NAME$/.test(line))) return null;
+  return lines.map((line) => /^(\d+)\s+(\S+)$/.exec(line)).find((m) => m?.[2] === packageName)?.[1];
+};
+
+/** Crash-buffer reports (Java and native) that name the app, from `logcat -d -b crash`. */
+export const parseCrashBuffer = (output: string, packageName: string): ReadonlyArray<string> => {
+  const reports: Array<string> = [];
+  let current: Array<string> = [];
+  const flush = () => {
+    const report = current.join("\n").trim();
+    if (
+      report.includes(`Process: ${packageName},`) ||
+      report.includes(`>>> ${packageName} <<<`) ||
+      report.includes(`Cmd line: ${packageName}`)
+    )
+      reports.push(report);
+    current = [];
+  };
+  for (const line of output.split("\n")) {
+    if (line.startsWith("--------- beginning of")) continue;
+    if (/FATAL EXCEPTION|\*\*\* \*\*\* \*\*\*/.test(line)) flush();
+    current.push(line);
+  }
+  flush();
+  return reports;
+};
+
+/** Error-level lines from `logcat -d *:E`, without logcat's buffer headers. */
+export const parseLogcatErrors = (output: string): ReadonlyArray<string> =>
+  output
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => line.length > 0 && !line.startsWith("--------- beginning of"));
+
+/**
+ * The focused window's title in `dumpsys window`: "mCurrentFocus=Window{<id> u0 <title>}", where
+ * the title is "<package>/<activity>" for an app, or a system window's name such as
+ * "Application Not Responding: <package>". Null when nothing has focus or the line is missing.
+ */
+export const parseFocusedWindow = (output: string): string | null =>
+  /mCurrentFocus=Window\{[0-9a-f]+ u\d+ ([^}]+)\}/.exec(output)?.[1]?.trim() || null;
+
 /**
  * Real local `adb` / `agent-device` Android Emulator driver.
- * Uses configurable `preset.toolPaths?.adb ?? "adb"` and `preset.emulatorSerial ?? "emulator-5554"`.
+ * Uses `preset.toolPaths?.adb ?? "adb"` on the preset's own emulatorSerial; there is no default
+ * device, since the session uninstalls and clears the app on it.
  */
 export const makeAdbAndroidEmulatorDriver = (): AndroidEmulatorDriver["Service"] => ({
   openSession: Effect.fn("AndroidEmulatorDriver.adb.openSession")(function* ({
@@ -247,9 +313,21 @@ export const makeAdbAndroidEmulatorDriver = (): AndroidEmulatorDriver["Service"]
     yield* validateAndroidPackageName(preset.packageName);
     yield* validateAndroidLaunchUrl(preset.launchUrl, preset.appLinkSchemes);
     const adbBin = preset.toolPaths?.["adb"] ?? "adb";
-    const agentDeviceBin = preset.toolPaths?.["agent-device"] ?? "agent-device";
-    const driverKind: "adb" | "agent_device" = preset.emulatorDriver ?? "adb";
-    const serial = preset.emulatorSerial ?? preset.deviceId ?? "emulator-5554";
+    // agent-device cannot yet read the screen, and every read here is adb's on this serial.
+    if (preset.emulatorDriver === "agent_device")
+      return yield* new AndroidEmulatorDriverError({
+        reason: "inspect_failed",
+        message:
+          "The agent_device Android driver cannot read the screen yet, so nothing was checked. Use the adb driver.",
+      });
+    const driverKind = "adb" as const;
+    const serial = preset.emulatorSerial ?? preset.deviceId;
+    if (serial === undefined)
+      return yield* new AndroidEmulatorDriverError({
+        reason: "boot_failed",
+        message:
+          "No device configured: the preset names no emulatorSerial, so no emulator was touched.",
+      });
     const serialArgs = ["-s", serial];
 
     yield* Effect.tryPromise({
@@ -260,6 +338,38 @@ export const makeAdbAndroidEmulatorDriver = (): AndroidEmulatorDriver["Service"]
           message: `Failed to connect to Android emulator (${serial}): ${String(cause)}`,
         }),
     });
+    // The serial names a port, which any emulator may hold; the AVD name says which one it is.
+    if (preset.emulatorAvdName !== undefined) {
+      const avd = yield* Effect.promise(() =>
+        execTool(adbBin, [...serialArgs, "emu", "avd", "name"], timeoutMs).then(
+          (out) => out.split(/\r?\n/)[0]?.trim() || null,
+          () => null,
+        ),
+      );
+      if (avd !== preset.emulatorAvdName)
+        return yield* new AndroidEmulatorDriverError({
+          reason: "boot_failed",
+          message:
+            avd === null
+              ? `The name of ${serial} could not be read, so it may not be the preset's ${preset.emulatorAvdName}; nothing was uninstalled or cleared.`
+              : `${serial} is ${avd}, not the preset's ${preset.emulatorAvdName}, so nothing was uninstalled or cleared.`,
+        });
+    }
+
+    // A command that fails reads as "not observed" (null), never as an empty, clean result.
+    const tryAdb = (shellArgs: ReadonlyArray<string>) =>
+      Effect.promise(() =>
+        execTool(adbBin, buildAdbShellArgs(serialArgs, shellArgs), timeoutMs).then(
+          (out) => out,
+          () => null,
+        ),
+      );
+    const readPid = Effect.fn("AndroidEmulatorDriver.adb.readPid")(function* () {
+      const ps = yield* tryAdb(["ps", "-A", "-o", "PID,NAME"]);
+      return ps === null ? null : parseAppPid(ps, preset.packageName);
+    });
+    let launchedAt: string | null = null;
+    let launchPid: string | null | undefined = null;
 
     const inspectActivityStack = Effect.fn("AndroidEmulatorDriver.adb.inspectActivityStack")(
       function* () {
@@ -286,14 +396,10 @@ export const makeAdbAndroidEmulatorDriver = (): AndroidEmulatorDriver["Service"]
       readonly mode: AndroidBackNavigationMode;
     }) {
       const beforeStack = yield* inspectActivityStack();
-      const fromActivity = beforeStack[0] ?? `${preset.packageName}/.DetailActivity`;
+      const fromActivity = beforeStack[0] ?? "";
 
       yield* Effect.tryPromise({
         try: async () => {
-          if (driverKind === "agent_device") {
-            await execTool(agentDeviceBin, ["back"], timeoutMs);
-            return;
-          }
           if (mode === "gesture") {
             await execTool(
               adbBin,
@@ -316,7 +422,7 @@ export const makeAdbAndroidEmulatorDriver = (): AndroidEmulatorDriver["Service"]
       });
 
       const afterStack = yield* inspectActivityStack();
-      const toActivity = afterStack[0] ?? `${preset.packageName}/.MainActivity`;
+      const toActivity = afterStack[0] ?? "";
       return {
         mode,
         fromActivity,
@@ -371,6 +477,8 @@ export const makeAdbAndroidEmulatorDriver = (): AndroidEmulatorDriver["Service"]
         if (launchUrl !== null) {
           yield* validateAndroidLaunchUrl(launchUrl, preset.appLinkSchemes);
         }
+        const deviceSeconds = (yield* tryAdb(["date", "+%s"]))?.trim();
+        launchedAt = deviceSeconds && /^\d+$/.test(deviceSeconds) ? `${deviceSeconds}.000` : null;
         yield* Effect.tryPromise({
           try: async () => {
             if (launchUrl !== null) {
@@ -409,6 +517,7 @@ export const makeAdbAndroidEmulatorDriver = (): AndroidEmulatorDriver["Service"]
               message: `Failed to launch Android package ${packageName} on ${serial}: ${String(cause)}`,
             }),
         });
+        launchPid = yield* readPid();
       }),
 
       navigateBack,
@@ -419,6 +528,10 @@ export const makeAdbAndroidEmulatorDriver = (): AndroidEmulatorDriver["Service"]
           ? yield* navigateBack({ mode: inspectInput.backNavigationMode ?? "hardware_key" })
           : null;
         const activityStack = yield* inspectActivityStack();
+        const readFocus = Effect.map(tryAdb(["dumpsys", "window"]), (out) =>
+          out === null ? null : parseFocusedWindow(out),
+        );
+        const focusBefore = yield* readFocus;
         const screenshotPng = yield* Effect.tryPromise({
           try: () =>
             execToolBuffer(adbBin, [...serialArgs, "exec-out", "screencap", "-p"], timeoutMs),
@@ -428,19 +541,46 @@ export const makeAdbAndroidEmulatorDriver = (): AndroidEmulatorDriver["Service"]
               message: `Failed to capture Android screenshot on ${serial}: ${String(cause)}`,
             }),
         });
+        // An unreadable dump leaves the hierarchy empty, so text checks report "not checked".
+        const dump = yield* Effect.promise(() =>
+          execTool(
+            adbBin,
+            [...serialArgs, "exec-out", "uiautomator", "dump", "/dev/tty"],
+            timeoutMs,
+          ).catch(() => ""),
+        );
+        const parsed = parseUiAutomatorDump(dump, pngSize(screenshotPng), inspectInput.packageName);
+        const focusAfter = yield* readFocus;
+        const pid = yield* readPid();
+        const crashLog =
+          launchedAt === null
+            ? null
+            : yield* tryAdb(["logcat", "-d", "-b", "crash", "-T", launchedAt]);
+        const errorLog =
+          launchedAt === null || !launchPid
+            ? null
+            : yield* tryAdb(["logcat", "-d", "-T", launchedAt, `--pid=${launchPid}`, "*:E"]);
         return {
           emulatorSerial: serial,
           driverKind,
           packageName: inspectInput.packageName,
           launchUrl: inspectInput.launchUrl,
-          resumedActivity: activityStack[0] ?? `${inspectInput.packageName}/.MainActivity`,
+          resumedActivity: activityStack[0] ?? "",
           activityStack,
-          visibleTexts: [],
-          uiHierarchy: [],
+          visibleTexts: parsed.nodes.flatMap((node) =>
+            node.visible && !node.underLayer && (node.text || node.contentDesc)
+              ? [`${node.text} ${node.contentDesc ?? ""}`.trim()]
+              : [],
+          ),
+          uiHierarchy: parsed.nodes,
+          ...(parsed.screenText ? { screenText: parsed.screenText } : {}),
           backNavigation,
-          crashReports: [],
-          logcatErrors: [],
-          layoutIssues: [],
+          crashReports:
+            crashLog === null ? null : parseCrashBuffer(crashLog, inspectInput.packageName),
+          logcatErrors: errorLog === null ? null : parseLogcatErrors(errorLog),
+          layoutIssues: null,
+          appProcessAlive: pid === null ? null : pid !== undefined,
+          focus: { before: focusBefore, after: focusAfter },
           screenshotPng,
           assertionsExecuted: 1,
         } satisfies AndroidEmulatorObservation;
@@ -542,7 +682,7 @@ export const makeFakeAndroidEmulatorDriver = (
       }): Effect.Effect<AndroidBackNavigationResult, AndroidEmulatorDriverError> =>
         Effect.sync(() => {
           const beforeDepth = stack.length;
-          const fromActivity = stack[0] ?? `${preset.packageName}/.DetailActivity`;
+          const fromActivity = stack[0] ?? "";
           const popped = stack.length > 1;
           if (popped) {
             stack.shift();
@@ -589,7 +729,7 @@ export const makeFakeAndroidEmulatorDriver = (
             driverKind,
             packageName: inspectInput.packageName,
             launchUrl: inspectInput.launchUrl,
-            resumedActivity: stack[0] ?? `${inspectInput.packageName}/.MainActivity`,
+            resumedActivity: stack[0] ?? "",
             activityStack: [...stack],
             visibleTexts: ["Home Feed"],
             uiHierarchy: [
@@ -606,6 +746,8 @@ export const makeFakeAndroidEmulatorDriver = (
             crashReports: [],
             logcatErrors: [],
             layoutIssues: [],
+            appProcessAlive: true,
+            focus: { before: stack[0] ?? null, after: stack[0] ?? null },
             screenshotPng: MINIMAL_PNG_BYTES,
             assertionsExecuted: backNav !== null ? 2 : 1,
           } satisfies AndroidEmulatorObservation;

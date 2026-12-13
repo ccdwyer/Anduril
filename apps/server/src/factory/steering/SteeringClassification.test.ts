@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import { makeRevisionsLeaveSteps } from "./revisionScope.ts";
 import * as SteeringClassification from "./SteeringClassification.ts";
 import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
@@ -1025,4 +1026,107 @@ it.effect(
       });
     }).pipe(Effect.provide(layerWithHook));
   },
+);
+
+it.effect.each([
+  {
+    content: "Thanks",
+    constraints: ["no Android files"],
+    affectedStepIds: [],
+    refusal: "conflicting_scope",
+  },
+  { content: "Thanks", constraints: [], affectedStepIds: [stepId], refusal: "conflicting_scope" },
+  {
+    content: "Thanks. Correction: leave Android alone.",
+    constraints: [],
+    affectedStepIds: [],
+    refusal: "possible_correction",
+  },
+  {
+    content: "Please don’t change the schema.",
+    constraints: [],
+    affectedStepIds: [],
+    refusal: "possible_correction",
+  },
+])(
+  "holds an immaterial answer conflicting with $content ($refusal)",
+  ({ content, constraints, affectedStepIds, refusal }) =>
+    Effect.gen(function* () {
+      const result = yield* receiveAndClassify(makeSend({ content }));
+      assert.strictEqual(result.classification, "ambiguous");
+      assert.deepStrictEqual(yield* holds, [["held", "ambiguous"]]);
+      assert.deepStrictEqual(yield* revisionRows, []);
+      const sql = yield* SqlClient.SqlClient;
+      assert.deepStrictEqual(
+        yield* sql`SELECT refusal, confidence FROM factory_steering_classifications`,
+        [{ refusal, confidence: 0.95 }],
+      );
+    }).pipe(Effect.provide(returning({ ...verdict("immaterial"), constraints, affectedStepIds }))),
+);
+
+it.effect(
+  "checks saved verdicts against the correction policy before releasing a frozen hold",
+  () =>
+    Effect.gen(function* () {
+      yield* setControl("freeze");
+      yield* receiveAndClassify();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE factory_steering_classifications SET constraints_json = '["no Android files"]'`;
+      yield* setControl("open");
+      yield* (yield* SteeringClassification.SteeringClassification).classifyPending;
+      assert.deepStrictEqual(yield* holds, [["held", "ambiguous"]]);
+      assert.deepStrictEqual(yield* causes, ["model", "error"]);
+    }).pipe(Effect.provide(returning(verdict("immaterial")))),
+);
+
+it.effect("does not release a cached model verdict with missing revision history", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* setControl("freeze");
+    yield* receiveAndClassify();
+    yield* sql`UPDATE fake_requests SET revision = 1`;
+    yield* sql`UPDATE factory_steering_classifications SET evaluated_revision = 1`;
+    yield* setControl("open");
+    yield* (yield* SteeringClassification.SteeringClassification).classifyPending;
+    assert.deepStrictEqual(yield* holds, [["held", "ambiguous"]]);
+    assert.deepStrictEqual(yield* causes, ["model", "error"]);
+  }).pipe(Effect.provide(returning(verdict("immaterial")))),
+);
+
+it.effect("never describes missing revision history to the model as no changes", () => {
+  let calls = 0;
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO fake_requests VALUES (${requestId}, 1)`;
+    yield* receiveAndClassify();
+    assert.strictEqual(calls, 0);
+    assert.deepStrictEqual(yield* holds, [["held", "ambiguous"]]);
+    assert.deepStrictEqual(yield* sql`SELECT refusal FROM factory_steering_classifications`, [
+      { refusal: "incomplete_revision_history" },
+    ]);
+  }).pipe(
+    Effect.provide(
+      testLayer(() => {
+        calls++;
+        return Effect.succeed(verdict("immaterial"));
+      }),
+    ),
+  );
+});
+
+it.effect(
+  "requires a complete scope including the original target before reusing earlier proof",
+  () =>
+    Effect.gen(function* () {
+      const leavesSteps = yield* makeRevisionsLeaveSteps;
+      const sql = yield* SqlClient.SqlClient;
+      yield* receiveAndClassify(makeSend({ kind: "scope_change" }));
+      const unrelated = leavesSteps({ requestId, from: 0, stepIds: ["step:verify"] });
+      assert.isTrue(yield* unrelated);
+      assert.isFalse(yield* leavesSteps({ requestId, from: 0, stepIds: [stepId] }));
+      for (const scope of ["[]", '["step:other"]', "malformed"]) {
+        yield* sql`UPDATE factory_steering_revisions SET affected_step_ids_json = ${scope}`;
+        assert.isFalse(yield* unrelated);
+      }
+    }).pipe(Effect.provide(returning(verdict("material")))),
 );

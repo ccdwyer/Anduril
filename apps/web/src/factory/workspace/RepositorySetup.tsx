@@ -1,0 +1,384 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  FACTORY_REPOSITORY_PLUGIN,
+  FactoryPluginError,
+  type FactoryRepositorySetup,
+  type EnvironmentId,
+  type ProjectId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
+import * as Schema from "effect/Schema";
+import { useGT } from "gt-react";
+import { type ReactNode, useContext, useState } from "react";
+
+import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
+import { useEnvironmentQuery } from "../../state/query";
+import { useVcsInitAction } from "../../state/sourceControlActions";
+import { connectionQueries, createConnectionsQuery, saveConnection } from "./connectionRpc";
+import { webPreset } from "./WebVerifierRepair";
+
+interface Props {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  actorId: string;
+  canManage: boolean;
+  refresh: () => void;
+  /** A detected web build command, offered with the repository while web verification is off. */
+  webBuildCommand?: string | undefined;
+}
+
+const isPluginError = Schema.is(FactoryPluginError);
+
+function repositoryFix(
+  issue: NonNullable<FactoryPluginError["repositoryIssue"]>,
+  gt: ReturnType<typeof useGT>,
+) {
+  switch (issue) {
+    case "checkout":
+      return gt`Use the Git checkout at the current project folder.`;
+    case "branch":
+      return gt`Choose a local base branch with a commit.`;
+    case "worktree":
+      return gt`Choose a writable absolute worktree directory outside all Git checkouts.`;
+    case "origin":
+      return gt`Use a single origin push URL matching the repository.`;
+    case "managed":
+      return gt`The server administrator manages this repository binding.`;
+  }
+}
+
+export function RepositorySetup(props: Props) {
+  return props.canManage ? (
+    <OwnerSetup
+      key={JSON.stringify([props.environmentId, props.projectId, props.actorId])}
+      {...props}
+    />
+  ) : null;
+}
+
+function OwnerSetup({ environmentId, projectId, refresh, webBuildCommand }: Props) {
+  const gt = useGT();
+  const [list] = useState(createConnectionsQuery);
+  const query = useEnvironmentQuery(list({ environmentId, input: { projectId, kind: "harness" } }));
+  const setup = query.data?.repositorySetup;
+  const reload = () => {
+    query.refresh();
+    refresh();
+  };
+  const failure = query.error && isPluginError(query.failure) ? query.failure : null;
+  const changed = failure?.reason === "invalid_config" && !failure.repositoryIssue;
+  const fallback = query.isPending ? (
+    <p>{gt`Checking repository…`}</p>
+  ) : (
+    <div>
+      <p role="alert">
+        {failure?.repositoryIssue
+          ? repositoryFix(failure.repositoryIssue, gt)
+          : failure?.reason === "not_permitted"
+            ? gt`Ask a project owner to check the project folder and refresh.`
+            : changed
+              ? gt`Repository settings changed. Refresh and review them before saving.`
+              : gt`Could not confirm the repository. Check project access and refresh.`}
+      </p>
+      <Button size="compact" variant="outline" onClick={reload}>{gt`Refresh`}</Button>
+    </div>
+  );
+  if (!setup || setup.projectId !== projectId || (failure && !changed)) return fallback;
+  if (setup.status === "not_git" && query.error) return fallback;
+  if (setup.status === "not_git")
+    return (
+      <div className="space-y-2">
+        <p>{gt`This folder is not a Git checkout.`}</p>
+        <code className="break-all">{setup.repoPath}</code>
+        {setup.managed ? (
+          <>
+            <p>{gt`The server administrator manages this repository binding.`}</p>
+            <Button
+              size="compact"
+              variant="outline"
+              disabled={query.isPending}
+              onClick={reload}
+            >{gt`Refresh`}</Button>
+          </>
+        ) : (
+          <Initialize
+            key={setup.repoPath}
+            environmentId={environmentId}
+            cwd={setup.repoPath}
+            reload={reload}
+            disabled={query.isPending}
+          />
+        )}
+      </div>
+    );
+  return (
+    <RepositoryForm
+      key={JSON.stringify([setup.repoPath, setup.status === "managed"])}
+      setup={setup}
+      unavailableView={query.error ? fallback : null}
+      environmentId={environmentId}
+      reload={reload}
+      disabled={query.isPending}
+      webBuildCommand={webBuildCommand}
+    />
+  );
+}
+
+function Initialize({
+  environmentId,
+  cwd,
+  reload,
+  disabled,
+}: {
+  environmentId: EnvironmentId;
+  cwd: string;
+  reload: () => void;
+  disabled: boolean;
+}) {
+  const gt = useGT();
+  const init = useVcsInitAction({ environmentId, cwd });
+  const [failed, setFailed] = useState(false);
+  const busy = disabled || init.isPending;
+  return (
+    <div className="space-y-2">
+      {!init.isAllowed && (
+        <p>{gt`Ask the administrator for permission to change source control, then refresh.`}</p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="compact"
+          disabled={busy || !init.isAllowed}
+          onClick={async () => {
+            setFailed(false);
+            try {
+              setFailed(!AsyncResult.isSuccess(await init.run()));
+            } catch {
+              setFailed(true);
+            }
+            reload();
+          }}
+        >{gt`Initialize Git`}</Button>
+        <Button type="button" size="compact" variant="outline" disabled={busy} onClick={reload}>
+          {gt`Refresh`}
+        </Button>
+      </div>
+      {failed && (
+        <p role="alert">{gt`Could not confirm Git initialization. Refresh to check the folder before trying again.`}</p>
+      )}
+    </div>
+  );
+}
+
+type Checkout = Exclude<FactoryRepositorySetup, { status: "not_git" }>;
+function RepositoryForm({
+  environmentId,
+  setup,
+  unavailableView,
+  reload,
+  disabled,
+  webBuildCommand,
+}: {
+  environmentId: EnvironmentId;
+  setup: Checkout;
+  unavailableView: ReactNode;
+  reload: () => void;
+  disabled: boolean;
+  webBuildCommand: string | undefined;
+}) {
+  const gt = useGT();
+  const registry = useContext(RegistryContext);
+  const allowed = useAtomValue(connectionQueries.save.permissionAtom(environmentId));
+  const [edit, setEdit] = useState<Checkout | null>(null);
+  const [receipt, setReceipt] = useState<{ source: Checkout; saved: Checkout } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [saveError, setMessage] = useState<string | null>(null);
+  if (unavailableView) return unavailableView;
+  const managed = setup.status === "managed";
+  // A fresh read after a restore can legitimately have an earlier binding timestamp.
+  const current = receipt?.source === setup ? receipt.saved : setup;
+  const fields = [
+    ["repo", gt`Repository`],
+    ["baseBranch", gt`Base branch`],
+    ["worktreeRoot", gt`Worktree directory`],
+  ] as const;
+  const updated = edit && edit.expectedUpdatedAtMs !== current.expectedUpdatedAtMs;
+  const configured =
+    current.status === "configured" &&
+    (!edit || fields.every(([key]) => edit[key].trim() === current[key]));
+  if (updated && configured) {
+    setEdit(null);
+    setMessage(null);
+  }
+  const conflict = updated && !configured;
+  const draft = edit ?? current;
+  const unavailable = disabled || busy || managed || !allowed || !!conflict;
+  const changed = gt`Repository settings changed. Refresh and review them before saving.`;
+  const message = conflict ? changed : saveError;
+  const offerWeb = !!webBuildCommand && current.status !== "configured";
+  const enableWeb = async (command: string) => {
+    try {
+      const result = await saveConnection(registry, environmentId, {
+        projectId: draft.projectId,
+        pluginName: TrimmedNonEmptyString.make("factory.verifier.web"),
+        enabled: true,
+        expectedUpdatedAtMs: null,
+        secretBindings: {},
+        config: webPreset(command),
+      });
+      if (AsyncResult.isSuccess(result) && result.value.binding.enabled) return;
+    } catch {
+      // Reported below; the Web verification row can enable it on its own.
+    }
+    setMessage(
+      gt`Repository saved. Web verification is not enabled yet. Enable it under Web verification.`,
+    );
+  };
+  const save = async (verify: boolean) => {
+    if (unavailable) return;
+    const { projectId, expectedUpdatedAtMs, repoPath } = draft;
+    const config = {
+      repoPath,
+      repo: draft.repo.trim(),
+      baseBranch: draft.baseBranch.trim(),
+      worktreeRoot: draft.worktreeRoot.trim(),
+    };
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await saveConnection(registry, environmentId, {
+        projectId,
+        pluginName: FACTORY_REPOSITORY_PLUGIN,
+        expectedUpdatedAtMs,
+        config,
+      });
+      if (AsyncResult.isSuccess(result)) {
+        const binding = result.value.binding;
+        if (
+          binding.projectId === projectId &&
+          binding.pluginName === FACTORY_REPOSITORY_PLUGIN &&
+          binding.enabled &&
+          binding.updatedAtMs > (expectedUpdatedAtMs ?? -1) &&
+          Object.entries(config).every(([key, value]) => binding.config[key] === value)
+        ) {
+          setReceipt({
+            source: setup,
+            saved: {
+              ...config,
+              projectId,
+              expectedUpdatedAtMs: binding.updatedAtMs,
+              status: "configured",
+            },
+          });
+          setEdit(null);
+          if (verify && webBuildCommand) await enableWeb(webBuildCommand);
+          reload();
+          return;
+        }
+      }
+      const error = AsyncResult.isFailure(result)
+        ? Option.getOrNull(Cause.findErrorOption(result.cause))
+        : null;
+      if (isPluginError(error)) {
+        if (error.repositoryIssue) {
+          setMessage(repositoryFix(error.repositoryIssue, gt));
+          return;
+        }
+        if (error.reason === "invalid_config") {
+          setEdit(draft);
+          setMessage(changed);
+          reload();
+          return;
+        }
+      }
+    } catch {
+      // The write may have succeeded before the connection closed.
+    } finally {
+      setBusy(false);
+    }
+    setEdit(draft);
+    setMessage(gt`Could not confirm the repository. Check project access and refresh.`);
+    reload();
+  };
+  const saveDisabled =
+    unavailable ||
+    configured ||
+    setup.status === "no_commit" ||
+    !draft.baseBranch.trim() ||
+    !draft.worktreeRoot.trim();
+  return (
+    <div className="space-y-2 text-xs">
+      <code className="break-all">{draft.repoPath}</code>
+      {configured && <p role="status">{gt`Configured`}</p>}
+      {managed && <p>{repositoryFix("managed", gt)}</p>}
+      {!managed && !allowed && (
+        <p>{gt`This is a read-only connection. Ask the administrator for permission to operate.`}</p>
+      )}
+      {setup.status === "no_commit" && (
+        <p>{gt`Create the first commit in this folder, then refresh.`}</p>
+      )}
+      {current.status === "invalid_origin" && !message && <p>{repositoryFix("origin", gt)}</p>}
+      {current.status === "invalid_branch" && !message && <p>{repositoryFix("branch", gt)}</p>}
+      {current.status === "invalid_worktree" && !message && <p>{repositoryFix("worktree", gt)}</p>}
+      {!draft.repo && <p>{gt`Local builds only. Configure origin for pull requests.`}</p>}
+      {fields.map(([key, label]) => (
+        <label key={key} className="block space-y-1">
+          <span>{label}</span>
+          <Input
+            size="compact"
+            value={draft[key]}
+            disabled={unavailable}
+            onChange={(event) => {
+              const next = { ...draft, [key]: event.currentTarget.value };
+              setEdit(fields.every(([field]) => next[field] === current[field]) ? null : next);
+              setMessage(null);
+            }}
+          />
+        </label>
+      ))}
+      {message && (
+        <p role="alert" className="text-destructive">
+          {message}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {!managed && (
+          <Button
+            type="button"
+            size="compact"
+            disabled={saveDisabled}
+            onClick={() => save(offerWeb)}
+          >
+            {offerWeb
+              ? gt`Use this repository and verify web builds with ${{ command: webBuildCommand }}`
+              : gt`Use this repository`}
+          </Button>
+        )}
+        {!managed && offerWeb && (
+          <Button
+            type="button"
+            size="compact"
+            variant="outline"
+            disabled={saveDisabled}
+            onClick={() => save(false)}
+          >{gt`Use this repository without web verification`}</Button>
+        )}
+        <Button
+          type="button"
+          size="compact"
+          variant="outline"
+          disabled={busy || disabled}
+          onClick={() => {
+            setEdit(null);
+            setMessage(null);
+            reload();
+          }}
+        >{gt`Refresh`}</Button>
+      </div>
+    </div>
+  );
+}

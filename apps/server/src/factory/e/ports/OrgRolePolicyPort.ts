@@ -24,7 +24,14 @@ export class OrgRolePolicyPortError extends Schema.TaggedError<OrgRolePolicyPort
 export const DEFAULT_ORG_ROLE_POLICIES: ReadonlyArray<OrgRolePolicyRule> = [
   {
     role: "pm",
-    allowedActions: ["read_request", "steer", "approve", "read_artifact", "read_snapshot"],
+    allowedActions: [
+      "read_request",
+      "steer",
+      "approve",
+      "read_artifact",
+      "read_snapshot",
+      "open_pr",
+    ],
     projectScoped: true,
   },
   {
@@ -34,6 +41,7 @@ export const DEFAULT_ORG_ROLE_POLICIES: ReadonlyArray<OrgRolePolicyRule> = [
       "read_artifact",
       "read_snapshot",
       "publish_preview",
+      "open_pr",
       "manage_intake",
     ],
     projectScoped: true,
@@ -76,6 +84,7 @@ export const DEFAULT_ORG_ROLE_POLICIES: ReadonlyArray<OrgRolePolicyRule> = [
       "read_request",
       "steer",
       "approve",
+      "open_pr",
       "read_artifact",
       "read_snapshot",
       "publish_preview",
@@ -106,6 +115,7 @@ export interface SetProjectPolicyInput {
   readonly projectId: ProjectId;
   readonly role: FactoryProjectRole;
   readonly allowedActions: ReadonlyArray<ProjectAccessAction>;
+  readonly expectedActions?: ReadonlyArray<ProjectAccessAction>;
   readonly actorId: SteeringAuthorId;
   readonly updatedAtMs?: number;
 }

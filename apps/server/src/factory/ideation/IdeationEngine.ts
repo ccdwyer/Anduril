@@ -4,12 +4,16 @@ import * as NodeCrypto from "node:crypto";
 import {
   CommandId,
   CriterionId,
+  decodeVisibleAnswer,
+  encodeVisibleAnswer,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
   Sha256Hex,
   TrimmedNonEmptyString,
   type CriterionSpec,
+  type FactoryVisibleCheck,
+  visibleCriterion,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -22,6 +26,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { VerdictPort } from "../b2/ports/VerdictPort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
+import { describePlanProblem, validateFeaturePlan } from "../features/FeaturePlan.ts";
+import { choosePlatformMessage, mobileChoices } from "./IdeationPlatforms.ts";
 
 import {
   FACTORY_YEET_ACTOR,
@@ -48,6 +54,8 @@ export class IdeationError extends Schema.TaggedError<IdeationError>()("Ideation
   ]),
   message: Schema.String,
 }) {}
+
+const isIdeationError = Schema.is(IdeationError);
 
 export interface IdeationQuestionInput {
   readonly questionId: string;
@@ -106,6 +114,8 @@ export interface EngineerNoteRecord {
 }
 
 export interface ScenarioCriterion {
+  readonly platform?: CriterionSpec["platform"];
+  readonly stepId?: string;
   readonly criterionId: string;
   readonly title: string;
   readonly setup: string;
@@ -180,6 +190,9 @@ export interface IdeationSessionSnapshot {
 }
 
 export interface StartSessionInput {
+  readonly brief?: string;
+  readonly platform?: CriterionSpec["platform"];
+  readonly reviseFrom?: string;
   readonly sessionId?: string;
   readonly projectId: string;
   readonly requestId: string;
@@ -224,6 +237,12 @@ export interface AcceptVersionInput {
   readonly nextStage?: IdeationStage;
   readonly carryRecommended?: boolean;
   readonly nowMs?: number;
+  readonly shownCriterion?: {
+    readonly platform: "web" | "ios" | "android";
+    readonly title: string;
+    readonly steps?: ReadonlyArray<string> | undefined;
+    readonly expectedObservations: ReadonlyArray<string>;
+  };
 }
 
 export interface SelectShortPathInput {
@@ -263,8 +282,11 @@ export interface ReviseSpecInput {
 }
 
 export interface FreezeScenarioCriteriaInput {
+  readonly expectedIntentRevision?: number;
   readonly sessionId: string;
-  readonly criteria: ReadonlyArray<ScenarioCriterion>;
+  readonly criteria: ReadonlyArray<
+    ScenarioCriterion & Required<Pick<ScenarioCriterion, "stepId" | "platform">>
+  >;
   readonly actorId: string;
   readonly nowMs?: number;
 }
@@ -287,10 +309,29 @@ export interface SubmitScreenshotAnnotationsInput {
 
 export interface RecordAnnotationDispositionsInput {
   readonly annotationId: string;
+  readonly sessionId: string;
+  readonly intentRevision: number;
   readonly dispositions: ReadonlyArray<ScreenshotMarkDisposition>;
 }
 
 const SHA256_RE = /^[0-9a-f]{64}$/i;
+
+const QUOTED_SPAN =
+  /"([^"]*)"|\u201c([^\u201d]*)\u201d|\u201e([^\u201c\u201d]*)[\u201c\u201d]|\u00ab([^\u00bb]*)\u00bb|\u300c([^\u300d]*)\u300d/g;
+/** The brief's only quoted span, offered as the visible text. Two spans are ambiguous. */
+const describeCheck = (platform: string, answer: string) => {
+  const check: FactoryVisibleCheck = decodeVisibleAnswer(answer) ?? { text: answer };
+  return check.action
+    ? `after clicking "${check.action.button}", the ${platform} page shows "${check.text}"${check.action.reload ? " and still shows it after reload" : ""}`
+    : `${platform} start screen displays "${check.text}"`;
+};
+
+const quotedVisibleText = (brief: string): string | null => {
+  const spans = [...brief.matchAll(QUOTED_SPAN)];
+  const text = spans.length === 1 ? (spans[0]!.slice(1).find((g) => g !== undefined) ?? "") : "";
+  const trimmed = text.trim();
+  return trimmed && trimmed.length <= 256 && !/["\\\r\n]/.test(trimmed) ? trimmed : null;
+};
 
 /** Deterministic canonical JSON serialization with sorted keys for SHA-256 comparisons. */
 const canonicalJson = (value: unknown): string => {
@@ -426,6 +467,16 @@ const toAnnotationRecord = (row: AnnotationRow): ScreenshotAnnotationRecord => (
   createdAtMs: row.created_at_ms,
 });
 
+function latestVersion(session: IdeationSessionSnapshot, stage: IdeationStage) {
+  let latest: IdeationVersionRecord | undefined;
+  for (const version of session.versions) {
+    if (version.stage === stage && (!latest || version.versionNumber > latest.versionNumber)) {
+      latest = version;
+    }
+  }
+  return latest;
+}
+
 const ALLOWED_NEXT_STAGES: Readonly<Record<IdeationStage, ReadonlyArray<IdeationStage>>> = {
   discuss: ["feasibility", "plan"],
   feasibility: ["plan"],
@@ -492,50 +543,68 @@ const make = Effect.gen(function* () {
   const verdictsOpt = yield* Effect.serviceOption(VerdictPort);
   const coordinatorOpt = yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator);
 
-  const syncIntentRevisionAdvance = Effect.fn("IdeationEngine.syncIntentRevisionAdvance")(
-    function* (requestId: string, targetRevision: number, nowMs: number) {
-      const typedRequestId = FactoryRequestId.make(requestId);
-      let effectiveRevision = targetRevision;
-      if (Option.isSome(coordinatorOpt)) {
-        const current = yield* coordinatorOpt.value
-          .currentIntentRevision(typedRequestId)
-          .pipe(Effect.orElseSucceed(() => null));
-        if (current !== null) {
-          const advanced = yield* coordinatorOpt.value
-            .advanceIntentRevision({
-              requestId: typedRequestId,
-              expected: current,
-              commandId: CommandId.make(`cmd:ideation-revise:${NodeCrypto.randomUUID()}`),
-            })
-            .pipe(Effect.orElseSucceed(() => null));
-          if (advanced !== null) {
-            effectiveRevision = Math.max(effectiveRevision, advanced);
-          }
-        }
-      }
-      if (Option.isSome(ledgerOpt)) {
-        const corrOpt = yield* ledgerOpt.value
-          .getCorrelationByRequest(requestId)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        if (Option.isSome(corrOpt)) {
-          const nextRev = Math.max(corrOpt.value.intentRevision + 1, effectiveRevision);
-          yield* ledgerOpt.value
-            .updateCorrelation(corrOpt.value.correlationId, {
-              intentRevision: nextRev,
-              criteriaHash: null,
-              nowMs,
-            })
-            .pipe(Effect.ignore);
-        }
-      }
-    },
-  );
-
   const mapSqlError = (err: unknown): IdeationError =>
     new IdeationError({
       reason: "store",
       message: err instanceof Error ? err.message : String(err),
     });
+
+  const atomically =
+    <I, A>(action: (input: I) => Effect.Effect<A, IdeationError>) =>
+    (input: I) =>
+      sql
+        .withTransaction(action(input))
+        .pipe(Effect.mapError((err) => (isIdeationError(err) ? err : mapSqlError(err))));
+
+  const advanceRevision = Effect.fn("IdeationEngine.advanceRevision")(function* (
+    projectId: string,
+    rawRequestId: string,
+    revision: number,
+    nowMs: number,
+  ) {
+    let nextIntentRevision = revision + 1;
+    const requestId = FactoryRequestId.make(rawRequestId);
+    if (Option.isSome(coordinatorOpt)) {
+      const current = yield* coordinatorOpt.value
+        .currentIntentRevision(requestId)
+        .pipe(Effect.mapError(mapSqlError));
+      if (current !== revision) {
+        return yield* new IdeationError({
+          reason: "stale_version",
+          message: "The request changed since the spec was accepted.",
+        });
+      }
+      nextIntentRevision = yield* coordinatorOpt.value
+        .advanceIntentRevision({
+          requestId,
+          expected: current,
+          commandId: CommandId.make(`cmd:ideation-revise:${NodeCrypto.randomUUID()}`),
+        })
+        .pipe(Effect.mapError(mapSqlError));
+    }
+    if (Option.isSome(ledgerOpt)) {
+      const corr = yield* ledgerOpt.value
+        .getCorrelationByRequest(requestId)
+        .pipe(Effect.mapError(mapSqlError));
+      if (Option.isSome(corr)) {
+        if (corr.value.intentRevision !== revision || corr.value.projectId !== projectId) {
+          return yield* new IdeationError({
+            reason: "stale_version",
+            message: "The execution revision changed since approval.",
+          });
+        }
+        yield* ledgerOpt.value
+          .updateCorrelation(corr.value.correlationId, {
+            intentRevision: nextIntentRevision,
+            criteriaHash: null,
+            nowMs,
+          })
+          .pipe(Effect.mapError(mapSqlError));
+      }
+    }
+
+    return nextIntentRevision;
+  });
 
   const hydrateSession = Effect.fn("IdeationEngine.hydrateSession")(function* (row: SessionRow) {
     const [questionRows, versionRows, noteRows, annotationRows] = yield* Effect.all([
@@ -802,6 +871,15 @@ const make = Effect.gen(function* () {
       SELECT * FROM factory_ideation_sessions WHERE request_id = ${input.requestId}
     `.pipe(Effect.mapError(mapSqlError));
     if (existing.length > 0) {
+      if (
+        existing[0]!.project_id !== input.projectId ||
+        existing[0]!.owner_actor_id !== input.ownerActorId
+      ) {
+        return yield* new IdeationError({
+          reason: "not_permitted",
+          message: "Only the owning PM can resume this project request.",
+        });
+      }
       return yield* hydrateSession(existing[0]!);
     }
 
@@ -836,7 +914,7 @@ const make = Effect.gen(function* () {
     const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
     const session = yield* loadSessionRow(input.sessionId);
 
-    if (session.stage !== input.stage) {
+    if (session.stage === "ready_for_build" || session.stage !== input.stage) {
       return yield* new IdeationError({
         reason: "invalid_state",
         message: `Round output stage "${input.stage}" does not match current session stage "${session.stage}".`,
@@ -1018,10 +1096,13 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const isOwner =
-      input.actorId === session.owner_actor_id ||
-      input.actorRole === "owner" ||
-      input.actorRole === "pm";
+    if (session.stage === "ready_for_build") {
+      return yield* new IdeationError({
+        reason: "stale_version",
+        message: "Revise the approved spec before changing its answers.",
+      });
+    }
+    const isOwner = input.actorId === session.owner_actor_id;
 
     for (const ans of input.answers) {
       const qid = normQuestionId(ans.questionId);
@@ -1043,10 +1124,19 @@ const make = Effect.gen(function* () {
           message: `Question "${ans.questionId}" not found in session "${input.sessionId}".`,
         });
       }
-      if (q.audience === "product" && !isOwner) {
+      if (q.status !== "open" || q.stage !== session.stage) {
+        return yield* new IdeationError({
+          reason: "stale_version",
+          message: "Refresh to answer a current, open question.",
+        });
+      }
+      const ownerOnly = q.audience === "product" || q.owner_decides === 1;
+      if (!isOwner && (ownerOnly || input.actorRole !== "engineer")) {
         return yield* new IdeationError({
           reason: "not_permitted",
-          message: `Only the owning PM can answer product question "${qid}".`,
+          message: ownerOnly
+            ? "Only the request author can answer this question."
+            : "Ask an engineer or the request author to answer this technical question.",
         });
       }
 
@@ -1107,6 +1197,12 @@ const make = Effect.gen(function* () {
       });
     }
     const targetStage = input.nextStage ?? allowedNext[0]!;
+    if (targetStage === "ready_for_build" || input.stage === "draft") {
+      return yield* new IdeationError({
+        reason: "invalid_state",
+        message: "Approve the draft and freeze its criteria before building.",
+      });
+    }
     if (!allowedNext.includes(targetStage)) {
       return yield* new IdeationError({
         reason: "invalid_state",
@@ -1217,6 +1313,20 @@ const make = Effect.gen(function* () {
         message: "Only the owning PM can approve drafts.",
       });
     }
+    if (session.stage === "ready_for_build" && session.short_path_selected === 1) {
+      const ready = yield* hydrateSession(session);
+      const draft = latestVersion(ready, "draft");
+      if (
+        visibleChange(ready) &&
+        ready.frozenCriteria?.length &&
+        canonicalSha256(ready.frozenCriteria) === ready.frozenCriteriaSha256 &&
+        draft?.versionNumber === input.versionNumber &&
+        draft.acceptedBy === input.actorId &&
+        input.selectedDraftIds.length === 1 &&
+        input.selectedDraftIds[0] === "change"
+      )
+        return ready;
+    }
     if (session.stage !== "draft") {
       return yield* new IdeationError({
         reason: "invalid_state",
@@ -1250,30 +1360,83 @@ const make = Effect.gen(function* () {
       });
     }
     const body = parseJsonSafe<Record<string, unknown>>(ver.content_json, {});
-    const draftIds = Array.isArray(body.drafts)
-      ? body.drafts
-          .map((d) =>
-            d !== null &&
-            typeof d === "object" &&
-            typeof (d as Record<string, unknown>).id === "string"
-              ? ((d as Record<string, unknown>).id as string)
-              : null,
-          )
-          .filter((id): id is string => id !== null)
-      : [];
-
-    if (draftIds.length > 0 && input.selectedDraftIds.length === 0) {
+    if (canonicalSha256(body) !== ver.content_sha256 || !Array.isArray(body.drafts)) {
+      return yield* new IdeationError({
+        reason: "invalid_input",
+        message: "The draft is incomplete. Request a new version.",
+      });
+    }
+    if (body.drafts.length === 0) {
+      const [note] =
+        yield* sql`SELECT 1 FROM factory_ideation_engineer_notes WHERE session_id = ${input.sessionId} LIMIT 1`.pipe(
+          Effect.mapError(mapSqlError),
+        );
+      if (!note)
+        return yield* new IdeationError({
+          reason: "invalid_input",
+          message: "Provide build tickets or engineer notes before approval.",
+        });
+    } else if (input.selectedDraftIds.length === 0) {
       return yield* new IdeationError({
         reason: "invalid_input",
         message: "At least one draft must be selected when drafts exist.",
       });
     }
-    const validSet = new Set(draftIds);
+    const validSet = new Set<string>();
+    const titles = new Map<string, string>();
+    const selected = new Set(input.selectedDraftIds);
+    if (selected.size !== input.selectedDraftIds.length) {
+      return yield* new IdeationError({
+        reason: "invalid_input",
+        message: "Select each draft only once.",
+      });
+    }
+    const dependencies = new Map<string, string[]>();
+    for (const draft of body.drafts) {
+      if (
+        !draft ||
+        typeof draft.id !== "string" ||
+        !draft.id.trim() ||
+        draft.id !== draft.id.trim() ||
+        validSet.has(draft.id) ||
+        typeof draft.title !== "string" ||
+        !draft.title.trim()
+      ) {
+        return yield* new IdeationError({
+          reason: "invalid_input",
+          message: "Each ticket needs a unique ID and a title.",
+        });
+      }
+      validSet.add(draft.id);
+      titles.set(draft.id, draft.title);
+      if (!selected.has(draft.id)) continue;
+      const deps = draft.dependsOn ?? [];
+      if (!Array.isArray(deps) || deps.some((dep) => typeof dep !== "string")) {
+        return yield* new IdeationError({
+          reason: "invalid_input",
+          message: "Select all prerequisites for each approved draft.",
+        });
+      }
+      dependencies.set(draft.id, deps);
+    }
     for (const id of input.selectedDraftIds) {
       if (!validSet.has(id)) {
         return yield* new IdeationError({
           reason: "invalid_input",
           message: `Selected draft "${id}" does not exist in draft version ${input.versionNumber}.`,
+        });
+      }
+    }
+    if (validSet.size > 0) {
+      // Unselected drafts count as existing but bring no links: theirs are checked when selected.
+      const plan = validateFeaturePlan(
+        [...validSet].map((id) => ({ id, dependsOn: dependencies.get(id) ?? [] })),
+        input.selectedDraftIds,
+      );
+      if (!plan.ok) {
+        return yield* new IdeationError({
+          reason: "invalid_input",
+          message: describePlanProblem(plan.problems[0]!, (id) => titles.get(id) ?? id),
         });
       }
     }
@@ -1289,7 +1452,7 @@ const make = Effect.gen(function* () {
       SET
         stage = 'spec_review',
         current_version = 0,
-        approved_draft_ids_json = ${encodeUnknownJson(Array.from(new Set(input.selectedDraftIds)))},
+        approved_draft_ids_json = ${encodeUnknownJson(input.selectedDraftIds)},
         yolo_built = CASE WHEN yolo_enabled = 1 THEN 1 ELSE yolo_built END,
         yeet_built = CASE WHEN yeet_enabled = 1 THEN 1 ELSE yeet_built END,
         updated_at_ms = ${nowMs}
@@ -1333,7 +1496,9 @@ const make = Effect.gen(function* () {
 
     const openNow = yield* countOpenQuestions(input.sessionId);
     const nextStage: IdeationStage =
-      input.ready === true && openNow === 0 ? "ready_for_build" : "spec_review";
+      input.ready === true && openNow === 0 && session.frozen_criteria_sha256 !== null
+        ? "ready_for_build"
+        : "spec_review";
 
     yield* sql`
       UPDATE factory_ideation_sessions
@@ -1383,8 +1548,18 @@ const make = Effect.gen(function* () {
 
     const nextVersion = (maxRevise?.max_v ?? 0) + 1;
     const versionId = `ver:${input.sessionId}:revise:v${nextVersion}`;
-    const nextIntentRevision = session.intent_revision + 1;
-
+    if (input.actorId !== session.owner_actor_id) {
+      return yield* new IdeationError({
+        reason: "not_permitted",
+        message: "Only the owning PM can revise a spec.",
+      });
+    }
+    const nextIntentRevision = yield* advanceRevision(
+      session.project_id,
+      session.request_id,
+      session.intent_revision,
+      nowMs,
+    );
     yield* sql`
       INSERT INTO factory_ideation_versions (
         version_id, session_id, stage, version_number, content_json, content_sha256,
@@ -1395,12 +1570,13 @@ const make = Effect.gen(function* () {
       )
     `.pipe(Effect.mapError(mapSqlError));
 
-    // Material revision invalidation: advance intent_revision, mark prior annotations historical,
-    // and clear previously frozen criteria so they must be re-frozen for the revised spec!
+    // Carry pending feedback forward until the verifier confirms every mark changed.
     yield* sql`
       UPDATE factory_screenshot_annotations
       SET historical = 1
       WHERE project_id = ${session.project_id} AND request_id = ${session.request_id}
+        AND json_array_length(dispositions_json) = json_array_length(marks_json)
+        AND NOT EXISTS (SELECT 1 FROM json_each(dispositions_json) WHERE json_extract(value,'$.result') IS NOT 'changed')
     `.pipe(Effect.mapError(mapSqlError));
 
     yield* sql`
@@ -1409,15 +1585,16 @@ const make = Effect.gen(function* () {
         stage = 'revise',
         current_version = ${nextVersion},
         intent_revision = ${nextIntentRevision},
+        approved_draft_ids_json = '[]',
+        short_path_selected = 0,
+        short_path_offered_version = NULL,
+        short_path_reason = NULL,
         frozen_criteria_json = NULL,
         frozen_criteria_sha256 = NULL,
         update_wait_started_at_ms = NULL,
         updated_at_ms = ${nowMs}
       WHERE session_id = ${input.sessionId}
     `.pipe(Effect.mapError(mapSqlError));
-
-    // H-7: Advance FactoryCoordinator & ExecutionLedgerStore intentRevision on material spec revision.
-    yield* syncIntentRevisionAdvance(session.request_id, nextIntentRevision, nowMs);
 
     return yield* hydrateSession(yield* loadSessionRow(input.sessionId));
   });
@@ -1428,6 +1605,24 @@ const make = Effect.gen(function* () {
     const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
     const session = yield* loadSessionRow(input.sessionId);
 
+    if (input.actorId !== session.owner_actor_id || session.stage !== "spec_review") {
+      return yield* new IdeationError({
+        reason: "invalid_state",
+        message: "Only the owner can freeze a reviewed spec.",
+      });
+    }
+    if ((input.expectedIntentRevision ?? 0) !== session.intent_revision) {
+      return yield* new IdeationError({
+        reason: "stale_version",
+        message: "Review the current revision before freezing criteria.",
+      });
+    }
+    if (Option.isNone(verdictsOpt)) {
+      return yield* new IdeationError({
+        reason: "store",
+        message: "Verification criteria storage is unavailable.",
+      });
+    }
     if (input.criteria.length === 0) {
       return yield* new IdeationError({
         reason: "invalid_input",
@@ -1440,20 +1635,24 @@ const make = Effect.gen(function* () {
         c.criterionId.trim().length === 0 ||
         c.title.trim().length === 0 ||
         c.steps.length === 0 ||
-        c.expectedObservations.length === 0
+        c.expectedObservations.length === 0 ||
+        c.steps.some((step) => !step.trim()) ||
+        c.expectedObservations.some((observation) => !observation.trim()) ||
+        !c.stepId?.trim() ||
+        !["web", "ios", "android"].includes(c.platform)
       ) {
         return yield* new IdeationError({
           reason: "invalid_input",
-          message: `Criterion "${c.criterionId}" must have non-empty id, title, steps, and expectedObservations.`,
+          message: `Criterion "${c.criterionId}" requires a supported platform, step ID, id, title, steps, and expected observations.`,
         });
       }
-      if (seenIds.has(c.criterionId)) {
+      if (seenIds.has(c.criterionId.trim())) {
         return yield* new IdeationError({
           reason: "invalid_input",
           message: `Duplicate criterionId "${c.criterionId}".`,
         });
       }
-      seenIds.add(c.criterionId);
+      seenIds.add(c.criterionId.trim());
     }
 
     const openNow = yield* countOpenQuestions(input.sessionId);
@@ -1466,15 +1665,10 @@ const make = Effect.gen(function* () {
 
     const criteriaJson = canonicalJson(input.criteria);
     const criteriaSha = canonicalSha256(input.criteria);
-    const nextStage: IdeationStage =
-      session.stage === "spec_review" || session.stage === "revise"
-        ? "ready_for_build"
-        : session.stage;
-
     yield* sql`
       UPDATE factory_ideation_sessions
       SET
-        stage = ${nextStage},
+        stage = 'ready_for_build',
         frozen_criteria_json = ${criteriaJson},
         frozen_criteria_sha256 = ${criteriaSha},
         yolo_built = CASE WHEN yolo_enabled = 1 THEN 1 ELSE yolo_built END,
@@ -1485,69 +1679,87 @@ const make = Effect.gen(function* () {
 
     const refreshed = yield* loadSessionRow(input.sessionId);
 
-    // Glue 3 (H-7): Reconcile intentRevision across session, coordinator, and correlation so
-    // frozen criteria land under the exact active intent revision read by live verification.
-    let alignedIntentRevision = refreshed.intent_revision;
+    // A later steer must not silently adopt criteria approved against an older revision.
+    const alignedIntentRevision = refreshed.intent_revision;
     const typedRequestId = FactoryRequestId.make(refreshed.request_id);
     if (Option.isSome(coordinatorOpt)) {
       const coordRev = yield* coordinatorOpt.value
         .currentIntentRevision(typedRequestId)
-        .pipe(Effect.orElseSucceed(() => null));
-      if (coordRev !== null) {
-        alignedIntentRevision = Math.max(alignedIntentRevision, coordRev);
+        .pipe(Effect.mapError(mapSqlError));
+      if (coordRev !== alignedIntentRevision) {
+        return yield* new IdeationError({
+          reason: "stale_version",
+          message: "The request changed during spec approval.",
+        });
       }
-    }
-    if (Option.isSome(ledgerOpt)) {
-      const corrOpt = yield* ledgerOpt.value
-        .getCorrelationByRequest(refreshed.request_id)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isSome(corrOpt)) {
-        alignedIntentRevision = Math.max(alignedIntentRevision, corrOpt.value.intentRevision);
-      }
-    }
-    if (alignedIntentRevision !== refreshed.intent_revision) {
-      yield* sql`
-        UPDATE factory_ideation_sessions
-        SET intent_revision = ${alignedIntentRevision},
-            updated_at_ms = ${nowMs}
-        WHERE session_id = ${input.sessionId}
-      `.pipe(Effect.mapError(mapSqlError));
     }
 
     // H-7: Freeze scenario criteria into VerdictPort so live verifiers execute real criteria.
-    if (Option.isSome(verdictsOpt)) {
+    {
       const typedRev = FactoryIntentRevision.make(alignedIntentRevision);
       const specs: ReadonlyArray<CriterionSpec> = input.criteria.map((c) => {
-        const expectation = `${c.title.trim()}: ${c.expectedObservations.join("; ")}`;
+        const expectation = c.expectedObservations.join("; ").trim();
         return {
           criterionId: CriterionId.make(c.criterionId.trim()),
           requestId: typedRequestId,
           intentRevision: typedRev,
-          platform: "web",
+          platform: c.platform,
           title: TrimmedNonEmptyString.make(c.title.trim()),
           expectationText: TrimmedNonEmptyString.make(expectation),
           textSha256: Sha256Hex.make(
             NodeCrypto.createHash("sha256").update(expectation).digest("hex"),
           ),
-          scopeStepIds: [FactoryStepId.make(`step:${c.criterionId.trim()}`)],
+          scopeStepIds: [FactoryStepId.make(c.stepId.trim())],
           createdAtMs: nowMs,
         };
       });
-      yield* verdictsOpt.value
+      const frozen = yield* verdictsOpt.value
         .freezeCriteria({
           requestId: typedRequestId,
           intentRevision: typedRev,
           criteria: specs,
         })
-        .pipe(Effect.ignore);
+        .pipe(Effect.mapError(mapSqlError));
+      if (
+        frozen.length !== specs.length ||
+        specs.some(
+          (spec) =>
+            !frozen.some(
+              (row) =>
+                row.requestId === spec.requestId &&
+                row.intentRevision === spec.intentRevision &&
+                row.expectationText === spec.expectationText &&
+                row.criterionId === spec.criterionId &&
+                row.platform === spec.platform &&
+                row.title === spec.title &&
+                row.textSha256 === spec.textSha256 &&
+                row.scopeStepIds.length === 1 &&
+                row.scopeStepIds[0] === spec.scopeStepIds[0],
+            ),
+        )
+      ) {
+        return yield* new IdeationError({
+          reason: "stale_version",
+          message: "Frozen criteria differ from the accepted scenario.",
+        });
+      }
     }
 
     // H-6 & H-7: Bind specId, criteriaHash, aligned intentRevision, and sticky YOLO/YEET provenance on ExecutionLedgerStore.
     if (Option.isSome(ledgerOpt)) {
       const corrOpt = yield* ledgerOpt.value
         .getCorrelationByRequest(refreshed.request_id)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
+        .pipe(Effect.mapError(mapSqlError));
       if (Option.isSome(corrOpt)) {
+        if (
+          corrOpt.value.intentRevision !== alignedIntentRevision ||
+          corrOpt.value.projectId !== refreshed.project_id
+        ) {
+          return yield* new IdeationError({
+            reason: "stale_version",
+            message: "The execution changed during spec approval.",
+          });
+        }
         yield* ledgerOpt.value
           .updateCorrelation(corrOpt.value.correlationId, {
             specId: refreshed.session_id,
@@ -1555,7 +1767,7 @@ const make = Effect.gen(function* () {
             intentRevision: alignedIntentRevision,
             nowMs,
           })
-          .pipe(Effect.ignore);
+          .pipe(Effect.mapError(mapSqlError));
         if (
           refreshed.yolo_enabled === 1 ||
           refreshed.yeet_enabled === 1 ||
@@ -1571,7 +1783,7 @@ const make = Effect.gen(function* () {
               yeetBuilt: refreshed.yeet_built === 1,
               nowMs,
             })
-            .pipe(Effect.ignore);
+            .pipe(Effect.mapError(mapSqlError));
         }
       }
     }
@@ -1608,6 +1820,12 @@ const make = Effect.gen(function* () {
           message: "At least one screenshot mark is required.",
         });
       }
+      if (new Set(input.marks.map((m, i) => m.n || i + 1)).size !== input.marks.length) {
+        return yield* new IdeationError({
+          reason: "invalid_input",
+          message: "Mark numbers must be unique.",
+        });
+      }
       for (const m of input.marks) {
         if (
           !Number.isFinite(m.x) ||
@@ -1642,7 +1860,27 @@ const make = Effect.gen(function* () {
         }
       }
 
-      // Idempotent submission lookup
+      const normalizedMarks: ReadonlyArray<ScreenshotMark> = input.marks.map((m, idx) =>
+        m.kind === "box"
+          ? {
+              n: m.n || idx + 1,
+              kind: "box",
+              x: m.x,
+              y: m.y,
+              w: m.w!,
+              h: m.h!,
+              comment: m.comment.trim(),
+            }
+          : {
+              n: m.n || idx + 1,
+              kind: "pin",
+              x: m.x,
+              y: m.y,
+              comment: m.comment.trim(),
+            },
+      );
+
+      // A retry must describe the same correction, including the person who made it.
       const existingSub = yield* sql<AnnotationRow>`
         SELECT * FROM factory_screenshot_annotations WHERE submission_id = ${input.submissionId}
       `.pipe(Effect.mapError(mapSqlError));
@@ -1656,13 +1894,16 @@ const make = Effect.gen(function* () {
           prev.head_sha === input.headSha &&
           prev.build_id === input.buildId &&
           prev.criterion_id === input.criterionId &&
-          prev.intent_revision === input.intentRevision
+          prev.intent_revision === input.intentRevision &&
+          prev.author_id === input.authorId &&
+          prev.note === (input.note ?? "").trim() &&
+          canonicalJson(toAnnotationRecord(prev).marks) === canonicalJson(normalizedMarks)
         ) {
           return toAnnotationRecord(prev);
         }
         return yield* new IdeationError({
           reason: "invalid_input",
-          message: `submissionId "${input.submissionId}" is already bound to a different artifact or revision.`,
+          message: `submissionId "${input.submissionId}" is already bound to a different correction. Refresh before submitting new feedback.`,
         });
       }
 
@@ -1685,36 +1926,29 @@ const make = Effect.gen(function* () {
             message: `Annotation intentRevision ${input.intentRevision} does not match current session intentRevision ${session.intent_revision}.`,
           });
         }
+        if (
+          session.frozen_criteria_json !== null &&
+          !parseJsonSafe<ReadonlyArray<ScenarioCriterion>>(session.frozen_criteria_json, []).some(
+            (c) => c.criterionId === input.criterionId,
+          )
+        ) {
+          return yield* new IdeationError({
+            reason: "stale_version",
+            message: "Choose a criterion from the current approved spec.",
+          });
+        }
       }
 
-      // Mark prior annotations for this request as historical
+      // Pending marks remain attached until every requested change has been verified.
       yield* sql`
         UPDATE factory_screenshot_annotations
         SET historical = 1
         WHERE project_id = ${input.projectId} AND request_id = ${input.requestId}
+          AND json_array_length(dispositions_json) = json_array_length(marks_json)
+          AND NOT EXISTS (SELECT 1 FROM json_each(dispositions_json) WHERE json_extract(value,'$.result') IS NOT 'changed')
       `.pipe(Effect.mapError(mapSqlError));
 
       const annotationId = `ann:${NodeCrypto.randomUUID()}`;
-      const normalizedMarks: ReadonlyArray<ScreenshotMark> = input.marks.map((m, idx) =>
-        m.kind === "box"
-          ? {
-              n: m.n || idx + 1,
-              kind: "box",
-              x: m.x,
-              y: m.y,
-              w: m.w!,
-              h: m.h!,
-              comment: m.comment.trim(),
-            }
-          : {
-              n: m.n || idx + 1,
-              kind: "pin",
-              x: m.x,
-              y: m.y,
-              comment: m.comment.trim(),
-            },
-      );
-
       yield* sql`
         INSERT INTO factory_screenshot_annotations (
           annotation_id, project_id, request_id, artifact_id, artifact_sha256,
@@ -1730,23 +1964,29 @@ const make = Effect.gen(function* () {
 
       // Material revision invalidation: submitting screenshot feedback advances intentRevision and
       // moves the session into revise so a new verified build is required before approval!
+      const nextIntentRevision = yield* advanceRevision(
+        input.projectId,
+        input.requestId,
+        input.intentRevision,
+        nowMs,
+      );
       if (session !== undefined) {
-        const nextIntentRevision = session.intent_revision + 1;
         yield* sql`
           UPDATE factory_ideation_sessions
           SET
             intent_revision = ${nextIntentRevision},
             stage = 'revise',
+            current_version = 0,
+            approved_draft_ids_json = '[]',
+            short_path_selected = 0,
+            short_path_offered_version = NULL,
+            short_path_reason = NULL,
             frozen_criteria_json = NULL,
             frozen_criteria_sha256 = NULL,
             update_wait_started_at_ms = NULL,
             updated_at_ms = ${nowMs}
           WHERE session_id = ${session.session_id}
         `.pipe(Effect.mapError(mapSqlError));
-        // H-7: Propagate intentRevision bump to FactoryCoordinator & ExecutionLedgerStore.
-        yield* syncIntentRevisionAdvance(input.requestId, nextIntentRevision, nowMs);
-      } else {
-        yield* syncIntentRevisionAdvance(input.requestId, input.intentRevision + 1, nowMs);
       }
 
       const [inserted] = yield* sql<AnnotationRow>`
@@ -1770,6 +2010,15 @@ const make = Effect.gen(function* () {
 
       const marks = parseJsonSafe<ReadonlyArray<ScreenshotMark>>(row.marks_json, []);
       const validMarkNumbers = new Set(marks.map((m) => m.n));
+      if (
+        input.dispositions.length !== marks.length ||
+        new Set(input.dispositions.map((d) => d.markNumber)).size !== marks.length
+      ) {
+        return yield* new IdeationError({
+          reason: "invalid_input",
+          message: "Report exactly one disposition per annotation mark.",
+        });
+      }
       const validResults = new Set<MarkDispositionResult>(["changed", "unchanged", "unchecked"]);
 
       for (const disp of input.dispositions) {
@@ -1793,16 +2042,25 @@ const make = Effect.gen(function* () {
         }
       }
 
-      yield* sql`
+      const [updated] = yield* sql<AnnotationRow>`
         UPDATE factory_screenshot_annotations
         SET dispositions_json = ${encodeUnknownJson(input.dispositions)}
-        WHERE annotation_id = ${input.annotationId}
+        WHERE annotation_id = ${input.annotationId} AND historical = 0
+          AND intent_revision < ${input.intentRevision}
+          AND EXISTS (
+            SELECT 1 FROM factory_ideation_sessions s
+            WHERE s.session_id = ${input.sessionId} AND s.intent_revision = ${input.intentRevision}
+              AND s.project_id = factory_screenshot_annotations.project_id
+              AND s.request_id = factory_screenshot_annotations.request_id
+          )
+        RETURNING *
       `.pipe(Effect.mapError(mapSqlError));
-
-      const [updated] = yield* sql<AnnotationRow>`
-        SELECT * FROM factory_screenshot_annotations WHERE annotation_id = ${input.annotationId}
-      `.pipe(Effect.mapError(mapSqlError));
-      return toAnnotationRecord(updated!);
+      if (!updated)
+        return yield* new IdeationError({
+          reason: "stale_version",
+          message: "The screenshot review changed during verification.",
+        });
+      return toAnnotationRecord(updated);
     });
 
   const listScreenshotAnnotations: IdeationEngine["Service"]["listScreenshotAnnotations"] =
@@ -1822,19 +2080,410 @@ const make = Effect.gen(function* () {
       return rows.map(toAnnotationRecord);
     }, Effect.mapError(mapSqlError));
 
+  // A human-authored, single visible-text change uses the existing short path. No agent
+  // generation or independent review is inferred from collecting and approving this brief.
+  const visibleChange = (session: IdeationSessionSnapshot) => {
+    for (const platform of ["web", "ios", "android"] as const) {
+      const question = session.questions.find(
+        (q) => q.questionId === `visible-${platform}-${session.intentRevision}`,
+      );
+      if (question?.whyItMatters) return { platform, question, brief: question.whyItMatters };
+    }
+    return null;
+  };
+
+  const openDiscussion = Effect.fn("IdeationEngine.openDiscussion")(function* (
+    input: StartSessionInput,
+  ) {
+    const started = yield* startSession(input);
+    if (input.brief === undefined && input.reviseFrom === undefined) return started;
+    const brief = input.brief?.trim();
+    if (!brief || brief.length > 2048) {
+      return yield* new IdeationError({
+        reason: "invalid_input",
+        message: "Enter a brief of 1–2048 characters.",
+      });
+    }
+    // A project that verifies a mobile app never gets web-only criteria by default.
+    const choices = input.platform ? [] : yield* mobileChoices(started.projectId, sql);
+    if (choices.length > 0)
+      return yield* new IdeationError({
+        reason: "invalid_input",
+        message: choosePlatformMessage(choices),
+      });
+    const platform = input.platform ?? "web";
+    const sessionId = started.sessionId;
+    let revision = started.intentRevision;
+    if (input.reviseFrom !== undefined) {
+      const review = latestVersion(started, started.stage);
+      const change = visibleChange(started);
+      const pending =
+        started.stage === "discuss" &&
+        started.currentVersion === 0 &&
+        change?.question.status === "open" &&
+        change.question.questionId === input.reviseFrom;
+      if (pending && change.brief === brief && change.platform === platform) return started;
+      const beforeApproval =
+        (started.stage === "discuss" || started.stage === "draft") &&
+        review?.versionNumber === started.currentVersion &&
+        review.versionId === input.reviseFrom &&
+        review.acceptedBy === null &&
+        !!change?.question.answerText;
+      if (
+        pending ||
+        beforeApproval ||
+        (started.stage === "ready_for_build" && started.frozenCriteriaSha256 === input.reviseFrom)
+      ) {
+        const revised = yield* reviseSpec({
+          sessionId,
+          actorId: input.ownerActorId,
+          content: {
+            brief,
+            platform,
+            ...(pending || beforeApproval ? { reviseFrom: input.reviseFrom } : {}),
+            ...(pending ? { previousBrief: change.brief } : {}),
+          },
+          revisionReason: brief,
+        });
+        revision = revised.intentRevision;
+        if (pending) {
+          // Move the unanswered prompt to this revision. Late answers must not match its new ID.
+          yield* sql`UPDATE factory_ideation_questions
+            SET question_id = ${`visible-${platform}-${revision}`}
+            WHERE session_id = ${sessionId} AND question_id = ${input.reviseFrom}
+              AND status = 'open'`.pipe(Effect.mapError(mapSqlError));
+        }
+      } else if (
+        !(
+          started.stage === "revise" &&
+          started.annotations.some(
+            (a) =>
+              !a.historical &&
+              a.annotationId === input.reviseFrom &&
+              a.intentRevision + 1 === revision,
+          )
+        )
+      ) {
+        return yield* new IdeationError({
+          reason: "stale_version",
+          message: "Refresh before revising this spec.",
+        });
+      }
+      yield* sql`UPDATE factory_ideation_sessions SET stage = 'discuss', current_version = 0,
+        short_path_selected = 0, approved_draft_ids_json = '[]'
+        WHERE session_id = ${sessionId}`.pipe(Effect.mapError(mapSqlError));
+    } else if (started.stage !== "discuss" || started.questions.length || started.versions.length) {
+      const existing = visibleChange(started);
+      if (existing?.brief === brief && existing.platform === platform) return started;
+      return yield* new IdeationError({
+        reason: "stale_version",
+        message: "This request already has a discussion.",
+      });
+    }
+    const result = yield* recordRoundOutput({
+      sessionId,
+      stage: "discuss",
+      questions: [
+        {
+          questionId: `visible-${platform}-${revision}`,
+          audience: "product",
+          ownerDecides: true,
+          text: `What exact text should appear on the ${platform} start screen? Enter the visible text without quotation marks.`,
+          recommended: quotedVisibleText(brief),
+          whyItMatters: brief,
+        },
+      ],
+    });
+    return result.session;
+  });
+
+  const visibleDiscussion = (
+    current: IdeationSessionSnapshot,
+    change: NonNullable<ReturnType<typeof visibleChange>>,
+    text: string,
+  ) => {
+    // Editing an unanswered brief advances the revision without adding a reviewed answer.
+    let previous: IdeationQuestionRecord | undefined;
+    let previousRevision = -1;
+    for (const question of current.questions) {
+      if (!question.answerText) continue;
+      const match = /^visible-(?:web|ios|android)-(\d+)$/.exec(question.questionId);
+      if (!match) continue;
+      const revision = Number(match[1]);
+      if (revision < current.intentRevision && revision > previousRevision) {
+        previous = question;
+        previousRevision = revision;
+      }
+    }
+    const proposed = `${change.brief} · ${describeCheck(change.platform, text)}.`;
+    const summary =
+      previous?.answerText && previous.whyItMatters
+        ? `Previous request · ${previous.whyItMatters} · ${describeCheck(previous.questionId.split("-")[1] ?? "web", previous.answerText)}.\n\nProposed revision ${current.intentRevision} · ${proposed}`
+        : proposed;
+    return { summary };
+  };
+
+  const matchesDiscussion = (
+    session: IdeationSessionSnapshot,
+    change: NonNullable<ReturnType<typeof visibleChange>>,
+    offeredVersion: number,
+  ) => {
+    const discussion = latestVersion(session, "discuss");
+    const { answerText } = change.question;
+    return (
+      !!answerText &&
+      discussion?.versionNumber === offeredVersion &&
+      discussion.acceptedBy === session.ownerActorId &&
+      discussion.contentSha256 ===
+        canonicalSha256(visibleDiscussion(session, change, answerText)) &&
+      canonicalSha256(discussion.content) === discussion.contentSha256
+    );
+  };
+
+  const answerDiscussion = Effect.fn("IdeationEngine.answerDiscussion")(function* (
+    input: SubmitHumanAnswersInput,
+  ) {
+    const current = yield* getSession(input.sessionId);
+    const change = visibleChange(current);
+    if (!change) return yield* submitHumanAnswers(input);
+    const answer = input.answers[0];
+    if (
+      current.stage !== "discuss" ||
+      current.ownerActorId !== input.actorId ||
+      input.answers.length !== 1 ||
+      answer?.questionId !== change.question.questionId
+    ) {
+      return yield* new IdeationError({
+        reason: "invalid_state",
+        message: "Only the request owner can answer the current discussion.",
+      });
+    }
+    const check = decodeVisibleAnswer(answer.answerText.trim());
+    if (!check) {
+      return yield* new IdeationError({
+        reason: "invalid_input",
+        message:
+          "Use one line of plain text, up to 256 characters, without double quotes or backslashes.",
+      });
+    }
+    if (check.action && change.platform !== "web") {
+      return yield* new IdeationError({
+        reason: "invalid_input",
+        message:
+          "Factory can check a button action only on web. Use the full spec, or describe a visible text change.",
+      });
+    }
+    const text = encodeVisibleAnswer(check);
+    // Stored answers are trimmed, which drops the empty reload line; compare what they mean.
+    const stored = decodeVisibleAnswer(change.question.answerText ?? "");
+    if (stored && encodeVisibleAnswer(stored) === text) return current;
+    yield* submitHumanAnswers(input);
+    const result = yield* recordRoundOutput({
+      sessionId: input.sessionId,
+      stage: "discuss",
+      content: visibleDiscussion(current, change, text),
+      shortPathOffer: { offer: true, reason: "One visible text change on the initial screen." },
+    });
+    return result.session;
+  });
+
+  const visibleDraft = (change: NonNullable<ReturnType<typeof visibleChange>>) => ({
+    drafts: [
+      {
+        id: "change",
+        title: change.brief,
+        summary: `Verify that ${describeCheck(change.platform, change.question.answerText ?? "")}.`,
+      },
+    ],
+  });
+
+  const draftVisibleChange = Effect.fn("IdeationEngine.draftVisibleChange")(function* (
+    input: SelectShortPathInput,
+    snapshot?: IdeationSessionSnapshot,
+  ) {
+    const current = snapshot ?? (yield* getSession(input.sessionId));
+    const change = visibleChange(current);
+    if (
+      current.stage === "draft" &&
+      current.shortPathSelected &&
+      current.ownerActorId === input.actorId
+    ) {
+      if (change) {
+        const draft = latestVersion(current, "draft");
+        if (
+          matchesDiscussion(current, change, input.offeredVersion) &&
+          draft?.versionNumber === current.currentVersion &&
+          draft.contentSha256 === canonicalSha256(visibleDraft(change)) &&
+          canonicalSha256(draft.content) === draft.contentSha256
+        )
+          return current;
+      } else {
+        const discussion = latestVersion(current, "discuss");
+        if (
+          current.currentVersion === 0 &&
+          discussion?.versionNumber === input.offeredVersion &&
+          discussion.acceptedBy === input.actorId &&
+          canonicalSha256(discussion.content) === discussion.contentSha256
+        )
+          return current;
+      }
+    }
+    const session = yield* selectShortPath(input);
+    if (!change) return session;
+    if (!matchesDiscussion(session, change, input.offeredVersion)) {
+      return yield* new IdeationError({
+        reason: "invalid_state",
+        message:
+          "The discussion differs from the answered request. Refresh and review the current scope.",
+      });
+    }
+    const result = yield* recordRoundOutput({
+      sessionId: input.sessionId,
+      stage: "draft",
+      content: visibleDraft(change),
+    });
+    return result.session;
+  });
+
+  const acceptDiscussion = Effect.fn("IdeationEngine.acceptDiscussion")(function* (
+    input: AcceptVersionInput,
+  ) {
+    const current = yield* getSession(input.sessionId);
+    const change = visibleChange(current);
+    if (input.shownCriterion !== undefined) return yield* acceptAndFreeze(input, current, change);
+    if (!change) return yield* acceptVersion(input);
+    if (input.stage !== "discuss" || input.nextStage !== undefined) {
+      return yield* new IdeationError({
+        reason: "invalid_state",
+        message: "Accept the visible change before approving its draft.",
+      });
+    }
+    return yield* draftVisibleChange({ ...input, offeredVersion: input.versionNumber }, current);
+  });
+
+  // One step for the guided change: the PM accepts exactly the criterion shown, or nothing.
+  const acceptAndFreeze = Effect.fn("IdeationEngine.acceptAndFreeze")(function* (
+    input: AcceptVersionInput,
+    current: IdeationSessionSnapshot,
+    change: ReturnType<typeof visibleChange>,
+  ) {
+    if (!change) {
+      return yield* new IdeationError({
+        reason: "invalid_input",
+        message: "Only a single visible-text change can be accepted and frozen in one step.",
+      });
+    }
+    const shown = input.shownCriterion;
+    const check = decodeVisibleAnswer(change.question.answerText ?? "");
+    const expected = check && visibleCriterion(check);
+    const same = (
+      criterion:
+        | {
+            platform?: string;
+            title: string;
+            steps?: ReadonlyArray<string> | undefined;
+            expectedObservations: ReadonlyArray<string>;
+          }
+        | undefined,
+    ) =>
+      !!expected &&
+      criterion?.platform === change.platform &&
+      criterion.title === change.brief &&
+      canonicalSha256(criterion.steps ?? ["Inspect the start screen."]) ===
+        canonicalSha256(expected.steps) &&
+      canonicalSha256(criterion.expectedObservations) ===
+        canonicalSha256(expected.expectedObservations);
+    const frozen = current.frozenCriteria;
+    if (
+      !same(shown) ||
+      (current.stage === "ready_for_build" && (frozen?.length !== 1 || !same(frozen[0])))
+    ) {
+      return yield* new IdeationError({
+        reason: "stale_version",
+        message:
+          "The request changed since you reviewed it. Review the current wording, then accept again.",
+      });
+    }
+    if (current.stage === "ready_for_build") return current;
+    if (input.stage !== "discuss" || input.nextStage !== undefined) {
+      return yield* new IdeationError({
+        reason: "invalid_state",
+        message: "Accept the visible change before approving its draft.",
+      });
+    }
+    const drafted = yield* draftVisibleChange(
+      { ...input, offeredVersion: input.versionNumber },
+      current,
+    );
+    return yield* approveAndFreeze({
+      sessionId: input.sessionId,
+      actorId: input.actorId,
+      versionNumber: drafted.currentVersion,
+      selectedDraftIds: visibleDraft(change).drafts.map((draft) => draft.id),
+      ...(input.nowMs === undefined ? {} : { nowMs: input.nowMs }),
+    });
+  });
+
+  const approveAndFreeze = Effect.fn("IdeationEngine.approveAndFreeze")(function* (
+    input: ApproveDraftsInput,
+  ) {
+    const session = yield* approveDrafts(input);
+    const change = visibleChange(session);
+    if (!change) return session;
+    const approved = session.versions.find(
+      (v) => v.stage === "draft" && v.versionNumber === input.versionNumber,
+    );
+    if (
+      !change.question.answerText ||
+      !session.approvedDraftIds.includes("change") ||
+      approved?.contentSha256 !== canonicalSha256(visibleDraft(change)) ||
+      canonicalSha256(approved.content) !== approved.contentSha256
+    ) {
+      return yield* new IdeationError({
+        reason: "invalid_state",
+        message:
+          "The draft differs from the answered request. Refresh and review the current scope.",
+      });
+    }
+    // A repeated approval after a lost response must not reset existing verification work.
+    if (session.stage === "ready_for_build") return session;
+    const check = decodeVisibleAnswer(change.question.answerText);
+    if (!check) {
+      return yield* new IdeationError({
+        reason: "invalid_state",
+        message: "The answered check is unreadable. Answer the question again.",
+      });
+    }
+    return yield* freezeScenarioCriteria({
+      expectedIntentRevision: session.intentRevision,
+      sessionId: session.sessionId,
+      actorId: input.actorId,
+      criteria: [
+        {
+          criterionId: `visible:${session.sessionId}:${session.intentRevision}`,
+          platform: change.platform,
+          stepId: "build",
+          title: change.brief,
+          setup: "Open the candidate build.",
+          ...visibleCriterion(check),
+        },
+      ],
+    });
+  });
+
   return IdeationEngine.of({
-    startSession,
+    startSession: atomically(openDiscussion),
     getSession,
     getSessionByRequest,
-    recordRoundOutput,
-    submitHumanAnswers,
-    acceptVersion,
-    selectShortPath,
-    approveDrafts,
-    recordSpecReview,
-    reviseSpec,
-    freezeScenarioCriteria,
-    submitScreenshotAnnotations,
+    recordRoundOutput: atomically(recordRoundOutput),
+    submitHumanAnswers: atomically(answerDiscussion),
+    acceptVersion: atomically(acceptDiscussion),
+    selectShortPath: atomically(draftVisibleChange),
+    approveDrafts: atomically(approveAndFreeze),
+    recordSpecReview: atomically(recordSpecReview),
+    reviseSpec: atomically(reviseSpec),
+    freezeScenarioCriteria: atomically(freezeScenarioCriteria),
+    submitScreenshotAnnotations: atomically(submitScreenshotAnnotations),
     recordAnnotationDispositions,
     listScreenshotAnnotations,
   });

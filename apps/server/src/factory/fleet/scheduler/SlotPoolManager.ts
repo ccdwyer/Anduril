@@ -19,6 +19,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import {
   SchedulerPortError,
   type ListSlotsFilter,
+  type PoolOccupancyCounts,
   type SlotRecord,
   type TransferSlotInput,
 } from "../../c1/ports/SchedulerPort.ts";
@@ -88,13 +89,6 @@ export interface ClaimFirstAvailableSlotInput {
   readonly assignedAtMs?: number;
 }
 
-export interface PoolOccupancyCounts {
-  readonly interactiveOccupied: number;
-  readonly interactiveTotal: number;
-  readonly headlessOccupied: number;
-  readonly headlessTotal: number;
-}
-
 /**
  * C1-2 / C2-11 slot pool manager backed by `factory_scheduler_slots`.
  * Enforces strict partition between `interactive` (GUI/simulator) and `headless` (build/test)
@@ -105,6 +99,7 @@ export class SlotPoolManager extends Context.Service<
   {
     readonly syncWorkerSlots: (
       workers: ReadonlyArray<WorkerDescriptor>,
+      nowMs?: number,
     ) => Effect.Effect<void, SchedulerPortError>;
     readonly claimSlot: (input: ClaimSlotInput) => Effect.Effect<SlotRecord, SchedulerPortError>;
     readonly claimFirstAvailableSlot: (
@@ -127,13 +122,13 @@ export class SlotPoolManager extends Context.Service<
     readonly findActiveSlotForRequest: (
       requestId: FactoryRequestId,
     ) => Effect.Effect<Option.Option<SlotRecord>, SchedulerPortError>;
-    readonly findActiveSlotForRunStep: (
-      runId: FactoryRunId,
+    readonly findActiveSlotForRequestStep: (
+      requestId: FactoryRequestId,
       stepId: FactoryStepId,
-      requestId?: FactoryRequestId,
     ) => Effect.Effect<Option.Option<SlotRecord>, SchedulerPortError>;
     readonly getPoolOccupancy: (filter?: {
       readonly workerIds?: ReadonlyArray<WorkerId>;
+      readonly nowMs?: number;
     }) => Effect.Effect<PoolOccupancyCounts, SchedulerPortError>;
   }
 >()("t3/factory/fleet/scheduler/SlotPoolManager") {}
@@ -141,35 +136,68 @@ export class SlotPoolManager extends Context.Service<
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
+  const occupiedSlots = Effect.fn("SlotPoolManager.occupiedSlots")(function* (
+    workerIds?: ReadonlyArray<WorkerId>,
+    nowMs?: number,
+  ) {
+    const atMs = nowMs ?? (yield* Clock.currentTimeMillis);
+    const scope = workerIds ? sql`worker_id IN ${sql.in([...workerIds])}` : sql`TRUE`;
+    const [leases] =
+      yield* sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='factory_fleet_leases'`;
+    // Local work can hold a lease without a scheduler reservation. Count each slot once.
+    const leased = leases
+      ? sql`
+      UNION SELECT worker_id, pool_kind, slot_id FROM factory_fleet_leases
+      WHERE active = 1 AND released_at_ms IS NULL AND revoked_at_ms IS NULL
+        AND expires_at_ms > ${atMs} AND ${scope}`
+      : sql``;
+    return sql`
+      SELECT worker_id, pool_kind, slot_id FROM factory_scheduler_slots
+      WHERE occupied_by_request_id IS NOT NULL AND ${scope}
+      ${leased}`;
+  });
+
   const syncWorkerSlots: SlotPoolManager["Service"]["syncWorkerSlots"] = Effect.fn(
     "SlotPoolManager.syncWorkerSlots",
-  )(function* (workers) {
+  )(function* (workers, nowMs) {
     if (workers.length === 0) return;
 
     yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          const busy = yield* occupiedSlots(
+            workers.map((worker) => worker.workerId),
+            nowMs,
+          );
+          const occupied = yield* sql<
+            Pick<SlotRow, "worker_id" | "pool_kind" | "slot_id">
+          >`${busy}`;
+          const busyByPool = Map.groupBy(occupied, (row) => `${row.worker_id}:${row.pool_kind}`);
           for (const worker of workers) {
             const desiredSlotIds: Array<string> = [];
-            const interactiveTotal = clampSlotTotal(worker.interactiveSlotsTotal);
-            const headlessTotal = clampSlotTotal(worker.headlessSlotsTotal);
-            for (let i = 1; i <= interactiveTotal; i++) {
-              const slotId = `${worker.workerId}:interactive:${i}`;
-              desiredSlotIds.push(slotId);
-              yield* sql`
-                INSERT INTO factory_scheduler_slots (slot_id, worker_id, pool_kind)
-                VALUES (${slotId}, ${worker.workerId}, 'interactive')
-                ON CONFLICT (slot_id) DO NOTHING
-              `;
-            }
-            for (let i = 1; i <= headlessTotal; i++) {
-              const slotId = `${worker.workerId}:headless:${i}`;
-              desiredSlotIds.push(slotId);
-              yield* sql`
-                INSERT INTO factory_scheduler_slots (slot_id, worker_id, pool_kind)
-                VALUES (${slotId}, ${worker.workerId}, 'headless')
-                ON CONFLICT (slot_id) DO NOTHING
-              `;
+            // Stop advertising free capacity immediately. Keep occupied slots
+            // until their current owners finish or the lease reaper fences them.
+            const schedulable =
+              worker.status === "active" &&
+              worker.labels.dispatch !== "distributed" &&
+              worker.allowedProjectIds?.length !== 0;
+            for (const pool of ["interactive", "headless"] as const) {
+              if (!schedulable || worker.blockedPools?.includes(pool)) continue;
+              const prefix = `${worker.workerId}:${pool}`;
+              const busy = new Set(busyByPool.get(prefix)?.map((row) => row.slot_id));
+              // Occupied slots above a reduced limit still consume physical capacity.
+              let remaining = clampSlotTotal(worker[`${pool}SlotsTotal`]) - busy.size;
+              for (let i = 1; remaining > 0; i++) {
+                const slotId = `${prefix}:${i}`;
+                if (busy.has(slotId)) continue;
+                remaining--;
+                desiredSlotIds.push(slotId);
+                yield* sql`
+                  INSERT INTO factory_scheduler_slots (slot_id, worker_id, pool_kind)
+                  VALUES (${slotId}, ${worker.workerId}, ${pool})
+                  ON CONFLICT (slot_id) DO NOTHING
+                `;
+              }
             }
 
             // Prune unoccupied slots beyond the worker's declared totals; occupied slots stay until released.
@@ -311,6 +339,7 @@ const make = Effect.gen(function* () {
                   occupied_by_run_id = NULL,
                   occupied_by_step_id = NULL,
                   occupied_by_project_id = NULL,
+                  occupied_lease_id = NULL,
                   assigned_at_ms = NULL
               WHERE slot_id = ${slotId}
                 AND occupied_by_run_id = ${expectedRunId}
@@ -353,6 +382,7 @@ const make = Effect.gen(function* () {
           occupied_by_run_id = NULL,
           occupied_by_step_id = NULL,
           occupied_by_project_id = NULL,
+          occupied_lease_id = NULL,
           assigned_at_ms = NULL
       WHERE slot_id = ${slotId}
       RETURNING slot_id, worker_id, pool_kind, occupied_by_request_id, occupied_by_run_id,
@@ -409,9 +439,46 @@ const make = Effect.gen(function* () {
           }
 
           const nextRequestId = input.toRequestId ?? existing.occupied_by_request_id;
+          if (nextRequestId !== existing.occupied_by_request_id) {
+            const [foreignProject] = yield* sql`
+              SELECT 1 FROM factory_request_affinity
+              WHERE request_id = ${nextRequestId} AND project_id <> ${input.projectId}
+              UNION ALL
+              SELECT 1 FROM factory_scheduler_queue
+              WHERE request_id = ${nextRequestId} AND project_id <> ${input.projectId}
+              UNION ALL
+              SELECT 1 FROM factory_scheduler_slots
+              WHERE occupied_by_request_id = ${nextRequestId} AND occupied_by_project_id <> ${input.projectId}
+              LIMIT 1
+            `;
+            if (foreignProject) {
+              return yield* new SchedulerPortError({
+                reason: "project_not_allowed",
+                slotId: input.slotId,
+                message: "The request belongs to a different project.",
+              });
+            }
+          }
+          const [occupied] = yield* sql<{ readonly slot_id: string }>`
+            SELECT slot_id FROM factory_scheduler_slots
+            WHERE occupied_by_request_id = ${nextRequestId}
+              AND occupied_by_step_id = ${input.toStepId}
+              AND slot_id <> ${input.slotId}
+            LIMIT 1
+          `;
+          if (occupied) {
+            return yield* new SchedulerPortError({
+              reason: "slot_unavailable",
+              slotId: input.slotId,
+              message: `The destination step already holds slot ${occupied.slot_id}.`,
+            });
+          }
           const [transferred] = yield* sql<SlotRow>`
             UPDATE factory_scheduler_slots
             SET occupied_by_request_id = ${nextRequestId},
+                occupied_lease_id = CASE WHEN occupied_by_request_id = ${nextRequestId}
+                  AND occupied_by_run_id = ${input.toRunId} AND occupied_by_step_id = ${input.toStepId}
+                  THEN occupied_lease_id END,
                 occupied_by_run_id = ${input.toRunId},
                 occupied_by_step_id = ${input.toStepId},
                 assigned_at_ms = ${assignedAtMs}
@@ -474,29 +541,16 @@ const make = Effect.gen(function* () {
       return Option.fromNullishOr(row === undefined ? null : slotOfRow(row));
     });
 
-  const findActiveSlotForRunStep: SlotPoolManager["Service"]["findActiveSlotForRunStep"] =
-    Effect.fn("SlotPoolManager.findActiveSlotForRunStep")(function* (runId, stepId, requestId) {
-      const [row] =
-        requestId !== undefined
-          ? yield* sql<SlotRow>`
-              SELECT slot_id, worker_id, pool_kind, occupied_by_request_id, occupied_by_run_id,
-                     occupied_by_step_id, occupied_by_project_id, assigned_at_ms
-              FROM factory_scheduler_slots
-              WHERE occupied_by_request_id = ${requestId}
-                AND occupied_by_run_id = ${runId}
-                AND occupied_by_step_id = ${stepId}
-              ORDER BY assigned_at_ms ASC, slot_id ASC
-              LIMIT 1
-            `
-          : yield* sql<SlotRow>`
-              SELECT slot_id, worker_id, pool_kind, occupied_by_request_id, occupied_by_run_id,
-                     occupied_by_step_id, occupied_by_project_id, assigned_at_ms
-              FROM factory_scheduler_slots
-              WHERE occupied_by_run_id = ${runId}
-                AND occupied_by_step_id = ${stepId}
-              ORDER BY assigned_at_ms ASC, slot_id ASC
-              LIMIT 1
-            `;
+  const findActiveSlotForRequestStep: SlotPoolManager["Service"]["findActiveSlotForRequestStep"] =
+    Effect.fn("SlotPoolManager.findActiveSlotForRequestStep")(function* (requestId, stepId) {
+      const [row] = yield* sql<SlotRow>`
+        SELECT slot_id, worker_id, pool_kind, occupied_by_request_id, occupied_by_run_id,
+               occupied_by_step_id, occupied_by_project_id, assigned_at_ms
+        FROM factory_scheduler_slots
+        WHERE occupied_by_request_id = ${requestId} AND occupied_by_step_id = ${stepId}
+        ORDER BY assigned_at_ms ASC, slot_id ASC
+        LIMIT 1
+      `;
       return Option.fromNullishOr(row === undefined ? null : slotOfRow(row));
     }, Effect.mapError(storeError()));
 
@@ -512,31 +566,17 @@ const make = Effect.gen(function* () {
       };
     }
 
-    const rows =
-      filter?.workerIds !== undefined
-        ? yield* sql<{
-            readonly pool_kind: SlotPoolKind;
-            readonly total: number;
-            readonly occupied: number;
-          }>`
-              SELECT pool_kind,
-                     COUNT(*) AS total,
-                     SUM(CASE WHEN occupied_by_request_id IS NOT NULL THEN 1 ELSE 0 END) AS occupied
-              FROM factory_scheduler_slots
-              WHERE worker_id IN ${sql.in([...filter.workerIds])}
-              GROUP BY pool_kind
-            `
-        : yield* sql<{
-            readonly pool_kind: SlotPoolKind;
-            readonly total: number;
-            readonly occupied: number;
-          }>`
-              SELECT pool_kind,
-                     COUNT(*) AS total,
-                     SUM(CASE WHEN occupied_by_request_id IS NOT NULL THEN 1 ELSE 0 END) AS occupied
-              FROM factory_scheduler_slots
-              GROUP BY pool_kind
-            `;
+    const busy = yield* occupiedSlots(filter?.workerIds, filter?.nowMs);
+    const scope = filter?.workerIds
+      ? sql`worker_id IN ${sql.in([...filter.workerIds])}`
+      : sql`TRUE`;
+    const rows = yield* sql<{ pool_kind: SlotPoolKind; total: number; occupied: number }>`
+      SELECT pool_kind, COUNT(*) AS total, SUM(busy) AS occupied FROM (
+        SELECT pool_kind, 1 AS busy FROM (${busy})
+        UNION ALL
+        SELECT pool_kind, 0 AS busy FROM factory_scheduler_slots
+        WHERE occupied_by_request_id IS NULL AND ${scope}
+      ) GROUP BY pool_kind`;
 
     let interactiveOccupied = 0;
     let interactiveTotal = 0;
@@ -569,7 +609,7 @@ const make = Effect.gen(function* () {
     transferSlot,
     listSlots,
     findActiveSlotForRequest,
-    findActiveSlotForRunStep,
+    findActiveSlotForRequestStep,
     getPoolOccupancy,
   });
 });

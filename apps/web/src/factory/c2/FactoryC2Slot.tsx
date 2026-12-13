@@ -1,8 +1,10 @@
-import type { FactoryActivityClientState } from "@t3tools/client-runtime/state/factory-activity";
 import type { EnvironmentId, FactoryRequestId, ProjectId } from "@t3tools/contracts";
 
-import { useEnvironmentQuery } from "../../state/query";
-import { factoryActivityEnvironment } from "../activity/state";
+import { useGT } from "gt-react";
+import { useState } from "react";
+
+import { Button } from "../../components/ui/button";
+import { useFactoryRequestActivity } from "../activity/FactoryActivityPanel";
 import { FactoryC2Panels } from "../workflows/FactoryC2Panels";
 
 export interface FactoryC2SlotProps {
@@ -11,29 +13,49 @@ export interface FactoryC2SlotProps {
   readonly projectId: ProjectId;
 }
 
-/**
- * Milestone C2 Wave 2 UI integration seam mounted beside `FactoryC1Slot` in `ChatView`.
- * Reuses `FactoryActivityPanel`'s shared activity query atom so stock/non-factory threads stay
- * inert with zero extra intake or workflow composition RPC requests, and mounts
- * `<FactoryC2Panels />` once factory activity exists for the request.
- */
+/** Keep intake queries lazy until the PM starts a request or activity arrives. */
 export function FactoryC2Slot(props: FactoryC2SlotProps) {
+  return (
+    <ScopedIntake
+      key={JSON.stringify([props.environmentId, props.projectId, props.requestId])}
+      {...props}
+    />
+  );
+}
+
+function ScopedIntake(props: FactoryC2SlotProps) {
+  const gt = useGT();
   const { environmentId, requestId, projectId } = props;
+  const [opened, setOpened] = useState(false);
 
   // Shared query atom with `FactoryActivityPanel`: zero extra network calls on non-factory threads.
-  const { data: activity } = useEnvironmentQuery<FactoryActivityClientState, unknown>(
-    factoryActivityEnvironment.activity({
-      environmentId,
-      input: { requestId },
-    }),
-  );
+  const { data: activity } = useFactoryRequestActivity({
+    environmentId,
+    requestId,
+    waitForBinding: true,
+  });
 
   const hasActivity = activity !== null && activity.projection.cursor > 0;
-  if (!hasActivity) {
-    return null;
+  if (!hasActivity && !opened) {
+    return (
+      <Button
+        type="button"
+        size="compact"
+        variant="outline"
+        data-testid="factory-start-intake"
+        onClick={() => setOpened(true)}
+      >
+        {gt`New work item`}
+      </Button>
+    );
   }
 
   return (
-    <FactoryC2Panels environmentId={environmentId} requestId={requestId} projectId={projectId} />
+    <FactoryC2Panels
+      defaultOpen={opened}
+      environmentId={environmentId}
+      requestId={requestId}
+      projectId={projectId}
+    />
   );
 }

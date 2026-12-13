@@ -8,9 +8,10 @@ import {
   FACTORY_EVIDENCE_WS_METHODS,
   FACTORY_SNAPSHOT_WS_METHODS,
   type FactoryEvidenceGrantExceptionInput,
+  type FactoryEvidenceOpenWaiverDecisionInput,
   type FactorySnapshotsSetProjectConfigInput,
 } from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { factoryActivityEnvironment } from "../activity/state";
@@ -18,7 +19,7 @@ import { factoryActivityEnvironment } from "../activity/state";
 const evidenceLabel = (name: string) => `environment-data:factory:evidence-${name}`;
 const snapshotLabel = (name: string) => `environment-data:factory:snapshots-${name}`;
 
-export const factoryEvidenceEnvironment = {
+export const createEvidenceQueries = () => ({
   listArtifacts: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: evidenceLabel("list-artifacts"),
     tag: FACTORY_EVIDENCE_WS_METHODS.listArtifacts,
@@ -34,6 +35,14 @@ export const factoryEvidenceEnvironment = {
     tag: FACTORY_EVIDENCE_WS_METHODS.getRunReport,
     refreshTrigger: ({ environmentId, input }) =>
       factoryActivityEnvironment.activity({ environmentId, input: { requestId: input.requestId } }),
+  }),
+});
+
+export const factoryEvidenceEnvironment = {
+  ...createEvidenceQueries(),
+  openWaiverDecision: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: evidenceLabel("open-waiver-decision"),
+    tag: FACTORY_EVIDENCE_WS_METHODS.openWaiverDecision,
   }),
   grantException: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: evidenceLabel("grant-exception"),
@@ -52,18 +61,36 @@ export const factorySnapshotEnvironment = {
   }),
 };
 
-export const grantEvidenceException = (
+export const openEvidenceWaiver = async (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryEvidenceOpenWaiverDecisionInput,
+) => {
+  const result = await runAtomCommand(
+    registry,
+    factoryEvidenceEnvironment.openWaiverDecision,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+  if (!AsyncResult.isSuccess(result)) throw new Error("Waiver request was not confirmed.");
+};
+
+export const grantEvidenceException = async (
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   input: FactoryEvidenceGrantExceptionInput,
   signal?: AbortSignal,
-) =>
-  runAtomCommand(
+) => {
+  const result = await runAtomCommand(
     registry,
     factoryEvidenceEnvironment.grantException,
     { environmentId, input },
     { reportFailure: false, ...(signal === undefined ? {} : { signal }) },
   );
+
+  if (!AsyncResult.isSuccess(result)) throw new Error("Verification exception was not confirmed.");
+  return result;
+};
 
 export const setSnapshotProjectConfig = (
   registry: AtomRegistry.AtomRegistry,

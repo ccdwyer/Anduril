@@ -1,0 +1,435 @@
+import "../../index.css";
+import { createMemoryHistory } from "@tanstack/react-router";
+import {
+  FactoryProjectRole,
+  FACTORY_ORG_WS_METHODS,
+  FACTORY_PLUGIN_WS_METHODS,
+  FACTORY_REPOSITORY_PLUGIN,
+  type FactoryPluginsBindProjectInput,
+  SteeringAuthorId,
+  FactoryRolesError,
+  type ProjectMemberEntry,
+  type FactoryRolesSetProjectRoleInput,
+  FACTORY_ROLES_WS_METHODS,
+  ORCHESTRATION_V2_WS_METHODS,
+  WS_METHODS,
+  type OrchestrationV2ShellStreamItem,
+  type ProjectMutation,
+  type ProjectId,
+} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import { expect, it, vi } from "vite-plus/test";
+import * as Stream from "effect/Stream";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { AppRoot } from "~/AppRoot";
+import "~/components/ChatView";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { OrgOperatorPanels } from "../org/OrgOperatorPanels";
+import {
+  ENVIRONMENT_ID,
+  PROJECT_ID,
+  answerRpc,
+  installFakeEnvironment,
+  type FakeDriver,
+} from "../../../test/fakeEnvironment";
+import { act, fakeTimers, render } from "../../../test/render";
+
+vi.mock(
+  "../../../../../packages/client-runtime/src/connection/driver.ts",
+  async (importOriginal) => {
+    const [actual, { fakeDriver }, Layer] = await Promise.all([
+      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+      import("../../../test/fakeEnvironment"),
+      import("effect/Layer"),
+    ]);
+    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+  },
+);
+
+it("leads a first-time owner from an empty app to Factory through the selected project", async () => {
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, onboardingCompletedAt: null });
+  using _welcome = answerRpc(WS_METHODS.subscribeServerLifecycle, () =>
+    Stream.concat(
+      Stream.make({
+        type: "welcome",
+        payload: {
+          environment: { environmentId: ENVIRONMENT_ID },
+          cwd: "/workspace/render",
+          projectName: "render",
+          bootstrapStatus: "complete",
+        },
+      }),
+      Stream.never,
+    ),
+  );
+  const created = Promise.withResolvers<OrchestrationV2ShellStreamItem>();
+  using _shell = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () =>
+    Stream.concat(
+      Stream.make(
+        {
+          kind: "snapshot",
+          snapshot: {
+            schemaVersion: 1,
+            snapshotSequence: 0,
+            projects: [],
+            threads: [],
+            archivedThreads: [],
+          },
+        } satisfies OrchestrationV2ShellStreamItem,
+        { kind: "synchronized" } as const,
+      ),
+      Stream.concat(Stream.fromEffect(Effect.promise(() => created.promise)), Stream.never),
+    ),
+  );
+  using _browse = answerRpc(WS_METHODS.filesystemBrowse, () =>
+    Effect.succeed({
+      parentPath: "/workspace",
+      entries: [{ fullPath: "/workspace/shop", name: "shop" }],
+    }),
+  );
+  let projectId: ProjectId | undefined;
+  using _create = answerRpc(WS_METHODS.projectsMutate, (input: ProjectMutation) => {
+    if (input.type !== "project.create") throw new Error("Expected project creation");
+    projectId = input.projectId;
+    const project = {
+      id: input.projectId,
+      title: input.title,
+      workspaceRoot: input.workspaceRoot,
+      defaultModelSelection: null,
+      repositoryIdentity: null,
+      scripts: [],
+      deletedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    created.resolve({ kind: "project.updated", sequence: 1, project });
+    return Effect.succeed(project);
+  });
+  let signedIn = false;
+  const actorId = SteeringAuthorId.make("chris");
+  const members: ProjectMemberEntry[] = [];
+  const mutations: FactoryRolesSetProjectRoleInput[] = [];
+  const state = "local-oidc-challenge";
+  const redirectUri = location.origin + "/factory-oidc-callback.html";
+  const authorize = vi.fn();
+  using _popup = vi.spyOn(window, "open").mockReturnValue({
+    opener: null,
+    close: vi.fn(),
+    location: { replace: authorize },
+  } as unknown as Window);
+  const send = window.fetch;
+  using _http = vi.spyOn(window, "fetch").mockImplementation(async (url, init) => {
+    const path = new URL(url instanceof Request ? url.url : String(url), location.href).pathname;
+    if (path === "/api/factory/identity") {
+      const body = JSON.parse(String(init?.body));
+      if (body.action === "start")
+        return Response.json({
+          redirectUri,
+          authorizationUrl:
+            "https://identity.example/authorize?" +
+            new URLSearchParams({ state, redirect_uri: redirectUri }),
+        });
+      if (body.action === "finish" && body.code === "mock-proof" && body.state === state)
+        signedIn = true;
+      return Response.json({
+        enabled: true,
+        authenticated: signedIn,
+        actorId: signedIn ? actorId : null,
+        expiresAtMs: null,
+      });
+    }
+    if (path === "/api/factory/team")
+      return Response.json({
+        projectId,
+        actorId,
+        members: members.map((entry) => ({ ...entry, locations: [] })),
+        inbox: [],
+      });
+    if (path.startsWith("/api/factory/")) return new Response(null, { status: 404 });
+    return send(url, init);
+  });
+  using _access = answerRpc(FACTORY_ROLES_WS_METHODS.whoami, () =>
+    signedIn
+      ? Effect.succeed({
+          principal: {
+            actorId,
+            displayName: "Chris",
+            globalOperator: true,
+            rolesByProject: projectId && members.length ? { [projectId]: ["owner"] } : {},
+          },
+        })
+      : Effect.fail(
+          new FactoryRolesError({ reason: "not_found", signInRequired: true, message: "Sign in" }),
+        ),
+  );
+  const bindings: FactoryPluginsBindProjectInput[] = [];
+  const saved = (name: string) => bindings.some((input) => input.pluginName === name);
+  const checkout = {
+    repoPath: "/workspace/shop",
+    repo: "",
+    baseBranch: "main",
+    worktreeRoot: "/workspace/worktrees",
+  };
+  using _connections = answerRpc(FACTORY_PLUGIN_WS_METHODS.list, () =>
+    Effect.succeed({
+      plugins: [],
+      bindings: [],
+      repositorySetup: {
+        ...checkout,
+        projectId,
+        status: saved(FACTORY_REPOSITORY_PLUGIN) ? "configured" : "unbound",
+        expectedUpdatedAtMs: saved(FACTORY_REPOSITORY_PLUGIN) ? 1 : null,
+      },
+    }),
+  );
+  using _bind = answerRpc(
+    FACTORY_PLUGIN_WS_METHODS.bindProject,
+    (input: FactoryPluginsBindProjectInput) => {
+      bindings.push(input);
+      return Effect.succeed({
+        binding: { ...input, enabled: true, secretBindings: {}, updatedAtMs: bindings.length },
+      });
+    },
+  );
+  using _roster = answerRpc(FACTORY_ROLES_WS_METHODS.listProjectMembers, () =>
+    Effect.succeed({
+      members: [...members],
+      canBecomeOwner: signedIn && !members.length,
+      submitterId: members.length ? actorId : null,
+      readiness: {
+        actorId,
+        projectId,
+        execution: true,
+        repository: saved(FACTORY_REPOSITORY_PLUGIN),
+        worktree: saved(FACTORY_REPOSITORY_PLUGIN),
+        webVerifier: true,
+        webBuild: saved("factory.verifier.web") ? "configured" : "missing",
+        webBuildCommand: "npm run build",
+        workflowVersion: null,
+        localWorker: "on_demand",
+        proofStorage: "protected",
+        defaultPricing: { inputUsdPer1M: 3, outputUsdPer1M: 15, cachedInputUsdPer1M: 0.3 },
+        defaultProvider: "configured",
+        previewHost: "local",
+        webPreview: true,
+        pullRequests: false,
+      },
+    }),
+  );
+  using _policies = answerRpc(FACTORY_ORG_WS_METHODS.getRolePolicies, () =>
+    Effect.succeed({
+      defaults: FactoryProjectRole.literals.map((role) => ({
+        role,
+        allowedActions: ["read_request"],
+        projectScoped: true,
+      })),
+      overrides: [],
+    }),
+  );
+  using _grant = answerRpc(
+    FACTORY_ROLES_WS_METHODS.setProjectRole,
+    (input: FactoryRolesSetProjectRoleInput) => {
+      mutations.push(input);
+      const member = { ...input, displayName: input.actorId, roles: [input.role], updatedAtMs: 1 };
+      members.push(member);
+      return Effect.succeed({ member });
+    },
+  );
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  let actions = 0;
+  const click = async (target: ReturnType<typeof page.getByRole>) => {
+    await expect.element(target, { timeout: 3000 }).toBeVisible();
+    await userEvent.click(target);
+    actions++;
+  };
+  await click(page.getByRole("button", { name: "Start", exact: true }));
+  await click(page.getByRole("button", { name: "Add project", exact: true }).last());
+  await click(page.getByRole("option", { name: /Local folder/ }));
+  await userEvent.fill(page.getByRole("combobox", { name: /Enter path/ }), "/workspace/shop");
+  actions++;
+  await userEvent.keyboard("{Enter}");
+  actions++;
+  await expect.element(page.getByText("shop", { exact: true }).first()).toBeVisible();
+  await click(page.getByRole("link", { name: "Open Factory workspace" }));
+  expect(actions).toBe(6);
+  expect(router.state.location.search).toMatchObject({
+    env: ENVIRONMENT_ID,
+    factoryProject: projectId,
+    section: "board",
+  });
+  await click(page.getByRole("button", { name: "Sign in with SSO" }));
+  await vi.waitFor(() => expect(authorize).toHaveBeenCalledOnce());
+  // The mock issuer supplies one approval outside the app.
+  const reply = new BroadcastChannel("factory-oidc-" + state);
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is origin scoped.
+  reply.postMessage({ state, code: "mock-proof" });
+  reply.close();
+  const consent = page.getByRole("button", { name: "Become owner of this project" });
+  await expect.element(consent).toBeVisible();
+  expect(mutations).toEqual([]);
+  await click(consent);
+  await expect.element(consent).not.toBeInTheDocument();
+  expect(mutations).toEqual([{ actorId, projectId, role: "owner", becomeOwner: true }]);
+  expect(actions).toBe(8);
+  expect(bindings).toEqual([]);
+  await expect
+    .element(page.getByRole("button", { name: "Use this repository without web verification" }))
+    .toBeVisible();
+  await click(
+    page.getByRole("button", {
+      name: "Use this repository and verify web builds with npm run build",
+    }),
+  );
+  await expect.element(page.getByText("12/13", { exact: true })).toBeVisible();
+  expect(bindings).toMatchObject([
+    {
+      projectId,
+      pluginName: FACTORY_REPOSITORY_PLUGIN,
+      config: checkout,
+      expectedUpdatedAtMs: null,
+    },
+    {
+      projectId,
+      pluginName: "factory.verifier.web",
+      config: { buildCommand: "npm run build" },
+      expectedUpdatedAtMs: null,
+    },
+  ]);
+  expect(actions).toBe(9);
+  const checklist = page.getByText("Project setup").element().closest("details")!;
+  expect(checklist.querySelector('a[href*="section=designer"]')).not.toBeNull();
+  expect(checklist.querySelector('a[href$="#factory-workers"]')).not.toBeNull();
+  const ownerActions = actions;
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(1280, 800);
+  try {
+    await click(page.getByRole("link", { name: "Review PM submission access" }));
+    const subject = page.getByRole("textbox", { name: /Actor ID or new individual/ });
+    await expect.element(subject, { timeout: 2500 }).toBeVisible();
+    await userEvent.fill(subject, "morgan");
+    actions++;
+    await expect
+      .element(page.getByRole("checkbox", { name: "Can submit work to this project" }))
+      .toBeChecked();
+    const grant = page.getByRole("button", { name: "Grant pm" });
+    expect(grant.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
+    expect(subject.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+    expect(subject.element()).toHaveFocus();
+    await click(grant);
+  } finally {
+    await page.viewport(innerWidth, innerHeight);
+  }
+  await expect.element(page.getByText("Members (2)", { exact: true })).toBeVisible();
+  expect(actions - ownerActions).toBe(3);
+  expect(mutations).toHaveLength(2);
+  expect(mutations[1]).toMatchObject({
+    actorId: "morgan",
+    projectId,
+    role: "pm",
+    submitWork: true,
+  });
+});
+
+it("updates the open Board and Team when another client changes PM access and policies", async () => {
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  using _roster = answerRpc(FACTORY_ROLES_WS_METHODS.listProjectMembers, () =>
+    Effect.succeed({ members: [] }),
+  );
+  let granted = false;
+  let reads = 0;
+  using _policies = answerRpc(FACTORY_ORG_WS_METHODS.getRolePolicies, () => {
+    reads++;
+    return Effect.succeed({
+      defaults: FactoryProjectRole.literals.map((role) => ({
+        role,
+        allowedActions: ["read_request"],
+        projectScoped: true,
+      })),
+      overrides: granted
+        ? [
+            {
+              projectId: PROJECT_ID,
+              role: "pm",
+              allowedActions: ["read_request", "manage_intake"],
+              updatedAtMs: 1,
+              updatedBy: "owner",
+            },
+          ]
+        : [],
+    });
+  });
+  let member = false;
+  using _access = answerRpc(FACTORY_ROLES_WS_METHODS.whoami, () =>
+    Effect.succeed({
+      principal: {
+        actorId: "morgan",
+        globalOperator: false,
+        rolesByProject: member ? { [PROJECT_ID]: ["pm"] } : {},
+      },
+    }),
+  );
+  const router = getRouter(
+    createMemoryHistory({
+      initialEntries: [
+        `/workflows?env=${ENVIRONMENT_ID}&factoryProject=${PROJECT_ID}&section=board`,
+      ],
+    }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const check = page.getByRole("button", { name: "Check access again" });
+  const navigation = page.getByRole("navigation", { name: "Factory workspace" });
+  const team = navigation.getByRole("link", { name: "Team", exact: true });
+  await expect.element(check).toBeVisible();
+  using _timers = fakeTimers();
+  await act(() => (check.element() as HTMLElement).click());
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(team.query()).toBeNull();
+  member = true;
+  await act(() => vi.advanceTimersByTimeAsync(11_000));
+  expect(team.query()).not.toBeNull();
+  await using panels = await render(
+    <AppAtomRegistryProvider>
+      <OrgOperatorPanels
+        environmentId={ENVIRONMENT_ID}
+        projectId={PROJECT_ID}
+        actorRoles={["pm"]}
+        defaultTab="policies"
+      />
+    </AppAtomRegistryProvider>,
+  );
+  const toggle = panels.getByTestId("factory-org-toggle-panels");
+  const click = () => act(() => (toggle.element() as HTMLButtonElement).click());
+  await click();
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  const permission = () =>
+    panels.getByTestId("org-role-checkbox-pm-manage_intake").element() as HTMLInputElement;
+  expect(permission().disabled).toBe(true);
+  expect(permission().checked).toBe(false);
+  granted = true;
+  await act(() => vi.advanceTimersByTimeAsync(11_000));
+  expect(permission().checked).toBe(true);
+  granted = false;
+  await act(() => vi.advanceTimersByTimeAsync(11_000));
+  expect(permission().checked).toBe(false);
+  await click();
+  const lastRead = reads;
+  await act(() => vi.advanceTimersByTimeAsync(21_000));
+  expect(reads).toBe(lastRead);
+  await panels.unmount();
+  member = false;
+  await act(() => vi.advanceTimersByTimeAsync(11_000));
+  expect(team.query()).toBeNull();
+});

@@ -47,6 +47,8 @@ export interface AcquireLeaseInput {
   readonly emitterId: FactoryEmitterId;
   readonly emitterEpoch: FactoryEmitterEpoch;
   readonly ttlMs: number;
+  /** Physical slots are exclusive. External workers also require a scheduler placement. */
+  readonly slotPolicy?: "exclusive" | "scheduled";
   readonly nowMs?: number;
 }
 

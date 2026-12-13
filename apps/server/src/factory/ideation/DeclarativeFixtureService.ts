@@ -446,6 +446,50 @@ const checkMethodAllowed = (
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const isFixtureValidationError = Schema.is(FixtureValidationError);
 
+const validateRequest = (
+  request: Record<string, unknown>,
+  placeholders: ReadonlyArray<string>,
+  where: string,
+  savedRefs: ReadonlySet<string>,
+  deniedSegments: ReadonlySet<string>,
+): FixtureValidationError | null => {
+  const params = request.params === undefined ? {} : request.params;
+  if (
+    typeof params !== "object" ||
+    !params ||
+    Array.isArray(params) ||
+    Object.keys(params).length !== placeholders.length
+  ) {
+    return fail(where, "invalid_schema", "Provide exactly one parameter per path placeholder.");
+  }
+  for (const name of placeholders) {
+    if (!Object.hasOwn(params, name))
+      return fail(where, "invalid_schema", `Missing path parameter ${name}.`);
+    const value = (params as Record<string, unknown>)[name];
+    if (parseToken(value)?.kind === "ref") {
+      const error = validateDeclarativeValue(value, where, savedRefs, false);
+      if (error) return error;
+    } else if (
+      !Number.isSafeInteger(value) &&
+      (typeof value !== "string" ||
+        !LITERAL_SEG_RE.test(value) ||
+        /^\.+$/.test(value) ||
+        deniedSegments.has(value.toLowerCase()))
+    ) {
+      return fail(where, "unsafe_path", "Each path parameter must identify one permitted segment.");
+    }
+  }
+  if (request.query !== undefined) {
+    const error = validateDeclarativeValue(request.query, `${where}.query`, savedRefs, false);
+    if (error) return error;
+  }
+  if (request.body === undefined) return null;
+  if (Buffer.byteLength(encodeUnknownJson(request.body), "utf8") > MAX_FIXTURE_BODY_BYTES) {
+    return fail(where, "size_limit", `body exceeds ${MAX_FIXTURE_BODY_BYTES} bytes`);
+  }
+  return validateDeclarativeValue(request.body, `${where}.body`, savedRefs, true);
+};
+
 const validateDeclarativeSeedPlan = Effect.fn("DeclarativeFixtureService.validateSeedPlan")(
   function* (rawPlan: unknown, policy: FixtureProviderPolicy) {
     if (rawPlan === null || typeof rawPlan !== "object" || Array.isArray(rawPlan)) {
@@ -514,7 +558,7 @@ const validateDeclarativeSeedPlan = Effect.fn("DeclarativeFixtureService.validat
       if (
         typeof mRec.alias !== "string" ||
         !MEMBER_ACTOR_RE.test(mRec.alias) ||
-        mRec.alias === "primary"
+        validMemberActors.has(mRec.alias)
       ) {
         return yield* fail(
           `member ${i + 1}`,
@@ -587,33 +631,14 @@ const validateDeclarativeSeedPlan = Effect.fn("DeclarativeFixtureService.validat
       if (allowErr !== null) return yield* allowErr;
       normalizedPaths.push(pathRes.normalized);
 
-      const params = (s.params ?? {}) as Record<string, unknown>;
-      if (typeof params !== "object" || params === null || Array.isArray(params)) {
-        return yield* fail(where, "invalid_schema", "params must be an object");
-      }
-      for (const placeholder of pathRes.placeholders) {
-        if (!(placeholder in params)) {
-          return yield* fail(
-            where,
-            "invalid_schema",
-            `missing param for placeholder "{${placeholder}}"`,
-          );
-        }
-      }
-      const paramErr = validateDeclarativeValue(params, `${where}.params`, savedRefs, false);
-      if (paramErr !== null) return yield* paramErr;
-
-      if (s.query !== undefined) {
-        const queryErr = validateDeclarativeValue(s.query, `${where}.query`, savedRefs, false);
-        if (queryErr !== null) return yield* queryErr;
-      }
-      if (s.body !== undefined) {
-        if (Buffer.byteLength(encodeUnknownJson(s.body), "utf8") > MAX_FIXTURE_BODY_BYTES) {
-          return yield* fail(where, "size_limit", `body exceeds ${MAX_FIXTURE_BODY_BYTES} bytes`);
-        }
-        const bodyErr = validateDeclarativeValue(s.body, `${where}.body`, savedRefs, true);
-        if (bodyErr !== null) return yield* bodyErr;
-      }
+      const requestError = validateRequest(
+        s,
+        pathRes.placeholders,
+        where,
+        savedRefs,
+        deniedSegments,
+      );
+      if (requestError) return yield* requestError;
 
       if (s.save !== undefined) {
         if (!Array.isArray(s.save)) {
@@ -645,6 +670,8 @@ const validateDeclarativeSeedPlan = Effect.fn("DeclarativeFixtureService.validat
               'save.type must be "int", "str", or "bool"',
             );
           }
+          if (savedRefs.has(si.as))
+            return yield* fail(where, "invalid_reference", "Save names must be unique.");
           savedRefs.add(si.as);
         }
       }
@@ -675,10 +702,14 @@ const validateDeclarativeSeedPlan = Effect.fn("DeclarativeFixtureService.validat
       if (allowErr !== null) return yield* allowErr;
       normalizedPaths.push(pathRes.normalized);
 
-      if (c.params !== undefined) {
-        const paramErr = validateDeclarativeValue(c.params, `${where}.params`, savedRefs, false);
-        if (paramErr !== null) return yield* paramErr;
-      }
+      const requestError = validateRequest(
+        c,
+        pathRes.placeholders,
+        where,
+        savedRefs,
+        deniedSegments,
+      );
+      if (requestError) return yield* requestError;
       if (c.eq !== undefined) {
         const eqErr = validateDeclarativeValue(c.eq, `${where}.eq`, savedRefs, false);
         if (eqErr !== null) return yield* eqErr;

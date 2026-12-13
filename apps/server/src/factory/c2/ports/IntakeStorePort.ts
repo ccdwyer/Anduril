@@ -15,6 +15,8 @@ import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+export const DEFAULT_WORKFLOW_NAME = "factory.intake.triage";
+
 export class IntakeStoreError extends Schema.TaggedError<IntakeStoreError>()("IntakeStoreError", {
   reason: Schema.Literals(["not_found", "invalid_input", "conflict", "store"]),
   message: Schema.String,
@@ -23,6 +25,7 @@ export class IntakeStoreError extends Schema.TaggedError<IntakeStoreError>()("In
 /** Pre-redacted work item input committed atomically inside `ingestBatchAtomic`. */
 export interface IntakeBatchItemInput {
   readonly workItemId?: WorkItemId;
+  readonly requestId?: FactoryRequestId;
   readonly projectId: ProjectId;
   readonly source: string;
   readonly incidentKey: string;
@@ -44,10 +47,14 @@ export interface IngestBatchAtomicInput {
   readonly projectId: ProjectId;
   readonly pluginName: string;
   readonly items: ReadonlyArray<IntakeBatchItemInput>;
+  readonly webhookReceipt?: { readonly deliveryId: string; readonly payloadSha256: string };
   /** When `advanceCursor` is true, updates `factory_intake_cursors.cursor_token` in the same tx. */
   readonly nextCursorToken?: string | null;
+  readonly rateLimitResetAtMs?: number;
   /** Optional CAS expected current cursor token; fails with `conflict` if another poller updated it. */
   readonly expectedCursorToken?: string | null;
+  /** Includes pauses and rate limits that can change without moving the continuation token. */
+  readonly expectedCursor?: IntakeCursorState | null;
   readonly advanceCursor?: boolean;
   readonly enabled?: boolean;
   readonly nowMs?: number;
@@ -80,6 +87,10 @@ export interface IntakeOutboxRow {
 }
 
 export interface ClaimPendingOutboxOptions {
+  /** Never retry a claim from the same drain, even when admission outlives the lease. */
+  readonly reclaimBeforeMs?: number;
+  /** Reclaim at once a claim from before this boot whose step receipt is already settled. */
+  readonly orphanedBeforeMs?: number;
   readonly limit?: number;
   readonly nowMs?: number;
 }
@@ -94,12 +105,18 @@ export interface MarkOutboxDispatchedInput {
 }
 
 export interface MarkOutboxFailedInput {
+  /** A permanent rejection requires a new submission, even if access is later restored. */
+  readonly terminal?: boolean;
+  /** Why the start failed. Project owners see it on the board. */
+  readonly message?: string;
   readonly outboxId: IntakeOutboxId;
   readonly expectedClaimedAtMs?: number | null;
   readonly nowMs?: number;
 }
 
 export interface ListCursorsFilter {
+  /** Apply before limiting. An empty list grants no projects. */
+  readonly allowedProjectIds?: readonly ProjectId[];
   readonly projectId?: ProjectId;
   readonly pluginName?: string;
 }
@@ -112,10 +129,17 @@ export interface RecordRateLimitBackoffInput {
 }
 
 export interface ListWorkItemsFilter {
+  readonly oldestFirst?: boolean;
+  /** Leave out work whose outer run, interpreted run or execution has ended. Needs the run tables. */
+  readonly openOnly?: boolean;
+  /** Apply before limiting. An empty list grants no projects. */
+  readonly allowedProjectIds?: readonly ProjectId[];
   readonly projectId?: ProjectId;
   readonly source?: string;
   readonly severity?: IntakeSeverity;
   readonly limit?: number;
+  /** M5-1: work for these requests is listed before the rest, so a full page cannot drop it. */
+  readonly firstRequestIds?: readonly string[];
 }
 
 export interface RecordWebhookReceiptInput {

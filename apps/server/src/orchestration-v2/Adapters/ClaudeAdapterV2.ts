@@ -217,8 +217,12 @@ import {
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
   BUILDER_BASH_TIMEOUT_ENV,
+  BUILDER_CLAUDE_DISALLOWED_TOOLS,
+  BUILDER_CLAUDE_ENV,
+  builderClaudeVersionWarning,
   builderEnvironment,
   builderLaunch,
+  readBuilderRepoInstructions,
   type FactoryBuilderConfig,
 } from "../../factory/builder/BuilderIsolation.ts";
 import {
@@ -2742,6 +2746,8 @@ export function makeClaudeQueryOptions(input: {
    * here, and no user settings, so none of the user's own servers, hooks or plugins load.
    */
   readonly builder?: boolean;
+  /** A builder's repository instructions, which T3 reads since no worktree settings load. */
+  readonly builderRepoInstructions?: string;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
@@ -2822,7 +2828,8 @@ export function makeClaudeQueryOptions(input: {
   const effectiveQuerySettings =
     (input.toolSearchOverride === undefined &&
       aliasOverrideEnv === undefined &&
-      autoCompactWindow === undefined) ||
+      autoCompactWindow === undefined &&
+      input.builder !== true) ||
     typeof compactQuerySettings === "string"
       ? compactQuerySettings
       : ({
@@ -2837,10 +2844,25 @@ export function makeClaudeQueryOptions(input: {
             ...(input.toolSearchOverride === undefined
               ? {}
               : { ENABLE_TOOL_SEARCH: input.toolSearchOverride }),
+            // Here as well as in the process env: the builder can write its worktree's settings.
+            ...(input.builder === true
+              ? { ...BUILDER_CLAUDE_ENV, ...BUILDER_BASH_TIMEOUT_ENV }
+              : {}),
           },
+          // Flag settings outrank project and local ones, so the worktree's hooks never run.
+          ...(input.builder === true ? { disableAllHooks: true } : {}),
         } as ClaudeSdkSettings);
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
+  // A builder's metered turn is its only model work: nothing may wake the CLI after it settles.
+  const disallowedTools =
+    input.builder === true
+      ? [...(input.disallowedTools ?? []), ...BUILDER_CLAUDE_DISALLOWED_TOOLS]
+      : input.disallowedTools;
+  const environment =
+    input.builder === true && input.environment !== undefined
+      ? { ...input.environment, ...BUILDER_CLAUDE_ENV }
+      : input.environment;
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
@@ -2852,7 +2874,8 @@ export function makeClaudeQueryOptions(input: {
         ? "bypassPermissions"
         : (input.permissionMode ?? "default")),
     includePartialMessages: true,
-    promptSuggestions: input.promptSuggestions === true,
+    // A suggestion is a model call after the turn ends.
+    promptSuggestions: input.promptSuggestions === true && input.builder !== true,
     ...(compiledSelection.effort === undefined
       ? {}
       : {
@@ -2861,7 +2884,7 @@ export function makeClaudeQueryOptions(input: {
     ...threadIdentity,
     ...(input.resumeSessionAt === undefined ? {} : { resumeSessionAt: input.resumeSessionAt }),
     ...(input.allowedTools === undefined ? {} : { allowedTools: [...input.allowedTools] }),
-    ...(input.disallowedTools === undefined ? {} : { disallowedTools: [...input.disallowedTools] }),
+    ...(disallowedTools === undefined ? {} : { disallowedTools: [...disallowedTools] }),
     ...(input.canUseTool === undefined ? {} : { canUseTool: input.canUseTool }),
     ...(input.allowDangerouslySkipPermissions === true
       ? { allowDangerouslySkipPermissions: true }
@@ -2888,11 +2911,10 @@ export function makeClaudeQueryOptions(input: {
     ...(input.settings?.binaryPath
       ? { pathToClaudeCodeExecutable: input.settings.binaryPath }
       : {}),
-    ...(input.environment === undefined ? {} : { env: input.environment }),
+    ...(environment === undefined ? {} : { env: environment }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
-    ...(input.builder === true
-      ? { strictMcpConfig: true, settingSources: ["project", "local"] }
-      : {}),
+    // No settings from the worktree: the builder can write them to steer its next turn.
+    ...(input.builder === true ? { strictMcpConfig: true, settingSources: [] } : {}),
     systemPrompt: {
       type: "preset" as const,
       preset: "claude_code" as const,
@@ -2905,11 +2927,12 @@ export function makeClaudeQueryOptions(input: {
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
             : T3_CODE_ORCHESTRATION_INSTRUCTIONS +
-              CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
+              (input.builder === true ? "" : CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS) +
               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
+        ...(input.builderRepoInstructions === undefined ? [] : [input.builderRepoInstructions]),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
@@ -6568,6 +6591,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const reportedContextWindows = new Map<string, number>();
   // A resumed session's result totals include its earlier turns; this anchor outlives idle release.
   const modelLedgers = new Map<string, ClaudeModelLedger>();
+  // Sessions whose ledger went backwards here, so their recorded anchor is stale too.
+  const droppedModelLedgers = new Set<string>();
   const claudeContextWindow = (modelSelection: ModelSelection): number | null =>
     resolveClaudeCatalogContextWindowTokens(modelCatalog, modelSelection) ??
     claudeReportedContextWindow(
@@ -7344,20 +7369,32 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const hasAppliedTitle = appliedSessionTitles.has(nativeThreadId);
           const recordedTitle = providerThread.nativeMetadata?.title;
           const delivered = deliveredAppContext.get(nativeThreadId);
+          const ledgerKey = clearedNativeSessions.get(nativeThreadId) ?? nativeThreadId;
+          const ledger = modelLedgers.get(ledgerKey);
+          const ledgerDropped = droppedModelLedgers.has(ledgerKey);
           if (
             budget === undefined &&
             !hasAppliedTitle &&
             recordedTitle === undefined &&
-            delivered === undefined
+            delivered === undefined &&
+            ledger === undefined &&
+            !ledgerDropped
           ) {
             return providerThread;
           }
-          const { claudeDeliveredAppContext: _recorded, ...nativeMetadata } =
+          // A ledger that went backwards is dropped, so a restart does not anchor on stale totals.
+          const { claudeModelLedger: recordedLedger, ...withoutLedger } =
             providerThread.nativeMetadata ?? {};
+          const { claudeDeliveredAppContext: _recorded, ...nativeMetadata } = withoutLedger;
           return {
             ...providerThread,
             nativeMetadata: {
-              ...(delivered === undefined ? providerThread.nativeMetadata : nativeMetadata),
+              ...(delivered === undefined ? withoutLedger : nativeMetadata),
+              ...(ledger !== undefined
+                ? { claudeModelLedger: Object.fromEntries(ledger) }
+                : ledgerDropped || recordedLedger === undefined
+                  ? {}
+                  : { claudeModelLedger: recordedLedger }),
               ...(delivered === undefined || delivered.size === 0
                 ? {}
                 : { claudeDeliveredAppContext: Object.fromEntries(delivered) }),
@@ -14747,18 +14784,26 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           // Read before closing the live process so a bad path leaves it running.
-          const [appendSystemPromptFileText, toolSearchOverride] = yield* Effect.all(
-            [
-              readClaudeAppendSystemPromptFile({
-                settings: adapterOptions.settings,
-                cwd: turnInput.runtimePolicy.cwd,
-                fileSystem,
-                path,
-              }),
-              resolveToolSearchOverride(turnInput.runtimePolicy.cwd, launchArgSettings),
-            ],
-            { concurrency: "unbounded" },
-          );
+          const [appendSystemPromptFileText, toolSearchOverride, builderRepoInstructions] =
+            yield* Effect.all(
+              [
+                readClaudeAppendSystemPromptFile({
+                  settings: adapterOptions.settings,
+                  cwd: turnInput.runtimePolicy.cwd,
+                  fileSystem,
+                  path,
+                }),
+                resolveToolSearchOverride(turnInput.runtimePolicy.cwd, launchArgSettings),
+                input.builder === undefined
+                  ? Effect.undefined
+                  : readBuilderRepoInstructions({
+                      cwd: turnInput.runtimePolicy.cwd,
+                      fileSystem,
+                      path,
+                    }),
+              ],
+              { concurrency: "unbounded" },
+            );
           const closingExisting =
             existing !== null && (yield* Ref.get(queryContext)) === existing ? existing : null;
           const closedExistingNativeThreadId =
@@ -14839,6 +14884,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
             ...(input.builder === undefined ? {} : { builder: true }),
+            ...(builderRepoInstructions === undefined ? {} : { builderRepoInstructions }),
           });
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
@@ -15034,8 +15080,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     if (!context.stopping) {
                       const sessionId =
                         clearedNativeSessions.get(context.nativeThreadId) ?? context.nativeThreadId;
-                      if (context.modelLedger === undefined) modelLedgers.delete(sessionId);
-                      else modelLedgers.set(sessionId, context.modelLedger);
+                      if (context.modelLedger === undefined) {
+                        modelLedgers.delete(sessionId);
+                        droppedModelLedgers.add(sessionId);
+                      } else {
+                        modelLedgers.set(sessionId, context.modelLedger);
+                        droppedModelLedgers.delete(sessionId);
+                      }
                     }
                     for (const [model, window] of claudeReportedContextWindows(
                       message.modelUsage,
@@ -15066,6 +15117,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       !context.stopping && (yield* Ref.get(queryContext))?.query === querySession;
                     if (live) {
                       yield* markOpenedNativeThread(context.nativeThreadId);
+                      const versionWarning =
+                        input.builder === undefined
+                          ? undefined
+                          : builderClaudeVersionWarning(context.claudeCodeVersion);
+                      if (versionWarning !== undefined) yield* Effect.logWarning(versionWarning);
                       if (reportedCwd !== null && adapterOptions.onSessionInit) {
                         yield* adapterOptions.onSessionInit(reportedCwd);
                       }
@@ -15182,6 +15238,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               // existing native-image allowance rather than disabling images.
               const used = turnInput.providerThread.nativeMetadata?.claudeAttachmentBudget;
               pdfBudgets.set(nativeThreadId, makeClaudeAttachmentBudget(used));
+            }
+            if (!modelLedgers.has(nativeThreadId)) {
+              const recorded = turnInput.providerThread.nativeMetadata?.claudeModelLedger;
+              if (recorded !== undefined) {
+                modelLedgers.set(nativeThreadId, new Map(Object.entries(recorded)));
+              }
             }
             if (!deliveredAppContext.has(nativeThreadId)) {
               const recorded = turnInput.providerThread.nativeMetadata?.claudeDeliveredAppContext;

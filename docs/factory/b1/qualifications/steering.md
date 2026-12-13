@@ -959,6 +959,12 @@ The status is on `factory/b1-agent-steering`, updated with the B1-18 slices.
       waits afresh, at most 14 s; the wait spent before the restart was in memory and is lost, so
       `classification_wait_ms` counts only the wait after the restart. For a `starting` one, upstream is
       asked first, as below.
+    - A Send that recovery cannot classify or route does not stop the rest. Its verdict stays pending, with
+      publication held, and is tried again about every minute. Its routing is retried alone by the 10 s
+      sweep; after six failures in a row, about a minute, it shows Blocked `routing_failed`, which may be sent again.
+    - Accepted limit (RUN-04): a Claude tie still `offered` or `queued` from a process that crashed is ended at
+      startup and its Send carried on. If that session had queued the prompt and runs it later, the agent may
+      get it twice, as on a graceful session end.
     - Recorded limit, like the Stop's one try at a time (Fable 03:51 UTC): the one owner holds inside one
       server process only. Two processes on one database could each wait for, and start, the same
       continuation. Upstream starts at most one run per key, and a continuation it holds is recorded from

@@ -5827,6 +5827,37 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("keeps a Factory session's checkout, even when forced", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const pathService = yield* Path.Path;
+        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "factory");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "factory/corr-1",
+        });
+        const admin = (yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"])).trim();
+        NodeFS.writeFileSync(pathService.join(admin, "factory-session"), "corr-1\n");
+
+        const result = yield* Effect.result(
+          driver.removeWorktree({ cwd, path: worktreePath, force: true }),
+        );
+
+        assert.isTrue(Result.isFailure(result));
+        // Factory has no remove control yet; the refusal must not point at one.
+        assert.include(
+          Result.isFailure(result) ? result.failure.message : "",
+          "Factory removes merged or cancelled checkouts itself when the server owner turns on workspace cleanup",
+        );
+        assert.isTrue(NodeFS.existsSync(worktreePath));
+        assert.include(yield* git(cwd, ["worktree", "list", "--porcelain"]), worktreePath);
+      }),
+    );
+
     it.effect("refuses to remove a worktree through a repository that does not own it", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

@@ -4,6 +4,17 @@ import { parseAppLink } from "./appLinks.ts";
 import { notificationLinkFromBody } from "./notificationLinks.ts";
 
 describe("parseAppLink", () => {
+  it("reads a delivery tracking link with the shared parser, and nothing else as one", () => {
+    expect(parseAppLink("t3code://factory/delivery?environment=env%201&delivery=d-1")).toEqual({
+      kind: "factory-delivery",
+      environmentId: "env 1",
+      deliveryId: "d-1",
+    });
+    expect(
+      parseAppLink("t3code://factory/delivery?environment=env-1&delivery=d-1&token=secret"),
+    ).not.toMatchObject({ kind: "factory-delivery" });
+  });
+
   it("maps apps/mobile paths across t3nitro, t3code, and https://app.t3.codes", () => {
     expect(parseAppLink("t3nitro://threads/env%201/thread-1")).toEqual({
       kind: "thread",

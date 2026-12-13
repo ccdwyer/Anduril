@@ -53,6 +53,40 @@ const testLayer = () => {
 };
 
 describe("SlotPoolManager", () => {
+  it.effect.each(["interactive", "headless"] as const)(
+    "counts a busy high-numbered slot against a reduced %s pool until release",
+    (pool) =>
+      Effect.gen(function* () {
+        yield* runSchedulerMigrations();
+        const manager = yield* SlotPoolManager.SlotPoolManager;
+        const worker = makeWorker("resized", 2, 2);
+        yield* manager.syncWorkerSlots([worker]);
+        const held = yield* manager.claimSlot({
+          slotId: SlotId.make("resized:" + pool + ":2"),
+          requiredPool: pool,
+          requestId: REQ_1,
+          runId: RUN_1,
+          stepId: STEP_1,
+          projectId: PROJECT_A,
+        });
+        const sync = manager.syncWorkerSlots([makeWorker("resized", 1, 1)]);
+        yield* sync;
+        const next = manager.claimFirstAvailableSlot({
+          candidateWorkerIds: [worker.workerId],
+          requiredPool: pool,
+          requestId: REQ_2,
+          runId: RUN_2,
+          stepId: STEP_2,
+          projectId: PROJECT_A,
+        });
+        assert.isTrue(Option.isNone(yield* next));
+        assert.deepStrictEqual(yield* manager.listSlots({ poolKind: pool }), [held]);
+        yield* manager.releaseSlot(held.slotId, RUN_1);
+        yield* sync;
+        assert.strictEqual(Option.getOrThrow(yield* next).slotId, "resized:" + pool + ":1");
+      }).pipe(Effect.provide(testLayer())),
+  );
+
   it.effect(
     "strictly partitions interactive and headless pools so headless jobs can NEVER claim interactive slots",
     () =>
@@ -62,7 +96,13 @@ describe("SlotPoolManager", () => {
 
         // Worker has 2 interactive slots and 1 headless slot.
         const mac1 = makeWorker("mac-runner-01", 2, 1);
-        yield* manager.syncWorkerSlots([mac1]);
+        yield* manager.syncWorkerSlots([
+          mac1,
+          {
+            ...makeWorker("remote", 0, 1),
+            labels: { dispatch: TrimmedNonEmptyString.make("distributed") },
+          },
+        ]);
 
         const allSlots = yield* manager.listSlots();
         assert.strictEqual(allSlots.length, 3);
@@ -194,8 +234,16 @@ describe("SlotPoolManager", () => {
         );
         assert.strictEqual(crossProject.reason, "project_not_allowed");
 
-        // Same-project atomic handoff to child run succeeds without releasing slot.
-        const transferred = yield* manager.transferSlot({
+        const child = yield* manager.claimSlot({
+          slotId: SlotId.make("mac-runner-01:headless:1"),
+          requiredPool: "headless",
+          requestId: REQ_2,
+          runId: RUN_2,
+          stepId: STEP_2,
+          projectId: PROJECT_A,
+          assignedAtMs: 2_100,
+        });
+        const handoff = manager.transferSlot({
           slotId: claimed.slotId,
           fromRunId: RUN_1,
           toRunId: RUN_2,
@@ -204,6 +252,11 @@ describe("SlotPoolManager", () => {
           projectId: PROJECT_A,
           nowMs: 2_500,
         });
+        assert.strictEqual((yield* handoff.pipe(Effect.flip)).reason, "slot_unavailable");
+        const unchanged = yield* manager.findActiveSlotForRequest(REQ_1);
+        assert.deepStrictEqual(Option.getOrThrow(unchanged), claimed);
+        yield* manager.releaseSlot(child.slotId);
+        const transferred = yield* handoff;
         assert.strictEqual(transferred.slotId, claimed.slotId);
         assert.strictEqual(transferred.occupiedByRunId, RUN_2);
         assert.strictEqual(transferred.occupiedByStepId, STEP_2);

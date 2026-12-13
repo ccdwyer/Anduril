@@ -41,6 +41,11 @@ export interface RecordArtifactInput {
   readonly leaseFence?: FactoryLeaseFence;
   readonly workerId?: WorkerId;
   readonly projectId?: ProjectId;
+  /**
+   * The viewers are the project's members at record time, not a list someone chose. Reads then
+   * follow the current read_artifact role. Unmarked lists also restrict who may read.
+   */
+  readonly viewersFromProjectRoles?: boolean;
 }
 
 export interface InvalidateArtifactsInput {

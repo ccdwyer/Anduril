@@ -23,6 +23,7 @@ import {
   type HarnessCapabilityPolicyPortError,
 } from "../e/ports/HarnessCapabilityPolicyPort.ts";
 import {
+  validateProviderEnrollment,
   type ProviderAdapterError,
   type ProviderAdapterSpec,
   type ProviderEnrollmentResult,
@@ -85,6 +86,7 @@ const EvidenceDigestPayload = Schema.Struct({
   executionMode: Schema.String,
   track: Schema.String,
   modelId: Schema.NullOr(Schema.String),
+  supportedRoles: Schema.Array(Schema.String),
   checks: Schema.Array(
     Schema.Struct({
       track: Schema.String,
@@ -223,6 +225,9 @@ export const evaluateQualificationProbes = (input: {
     if (!track1.raceMatrixPassed) {
       unsupportedNotes.push("Track 1 race matrix failed; disqualified from interactive builder.");
     }
+    if (!track1EvidenceOk) {
+      unsupportedNotes.push("Track 1 interactive evidence access failed.");
+    }
     if (!track1SteeringOk) {
       unsupportedNotes.push(
         `Track 1 steering unsupported (nativeSteering=${track1.nativeSteering}, safeFallback=${String(track1.safeFallback)}).`,
@@ -243,9 +248,6 @@ export const evaluateQualificationProbes = (input: {
   if (!track2.budgetEnforcement) {
     unsupportedNotes.push("Track 2 budget enforcement failed.");
   }
-  if (adapter.executionMode === "loopback_mock") {
-    // Keep explicit note clear in reports without marking a clean Track 1 profile as partial unless capabilities were unsupported.
-  }
 
   const dedupedUnsupportedNotes = [...new Set(unsupportedNotes)];
 
@@ -262,6 +264,7 @@ export const evaluateQualificationProbes = (input: {
     executionMode: adapter.executionMode,
     track: assignedTrack,
     modelId: enrollment.modelId,
+    supportedRoles,
     checks: checks.map((c) => ({
       track: c.track,
       checkId: c.checkId,
@@ -334,9 +337,18 @@ const make = Effect.gen(function* () {
     input: RunQualificationInput,
   ) {
     const { adapter, os } = input;
-    const enrollment = yield* adapter
-      .verifyEnrollment(os)
-      .pipe(Effect.mapError(mapAdapterError(os)));
+    const enrollment = yield* adapter.verifyEnrollment(os).pipe(
+      Effect.flatMap((result) => validateProviderEnrollment(adapter.family, result)),
+      Effect.mapError(mapAdapterError(os)),
+    );
+    if (!enrollment.modelId?.trim()) {
+      return yield* new QualificationRunnerError({
+        reason: "missing_model_id",
+        family: adapter.family,
+        os,
+        message: "Select an exact model before running qualification probes.",
+      });
+    }
     const track1 = yield* adapter
       .probeTrack1Interactive(os)
       .pipe(Effect.mapError(mapAdapterError(os)));

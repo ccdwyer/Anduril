@@ -1,21 +1,193 @@
 import { EnvironmentId, FactoryRequestId, ProjectId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { render } from "../../../test/render";
+import { page, userEvent } from "vite-plus/test/browser";
+import { act, fakeTimers, render } from "../../../test/render";
 import { FactoryC1Panels } from "./FactoryC1Panels";
 import { revokeFactoryProjectRole, setFactoryProjectRole } from "./fleetRpc";
 
+const fixture = vi.hoisted(() => ({
+  snapshot: 0,
+  checkedIn: false,
+  refresh: vi.fn(),
+  listChecks: vi.fn(() => "checks"),
+  stale: null as string | null,
+  restricted: false,
+  emptyFleet: false,
+  timestampFormat: "locale",
+  draining: false,
+  extraWorkers: 0,
+  coordinatorUrl: "https://factory.example.org",
+  coordinatorOs: "darwin",
+  project: null as { workspaceRoot: string } | null,
+  role: "owner",
+  checkSetup: undefined as
+    | { reason: string }
+    | { capabilities: readonly string[]; reregister?: readonly object[] }
+    | undefined,
+  resume: vi.fn(),
+  update: vi.fn(),
+  revoke: vi.fn(),
+  failure: null as string | null,
+  placementProject: "project-alpha",
+  enroll: vi.fn().mockResolvedValue({ _tag: "Failure" }),
+  drain: vi.fn(async () => ({ _tag: "Failure" })),
+  globalOperator: false,
+  removeCheck: vi.fn(async () => ({ _tag: "Success", value: { removed: true, cancelledJobs: 1 } })),
+  registerCheck: vi.fn(async () => ({ _tag: "Success", value: {} })),
+  setRoute: vi.fn(
+    async (..._args: unknown[]): Promise<{ _tag: string; value?: unknown; cause?: unknown }> => ({
+      _tag: "Success",
+      value: { route: null, overriddenBySetting: false },
+    }),
+  ),
+}));
+vi.mock("../../state/entities", () => ({ useProject: () => fixture.project }));
+vi.mock("../../hooks/useSettings", () => ({ useClientSettings: () => fixture.timestampFormat }));
+vi.mock("../authoring/authoringRpc", () => ({
+  factoryAuthoringEnvironment: { listTrustedActions: fixture.listChecks },
+}));
+vi.mock("../../state/environments", () => ({
+  useEnvironmentHttpBaseUrl: () => fixture.coordinatorUrl,
+  useEnvironment: () => ({
+    serverConfig: { environment: { platform: { os: fixture.coordinatorOs } } },
+  }),
+}));
+vi.mock("../../state/session", () => ({
+  useEnvironmentScope: () => true,
+  useEnvironmentSessionId: () => "test-session",
+}));
+vi.mock("./fleetRpc", async (original) => ({
+  ...(await original<typeof import("./fleetRpc")>()),
+  factoryFleetEnvironment: {
+    listWorkers: () => "workers",
+    getRequestPlacement: () => "placement",
+    getSchedulerState: () => "scheduler",
+    listLeases: () => "leases",
+  },
+  factoryRolesEnvironment: { whoami: () => "principal" },
+  enrollFleetWorker: fixture.enroll,
+  drainFleetWorker: fixture.drain,
+  resumeFleetWorker: fixture.resume,
+  updateFleetWorkerLabels: fixture.update,
+  revokeFleetWorker: fixture.revoke,
+  removeFleetCheck: fixture.removeCheck,
+  registerFleetCheck: fixture.registerCheck,
+  setFleetCheckRoute: fixture.setRoute,
+}));
+
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: (() => ({
-    data: null,
+  useEnvironmentQuery: ((query: unknown) => ({
+    dataUpdatedAt:
+      fixture.stale && fixture.stale === query ? fixture.snapshot - 60_000 : fixture.snapshot,
+    data: !fixture.snapshot
+      ? null
+      : query === "scheduler"
+        ? {
+            queues: [],
+            interactiveOccupied: 0,
+            interactiveTotal: 1,
+            headlessOccupied: 1,
+            headlessTotal: 1,
+            projectCheckLeases: fixture.draining
+              ? [{ workerId: "host-0", count: 1, nextExpiryAtMs: fixture.snapshot + 30_000 }]
+              : [],
+          }
+        : query === "leases"
+          ? { leases: [] }
+          : query === "placement"
+            ? {
+                placement: {
+                  requestId: "req:1",
+                  projectId: fixture.placementProject,
+                  activeWorkerId: "host-0",
+                  activePoolKind: "headless",
+                  activeSlotId: "slot",
+                  preferredWorkerId: null,
+                  queueWait: null,
+                  lastReassignmentReason: null,
+                  lastReassignmentMessage: null,
+                  history: [],
+                },
+              }
+            : query === "principal"
+              ? {
+                  principal: {
+                    actorId: "operator",
+                    globalOperator: fixture.globalOperator,
+                    rolesByProject: { "project-alpha": [fixture.role] },
+                  },
+                }
+              : query === "workers"
+                ? {
+                    checkSetup: fixture.checkSetup,
+                    ...(fixture.restricted
+                      ? { canManageFleet: false, manageableWorkerIds: [] }
+                      : {}),
+                    workers: [
+                      ["project-alpha"],
+                      null,
+                      ["project-alpha", "other"],
+                      ...Array.from({ length: fixture.extraWorkers }, () => ["project-alpha"]),
+                    ]
+                      .slice(0, fixture.emptyFleet ? 0 : undefined)
+                      .map((allowedProjectIds, index) => ({
+                        workerId: "host-" + index,
+                        hostName: "fixture",
+                        os: "linux",
+                        status: fixture.draining ? "draining" : "active",
+                        labels: fixture.draining ? { dispatch: "distributed" } : {},
+                        capabilities: ["os.linux"],
+                        allowedProjectIds,
+                        interactiveSlotsTotal: 1,
+                        headlessSlotsTotal: 1,
+                        enrolledAtMs: fixture.snapshot,
+                        lastCheckInAtMs: fixture.checkedIn ? fixture.snapshot : null,
+                        clockOffsetMs: null,
+                      })),
+                  }
+                : query === "checks"
+                  ? {
+                      actions: [
+                        {
+                          actionId: "verify",
+                          displayLabel: "Verify project",
+                          version: 2,
+                          contentSha256: "a".repeat(64),
+                          scriptRelPath: "ci/verify",
+                        },
+                        {
+                          actionId: "review.codex",
+                          displayLabel: "Review",
+                          version: 1,
+                          contentSha256: "b".repeat(64),
+                          scriptRelPath: "review",
+                        },
+                      ],
+                    }
+                  : null,
     failure: null,
-    error: null,
-    refresh: vi.fn(),
+    error: fixture.failure && query === fixture.failure ? "Not permitted" : null,
+    refresh: () => fixture.refresh(query),
   })) as never,
 }));
 
 describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
+  function setupSnapshot(ageMs: number) {
+    fixture.snapshot = 1_700_000_000_000;
+    vi.setSystemTime(fixture.snapshot + ageMs);
+    return {
+      [Symbol.dispose]() {
+        vi.useRealTimers();
+        fixture.snapshot = 0;
+        fixture.checkedIn = false;
+        fixture.draining = false;
+      },
+    };
+  }
+
   it("renders nothing when no C1 fleet, placement, checkpoint, or operator data exists yet", async () => {
     await using screen = await render(
       <FactoryC1Panels
@@ -28,5 +200,723 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
     expect(screen.container.querySelector('[data-testid="factory-c1-panels"]')).toBeNull();
     expect(typeof setFactoryProjectRole).toBe("function");
     expect(typeof revokeFactoryProjectRole).toBe("function");
+  });
+
+  it.each(["12-hour", "24-hour"] as const)(
+    "uses the %s clock for snapshot and check-in times",
+    async (format) => {
+      using _snapshot = setupSnapshot(0);
+      fixture.timestampFormat = format;
+      fixture.checkedIn = true;
+      try {
+        await using screen = await render(
+          <FactoryC1Panels
+            environmentId={EnvironmentId.make("env:1")}
+            requestId={FactoryRequestId.make("req:1")}
+            projectId={ProjectId.make("project-alpha")}
+          />,
+          { locale: "de" },
+        );
+        const timestamp = new Date(fixture.snapshot).toLocaleString(undefined, {
+          hour12: format === "12-hour",
+        });
+        expect(screen.container.textContent).toContain("Flottenstand · " + timestamp);
+        expect(screen.getByTestId("fleet-worker-host-0").element().textContent).toContain(
+          "Letzte Rückmeldung · " + timestamp,
+        );
+      } finally {
+        fixture.timestampFormat = "locale";
+      }
+    },
+  );
+
+  it("keeps Add worker and the first maintenance controls above the fold at 1280 by 800", async () => {
+    using _snapshot = setupSnapshot(0);
+    const { innerWidth, innerHeight } = window;
+    await page.viewport(1280, 800);
+    fixture.extraWorkers = 3;
+    try {
+      await using screen = await render(
+        <div style={{ paddingTop: 160 }}>
+          <FactoryC1Panels
+            environmentId={EnvironmentId.make("env:1")}
+            projectId={ProjectId.make("project-alpha")}
+          />
+        </div>,
+      );
+      for (const id of [
+        "fleet-headless-occupancy",
+        "enroll-submit-button",
+        "worker-drain-button-host-0",
+        "worker-revoke-button-host-0",
+      ]) {
+        const element = screen.getByTestId(id).element();
+        const bounds = element.getBoundingClientRect();
+        expect(bounds.height).toBeGreaterThan(0);
+        expect(bounds.bottom, id).toBeLessThanOrEqual(800);
+      }
+      await userEvent.click(screen.getByText("Worker details"));
+      await expect.element(screen.getByTestId("fleet-worker-status-host-5")).toBeVisible();
+    } finally {
+      fixture.extraWorkers = 0;
+      await page.viewport(innerWidth, innerHeight);
+    }
+  });
+
+  it.each([
+    [{ reason: "no_routes" }, "No remote check is set up for this project."],
+    [{ reason: "invalid_routes" }, "T3CODE_FACTORY_REMOTE_CHECKS setting is invalid"],
+    [{ reason: "not_registered" }, "Ask the server owner to register the routed check"],
+    [{ capabilities: ["xcode.build"] }, "xcode.build"],
+  ] as const)("explains setup prerequisites before Add for %j", async (setup, expected) => {
+    using _snapshot = setupSnapshot(0);
+    fixture.checkSetup = setup;
+    try {
+      await using screen = await render(
+        <FactoryC1Panels
+          environmentId={EnvironmentId.make("env:1")}
+          projectId={ProjectId.make("project-alpha")}
+        />,
+      );
+      const hint = screen.getByTestId("worker-check-setup");
+      expect(hint.element().textContent).toContain(expected);
+      await expect.element(hint).toBeVisible();
+      const add = screen.getByTestId("enroll-submit-button");
+      await expect.element(add).toBeEnabled();
+      expect(add.element().textContent).toBe("Add preconfigured worker and copy command");
+      await userEvent.click(screen.getByText("Worker settings"));
+      if ("capabilities" in setup) {
+        await userEvent.fill(
+          screen.getByTestId("enroll-capabilities-input"),
+          "os.macos, xcode.build",
+        );
+      } else {
+        await userEvent.click(screen.getByText("Distributed checks only"));
+      }
+      expect(hint.query()).toBeNull();
+      expect(add.element().textContent).toBe("Add worker and copy command");
+    } finally {
+      fixture.checkSetup = undefined;
+    }
+  });
+
+  it("lets only the server owner remove a registered check after stating the consequence", async () => {
+    using _snapshot = setupSnapshot(0);
+    fixture.checkSetup = {
+      capabilities: ["os.linux"],
+      reregister: [{ actionId: "verify", contentSha256: "a".repeat(64) }],
+    };
+    const panel = () => (
+      <FactoryC1Panels
+        environmentId={EnvironmentId.make("env:1")}
+        projectId={ProjectId.make("project-alpha")}
+      />
+    );
+    try {
+      await using screen = await render(panel());
+      expect(screen.getByText("Registered checks").query()).toBeNull();
+      fixture.globalOperator = true;
+      await screen.rerender(panel());
+      fixture.refresh.mockClear();
+      await userEvent.click(screen.getByText("Registered checks"));
+      expect(fixture.refresh).toHaveBeenCalledWith("checks");
+      await expect.element(screen.getByText("Register again")).toBeVisible();
+      expect(screen.getByText(/Review/).query()).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Remove…" }));
+      expect(fixture.removeCheck).not.toHaveBeenCalled();
+      await expect
+        .element(screen.getByText(/cancels its queued jobs in every project/))
+        .toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Remove check" }));
+      expect(fixture.removeCheck).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env:1", {
+        projectId: "project-alpha",
+        actionId: "verify",
+        contentSha256: "a".repeat(64),
+      });
+      expect(screen.getByRole("button", { name: "Remove check" }).query()).toBeNull();
+    } finally {
+      fixture.globalOperator = false;
+      fixture.checkSetup = undefined;
+    }
+  });
+
+  it("sets up the first remote check from the drawer and lets the server owner change or stop it", async () => {
+    using _snapshot = setupSnapshot(0);
+    fixture.checkSetup = { reason: "no_routes" };
+    fixture.registerCheck.mockClear();
+    fixture.setRoute.mockClear();
+    const panel = () => (
+      <FactoryC1Panels
+        environmentId={EnvironmentId.make("env:1")}
+        projectId={ProjectId.make("project-alpha")}
+      />
+    );
+    try {
+      await using screen = await render(panel());
+      expect(screen.getByTestId("worker-check-setup").element().textContent).toContain(
+        "The server owner sets one up in Connections → Workers.",
+      );
+      expect(screen.getByText("Send a check to added workers").query()).toBeNull();
+      fixture.globalOperator = true;
+      await screen.rerender(panel());
+      expect(screen.getByTestId("worker-check-setup").element().textContent).toContain(
+        "Set one up below. Workers pick it up without a server restart.",
+      );
+      const submit = screen.getByRole("button", { name: "Register and send to added workers" });
+      await expect.element(submit).toBeDisabled();
+      await userEvent.fill(screen.getByLabelText("Check name"), "lint");
+      await userEvent.fill(screen.getByLabelText("Script path in the project checkout"), "ci/lint");
+      await expect
+        .element(screen.getByLabelText("Capability the worker needs"))
+        .toHaveValue("node.build");
+      fixture.refresh.mockClear();
+      await userEvent.click(submit);
+      expect(fixture.registerCheck).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env:1", {
+        projectId: "project-alpha",
+        actionId: "lint",
+        scriptRelPath: "ci/lint",
+        route: { capability: "node.build" },
+      });
+      expect(fixture.refresh).toHaveBeenCalledWith("workers");
+      await expect
+        .element(screen.getByText("Added workers with node.build now run this check."))
+        .toBeVisible();
+
+      // Once routed, the next step is adding the worker; the form stays where the owner left it.
+      fixture.checkSetup = { capabilities: ["node.build"] };
+      await screen.rerender(panel());
+      expect(screen.getByTestId("worker-check-setup").query()).toBeNull();
+      expect(screen.getByTestId("enroll-submit-button").element().textContent).toBe(
+        "Add worker and copy command",
+      );
+      await userEvent.selectOptions(
+        screen.getByTestId("route-check-select"),
+        screen.getByRole("option", { name: "Verify project · ci/verify · v2" }),
+      );
+      expect(screen.getByLabelText("Check name").query()).toBeNull();
+      await userEvent.fill(screen.getByLabelText("Capability the worker needs"), "os.linux");
+      fixture.setRoute.mockResolvedValueOnce({
+        _tag: "Success",
+        value: { route: null, overriddenBySetting: true },
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Send to added workers" }));
+      const overridden = screen.getByText(
+        "The server’s T3CODE_FACTORY_REMOTE_CHECKS setting also routes this check, and its route stays in effect until it is removed from the setting and the server restarts.",
+      );
+      await expect.element(overridden).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Send to added workers" }));
+      expect(overridden.query()).toBeNull();
+      expect(fixture.setRoute).toHaveBeenLastCalledWith(expect.anything(), "env:1", {
+        projectId: "project-alpha",
+        actionId: "verify",
+        route: { capability: "os.linux" },
+      });
+      await userEvent.click(screen.getByLabelText("Send this server’s snapshot of each revision"));
+      await userEvent.click(screen.getByRole("button", { name: "Send to added workers" }));
+      expect(fixture.setRoute).toHaveBeenLastCalledWith(expect.anything(), "env:1", {
+        projectId: "project-alpha",
+        actionId: "verify",
+        route: { capability: "os.linux", syncFromCoordinator: true },
+      });
+      fixture.setRoute.mockResolvedValueOnce({
+        _tag: "Failure",
+        cause: Cause.fail(new Error("The check is not registered.")),
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Stop sending to added workers" }));
+      expect(fixture.setRoute).toHaveBeenLastCalledWith(expect.anything(), "env:1", {
+        projectId: "project-alpha",
+        actionId: "verify",
+        route: null,
+      });
+      await expect
+        .element(screen.getByText("Not changed. The check is not registered."))
+        .toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Stop sending to added workers" }));
+      await expect
+        .element(screen.getByText("Added workers no longer run this check."))
+        .toBeVisible();
+    } finally {
+      fixture.globalOperator = false;
+      fixture.checkSetup = undefined;
+    }
+  });
+
+  it("prepares a coordinator route only for an explicitly chosen registered check", async () => {
+    using _snapshot = setupSnapshot(0);
+    using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    fixture.checkSetup = { reason: "no_routes" };
+    fixture.listChecks.mockClear();
+    fixture.enroll.mockClear();
+    const panel = () => (
+      <FactoryC1Panels
+        environmentId={EnvironmentId.make("env:1")}
+        projectId={ProjectId.make("project-alpha")}
+      />
+    );
+    try {
+      await using screen = await render(panel());
+      expect(fixture.listChecks).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByText("Prepare coordinator settings"));
+      expect(fixture.listChecks).toHaveBeenCalledWith({
+        environmentId: "env:1",
+        input: { projectId: "project-alpha" },
+      });
+      const check = screen.getByTestId("worker-route-check");
+      expect(check.element().textContent).toContain("ci/verify");
+      expect(check.element().textContent).not.toContain("Review");
+      const output = screen.getByTestId("worker-route-json");
+      const copy = screen.getByRole("button", { name: "Copy check entry" });
+      expect(output.query()).toBeNull();
+      expect(copy.query()).toBeNull();
+      await userEvent.selectOptions(
+        check,
+        screen.getByRole("option", { name: "Verify project · ci/verify · v2" }),
+      );
+      expect(JSON.parse(output.element().textContent ?? "")).toEqual({
+        projectId: "project-alpha",
+        actionId: "verify",
+        version: 2,
+        contentSha256: "a".repeat(64),
+        capability: "node.build",
+      });
+      expect(write).not.toHaveBeenCalled();
+      expect(copy.query()).not.toBeNull();
+      using _copyError = vi.spyOn(console, "error").mockImplementationOnce(() => {});
+      write.mockRejectedValueOnce(new Error("Clipboard unavailable"));
+      await userEvent.click(copy);
+      const entry = output.element();
+      expect(document.activeElement === entry).toBe(true);
+      expect(
+        entry instanceof HTMLTextAreaElement &&
+          entry.readOnly &&
+          entry.selectionStart === 0 &&
+          entry.selectionEnd === entry.value.length &&
+          entry.value === write.mock.calls[0]?.[0],
+      ).toBe(true);
+      await userEvent.click(copy);
+      expect(write).toHaveBeenCalledTimes(2);
+      expect(write).toHaveBeenLastCalledWith(output.element().textContent);
+      expect(screen.getByRole("button", { name: "Copied" }).query()).not.toBeNull();
+      expect(fixture.enroll).not.toHaveBeenCalled();
+      fixture.failure = "checks";
+      await screen.rerender(panel());
+      expect(output.query()).toBeNull();
+      expect(check.query()).toBeNull();
+      expect(screen.container.textContent).toContain("Could not load registered checks");
+      expect(screen.container.textContent).not.toContain("No checks are visible");
+      fixture.refresh.mockClear();
+      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(fixture.refresh).toHaveBeenCalledExactlyOnceWith("checks");
+      fixture.failure = null;
+      await screen.rerender(panel());
+      expect(check.query()).not.toBeNull();
+      expect(fixture.enroll).not.toHaveBeenCalled();
+      fixture.restricted = true;
+      await screen.rerender(panel());
+      expect(screen.getByText("Prepare coordinator settings").query()).toBeNull();
+    } finally {
+      fixture.checkSetup = undefined;
+      fixture.failure = null;
+      fixture.restricted = false;
+    }
+  });
+
+  it.each([
+    ["darwin", "macos"],
+    ["linux", "linux"],
+    ["windows", "windows"],
+  ])("uses the local %s coordinator for a one-click worker command", async (platform, os) => {
+    using _snapshot = setupSnapshot(0);
+    fixture.coordinatorUrl = "http://127.0.0.1:3773";
+    fixture.coordinatorOs = platform;
+    fixture.enroll.mockClear();
+    try {
+      await using screen = await render(
+        <FactoryC1Panels
+          environmentId={EnvironmentId.make("env:1")}
+          projectId={ProjectId.make("project-alpha")}
+        />,
+      );
+      await userEvent.click(screen.getByTestId("enroll-submit-button"));
+      expect(fixture.enroll).toHaveBeenCalledOnce();
+      expect(fixture.enroll).toHaveBeenCalledWith(
+        expect.anything(),
+        "env:1",
+        expect.objectContaining({ os, capabilities: ["os." + os, "node.build"] }),
+      );
+      await expect.element(screen.getByText(/only works on the coordinator machine/)).toBeVisible();
+    } finally {
+      fixture.coordinatorUrl = "https://factory.example.org";
+      fixture.coordinatorOs = "darwin";
+    }
+  });
+
+  it.each(["active", "draining"])(
+    "updates the Workers page while waiting for a first check-in (%s)",
+    async (status) => {
+      using _snapshot = setupSnapshot(0);
+      using _clock = fakeTimers({ now: fixture.snapshot });
+      fixture.draining = status === "draining";
+      fixture.refresh.mockClear();
+      await using screen = await render(
+        <FactoryC1Panels
+          environmentId={EnvironmentId.make("env:1")}
+          projectId={ProjectId.make("project-alpha")}
+        />,
+      );
+      expect(screen.getByTestId("fleet-worker-status-host-0").element().textContent).toBe(
+        fixture.draining ? "Paused" : "Awaiting first check-in",
+      );
+      await act(() => vi.advanceTimersByTimeAsync(3000));
+      expect(fixture.refresh.mock.calls.flat().sort()).toEqual([
+        "leases",
+        "principal",
+        "scheduler",
+        "workers",
+      ]);
+    },
+  );
+
+  it("scopes enrollment to the owner's project, limits actions and reports failed commands", async () => {
+    using _snapshot = setupSnapshot(0);
+    fixture.project = { workspaceRoot: "/Users/owner/checkout" };
+    using _project = { [Symbol.dispose]: () => void (fixture.project = null) };
+    await using screen = await render(
+      <FactoryC1Panels
+        environmentId={EnvironmentId.make("env:1")}
+        requestId={FactoryRequestId.make("req:1")}
+        projectId={ProjectId.make("project-alpha")}
+      />,
+    );
+    await userEvent.click(screen.getByTestId("worker-admin-toggle"));
+    expect(screen.getByTestId("worker-admin-row-host-0").element().textContent).toContain(
+      "Awaiting first check-in",
+    );
+    expect(screen.container.querySelector('[data-testid="worker-admin-row-host-1"]')).toBeNull();
+    expect(screen.container.querySelector('[data-testid="worker-admin-row-host-2"]')).toBeNull();
+    await userEvent.click(screen.getByText("Worker settings"));
+    await userEvent.fill(screen.getByTestId("enroll-hostname-input"), "fixture");
+    await userEvent.click(screen.getByTestId("enroll-submit-button"));
+    expect(fixture.enroll).toHaveBeenCalledWith(
+      expect.anything(),
+      "env:1",
+      expect.objectContaining({ allowedProjectIds: ["project-alpha"] }),
+    );
+    expect(screen.getByTestId("worker-admin-error").element().textContent).toContain(
+      "Enrollment was not confirmed",
+    );
+    const receipt = (project: string, overrides = {}, localWorkerScript?: string) => ({
+      _tag: "Success",
+      value: {
+        ...(localWorkerScript ? { localWorkerScript } : {}),
+        worker: {
+          workerId: "new-host",
+          hostName: "fixture",
+          os: "macos",
+          status: "active",
+          allowedProjectIds: [project],
+          labels: { dispatch: "distributed" },
+          capabilities: ["os.macos", "node.build"],
+          isolationMode: "os_user_and_exclusive_slot",
+          interactiveSlotsTotal: 0,
+          headlessSlotsTotal: 1,
+          ...overrides,
+        },
+        credentialId: "fake-credential",
+        enrollmentToken: "fws1_" + "a".repeat(43),
+        setupExpiresAtMs: fixture.snapshot + 300_000,
+      },
+    });
+    fixture.enroll.mockResolvedValueOnce(receipt("another-project"));
+    await userEvent.click(screen.getByTestId("enroll-submit-button"));
+    expect(screen.getByTestId("enroll-token-banner").query()).toBeNull();
+    expect(screen.getByTestId("worker-admin-error").element().textContent).toContain(
+      "Enrollment was not confirmed",
+    );
+    using _write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    for (const mismatch of [
+      { capabilities: ["os.macos", "xcode.build"] },
+      { capabilities: ["os.macos", "node.build", "capture.window"] },
+      { isolationMode: "one_worker_per_project" },
+    ]) {
+      fixture.enroll.mockResolvedValueOnce(receipt("project-alpha", mismatch));
+      await userEvent.click(screen.getByTestId("enroll-submit-button"));
+      expect(_write).not.toHaveBeenCalled();
+      expect(screen.getByTestId("enroll-token-banner").query()).toBeNull();
+      expect(screen.getByTestId("worker-admin-error").element().textContent).toContain(
+        "Enrollment was not confirmed",
+      );
+    }
+    fixture.enroll.mockResolvedValueOnce(
+      receipt("project-alpha", {}, "/Users/owner/Factory/scripts/factory/distributed/worker.mjs"),
+    );
+    await userEvent.click(screen.getByTestId("enroll-submit-button"));
+    await expect.element(screen.getByTestId("enroll-token-banner")).toBeVisible();
+    expect(fixture.enroll.mock.lastCall?.[2]).not.toHaveProperty("useCoordinatorCheckout");
+    const command = screen.getByTestId("worker-setup-command").element().textContent ?? "";
+    const encoded = command.split(" ").at(-1) ?? "";
+    expect(command).toBe("node scripts/factory/distributed/worker.mjs --setup " + encoded);
+    expect(JSON.parse(atob(encoded.replaceAll("-", "+").replaceAll("_", "/")))).toEqual({
+      origin: "https://factory.example.org",
+      projectId: "project-alpha",
+      workerId: "new-host",
+      code: "fws1_" + "a".repeat(43),
+    });
+    await userEvent.click(screen.getByTestId("enroll-token-dismiss-button"));
+    await userEvent.click(screen.getByTestId("worker-drain-button-host-0"));
+    expect(screen.getByTestId("worker-admin-error").element().textContent).toContain(
+      "Change not confirmed",
+    );
+  });
+
+  it("keeps operator changes unconfirmed for stale labels and an unrelated revocation", async () => {
+    using _snapshot = setupSnapshot(0);
+    await using screen = await render(
+      <FactoryC1Panels
+        environmentId={EnvironmentId.make("env:1")}
+        requestId={FactoryRequestId.make("req:1")}
+        projectId={ProjectId.make("project-alpha")}
+      />,
+    );
+    const click = (id: string) => userEvent.click(screen.getByTestId(id));
+    await click("worker-admin-toggle");
+    fixture.update.mockResolvedValueOnce({
+      _tag: "Success",
+      value: { worker: { workerId: "host-0", labels: { pool: "old" } } },
+    });
+    await userEvent.fill(screen.getByTestId("worker-labels-input-host-0"), "pool=new");
+    await click("worker-labels-save-host-0");
+    expect(screen.getByTestId("worker-admin-error").element().textContent).toContain(
+      "Change not confirmed",
+    );
+    fixture.revoke.mockResolvedValueOnce({
+      _tag: "Success",
+      value: { worker: { workerId: "another", status: "revoked" }, wipeRequested: true },
+    });
+    await userEvent.fill(screen.getByTestId("worker-reason-input-host-0"), "Maintenance");
+    await click("worker-revoke-button-host-0");
+    await click("worker-confirm-revoke-host-0");
+    expect(fixture.revoke).toHaveBeenCalledOnce();
+    expect(screen.getByTestId("worker-admin-error").element().textContent).toContain(
+      "Change not confirmed",
+    );
+  });
+
+  it("hides retained fleet data on permission failure and rejects another project's placement", async () => {
+    using _snapshot = setupSnapshot(0);
+    const panel = () => (
+      <FactoryC1Panels
+        environmentId={EnvironmentId.make("env:1")}
+        requestId={FactoryRequestId.make("req:1")}
+        projectId={ProjectId.make("project-alpha")}
+      />
+    );
+    await using screen = await render(panel());
+    const badge = screen.getByTestId("fleet-placement-badge");
+    const workers = screen.getByTestId("fleet-worker-list");
+    await expect.element(badge).toBeVisible();
+    try {
+      for (const query of ["principal", "workers"]) {
+        fixture.failure = query;
+        await screen.rerender(panel());
+        expect(workers.query()).toBeNull();
+        expect(badge.query()).toBeNull();
+        await expect.element(screen.getByRole("alert")).toBeVisible();
+      }
+      fixture.failure = null;
+      fixture.placementProject = "another-project";
+      await screen.rerender(panel());
+      await expect.element(workers).toBeVisible();
+      expect(badge.query()).toBeNull();
+      fixture.placementProject = "project-alpha";
+      await screen.rerender(panel());
+      await expect.element(badge).toBeVisible();
+    } finally {
+      fixture.failure = null;
+      fixture.placementProject = "project-alpha";
+    }
+  });
+
+  it("resumes only a manageable draining worker and verifies its receipt", async () => {
+    using _snapshot = setupSnapshot(0);
+    fixture.draining = true;
+    try {
+      await using screen = await render(
+        <FactoryC1Panels
+          environmentId={EnvironmentId.make("env:1")}
+          requestId={FactoryRequestId.make("req:1")}
+          projectId={ProjectId.make("project-alpha")}
+        />,
+      );
+      await userEvent.click(screen.getByTestId("worker-admin-toggle"));
+      const resume = screen.getByTestId("worker-resume-button-host-0");
+      for (const id of ["fleet-worker-host-0", "worker-admin-row-host-0"]) {
+        expect(screen.getByTestId(id).element().textContent).toContain("Project leases: 1");
+      }
+      expect(screen.getByTestId("fleet-worker-host-1").element().textContent).toContain(
+        "Project leases: 0",
+      );
+      expect(resume.query()).not.toBeNull();
+      expect(screen.getByTestId("worker-resume-button-host-2").query()).toBeNull();
+      fixture.resume.mockResolvedValueOnce({
+        _tag: "Success",
+        value: { worker: { workerId: "other", status: "active" } },
+      });
+      await userEvent.click(resume);
+      expect(fixture.resume).toHaveBeenCalledWith(expect.anything(), "env:1", {
+        workerId: "host-0",
+      });
+      expect(screen.getByTestId("worker-admin-error").element().textContent).toContain(
+        "Change not confirmed",
+      );
+      fixture.resume.mockResolvedValueOnce({
+        _tag: "Success",
+        value: { worker: { workerId: "host-0", status: "active" } },
+      });
+      await userEvent.click(resume);
+      await expect.element(screen.getByText("fixture · Resumed")).toBeVisible();
+    } finally {
+      fixture.draining = false;
+    }
+  });
+
+  it("gives a restricted owner a next step when there are no workers or enrollment controls", async () => {
+    using _snapshot = setupSnapshot(0);
+    fixture.emptyFleet = true;
+    fixture.restricted = true;
+    try {
+      await using screen = await render(
+        <FactoryC1Panels
+          environmentId={EnvironmentId.make("env:1")}
+          projectId={ProjectId.make("project-alpha")}
+        />,
+      );
+      expect(screen.getByTestId("worker-admin-drawer").query()).toBeNull();
+      const message = screen.getByTestId("fleet-empty-workers").element().textContent;
+      expect(message).not.toContain("below");
+      expect(message).toContain("Ask a fleet operator");
+    } finally {
+      fixture.emptyFleet = false;
+      fixture.restricted = false;
+    }
+  });
+
+  it.each(["pm", "owner"])(
+    "offers worker administration on an open request only to a fleet manager (%s)",
+    async (role) => {
+      using _snapshot = setupSnapshot(0);
+      fixture.role = role;
+      fixture.restricted = role === "pm";
+      try {
+        await using screen = await render(
+          <FactoryC1Panels
+            environmentId={EnvironmentId.make("env:1")}
+            requestId={FactoryRequestId.make("req:1")}
+            projectId={ProjectId.make("project-alpha")}
+          />,
+        );
+        expect(screen.getByTestId("fleet-worker-host-0").element().textContent).toContain(
+          "fixture",
+        );
+        expect(screen.getByTestId("worker-admin-drawer").query() === null).toBe(role === "pm");
+        expect(screen.getByTestId("worker-admin-toggle").query() === null).toBe(role === "pm");
+      } finally {
+        fixture.role = "owner";
+        fixture.restricted = false;
+      }
+    },
+  );
+
+  it("honors a current fleet restriction even while the owner role is cached", async () => {
+    using _snapshot = setupSnapshot(0);
+    fixture.restricted = true;
+    try {
+      await using screen = await render(
+        <FactoryC1Panels
+          environmentId={EnvironmentId.make("env:1")}
+          requestId={FactoryRequestId.make("req:1")}
+          projectId={ProjectId.make("project-alpha")}
+        />,
+      );
+      expect(screen.getByTestId("worker-admin-drawer").query()).toBeNull();
+      expect(screen.getByTestId("enroll-hostname-input").query()).toBeNull();
+      expect(screen.getByTestId("worker-drain-button-host-0").query()).toBeNull();
+    } finally {
+      fixture.restricted = false;
+    }
+  });
+
+  it.each(["placement", "scheduler", "leases"])(
+    "expires %s independently of a fresh worker list",
+    async (query) => {
+      using _snapshot = setupSnapshot(0);
+      const panel = () => (
+        <FactoryC1Panels
+          environmentId={EnvironmentId.make("env:1")}
+          requestId={FactoryRequestId.make("req:1")}
+          projectId={ProjectId.make("project-alpha")}
+        />
+      );
+      await using screen = await render(panel());
+      const badge = screen.getByTestId("fleet-placement-badge");
+      const capacity = screen.getByTestId("fleet-headless-occupancy");
+      const worker = screen.getByTestId("fleet-worker-host-0");
+      try {
+        for (const stale of [query, null]) {
+          fixture.stale = stale;
+          await screen.rerender(panel());
+          expect(badge.query() === null).toBe(stale === "placement");
+          expect(capacity.query() === null).toBe(stale === "scheduler");
+          expect(worker.element().textContent).toContain(
+            stale === "leases" ? "Project leases: Unknown" : "Project leases: 0",
+          );
+          expect(screen.getByRole("alert").query() === null).toBe(stale === null);
+        }
+      } finally {
+        fixture.stale = null;
+      }
+    },
+  );
+
+  it("blocks stale worker actions until refresh", async () => {
+    using _snapshot = setupSnapshot(61_000);
+    await using screen = await render(
+      <FactoryC1Panels
+        environmentId={EnvironmentId.make("env:1")}
+        requestId={FactoryRequestId.make("req:1")}
+        projectId={ProjectId.make("project-alpha")}
+      />,
+    );
+    expect(screen.getByTestId("fleet-placement-badge").query()).toBeNull();
+    fixture.refresh.mockClear();
+    await userEvent.click(screen.getByTestId("worker-admin-toggle"));
+    expect(fixture.refresh).toHaveBeenCalledWith("workers");
+    expect(screen.getByTestId("worker-drain-button-host-0").element().matches(":disabled")).toBe(
+      true,
+    );
+    expect(screen.getByTestId("enroll-submit-button").element().matches(":disabled")).toBe(true);
+  });
+
+  it("keeps existing workers current while the request drawer is open and stops when closed", async () => {
+    using _snapshot = setupSnapshot(0);
+    fixture.checkedIn = true;
+    using _clock = fakeTimers({ now: fixture.snapshot });
+    await using screen = await render(
+      <FactoryC1Panels
+        environmentId={EnvironmentId.make("env:1")}
+        requestId={FactoryRequestId.make("req:1")}
+        projectId={ProjectId.make("project-alpha")}
+      />,
+    );
+    const toggle = screen.getByTestId("worker-admin-toggle");
+    await userEvent.click(toggle);
+    fixture.refresh.mockClear();
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(fixture.refresh).toHaveBeenCalledWith("workers");
+    expect(fixture.refresh).toHaveBeenCalledWith("scheduler");
+    await userEvent.click(toggle);
+    fixture.refresh.mockClear();
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(fixture.refresh).not.toHaveBeenCalled();
   });
 });

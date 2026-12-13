@@ -9,7 +9,12 @@ import {
   FACTORY_FLEET_WS_METHODS,
   FACTORY_ROLES_WS_METHODS,
   type FactoryFleetDrainWorkerInput,
+  type FactoryFleetResumeWorkerInput,
   type FactoryFleetEnrollWorkerInput,
+  type FactoryFleetReissueWorkerSetupInput,
+  type FactoryFleetRegisterCheckInput,
+  type FactoryFleetRemoveCheckInput,
+  type FactoryFleetSetCheckRouteInput,
   type FactoryFleetRevokeWorkerInput,
   type FactoryFleetUpdateLabelsInput,
   type FactoryRolesRevokeProjectRoleInput,
@@ -56,9 +61,29 @@ export const factoryFleetEnvironment = {
     label: fleetLabel("drain-worker"),
     tag: FACTORY_FLEET_WS_METHODS.drainWorker,
   }),
+  resumeWorker: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: fleetLabel("resume-worker"),
+    tag: FACTORY_FLEET_WS_METHODS.resumeWorker,
+  }),
   revokeWorker: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: fleetLabel("revoke-worker"),
     tag: FACTORY_FLEET_WS_METHODS.revokeWorker,
+  }),
+  registerCheck: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: fleetLabel("register-check"),
+    tag: FACTORY_FLEET_WS_METHODS.registerCheck,
+  }),
+  removeCheck: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: fleetLabel("remove-check"),
+    tag: FACTORY_FLEET_WS_METHODS.removeCheck,
+  }),
+  setCheckRoute: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: fleetLabel("set-check-route"),
+    tag: FACTORY_FLEET_WS_METHODS.setCheckRoute,
+  }),
+  reissueWorkerSetup: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: fleetLabel("reissue-worker-setup"),
+    tag: FACTORY_FLEET_WS_METHODS.reissueWorkerSetup,
   }),
 };
 
@@ -67,10 +92,12 @@ export const factoryRolesEnvironment = {
   whoami: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: rolesLabel("whoami"),
     tag: FACTORY_ROLES_WS_METHODS.whoami,
+    refreshIntervalMs: 10_000,
   }),
   listProjectMembers: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: rolesLabel("list-project-members"),
     tag: FACTORY_ROLES_WS_METHODS.listProjectMembers,
+    refreshIntervalMs: 10_000,
   }),
   setProjectRole: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: rolesLabel("set-project-role"),
@@ -96,6 +123,42 @@ export const factoryCheckpointEnvironment = {
   }),
 };
 
+export const registerFleetCheck = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryFleetRegisterCheckInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryFleetEnvironment.registerCheck,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+
+export const removeFleetCheck = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryFleetRemoveCheckInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryFleetEnvironment.removeCheck,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+
+export const setFleetCheckRoute = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryFleetSetCheckRouteInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryFleetEnvironment.setCheckRoute,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+
 export const enrollFleetWorker = (
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
@@ -107,6 +170,18 @@ export const enrollFleetWorker = (
     factoryFleetEnvironment.enrollWorker,
     { environmentId, input },
     { reportFailure: false, ...(signal === undefined ? {} : { signal }) },
+  );
+
+export const reissueFleetWorkerSetup = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryFleetReissueWorkerSetupInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryFleetEnvironment.reissueWorkerSetup,
+    { environmentId, input },
+    { reportFailure: false },
   );
 
 export const updateFleetWorkerLabels = (
@@ -131,6 +206,19 @@ export const drainFleetWorker = (
   runAtomCommand(
     registry,
     factoryFleetEnvironment.drainWorker,
+    { environmentId, input },
+    { reportFailure: false, ...(signal === undefined ? {} : { signal }) },
+  );
+
+export const resumeFleetWorker = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryFleetResumeWorkerInput,
+  signal?: AbortSignal,
+) =>
+  runAtomCommand(
+    registry,
+    factoryFleetEnvironment.resumeWorker,
     { environmentId, input },
     { reportFailure: false, ...(signal === undefined ? {} : { signal }) },
   );

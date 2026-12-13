@@ -1309,6 +1309,10 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   ),
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** The Claude session's model totals at its last result, so a resume after a restart charges only growth. */
+  claudeModelLedger: Schema.optional(
+    Schema.Record(Schema.String, Schema.Struct({ input: NonNegativeInt, output: NonNegativeInt })),
+  ),
 });
 export type OrchestrationV2ProviderThreadNativeMetadata =
   typeof OrchestrationV2ProviderThreadNativeMetadata.Type;

@@ -33,6 +33,14 @@ export interface SetProjectRoleInput {
   readonly actorId: SteeringAuthorId;
   readonly displayName?: string;
   readonly role: FactoryProjectRole;
+  readonly submitWork?: boolean;
+  readonly expectedSubmitWork?: boolean | null;
+  readonly expectedExpiresAtMs?: number | null;
+  readonly becomeOwner?: boolean;
+  readonly permanent?: true;
+  /** Removes the member's other roles in the same transaction; requires expectedRoles. */
+  readonly replaceRoles?: true;
+  readonly expectedRoles?: readonly FactoryProjectRole[];
   readonly updatedAtMs?: number;
 }
 
@@ -40,6 +48,8 @@ export interface RevokeProjectRoleInput {
   readonly projectId: ProjectId;
   readonly actorId: SteeringAuthorId;
   readonly role?: FactoryProjectRole;
+  readonly expectedRoles?: readonly FactoryProjectRole[];
+  readonly expectedExpiresAtMs?: number | null;
 }
 
 /**
@@ -49,11 +59,19 @@ export interface RevokeProjectRoleInput {
 export class ProjectRolePort extends Context.Service<
   ProjectRolePort,
   {
+    /** An actor ID is not an authentication subject. */
+    readonly principalByActorId?: (
+      actorId: SteeringAuthorId,
+    ) => Effect.Effect<Option.Option<ProjectPrincipal>, ProjectRoleError>;
     readonly resolveActor: (
       session: ProjectRoleSession,
     ) => Effect.Effect<Option.Option<ProjectPrincipal>, ProjectRoleError>;
     readonly canAccessProject: (
       check: ProjectAccessCheck,
+    ) => Effect.Effect<boolean, ProjectRoleError>;
+    readonly hasSubmissionGrant?: (
+      actorId: SteeringAuthorId,
+      projectId: ProjectId,
     ) => Effect.Effect<boolean, ProjectRoleError>;
     readonly canAccessRequest: (
       actorId: SteeringAuthorId,

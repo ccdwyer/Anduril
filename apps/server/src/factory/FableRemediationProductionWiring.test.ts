@@ -8,6 +8,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   ArtifactId,
   AuthOrchestrationOperateScope,
+  AuthSessionId,
   AuthOrchestrationReadScope,
   CaptureSourceId,
   CommandId,
@@ -33,14 +34,16 @@ import {
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-import { MCP_CLIENT_SUBJECT } from "../auth/EnvironmentAuth.ts";
+import { EnvironmentAuth, MCP_CLIENT_SUBJECT } from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
@@ -53,6 +56,7 @@ import * as FactoryTurnHooks from "./FactoryTurnHooks.ts";
 import * as B2Runtime from "./b2/B2Runtime.ts";
 import { ArtifactStorePort } from "./b2/ports/ArtifactStorePort.ts";
 import { VerdictPort } from "./b2/ports/VerdictPort.ts";
+import { MINIMAL_PNG_BYTES } from "./plugins/verifiers/web/WebBrowserDriver.ts";
 import * as C1Runtime from "./c1/C1Runtime.ts";
 import { LeasePort } from "./c1/ports/LeasePort.ts";
 import { ProjectRolePort } from "./c1/ports/ProjectRolePort.ts";
@@ -1128,7 +1132,7 @@ describe("Fable 5.2 Wave B — Production Seam & Cross-Slice Wiring Regressions"
           ],
         });
 
-        const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        const pngBytes = MINIMAL_PNG_BYTES;
         const recorded = yield* artifacts.record({
           artifactId: ArtifactId.make("art:r5-proof"),
           requestId,
@@ -1170,8 +1174,15 @@ describe("Fable 5.2 Wave B — Production Seam & Cross-Slice Wiring Regressions"
 
         const ownerSession = {
           subject: "environment-owner",
-          scopes: [AuthOrchestrationReadScope],
+          scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
         };
+        const denied = yield* Effect.flip(
+          evidenceRpc.getRunReport(
+            { requestId, runId },
+            { subject: ownerSession.subject, scopes: [AuthOrchestrationReadScope] },
+          ),
+        );
+        assert.strictEqual(denied.reason, "not_permitted");
         const reportBefore = yield* evidenceRpc.getRunReport({ requestId, runId }, ownerSession);
         assert.isTrue(reportBefore.acceptance.accepted);
 
@@ -1318,6 +1329,77 @@ describe("Fable 5.2 Wave B — Production Seam & Cross-Slice Wiring Regressions"
   );
 
   it.effect(
+    "the freeze control and fleet role check admit a session-bound global operator whose actor differs from the subject",
+    () => {
+      const factoryEnabledConfig = Layer.succeed(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({ T3CODE_FACTORY: true }),
+      );
+      const baseInfra = makeMigratedBaseInfra("t3-control-session-bound-").pipe(
+        Layer.provideMerge(factoryEnabledConfig),
+      );
+      const c1Guards = C1Runtime.layerGuardPorts.pipe(Layer.provide(baseInfra));
+      const identityLayer = ProjectRoleStore.steeringIdentityLayer.pipe(Layer.provide(c1Guards));
+      const coordinatorLayer = FactoryCoordinator.layer.pipe(
+        Layer.provide(Layer.mergeAll(baseInfra, c1Guards)),
+      );
+      const upstreamStubs = Layer.merge(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: () => Effect.succeed(null),
+          dispatch: () => Effect.succeed({} as never),
+          interruptThread: () => Effect.succeed({} as never),
+        }),
+        Layer.mock(ProviderInstanceRegistry)({
+          getInstance: () => Effect.succeed({ driverKind: "codex" } as never),
+        }),
+      );
+      const steeringRpcLayer = SteeringRuntime.layerRpc.pipe(
+        Layer.provide(
+          Layer.mergeAll(baseInfra, c1Guards, identityLayer, coordinatorLayer, upstreamStubs),
+        ),
+      );
+      const fullLayer = Layer.mergeAll(baseInfra, c1Guards, identityLayer, steeringRpcLayer);
+
+      return Effect.gen(function* () {
+        const store = yield* ProjectRoleStore.ProjectRoleStore;
+        const identity = yield* SteeringIdentity.SteeringIdentity;
+        const steeringRpc = yield* SteeringRpc.SteeringRpc;
+        const operator = SteeringAuthorId.make("operator:session-bound");
+        yield* store.registerPrincipal({
+          subject: "session:s-operator",
+          actorId: operator,
+          displayName: "Session-bound operator",
+          globalOperator: true,
+        });
+        const session = {
+          sessionId: AuthSessionId.make("s-operator"),
+          subject: "one-time-token",
+          scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+        };
+
+        const before = yield* steeringRpc.getControl({}, session);
+        assert.isTrue(before.canSet);
+        assert.isTrue(before.canLift);
+        const frozen = yield* steeringRpc.setControl(
+          { mode: "freeze", reason: TrimmedNonEmptyString.make("drill") },
+          session,
+        );
+        assert.strictEqual(frozen.mode, "freeze");
+        const lifted = yield* steeringRpc.setControl(
+          { mode: "open", reason: TrimmedNonEmptyString.make("drill over") },
+          session,
+        );
+        assert.strictEqual(lifted.previousMode, "freeze");
+        assert.strictEqual((yield* steeringRpc.getControl({}, session)).setBy, operator);
+
+        const actor = identity.actorOf(session);
+        assert.strictEqual(actor, operator);
+        assert.strictEqual(identity.controlRoleOf(operator), "owner");
+      }).pipe(Effect.provide(fullLayer));
+    },
+  );
+
+  it.effect(
     "R2-S1-02: ws.ts subscribeActivity enforces per-project read_request ACL and denies unregistered or cross-project sessions",
     () => {
       const baseInfra = makeMigratedBaseInfra("t3-r2-s1-02-");
@@ -1372,6 +1454,71 @@ describe("Fable 5.2 Wave B — Production Seam & Cross-Slice Wiring Regressions"
         ).pipe(Stream.take(1), Stream.runCollect);
         assert.strictEqual(items.length, 1);
       }).pipe(Effect.provide(fullLayer));
+    },
+  );
+
+  it.effect(
+    "an open activity stream stops delivering once the member is removed, and says why",
+    () => {
+      const baseInfra = makeMigratedBaseInfra("t3-activity-revoke-");
+      const c1Guards = C1Runtime.layerGuardPorts.pipe(Layer.provide(baseInfra));
+      const coordinatorLayer = FactoryCoordinator.layer.pipe(
+        Layer.provide(Layer.mergeAll(baseInfra, c1Guards)),
+      );
+      const fullLayer = Layer.mergeAll(baseInfra, c1Guards, coordinatorLayer);
+
+      return Effect.gen(function* () {
+        const roles = yield* ProjectRolePort;
+        const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+        const projectId = ProjectId.make("project:activity-revoke");
+        const member = SteeringAuthorId.make("pm:activity-revoke");
+        const requestId = FactoryRequestId.make("req:activity-revoke");
+        yield* roles.setRole({ projectId, actorId: member, role: "pm" });
+        yield* roles.bindRequestProject(requestId, projectId);
+
+        const delivered: string[] = [];
+        const subscribed = yield* Deferred.make<void>();
+        const fiber = yield* subscribeFactoryActivityAuthorized(
+          coordinator,
+          Option.some(roles),
+          { subject: member, scopes: [AuthOrchestrationReadScope] },
+          { requestId },
+        ).pipe(
+          Stream.tap((item) =>
+            Effect.sync(() => delivered.push(item.type)).pipe(
+              Effect.andThen(Deferred.succeed(subscribed, undefined)),
+            ),
+          ),
+          Stream.take(2),
+          Stream.runDrain,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* Deferred.await(subscribed);
+
+        yield* roles.revokeRole({ projectId, actorId: member });
+        yield* coordinator.appendEvent({
+          eventId: FactoryEventId.make("ev:activity-revoke"),
+          requestId,
+          runId: FactoryRunId.make("run:activity-revoke"),
+          stepId: FactoryStepId.make("step:activity-revoke"),
+          attemptId: null,
+          turnEpoch: null,
+          leaseFence: null,
+          emitterId: FactoryEmitterId.make("coordinator:test:activity-revoke"),
+          emitterEpoch: FactoryEmitterEpoch.make(1),
+          sourceSeq: 1,
+          observedAt: 1_000,
+          replayed: false,
+          kind: "action",
+          label: "Edited a file",
+          payload: { type: "action", itemKind: "file_change" },
+        });
+
+        const exit = yield* Fiber.await(fiber);
+        assert.deepStrictEqual(delivered, ["snapshot"]);
+        assert.isTrue(Exit.isFailure(exit));
+        assert.include(String(Exit.isFailure(exit) ? exit.cause : ""), "not_permitted");
+      }).pipe(Effect.scoped, Effect.provide(fullLayer));
     },
   );
 
@@ -1596,4 +1743,61 @@ describe("Fable 5.2 Wave B — Production Seam & Cross-Slice Wiring Regressions"
       }).pipe(Effect.provide(fullLayer));
     },
   );
+
+  it("production verifier runners read reviewed proof from the artifact store", () => {
+    const reviewProof = {
+      get: () => Effect.die("unused"),
+      listByRequest: () => Effect.die("unused"),
+      readBytes: () => Effect.die("unused"),
+    };
+    const options = B2Runtime.productionVerifierRunnersOptions({
+      reviewStore: {
+        listScreenshotAnnotations: () => Effect.die("unused"),
+        recordAnnotationDispositions: () => Effect.die("unused"),
+        getSessionByRequest: () => Effect.die("unused"),
+      },
+      reviewProof,
+      enableWeb: true,
+      enableIos: true,
+      enableAndroid: false,
+      previewDir: undefined,
+    });
+    assert.strictEqual(options.reviewProof, reviewProof);
+  });
 });
+
+it.effect(
+  "C1Runtime.layerGuardPorts signs a member out through EnvironmentAuth when their last project membership is removed",
+  () => {
+    const revoked: Array<string> = [];
+    const auth = Layer.succeed(
+      EnvironmentAuth,
+      EnvironmentAuth.of({
+        listSessions: () =>
+          Effect.succeed([
+            { sessionId: "guest-1", subject: "one-time-token", client: { deviceType: "desktop" } },
+          ]),
+        revokeClient: (sessionId: string) =>
+          Effect.sync(() => {
+            revoked.push(sessionId);
+            return true;
+          }),
+      } as unknown as EnvironmentAuth["Service"]),
+    );
+    const baseInfra = makeMigratedBaseInfra("t3-member-revoke-");
+    const c1Guards = C1Runtime.layerGuardPorts.pipe(Layer.provide(Layer.mergeAll(baseInfra, auth)));
+    return Effect.gen(function* () {
+      const store = yield* ProjectRoleStore.ProjectRoleStore;
+      const projectId = ProjectId.make("proj:member-revoke");
+      const guest = SteeringAuthorId.make("guest");
+      yield* store.registerPrincipal({
+        subject: "session:guest-1",
+        actorId: guest,
+        displayName: "G",
+      });
+      yield* store.setRole({ projectId, actorId: guest, role: "developer" });
+      yield* store.revokeRole({ projectId, actorId: guest });
+      assert.deepStrictEqual(revoked, ["guest-1"]);
+    }).pipe(Effect.provide(Layer.mergeAll(baseInfra, c1Guards)));
+  },
+);

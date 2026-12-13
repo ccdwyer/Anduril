@@ -243,11 +243,46 @@ const migration0004 = Effect.gen(function* () {
   }
 });
 
+const migration0005 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE factory_fleet_wipe_credentials (
+    worker_id TEXT PRIMARY KEY NOT NULL,
+    credential_id TEXT NOT NULL
+  ) WITHOUT ROWID`;
+  const tables = yield* sql`SELECT name FROM sqlite_master WHERE type = 'table'
+    AND name IN ('factory_fleet_revocations', 'factory_fleet_worker_credentials')`;
+  if (tables.length !== 2) return;
+  // Rotation and retirement can share a millisecond. Never guess between legacy credentials.
+  yield* sql`INSERT INTO factory_fleet_wipe_credentials (worker_id, credential_id)
+    SELECT c.worker_id, MIN(c.credential_id)
+    FROM factory_fleet_worker_credentials c JOIN factory_fleet_revocations r
+      ON r.worker_id = c.worker_id AND r.revoked_at_ms = c.revoked_at_ms
+    WHERE c.kind = 'enrollment' GROUP BY c.worker_id HAVING COUNT(*) = 1`;
+});
+
+// Routes created in the app. Env routes still apply and win for the same project and check.
+const migration0006 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE factory_remote_check_routes (
+    project_id TEXT NOT NULL,
+    action_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    capability TEXT NOT NULL,
+    sync_from_coordinator INTEGER NOT NULL DEFAULT 0,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (project_id, action_id)
+  ) WITHOUT ROWID`;
+});
+
 const FLEET_MIGRATIONS = {
   "1_FleetWorkers": migration0001,
   "2_FleetLeases": migration0002,
   "3_WindowsWorkerOs": migration0003,
   "4_RequestScopedLeases": migration0004,
+  "5_WipeCredentials": migration0005,
+  "6_RemoteCheckRoutes": migration0006,
 };
 
 const loader = Migrator.fromRecord(FLEET_MIGRATIONS);

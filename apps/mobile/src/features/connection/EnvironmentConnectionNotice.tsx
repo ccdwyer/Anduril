@@ -4,6 +4,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import {
   connectionErrorText,
+  credentialRefusedNotice,
   type EnvironmentConnectionPhase,
   type EnvironmentConnectionPresentation,
 } from "@t3tools/client-runtime/connection";
@@ -103,6 +104,7 @@ export function EnvironmentConnectionNotice(props: {
   const m = useMessages();
   const isRetrying =
     props.connection.phase === "connecting" || props.connection.phase === "reconnecting";
+  const refused = props.connection.credentialRefused ? credentialRefusedNotice(m) : null;
 
   return (
     <View className="flex-1 items-center justify-center px-8">
@@ -119,21 +121,23 @@ export function EnvironmentConnectionNotice(props: {
         )}
 
         <Text className="text-center text-lg font-t3-bold text-foreground">
-          {noticeTitle(
-            props.connection.phase,
-            props.environmentLabel,
-            props.connection.awaitingApproval === true,
-            m,
-          )}
+          {refused?.title ??
+            noticeTitle(
+              props.connection.phase,
+              props.environmentLabel,
+              props.connection.awaitingApproval === true,
+              m,
+            )}
         </Text>
         <Text className="text-center text-sm leading-normal text-foreground-muted">
-          {noticeDetail(
-            props.connection.phase,
-            props.resource,
-            connectionErrorText(props.connection, m),
-            props.connection.awaitingApproval === true,
-            m,
-          )}
+          {refused?.detail ??
+            noticeDetail(
+              props.connection.phase,
+              props.resource,
+              connectionErrorText(props.connection, m),
+              props.connection.awaitingApproval === true,
+              m,
+            )}
           {props.connection.traceId ? (
             <ConnectionTraceId traceId={props.connection.traceId} />
           ) : null}

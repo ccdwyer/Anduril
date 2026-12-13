@@ -1,12 +1,11 @@
 import {
   AVAILABLE_CONNECTION_STATE,
-  connectionErrorText,
   type ConnectionDiagnosis,
   connectionRoutes,
-  connectionStatusText,
   type EnvironmentConnectionPresentation,
   type EnvironmentPresentation,
   hasRelayRoute,
+  phoneConnectionStatusText,
   presentConnectionDiagnosis,
 } from "@t3tools/client-runtime/connection";
 import type { SupervisorConnectionState } from "@t3tools/client-runtime/connection";
@@ -35,15 +34,12 @@ export function phaseColor(theme: Theme, phase: Phase): string {
   }
 }
 
-/** apps/mobile's environmentStatusText: an unsupported client names its error, others their phase. */
+/** apps/mobile's environmentStatusText. */
 export function environmentStatusText(
   connection: EnvironmentConnectionPresentation,
   resolve: MessageResolver,
 ): string {
-  const error = connectionErrorText(connection, resolve);
-  return connection.phase === "unsupported" && error !== null
-    ? error
-    : connectionStatusText(connection, resolve);
+  return phoneConnectionStatusText(connection, resolve);
 }
 
 export function connectionState(

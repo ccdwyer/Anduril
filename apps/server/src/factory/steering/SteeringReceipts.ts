@@ -337,7 +337,7 @@ const make = Effect.gen(function* () {
             const mayLift =
               named !== null &&
               (send.author === (yield* coordinator.requestPm(send.requestId)) ||
-                send.author === (yield* coordinator.projectOwner(send.requestId)));
+                (yield* coordinator.isProjectOwner(send.requestId, send.author)));
             const lifted =
               named === null || !mayLift
                 ? null

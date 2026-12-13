@@ -15,10 +15,119 @@ import {
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
+import { FACTORY_AUTHORING_WS_METHODS } from "./factoryAuthoring.ts";
+import { FACTORY_COMPLIANCE_WS_METHODS } from "./factoryCompliance.ts";
+import { FACTORY_DECISION_WS_METHODS } from "./factoryDecisionsRpc.ts";
+import { FACTORY_EVIDENCE_WS_METHODS } from "./factoryEvidence.ts";
+import { FACTORY_EXECUTION_WS_METHODS } from "./factoryExecution.ts";
+import { FACTORY_ERROR_WATCH_WS_METHODS } from "./factoryErrorWatch.ts";
+import { FACTORY_FLEET_WS_METHODS } from "./factoryFleet.ts";
+import { FACTORY_IDEATION_WS_METHODS } from "./factoryIdeation.ts";
+import { FACTORY_IDEATION_ROUND_WS_METHODS } from "./factoryIdeationRound.ts";
+import { FACTORY_MOBILE_DELIVERY_WS_METHODS } from "./factoryMobileDelivery.ts";
+import { FACTORY_IMPROVEMENT_WS_METHODS } from "./factoryImprovement.ts";
+import { FACTORY_INTAKE_WS_METHODS } from "./factoryIntake.ts";
+import { FACTORY_LIVE_VIEWING_WS_METHODS } from "./factoryLiveViewing.ts";
+import { FACTORY_MEMORY_WS_METHODS } from "./factoryMemory.ts";
+import { FACTORY_ORG_WS_METHODS } from "./factoryOrg.ts";
+import { FACTORY_PLUGIN_WS_METHODS } from "./factoryPlugins.ts";
+import { FACTORY_PREVIEW_WS_METHODS } from "./factoryPreview.ts";
+import { FACTORY_PROVIDERS_WS_METHODS } from "./factoryProviders.ts";
+import { FACTORY_ROLES_WS_METHODS } from "./factoryRoles.ts";
+import { FACTORY_SNAPSHOT_WS_METHODS } from "./factorySnapshots.ts";
+import { FACTORY_STEERING_WS_METHODS } from "./factorySteeringRpc.ts";
+import { FACTORY_TEMPLATE_WS_METHODS } from "./factoryPromptTemplates.ts";
+import { FACTORY_WORKFLOW_COMP_WS_METHODS } from "./factoryWorkflows.ts";
 import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  // All Factory commands share the server policy. Project and run checks stay in the handlers.
+  [FACTORY_STEERING_WS_METHODS.send]: AuthOrchestrationOperateScope,
+  [FACTORY_STEERING_WS_METHODS.confirm]: AuthOrchestrationOperateScope,
+  [FACTORY_STEERING_WS_METHODS.withdraw]: AuthOrchestrationOperateScope,
+  [FACTORY_STEERING_WS_METHODS.clarify]: AuthOrchestrationOperateScope,
+  [FACTORY_STEERING_WS_METHODS.stop]: AuthOrchestrationOperateScope,
+  [FACTORY_STEERING_WS_METHODS.escalate]: AuthOrchestrationOperateScope,
+  [FACTORY_STEERING_WS_METHODS.releaseStop]: AuthOrchestrationOperateScope,
+  [FACTORY_STEERING_WS_METHODS.setControl]: AuthOrchestrationOperateScope,
+  [FACTORY_EVIDENCE_WS_METHODS.openWaiverDecision]: AuthOrchestrationOperateScope,
+  [FACTORY_EVIDENCE_WS_METHODS.grantException]: AuthOrchestrationOperateScope,
+  [FACTORY_SNAPSHOT_WS_METHODS.setProjectConfig]: AuthOrchestrationOperateScope,
+  [FACTORY_PLUGIN_WS_METHODS.bindProject]: AuthOrchestrationOperateScope,
+  [FACTORY_PLUGIN_WS_METHODS.setEnabled]: AuthOrchestrationOperateScope,
+  [FACTORY_PREVIEW_WS_METHODS.publish]: AuthOrchestrationOperateScope,
+  [FACTORY_PREVIEW_WS_METHODS.reconcile]: AuthOrchestrationOperateScope,
+  [FACTORY_DECISION_WS_METHODS.decide]: AuthOrchestrationOperateScope,
+  [FACTORY_FLEET_WS_METHODS.enrollWorker]: AuthOrchestrationOperateScope,
+  [FACTORY_FLEET_WS_METHODS.updateLabels]: AuthOrchestrationOperateScope,
+  [FACTORY_FLEET_WS_METHODS.drainWorker]: AuthOrchestrationOperateScope,
+  [FACTORY_FLEET_WS_METHODS.resumeWorker]: AuthOrchestrationOperateScope,
+  [FACTORY_FLEET_WS_METHODS.revokeWorker]: AuthOrchestrationOperateScope,
+  [FACTORY_FLEET_WS_METHODS.registerCheck]: AuthOrchestrationOperateScope,
+  [FACTORY_FLEET_WS_METHODS.reissueWorkerSetup]: AuthOrchestrationOperateScope,
+  [FACTORY_FLEET_WS_METHODS.removeCheck]: AuthOrchestrationOperateScope,
+  [FACTORY_FLEET_WS_METHODS.setCheckRoute]: AuthOrchestrationOperateScope,
+  [FACTORY_ROLES_WS_METHODS.setProjectRole]: AuthOrchestrationOperateScope,
+  [FACTORY_ROLES_WS_METHODS.revokeProjectRole]: AuthOrchestrationOperateScope,
+  [FACTORY_INTAKE_WS_METHODS.submitManualPush]: AuthOrchestrationOperateScope,
+  [FACTORY_INTAKE_WS_METHODS.triggerPollNow]: AuthOrchestrationOperateScope,
+  [FACTORY_INTAKE_WS_METHODS.restartWorkItem]: AuthOrchestrationOperateScope,
+  [FACTORY_WORKFLOW_COMP_WS_METHODS.cancelNode]: AuthOrchestrationOperateScope,
+  [FACTORY_AUTHORING_WS_METHODS.saveDraft]: AuthOrchestrationOperateScope,
+  [FACTORY_AUTHORING_WS_METHODS.publishDraft]: AuthOrchestrationOperateScope,
+  [FACTORY_AUTHORING_WS_METHODS.rollbackVersion]: AuthOrchestrationOperateScope,
+  [FACTORY_AUTHORING_WS_METHODS.runDryRun]: AuthOrchestrationOperateScope,
+  [FACTORY_TEMPLATE_WS_METHODS.createTemplateVersion]: AuthOrchestrationOperateScope,
+  [FACTORY_ORG_WS_METHODS.setProjectPolicy]: AuthOrchestrationOperateScope,
+  [FACTORY_ORG_WS_METHODS.rotateCredential]: AuthOrchestrationOperateScope,
+  [FACTORY_ORG_WS_METHODS.revokeCredential]: AuthOrchestrationOperateScope,
+  [FACTORY_ORG_WS_METHODS.setBudgetCap]: AuthOrchestrationOperateScope,
+  [FACTORY_PROVIDERS_WS_METHODS.setDeploymentProviderEnabled]: AuthOrchestrationOperateScope,
+  [FACTORY_COMPLIANCE_WS_METHODS.setRetentionPolicy]: AuthOrchestrationOperateScope,
+  [FACTORY_COMPLIANCE_WS_METHODS.requestArtifactDeletion]: AuthOrchestrationOperateScope,
+  [FACTORY_COMPLIANCE_WS_METHODS.createLegalHold]: AuthOrchestrationOperateScope,
+  [FACTORY_COMPLIANCE_WS_METHODS.releaseLegalHold]: AuthOrchestrationOperateScope,
+  [FACTORY_COMPLIANCE_WS_METHODS.markManualReconciliationComplete]: AuthOrchestrationOperateScope,
+  [FACTORY_MEMORY_WS_METHODS.setProjectRetrievalEnabled]: AuthOrchestrationOperateScope,
+  [FACTORY_MEMORY_WS_METHODS.deleteDecisionFromMemory]: AuthOrchestrationOperateScope,
+  [FACTORY_MEMORY_WS_METHODS.setDecisionProtection]: AuthOrchestrationOperateScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.createDataSplit]: AuthOrchestrationOperateScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.createProposal]: AuthOrchestrationOperateScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.runOfflineEval]: AuthOrchestrationOperateScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.recordOwnerDecision]: AuthOrchestrationOperateScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.startCanary]: AuthOrchestrationOperateScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.rollbackCanary]: AuthOrchestrationOperateScope,
+  [FACTORY_LIVE_VIEWING_WS_METHODS.setProjectEnabled]: AuthOrchestrationOperateScope,
+  [FACTORY_LIVE_VIEWING_WS_METHODS.grantRunViewer]: AuthOrchestrationOperateScope,
+  [FACTORY_LIVE_VIEWING_WS_METHODS.issueViewerGrant]: AuthOrchestrationOperateScope,
+  [FACTORY_LIVE_VIEWING_WS_METHODS.revokeViewer]: AuthOrchestrationOperateScope,
+  [FACTORY_LIVE_VIEWING_WS_METHODS.startSession]: AuthOrchestrationOperateScope,
+  [FACTORY_LIVE_VIEWING_WS_METHODS.authorizeCaptureSource]: AuthOrchestrationOperateScope,
+  [FACTORY_LIVE_VIEWING_WS_METHODS.reportStreamEvent]: AuthOrchestrationOperateScope,
+  [FACTORY_EXECUTION_WS_METHODS.openPr]: AuthOrchestrationOperateScope,
+  [FACTORY_EXECUTION_WS_METHODS.checkPr]: AuthOrchestrationOperateScope,
+  [FACTORY_EXECUTION_WS_METHODS.deliverMergedPr]: AuthOrchestrationOperateScope,
+  [FACTORY_EXECUTION_WS_METHODS.revertRun]: AuthOrchestrationOperateScope,
+  [FACTORY_EXECUTION_WS_METHODS.resumeApprovedRuns]: AuthOrchestrationOperateScope,
+  [FACTORY_EXECUTION_WS_METHODS.settleUnresolvedDispatch]: AuthOrchestrationOperateScope,
+  [FACTORY_EXECUTION_WS_METHODS.rerunCandidateVerification]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.startSession]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.submitAnswers]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.overrideAnswer]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.acceptVersion]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.selectShortPath]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.approveDrafts]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.setYolo]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.setYeet]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_WS_METHODS.submitScreenshotAnnotations]: AuthOrchestrationOperateScope,
+  [FACTORY_IDEATION_ROUND_WS_METHODS.runRound]: AuthOrchestrationOperateScope,
+  [FACTORY_MOBILE_DELIVERY_WS_METHODS.recordReceipt]: AuthOrchestrationOperateScope,
+  // Error watch decisions; the handler also requires a project owner.
+  [FACTORY_ERROR_WATCH_WS_METHODS.decide]: AuthOrchestrationOperateScope,
+  [FACTORY_ERROR_WATCH_WS_METHODS.approveDraft]: AuthOrchestrationOperateScope,
+  [FACTORY_ERROR_WATCH_WS_METHODS.discardDraft]: AuthOrchestrationOperateScope,
+  [FACTORY_ERROR_WATCH_WS_METHODS.reopenDraft]: AuthOrchestrationOperateScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,

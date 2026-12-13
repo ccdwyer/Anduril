@@ -180,7 +180,7 @@ it("swaps the stock composer for the factory composer only while the request is 
 
   // Viewing the root with a child running: no default, the PM picks (only a viewed child is one).
   const pickRoot = async () => {
-    const root = factory.getByRole("radio", { name: "Main agent" });
+    const root = factory.getByRole("radio", { name: "Main agent Codex · step:root" });
     await expect.element(root).toBeInTheDocument();
     (root.element() as HTMLElement).focus();
     await userEvent.keyboard(" ");
@@ -196,9 +196,10 @@ it("swaps the stock composer for the factory composer only while the request is 
   await userEvent.click(factory.getByRole("button", { name: "Steer Main agent" }));
   await vi.waitFor(() => expect(sends.map((send) => send.content)).toEqual(["Fix the header"]));
   expect(sends[0]?.target.stepId).toBe("step:root");
+  expect(sends[0]?.requestId).toBe(thread.id);
   await expect
     .element(factory.getByTestId("factory-command-status"))
-    .toHaveTextContent("Unsent: the factory has not received this yet");
+    .toHaveTextContent("No receipt yet. The factory may already have this correction.");
 
   // Q10: a stock Send that went in during the run shows above the factory composer...
   await userEvent.type(box, "Keep the footer");
@@ -234,4 +235,13 @@ it("swaps the stock composer for the factory composer only while the request is 
       "Lift not finished; the factory keeps retrying1 correction is still held by the freeze",
     );
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+
+  // A builder can have its own upstream root. A correction still belongs to the PM request.
+  const parent = ThreadId.make("pm-chat");
+  connection.set({ ...factoryConnection(parent, true, sends), requestId: parent });
+  await expect.element(box).toHaveValue("Keep the footer");
+  await pickRoot();
+  await userEvent.click(factory.getByRole("button", { name: "Steer Main agent" }));
+  const corrections = sends.filter((send) => send.content === "Keep the footer");
+  expect(corrections.map((send) => send.requestId)).toEqual([parent]);
 });

@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import type * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import type { WorkflowDefinitionStorePort } from "../../d/ports/WorkflowDefinitionStorePort.ts";
 import type { WorkflowInterpreterPort } from "../../d/ports/WorkflowInterpreterPort.ts";
 
 export class WorkflowStarterError extends Schema.TaggedError<WorkflowStarterError>()(
@@ -33,6 +34,7 @@ export class WorkflowStarterError extends Schema.TaggedError<WorkflowStarterErro
 
 export interface StartWorkflowInput {
   readonly runId?: FactoryRunId;
+  readonly fromIntake?: boolean;
   readonly workflowName: string;
   readonly version?: number;
   readonly idempotencyKey: string;
@@ -107,6 +109,7 @@ export class WorkflowStarterPort extends Context.Service<
  * circular Effect layer dependencies (`R2-S2-02`, `R2-S2-03`, `R2-S4-09`).
  */
 export interface WorkflowExecutionDelegate {
+  readonly getVersion?: WorkflowDefinitionStorePort["Service"]["getVersion"];
   readonly resolveEffectiveVersion: (
     projectId: ProjectId,
     workflowId: WorkflowDefId,

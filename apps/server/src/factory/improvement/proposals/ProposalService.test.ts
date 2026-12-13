@@ -107,6 +107,17 @@ const seedClusterAndSplit = Effect.gen(function* () {
     nowMs: 5_000,
   });
 
+  const visible = yield* mining.getClusterRuns(PROJECT_ID, cluster.clusterId);
+  assert.deepStrictEqual(
+    visible.runs.map((run) => run.runId),
+    manifest.proposalFormationRunIds,
+  );
+  assert.strictEqual(visible.cluster.runCount, 2);
+  const refreshed = yield* mining.clusterFailures(PROJECT_ID);
+  assert.deepStrictEqual(refreshed[0]?.sourceRunIds, manifest.proposalFormationRunIds);
+  const listed = yield* mining.listClusters({ projectId: PROJECT_ID });
+  assert.deepStrictEqual(listed[0]?.sourceRunIds, manifest.proposalFormationRunIds);
+  assert.strictEqual(listed[0]?.lastSeenAtMs, 2_000);
   return { cluster, manifest };
 });
 
@@ -219,7 +230,20 @@ describe("ProposalService", () => {
         const { cluster, manifest } = yield* seedClusterAndSplit;
         const proposals = yield* ProposalStorePort;
 
+        const splits = yield* DataSplitPort;
+        yield* splits.createDisjointSplit({
+          projectId: PROJECT_ID,
+          proposalFormationRunIds: [FactoryRunId.make("run-form-1")],
+          heldOutEvalRunIds: [FactoryRunId.make("private-case")],
+          canaryProjectIds: [CANARY_PROJECT_ID],
+        });
         const attackVectors = [
+          {
+            name: "another manifest's holdout in a nested key",
+            targetKind: "workflow_default" as const,
+            targetRef: "workflows/backoff",
+            candidatePatchJson: { overrides: { "private-case": true } },
+          },
           {
             name: "direct held_out_eval fixture targetRef",
             targetKind: "verifier_fixture" as const,

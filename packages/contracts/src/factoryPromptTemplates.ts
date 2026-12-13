@@ -77,6 +77,7 @@ export type FactoryTemplatesGetVersionResult = typeof FactoryTemplatesGetVersion
 export const FactoryTemplatesCreateVersionInput = Schema.Struct({
   projectId: ProjectId,
   templateId: ManagedPromptTemplateId,
+  expectedBaseVersion: Schema.optionalKey(PositiveInt),
   body: TrimmedNonEmptyString,
   note: Schema.optional(Schema.String),
 });

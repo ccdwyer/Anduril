@@ -44,6 +44,9 @@ import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { FactoryTurnHooks } from "../FactoryTurnHooks.ts";
 import { makeFakeProjectRoleStore } from "../c1/fakes/FakeC1Ports.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
+import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
+import { AuditLogPort, type AppendAuditEventInput } from "../e/ports/AuditLogPort.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
 import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
 import * as SteeringRpc from "./SteeringRpc.ts";
@@ -96,6 +99,9 @@ const harness = (
   const dispatched: Array<unknown> = [];
   const firstDispatch = Deferred.makeUnsafe<void>();
   const interrupted: Array<unknown> = [];
+  const projects = new Map<string, ProjectId>();
+  const closed = new Map<string, "archivedAt" | "deletedAt">();
+  const projectOf = (threadId: string) => projects.get(threadId) ?? ProjectId.make("project");
   // Each runs once: while the adapter resolves the thread before an interrupt (Sol R2-5), and
   // while upstream handles the interrupt itself.
   const onShell: { next: Effect.Effect<void> } = { next: Effect.void };
@@ -119,9 +125,18 @@ const harness = (
   const upstream = Layer.merge(
     Layer.mock(ThreadManagement.ThreadManagementService)({
       getThreadRecords: (threadId) =>
-        beforeRecords.pipe(Effect.as({ runs: runsOf(threadId) } as never)),
-      getThreadShell: () =>
-        once(onShell).pipe(Effect.as({ projectId: ProjectId.make("project") } as never)),
+        beforeRecords.pipe(
+          Effect.as({
+            thread: {
+              projectId: projectOf(threadId),
+              archivedAt: closed.get(threadId) === "archivedAt" ? DateTime.makeUnsafe(0) : null,
+              deletedAt: closed.get(threadId) === "deletedAt" ? DateTime.makeUnsafe(0) : null,
+            },
+            runs: runsOf(threadId),
+          } as never),
+        ),
+      getThreadShell: (threadId) =>
+        once(onShell).pipe(Effect.as({ projectId: projectOf(threadId) } as never)),
       dispatch: (command) =>
         Effect.sync(() => void dispatched.push(command)).pipe(
           Effect.andThen(Deferred.succeed(firstDispatch, undefined)),
@@ -145,7 +160,16 @@ const harness = (
         } as never),
     }),
   );
-  return { dispatched, firstDispatch, interrupted, onShell, onInterrupt, upstream };
+  return {
+    dispatched,
+    firstDispatch,
+    interrupted,
+    onShell,
+    onInterrupt,
+    upstream,
+    projects,
+    closed,
+  };
 };
 
 const layerWith = (
@@ -250,6 +274,33 @@ it.effect("lists the root and running children with the harness's own capabiliti
   }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
 });
 
+it.effect.each(["archivedAt", "deletedAt"] as const)(
+  "omits a closed child (%s) even before its attempt is retired, keeping prior receipts",
+  (field) => {
+    const { upstream, closed } = harness();
+    return Effect.gen(function* () {
+      const rpc = yield* SteeringRpc.SteeringRpc;
+      yield* seed;
+      yield* rpc.send(sendTo("command:prior"), alice);
+      closed.set(child.thread, field);
+      const state = yield* rpc.getComposerState({ requestId }, alice);
+      assert.deepEqual(
+        state.targets.map((target) => target.threadId),
+        [root.thread],
+      );
+      assert.equal(state.receipts[0]?.commandId, "command:prior");
+      if (field === "archivedAt") {
+        closed.delete(child.thread);
+        const restored = yield* rpc.getComposerState({ requestId }, alice);
+        assert.deepEqual(
+          restored.targets.map((target) => target.threadId),
+          [root.thread, child.thread],
+        );
+      }
+    }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+  },
+);
+
 it.effect(
   "a non-author non-owner cannot resolve and a non-PM cannot Stop; the owner and PM can",
   () => {
@@ -333,6 +384,7 @@ const writes = {
   releaseStop: (rpc, session) => rpc.releaseStop({ stopCommandId: x }, session),
   setControl: (rpc, session) =>
     rpc.setControl({ mode: "freeze", reason: TrimmedNonEmptyString.make("drill") }, session),
+  getControl: null,
 } satisfies Record<keyof typeof FACTORY_STEERING_WS_METHODS, Write | null>;
 const mcp: Session = { subject: "mcp-client", scopes: operate };
 const readOnly: Session = { subject: "desktop", scopes: [AuthOrchestrationReadScope] };
@@ -959,6 +1011,148 @@ const stopChild = (commandId: string) => ({
   commandId: CommandId.make(commandId),
   requestId,
   stepId: childStep,
+});
+
+it.effect("the request's submitting PM controls Stop even when a teammate sorts first", () => {
+  const { upstream, interrupted, onShell, projects } = harness();
+  const roles = ProjectRoleStore.layer.pipe(Layer.provide(Sqlite.layerMemory), Layer.orDie);
+  const identity = ProjectRoleStore.steeringIdentityLayer.pipe(Layer.provide(roles));
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const store = yield* ProjectRoleStore.ProjectRoleStore;
+    const port = yield* ProjectRolePort;
+    const projectId = ProjectId.make("project");
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed;
+    yield* runFactoryExecutionMigrations();
+    for (const [session, id, role] of [
+      [alice, "pm:alice", "pm"],
+      [bob, "pm:bob", "pm"],
+      [olga, "owner:olga", "owner"],
+    ] as const) {
+      const actorId = SteeringAuthorId.make(id);
+      yield* store.registerPrincipal({ subject: session.subject, actorId, displayName: id });
+      yield* port.setRole({ projectId, actorId, role });
+    }
+    yield* port.bindRequestProject(requestId, projectId);
+    yield* sql`INSERT INTO factory_execution_correlations
+      (correlation_id, project_id, request_id, pm_actor_id, created_at_ms, updated_at_ms)
+      VALUES ('correlation', ${projectId}, ${requestId}, 'pm:bob', 0, 0)`;
+    const teammate = yield* rpc.getComposerState({ requestId }, alice);
+    assert.strictEqual(teammate.author, "pm:alice");
+    assert.isFalse(teammate.canStop);
+    assert.isTrue((yield* rpc.getComposerState({ requestId }, bob)).canStop);
+    assert.isTrue((yield* rpc.getComposerState({ requestId }, olga)).canStop);
+    projects.set(child.thread, ProjectId.make("another-project"));
+    const moved = yield* rpc.getComposerState({ requestId }, bob);
+    assert.deepEqual(
+      moved.targets.map((target) => target.threadId),
+      [root.thread],
+    );
+    projects.delete(child.thread);
+    const restored = yield* rpc.getComposerState({ requestId }, bob);
+    assert.deepEqual(
+      restored.targets.map((target) => target.threadId),
+      [root.thread, child.thread],
+    );
+    const other = yield* Effect.result(rpc.stop(stopChild("stop:other"), alice));
+    assert.isEmpty(interrupted);
+    assert.strictEqual(other._tag === "Failure" && other.failure.reason, "not_permitted");
+    const stop = stopChild("stop:submitter");
+    assert.strictEqual((yield* rpc.stop(stop, bob)).state, "delivered");
+    assert.lengthOf(interrupted, 1);
+    const release = { stopCommandId: stop.commandId };
+    assert.strictEqual(
+      (yield* Effect.flip(rpc.releaseStop(release, alice))).reason,
+      "not_permitted",
+    );
+    const send = yield* rpc.send({ ...sendTo("send:other"), releasesStop: stop.commandId }, alice);
+    assert.strictEqual(send.stopRelease?.outcome, "not_permitted");
+    yield* port.revokeRole({ projectId, actorId: SteeringAuthorId.make("pm:bob"), role: "pm" });
+    assert.strictEqual((yield* Effect.flip(rpc.releaseStop(release, bob))).reason, "not_permitted");
+    assert.strictEqual(
+      (yield* Effect.flip(rpc.releaseStop(release, alice))).reason,
+      "not_permitted",
+    );
+    assert.strictEqual((yield* rpc.releaseStop(release, olga)).outcome, "released");
+    const submitter = { projectId, actorId: SteeringAuthorId.make("pm:bob"), role: "pm" as const };
+    yield* port.setRole(submitter);
+    yield* TestClock.adjust("1 second");
+    onShell.next = port.revokeRole(submitter).pipe(Effect.orDie, Effect.asVoid);
+    const late = yield* rpc.stop(stopChild("stop:revoked"), bob);
+    assert.lengthOf(interrupted, 1, "a revocation during thread lookup must prevent the interrupt");
+    assert.strictEqual(late.state, "failed");
+    assert.strictEqual((yield* holdsOf)[0]?.state, "released");
+  }).pipe(Effect.provide(layerWith(identity, upstream).pipe(Layer.provideMerge(roles))));
+});
+
+it.effect("a second project owner can stop and release until their ownership is revoked", () => {
+  const { upstream, interrupted } = harness();
+  const roles = ProjectRoleStore.layer.pipe(Layer.provide(Sqlite.layerMemory), Layer.orDie);
+  const identity = ProjectRoleStore.steeringIdentityLayer.pipe(Layer.provide(roles));
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    const store = yield* ProjectRoleStore.ProjectRoleStore;
+    const projectId = ProjectId.make("project");
+    yield* seed;
+    for (const [session, id] of [
+      [alice, "owner:alice"],
+      [olga, "owner:olga"],
+    ] as const) {
+      const actorId = SteeringAuthorId.make(id);
+      yield* store.registerPrincipal({ subject: session.subject, actorId, displayName: id });
+      yield* store.setRole({ projectId, actorId, role: "owner" });
+    }
+    yield* store.bindRequestProject(requestId, projectId);
+    assert.isTrue((yield* rpc.getComposerState({ requestId }, olga)).canStop);
+    const first = stopChild("stop:first-owner");
+    yield* rpc.stop(first, alice);
+    assert.strictEqual(
+      (yield* Effect.flip(rpc.escalate({ commandId: first.commandId }, olga))).reason,
+      "not_blocked",
+    );
+    assert.strictEqual(
+      (yield* rpc.releaseStop({ stopCommandId: first.commandId }, olga)).outcome,
+      "released",
+    );
+    yield* TestClock.adjust("1 second");
+    const second = stopChild("stop:second-owner");
+    assert.strictEqual((yield* rpc.stop(second, olga)).state, "delivered");
+    const send = yield* rpc.send({ ...sendTo("send:owner"), releasesStop: second.commandId }, olga);
+    assert.strictEqual(send.stopRelease?.outcome, "released");
+    const command = sendTo("send:blocked");
+    yield* rpc.send(command, alice);
+    yield* block(command.commandId);
+    const blocked = { commandId: command.commandId };
+    assert.strictEqual((yield* rpc.escalate(blocked, olga)).recipient, "owner:alice");
+    assert.isFalse((yield* rpc.withdraw(blocked, olga)).alreadyDone);
+    yield* TestClock.adjust("1 second");
+    const last = stopChild("stop:before-demotion");
+    assert.strictEqual((yield* rpc.stop(last, olga)).state, "delivered");
+    const guard = yield* SteeringStopHolds.SteeringStopHolds;
+    yield* TestClock.adjust("30 seconds");
+    assert.equal(yield* guard.sweep, 1);
+    const member = { projectId, actorId: SteeringAuthorId.make("owner:olga") };
+    yield* store.setRole({ ...member, role: "developer" });
+    yield* store.revokeRole({ ...member, role: "owner" });
+    const state = yield* rpc.getComposerState({ requestId }, olga);
+    assert.strictEqual(state.author, member.actorId);
+    assert.isFalse(state.canStop);
+    assert.equal(state.stopHolds[0]?.state, "not_holding");
+    assert.equal(
+      (yield* rpc.escalate({ commandId: last.commandId }, olga)).recipient,
+      "owner:alice",
+    );
+    assert.isTrue(state.stopHolds[0]?.canEscalate);
+    assert.isFalse((yield* rpc.getComposerState({ requestId }, olga)).stopHolds[0]?.canEscalate);
+    assert.strictEqual((yield* Effect.flip(rpc.escalate(blocked, olga))).reason, "not_permitted");
+    assert.strictEqual((yield* Effect.flip(rpc.withdraw(blocked, olga))).reason, "not_permitted");
+    assert.strictEqual(
+      (yield* Effect.flip(rpc.stop(stopChild("stop:revoked"), olga))).reason,
+      "not_permitted",
+    );
+    assert.lengthOf(interrupted, 3);
+  }).pipe(Effect.provide(layerWith(identity, upstream).pipe(Layer.provideMerge(roles))));
 });
 
 it.effect("records who changed the control mode, and from which session (Q9)", () => {
@@ -2287,7 +2481,7 @@ const clearedOf = Effect.gen(function* () {
 });
 
 it.effect("a failed Stop is listed until a newer Stop on its step (Fable 04:19)", () => {
-  const { upstream, onInterrupt } = harness();
+  const { upstream, onInterrupt, interrupted } = harness();
   return Effect.gen(function* () {
     const rpc = yield* SteeringRpc.SteeringRpc;
     const guard = yield* SteeringStopHolds.SteeringStopHolds;
@@ -2303,8 +2497,66 @@ it.effect("a failed Stop is listed until a newer Stop on its step (Fable 04:19)"
     assert.deepEqual(yield* failedOf, []);
     assert.deepEqual(yield* clearedOf, [["stop:first", "newer_stop"]]);
     assert.include(yield* stopLabels, "Failed Stop closed: a newer Stop was sent");
+    yield* rpc.releaseStop({ stopCommandId: CommandId.make("stop:second") }, alice);
+    const replay = yield* rpc.stop(stopChild("stop:first"), alice);
+    assert.lengthOf(interrupted, 1, "replaying a superseded Stop must not interrupt again");
+    assert.equal(replay.state, "failed");
+    assert.deepEqual(yield* failedOf, []);
   }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
 });
+
+it.effect("drops an obsolete interrupt if another Stop was released during thread lookup", () => {
+  const { upstream, onShell, interrupted } = harness();
+  return Effect.gen(function* () {
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    yield* seed;
+    const old = stopChild("stop:old");
+    const next = stopChild("stop:next");
+    const pause = yield* pauseAtShell(onShell);
+    const pending = yield* Effect.forkChild(rpc.stop(old, alice));
+    yield* Deferred.await(pause.reached);
+    yield* TestClock.adjust("1 second");
+    yield* rpc.stop(next, olga);
+    yield* rpc.releaseStop({ stopCommandId: next.commandId }, olga);
+    yield* Deferred.succeed(pause.release, undefined);
+    const result = yield* Fiber.join(pending);
+    assert.lengthOf(interrupted, 1);
+    assert.equal(result.state, "failed");
+    assert.deepEqual(yield* failedOf, []);
+    assert.deepEqual(
+      (yield* holdsOf).map((hold) => hold.state),
+      ["released"],
+    );
+  }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+});
+
+it.effect.each(["holding", "released"] as const)(
+  "a late interrupt cannot replace a newer Stop or undo its release (%s)",
+  (state) => {
+    const { upstream, onInterrupt } = harness();
+    return Effect.gen(function* () {
+      const rpc = yield* SteeringRpc.SteeringRpc;
+      yield* seed;
+      const older = stopChild("stop:z");
+      const newer = stopChild("stop:a");
+      onInterrupt.next = Effect.gen(function* () {
+        yield* TestClock.adjust("1 second");
+        yield* rpc.stop(newer, olga);
+        if (state === "released") yield* rpc.releaseStop({ stopCommandId: newer.commandId }, olga);
+        yield* TestClock.adjust("1 second");
+      }).pipe(Effect.orDie);
+      assert.equal((yield* rpc.stop(older, alice)).state, "delivered");
+      assert.deepEqual(
+        (yield* holdsOf).map((hold) => [hold.commandId, hold.state]),
+        [[newer.commandId, state]],
+      );
+      assert.deepEqual(yield* rpc.releaseStop({ stopCommandId: older.commandId }, alice), {
+        outcome: "stale",
+        heldBy: state === "holding" ? newer.commandId : null,
+      });
+    }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+  },
+);
 
 it.effect("a Stop failing after a newer Stop was received opens no notice (Sol H1)", () => {
   const { upstream, onInterrupt } = harness();
@@ -2600,35 +2852,68 @@ it.effect("a second call for a Stop in progress shares its outcome, failed (Sol 
   }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
 });
 
-it.effect("a second call for a Stop in progress shares its outcome, delivered (Sol D2)", () => {
-  const { upstream, onShell, interrupted } = harness();
+it.effect.each(["lookup", "interrupt"] as const)(
+  "a second call for a Stop in progress shares its outcome, delivered during %s (Sol D2)",
+  (phase) => {
+    const { upstream, onShell, onInterrupt, interrupted } = harness();
+    return Effect.gen(function* () {
+      const rpc = yield* SteeringRpc.SteeringRpc;
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      const hooks = yield* FactoryTurnHooks;
+      yield* seed;
+      yield* rpc.send(sendTo("command:queued"), alice);
+      const pause = yield* pauseAtShell(phase === "lookup" ? onShell : onInterrupt);
+      const first = yield* Effect.forkChild(rpc.stop(stopChild("stop:held"), alice));
+      yield* Deferred.await(pause.reached);
+      const second = yield* Effect.forkChild(rpc.stop(stopChild("stop:held"), alice));
+      yield* Effect.yieldNow;
+      // The turn ends while the one try is pending.
+      const turnEnd = {
+        attemptId: child.attempt,
+        turnEpoch: 1 as never,
+        reason: "completed" as const,
+      };
+      yield* coordinator.endTurn(turnEnd);
+      yield* hooks.turnEnded(turnEnd);
+      yield* Deferred.succeed(pause.release, undefined);
+      const [one, two] = [yield* Fiber.join(first), yield* Fiber.join(second)];
+      assert.deepEqual(one, two);
+      assert.lengthOf(interrupted, phase === "lookup" ? 0 : 1);
+      assert.equal(yield* settledByOf("stop:held"), "turn_end");
+      assert.deepEqual(yield* stopTypes, ["stop.delivered"]);
+      assert.deepEqual(yield* continuedOrFailed, []);
+      assert.equal((yield* receiptOf("command:queued"))?.status.stoppedBy, "stop:held");
+      assert.equal((yield* holdsOf)[0]?.state, "holding");
+    }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
+  },
+);
+
+it.effect("a delayed Stop leaves the next turn to the hold guard before the end hook runs", () => {
+  const { upstream, interrupted, onShell } = harness();
   return Effect.gen(function* () {
     const rpc = yield* SteeringRpc.SteeringRpc;
     const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
-    const hooks = yield* FactoryTurnHooks;
+    const guard = yield* SteeringStopHolds.SteeringStopHolds;
     yield* seed;
-    yield* rpc.send(sendTo("command:queued"), alice);
-    const pause = yield* pauseAtShell(onShell);
-    const first = yield* Effect.forkChild(rpc.stop(stopChild("stop:held"), alice));
-    yield* Deferred.await(pause.reached);
-    const second = yield* Effect.forkChild(rpc.stop(stopChild("stop:held"), alice));
-    yield* Effect.yieldNow;
-    // The turn ends while the one try is pending.
-    const turnEnd = {
+    const ended = {
       attemptId: child.attempt,
       turnEpoch: 1 as never,
       reason: "completed" as const,
     };
-    yield* coordinator.endTurn(turnEnd);
-    yield* hooks.turnEnded(turnEnd);
-    yield* Deferred.succeed(pause.release, undefined);
-    const [one, two] = [yield* Fiber.join(first), yield* Fiber.join(second)];
-    assert.deepEqual(one, two);
+    onShell.next = coordinator
+      .endTurn(ended)
+      .pipe(
+        Effect.andThen(coordinator.beginTurn(child.attempt, "provider-turn:next")),
+        Effect.asVoid,
+        Effect.orDie,
+      );
+    assert.equal((yield* rpc.stop(stopChild("stop:delayed"), alice)).state, "delivered");
+    assert.lengthOf(interrupted, 0);
+    assert.equal(yield* settledByOf("stop:delayed"), "turn_end");
+    yield* (yield* FactoryTurnHooks).turnEnded(ended);
+    assert.equal(yield* guard.sweep, 1);
+    assert.equal(yield* guard.sweep, 0);
     assert.lengthOf(interrupted, 1);
-    assert.deepEqual(yield* stopTypes, ["stop.delivered"]);
-    assert.deepEqual(yield* continuedOrFailed, []);
-    assert.equal((yield* receiptOf("command:queued"))?.status.stoppedBy, "stop:held");
-    assert.equal((yield* holdsOf)[0]?.state, "holding");
   }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
 });
 
@@ -2751,9 +3036,15 @@ it.effect("shows unconfirmed continuations and a withdrawal that came too late",
 it.effect(
   "R2-S1-01: enforces ProjectRolePort isolation across all SteeringRpc methods and restricts setControl to globalOperator",
   () => {
-    const { upstream } = harness();
+    let duringLookup = Effect.void;
+    const { upstream, projects, dispatched } = harness(
+      0,
+      Effect.suspend(() => duringLookup),
+    );
     const roleStore = makeFakeProjectRoleStore();
     const projectA = ProjectId.make("proj:steer-a");
+    projects.set(root.thread, projectA);
+    projects.set(child.thread, projectA);
     const projectB = ProjectId.make("proj:steer-b");
     const pmAlpha = SteeringAuthorId.make("pm:alpha");
     const pmBeta = SteeringAuthorId.make("pm:beta");
@@ -2816,8 +3107,55 @@ it.effect(
       // Project A owner CAN read state and send.
       const alphaState = yield* rpc.getComposerState({ requestId }, alphaSession);
       assert.strictEqual(alphaState.author, pmAlpha);
+      assert.deepStrictEqual(
+        alphaState.targets.map((target) => target.stepId),
+        [stepOf(root.thread), childStep],
+      );
+      const builder = FactoryRequestId.make(`factory:${"a".repeat(64)}`);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO factory_thread_roles
+        (thread_id,role,request_key,root_thread_id,creation_path,written_by,written_at)
+        VALUES (${builder},'builder',${requestId},${builder},'server/root','test',0)`;
+      const direct = yield* rpc.getComposerState({ requestId: builder }, alphaSession);
+      assert.strictEqual(direct.requestId, requestId);
+      assert.isTrue(direct.active);
+      assert.deepStrictEqual(direct.targets, alphaState.targets);
+      const observerRole = { projectId: projectA, actorId: pmBeta, role: "gate_approver" as const };
+      yield* roleStore.service.setRole(observerRole);
+      const observer = yield* rpc.getComposerState({ requestId: builder }, betaSession);
+      assert.deepStrictEqual(observer.targets, alphaState.targets);
+      assert.isNull(observer.author);
+      assert.equal(
+        (yield* Effect.flip(rpc.send(sendTo("cmd:observer"), betaSession))).reason,
+        "not_permitted",
+      );
+      yield* roleStore.service.setRole({ ...observerRole, role: "pm" });
+      assert.equal((yield* rpc.getComposerState({ requestId }, betaSession)).author, pmBeta);
+      duringLookup = roleStore.service
+        .revokeRole({ ...observerRole, role: "pm" })
+        .pipe(Effect.orDie, Effect.asVoid);
+      const demoted = yield* rpc.getComposerState({ requestId }, betaSession);
+      assert.isNull(demoted.author);
+      assert.isFalse(demoted.canStop);
+      yield* roleStore.service.setRole({ ...observerRole, role: "pm" });
+      const revoked = yield* rpc.send(sendTo("cmd:late-revocation"), betaSession);
+      assert.isEmpty(dispatched, "access was revoked while the target was loading");
+      assert.strictEqual(revoked.deliveryState, "blocked");
+      duringLookup = roleStore.service.revokeRole(observerRole).pipe(Effect.orDie, Effect.asVoid);
+      const lostAccess = yield* Effect.result(
+        rpc.getComposerState({ requestId: builder }, betaSession),
+      );
+      duringLookup = Effect.void;
+      assert.isTrue(
+        lostAccess._tag === "Failure" && lostAccess.failure.message.includes("not_permitted"),
+      );
+      if (lostAccess._tag === "Failure") assert.notInclude(lostAccess.failure.message, requestId);
+      const refused = yield* Effect.flip(rpc.getComposerState({ requestId: builder }, betaSession));
+      assert.include(refused.message, "not_permitted");
+      assert.notInclude(refused.message, requestId);
       const sent = yield* rpc.send(sendTo("cmd:alpha-ok"), alphaSession);
       assert.strictEqual(sent.commandId, "cmd:alpha-ok");
+      assert.lengthOf(dispatched, 1);
 
       // Project B PM cannot withdraw, confirm, clarify, or escalate Project A's command.
       assert.strictEqual(
@@ -2860,5 +3198,136 @@ it.effect(
       assert.isTrue(globalFreeze.changed);
       assert.strictEqual(globalFreeze.mode, "freeze");
     }).pipe(Effect.provide(fullLayer));
+  },
+);
+
+it.effect("shows everyone the control and who set it; only a global operator may change it", () => {
+  const { upstream } = harness();
+  const roleStore = makeFakeProjectRoleStore();
+  const project = ProjectId.make("proj:control");
+  const owner = { subject: "user:owner", scopes: operate };
+  const pm = { subject: "user:pm", scopes: operate };
+  const operator = { subject: "user:operator", scopes: operate };
+  const fullLayer = layerWith(SteeringIdentity.layer, upstream).pipe(
+    Layer.provideMerge(Layer.succeed(ProjectRolePort, roleStore.service)),
+  );
+  return Effect.gen(function* () {
+    roleStore.registerPrincipal({
+      subject: owner.subject,
+      actorId: SteeringAuthorId.make("owner:p"),
+      displayName: "Pat Owner",
+    });
+    roleStore.registerPrincipal({
+      subject: pm.subject,
+      actorId: SteeringAuthorId.make("pm:p"),
+      displayName: "Pia PM",
+    });
+    roleStore.registerPrincipal({
+      subject: operator.subject,
+      actorId: SteeringAuthorId.make("op:global"),
+      displayName: "Olu Operator",
+      globalOperator: true,
+    });
+    yield* roleStore.service.setRole({
+      projectId: project,
+      actorId: SteeringAuthorId.make("owner:p"),
+      role: "owner",
+    });
+    yield* roleStore.service.setRole({
+      projectId: project,
+      actorId: SteeringAuthorId.make("pm:p"),
+      role: "pm",
+    });
+    const rpc = yield* SteeringRpc.SteeringRpc;
+    yield* seed;
+    const open = {
+      mode: "open" as const,
+      setBy: null,
+      setByName: null,
+      setAtMs: null,
+      reason: null,
+      liftableBy: "global_operator" as const,
+    };
+    assert.deepEqual(yield* rpc.getControl({}, operator), { ...open, canSet: true, canLift: true });
+    for (const session of [owner, pm, readOnly]) {
+      assert.deepEqual(yield* rpc.getControl({}, session), {
+        ...open,
+        canSet: false,
+        canLift: false,
+      });
+    }
+    for (const session of [owner, pm]) {
+      const refused = yield* Effect.flip(
+        rpc.setControl({ mode: "drain", reason: TrimmedNonEmptyString.make("try") }, session),
+      );
+      assert.strictEqual(refused.reason, "not_permitted");
+    }
+    yield* rpc.setControl(
+      { mode: "freeze", reason: TrimmedNonEmptyString.make("bad deploy") },
+      operator,
+    );
+    const frozen = yield* rpc.getControl({}, pm);
+    assert.include(frozen, {
+      mode: "freeze" as const,
+      setBy: SteeringAuthorId.make("op:global"),
+      reason: "bad deploy",
+      liftableBy: "global_operator" as const,
+      canSet: false,
+    });
+    assert.isNumber(frozen.setAtMs);
+    const refusedRead = yield* Effect.flip(
+      rpc.getControl({}, { subject: "user:none", scopes: [] }),
+    );
+    assert.strictEqual(refusedRead.message, "not_permitted");
+  }).pipe(Effect.provide(fullLayer));
+});
+
+it.effect(
+  "where project roles are off, the environment owner may lift and the lead only tighten",
+  () => {
+    const { upstream } = harness();
+    return Effect.gen(function* () {
+      const rpc = yield* SteeringRpc.SteeringRpc;
+      yield* seed;
+      const access = (control: { readonly canSet: boolean; readonly canLift: boolean }) => [
+        control.canSet,
+        control.canLift,
+      ];
+      assert.deepEqual(access(yield* rpc.getControl({}, olga)), [true, true]);
+      assert.deepEqual(access(yield* rpc.getControl({}, alice)), [true, false]);
+      assert.deepEqual(access(yield* rpc.getControl({}, bob)), [false, false]);
+      const audited: AppendAuditEventInput[] = [];
+      const audit = AuditLogPort.of({
+        append: (event) =>
+          Effect.sync(() => {
+            audited.push(event);
+            return { ...event, seq: audited.length, createdAtMs: 0 } as never;
+          }),
+        query: () => Effect.succeed([]),
+        verifyHashChain: () =>
+          Effect.succeed({ valid: true, checkedCount: 0, brokenAtSeq: null, reason: null }),
+      });
+      yield* rpc
+        .setControl({ mode: "drain", reason: TrimmedNonEmptyString.make("drill") }, alice)
+        .pipe(Effect.provideService(AuditLogPort, audit));
+      assert.deepEqual(
+        audited.map(({ actorId, category, entityId }) => ({ actorId, category, entityId })),
+        [{ actorId: "pm:alice", category: "command", entityId: "factory-control" }],
+      );
+      assert.include(yield* rpc.getControl({}, bob), {
+        mode: "drain" as const,
+        setBy: SteeringAuthorId.make("pm:alice"),
+        reason: "drill",
+        liftableBy: "environment_owner" as const,
+      });
+      const lift = yield* Effect.flip(
+        rpc
+          .setControl({ mode: "open", reason: TrimmedNonEmptyString.make("lift") }, alice)
+          .pipe(Effect.provideService(AuditLogPort, audit)),
+      );
+      assert.strictEqual(lift.reason, "loosen_needs_owner");
+      assert.strictEqual((yield* rpc.getControl({}, bob)).mode, "drain");
+      assert.lengthOf(audited, 1);
+    }).pipe(Effect.provide(layerWith(twoPrincipals, upstream)));
   },
 );

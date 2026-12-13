@@ -33,6 +33,7 @@ import {
   type DeleteArtifactResult,
 } from "../../b2/ports/ArtifactStorePort.ts";
 import { LeaseFenceVerifierPort } from "../../c1/ports/LeaseFenceVerifierPort.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts";
 import { DeletionHooksPort } from "../../e/ports/RetentionDeletionPort.ts";
 
@@ -90,6 +91,7 @@ interface ArtifactRow {
   readonly content_sha256: string;
   readonly intent_revision: number;
   readonly viewers_json: string;
+  readonly restricted_viewers_json: string | null;
   readonly kind: VerificationArtifactKind;
   readonly mime_type: string;
   readonly bytes: number;
@@ -158,6 +160,27 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
   const constructedLeaseFenceVerifier = yield* Effect.serviceOption(LeaseFenceVerifierPort);
   const constructedBlobBackend = yield* Effect.serviceOption(BlobStorageBackendPort);
   const constructedDeletionHooks = yield* Effect.serviceOption(DeletionHooksPort);
+  const constructedRoles = yield* Effect.serviceOption(ProjectRolePort);
+
+  // Production always provides roles. A bare layer falls back to the recorded list, never wider.
+  const mayRead = Effect.fn("ArtifactStore.mayRead")(function* (
+    row: ArtifactRow,
+    viewer: SteeringAuthorId,
+  ) {
+    const roles = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedRoles,
+    );
+    if (Option.isNone(roles)) return decodeViewersJson(row.viewers_json).includes(viewer);
+    if (
+      row.restricted_viewers_json !== null &&
+      !decodeViewersJson(row.restricted_viewers_json).includes(viewer)
+    )
+      return false;
+    return yield* roles.value
+      .canAccessRequest(viewer, FactoryRequestId.make(row.request_id), "read_artifact")
+      .pipe(Effect.orElseSucceed(() => false));
+  });
   const blobLifecycleLock = yield* Semaphore.make(1);
 
   const storeError = (artifactId?: string) => (cause: unknown) =>
@@ -193,20 +216,17 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
     }
     const destPath = safeBlobPath(sha256);
     yield* fs.makeDirectory(evidenceDir, { recursive: true });
-    const exists = yield* fs.exists(destPath);
-    if (exists) return;
-    const tmpPath = path.join(evidenceDir, `.tmp-${sha256}-${NodeCrypto.randomUUID()}`);
-    yield* fs.writeFile(tmpPath, bytes);
-    yield* fs.rename(tmpPath, destPath).pipe(
-      Effect.catch(() =>
-        // Another writer may have raced to write the identical content-addressed blob.
-        Effect.gen(function* () {
-          yield* fs.remove(tmpPath, { force: true }).pipe(Effect.ignore);
-          if (!(yield* fs.exists(destPath))) {
-            yield* fs.writeFile(destPath, bytes);
-          }
-        }),
+    const existing = yield* fs.readFile(destPath).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.undefined,
       ),
+    );
+    if (existing && sha256Hex(existing) === sha256) return;
+    const tmpPath = path.join(evidenceDir, `.tmp-${sha256}-${NodeCrypto.randomUUID()}`);
+    yield* fs.writeFile(tmpPath, bytes).pipe(
+      Effect.andThen(fs.rename(tmpPath, destPath)),
+      Effect.onError(() => fs.remove(tmpPath, { force: true }).pipe(Effect.ignore)),
     );
   });
 
@@ -247,31 +267,35 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
       }
 
       // S1-10: Reject ambient snapshot frame bytes by SHA-256 regardless of artifactId prefix.
-      const snapshotsTable = yield* sql<{ readonly name: string }>`
-        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_snapshots'
-      `.pipe(Effect.mapError(storeError(input.artifactId)));
-      if (snapshotsTable.length > 0) {
-        const [matchingSnapshot] = yield* sql<{ readonly snapshot_id: string }>`
-          SELECT snapshot_id
-          FROM factory_snapshots
-          WHERE (request_id = ${input.requestId} OR run_id = ${input.runId})
-            AND frame_sha256 = ${actualSha}
-          LIMIT 1
+      const checkCapture = Effect.gen(function* () {
+        const snapshotsTable = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_snapshots'
         `.pipe(Effect.mapError(storeError(input.artifactId)));
-        if (matchingSnapshot !== undefined) {
-          return yield* new ArtifactStoreError({
-            reason: "ambient_snapshot_forbidden",
-            ...(input.artifactId === undefined ? {} : { artifactId: input.artifactId }),
-            message: `Content SHA-256 ${actualSha} matches ambient snapshot ${matchingSnapshot.snapshot_id} and cannot be recorded as verification proof.`,
-          });
+        if (snapshotsTable.length > 0) {
+          const [matchingSnapshot] = yield* sql<{ readonly snapshot_id: string }>`
+            SELECT snapshot_id
+            FROM factory_snapshots
+            WHERE (request_id = ${input.requestId} OR run_id = ${input.runId})
+              AND frame_sha256 = ${actualSha}
+            LIMIT 1
+          `.pipe(Effect.mapError(storeError(input.artifactId)));
+          if (matchingSnapshot !== undefined) {
+            return yield* new ArtifactStoreError({
+              reason: "ambient_snapshot_forbidden",
+              ...(input.artifactId === undefined ? {} : { artifactId: input.artifactId }),
+              message: `Content SHA-256 ${actualSha} matches ambient snapshot ${matchingSnapshot.snapshot_id} and cannot be recorded as verification proof.`,
+            });
+          }
         }
-      }
+      });
+      yield* checkCapture;
 
       const leaseFenceVerifier = Option.orElse(
         yield* Effect.serviceOption(LeaseFenceVerifierPort),
         () => constructedLeaseFenceVerifier,
       );
-      if (Option.isSome(leaseFenceVerifier)) {
+      const verifyLease = Effect.gen(function* () {
+        if (Option.isNone(leaseFenceVerifier)) return;
         const leaseCheck = yield* leaseFenceVerifier.value.verifyWorkerAccessForArtifact({
           requestId: input.requestId,
           stepId: input.stepId,
@@ -289,7 +313,8 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
               `Verification artifact write rejected by lease fence (${leaseCheck.reason ?? "stale_fence"}).`,
           });
         }
-      }
+      });
+      yield* verifyLease;
 
       const artifactId = input.artifactId ?? ArtifactId.make(`art:${NodeCrypto.randomUUID()}`);
       const recordedAtMs = input.recordedAtMs ?? (yield* Clock.currentTimeMillis);
@@ -301,19 +326,24 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
           Effect.gen(function* () {
             yield* writeContentAddressed(actualSha, input.bytes);
 
-            yield* sql`
+            const insert = sql`
               INSERT INTO factory_evidence_artifacts (
                 artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
                 head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
-                kind, mime_type, bytes, rel_path, recorded_at_ms
+                kind, mime_type, bytes, rel_path, recorded_at_ms, restricted_viewers_json
               ) VALUES (
                 ${artifactId}, ${input.requestId}, ${input.runId}, ${input.stepId},
                 ${binding.attemptId}, ${binding.criterionId}, ${binding.buildId},
                 ${binding.headRevision}, ${binding.toolCallId}, ${binding.contentSha256},
                 ${binding.intentRevision}, ${viewersJson}, ${input.kind}, ${mimeType},
-                ${input.bytes.byteLength}, ${actualSha}, ${recordedAtMs}
+                ${input.bytes.byteLength}, ${actualSha}, ${recordedAtMs},
+                ${input.viewersFromProjectRoles === true ? null : viewersJson}
               )
             `;
+            // Both the worker lease and ambient frame history can change during blob I/O.
+            yield* sql.withTransaction(
+              verifyLease.pipe(Effect.andThen(checkCapture), Effect.andThen(insert)),
+            );
           }),
         )
         .pipe(Effect.mapError(storeError(artifactId)));
@@ -349,13 +379,13 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
       SELECT artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
              head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
              kind, mime_type, bytes, rel_path, recorded_at_ms, invalidated_at_ms,
-             invalidated_by_command_id
+             invalidated_by_command_id, restricted_viewers_json
       FROM factory_evidence_artifacts
       WHERE artifact_id = ${artifactId}
     `.pipe(Effect.mapError(storeError(artifactId)));
       if (row === undefined) return Option.none();
       const artifact = artifactOfRow(row);
-      if (!artifact.binding.viewers.includes(viewer)) {
+      if (!(yield* mayRead(row, viewer))) {
         return yield* new ArtifactStoreError({
           reason: "not_permitted",
           artifactId,
@@ -375,7 +405,7 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
               SELECT artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
                      head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
                      kind, mime_type, bytes, rel_path, recorded_at_ms, invalidated_at_ms,
-                     invalidated_by_command_id
+                     invalidated_by_command_id, restricted_viewers_json
               FROM factory_evidence_artifacts
               WHERE request_id = ${requestId}
               ORDER BY recorded_at_ms ASC, artifact_id ASC
@@ -384,12 +414,13 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
               SELECT artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
                      head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
                      kind, mime_type, bytes, rel_path, recorded_at_ms, invalidated_at_ms,
-                     invalidated_by_command_id
+                     invalidated_by_command_id, restricted_viewers_json
               FROM factory_evidence_artifacts
               WHERE request_id = ${requestId} AND run_id = ${opts.runId}
               ORDER BY recorded_at_ms ASC, artifact_id ASC
             `;
-    return rows.map(artifactOfRow).filter((artifact) => artifact.binding.viewers.includes(viewer));
+    const readable = yield* Effect.filter(rows, (row) => mayRead(row, viewer));
+    return readable.map(artifactOfRow);
   }, Effect.mapError(storeError()));
 
   const readBytes: ArtifactStorePort["Service"]["readBytes"] = Effect.fn("ArtifactStore.readBytes")(
@@ -405,7 +436,7 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
         SELECT artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
                head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
                kind, mime_type, bytes, rel_path, recorded_at_ms, invalidated_at_ms,
-               invalidated_by_command_id
+               invalidated_by_command_id, restricted_viewers_json
         FROM factory_evidence_artifacts
         WHERE artifact_id = ${artifactId}
       `.pipe(Effect.mapError(storeError(artifactId)));
@@ -417,7 +448,7 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
         });
       }
       const artifact = artifactOfRow(row);
-      if (!artifact.binding.viewers.includes(viewer)) {
+      if (!(yield* mayRead(row, viewer))) {
         return yield* new ArtifactStoreError({
           reason: "not_permitted",
           artifactId,
@@ -446,7 +477,17 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
           try: () => safeBlobPath(row.rel_path),
           catch: storeError(artifactId),
         });
-        bytes = yield* fs.readFile(blobPath).pipe(Effect.mapError(storeError(artifactId)));
+        bytes = yield* fs.readFile(blobPath).pipe(
+          Effect.mapError((cause) =>
+            cause.reason._tag === "NotFound"
+              ? new ArtifactStoreError({
+                  reason: "not_found",
+                  artifactId,
+                  message: `Verification artifact blob ${row.rel_path} is missing.`,
+                })
+              : storeError(artifactId)(cause),
+          ),
+        );
       }
       const actualSha = sha256Hex(bytes);
       if (actualSha !== artifact.binding.contentSha256) {
@@ -456,7 +497,20 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
           message: `Stored bytes for ${artifactId} failed SHA-256 verification.`,
         });
       }
-      return { artifact, bytes };
+      // Retention or a revision change can retire the proof while blob storage is reading it.
+      const current = yield* get(artifactId, viewer);
+      if (
+        Option.isNone(current) ||
+        current.value.requestId !== artifact.requestId ||
+        current.value.binding.contentSha256 !== actualSha
+      ) {
+        return yield* new ArtifactStoreError({
+          reason: "not_found",
+          artifactId,
+          message: `Verification artifact ${artifactId} not found.`,
+        });
+      }
+      return { artifact: current.value, bytes };
     },
   );
 
@@ -523,9 +577,19 @@ const makeWith = Effect.fn("ArtifactStore.make")(function* (options: ArtifactSto
             () => constructedBlobBackend,
           );
           if (Option.isSome(blobBackend)) {
-            yield* blobBackend.value
-              .deleteBlob(txResult.relPath)
-              .pipe(Effect.mapError(storeError(input.artifactId)));
+            const [hasSnapshots] = yield* sql`
+              SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'factory_snapshots'
+            `.pipe(Effect.mapError(storeError(input.artifactId)));
+            const sharedWithSnapshot =
+              hasSnapshots !== undefined &&
+              (yield* sql`
+                SELECT 1 FROM factory_snapshots WHERE frame_sha256 = ${txResult.relPath} LIMIT 1
+              `.pipe(Effect.mapError(storeError(input.artifactId)))).length > 0;
+            if (!sharedWithSnapshot) {
+              yield* blobBackend.value
+                .deleteBlob(txResult.relPath)
+                .pipe(Effect.mapError(storeError(input.artifactId)));
+            }
           } else {
             const blobPath = yield* Effect.try({
               try: () => safeBlobPath(txResult.relPath!),
@@ -582,5 +646,18 @@ export const layer = Layer.effect(
     const config = yield* ServerConfig.ServerConfig;
     const path = yield* Path.Path;
     return yield* makeWith({ evidenceDir: path.join(config.stateDir, "factory", "evidence") });
+  }),
+);
+
+/** Production store: reads always follow current project roles, never only the recorded list. */
+export const layerWithRoles = Layer.effect(
+  ArtifactStorePort,
+  Effect.gen(function* () {
+    const roles = yield* ProjectRolePort;
+    const config = yield* ServerConfig.ServerConfig;
+    const path = yield* Path.Path;
+    return yield* makeWith({ evidenceDir: path.join(config.stateDir, "factory", "evidence") }).pipe(
+      Effect.provideService(ProjectRolePort, roles),
+    );
   }),
 );

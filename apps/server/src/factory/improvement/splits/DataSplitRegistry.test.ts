@@ -162,6 +162,16 @@ describe("DataSplitRegistry", () => {
 
         const overlapCases = [
           {
+            name: "ambiguous fixture and run with the same case ID",
+            input: {
+              projectId: PROJECT_ID,
+              proposalFormationRunIds: [FactoryRunId.make("run-form")],
+              heldOutEvalRunIds: [FactoryRunId.make("run-eval")],
+              heldOutEvalFixtureIds: ["run-eval"],
+              canaryProjectIds: [CANARY_A],
+            },
+          },
+          {
             name: "run overlap between proposal_formation and held_out_eval",
             input: {
               projectId: PROJECT_ID,

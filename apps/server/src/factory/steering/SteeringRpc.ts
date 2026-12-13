@@ -30,6 +30,7 @@ import {
   type SteeringReleaseStopResult,
   type SteeringSetControlInput,
   type SteeringSetControlResult,
+  type SteeringGetControlResult,
   type SteeringReceipt,
   SteeringReceiptStatus,
   SteeringSend,
@@ -119,9 +120,13 @@ export class SteeringRpc extends Context.Service<
       session: SteeringRpcSession,
     ) => Effect.Effect<SteeringReleaseStopResult, FactorySteeringReleaseStopRefused>;
     readonly setControl: (
-      input: typeof SteeringSetControlInput.Type,
+      input: SteeringSetControlInput,
       session: SteeringRpcSession,
     ) => Effect.Effect<SteeringSetControlResult, FactorySteeringSetControlRefused>;
+    readonly getControl: (
+      input: Record<string, never>,
+      session: SteeringRpcSession,
+    ) => Effect.Effect<SteeringGetControlResult, FactorySteeringStateError>;
   }
 >()("t3/factory/steering/SteeringRpc") {}
 
@@ -313,11 +318,18 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const targetOf = Effect.fn("SteeringRpc.targetOf")(function* (row: TargetRow) {
+  const targetOf = Effect.fn("SteeringRpc.targetOf")(function* (
+    row: TargetRow,
+    requestId: FactoryRequestId,
+  ) {
     const role = row.parent_step_id === null ? ("root" as const) : ("child" as const);
+    const stepId = FactoryStepId.make(row.step_id);
     const upstream =
-      row.attempt_id === null ? null : yield* port.target(FactoryAttemptId.make(row.attempt_id));
+      row.attempt_id === null
+        ? null
+        : yield* port.target(FactoryAttemptId.make(row.attempt_id), { requestId, stepId });
     const harness = upstream === null ? null : yield* port.driverOf(upstream);
+    if (harness === undefined) return null;
     // The live proof routing reads, so the composer offers what routing would deliver (Sol S6).
     const capabilities = SteeringUpstreamDelivery.capabilitiesOf(
       harness,
@@ -327,7 +339,7 @@ const make = Effect.gen(function* () {
     const nextTurn = capabilities?.nextTurn === true;
     const label = row.label.trim();
     return {
-      stepId: FactoryStepId.make(row.step_id),
+      stepId,
       attemptId: row.attempt_id === null ? null : FactoryAttemptId.make(row.attempt_id),
       parentStepId: row.parent_step_id === null ? null : FactoryStepId.make(row.parent_step_id),
       label: TrimmedNonEmptyString.make(label === "" ? row.step_id : label),
@@ -347,10 +359,18 @@ const make = Effect.gen(function* () {
   const getComposerState: SteeringRpc["Service"]["getComposerState"] = Effect.fn(
     "SteeringRpc.getComposerState",
   )(
-    function* ({ requestId }, session) {
+    function* ({ requestId: viewedId }, session) {
+      let requestId = viewedId;
+      if (viewedId.startsWith("factory:")) {
+        const [builder] = yield* sql<{ request_key: string }>`
+          SELECT request_key FROM factory_thread_roles
+          WHERE thread_id=${viewedId} AND creation_path='server/root' AND role='builder'
+        `;
+        if (builder) requestId = FactoryRequestId.make(builder.request_key);
+      }
       const projectRoles = yield* resolveProjectRoles();
-      let resolvedAuthor: SteeringAuthorId | null | undefined = undefined;
-      if (Option.isSome(projectRoles)) {
+      const readAccess = Effect.gen(function* () {
+        if (Option.isNone(projectRoles)) return undefined;
         if (!canReadScope(session)) {
           return yield* new FactorySteeringStateError({
             message: "not_permitted: Authenticated session lacks orchestration read scope.",
@@ -371,14 +391,22 @@ const make = Effect.gen(function* () {
         );
         if (!allowed) {
           return yield* new FactorySteeringStateError({
-            message: `not_permitted: Principal ${principalOpt.value.actorId} cannot read steering state for request ${requestId}.`,
+            message: `not_permitted: Principal ${principalOpt.value.actorId} cannot read steering state for request ${viewedId}.`,
           });
         }
-        resolvedAuthor = canOperateScope(session) ? principalOpt.value.actorId : null;
-      }
+        return principalOpt.value.actorId;
+      });
+      const reader = yield* readAccess;
       yield* unheld.scan;
       // One read snapshot, so a receipt and its folded status always agree.
-      return yield* sql.withTransaction(readState(requestId, session, resolvedAuthor));
+      const state = yield* sql.withTransaction(readState(requestId, session, reader));
+      // The snapshot can outlive the reader's membership while provider targets load.
+      if ((yield* readAccess) !== reader) {
+        return yield* new FactorySteeringStateError({
+          message: "not_permitted",
+        });
+      }
+      return requestId === viewedId ? state : { ...state, requestId };
     },
     Effect.mapError((cause) =>
       cause._tag === "FactorySteeringStateError"
@@ -390,7 +418,7 @@ const make = Effect.gen(function* () {
   const readState = Effect.fn("SteeringRpc.readState")(function* (
     requestId: FactoryRequestId,
     session: SteeringRpcSession,
-    resolvedAuthor?: SteeringAuthorId | null,
+    reader?: SteeringAuthorId,
   ) {
     // The root always; a child only while an attempt runs it.
     const targetRows = yield* sql<TargetRow>`
@@ -404,8 +432,8 @@ const make = Effect.gen(function* () {
       `;
     const targets = yield* Effect.forEach(
       targetRows.filter((row) => row.parent_step_id === null || row.attempt_id !== null),
-      targetOf,
-    );
+      (row) => targetOf(row, requestId),
+    ).pipe(Effect.map((rows) => rows.filter((row) => row !== null)));
     const [activeRow] = yield* sql<{ readonly active: number }>`
         SELECT EXISTS (
           SELECT 1 FROM factory_attempts WHERE request_id = ${requestId} AND active = 1
@@ -606,6 +634,7 @@ const make = Effect.gen(function* () {
     // Live from upstream's projection, which commits with each command, or the factory's ingest.
     const holdRows = yield* sql<{
       readonly command_id: string;
+      readonly actor: string;
       readonly step_id: string;
       readonly label: string | null;
       readonly stopped_at: string;
@@ -629,19 +658,20 @@ const make = Effect.gen(function* () {
                h.released_by_command, h.released_by_actor, h.released_at, h.escalated_by,
                h.escalation_recipient, h.escalated_at,
                -- Set in the transaction that inserts the hold (deliverStop).
-               (SELECT s.settled_by FROM factory_steering_stops s
-                WHERE s.command_id = h.command_id) AS settled_by,
+               s.settled_by, json_extract(s.payload_json, '$.actor') AS actor,
                (SELECT t.label FROM factory_threads t
                 WHERE t.request_id = h.request_id AND t.step_id = h.step_id
                 ORDER BY t.thread_id LIMIT 1) AS label,
                h.request_id
         FROM factory_steering_stop_holds h
+        JOIN factory_steering_stops s ON s.command_id = h.command_id
         WHERE h.request_id = ${requestId}
           -- A Stop a newer Stop replaced is not listed; one a person lifted is.
           AND (h.state <> 'released' OR h.released_by_actor IS NOT NULL)
           AND NOT EXISTS (
             SELECT 1 FROM factory_steering_stop_holds later
             WHERE later.request_id = h.request_id AND later.step_id = h.step_id
+              AND (later.state <> 'released' OR later.released_by_actor IS NOT NULL)
               AND (later.stopped_at > h.stopped_at
                 OR (later.stopped_at = h.stopped_at AND later.command_id > h.command_id))
           )
@@ -651,6 +681,20 @@ const make = Effect.gen(function* () {
     const runLive = yield* Effect.forEach(holdRows, (row) =>
       stepRunLive(sql, row.request_id, row.step_id),
     );
+    const projectRoles = yield* resolveProjectRoles();
+    const author =
+      reader === undefined
+        ? actorOf(session)
+        : canOperateScope(session) &&
+            Option.isSome(projectRoles) &&
+            (yield* authorizeRequestAccess(projectRoles.value, reader, requestId, "steer"))
+          ? reader
+          : null;
+    const canStop = author !== null && (yield* stops.mayStop(requestId, author));
+    const hasRecipient =
+      author !== null &&
+      holdRows.some((row) => row.state === "not_holding" && row.escalated_by === null) &&
+      (yield* coordinator.projectOwner(requestId)) !== null;
     const stopHolds = holdRows.map((row, index): SteeringStopHoldView => {
       const factoryStop = (
         attemptId: string | null,
@@ -674,6 +718,11 @@ const make = Effect.gen(function* () {
         stoppedAtMs: epochMillis(row.stopped_at),
         settledBy: decodeSettledBy(row.settled_by),
         state: row.state,
+        canEscalate:
+          hasRecipient &&
+          row.state === "not_holding" &&
+          row.escalated_by === null &&
+          (canStop || row.actor === author),
         reapplied: [
           ...factoryStop(row.inferred_attempt_id, row.inferred_at, true),
           ...factoryStop(row.reapplied_attempt_id, row.reapplied_at, false),
@@ -733,7 +782,8 @@ const make = Effect.gen(function* () {
     return {
       // With the factory off its composer never shows: nobody could act in it.
       active: enabled && activeRow?.active === 1,
-      author: resolvedAuthor !== undefined ? resolvedAuthor : actorOf(session),
+      author,
+      canStop,
       intentRevision,
       controlMode: controlRow?.mode ?? "open",
       controlReason: controlRow?.reason ?? null,
@@ -772,7 +822,11 @@ const make = Effect.gen(function* () {
         author = actorOf(session);
         if (author === null) return yield* refuse("not_permitted");
       }
-      const { receipt } = yield* receipts.receive({ ...input, author }).pipe(
+      const { expectedAuthor, ...request } = input;
+      if (expectedAuthor !== undefined && expectedAuthor !== author) {
+        return yield* refuse("not_permitted");
+      }
+      const { receipt } = yield* receipts.receive({ ...request, author }).pipe(
         asSession(session),
         Effect.catchTags({
           SteeringCommandIdReused: () => Effect.fail(refuse("command_id_reused")),
@@ -1045,7 +1099,62 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /** Anyone who can read Factory sees the control; only the roles setControl admits may change it. */
+  const getControl: SteeringRpc["Service"]["getControl"] = Effect.fn("SteeringRpc.getControl")(
+    function* (_input, session) {
+      if (!canReadScope(session)) {
+        return yield* new FactorySteeringStateError({ message: "not_permitted" });
+      }
+      const projectRoles = yield* resolveProjectRoles();
+      let role: FactoryDrainControl.FactoryControlRole | null = null;
+      if (Option.isSome(projectRoles)) {
+        const principal = canOperateScope(session)
+          ? yield* resolveRolePrincipal(projectRoles.value, session)
+          : Option.none<ProjectPrincipal>();
+        role = Option.isSome(principal) && principal.value.globalOperator ? "owner" : null;
+      } else {
+        const actor = canOperateScope(session) ? actorOf(session) : null;
+        role = actor === null ? null : identity.controlRoleOf(actor);
+      }
+      const principals = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type='table' AND name='factory_project_principals'
+      `;
+      const [row] = yield* sql<{
+        readonly mode: string;
+        readonly setBy: string;
+        readonly setAt: string;
+        readonly reason: string;
+        readonly setByName: string | null;
+      }>`
+        SELECT c.mode, c.set_by AS setBy, c.set_at AS setAt, c.reason,
+          ${principals.length > 0 ? sql`(SELECT display_name FROM factory_project_principals p WHERE p.actor_id = c.set_by)` : sql`NULL`} AS setByName
+        FROM factory_steering_control_changes c ORDER BY c.seq DESC LIMIT 1
+      `;
+      const mode =
+        row === undefined
+          ? "open"
+          : row.mode === "open" || row.mode === "drain"
+            ? row.mode
+            : "freeze";
+      const setAtMs = row ? Date.parse(row.setAt) : Number.NaN;
+      return {
+        mode,
+        setBy: row ? SteeringAuthorId.make(row.setBy) : null,
+        setByName: row?.setByName ?? null,
+        setAtMs: Number.isFinite(setAtMs) ? setAtMs : null,
+        reason: row?.reason ?? null,
+        liftableBy: Option.isSome(projectRoles) ? "global_operator" : "environment_owner",
+        canSet: role !== null,
+        canLift: role === "owner",
+      } satisfies SteeringGetControlResult;
+    },
+    Effect.catchTags({
+      SqlError: () => Effect.fail(new FactorySteeringStateError({ message: "store" })),
+    }),
+  );
+
   return SteeringRpc.of({
+    getControl,
     getComposerState,
     send,
     confirm,

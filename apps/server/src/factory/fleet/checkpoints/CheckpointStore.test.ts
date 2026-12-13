@@ -25,6 +25,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../../config.ts";
 import { makeFakeLeaseStore, makeFakeWorkerRegistry } from "../../c1/fakes/FakeC1Ports.ts";
@@ -69,6 +71,71 @@ const makeStoreTestLayer = () => {
 };
 
 describe("CheckpointStore", () => {
+  it.effect("stores the same diff and waits it scanned even if the caller reuses its inputs", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const checkpointsDir = yield* fs.makeTempDirectoryScoped({ prefix: "checkpoint-buffer-" });
+        const diff = new TextEncoder().encode("draft one");
+        const wait = {
+          waitId: FactoryWaitId.make("wait:local"),
+          waitClass: "scheduler_slot" as const,
+          unblocker: TrimmedNonEmptyString.make("Waiting for Mac"),
+          openedAtMs: 0,
+          deadlineMs: null,
+        };
+        const openWaits = [wait];
+        const scanner = Layer.succeed(CheckpointSecretScanner.CheckpointSecretScanner, {
+          scan: CheckpointSecretScanner.scanCheckpointPayload,
+          assertSecretFree: (input) =>
+            CheckpointSecretScanner.assertCheckpointSecretFree(input).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  diff.fill(0);
+                  wait.unblocker = TrimmedNonEmptyString.make("Waiting for Linux");
+                  openWaits.push(wait);
+                }),
+              ),
+            ),
+        });
+        const layer = CheckpointStore.layerWith({ checkpointsDir }).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              NodeSqliteClient.layer({ filename: ":memory:" }),
+              CheckpointRestorer.layer.pipe(Layer.provideMerge(scanner)),
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          yield* runCheckpointMigrations();
+          const store = yield* CheckpointPort;
+          const saved = yield* store.save({
+            projectId: PROJECT_ALPHA,
+            requestId: REQ_1,
+            runId: RUN_1,
+            stepId: STEP_1,
+            attemptId: ATT_1,
+            sourceWorkerId: WorkerId.make("writer"),
+            leaseFence: FactoryLeaseFence.make(1),
+            sourceCommit: "0123456789abcdef0123456789abcdef01234567",
+            dependencyLockHash: sha256("lock"),
+            intentRevision: REV_1,
+            turnSummary: "Draft",
+            openWaits,
+            uncommittedDiffBytes: diff,
+          });
+          assert.strictEqual(saved.uncommittedDiffSha256, sha256("draft one"));
+          assert.deepStrictEqual(
+            saved.openWaits.map((item) => item.unblocker),
+            ["Waiting for Mac"],
+          );
+          const bundle = yield* store.readDiffBundle(saved.checkpointId);
+          assert.strictEqual(new TextDecoder().decode(bundle.diffBytes), "draft one");
+        }).pipe(Effect.provide(layer));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "stores content-addressed diffs under <stateDir>/factory/checkpoints/<sha256>.patch and refuses secrets before persisting",
     () =>
@@ -175,6 +242,20 @@ describe("CheckpointStore", () => {
         assert.strictEqual(saved1.uncommittedDiffBytes, cleanDiff.byteLength);
         assert.strictEqual(saved1.dependencyLockHash, lockHash);
         assert.strictEqual(saved1.openWaits.length, 1);
+        const rejectedDiff = new TextEncoder().encode("different checkpoint for the same ID");
+        const rejectedSha = NodeCrypto.createHash("sha256").update(rejectedDiff).digest("hex");
+        const duplicate = yield* checkpoints
+          .save({
+            ...saved1,
+            leaseFence: lease.fenceToken,
+            uncommittedDiffBytes: rejectedDiff,
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(duplicate.reason, "store");
+        assert.isFalse(yield* fs.exists(path.join(checkpointsDir, `${rejectedSha}.patch`)));
+        assert.isFalse(
+          (yield* fs.readDirectory(checkpointsDir)).some((name) => name.startsWith(".tmp-")),
+        );
 
         const patchPath = path.join(checkpointsDir, `${expectedDiffSha}.patch`);
         assert.isTrue(yield* fs.exists(patchPath));
@@ -315,7 +396,20 @@ describe("CheckpointStore", () => {
         }).pipe(Layer.provideMerge(NodeServices.layer));
         const workersLayer = WorkerRegistry.layer.pipe(Layer.provideMerge(sqlite));
         const leasesLayer = LeaseStore.layer.pipe(Layer.provideMerge(workersLayer));
-        const fullLayer = CheckpointStore.liveLayer.pipe(
+        const delayedRestorer = Layer.succeed(CheckpointRestorer.CheckpointRestorer, {
+          captureWorkspaceState: () => Effect.die("Unexpected workspace capture"),
+          computeDependencyLockHash: () => Effect.die("Unexpected lock hash"),
+          restoreWorkspace: ({ manifest, diffBytes }) =>
+            TestClock.adjust(60_000).pipe(
+              Effect.as({
+                verifiedCommit: manifest.sourceCommit,
+                verifiedDependencyLockHash: manifest.dependencyLockHash,
+                appliedDiffBytes: diffBytes.length,
+              }),
+            ),
+        });
+        const fullLayer = CheckpointStore.layer.pipe(
+          Layer.provide(Layer.merge(delayedRestorer, CheckpointSecretScanner.layer)),
           Layer.provideMerge(Layer.mergeAll(sqlite, configLayer, workersLayer, leasesLayer)),
         );
 
@@ -429,6 +523,20 @@ describe("CheckpointStore", () => {
             }),
           );
           assert.strictEqual(crossRestoreErr.reason, "stale_fence");
+          const expired = yield* checkpoints
+            .restoreToWorkspace({
+              checkpointId: savedA.checkpointId,
+              targetWorkerId: workerA.worker.workerId,
+              targetWorkspacePath: "/tmp/unused-simulated-workspace",
+              leaseFence: leaseA.fenceToken,
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(expired.reason, "stale_fence");
+          const sql = yield* SqlClient.SqlClient;
+          assert.deepStrictEqual(
+            yield* sql`SELECT checkpoint_id FROM factory_checkpoint_restores`,
+            [],
+          );
         }).pipe(Effect.provide(fullLayer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );

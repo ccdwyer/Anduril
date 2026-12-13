@@ -1,4 +1,4 @@
-import { CommandId } from "@t3tools/contracts";
+import { CommandId, FactoryRequestId, ProjectId } from "@t3tools/contracts";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -12,9 +12,17 @@ import { derive } from "@t3tools/provider-core/server/IdAllocator";
 
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { OrchestratorCommandRejectedError } from "../../orchestration-v2/Orchestrator.ts";
+import { requestPause } from "../collaboration/RequestSettled.ts";
+import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+import { BUILDER_UNMETERED_TURN, isBuilderThread } from "../builder/BuilderSessions.ts";
+import { attemptRunOf, meteredRequestOf, reservedDispatch } from "../execution/DispatchIdentity.ts";
+import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
+import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import { readControlMode } from "./FactoryDrainControl.ts";
+import { LAUNCH_ON_REPLAY } from "./FactoryStockSendGate.ts";
 import { makeIsDescendant, makeRequestOf } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
+import { factoryContinuationAttemptOf, isFactorySteerMessage } from "./SteeringMessageIds.ts";
 import { makeHeldThreadOf } from "./SteeringStopHolds.ts";
 
 /** Commands that hand an agent new text, as for a client's stock Send, plus an answer to it. */
@@ -22,9 +30,8 @@ const AGENT_SENDS = new Set([
   "message.dispatch",
   "runtime-request.respond",
   "queued-run.edit",
-  "queued-run.start",
   "queued-message.promote-to-steer",
-  "prepared-run.retry",
+  ...LAUNCH_ON_REPLAY,
 ]);
 
 /** Commands that change a queued item; an agent may change only the ones it wrote (16:05 UTC). */
@@ -42,11 +49,13 @@ type Refusal =
   | "not_author"
   | "forged_header"
   | "step_stopped"
-  | "schedule_running";
+  | "schedule_running"
+  | "request_settled"
+  | "request_deferred";
 
 const REFUSALS: Record<Refusal | "unrecorded", string> = {
   frozen:
-    "The factory is frozen, so agent sends and delegations in a factory request are refused until it lifts.",
+    "The factory is frozen, so scheduled messages, agent sends and delegations in a factory request are refused until it lifts.",
   outside_request:
     "This thread belongs to a running factory request that this agent is not part of, so it cannot send to it.",
   not_descendant:
@@ -58,8 +67,36 @@ const REFUSALS: Record<Refusal | "unrecorded", string> = {
     "A person stopped this step. Only a person can let it run again, from the factory composer.",
   schedule_running:
     "This thread belongs to a running factory request, so a scheduled task cannot send to it.",
+  request_settled:
+    "This factory request was settled, so scheduled messages, agent sends and delegations are refused until a project owner reopens it.",
+  request_deferred:
+    "This factory request is deferred, so scheduled messages, agent sends and delegations are refused until its time comes or someone resumes it.",
   unrecorded: "The send could not be recorded, so it was not sent. Try again.",
 };
+
+/** A restart continuation runs on the original turn's dispatch, so only the dollar cap bounds it. */
+const CONTINUATION_OVER_BUDGET =
+  "Factory did not continue this turn after the server restarted, because this request has reached its spending limit. A project owner can raise the limit, then start again.";
+const CONTINUATION_SETTLED =
+  "Factory did not continue this turn after the server restarted, because a project owner settled this request. Reopen it to continue.";
+const CONTINUATION_DEFERRED =
+  "Factory did not continue this turn after the server restarted, because this request is deferred. Start it again once the deferral ends.";
+
+const BUILDER_UNMETERED = BUILDER_UNMETERED_TURN;
+
+/** A correction carried to its own turn is charged with the corrected step's dispatch. */
+const CARRIED_REFUSALS = {
+  finished:
+    "Factory did not start this correction as its own turn, because its step had already finished. Send it again for the step's next run.",
+  over_budget:
+    "Factory did not start this correction as its own turn, because this request has reached its spending limit. A project owner can raise the limit, then send it again.",
+  settled:
+    "Factory did not start this correction as its own turn, because a project owner settled this request. Reopen it to continue.",
+  deferred:
+    "Factory did not start this correction as its own turn, because this request is deferred. Send it again once the deferral ends.",
+  unreadable:
+    "Factory did not start this correction as its own turn, because it could not read the step's spending. Send it again.",
+} as const;
 
 /** The id prefix upstream gives a delegation's first prompt. */
 const DELEGATION_PROMPT = derive
@@ -81,7 +118,9 @@ const field = (
     | "createdBy"
     | "requestId"
     | "scheduledTaskId"
-    | "parentThreadId",
+    | "parentThreadId"
+    | "creationSource"
+    | "restartContinuationOfRunId",
 ): string | null => {
   const value: unknown = (command as unknown as Record<string, unknown>)[key];
   return typeof value === "string" ? value : null;
@@ -134,6 +173,98 @@ export const layer = Layer.effect(
     const requestOf = yield* makeRequestOf;
     const isDescendant = yield* makeIsDescendant;
     const heldThreadOf = yield* makeHeldThreadOf;
+    const budget = yield* BudgetEnforcementPort;
+
+    const spentPast = (projectId: string, requestId: string) =>
+      Effect.map(
+        budget.getBudgetUsage({
+          projectId: ProjectId.make(projectId),
+          requestId: FactoryRequestId.make(requestId),
+        }),
+        ({ projectBudget, requestBudget }) =>
+          [projectBudget, requestBudget].some(
+            (usage) => usage !== null && usage.spentCostUsd >= usage.cap.maxCostUsd,
+          ),
+      );
+    const projectOf = (threadId: string) =>
+      Effect.map(
+        sql<{ readonly project_id: string }>`
+          SELECT project_id FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+        `,
+        ([thread]) => thread?.project_id,
+      );
+
+    const continuationOverBudget = Effect.fn("FactoryAgentSendGate.continuationOverBudget")(
+      function* (threadId: string, runId: string) {
+        const projectId = yield* projectOf(threadId);
+        if (projectId === undefined) return false;
+        const metered = yield* meteredRequestOf(sql, projectId, threadId, runId);
+        if (!metered?.requestId) return false;
+        return yield* spentPast(projectId, metered.requestId);
+      },
+    );
+
+    const pauseOn = Effect.fn("FactoryAgentSendGate.pauseOn")(function* (threadId: string) {
+      const request = yield* requestOf(threadId);
+      return request === null ? null : yield* requestPause(sql, request.requestId);
+    });
+
+    const carriedRefusal = Effect.fn("FactoryAgentSendGate.carriedRefusal")(function* (
+      threadId: string,
+      attemptId: string,
+    ) {
+      const pause = yield* pauseOn(threadId);
+      if (pause !== null) return CARRIED_REFUSALS[pause];
+      const projectId = yield* projectOf(threadId);
+      const corrected = yield* attemptRunOf(sql, attemptId);
+      if (projectId === undefined || corrected === undefined) return null;
+      const metered = yield* meteredRequestOf(sql, projectId, threadId, corrected);
+      if (metered === undefined) return null;
+      if (metered.settled) return CARRIED_REFUSALS.finished;
+      return metered.requestId !== null && (yield* spentPast(projectId, metered.requestId))
+        ? CARRIED_REFUSALS.over_budget
+        : null;
+    });
+
+    // Builder containment R1: a background wake, a usage-limit resume or any other send the
+    // provider or server makes on a builder thread names no reservation, so nothing prices it.
+    const unmeteredBuilderTurn = Effect.fn("FactoryAgentSendGate.unmeteredBuilderTurn")(function* (
+      command: DispatchedCommand,
+    ) {
+      const source = field(command, "creationSource");
+      const threadId = field(command, "threadId");
+      if (command.type !== "message.dispatch" || threadId === null) return null;
+      // A send that names no source could be anything, so it is checked like a wake.
+      if (source !== null && source !== "provider" && source !== "server") return null;
+      const builder = yield* isBuilderThread(threadId).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+      );
+      if (!builder) return null;
+      // A replay of an accepted dispatch starts nothing new; its turn is already bound.
+      const replay = yield* sql`
+        SELECT 1 FROM orchestration_v2_command_receipts WHERE command_id = ${command.commandId}
+          AND thread_id = ${threadId} AND command_type = ${command.type} AND status = 'accepted'
+      `;
+      if (replay.length > 0) return null;
+      const messageId = field(command, "messageId");
+      // A correction steered into the step's open turn is charged with that turn's dispatch.
+      const mode: unknown = (command as unknown as Record<string, unknown>).dispatchMode;
+      if (
+        messageId !== null &&
+        isFactorySteerMessage(messageId) &&
+        typeof mode === "object" &&
+        mode !== null &&
+        "type" in mode &&
+        mode.type === "steer_active"
+      )
+        return null;
+      const projectId = yield* projectOf(threadId);
+      const reserved =
+        projectId === undefined || messageId === null
+          ? undefined
+          : yield* reservedDispatch(sql, projectId, messageId, threadId);
+      return reserved === undefined ? BUILDER_UNMETERED : null;
+    });
 
     const wroteQueuedItem = Effect.fn("FactoryAgentSendGate.wroteQueuedItem")(function* (
       target: string,
@@ -168,6 +299,14 @@ export const layer = Layer.effect(
       if (command.type !== "queued-run.cancel" && (yield* heldThreadOf(target)) !== null) {
         return "step_stopped" as const;
       }
+      // Settle cancelled the request's work and a deferral holds it; any send but a cancel would
+      // start it again.
+      if (command.type !== "queued-run.cancel") {
+        const pause = yield* pauseOn(target);
+        if (pause !== null) return `request_${pause}` as const;
+      }
+      // Resume names no run whose authorship we can check. An agent can start its own item by ID.
+      if (command.type === "queue.resume") return "not_author" as const;
       // A cancel in one of the agent's own subagents' queues is control from above, like Stop.
       const cancelsBelow =
         command.type === "queued-run.cancel" &&
@@ -268,18 +407,24 @@ export const layer = Layer.effect(
     ) {
       const target = field(command, "threadId");
       if (target === null) return null;
-      // A replay starts no work; upstream answers it from the receipt.
       const replay = yield* sql`
         SELECT 1 FROM orchestration_v2_command_receipts WHERE command_id = ${command.commandId}
+          AND thread_id = ${target} AND command_type = ${command.type} AND status = 'accepted'
       `;
-      if (replay.length > 0) return null;
+      if (replay.length > 0 && !LAUNCH_ON_REPLAY.has(command.type)) return null;
       const request = yield* requestOf(target);
-      if (request === null) return null;
+      if (request === null) {
+        // Projection loss must not bypass a durable Stop on a mapped thread.
+        return command.type !== "queued-run.cancel" && (yield* heldThreadOf(target)) !== null
+          ? ("step_stopped" as const)
+          : null;
+      }
       const sender = scope.thread?.threadId ?? null;
       // Fable, 17:50 UTC: no agent text or answer may pass for a factory correction.
       const refusal = carriesHeader(command)
         ? ("forged_header" as const)
         : yield* decide(command, sender, target, request.running);
+      if (replay.length > 0) return refusal;
       const revision = yield* revisions(request.requestId, sender, target);
       const subject = yield* subjectOf(command);
       const now = DateTime.formatIso(yield* DateTime.now);
@@ -334,14 +479,22 @@ export const layer = Layer.effect(
       if (target === null) return null;
       const replay = yield* sql`
         SELECT 1 FROM orchestration_v2_command_receipts WHERE command_id = ${command.commandId}
+          AND thread_id = ${target} AND command_type = ${command.type} AND status = 'accepted'
       `;
       if (replay.length > 0) return null;
+      const held = yield* heldThreadOf(target);
+      const request = held === null ? yield* requestOf(target) : null;
+      const pause = request === null ? null : yield* requestPause(sql, request.requestId);
       const reason =
-        (yield* heldThreadOf(target)) !== null
-          ? ("step_stopped" as const)
-          : (yield* requestOf(target))?.running === true
-            ? ("request_running" as const)
-            : null;
+        held !== null
+          ? "step_stopped"
+          : pause !== null
+            ? (`request_${pause}` as const)
+            : request?.running
+              ? "request_running"
+              : request !== null && (yield* readControlMode(sql)) === "freeze"
+                ? "frozen"
+                : null;
       if (reason === null) return null;
       const refusedAt = DateTime.formatIso(yield* DateTime.now);
       yield* sql`
@@ -350,7 +503,7 @@ export const layer = Layer.effect(
         ) VALUES (${command.commandId}, ${scheduledTaskId}, ${target}, ${reason}, ${refusedAt})
         ON CONFLICT (command_id) DO NOTHING
       `;
-      return reason === "step_stopped" ? ("step_stopped" as const) : ("schedule_running" as const);
+      return reason === "request_running" ? ("schedule_running" as const) : reason;
     });
 
     const guard: FactoryAgentSendGate["Service"]["guard"] = (command) => (dispatch) =>
@@ -370,7 +523,57 @@ export const layer = Layer.effect(
           });
         }
         const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-        if (Option.isNone(scope)) return yield* dispatch;
+        if (Option.isNone(scope)) {
+          const carriedFor =
+            command.type === "message.dispatch" && field(command, "creationSource") === "server"
+              ? factoryContinuationAttemptOf(field(command, "messageId"))
+              : null;
+          const carriedOn = carriedFor === null ? null : field(command, "threadId");
+          if (carriedFor !== null && carriedOn !== null) {
+            const refusal = yield* carriedRefusal(carriedOn, carriedFor).pipe(
+              Effect.orElseSucceed(() => CARRIED_REFUSALS.unreadable),
+            );
+            if (refusal === null) return yield* dispatch;
+            return yield* new OrchestratorCommandRejectedError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: refusal,
+            });
+          }
+          const continued =
+            command.type === "message.dispatch" && field(command, "creationSource") === "server"
+              ? field(command, "restartContinuationOfRunId")
+              : null;
+          const continuedOn = continued === null ? null : field(command, "threadId");
+          if (continued === null || continuedOn === null) {
+            // A failed read refuses, like the gate's other checks.
+            const unmetered = yield* unmeteredBuilderTurn(command).pipe(
+              Effect.orElseSucceed(() => BUILDER_UNMETERED),
+            );
+            if (unmetered === null) return yield* dispatch;
+            return yield* new OrchestratorCommandRejectedError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: unmetered,
+            });
+          }
+          // A failed read refuses, like the gate's other checks.
+          const refusal = yield* Effect.gen(function* () {
+            const pause = yield* pauseOn(continuedOn);
+            if (pause !== null) {
+              return pause === "settled" ? CONTINUATION_SETTLED : CONTINUATION_DEFERRED;
+            }
+            return (yield* continuationOverBudget(continuedOn, continued))
+              ? CONTINUATION_OVER_BUDGET
+              : null;
+          }).pipe(Effect.orElseSucceed(() => CONTINUATION_OVER_BUDGET));
+          if (refusal === null) return yield* dispatch;
+          return yield* new OrchestratorCommandRejectedError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: refusal,
+          });
+        }
         // A message a person or the server wrote, or a schedule's prompt, is not an agent's send.
         const agentSend =
           (AGENT_SENDS.has(command.type) || command.type in QUEUE_CHANGES) &&
@@ -410,6 +613,21 @@ export const layer = Layer.effect(
               commandId: command.commandId,
               commandType: command.type,
               cause: REFUSALS.frozen,
+            });
+          }
+          // A delegation would start new work in a request that is settled or deferred. A failed
+          // read refuses.
+          const parentPause =
+            parent === null
+              ? null
+              : yield* pauseOn(parent).pipe(
+                  Effect.catchTags({ SqlError: () => Effect.succeed("settled" as const) }),
+                );
+          if (parentPause !== null) {
+            return yield* new OrchestratorCommandRejectedError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: REFUSALS[`request_${parentPause}`],
             });
           }
           if (!(yield* forgesHeader(command))) return yield* dispatch;
@@ -472,4 +690,4 @@ export const layer = Layer.effect(
 
     return FactoryAgentSendGate.of({ guard, unrecordedAgentMessages });
   }),
-);
+).pipe(Layer.provide(BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer))));

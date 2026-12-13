@@ -22,6 +22,8 @@ export const factoryOrgEnvironment = {
   getRolePolicies: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: orgLabel("get-role-policies"),
     tag: FACTORY_ORG_WS_METHODS.getRolePolicies,
+    refreshIntervalMs: 10_000,
+    idleTtlMs: 0,
   }),
   listCredentials: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: orgLabel("list-credentials"),

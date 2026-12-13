@@ -1,4 +1,4 @@
-import type { ArtifactId } from "@t3tools/contracts";
+import { type ArtifactId, AuthOrchestrationReadScope } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -54,6 +54,9 @@ const make = Effect.gen(function* () {
   const readEvidenceArtifact: ArtifactHttpHandler["Service"]["readEvidenceArtifact"] = Effect.fn(
     "ArtifactHttpHandler.readEvidenceArtifact",
   )(function* (artifactId, session) {
+    if (!session.scopes.includes(AuthOrchestrationReadScope)) {
+      return { _tag: "Forbidden", message: "Artifact read access required." } as const;
+    }
     if (isAmbientSnapshotId(artifactId)) {
       return {
         _tag: "NotFound",
@@ -73,27 +76,42 @@ const make = Effect.gen(function* () {
         } as const;
       }
       viewer = principalOpt.value.actorId;
+      const metadata = yield* store.get(artifactId, viewer).pipe(Effect.result);
+      if (metadata._tag === "Failure") {
+        return { _tag: "Forbidden", message: "Artifact access denied." } as const;
+      }
+      if (Option.isNone(metadata.success)) {
+        return { _tag: "NotFound", message: "Artifact unavailable." } as const;
+      }
+      const allowed = yield* projectRoles.value
+        .canAccessRequest(viewer, metadata.success.value.requestId, "read_artifact")
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!allowed) {
+        return { _tag: "Forbidden", message: "Artifact access denied." } as const;
+      }
     } else if (viewer === null) {
       return {
         _tag: "Forbidden",
         message: "Authenticated session has no permitted viewer identity.",
       } as const;
     }
-    return yield* store.readBytes(artifactId, viewer).pipe(
-      Effect.map(({ artifact, bytes }): B2MediaResult => ({
-        _tag: "Ok",
-        bytes,
-        mimeType: artifact.mimeType,
-      })),
-      Effect.catchTags({
-        ArtifactStoreError: (error): Effect.Effect<B2MediaResult> => {
-          if (error.reason === "not_permitted") {
-            return Effect.succeed({ _tag: "Forbidden", message: error.message });
-          }
-          return Effect.succeed({ _tag: "NotFound", message: error.message });
-        },
-      }),
-    );
+    const proof = yield* store.readBytes(artifactId, viewer).pipe(Effect.result);
+    if (proof._tag === "Failure") {
+      return proof.failure.reason === "not_permitted"
+        ? ({ _tag: "Forbidden", message: "Artifact access denied." } as const)
+        : ({ _tag: "NotFound", message: "Artifact unavailable." } as const);
+    }
+    const { artifact, bytes } = proof.success;
+    // Project membership can change while the blob backend is loading the proof.
+    if (
+      Option.isSome(projectRoles) &&
+      !(yield* projectRoles.value
+        .canAccessRequest(viewer, artifact.requestId, "read_artifact")
+        .pipe(Effect.orElseSucceed(() => false)))
+    ) {
+      return { _tag: "Forbidden", message: "Artifact access denied." } as const;
+    }
+    return { _tag: "Ok", bytes, mimeType: artifact.mimeType } as const;
   });
 
   const handleHttpRequest: ArtifactHttpHandler["Service"]["handleHttpRequest"] = Effect.fn(

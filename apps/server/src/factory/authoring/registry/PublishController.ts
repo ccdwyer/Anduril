@@ -1,4 +1,5 @@
 import {
+  type DryRunId,
   FactoryAuthoringError,
   type FactoryAuthoringPublishDraftInput,
   type FactoryAuthoringRollbackVersionInput,
@@ -62,7 +63,9 @@ export class PublishController extends Context.Service<
       session: DRpcSession,
     ) => Effect.Effect<WorkflowDraftRecord, FactoryAuthoringError>;
     readonly publishDraft: (
-      input: FactoryAuthoringPublishDraftInput,
+      input: Omit<FactoryAuthoringPublishDraftInput, "reviewedDryRunId"> & {
+        readonly reviewedDryRunId?: DryRunId;
+      },
       session: DRpcSession,
     ) => Effect.Effect<PublishedWorkflowRecord, FactoryAuthoringError>;
     readonly rollbackVersion: (
@@ -193,60 +196,90 @@ const make = Effect.gen(function* () {
   const saveDraft: PublishController["Service"]["saveDraft"] = Effect.fn(
     "PublishController.saveDraft",
   )(function* (input, session) {
-    const authorId = yield* acl.assertCanAuthor(session, input.projectId);
-    yield* assertNoInlineCodeInDefinition(input.definition);
+    return yield* withPointerTransaction(
+      Effect.gen(function* () {
+        const authorId = yield* acl.assertCanAuthor(session, input.projectId);
+        yield* assertNoInlineCodeInDefinition(input.definition);
 
-    const baseOpt =
-      input.expectedBaseVersion > 0
-        ? yield* definitionStore.getVersion(
+        const baseOpt =
+          input.expectedBaseVersion > 0
+            ? yield* definitionStore.getVersion(
+                input.projectId,
+                input.definition.workflowId,
+                input.expectedBaseVersion,
+              )
+            : Option.none<PublishedWorkflowRecord>();
+        const activeOpt = yield* definitionStore.getPublished(
+          input.projectId,
+          input.definition.workflowId,
+        );
+
+        // R2-S3-06: Diff approval gates against BOTH base version AND currently active version.
+        yield* assertApprovalGatesPermitted(
+          session,
+          input.projectId,
+          Option.isSome(baseOpt) ? baseOpt.value.definition : null,
+          input.definition,
+        );
+        if (
+          Option.isSome(activeOpt) &&
+          (!Option.isSome(baseOpt) ||
+            activeOpt.value.definition.version !== baseOpt.value.definition.version)
+        ) {
+          yield* assertApprovalGatesPermitted(
+            session,
             input.projectId,
-            input.definition.workflowId,
-            input.expectedBaseVersion,
-          )
-        : Option.none<PublishedWorkflowRecord>();
-    const activeOpt = yield* definitionStore.getPublished(
-      input.projectId,
-      input.definition.workflowId,
-    );
+            activeOpt.value.definition,
+            input.definition,
+          );
+        }
 
-    // R2-S3-06: Diff approval gates against BOTH base version AND currently active version.
-    yield* assertApprovalGatesPermitted(
-      session,
-      input.projectId,
-      Option.isSome(baseOpt) ? baseOpt.value.definition : null,
-      input.definition,
+        // The version is part of the reviewed digest. Assign it before the sandbox runs.
+        const definition = { ...input.definition, version: input.expectedBaseVersion + 1 };
+        const result = yield* Effect.result(
+          definitionStore.saveDraftCas({
+            projectId: input.projectId,
+            ...(input.draftId !== undefined ? { draftId: input.draftId } : {}),
+            expectedBaseVersion: input.expectedBaseVersion,
+            ...(input.expectedDraftRevision !== undefined
+              ? { expectedDraftRevision: input.expectedDraftRevision }
+              : {}),
+            definition,
+            authorId,
+          }),
+        );
+        if (result._tag === "Failure") {
+          const { conflict } = result.failure;
+          if (
+            input.draftId &&
+            input.expectedDraftRevision !== undefined &&
+            conflict?.currentLatestVersion === input.expectedBaseVersion &&
+            conflict.currentDraftRevision === input.expectedDraftRevision + 1
+          ) {
+            const current = yield* definitionStore.getDraft(input.projectId, input.draftId);
+            if (
+              Option.isSome(current) &&
+              current.value.draftRevision === conflict.currentDraftRevision &&
+              current.value.baseVersion === input.expectedBaseVersion &&
+              current.value.updatedBy === authorId &&
+              canonicalDefinitionSha256(current.value.definition) ===
+                canonicalDefinitionSha256(definition)
+            )
+              return current.value;
+          }
+          return yield* result.failure;
+        }
+        const saved = result.success;
+        yield* appendAuthoringAudit({
+          actorId: authorId,
+          projectId: input.projectId,
+          entityId: saved.draftId,
+          summary: `Saved draft ${saved.draftId} (workflow=${saved.workflowId}, rev=${saved.draftRevision}, base=v${saved.baseVersion})`,
+          payloadText: `${saved.draftId}|${saved.workflowId}|${saved.draftRevision}|${canonicalDefinitionSha256(saved.definition)}`,
+        });
+        return saved;
+      }),
     );
-    if (
-      Option.isSome(activeOpt) &&
-      (!Option.isSome(baseOpt) ||
-        activeOpt.value.definition.version !== baseOpt.value.definition.version)
-    ) {
-      yield* assertApprovalGatesPermitted(
-        session,
-        input.projectId,
-        activeOpt.value.definition,
-        input.definition,
-      );
-    }
-
-    const saved = yield* definitionStore.saveDraftCas({
-      projectId: input.projectId,
-      ...(input.draftId !== undefined ? { draftId: input.draftId } : {}),
-      expectedBaseVersion: input.expectedBaseVersion,
-      ...(input.expectedDraftRevision !== undefined
-        ? { expectedDraftRevision: input.expectedDraftRevision }
-        : {}),
-      definition: input.definition,
-      authorId,
-    });
-    yield* appendAuthoringAudit({
-      actorId: authorId,
-      projectId: input.projectId,
-      entityId: saved.draftId,
-      summary: `Saved draft ${saved.draftId} (workflow=${saved.workflowId}, rev=${saved.draftRevision}, base=v${saved.baseVersion})`,
-      payloadText: `${saved.draftId}|${saved.workflowId}|${saved.draftRevision}|${canonicalDefinitionSha256(saved.definition)}`,
-    });
-    return saved;
   });
 
   const publishDraft: PublishController["Service"]["publishDraft"] = Effect.fn(
@@ -261,13 +294,28 @@ const make = Effect.gen(function* () {
       });
     }
     const draft = draftOpt.value;
+    // Older clients omitted the revision for a new draft. Never infer consent to a later edit.
+    const expectedRevision = input.expectedDraftRevision ?? 1;
     const validatedCanonicalSha = canonicalDefinitionSha256(draft.definition);
 
     // S3-08: Never skip validation on base mismatch; fail directly with draft_conflict without publishing.
     const versions = yield* definitionStore.listVersions(input.projectId, draft.workflowId);
     const latestRecord = versions.length > 0 ? versions[versions.length - 1] : undefined;
     const currentLatestVersion = latestRecord?.definition.version ?? 0;
+    const samePublication = (record: PublishedWorkflowRecord) =>
+      input.reviewedDryRunId !== undefined &&
+      record.reviewedDryRunId === input.reviewedDryRunId &&
+      record.isActive &&
+      record.publishedBy === authorId &&
+      record.canonicalSha256 === input.expectedCanonicalSha256 &&
+      record.definition.version === input.expectedBaseVersion + 1 &&
+      draft.baseVersion === input.expectedBaseVersion &&
+      expectedRevision === draft.draftRevision &&
+      validatedCanonicalSha === input.expectedCanonicalSha256;
+    if (latestRecord && samePublication(latestRecord)) return latestRecord;
     if (
+      input.expectedCanonicalSha256 !== validatedCanonicalSha ||
+      expectedRevision !== draft.draftRevision ||
       input.expectedBaseVersion !== currentLatestVersion ||
       draft.baseVersion !== currentLatestVersion
     ) {
@@ -277,12 +325,15 @@ const make = Effect.gen(function* () {
           : [];
       return yield* new FactoryAuthoringError({
         reason: "draft_conflict",
-        message: `Cannot publish draft ${input.draftId}: expected baseVersion ${input.expectedBaseVersion}, draft baseVersion ${draft.baseVersion}, current latest is ${currentLatestVersion}.`,
+        message:
+          input.expectedCanonicalSha256 !== validatedCanonicalSha
+            ? "The reviewed definition differs from this draft. Reload and dry-run the current revision before publishing."
+            : `Cannot publish draft ${input.draftId}: expected revision ${expectedRevision}, current revision ${draft.draftRevision}, expected baseVersion ${input.expectedBaseVersion}, draft baseVersion ${draft.baseVersion}, current latest is ${currentLatestVersion}.`,
         conflict: {
           draftId: input.draftId,
           expectedBaseVersion: input.expectedBaseVersion,
           currentLatestVersion,
-          expectedDraftRevision: draft.draftRevision,
+          expectedDraftRevision: expectedRevision,
           currentDraftRevision: draft.draftRevision,
           diffEntries: [...diffEntries],
         },
@@ -365,16 +416,30 @@ const make = Effect.gen(function* () {
 
     // 4. Atomic immutable version insert + active pointer flip (`D-9`) bound to validated draft revision & SHA-256 (S3-08),
     // re-checking approval-gate regressions against BOTH base and currently active version INSIDE the pointer transaction (`R2-S3-06` / `R2-S3-23`).
-    const published = yield* withPointerTransaction(
+    return yield* withPointerTransaction(
       Effect.gen(function* () {
+        if ((yield* acl.assertCanPublish(session, input.projectId)) !== authorId) {
+          return yield* new FactoryAuthoringError({
+            reason: "authoring_forbidden",
+            message: "Publisher changed during validation. Reload and review the draft.",
+          });
+        }
         const versionsInTx = yield* definitionStore.listVersions(input.projectId, draft.workflowId);
         const latestInTx =
           versionsInTx.length > 0 ? versionsInTx[versionsInTx.length - 1] : undefined;
+        if (latestInTx && samePublication(latestInTx)) return latestInTx;
         const activeInTxOpt = yield* definitionStore.getPublished(
           input.projectId,
           draft.workflowId,
         );
 
+        if (Option.getOrNull(activeInTxOpt)?.definition.version !== activeDefinition?.version) {
+          return yield* new FactoryAuthoringError({
+            reason: "draft_conflict",
+            message:
+              "The active version changed during validation. Reload and compare the draft before publishing.",
+          });
+        }
         yield* assertApprovalGatesPermitted(
           session,
           input.projectId,
@@ -390,41 +455,52 @@ const make = Effect.gen(function* () {
           );
         }
 
-        return yield* definitionStore.publishDraft({
+        const published = yield* definitionStore.publishDraft({
           projectId: input.projectId,
           draftId: input.draftId,
           expectedBaseVersion: input.expectedBaseVersion,
           expectedDraftRevision: draft.draftRevision,
           expectedCanonicalSha256: validatedCanonicalSha,
+          ...(input.reviewedDryRunId !== undefined
+            ? { reviewedDryRunId: input.reviewedDryRunId }
+            : {}),
           authorId,
         });
+        yield* appendAuthoringAudit({
+          actorId: authorId,
+          projectId: input.projectId,
+          entityId: `${published.definition.workflowId}@${published.definition.version}`,
+          summary: `Published workflow ${published.definition.workflowId}@v${published.definition.version} from draft ${input.draftId}`,
+          payloadText: `${published.definition.workflowId}|${published.definition.version}|${published.canonicalSha256}`,
+        });
+
+        return published;
       }),
     );
-
-    yield* appendAuthoringAudit({
-      actorId: authorId,
-      projectId: input.projectId,
-      entityId: `${published.definition.workflowId}@${published.definition.version}`,
-      summary: `Published workflow ${published.definition.workflowId}@v${published.definition.version} from draft ${input.draftId}`,
-      payloadText: `${published.definition.workflowId}|${published.definition.version}|${published.canonicalSha256}`,
-    });
-
-    return published;
   });
 
   const rollbackVersion: PublishController["Service"]["rollbackVersion"] = Effect.fn(
     "PublishController.rollbackVersion",
   )(function* (input, session) {
-    const authorId = yield* acl.assertCanPublish(session, input.projectId);
-
     // R2-S3-06 & R2-S3-23: Re-read BOTH current active version AND latest base version and diff
     // approval gates INSIDE the pointer transaction so concurrent publishes cannot bypass the guard.
-    const rolledBack = yield* withPointerTransaction(
+    return yield* withPointerTransaction(
       Effect.gen(function* () {
+        const authorId = yield* acl.assertCanPublish(session, input.projectId);
         const currentActiveOpt = yield* definitionStore.getPublished(
           input.projectId,
           input.workflowId,
         );
+        if (
+          Option.isNone(currentActiveOpt) ||
+          currentActiveOpt.value.definition.version !== input.expectedActiveVersion
+        ) {
+          return yield* new FactoryAuthoringError({
+            reason: "active_version_conflict",
+            message:
+              "The active workflow version changed. Compare against the current active version before retrying.",
+          });
+        }
         const versions = yield* definitionStore.listVersions(input.projectId, input.workflowId);
         const latestVersion = versions.length > 0 ? versions[versions.length - 1] : undefined;
         const targetVersionOpt = yield* definitionStore.getVersion(
@@ -434,18 +510,28 @@ const make = Effect.gen(function* () {
         );
 
         if (Option.isSome(targetVersionOpt)) {
-          if (Option.isSome(currentActiveOpt)) {
-            yield* assertApprovalGatesPermitted(
-              session,
-              input.projectId,
-              currentActiveOpt.value.definition,
-              targetVersionOpt.value.definition,
-            );
+          const target = targetVersionOpt.value;
+          if (
+            target.definition.projectId !== input.projectId ||
+            target.definition.workflowId !== input.workflowId ||
+            target.definition.version !== input.targetVersion ||
+            canonicalDefinitionSha256(target.definition) !== target.canonicalSha256
+          ) {
+            return yield* new FactoryAuthoringError({
+              reason: "store",
+              message: "Rollback target failed its identity or digest check.",
+            });
           }
+          yield* verifyDefinitionTrustedActions(target.definition, trustedActions);
+          yield* assertApprovalGatesPermitted(
+            session,
+            input.projectId,
+            currentActiveOpt.value.definition,
+            targetVersionOpt.value.definition,
+          );
           if (
             latestVersion !== undefined &&
-            (!Option.isSome(currentActiveOpt) ||
-              latestVersion.definition.version !== currentActiveOpt.value.definition.version)
+            latestVersion.definition.version !== currentActiveOpt.value.definition.version
           ) {
             yield* assertApprovalGatesPermitted(
               session,
@@ -456,60 +542,62 @@ const make = Effect.gen(function* () {
           }
         }
 
-        return yield* definitionStore.rollbackPointer({
+        const rolledBack = yield* definitionStore.rollbackPointer({
           projectId: input.projectId,
           workflowId: input.workflowId,
+          expectedActiveVersion: input.expectedActiveVersion,
           targetVersion: input.targetVersion,
           reason: input.reason,
           authorId,
         });
+        yield* appendAuthoringAudit({
+          actorId: authorId,
+          projectId: input.projectId,
+          entityId: `${input.workflowId}@${input.targetVersion}`,
+          summary: `Rolled back workflow ${input.workflowId} from v${rolledBack.previousVersion} to v${input.targetVersion}: ${input.reason}`,
+          payloadText: `${input.workflowId}|${rolledBack.previousVersion}|${input.targetVersion}|${input.reason}`,
+        });
+
+        // F-9 thin canary hook: if an active canary targets this workflow on this project, roll it back
+        // so canary routing and published pointers stay consistent.
+        const canaryPort = Option.orElse(
+          yield* Effect.serviceOption(CanaryVersionOverridePort),
+          () => constructedCanaryOverride,
+        );
+        if (Option.isSome(canaryPort)) {
+          const overrideOpt = yield* canaryPort.value
+            .resolveOverride(input.projectId, "workflow_default", input.workflowId)
+            .pipe(
+              Effect.mapError(
+                (err) =>
+                  new FactoryAuthoringError({
+                    reason: "store",
+                    message: `Failed to check canary override during rollback: ${err.message}`,
+                  }),
+              ),
+            );
+          if (Option.isSome(overrideOpt) && overrideOpt.value.status === "active") {
+            yield* canaryPort.value
+              .rollback(overrideOpt.value.rolloutId, input.reason, authorId)
+              .pipe(
+                Effect.catchIf(
+                  (err) => err.reason === "canary_already_closed",
+                  () => Effect.void,
+                ),
+                Effect.mapError(
+                  (err) =>
+                    new FactoryAuthoringError({
+                      reason: "store",
+                      message: `Failed to rollback active canary ${overrideOpt.value.rolloutId}: ${err.message}`,
+                    }),
+                ),
+              );
+          }
+        }
+
+        return rolledBack;
       }),
     );
-
-    yield* appendAuthoringAudit({
-      actorId: authorId,
-      projectId: input.projectId,
-      entityId: `${input.workflowId}@${input.targetVersion}`,
-      summary: `Rolled back workflow ${input.workflowId} from v${rolledBack.previousVersion} to v${input.targetVersion}: ${input.reason}`,
-      payloadText: `${input.workflowId}|${rolledBack.previousVersion}|${input.targetVersion}|${input.reason}`,
-    });
-
-    // F-9 thin canary hook: if an active canary targets this workflow on this project, roll it back
-    // so canary routing and published pointers stay consistent.
-    const canaryPort = Option.orElse(
-      yield* Effect.serviceOption(CanaryVersionOverridePort),
-      () => constructedCanaryOverride,
-    );
-    if (Option.isSome(canaryPort)) {
-      const overrideOpt = yield* canaryPort.value
-        .resolveOverride(input.projectId, "workflow_default", input.workflowId)
-        .pipe(
-          Effect.mapError(
-            (err) =>
-              new FactoryAuthoringError({
-                reason: "store",
-                message: `Failed to check canary override during rollback: ${err.message}`,
-              }),
-          ),
-        );
-      if (Option.isSome(overrideOpt) && overrideOpt.value.status === "active") {
-        yield* canaryPort.value.rollback(overrideOpt.value.rolloutId, input.reason, authorId).pipe(
-          Effect.catchIf(
-            (err) => err.reason === "canary_already_closed",
-            () => Effect.void,
-          ),
-          Effect.mapError(
-            (err) =>
-              new FactoryAuthoringError({
-                reason: "store",
-                message: `Failed to rollback active canary ${overrideOpt.value.rolloutId}: ${err.message}`,
-              }),
-          ),
-        );
-      }
-    }
-
-    return rolledBack;
   });
 
   const resolveEffectiveVersion: PublishController["Service"]["resolveEffectiveVersion"] =

@@ -9,6 +9,7 @@ import {
   SteeringDecisionId,
 } from "./factorySteering.ts";
 import { SteeringCommandId } from "./factorySteeringRpc.ts";
+import { FactoryProjectRole } from "./factoryProjectRole.ts";
 
 /**
  * B2-11: reason-bearing decision records surfaced in the PM thread, with typed approval /
@@ -22,6 +23,8 @@ export const DecisionRecordView = Schema.Struct({
   stepId: FactoryStepId,
   title: TrimmedNonEmptyString,
   owner: SteeringAuthorId,
+  /** The gate role settlement requires, when the card records one. */
+  requiredRole: Schema.optionalKey(FactoryProjectRole),
   permittedActions: Schema.NonEmptyArray(SteeringDecisionAction),
   rationale: Schema.NullOr(Schema.String),
   alternativesConsidered: Schema.Array(Schema.String),
@@ -36,6 +39,10 @@ export const DecisionRecordView = Schema.Struct({
   action: Schema.NullOr(Schema.Literals(["approve", "reject", "superseded"])),
   openedAtMs: NonNegativeInt,
   decidedAt: Schema.NullOr(NonNegativeInt),
+  /** Who settled the card, as an actor id; clients resolve display names as elsewhere. */
+  decidedBy: Schema.optionalKey(Schema.NullOr(SteeringAuthorId)),
+  /** The command id that settled the card. */
+  commandId: Schema.optionalKey(Schema.NullOr(SteeringCommandId)),
   approvalValid: Schema.Boolean,
 });
 export type DecisionRecordView = typeof DecisionRecordView.Type;
@@ -94,6 +101,7 @@ export class FactoryDecisionError extends Schema.TaggedError<FactoryDecisionErro
       "not_open",
       "not_permitted",
       "action_not_permitted",
+      "rationale_required",
       "stale_binding",
       "store",
       "unimplemented",

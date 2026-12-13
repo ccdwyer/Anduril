@@ -9,13 +9,16 @@ import {
 } from "./catalog.ts";
 import {
   BearerConnectionTarget,
+  ConnectionBlockedError,
   ConnectionTransientError,
   type SupervisorConnectionState,
 } from "./model.ts";
 import {
   connectionStatusText,
   connectionStatusTitle,
+  credentialRefusedNotice,
   environmentMcpUrl,
+  phoneConnectionStatusText,
   presentConnectionState,
 } from "./presentation.ts";
 
@@ -157,5 +160,87 @@ describe("connection presentation", () => {
       "Approve this device on Mac mini. It shows code K7QM-2XFD.",
     );
     expect(connectionStatusTitle(awaitingApproval)).toBe("Waiting for approval");
+  });
+
+  it("marks a credential the host refused, and nothing else, as refused by the host", () => {
+    const refused = presentConnectionState(
+      supervisorState({
+        phase: "blocked",
+        lastFailure: new ConnectionBlockedError({
+          reason: "authentication",
+          detail: "The environment credential is invalid.",
+          hop: "server",
+          via: "direct",
+        }),
+      }),
+    );
+    expect(refused).toEqual({
+      phase: "error",
+      error: "The environment credential is invalid.",
+      traceId: null,
+      credentialRefused: true,
+    });
+    expect(connectionStatusText(refused)).toBe(
+      "Connection failed. Reason: The environment credential is invalid.",
+    );
+
+    const dropped = presentConnectionState(
+      supervisorState({
+        phase: "backoff",
+        attempt: 3,
+        retryAt: 1,
+        lastFailure: new ConnectionTransientError({ reason: "network", detail: "Offline." }),
+      }),
+    );
+    expect(dropped).toEqual({ phase: "reconnecting", error: "Offline.", traceId: null });
+
+    // The host never answered for these: the relay or this device failed, or the clock is off.
+    for (const failure of [
+      new ConnectionBlockedError({ reason: "authentication", detail: "Relay.", hop: "relay" }),
+      new ConnectionBlockedError({ reason: "authentication", detail: "Key.", hop: "device" }),
+      new ConnectionBlockedError({
+        reason: "authentication",
+        detail: "Clock.",
+        hop: "server",
+        failureCause: "clock_skew",
+      }),
+    ]) {
+      expect(
+        presentConnectionState(supervisorState({ phase: "blocked", lastFailure: failure })),
+      ).not.toHaveProperty("credentialRefused");
+    }
+  });
+
+  it("tells a phone in plain words that the computer no longer accepts it, and how to pair again", () => {
+    const refused = presentConnectionState(
+      supervisorState({
+        phase: "blocked",
+        lastFailure: new ConnectionBlockedError({
+          reason: "authentication",
+          detail: "The environment credential is invalid.",
+          hop: "server",
+        }),
+      }),
+    );
+    expect(phoneConnectionStatusText(refused)).toBe("This computer no longer accepts this phone");
+    expect(credentialRefusedNotice()).toEqual({
+      title: "This computer no longer accepts this phone",
+      detail:
+        "Its access was revoked or signed out on that computer. Pair this phone again with a new pairing link from the computer.",
+    });
+
+    // Everything else reads as before.
+    const dropped = presentConnectionState(
+      supervisorState({
+        phase: "backoff",
+        attempt: 2,
+        retryAt: 1,
+        lastFailure: new ConnectionTransientError({ reason: "network", detail: "Offline." }),
+      }),
+    );
+    expect(phoneConnectionStatusText(dropped)).toBe(connectionStatusText(dropped));
+    expect(
+      phoneConnectionStatusText({ phase: "unsupported", error: "Update the app.", traceId: null }),
+    ).toBe("Update the app.");
   });
 });

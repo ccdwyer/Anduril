@@ -1,3 +1,4 @@
+import "../../../index.css";
 import {
   CaptureSourceId,
   EnvironmentId,
@@ -18,6 +19,7 @@ import {
   SteeringAuthorId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -45,10 +47,17 @@ import {
 } from "./liveViewingRpc";
 
 const queryState = vi.hoisted(() => ({
+  http: vi.fn<typeof import("./liveViewingHttp").fetchLiveViewing>(),
   settingData: null as { readonly setting: LiveViewingProjectSetting } | null,
   sessionData: null as { readonly session: LiveViewingSessionView } | null,
   refresh: vi.fn(),
+  issue: vi.fn(),
+  start: vi.fn(),
+  grant: vi.fn(),
+  revoke: vi.fn(),
 }));
+
+vi.mock(import("./liveViewingHttp"), () => ({ fetchLiveViewing: queryState.http }));
 
 vi.mock(import("../../../state/query"), async (original) => ({
   ...(await original()),
@@ -82,6 +91,10 @@ vi.mock(import("./liveViewingRpc"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    issueLiveViewingViewerGrant: queryState.issue,
+    startLiveViewingSession: queryState.start,
+    grantLiveViewingRunViewer: queryState.grant,
+    revokeLiveViewingViewer: queryState.revoke,
     factoryLiveViewingEnvironment: {
       ...actual.factoryLiveViewingEnvironment,
       getProjectSetting: () => ({ __kind: "projectSetting" }) as never,
@@ -523,123 +536,487 @@ describe("LiveViewingViewerPanel (LV-1..LV-5)", () => {
     await expect.element(connected.getByTestId("lv-project-toggle")).toBeVisible();
   });
 
-  it("subscribes to SSE stream in LiveViewingViewerPanelConnected, updates frame image on SSE frame events, and closes EventSource on unmount (S4-11)", async () => {
-    type Listener = (event: Event) => void;
-    const createdSources: Array<{
-      readonly url: string;
-      readonly close: ReturnType<typeof vi.fn>;
-      readonly emit: (eventName: string, payload: unknown) => void;
-    }> = [];
-
-    class FakeEventSource {
-      readonly url: string;
-      readonly close = vi.fn();
-      private readonly listeners = new Map<string, Set<Listener>>();
-
-      constructor(url: string | URL) {
-        this.url = String(url);
-        createdSources.push({
-          url: this.url,
-          close: this.close,
-          emit: (eventName, payload) => {
-            const set = this.listeners.get(eventName);
-            if (!set) return;
-            const message = new MessageEvent(eventName, { data: JSON.stringify(payload) });
-            for (const listener of set) {
-              listener(message);
-            }
-          },
-        });
-      }
-
-      addEventListener(type: string, listener: Listener) {
-        const set = this.listeners.get(type) ?? new Set<Listener>();
-        set.add(listener);
-        this.listeners.set(type, set);
-      }
-
-      removeEventListener(type: string, listener: Listener) {
-        this.listeners.get(type)?.delete(listener);
-      }
-    }
-
-    const eventSourceSpy = vi
-      .spyOn(window, "EventSource")
-      .mockImplementation(FakeEventSource as never);
-
+  it("requires consent and confines viewer changes to the displayed run", async () => {
+    queryState.settingData = { setting: makeSetting(true) };
+    queryState.grant.mockResolvedValue(AsyncResult.success({}));
+    queryState.revoke.mockResolvedValue(AsyncResult.success({ terminatedSessionCount: 1 }));
     try {
-      const initialSession = makeSession("active", {
-        lastFrame: makeFrame({
-          frameSeq: NonNegativeInt.make(1),
-          contentSha256: Sha256Hex.make("1".repeat(64)),
-        }),
-      });
-      queryState.settingData = { setting: makeSetting(true) };
-      queryState.sessionData = { session: initialSession };
-
-      const secondSha = Sha256Hex.make("2".repeat(64));
-      const updatedSession = makeSession("active", {
-        lastFrame: makeFrame({
-          frameSeq: NonNegativeInt.make(2),
-          contentSha256: secondSha,
-        }),
-      });
-
-      const rendered = await render(
+      await using screen = await render(
         <LiveViewingViewerPanelConnected
-          environmentId={EnvironmentId.make("env:lv-sse")}
+          environmentId={EnvironmentId.make("env:lv-setup")}
+          projectId={PROJECT_ALPHA}
+          runId={RUN_ALPHA}
+          actorRoles={["operator"]}
+        />,
+      );
+      const start = screen.getByTestId("lv-start-watching-button");
+      await expect.element(start).toBeDisabled();
+      await userEvent.click(screen.getByRole("checkbox"));
+      await expect.element(start).toBeEnabled();
+      await userEvent.click(screen.getByText("Manage viewers for this run"));
+      await userEvent.fill(screen.getByRole("textbox"), " viewer-alpha ");
+      const target = { projectId: PROJECT_ALPHA, runId: RUN_ALPHA, viewerId: VIEWER_ALPHA };
+      await userEvent.click(screen.getByRole("button", { name: "Allow viewing" }));
+      expect(queryState.grant).toHaveBeenCalledWith(expect.anything(), "env:lv-setup", target);
+      await userEvent.click(screen.getByRole("button", { name: "Revoke access" }));
+      expect(queryState.revoke).toHaveBeenCalledWith(expect.anything(), "env:lv-setup", target);
+      await expect.element(screen.getByText(/Sessions ended: 1/)).toBeVisible();
+    } finally {
+      queryState.settingData = null;
+    }
+  });
+
+  it.each(["session_ttl_expired", "publisher_stopped", "publisher_timeout"])(
+    "requires fresh consent after %s and rejects an expired grant",
+    async (reason) => {
+      queryState.start.mockClear();
+      queryState.settingData = { setting: makeSetting(true) };
+      const token = "synthetic-only";
+      const grant = makeGrant("local", token);
+      queryState.issue
+        .mockResolvedValueOnce(
+          AsyncResult.success({ grant: { ...grant, usedAtMs: null, expiresAtMs: FIXED_NOW_MS } }),
+        )
+        .mockResolvedValueOnce(AsyncResult.success({ grant: { ...grant, usedAtMs: null } }));
+      queryState.start.mockResolvedValueOnce(
+        AsyncResult.success({
+          session: makeSession("revoked", {
+            lastFrame: null,
+            endReason: TrimmedNonEmptyString.make(reason),
+          }),
+        }),
+      );
+      try {
+        await using screen = await render(
+          <LiveViewingViewerPanelConnected
+            environmentId={EnvironmentId.make("env:lv-ttl")}
+            projectId={PROJECT_ALPHA}
+            runId={RUN_ALPHA}
+            nowMs={FIXED_NOW_MS}
+          />,
+        );
+        const start = screen.getByTestId("lv-start-watching-button");
+        await userEvent.click(screen.getByRole("checkbox"));
+        await userEvent.click(start);
+        await expect.element(screen.getByText(/no longer valid/)).toBeVisible();
+        expect(queryState.start).not.toHaveBeenCalled();
+        await expect.element(start).toBeDisabled();
+        await userEvent.click(screen.getByRole("checkbox"));
+        await userEvent.click(start);
+        expect(queryState.start).toHaveBeenCalledTimes(1);
+        expect(screen.container.innerHTML).not.toContain(token);
+        await userEvent.click(screen.getByRole("button", { name: "Set up new session" }));
+        await expect.element(start).toBeDisabled();
+      } finally {
+        queryState.settingData = null;
+      }
+    },
+  );
+
+  it("opens independent views with distinct consent, closes only the chosen stream, and shares one host panel", async () => {
+    const env = EnvironmentId.make("env:lv-grid");
+    const second = LiveViewingSessionId.make("lv-session-002");
+    const streams = new Map<string, AbortSignal>();
+    const leaves: string[] = [];
+    queryState.http.mockImplementation(async (environment, path, init) => {
+      expect(environment).toBe(env);
+      if (path.endsWith("/leave")) {
+        expect(init?.method).toBe("POST");
+        leaves.push(path);
+        return new Response(null, { status: 204 });
+      }
+      streams.set(path, init!.signal!);
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            init!.signal!.addEventListener("abort", () => controller.close(), { once: true });
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    });
+    queryState.settingData = { setting: makeSetting(true) };
+    queryState.issue.mockClear();
+    for (const sessionId of [SESSION_ALPHA, second]) {
+      const grantId = MediaGrantId.make("grant-" + sessionId);
+      queryState.issue.mockResolvedValueOnce(
+        AsyncResult.success({ grant: { ...makeGrant("local", "synthetic"), grantId } }),
+      );
+      queryState.start.mockResolvedValueOnce(
+        AsyncResult.success({
+          session: makeSession("active", { sessionId, grantId, lastFrame: null }),
+        }),
+      );
+    }
+    try {
+      await using screen = await render(
+        <LiveViewingViewerPanelConnected
+          environmentId={env}
+          projectId={PROJECT_ALPHA}
+          runId={RUN_ALPHA}
+          nowMs={FIXED_NOW_MS}
+          actorRoles={["operator"]}
+        />,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Add view" }));
+      await expect.element(screen.getByTestId("lv-project-toggle")).toBeVisible();
+      await expect
+        .element(screen.getByRole("region", { name: "Share a screen or window" }))
+        .toBeVisible();
+      await expect.element(screen.getByTestId("lv-activity-panel")).toBeVisible();
+      expect(queryState.issue).not.toHaveBeenCalled();
+      for (const id of [1, 2]) {
+        const tile = screen.getByTestId("lv-tile-" + id);
+        const start = tile.getByTestId("lv-start-watching-button");
+        await expect.element(start).toBeDisabled();
+        await userEvent.click(tile.getByRole("checkbox"));
+        await userEvent.click(start);
+        await expect.element(tile.getByText(id === 1 ? "sion-001" : "sion-002")).toBeVisible();
+      }
+      expect(streams.size).toBe(2);
+      await userEvent.click(screen.getByRole("button", { name: "Close view 1" }));
+      expect(streams.get(liveViewingSessionStreamUrl(SESSION_ALPHA))?.aborted).toBe(true);
+      expect(streams.get(liveViewingSessionStreamUrl(second))?.aborted).toBe(false);
+      expect(leaves).toEqual([
+        FACTORY_LIVE_VIEWING_HTTP_PREFIX + "/sessions/" + SESSION_ALPHA + "/leave",
+      ]);
+      await expect
+        .element(screen.getByTestId("lv-tile-2").getByTestId("lv-project-toggle"))
+        .toBeVisible();
+      await screen.unmount();
+      expect(streams.get(liveViewingSessionStreamUrl(second))?.aborted).toBe(true);
+      expect(leaves).toEqual(
+        [SESSION_ALPHA, second].map(
+          (id) => FACTORY_LIVE_VIEWING_HTTP_PREFIX + "/sessions/" + id + "/leave",
+        ),
+      );
+    } finally {
+      queryState.settingData = null;
+      queryState.http.mockReset();
+    }
+  });
+
+  it("limits the grid to four views and discards consent on a run switch", async () => {
+    queryState.settingData = { setting: makeSetting(true) };
+    queryState.issue.mockClear();
+    const panel = (runId: FactoryRunId) => (
+      <LiveViewingViewerPanelConnected
+        environmentId={EnvironmentId.make("env:lv-limit")}
+        projectId={PROJECT_ALPHA}
+        runId={runId}
+        nowMs={FIXED_NOW_MS}
+      />
+    );
+    try {
+      await using screen = await render(panel(RUN_ALPHA));
+      const add = screen.getByRole("button", { name: "Add view" });
+      for (let index = 0; index < 3; index++) await userEvent.click(add);
+      await expect.element(add).toBeDisabled();
+      const fourth = screen.getByTestId("lv-tile-4");
+      await userEvent.click(fourth.getByRole("checkbox"));
+      await expect.element(fourth.getByTestId("lv-start-watching-button")).toBeEnabled();
+      await screen.rerender(panel(FactoryRunId.make("run-other")));
+      await expect.element(screen.getByTestId("lv-start-watching-button")).toBeDisabled();
+      await expect.element(add).toBeEnabled();
+      expect(queryState.issue).not.toHaveBeenCalled();
+    } finally {
+      queryState.settingData = null;
+    }
+  });
+
+  it("retires a late session when its tile was closed while the grant was being consumed", async () => {
+    const started = Promise.withResolvers<{ session: LiveViewingSessionView }>();
+    queryState.settingData = { setting: makeSetting(true) };
+    queryState.issue.mockResolvedValueOnce(
+      AsyncResult.success({ grant: makeGrant("local", "synthetic") }),
+    );
+    queryState.start
+      .mockClear()
+      .mockImplementationOnce(async () => AsyncResult.success(await started.promise));
+    queryState.http.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    try {
+      await using screen = await render(
+        <LiveViewingViewerPanelConnected
+          environmentId={EnvironmentId.make("env:lv-late")}
+          projectId={PROJECT_ALPHA}
+          runId={RUN_ALPHA}
+          nowMs={FIXED_NOW_MS}
+        />,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Add view" }));
+      const tile = screen.getByTestId("lv-tile-2");
+      await userEvent.click(tile.getByRole("checkbox"));
+      await userEvent.click(tile.getByTestId("lv-start-watching-button"));
+      expect(queryState.start).toHaveBeenCalledTimes(1);
+      await userEvent.click(screen.getByRole("button", { name: "Close view 2" }));
+      started.resolve({ session: makeSession("active", { lastFrame: null }) });
+      await vi.waitFor(() => expect(queryState.http).toHaveBeenCalledTimes(1));
+      expect(queryState.http.mock.calls[0]?.[1]).toBe(
+        FACTORY_LIVE_VIEWING_HTTP_PREFIX + "/sessions/" + SESSION_ALPHA + "/leave",
+      );
+      await expect.element(screen.getByText(/server did not confirm/)).toBeVisible();
+      await expect.element(screen.getByTestId("lv-start-watching-button")).toBeDisabled();
+    } finally {
+      queryState.settingData = null;
+      queryState.http.mockReset();
+    }
+  });
+
+  it("requires fresh consent for relayed viewing and explains the host sharing step", async () => {
+    queryState.settingData = { setting: makeSetting(true) };
+    queryState.issue.mockResolvedValueOnce(
+      AsyncResult.success({ grant: makeGrant("relayed", "test") }),
+    );
+    queryState.start.mockResolvedValueOnce(
+      AsyncResult.success({
+        session: makeSession("active", { networkPath: "relayed", lastFrame: null }),
+      }),
+    );
+    queryState.http
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    try {
+      await using screen = await render(
+        <LiveViewingViewerPanelConnected
+          environmentId={EnvironmentId.make("env:lv-setup")}
+          projectId={PROJECT_ALPHA}
+          runId={RUN_ALPHA}
+          nowMs={FIXED_NOW_MS}
+        />,
+      );
+      const start = screen.getByTestId("lv-start-watching-button");
+      await userEvent.click(screen.getByRole("checkbox"));
+      await userEvent.selectOptions(screen.getByRole("combobox"), "relayed");
+      await expect.element(start).toBeDisabled();
+      await userEvent.click(screen.getByRole("checkbox"));
+      await userEvent.click(start);
+      await expect.element(screen.getByText(/Find viewers/)).toBeVisible();
+      expect(queryState.issue).toHaveBeenLastCalledWith(expect.anything(), "env:lv-setup", {
+        projectId: PROJECT_ALPHA,
+        runId: RUN_ALPHA,
+        networkPath: "relayed",
+      });
+    } finally {
+      queryState.settingData = null;
+      queryState.http.mockReset();
+    }
+  });
+
+  it("reads authenticated SSE and binary frames, ignores stale responses and clears playback on access loss", async () => {
+    const env = EnvironmentId.make("env:lv-sse");
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 2;
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((value) => resolve(value!)));
+    const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+    const sha = Sha256Hex.make(
+      Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
+    );
+    const frame = (seq: number, capturedAtMs = FIXED_CAPTURED_AT_MS) =>
+      makeSession("active", {
+        lastFrame: makeFrame({
+          frameSeq: NonNegativeInt.make(seq),
+          capturedAtMs: NonNegativeInt.make(capturedAtMs),
+          contentSha256: sha,
+          width: PositiveInt.make(2),
+          height: PositiveInt.make(2),
+          byteLength: NonNegativeInt.make(blob.size),
+        }),
+      });
+    const late = Promise.withResolvers<Response>();
+    const stalled = Promise.withResolvers<Response>();
+    const downloading = Promise.withResolvers<void>();
+    let disconnected = true;
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    let streamSignal!: AbortSignal;
+    let lateSignal!: AbortSignal;
+    const emit = (event: string, session?: LiveViewingSessionView) => {
+      const bytes = new TextEncoder().encode(
+        `event: ${event}\r\ndata: ${JSON.stringify({ session })}\r\n\r\n`,
+      );
+      stream.enqueue(bytes.slice(0, 7));
+      stream.enqueue(bytes.slice(7));
+    };
+    queryState.http.mockImplementation(async (id, path, init) => {
+      expect(id).toBe(env);
+      if (path === liveViewingSessionStreamUrl(SESSION_ALPHA)) {
+        streamSignal = init!.signal!;
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              stream = controller;
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      expect(path).toContain("format=binary");
+      if (path.includes("seq=1")) {
+        lateSignal = init!.signal!;
+        return late.promise;
+      }
+      if (path.includes("seq=3"))
+        return new Response("bad bytes", { headers: { "content-type": "image/png" } });
+      if (path.includes("seq=5")) {
+        downloading.resolve();
+        return stalled.promise;
+      }
+      if (disconnected && path.includes("seq=7")) throw new TypeError("disconnected");
+      return new Response(blob);
+    });
+    queryState.settingData = { setting: makeSetting(true) };
+    queryState.sessionData = { session: frame(1) };
+    const revoked = vi.spyOn(URL, "revokeObjectURL");
+    try {
+      const panel = (nowMs: number) => (
+        <LiveViewingViewerPanelConnected
+          environmentId={env}
           projectId={PROJECT_ALPHA}
           runId={RUN_ALPHA}
           sessionId={SESSION_ALPHA}
-          activityEntries={SAMPLE_ACTIVITY}
-          actorRoles={["owner"]}
-          baseUrl="https://factory.example"
+          nowMs={nowMs}
+        />
+      );
+      await using screen = await render(panel(FIXED_NOW_MS));
+      await vi.waitFor(() => expect(lateSignal).toBeDefined());
+      emit("frame", makeSession("active", { runId: FactoryRunId.make("other-run") }));
+      emit("frame", makeSession("active", { authorizedCaptureSourceId: SOURCE_UNAUTHORIZED }));
+      emit("frame", frame(2));
+      const image = screen.getByTestId("lv-live-frame-image");
+      await expect.element(image).toHaveAttribute("src", expect.stringMatching(/^blob:/));
+      const url = image.element().getAttribute("src");
+      expect(lateSignal.aborted).toBe(true);
+      late.resolve(new Response(null, { status: 403 }));
+      emit("frame", frame(3));
+      await expect.element(screen.getByText(/Could not verify this frame/)).toBeVisible();
+      expect(revoked).toHaveBeenCalledWith(url);
+      expect(screen.container.querySelector("img")).toBeNull();
+      emit("frame", frame(4));
+      await expect.element(image).toBeVisible();
+      emit("frame", frame(5, FIXED_NOW_MS));
+      await downloading.promise;
+      await screen.rerender(panel(FIXED_CAPTURED_AT_MS + 30_000));
+      expect(screen.getByTestId("lv-state-banner").element().getAttribute("data-lv-state")).toBe(
+        "disconnected_fallback",
+      );
+      expect(screen.getByTestId("lv-last-frame-seq").element().textContent).toContain("#4");
+      stalled.resolve(new Response(blob));
+      await expect.element(image).toBeVisible();
+      queryState.sessionData = { session: frame(6, FIXED_NOW_MS + 1) };
+      await screen.rerender(panel(FIXED_CAPTURED_AT_MS + 30_001));
+      expect(queryState.http.mock.calls.at(-1)?.[1]).toContain("seq=6");
+      await expect.element(screen.getByText(/Frame #6 /)).toBeVisible();
+      const verified = image.element().getAttribute("src");
+      queryState.sessionData = {
+        session: makeSession("disconnected_fallback", {
+          updatedAtMs: NonNegativeInt.make(FIXED_NOW_MS + 2),
+          lastFrame: frame(7, FIXED_NOW_MS + 2).lastFrame,
+        }),
+      };
+      await screen.rerender(panel(FIXED_CAPTURED_AT_MS + 30_002));
+      expect(screen.getByTestId("lv-last-frame-seq").element().textContent).toContain("#6");
+      expect(screen.getByTestId("lv-fallback-frame-image").element().getAttribute("src")).toBe(
+        verified,
+      );
+      disconnected = false;
+      queryState.sessionData = {
+        session: {
+          ...frame(7, FIXED_NOW_MS + 2),
+          updatedAtMs: NonNegativeInt.make(FIXED_NOW_MS + 3),
+        },
+      };
+      await screen.rerender(panel(FIXED_CAPTURED_AT_MS + 30_003));
+      expect(queryState.http.mock.calls.filter(([, path]) => path.includes("seq=7"))).toHaveLength(
+        2,
+      );
+      await expect.element(screen.getByText(/Frame #7 /)).toBeVisible();
+      emit("access_lost");
+      await expect.element(screen.getByText(/Playback is hidden/)).toBeVisible();
+      expect(screen.container.querySelector("img")).toBeNull();
+      expect(streamSignal.aborted).toBe(true);
+    } finally {
+      revoked.mockRestore();
+      queryState.http.mockReset();
+      queryState.settingData = null;
+      queryState.sessionData = null;
+    }
+  });
+
+  it("falls back after stream failures, reconnects and rejects events after termination", async () => {
+    const initial = makeSession("active", { lastFrame: null });
+    queryState.settingData = { setting: makeSetting(true) };
+    queryState.sessionData = { session: initial };
+    queryState.refresh.mockClear();
+    queryState.http.mockRejectedValue(new Error("offline"));
+    try {
+      await using screen = await render(
+        <LiveViewingViewerPanelConnected
+          environmentId={EnvironmentId.make("env:lv-reconnect")}
+          projectId={PROJECT_ALPHA}
+          runId={RUN_ALPHA}
+          sessionId={SESSION_ALPHA}
+          nowMs={FIXED_NOW_MS}
         />,
       );
-
-      await vi.waitFor(() => expect(createdSources).toHaveLength(1));
-      const source = createdSources[0]!;
-      expect(source.url).toBe(
-        liveViewingSessionStreamUrl(SESSION_ALPHA, "https://factory.example"),
-      );
-
-      const imgBefore = rendered.getByTestId("lv-live-frame-image").element().getAttribute("src");
-      expect(imgBefore).toContain("seq=1");
-
-      // Push a second SSE frame event and verify <img> src updates live.
-      source.emit("frame", {
-        kind: "frame",
-        occurredAtMs: FIXED_NOW_MS + 500,
-        detail: null,
-        session: updatedSession,
-      });
-
-      await vi.waitFor(() => {
-        const imgAfter = rendered.getByTestId("lv-live-frame-image").element().getAttribute("src");
-        expect(imgAfter).toContain("seq=2");
-        expect(imgAfter).not.toBe(imgBefore);
-      });
-
-      expect(source.close).not.toHaveBeenCalled();
-
-      // R2-S4-12: SSE error transitions to reconnecting, refreshes getSessionState, and falls back after 3 errors.
-      queryState.refresh.mockReset();
-      source.emit("error", {});
       await expect
-        .element(rendered.getByTestId("lv-state-banner"))
+        .element(screen.getByTestId("lv-state-banner"))
         .toHaveAttribute("data-lv-state", "reconnecting");
-      expect(queryState.refresh).toHaveBeenCalledTimes(1);
-
-      source.emit("error", {});
-      source.emit("error", {});
+      await vi.waitFor(() => expect(queryState.refresh).toHaveBeenCalledTimes(3), {
+        timeout: 5000,
+      });
       await expect
-        .element(rendered.getByTestId("lv-state-banner"))
+        .element(screen.getByTestId("lv-state-banner"))
         .toHaveAttribute("data-lv-state", "disconnected_fallback");
-      expect(source.close).toHaveBeenCalledTimes(1);
-
-      await rendered.unmount();
+      const revoked = makeSession("revoked", {
+        lastFrame: null,
+        endReason: TrimmedNonEmptyString.make("session_ttl_expired"),
+      });
+      queryState.http.mockResolvedValueOnce(
+        new Response(
+          [revoked, initial]
+            .map((session) => `event: ${session.state}\ndata: ${JSON.stringify({ session })}\n\n`)
+            .join(""),
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+      await expect
+        .element(screen.getByTestId("lv-state-heading"))
+        .toHaveTextContent("Viewing session expired");
+      expect(queryState.http.mock.calls.at(-1)?.[2]?.signal?.aborted).toBe(true);
+      expect(screen.container.querySelector("img")).toBeNull();
     } finally {
-      eventSourceSpy.mockRestore();
+      queryState.http.mockReset();
+      queryState.settingData = null;
+      queryState.sessionData = null;
+    }
+  });
+
+  it.each(["stream", "last-frame"])("hides playback on a denied %s request", async (endpoint) => {
+    queryState.settingData = { setting: makeSetting(true) };
+    queryState.sessionData = { session: makeSession("active") };
+    const requests: AbortSignal[] = [];
+    queryState.http.mockImplementation(async (_, path, init) => {
+      requests.push(init!.signal!);
+      if (path.includes("/" + endpoint)) return new Response(null, { status: 403 });
+      return new Promise<Response>((_, reject) =>
+        init!.signal!.addEventListener("abort", () => reject(new Error("Aborted"))),
+      );
+    });
+    try {
+      await using screen = await render(
+        <LiveViewingViewerPanelConnected
+          environmentId={EnvironmentId.make("env:lv-denied")}
+          projectId={PROJECT_ALPHA}
+          runId={RUN_ALPHA}
+          sessionId={SESSION_ALPHA}
+          nowMs={FIXED_NOW_MS}
+        />,
+      );
+      await expect.element(screen.getByText(/Playback is hidden/)).toBeVisible();
+      expect(screen.container.querySelector("img")).toBeNull();
+      await vi.waitFor(() => expect(requests.every((signal) => signal.aborted)).toBe(true));
+    } finally {
+      queryState.http.mockReset();
       queryState.settingData = null;
       queryState.sessionData = null;
     }

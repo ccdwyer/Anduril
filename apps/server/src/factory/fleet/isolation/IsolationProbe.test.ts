@@ -4,12 +4,24 @@ import * as NodeOS from "node:os";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Joins test temp paths.
 import * as NodePath from "node:path";
 
-import { ProjectId, SlotId } from "@t3tools/contracts";
+import {
+  FactoryAttemptId,
+  FactoryEmitterEpoch,
+  FactoryEmitterId,
+  FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
+  ProjectId,
+  SlotId,
+  WorkerId,
+} from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
 import { IsolationProbePort } from "../../c1/ports/IsolationProbePort.ts";
+import { makeFakeC1Layer } from "../../c1/fakes/FakeC1Ports.ts";
+import { makeWorkerAgent } from "../worker/WorkerAgent.ts";
 import {
   DEFAULT_SCRUBBED_ENV_KEYS,
   createNodeIsolationSystemAdapter,
@@ -260,6 +272,134 @@ describe("IsolationProbe (C1-5 OS isolation boundary & empirical fallback)", () 
           });
           const failedExit = yield* Effect.exit(failingProbe.teardownInteractiveSlot(SLOT_MAC_1));
           assert.isTrue(Exit.isFailure(failedExit));
+          let blockedDir: string | undefined;
+          const retryProbe = makeIsolationProbe({
+            rootDir,
+            hostOs: "macos",
+            adapter: makeFakeAdapter({ eraseSimulatorData: (dir) => dir !== blockedDir }),
+          });
+          const boundary = yield* retryProbe.prepareProjectBoundary(
+            PROJECT_ALPHA,
+            "interactive",
+            SLOT_MAC_1,
+          );
+          blockedDir = boundary.workspaceDir;
+          const retry = retryProbe.teardownInteractiveSlot(SLOT_MAC_1);
+          assert.strictEqual((yield* retry.pipe(Effect.flip)).reason, "teardown_failed");
+          const handoff = retryProbe.prepareProjectBoundary(
+            PROJECT_BETA,
+            "interactive",
+            SLOT_MAC_1,
+          );
+          assert.isTrue(Exit.isFailure(yield* Effect.exit(handoff)));
+          assert.strictEqual((yield* retry.pipe(Effect.flip)).reason, "teardown_failed");
+          blockedDir = undefined;
+          const replacement = yield* handoff;
+          assert.isFalse(NodeFS.existsSync(boundary.workspaceDir));
+          assert.isTrue(NodeFS.existsSync(replacement.workspaceDir));
+          assert.isTrue((yield* retry).clean);
+          assert.isFalse(NodeFS.existsSync(replacement.workspaceDir));
+          for (const adapter of [
+            makeFakeAdapter({ clearClipboard: () => false }),
+            makeFakeAdapter({ eraseSimulatorData: () => false }),
+          ]) {
+            const dirty = makeIsolationProbe({ rootDir, hostOs: "macos", adapter });
+            const failure = yield* dirty
+              .prepareProjectBoundary(PROJECT_ALPHA, "interactive", SLOT_MAC_1)
+              .pipe(Effect.flip);
+            assert.strictEqual(failure.reason, "boundary_prepare_failed");
+          }
+        } finally {
+          NodeFS.rmSync(rootDir, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect.each([
+    ["interactive", "remove"],
+    ["headless", "remove"],
+    ["headless", "chmod"],
+    ["headless", "stat"],
+  ] as const)(
+    "does not certify a revocation wipe after %s slot preparation fails at %s",
+    ([poolKind, failure]) =>
+      Effect.gen(function* () {
+        const rootDir = makeTempRoot();
+        try {
+          const old = makeIsolationProbe({ rootDir, adapter: makeFakeAdapter({}) });
+          const slotId = SlotId.make("mac-01:" + poolKind + ":1");
+          const { workspaceDir } = yield* old.prepareProjectBoundary(
+            PROJECT_ALPHA,
+            poolKind,
+            slotId,
+          );
+          NodeFS.writeFileSync(NodePath.join(workspaceDir, "checkout"), "previous run");
+          let blocked = failure === "remove";
+          const adapter = makeFakeAdapter({
+            eraseSimulatorData: (dir) => !blocked || dir !== workspaceDir,
+          });
+          const removePath = (dir: string) => {
+            if (blocked && dir === workspaceDir) throw new Error("workspace busy");
+            adapter.removePath(dir);
+          };
+          const restarted = makeIsolationProbe({
+            rootDir,
+            adapter: {
+              ...adapter,
+              removePath,
+              ensureDir0700: (dir) => {
+                adapter.ensureDir0700(dir);
+                if (dir === workspaceDir && failure === "chmod") {
+                  blocked = true;
+                  throw new Error("chmod failed");
+                }
+              },
+              readMode: (dir) => {
+                if (dir === workspaceDir && failure === "stat") {
+                  blocked = true;
+                  return null;
+                }
+                return adapter.readMode(dir);
+              },
+            },
+          });
+          const fake = makeFakeC1Layer();
+          const agent = yield* makeWorkerAgent({
+            onWipeWorkspace: (dir) => {
+              removePath(dir);
+              return !adapter.pathExists(dir);
+            },
+          }).pipe(Effect.provideService(IsolationProbePort, restarted), Effect.provide(fake.layer));
+          const workerId = WorkerId.make("mac-01");
+          yield* agent.enroll({
+            workerId,
+            hostName: "mac.local",
+            os: "macos",
+            capabilities: ["os.macos"],
+            interactiveSlotsTotal: 1,
+            headlessSlotsTotal: 1,
+          });
+          const failed = yield* agent
+            .acquireLease({
+              projectId: PROJECT_ALPHA,
+              requestId: FactoryRequestId.make("request"),
+              runId: FactoryRunId.make("run"),
+              stepId: FactoryStepId.make("step"),
+              attemptId: FactoryAttemptId.make("attempt"),
+              slotId,
+              poolKind,
+              emitterId: FactoryEmitterId.make("emitter"),
+              emitterEpoch: FactoryEmitterEpoch.make(1),
+              ttlMs: 30_000,
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(failed.reason, "isolation_error");
+          yield* fake.workerRegistry.service.revoke(workerId, "retired");
+          assert.isFalse((yield* agent.handleRevocationWipe()).verifiedClean);
+          assert.isTrue(NodeFS.existsSync(workspaceDir));
+          blocked = false;
+          assert.isTrue((yield* agent.handleRevocationWipe()).verifiedClean);
+          assert.isFalse(NodeFS.existsSync(workspaceDir));
         } finally {
           NodeFS.rmSync(rootDir, { recursive: true, force: true });
         }
@@ -288,6 +428,35 @@ describe("IsolationProbe (C1-5 OS isolation boundary & empirical fallback)", () 
   );
 
   it.effect(
+    "starts a restarted worker with empty leased workspaces and leaves sibling slots intact",
+    () =>
+      Effect.gen(function* () {
+        const rootDir = makeTempRoot();
+        try {
+          const options = { rootDir, adapter: makeFakeAdapter({}) };
+          const first = makeIsolationProbe(options);
+          const restarted = makeIsolationProbe(options);
+          const leftovers = [];
+          for (const pool of ["headless", "interactive"] as const) {
+            const slot = SlotId.make("mac-01:" + pool + ":1");
+            const sibling = SlotId.make("mac-01:" + pool + ":2");
+            const previous = yield* first.prepareProjectBoundary(PROJECT_ALPHA, pool, slot);
+            const other = yield* first.prepareProjectBoundary(PROJECT_ALPHA, pool, sibling);
+            for (const boundary of [previous, other]) {
+              NodeFS.writeFileSync(NodePath.join(boundary.workspaceDir, "checkout"), "old run");
+            }
+            const next = yield* restarted.prepareProjectBoundary(PROJECT_ALPHA, pool, slot);
+            leftovers.push(...NodeFS.readdirSync(next.workspaceDir));
+            assert.deepStrictEqual(NodeFS.readdirSync(other.workspaceDir), ["checkout"]);
+          }
+          assert.deepStrictEqual(leftovers, []);
+        } finally {
+          NodeFS.rmSync(rootDir, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
     "R2-S2-13 & N-5: teardownInteractiveSlot removes the target slot's bound interactive dir while leaving sibling projects' interactive dirs intact",
     () =>
       Effect.gen(function* () {
@@ -298,6 +467,18 @@ describe("IsolationProbe (C1-5 OS isolation boundary & empirical fallback)", () 
             hostOs: "macos",
             adapter: makeFakeAdapter({ platform: "darwin" }),
           });
+
+          const build1 = yield* probe.prepareProjectBoundary(
+            PROJECT_ALPHA,
+            "headless",
+            SlotId.make("mac-01:headless:1"),
+          );
+          const build2 = yield* probe.prepareProjectBoundary(
+            PROJECT_ALPHA,
+            "headless",
+            SlotId.make("mac-01:headless:2"),
+          );
+          assert.notStrictEqual(build1.workspaceDir, build2.workspaceDir);
 
           const slotBeta = SlotId.make("mac-01:interactive:2");
           const alphaBoundary = yield* probe.prepareProjectBoundary(
@@ -314,6 +495,14 @@ describe("IsolationProbe (C1-5 OS isolation boundary & empirical fallback)", () 
           const betaMarker = NodePath.join(betaBoundary.workspaceDir, "active-session.txt");
           NodeFS.writeFileSync(alphaMarker, "alpha-in-use");
           NodeFS.writeFileSync(betaMarker, "beta-in-use");
+          const siblingSlot = SlotId.make("mac-01:interactive:3");
+          const sibling = yield* probe.prepareProjectBoundary(
+            PROJECT_ALPHA,
+            "interactive",
+            siblingSlot,
+          );
+          const siblingMarker = NodePath.join(sibling.workspaceDir, "sibling-session.txt");
+          NodeFS.writeFileSync(siblingMarker, "still-running");
 
           const slotDir = NodePath.join(rootDir, "slots", "mac-01_interactive_1");
           NodeFS.mkdirSync(NodePath.join(slotDir, "tmp"), { recursive: true });
@@ -328,6 +517,9 @@ describe("IsolationProbe (C1-5 OS isolation boundary & empirical fallback)", () 
           // Sibling project's active interactive workspace MUST remain intact (R2-S2-13).
           assert.isTrue(NodeFS.existsSync(betaBoundary.workspaceDir));
           assert.isTrue(NodeFS.existsSync(betaMarker));
+          assert.isTrue(NodeFS.existsSync(siblingMarker), "same-project sibling slot was wiped");
+          assert.isTrue((yield* probe.teardownInteractiveSlot(siblingSlot)).clean);
+          assert.isFalse(NodeFS.existsSync(siblingMarker));
         } finally {
           NodeFS.rmSync(rootDir, { recursive: true, force: true });
         }

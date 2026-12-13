@@ -8,10 +8,20 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
+import { requestPause } from "../collaboration/RequestSettled.ts";
+import { FACTORY_FROZEN, readControlMode } from "./FactoryDrainControl.ts";
 import { makeRequestOf } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
 import { makeHeldThreadOf } from "./SteeringStopHolds.ts";
+
+// Orchestrator replays start the next queued run. ThreadLaunchService retries
+// workspace preparation even when dispatch returned an existing receipt.
+export const LAUNCH_ON_REPLAY: ReadonlySet<string> = new Set([
+  "queue.resume",
+  "queued-run.start",
+  "prepared-run.retry",
+]);
 
 /**
  * Client commands that hand an agent new text: a message (a guest's pending message reaches the
@@ -21,15 +31,23 @@ import { makeHeldThreadOf } from "./SteeringStopHolds.ts";
  */
 const STOCK_SENDS = new Set([
   "message.dispatch",
+  "delegated_task.request",
   "queued-run.edit",
-  "queued-run.start",
   "queued-message.promote-to-steer",
-  "prepared-run.retry",
+  ...LAUNCH_ON_REPLAY,
 ]);
 
 /** Shown to the client as is; it points the PM to the factory composer. */
 export const STOCK_SEND_REFUSED =
   "This thread belongs to a running factory request. Send corrections from the factory composer.";
+
+/** Shown to the client as is once a project owner settled the request. */
+export const STOCK_SEND_SETTLED =
+  "This factory request was settled. A project owner can reopen it to continue.";
+
+/** Shown to the client as is while the request is deferred. */
+export const STOCK_SEND_DEFERRED =
+  "This factory request is deferred. Send again once its time comes or someone resumes it.";
 
 /** Shown to the client as is while a person's Stop holds the thread's step (Fable 02:47 UTC). */
 export const STOCK_SEND_STOPPED =
@@ -63,8 +81,13 @@ export class FactoryStockSendGate extends Context.Service<
   }
 >()("t3/factory/steering/FactoryStockSendGate") {}
 
-const threadIdOf = (command: ClientCommand): string | null =>
-  "threadId" in command && typeof command.threadId === "string" ? command.threadId : null;
+const threadIdOf = (command: ClientCommand): string | null => {
+  if (command.type === "delegated_task.request")
+    return "parentThreadId" in command && typeof command.parentThreadId === "string"
+      ? command.parentThreadId
+      : null;
+  return "threadId" in command && typeof command.threadId === "string" ? command.threadId : null;
+};
 
 export const layer = Layer.effect(
   FactoryStockSendGate,
@@ -162,25 +185,38 @@ export const layer = Layer.effect(
       }
       if (!STOCK_SENDS.has(command.type)) return;
       // Fable 02:47 UTC (Q1): while a Stop holds the thread's step, no stock Send reaches it,
-      // running or not; only the factory composer lifts it. A replay of an accepted command
-      // starts no work, so upstream answers it as before.
-      const stopped = enabled ? threadIdOf(command) : null;
-      if (stopped !== null) {
-        const held = yield* Effect.gen(function* () {
-          if ((yield* heldThreadOf(stopped)) === null) return false;
-          const replay = yield* sql`
-            SELECT 1 FROM orchestration_v2_command_receipts WHERE command_id = ${command.commandId}
-          `;
-          return replay.length === 0;
-        }).pipe(Effect.catchTags({ SqlError: () => Effect.succeed(true) }));
-        if (held) return yield* refuse(STOCK_SEND_STOPPED);
-      }
-      const running = yield* requestFor(command).pipe(
-        // Unreadable: refuse, since the factory composer still offers every action.
-        Effect.catchTags({ SqlError: () => Effect.succeed({ threadId: "", requestId: "" }) }),
+      // running or not; only the factory composer lifts it.
+      const target = enabled ? threadIdOf(command) : null;
+      if (target === null) return;
+      const refusal = yield* Effect.gen(function* () {
+        const held = yield* heldThreadOf(target);
+        const request = held === null ? yield* requestOf(target) : null;
+        const pause = request === null ? null : yield* requestPause(sql, request.requestId);
+        const reason =
+          held !== null
+            ? STOCK_SEND_STOPPED
+            : pause !== null
+              ? pause === "settled"
+                ? STOCK_SEND_SETTLED
+                : STOCK_SEND_DEFERRED
+              : request?.running
+                ? STOCK_SEND_REFUSED
+                : request !== null && (yield* readControlMode(sql)) === "freeze"
+                  ? FACTORY_FROZEN
+                  : null;
+        if (reason === null || LAUNCH_ON_REPLAY.has(command.type)) return reason;
+        const replay = yield* sql`
+          SELECT 1 FROM orchestration_v2_command_receipts
+          WHERE command_id = ${command.commandId} AND thread_id = ${target}
+            AND command_type = ${command.type} AND status = 'accepted'
+        `;
+        return replay.length > 0 ? null : reason;
+      }).pipe(
+        Effect.catchTags({
+          SqlError: () => Effect.succeed("Could not verify Factory controls. Try again."),
+        }),
       );
-      if (running === null) return;
-      return yield* refuse(STOCK_SEND_REFUSED);
+      if (refusal !== null) return yield* refuse(refusal);
     });
 
     return FactoryStockSendGate.of({

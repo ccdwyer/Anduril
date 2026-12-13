@@ -58,6 +58,24 @@ const makeRequest = (
 });
 
 describe("C2-6 SignatureVerifier", () => {
+  it.effect("rejects ambiguous headers and blank signing keys even with a matching MAC", () =>
+    Effect.gen(function* () {
+      for (const secret of [SECRET, "   "]) {
+        const result = yield* verifyWebhookSignature({
+          adapter: makeHmacAdapter(),
+          request: makeRequest(
+            {
+              "X-Vendor-Signature": `sha256=${computeHmacSha256(RAW_BODY, secret)}`,
+              ...(secret === SECRET ? { "x-vendor-signature": "conflict" } : {}),
+            },
+            { HOOK_SECRET: secret },
+          ),
+        });
+        assert.isFalse(result.verified);
+      }
+    }),
+  );
+
   it("provides constant-time comparison and case-insensitive header lookup", () => {
     assert.isTrue(constantTimeEqualUtf8("abc123", "abc123"));
     assert.isFalse(constantTimeEqualUtf8("abc123", "abc124"));

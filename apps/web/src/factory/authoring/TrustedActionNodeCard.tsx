@@ -30,7 +30,7 @@ export function TrustedActionNodeCard(props: TrustedActionNodeCardProps) {
       data-editable="false"
       data-action-id={trustedAction.actionId}
       data-content-sha256={trustedAction.contentSha256}
-      className={`space-y-1.5 rounded-md border p-2 text-left text-xs ${
+      className={`space-y-1.5 rounded-md border p-2 text-left text-xs wrap-anywhere ${
         selected
           ? "border-warning bg-warning-surface/70 ring-1 ring-warning"
           : "border-warning/40 bg-warning-surface/40"
@@ -59,7 +59,10 @@ export function TrustedActionNodeCard(props: TrustedActionNodeCardProps) {
           {gt`Action:`} <span className="text-foreground">{trustedAction.actionId}</span>
         </div>
         <div data-testid={`trusted-action-sha-${node.nodeId}`}>
-          {gt`SHA-256:`} <span className="text-foreground">{truncatedHash}</span>
+          {gt`SHA-256:`}{" "}
+          <span className="text-foreground">
+            {variant === "inspector" ? trustedAction.contentSha256 : truncatedHash}
+          </span>
         </div>
       </div>
 
@@ -68,7 +71,7 @@ export function TrustedActionNodeCard(props: TrustedActionNodeCardProps) {
           data-testid={`trusted-action-readonly-notice-${node.nodeId}`}
           className="rounded border border-border bg-background/80 p-1.5 text-3xs text-muted-foreground"
         >
-          {gt`Opaque operator-approved script reference (editable: false). Script source cannot be viewed, edited, or inlined in declarative definitions.`}
+          {gt`Read-only script reference. Compare the ID, version and full digest with the operator registry. Only an operator can register a replacement.`}
         </p>
       ) : (
         <div className="text-3xs text-muted-foreground">{gt`Read-only reference`}</div>
@@ -82,7 +85,7 @@ export function TrustedActionNodeCard(props: TrustedActionNodeCardProps) {
         type="button"
         data-testid={`canvas-node-select-${node.nodeId}`}
         onClick={onSelect}
-        className="w-full cursor-pointer text-left focus:outline-none"
+        className="w-full cursor-pointer text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         {cardBody}
       </button>

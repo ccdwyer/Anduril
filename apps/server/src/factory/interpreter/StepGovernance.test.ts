@@ -16,9 +16,13 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import { runFactoryMigrations } from "../FactoryMigrations.ts";
 import { makeFakeProjectRoleStore } from "../c1/fakes/FakeC1Ports.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import * as ExecutionLedgerStore from "../execution/ExecutionLedgerStore.ts";
+import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import * as SteeringDecisions from "../steering/SteeringDecisions.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import * as FakeSteeringCoordinator from "../steering/testing/FakeSteeringCoordinator.ts";
@@ -59,6 +63,152 @@ const makeGovTestLayer = () => {
 };
 
 describe("StepGovernance (D-6)", () => {
+  it.effect.each([
+    "cancelled",
+    "cancelled child",
+    "superseded",
+    "replaced",
+    "wrong request",
+    "wrong project",
+    "old build",
+    "corrected brief",
+    "material steering correction",
+    "revoked PM",
+    "current",
+  ] as const)("publishes approvals only for the current request and build (%s)", (scenario) =>
+    Effect.gen(function* () {
+      yield* runFactoryExecutionMigrations();
+      const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+      const gov = yield* StepGovernance.StepGovernance;
+      const decisions = yield* SteeringDecisions.SteeringDecisions;
+      const pm = {
+        projectId: PROJECT_A,
+        actorId: SteeringAuthorId.make("author"),
+        role: "pm" as const,
+      };
+      const pin = {
+        pmThreadId: REQUEST_1,
+        pmActorId: pm.actorId,
+        intentRevision: 0,
+        specId: "brief",
+        criteriaHash: "a".repeat(64),
+      };
+      const { correlationId } = yield* ledger.createCorrelation({
+        ...pin,
+        projectId: PROJECT_A,
+        requestId: REQUEST_1,
+        interpretedRunId: scenario === "replaced" ? "replacement" : RUN_1,
+        status: scenario === "superseded" ? scenario : "running",
+      });
+      const roles = makeFakeProjectRoleStore().service;
+      yield* roles.bindRequestProject(REQUEST_1, PROJECT_A);
+      yield* roles.setRole(pm);
+      const sql = yield* SqlClient.SqlClient;
+      if (scenario === "material steering correction") yield* runFactoryMigrations();
+      yield* sql`CREATE TABLE orchestration_v2_projection_threads
+        (thread_id TEXT, project_id TEXT, deleted_at TEXT, payload_json TEXT)`;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES
+        (${REQUEST_1}, ${PROJECT_A}, NULL, json_object('lineage',json_object('rootThreadId',${REQUEST_1})))`;
+      if (["current", "old build", "corrected brief", "revoked PM"].includes(scenario)) {
+        yield* ledger.recordCandidateManifest({
+          correlationId,
+          projectId: PROJECT_A,
+          requestId: REQUEST_1,
+          runId: scenario === "old build" ? "previous-run" : RUN_1,
+          stepId: "build",
+          attemptId: "attempt",
+          workerId: "worker",
+          leaseId: "lease",
+          leaseFence: 1,
+          baseSha: "base",
+          headSha: "head",
+          branchName: "factory/review",
+          workspacePath: "/workspace",
+          buildId: "review-build",
+          buildDigest: "digest",
+          changedPaths: ["index.html"],
+        });
+      }
+      const runId = scenario === "cancelled child" ? FactoryRunId.make("child") : RUN_1;
+      if (scenario === "cancelled child") {
+        yield* sql`INSERT INTO factory_interpreter_runs
+          (run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,
+          definition_snapshot_json,input_json,idempotency_key,status,current_node_id,completed_node_ids_json,
+          execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
+          VALUES (${runId},${PROJECT_A},'child',1,${"a".repeat(64)},'{}',${JSON.stringify([NODE_GATE])},
+          '{}','{}','child','running',${NODE_GATE},'[]','{}',0,0,0)`;
+      }
+      const opened = yield* gov
+        .openApprovalGate({
+          runId,
+          runInput: pin,
+          projectId: scenario === "wrong project" ? ProjectId.make("other") : PROJECT_A,
+          ...(scenario === "cancelled child"
+            ? {}
+            : {
+                requestId:
+                  scenario === "wrong request" ? FactoryRequestId.make("other") : REQUEST_1,
+              }),
+          node: {
+            nodeId: NODE_GATE,
+            kind: "approval_gate",
+            label: "Review",
+            approvalGate: {
+              gateId: "review",
+              requiredRole: "owner",
+              promptTitle: "Approve?",
+              removableOnlyWithPermission: "remove_approval_gate",
+            },
+          },
+        })
+        .pipe(
+          Effect.provideService(ProjectRolePort, {
+            ...roles,
+            listProjectMembers: (projectId) =>
+              Effect.gen(function* () {
+                if (scenario === "cancelled child")
+                  yield* sql`UPDATE factory_interpreter_runs SET status='cancelled' WHERE run_id=${runId}`.pipe(
+                    Effect.orDie,
+                  );
+                if (scenario === "cancelled")
+                  yield* ledger
+                    .updateCorrelation(correlationId, { status: "cancelled" })
+                    .pipe(Effect.orDie);
+                if (scenario === "corrected brief")
+                  yield* ledger
+                    .updateCorrelation(correlationId, { intentRevision: 1, criteriaHash: null })
+                    .pipe(Effect.orDie);
+                if (scenario === "material steering correction")
+                  yield* sql`INSERT INTO factory_requests (request_id, intent_revision, created_at)
+                    VALUES (${REQUEST_1}, 1, 1)`.pipe(Effect.orDie);
+                if (scenario === "revoked PM") yield* roles.revokeRole(pm).pipe(Effect.orDie);
+                return yield* roles.listProjectMembers(projectId);
+              }),
+          }),
+          Effect.result,
+        );
+      if (scenario === "current") {
+        assert.strictEqual(opened._tag, "Success");
+        if (opened._tag === "Success") {
+          assert.strictEqual(opened.success.card.binding.build, "review-build");
+          assert.strictEqual(opened.success.card.requestId, REQUEST_1);
+        }
+        return;
+      }
+      assert.strictEqual(opened._tag, "Failure");
+      if (opened._tag === "Failure") assert.strictEqual(opened.failure.reason, "invalid_input");
+      if (scenario === "cancelled")
+        assert.strictEqual(
+          Option.getOrThrow(yield* ledger.getCorrelationById(correlationId)).status,
+          "cancelled",
+        );
+      const id = StepGovernance.approvalGateDecisionId(runId, NODE_GATE, "review");
+      assert.isTrue(Option.isNone(yield* decisions.get(id)));
+    }).pipe(
+      Effect.provide(ExecutionLedgerStore.layer.pipe(Layer.provideMerge(makeGovTestLayer()))),
+    ),
+  );
+
   it.effect("enforces required worker capabilities and slot pool before scheduling", () =>
     Effect.gen(function* () {
       const gov = yield* StepGovernance.StepGovernance;
@@ -182,6 +332,7 @@ describe("StepGovernance (D-6)", () => {
       Effect.gen(function* () {
         const gov = yield* StepGovernance.StepGovernance;
         const decisions = yield* SteeringDecisions.SteeringDecisions;
+        yield* runFactoryExecutionMigrations();
 
         const gateNode: WorkflowApprovalGateNode = {
           nodeId: NODE_GATE,
@@ -220,8 +371,6 @@ describe("StepGovernance (D-6)", () => {
         const beforeDecision = yield* gov.checkApprovalGate({
           decisionId: opened.decisionId,
           node: gateNode,
-          headRevision: "sha-head-1",
-          build: "build-99",
         });
         assert.strictEqual(beforeDecision.status, "waiting_approval");
 
@@ -253,8 +402,6 @@ describe("StepGovernance (D-6)", () => {
         const afterDecision = yield* gov.checkApprovalGate({
           decisionId: opened.decisionId,
           node: gateNode,
-          headRevision: "sha-head-1",
-          build: "build-99",
         });
         assert.strictEqual(afterDecision.status, "approved");
         if (afterDecision.status === "approved") {
@@ -262,15 +409,69 @@ describe("StepGovernance (D-6)", () => {
           assert.strictEqual(afterDecision.rationale, "All checks green.");
         }
 
+        // With no build given, the gate reads the request's latest candidate: an approval of an
+        // older build must not release it once a newer candidate exists.
+        const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+        const { correlationId } = yield* ledger.createCorrelation({
+          pmThreadId: REQUEST_1,
+          pmActorId: OWNER_ACTOR,
+          intentRevision: 0,
+          specId: "brief",
+          criteriaHash: "a".repeat(64),
+          projectId: PROJECT_A,
+          requestId: REQUEST_1,
+          interpretedRunId: RUN_1,
+          status: "running",
+        });
+        const candidate = (buildId: string, headSha: string) =>
+          ledger.recordCandidateManifest({
+            correlationId,
+            projectId: PROJECT_A,
+            requestId: REQUEST_1,
+            runId: RUN_1,
+            stepId: "build",
+            attemptId: "attempt-" + buildId,
+            workerId: "worker",
+            leaseId: "lease",
+            leaseFence: 1,
+            baseSha: "base",
+            headSha,
+            branchName: "factory/review",
+            workspacePath: "/workspace",
+            buildId,
+            buildDigest: "digest-" + buildId,
+            changedPaths: ["index.html"],
+          });
+        const latest = () =>
+          gov
+            .checkApprovalGate({ decisionId: opened.decisionId, node: gateNode })
+            .pipe(Effect.map((check) => check.status));
+        yield* candidate("build-99", "sha-head-1");
+        assert.strictEqual(yield* latest(), "approved");
+        yield* candidate("build-100", "sha-head-2");
+        assert.strictEqual(yield* latest(), "stale_approval");
+
         // If build changes, approval becomes stale_approval
         const staleCheck = yield* gov.checkApprovalGate({
           decisionId: opened.decisionId,
           node: gateNode,
-          headRevision: "sha-head-1",
-          build: "build-100",
         });
         assert.strictEqual(staleCheck.status, "stale_approval");
-      }).pipe(Effect.provide(makeGovTestLayer())),
+        const sql = yield* SqlClient.SqlClient;
+        for (const receipt of [null, '{"action":"approve"}']) {
+          yield* sql`UPDATE factory_steering_decisions SET decide_json = ${receipt} WHERE decision_id = ${opened.decisionId}`;
+          assert.strictEqual(
+            (yield* gov.checkApprovalGate({ decisionId: opened.decisionId, node: gateNode }))
+              .status,
+            "stale_approval",
+          );
+          assert.isFalse(
+            Option.getOrThrow(yield* decisions.getDecisionView(opened.decisionId)).approvalValid,
+          );
+        }
+      }).pipe(
+        Effect.provide(ExecutionLedgerStore.layer.pipe(Layer.provideMerge(makeGovTestLayer()))),
+      ),
   );
 
   it.effect(
@@ -322,9 +523,7 @@ describe("StepGovernance (D-6)", () => {
           build: "build-s3-26",
         };
 
-        // R2-S1-05: Even if a card was opened with developer as owner, SteeringDecisions.decide
-        // rejects developer immediately (not_permitted), and if a PM approves an owner gate,
-        // StepGovernance.checkApprovalGate also rejects because PM does not hold required role "owner".
+        // Simulate a persisted pre-upgrade card. The original role comes from the pinned run.
         const forgedDecisionId = StepGovernance.approvalGateDecisionId(
           RUN_1,
           NODE_GATE,
@@ -360,28 +559,38 @@ describe("StepGovernance (D-6)", () => {
           assert.strictEqual(devErr.reason, "not_permitted");
         }
 
-        // PM holds project-level `approve` permission, so decide succeeds — checkApprovalGate MUST
-        // still reject because the gate requires the stronger `"owner"` role.
-        yield* decisions.decide({
+        const pmCommand = {
           commandId: CommandId.make("cmd-pm-forged"),
           decisionId: forgedDecisionId,
           actor: pmActor,
-          action: "approve",
+          action: "approve" as const,
           seenBinding: binding,
           rationale: "PM attempting to approve owner gate",
           alternativesConsidered: [],
-        });
-
-        const rejected = yield* gov.checkApprovalGate({
-          decisionId: forgedDecisionId,
-          node: gateNode,
-          headRevision: "sha-s3-26",
-          build: "build-s3-26",
-        });
-        assert.strictEqual(rejected.status, "rejected");
-        if (rejected.status === "rejected") {
-          assert.include(rejected.rationale, 'does not hold required role "owner"');
-        }
+        };
+        const stale = yield* Effect.flip(decisions.decide(pmCommand));
+        assert.strictEqual(
+          stale._tag === "SteeringDecisionRefused" && stale.reason,
+          "stale_binding",
+        );
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO factory_interpreter_runs
+          (run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,
+          definition_snapshot_json,input_json,idempotency_key,status,current_node_id,completed_node_ids_json,
+          execution_context_json,pending_decision_id,pinned_at_ms,started_at_ms,updated_at_ms)
+          VALUES (${RUN_1},${PROJECT_A},'owner-check',1,${"a".repeat(64)},'{}',${JSON.stringify([NODE_GATE])},
+          ${JSON.stringify({ nodes: [gateNode] })},'{}','legacy','waiting_approval',${NODE_GATE},'[]','{}',${forgedDecisionId},0,0,0)`;
+        const refused = yield* Effect.flip(decisions.decide(pmCommand));
+        assert.strictEqual(
+          refused._tag === "SteeringDecisionRefused" && refused.reason,
+          "not_permitted",
+        );
+        assert.strictEqual(Option.getOrThrow(yield* decisions.get(forgedDecisionId)).state, "open");
+        yield* decisions.decide({ ...pmCommand, actor: ownerActor, rationale: "Owner review" });
+        assert.strictEqual(
+          (yield* gov.checkApprovalGate({ decisionId: forgedDecisionId, node: gateNode })).status,
+          "approved",
+        );
 
         // Opening via StepGovernance without explicit owner resolves the real eligible owner on the project
         const run2 = FactoryRunId.make("run-gov-s3-26-ok");
@@ -394,6 +603,7 @@ describe("StepGovernance (D-6)", () => {
           binding,
         });
         assert.strictEqual(opened.card.owner, ownerActor);
+        assert.strictEqual(opened.card.requiredRole, "owner");
 
         yield* decisions.decide({
           commandId: CommandId.make("cmd-owner-legit"),
@@ -408,10 +618,62 @@ describe("StepGovernance (D-6)", () => {
         const approved = yield* gov.checkApprovalGate({
           decisionId: opened.decisionId,
           node: gateNode,
-          headRevision: "sha-s3-26",
-          build: "build-s3-26",
         });
         assert.strictEqual(approved.status, "approved");
+        const rejected = yield* gov.openApprovalGate({
+          runId: FactoryRunId.make("run-rejected"),
+          projectId: PROJECT_A,
+          node: gateNode,
+          requestId: REQUEST_1,
+          binding,
+        });
+        yield* decisions.decide({
+          ...pmCommand,
+          actor: ownerActor,
+          decisionId: rejected.decisionId,
+          commandId: CommandId.make("cmd-owner-reject"),
+          action: "reject",
+        });
+        const checkRejected = gov.checkApprovalGate({
+          decisionId: rejected.decisionId,
+          node: gateNode,
+        });
+        assert.strictEqual((yield* checkRejected).status, "rejected");
+        yield* roles.service.bindRequestProject(REQUEST_1, ProjectId.make("project:other"));
+        assert.strictEqual(
+          (yield* gov.checkApprovalGate({ decisionId: opened.decisionId, node: gateNode })).status,
+          "stale_approval",
+        );
+        assert.strictEqual((yield* checkRejected).status, "stale_approval");
+        yield* roles.service.bindRequestProject(REQUEST_1, PROJECT_A);
+        assert.strictEqual((yield* checkRejected).status, "rejected");
+        yield* roles.service.revokeRole({
+          projectId: PROJECT_A,
+          actorId: ownerActor,
+          role: "owner",
+        });
+        // Membership changes must not turn a retry into a different card.
+        const replay = yield* gov.openApprovalGate({
+          runId: run2,
+          projectId: PROJECT_A,
+          node: gateNode,
+          requestId: REQUEST_1,
+          sourceThreadId: ThreadId.make("thread-s3-26-ok"),
+          binding,
+        });
+        assert.isTrue(replay.duplicate);
+        assert.strictEqual(replay.card.owner, ownerActor);
+        const revoked = yield* gov.checkApprovalGate({
+          decisionId: opened.decisionId,
+          node: gateNode,
+        });
+        assert.strictEqual(revoked.status, "stale_approval");
+        assert.strictEqual((yield* checkRejected).status, "stale_approval");
+        const legacyRevoked = yield* gov.checkApprovalGate({
+          decisionId: forgedDecisionId,
+          node: gateNode,
+        });
+        assert.strictEqual(legacyRevoked.status, "stale_approval");
       }).pipe(Effect.provide(layer));
     },
   );

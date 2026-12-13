@@ -15,6 +15,8 @@ import {
 } from "@t3tools/factory-intake-sdk";
 import * as DateTime from "effect/DateTime";
 
+import { lookupHeaderCaseInsensitive } from "../../../intake/webhooks/SignatureVerifier.ts";
+
 export const BUGSNAG_PLUGIN_NAME = "factory.intake.bugsnag";
 export const BUGSNAG_SOURCE_NAME = "bugsnag";
 export const BUGSNAG_DEFAULT_API_BASE_URL = "https://api.bugsnag.com";
@@ -30,6 +32,7 @@ export interface BugsnagPluginOptions {
 }
 
 export interface BugsnagCursorState {
+  readonly scopeDigest?: string;
   readonly nextUrl: string | null;
   readonly watermarkUpdatedAt: string | null;
   readonly pendingWatermarkUpdatedAt: string | null;
@@ -138,17 +141,6 @@ const maxIsoTimestamp = (left: string | null, right: string | null): string | nu
   return Date.parse(right) > Date.parse(left) ? right : left;
 };
 
-const lookupHeaderCaseInsensitive = (
-  headers: Readonly<Record<string, string | undefined>>,
-  name: string,
-): string | undefined => {
-  const needle = name.toLowerCase();
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() === needle) return value;
-  }
-  return undefined;
-};
-
 const constantTimeEqualHex = (left: string, right: string): boolean => {
   const leftBuf = Buffer.from(left.toLowerCase(), "utf8");
   const rightBuf = Buffer.from(right.toLowerCase(), "utf8");
@@ -164,6 +156,7 @@ export const parseBugsnagCursor = (cursorToken: string | null): BugsnagCursorSta
   try {
     const parsed = JSON.parse(cursorToken) as Record<string, unknown>;
     return {
+      ...(typeof parsed.scopeDigest === "string" ? { scopeDigest: parsed.scopeDigest } : {}),
       nextUrl: readNonEmptyString(parsed.nextUrl),
       watermarkUpdatedAt: parseIsoTimestamp(parsed.watermarkUpdatedAt)?.iso ?? null,
       pendingWatermarkUpdatedAt: parseIsoTimestamp(parsed.pendingWatermarkUpdatedAt)?.iso ?? null,
@@ -176,6 +169,7 @@ export const parseBugsnagCursor = (cursorToken: string | null): BugsnagCursorSta
 /** Encodes durable cursor state into a compact JSON string. */
 export const encodeBugsnagCursor = (state: BugsnagCursorState): string =>
   JSON.stringify({
+    scopeDigest: state.scopeDigest,
     nextUrl: state.nextUrl,
     watermarkUpdatedAt: state.watermarkUpdatedAt,
     pendingWatermarkUpdatedAt: state.pendingWatermarkUpdatedAt,
@@ -549,11 +543,13 @@ const parseValidatedHttpsBaseUrl = (rawBaseUrl: string): URL => {
   try {
     parsed = new URL(rawBaseUrl);
   } catch {
-    throw new Error(`Invalid Bugsnag apiBaseUrl "${rawBaseUrl}".`);
+    throw new Error("Invalid Bugsnag apiBaseUrl.");
   }
   if (parsed.protocol !== "https:") {
     throw new Error(`Bugsnag apiBaseUrl must use https:// (got "${parsed.protocol}").`);
   }
+  if (parsed.search || parsed.hash)
+    throw new Error("API base URL must not contain a query or fragment.");
   if (parsed.username.length > 0 || parsed.password.length > 0) {
     throw new Error("Bugsnag apiBaseUrl must not contain embedded credentials.");
   }
@@ -610,10 +606,18 @@ const readBoundedJsonResponse = async (response: Response, maxBytes: number): Pr
   return JSON.parse(new TextDecoder().decode(buffer)) as unknown;
 };
 
-const isSameOriginHttpsUrl = (candidateUrl: string, expectedOrigin: string): boolean => {
+const isPollPage = (candidateUrl: string, initialUrl: string): boolean => {
   try {
     const parsed = new URL(candidateUrl);
-    return parsed.protocol === "https:" && parsed.origin === expectedOrigin;
+    const initial = new URL(initialUrl);
+    return (
+      parsed.protocol === "https:" &&
+      parsed.origin === initial.origin &&
+      parsed.pathname === initial.pathname &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.hash
+    );
   } catch {
     return false;
   }
@@ -712,29 +716,33 @@ export const createBugsnagIntakePlugin = (
       const validatedBase = parseValidatedHttpsBaseUrl(apiBaseUrl);
       const bugsnagProjectId =
         readNonEmptyString(context.config.bugsnagProjectId) ?? context.projectId;
+      if ([bugsnagProjectId].some((part) => part === "." || part === ".."))
+        throw new Error("Invalid project path segment.");
       const configuredPerPage =
         typeof context.config.perPage === "number" && Number.isFinite(context.config.perPage)
           ? Math.floor(context.config.perPage)
           : context.maxItems;
       const perPage = Math.max(1, Math.min(100, Math.min(configuredPerPage, context.maxItems)));
 
-      const cursor = parseBugsnagCursor(context.cursorToken);
       const releaseStages = resolveReleaseStages(context.config);
-      // S2-14: Only follow cursor.nextUrl if HTTPS and same origin as apiBaseUrl.
-      const safeCursorNextUrl =
-        cursor.nextUrl !== null && isSameOriginHttpsUrl(cursor.nextUrl, validatedBase.origin)
-          ? cursor.nextUrl
-          : null;
-      const requestUrl =
-        safeCursorNextUrl ??
-        buildInitialPollUrl(
-          apiBaseUrl,
-          bugsnagProjectId,
-          perPage,
-          cursor.watermarkUpdatedAt,
-          releaseStages,
-        );
+      const scopeDigest = NodeCrypto.createHash("sha256")
+        .update(JSON.stringify([validatedBase.href, bugsnagProjectId, releaseStages]))
+        .digest("hex");
+      const stored = parseBugsnagCursor(context.cursorToken);
+      const cursor =
+        stored.scopeDigest && stored.scopeDigest !== scopeDigest
+          ? parseBugsnagCursor(null)
+          : stored;
+      const initialUrl = buildInitialPollUrl(
+        apiBaseUrl,
+        bugsnagProjectId,
+        perPage,
+        cursor.watermarkUpdatedAt,
+        releaseStages,
+      );
 
+      const requestUrl =
+        cursor.nextUrl && isPollPage(cursor.nextUrl, initialUrl) ? cursor.nextUrl : initialUrl;
       const response = await fetchImpl(requestUrl, {
         method: "GET",
         redirect: "error",
@@ -791,10 +799,7 @@ export const createBugsnagIntakePlugin = (
 
       const rawNextUrl = parseBugsnagLinkHeader(response.headers.get("link"));
       // S2-14: Reject cross-origin or non-HTTPS Link next-page URLs before storing or following.
-      const nextUrl =
-        rawNextUrl !== null && isSameOriginHttpsUrl(rawNextUrl, validatedBase.origin)
-          ? rawNextUrl
-          : null;
+      const nextUrl = rawNextUrl !== null && isPollPage(rawNextUrl, initialUrl) ? rawNextUrl : null;
       const nextCursor: BugsnagCursorState =
         nextUrl !== null
           ? {
@@ -810,7 +815,7 @@ export const createBugsnagIntakePlugin = (
 
       return {
         events,
-        nextCursorToken: encodeBugsnagCursor(nextCursor),
+        nextCursorToken: encodeBugsnagCursor({ ...nextCursor, scopeDigest }),
         hasMore: nextUrl !== null,
         ...(rateLimit === undefined ? {} : { rateLimit }),
       };
@@ -820,7 +825,7 @@ export const createBugsnagIntakePlugin = (
       verifyBugsnagIntegrityHeader(request),
 
     parseWebhook: (request: IntakeWebhookRequest): ReadonlyArray<IntakeNormalizedEvent> => {
-      const decoded = new TextDecoder().decode(request.rawBody);
+      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(request.rawBody);
       const payload = JSON.parse(decoded) as BugsnagWebhookPayload;
       if (payload === null || typeof payload !== "object" || payload.error === undefined) {
         return [];
@@ -828,7 +833,6 @@ export const createBugsnagIntakePlugin = (
 
       const triggerType = readNonEmptyString(payload.trigger?.type);
       const deliveryId =
-        lookupHeaderCaseInsensitive(request.headers, "x-webhook-delivery-id") ??
         readNonEmptyString(payload.delivery_id) ??
         readNonEmptyString(payload.error.id) ??
         readNonEmptyString(payload.error.errorId) ??

@@ -107,6 +107,10 @@ it.effect(
       const read = yield* store.readBytes(firstSnap.snapshotId);
       assert.deepStrictEqual(read.bytes, new TextEncoder().encode("frame-0"));
 
+      yield* fs.writeFile(firstFilePath, new TextEncoder().encode("frame-X"));
+      const altered = yield* Effect.flip(store.readBytes(firstSnap.snapshotId));
+      assert.strictEqual(altered.reason, "not_found");
+
       // Byte bound enforcement on a separate run.
       const byteProject = ProjectId.make("proj:bytes");
       yield* store.setProjectCaptureEnabled({
@@ -181,6 +185,17 @@ it.effect(
       const readErr = yield* Effect.flip(store.readBytes(rec.snapshot.snapshotId));
       assert.strictEqual(readErr.reason, "not_found");
 
+      const fresh = yield* store.recordFrame({
+        requestId: REQUEST_ID,
+        runId: runExp,
+        projectId: PROJECT_ID,
+        trigger: "interaction",
+        sourceIdentity: "window:app",
+        mimeType: "image/png",
+        bytes: new TextEncoder().encode("expiring-frame"),
+      });
+      if (fresh._tag !== "Recorded") assert.fail("Expired frames must not suppress a new capture");
+
       // Corrupt rel_path row must not throw an uncaught defect during sweepExpired.
       yield* sql`
         INSERT INTO factory_snapshots (
@@ -195,7 +210,11 @@ it.effect(
       const swept = yield* store.sweepExpired(1_000 + 8 * 86_400_000);
       assert.strictEqual(swept.deletedSnapshots, 2);
       const usageAfter = (yield* store.listByRun(runExp)).usage;
-      assert.strictEqual(usageAfter.frames, 0);
-      assert.strictEqual(usageAfter.bytes, 0);
+      assert.strictEqual(usageAfter.frames, 1);
+      assert.strictEqual(usageAfter.bytes, fresh.snapshot.bytes);
+      assert.deepStrictEqual(
+        (yield* store.readBytes(fresh.snapshot.snapshotId)).bytes,
+        new TextEncoder().encode("expiring-frame"),
+      );
     }).pipe(Effect.provide(testLayer)),
 );

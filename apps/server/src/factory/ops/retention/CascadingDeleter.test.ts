@@ -38,6 +38,7 @@ import {
 } from "../../e/fakes/FakeEPorts.ts";
 import * as ArtifactStore from "../../evidence/artifacts/ArtifactStore.ts";
 import { runFactoryEvidenceMigrations } from "../../evidence/EvidenceMigrations.ts";
+import { runFactorySnapshotMigrations } from "../../evidence/snapshots/SnapshotMigrations.ts";
 import { layer as auditLogLayer } from "../audit/AuditLogStore.ts";
 import { runComplianceMigrations } from "../audit/ComplianceMigrations.ts";
 import {
@@ -49,6 +50,58 @@ import {
 const sha = (input: string) => NodeCrypto.createHash("sha256").update(input).digest("hex");
 
 describe("CascadingDeleter", () => {
+  it.effect("preserves a held snapshot's shared blob during fallback artifact deletion", () => {
+    const blobs = makeFakeBlobStorageBackendPort();
+    const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+    const services = Layer.merge(sqlite, blobs.layer);
+    const deleter = cascadingDeleterLayer.pipe(Layer.provide(services));
+
+    return Effect.gen(function* () {
+      yield* runComplianceMigrations();
+      yield* runFactoryEvidenceMigrations();
+      yield* runFactorySnapshotMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const retention = yield* RetentionDeletionPort;
+      const digest = sha("shared");
+      yield* blobs.service.putBlob(digest, new TextEncoder().encode("shared"));
+      yield* sql`
+        INSERT INTO factory_evidence_artifacts (
+          artifact_id, request_id, run_id, step_id, attempt_id, criterion_id, build_id,
+          head_revision, tool_call_id, content_sha256, intent_revision, viewers_json,
+          kind, mime_type, bytes, rel_path, recorded_at_ms
+        ) VALUES (
+          'art', 'req', 'run', 'step', 'attempt', 'crit', 'build',
+          'rev', 'call', ${digest}, 1, '["owner"]', 'screenshot', 'image/png', 6, ${digest}, 1000
+        )
+      `;
+      yield* sql`
+        INSERT INTO factory_snapshots (
+          snapshot_id, request_id, run_id, project_id, captured_at_ms, trigger,
+          source_identity, frame_sha256, bytes, mime_type, rel_path, expires_at_ms
+        ) VALUES (
+          'snap', 'held-req', 'held-run', 'other', 1000, 'interaction',
+          'web', ${digest}, 6, 'image/png', 'snap.png', 2000
+        )
+      `;
+      yield* retention.placeLegalHold({
+        projectId: ProjectId.make("other"),
+        targetKind: "request",
+        targetId: "held-req",
+        ownerId: SteeringAuthorId.make("owner"),
+        reason: "Preserve snapshot",
+      });
+
+      const result = yield* retention.deleteArtifactCascade({
+        projectId: ProjectId.make("project"),
+        artifactId: ArtifactId.make("art"),
+        actorId: SteeringAuthorId.make("operator"),
+        reason: "Remove artifact",
+      });
+      assert.isTrue(result.deleted);
+      assert.isTrue(yield* blobs.service.hasBlob(digest));
+    }).pipe(Effect.provide(Layer.merge(services, deleter)));
+  });
+
   it.effect(
     "blocks artifact deletion while under legal hold, then removes blob, records tombstone, and notifies DeletionHooksPort after release",
     () => {

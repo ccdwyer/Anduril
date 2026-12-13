@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  FactoryActivityProjection,
   ProjectId,
   type FactoryAttemptId,
   type FactoryEmitterEpoch,
@@ -13,14 +14,18 @@ import {
   type FactoryStepId,
   type FactoryTurnEpoch,
   type OrchestrationV2StoredEvent,
+  type SteeringAuthorId,
 } from "@t3tools/contracts";
 import {
+  applyFactoryEvent,
+  emptyFactoryActivityProjection,
   FACTORY_COORDINATOR_EMITTER_PREFIX,
   FACTORY_TURN_ENDED,
   FACTORY_TURN_STARTED,
 } from "@t3tools/shared/factoryActivity";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -32,13 +37,20 @@ import * as Stream from "effect/Stream";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { forkParked } from "../serverActivation.ts";
-import { FactoryVerificationPipeline } from "./b2/B2Runtime.ts";
 import { ProjectRolePort } from "./c1/ports/ProjectRolePort.ts";
 import { BudgetEnforcementPort } from "./e/ports/BudgetEnforcementPort.ts";
+import { ReadOnlyRecoveryGuardPort } from "./e/ports/ReadOnlyRecoveryGuardPort.ts";
 import * as FactoryAdmission from "./FactoryAdmission.ts";
 import * as FactoryCoordinator from "./FactoryCoordinator.ts";
 import * as FactoryTurnHooks from "./FactoryTurnHooks.ts";
-import { type FactoryMapOp, mapUpstreamEvent } from "./FactoryEventMapping.ts";
+import { isMeteredRun } from "./execution/DispatchIdentity.ts";
+import {
+  type FactoryMapOp,
+  decodeIngestBacklog,
+  encodeIngestBacklog,
+  mapUpstreamEvent,
+} from "./FactoryEventMapping.ts";
+import { readControlMode } from "./steering/FactoryDrainControl.ts";
 
 /**
  * B1-2: follows upstream's stored orchestration events and turns them into factory events on the
@@ -72,9 +84,32 @@ const stepFor = (threadId: string) => `step:${threadId}` as FactoryStepId;
 const sessionEmitter = (sessionId: string, threadId: string) =>
   `session:${sessionId}:${threadId}` as FactoryEmitterId;
 
-export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(function* (
-  stored: OrchestrationV2StoredEvent,
-  options: { readonly replayed: boolean },
+/**
+ * Fable 15:55: repeated failures count per command, keyed by an HMAC of its trimmed text under a
+ * random secret made for the request. The secret stays in its table; only the key is stored.
+ */
+const commandKey = Effect.fn("FactoryIngestor.commandKey")(function* (
+  requestId: FactoryRequestId,
+  command: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    INSERT INTO factory_request_secrets (request_id, secret)
+    VALUES (${requestId}, ${NodeCrypto.randomBytes(32).toString("hex")})
+    ON CONFLICT (request_id) DO NOTHING
+  `;
+  const rows = yield* sql<{ readonly secret: string }>`
+    SELECT secret FROM factory_request_secrets WHERE request_id = ${requestId}
+  `;
+  const secret = rows[0]?.secret;
+  if (secret === undefined) return undefined;
+  return NodeCrypto.createHmac("sha256", secret).update(command).digest("hex");
+});
+
+const applyMappedEvent = Effect.fn("FactoryIngestor.applyMappedEvent")(function* (
+  sequence: number,
+  ops: readonly FactoryMapOp[],
+  options: { readonly replayed: boolean; readonly releasing?: FactoryRequestId },
 ) {
   const sql = yield* SqlClient.SqlClient;
   const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
@@ -82,26 +117,15 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
   const admission = yield* FactoryAdmission.FactoryAdmission;
   const projectRolesOpt = yield* Effect.serviceOption(ProjectRolePort);
   const budgetEnforcementOpt = yield* Effect.serviceOption(BudgetEnforcementPort);
-  const verificationPipelineOpt = yield* Effect.serviceOption(FactoryVerificationPipeline);
-  const completedTurnsForVerification: Array<{
-    readonly projectId: ProjectId;
-    readonly requestId: FactoryRequestId;
-    readonly runId: FactoryRunId;
-    readonly stepId: FactoryStepId;
-    readonly attemptId: FactoryAttemptId;
-  }> = [];
   let index = 0;
   // Status transitions are judged once per upstream event; one transition may map to several events.
   const itemDecisions = new Map<string, boolean>();
-  const nextEventId = () => `ingest:${stored.sequence}:${index++}` as FactoryEventId;
+  const nextEventId = () => `ingest:${sequence}:${index++}` as FactoryEventId;
 
   const hasSqliteTable = (tableName: string) =>
     sql<{ readonly name: string }>`
       SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${tableName}
-    `.pipe(
-      Effect.map((rows) => rows.length > 0),
-      Effect.orElseSucceed(() => false),
-    );
+    `.pipe(Effect.map((rows) => rows.length > 0));
 
   const resolveProjectIdForRequest = Effect.fn("FactoryIngestor.resolveProjectIdForRequest")(
     function* (requestId: FactoryRequestId, threadId?: string, explicitProjectId?: string) {
@@ -110,20 +134,13 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
         return ProjectId.make(trimmedExplicit);
       }
 
-      if (Option.isSome(projectRolesOpt)) {
-        const boundOpt = yield* projectRolesOpt.value
-          .getProjectForRequest(requestId)
-          .pipe(Effect.orElseSucceed(() => Option.none<ProjectId>()));
-        if (Option.isSome(boundOpt)) return boundOpt.value;
-      }
-
       if (yield* hasSqliteTable("orchestration_v2_projection_threads")) {
         if (threadId !== undefined) {
           const [direct] = yield* sql<{ readonly project_id: string }>`
             SELECT project_id FROM orchestration_v2_projection_threads
             WHERE thread_id = ${threadId}
             LIMIT 1
-          `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly project_id: string }>));
+          `;
           if (direct !== undefined && direct.project_id.trim().length > 0) {
             return ProjectId.make(direct.project_id.trim());
           }
@@ -132,7 +149,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
           SELECT project_id FROM orchestration_v2_projection_threads
           WHERE thread_id = ${requestId}
           LIMIT 1
-        `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly project_id: string }>));
+        `;
         if (byRequest !== undefined && byRequest.project_id.trim().length > 0) {
           return ProjectId.make(byRequest.project_id.trim());
         }
@@ -142,7 +159,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
           JOIN orchestration_v2_projection_threads p ON p.thread_id = ft.thread_id
           WHERE ft.request_id = ${requestId}
           LIMIT 1
-        `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly project_id: string }>));
+        `;
         if (viaFactoryThreads !== undefined && viaFactoryThreads.project_id.trim().length > 0) {
           return ProjectId.make(viaFactoryThreads.project_id.trim());
         }
@@ -154,7 +171,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
           SELECT project_id FROM projection_threads
           WHERE thread_id = ${candidateThreadId}
           LIMIT 1
-        `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly project_id: string }>));
+        `;
         if (directLegacy !== undefined && directLegacy.project_id.trim().length > 0) {
           return ProjectId.make(directLegacy.project_id.trim());
         }
@@ -165,7 +182,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
           SELECT project_id FROM factory_work_items
           WHERE request_id = ${requestId}
           LIMIT 1
-        `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly project_id: string }>));
+        `;
         if (fromWorkItem !== undefined && fromWorkItem.project_id.trim().length > 0) {
           return ProjectId.make(fromWorkItem.project_id.trim());
         }
@@ -175,8 +192,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
     },
   );
 
-  // R1 / R2-S1-14: Automatically bind requestId -> projectId idempotently before coordinator attempt
-  // registration, logging failures instead of silently swallowing them.
+  // A store outage must roll back the event, not look like an unbound request.
   const ensureRequestProjectBound = Effect.fn("FactoryIngestor.ensureRequestProjectBound")(
     function* (requestId: FactoryRequestId, threadId?: string, explicitProjectId?: string) {
       if (Option.isNone(projectRolesOpt)) return;
@@ -188,7 +204,6 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
             cause,
           }),
         ),
-        Effect.orElseSucceed(() => Option.none<ProjectId>()),
       );
       if (Option.isSome(existing)) return;
       const projectId = yield* resolveProjectIdForRequest(requestId, threadId, explicitProjectId);
@@ -202,7 +217,6 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
             cause,
           }),
         ),
-        Effect.orElseSucceed(() => undefined),
       );
     },
   );
@@ -210,11 +224,22 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
   // S3-06: Record completed/interrupted turn usage so per-request & per-project caps actually trip.
   const recordTurnUsage = Effect.fn("FactoryIngestor.recordTurnUsage")(function* (
     requestId: FactoryRequestId,
-    threadId?: string,
+    threadId: string,
+    runId: string,
   ) {
     if (Option.isNone(budgetEnforcementOpt)) return;
-    const projectId = yield* resolveProjectIdForRequest(requestId, threadId);
+    const bound = Option.isSome(projectRolesOpt)
+      ? yield* projectRolesOpt.value.getProjectForRequest(requestId)
+      : Option.none<ProjectId>();
+    const projectId = Option.isSome(bound)
+      ? bound.value
+      : yield* resolveProjectIdForRequest(requestId, threadId);
     if (projectId === null) return;
+    if (
+      (yield* hasSqliteTable("factory_dispatch_outbox")) &&
+      (yield* isMeteredRun(sql, projectId, threadId, runId))
+    )
+      return;
     yield* budgetEnforcementOpt.value
       .recordUsage({
         projectId,
@@ -222,7 +247,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
         turnsDelta: 1,
       })
       .pipe(
-        Effect.catch((cause) =>
+        Effect.tapError((cause) =>
           Effect.logWarning("FactoryIngestor failed to record turn budget usage", {
             requestId,
             projectId,
@@ -302,19 +327,21 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
   /** A turn still open when its attempt ends or is superseded ends here, steering's hook included. */
   const endOpenTurn = Effect.fn("FactoryIngestor.endOpenTurn")(function* (
     attemptId: FactoryAttemptId,
+    threadId: string,
   ) {
     const [open] = yield* sql<{
       readonly request_id: FactoryRequestId;
+      readonly run_id: string;
       readonly turn_epoch: FactoryTurnEpoch;
     }>`
-      SELECT request_id, turn_epoch FROM factory_attempts
+      SELECT request_id, run_id, turn_epoch FROM factory_attempts
       WHERE attempt_id = ${attemptId} AND active = 1 AND turn_open = 1 AND turn_epoch IS NOT NULL
     `;
     if (open === undefined) return;
     const ended = { attemptId, turnEpoch: open.turn_epoch, reason: "interrupted" } as const;
     yield* coordinator.endTurn(ended);
     yield* turnHooks.turnEnded(ended);
-    yield* recordTurnUsage(open.request_id);
+    yield* recordTurnUsage(open.request_id, threadId, open.run_id);
   });
 
   /** The runner's opening handshake for the attempt it now serves (a re-lease is a new epoch). */
@@ -352,27 +379,6 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
    * names a turn takes the tuple that turn ran under, or none when the turn is unknown, so the
    * coordinator stores a superseded or unknown turn's event as late.
    */
-  /**
-   * Fable 15:55: repeated failures count per command, keyed by an HMAC of its trimmed text under a
-   * random secret made for the request. The secret stays in its table; only the key is stored.
-   */
-  const commandKey = Effect.fn("FactoryIngestor.commandKey")(function* (
-    requestId: FactoryRequestId,
-    command: string,
-  ) {
-    yield* sql`
-      INSERT INTO factory_request_secrets (request_id, secret)
-      VALUES (${requestId}, ${NodeCrypto.randomBytes(32).toString("hex")})
-      ON CONFLICT (request_id) DO NOTHING
-    `;
-    const rows = yield* sql<{ readonly secret: string }>`
-      SELECT secret FROM factory_request_secrets WHERE request_id = ${requestId}
-    `;
-    const secret = rows[0]?.secret;
-    if (secret === undefined) return undefined;
-    return NodeCrypto.createHmac("sha256", secret).update(command).digest("hex");
-  });
-
   const appendRunner = Effect.fn("FactoryIngestor.appendRunner")(function* (
     place: Placement,
     event: Pick<FactoryEventInput, "kind" | "label" | "payload" | "observedAt">,
@@ -445,8 +451,15 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
       case "place_thread": {
         if (yield* isStock(op.threadId)) return;
         // Q7: a thread whose role committed with its creation was admitted then, to that request.
-        const [committed] = yield* sql<{ readonly request_key: string }>`
-          SELECT request_key FROM factory_thread_roles WHERE thread_id = ${op.threadId}
+        // Metered server threads are upstream roots, but their Factory parent is the PM chat.
+        const [committed] = yield* sql<{
+          readonly request_key: string;
+          readonly pm_thread_id: string | null;
+        }>`
+          SELECT r.request_key, pm.thread_id AS pm_thread_id FROM factory_thread_roles r
+          LEFT JOIN factory_thread_roles pm ON r.creation_path='server/root'
+            AND r.thread_id<>r.request_key AND pm.thread_id=r.request_key AND pm.request_key=r.request_key
+          WHERE r.thread_id = ${op.threadId}
         `;
         // A subagent joins whatever request its root belongs to, including a workflow run; a
         // stock root keeps its subagents stock.
@@ -466,14 +479,17 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
         }
         const requestId =
           committed?.request_key ?? root?.requestId ?? `workflow:${op.workflowRunId}`;
+        if (options.releasing !== undefined && requestId !== options.releasing)
+          return yield* invalidReplay();
         if (committed === undefined && root === undefined) {
           if (!(yield* admitsRequest(op.threadId, requestId))) return;
         }
+        const parentThreadId = op.parentThreadId ?? committed?.pm_thread_id;
         yield* sql`
           INSERT INTO factory_threads (thread_id, request_id, step_id, parent_step_id, label)
           VALUES (
             ${op.threadId}, ${requestId}, ${stepFor(op.threadId)},
-            ${op.parentThreadId === null ? null : stepFor(op.parentThreadId)}, ${op.label}
+            ${parentThreadId == null ? null : stepFor(parentThreadId)}, ${op.label}
           )
           ON CONFLICT (thread_id) DO UPDATE SET label = excluded.label
         `;
@@ -481,27 +497,30 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
         return;
       }
       case "attempt": {
+        if (op.phase === "queued") return;
         const attemptId = op.attemptId as FactoryAttemptId;
-        // Neither needs a placement, so neither may ask admission (an unknown attempt ends as a no-op).
+        const [registered] = yield* sql<{ active: number; step_id: string; run_id: string }>`
+          SELECT active, step_id, run_id FROM factory_attempts WHERE attempt_id = ${attemptId}
+        `;
         if (op.phase === "ended") {
+          if (
+            !registered?.active ||
+            registered.step_id !== stepFor(op.threadId) ||
+            registered.run_id !== op.runId
+          )
+            return;
           // Recovery can cancel the attempt before its turn.
-          yield* endOpenTurn(attemptId);
+          yield* endOpenTurn(attemptId, op.threadId);
           yield* coordinator.endAttempt(attemptId);
           yield* turnHooks.attemptEnded({ attemptId });
           return;
         }
-        if (op.phase === "queued") return;
+        // A late registration cannot rebind a superseded attempt or replay its steering hook.
+        if (registered) return;
         const place = yield* placement(op.threadId);
         if (place === null) return;
         const current = yield* activeTarget(place);
-        if (current?.attemptId === attemptId) return;
-        // A new attempt supersedes the current one, whose turn's own end is ignored later. A
-        // replayed, already registered attempt supersedes nothing.
-        const registered = yield* sql`
-          SELECT attempt_id FROM factory_attempts WHERE attempt_id = ${attemptId}
-        `;
-        const supersedes = current !== undefined && registered.length === 0;
-        if (supersedes) yield* endOpenTurn(current.attemptId);
+        if (current) yield* endOpenTurn(current.attemptId, op.threadId);
         yield* ensureRequestProjectBound(place.requestId, op.threadId);
         // R2-S1-07: Expected guard refusals (budget_cap_reached, credential_revoked) are recorded
         // as refusal outcomes so the cursor advances instead of rolling back and crashing ingestion.
@@ -523,7 +542,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
                 }
                 return Effect.gen(function* () {
                   yield* Effect.logWarning(
-                    "FactoryIngestor attempt registration refused by guard; recording outcome and advancing cursor",
+                    "FactoryIngestor attempt registration refused by guard",
                     {
                       requestId: place.requestId,
                       stepId: place.stepId,
@@ -544,25 +563,18 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
                       droppedBytes: 0,
                     },
                     observedAt: yield* coordinator.now,
-                  }).pipe(
-                    Effect.catchCause((appendCause) =>
-                      Effect.logWarning("FactoryIngestor failed to record guard refusal event", {
-                        requestId: place.requestId,
-                        attemptId,
-                        operation: error.operation,
-                        cause: appendCause,
-                      }),
-                    ),
-                  );
+                  });
                   return false;
                 });
               },
             }),
           );
-        if (!attemptRegistered) {
-          return;
+        if (current) {
+          // Upstream already replaced this attempt. A refused registration didn't retire it.
+          if (!attemptRegistered) yield* coordinator.endAttempt(current.attemptId);
+          yield* turnHooks.attemptEnded({ attemptId: current.attemptId });
         }
-        if (supersedes) yield* turnHooks.attemptEnded({ attemptId: current.attemptId });
+        if (!attemptRegistered) return;
         yield* turnHooks.attemptRegistered({ attemptId, runId: op.runId });
         if (place.emitterId !== null) yield* handshake(place, place.emitterId, attemptId);
         return;
@@ -623,7 +635,7 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
             } as const;
             yield* coordinator.endTurn(ended);
             yield* turnHooks.turnEnded(ended);
-            yield* recordTurnUsage(place.requestId, op.threadId);
+            yield* recordTurnUsage(place.requestId, op.threadId, target.runId);
           }
           const turnEpoch = yield* coordinator.beginTurn(attemptId, op.nativeTurnRef);
           yield* marker(FACTORY_TURN_STARTED, op.label, turnEpoch);
@@ -632,22 +644,10 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
         }
         if (epoch === null || !target.turnOpen || target.turnEpoch !== epoch) return;
         yield* marker(FACTORY_TURN_ENDED, op.label, epoch);
-        const ended = { attemptId, turnEpoch: epoch, reason: "completed" } as const;
+        const ended = { attemptId, turnEpoch: epoch, reason: op.reason } as const;
         yield* coordinator.endTurn(ended);
         yield* turnHooks.turnEnded(ended);
-        yield* recordTurnUsage(place.requestId, op.threadId);
-        if (!options.replayed && Option.isSome(verificationPipelineOpt)) {
-          const projectId = yield* resolveProjectIdForRequest(place.requestId, op.threadId);
-          if (projectId !== null) {
-            completedTurnsForVerification.push({
-              projectId,
-              requestId: place.requestId,
-              runId: target.runId,
-              stepId: place.stepId,
-              attemptId,
-            });
-          }
-        }
+        yield* recordTurnUsage(place.requestId, op.threadId, target.runId);
         return;
       }
       case "event": {
@@ -693,35 +693,309 @@ export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(
     }
   });
 
-  yield* sql.withTransaction(
+  for (const op of ops) yield* apply(op);
+});
+
+const pendingRequest = Effect.fn("FactoryIngestor.pendingRequest")(function* (op: FactoryMapOp) {
+  const sql = yield* SqlClient.SqlClient;
+  const [anyHeld] =
+    yield* sql`SELECT 1 FROM factory_ingest_quarantine WHERE released_at_ms IS NULL LIMIT 1`;
+  if (!anyHeld) return;
+  // A child's placement may itself be waiting behind its root's failed command.
+  const root = op.op === "place_thread" ? op.requestThreadId : op.threadId;
+  const workflow =
+    op.op === "place_thread" && op.workflowRunId !== null ? "workflow:" + op.workflowRunId : null;
+  const [held] = yield* sql<{ request_id: FactoryRequestId }>`
+    SELECT request_id FROM factory_ingest_quarantine WHERE released_at_ms IS NULL
+      AND request_id=COALESCE(
+        (SELECT request_id FROM factory_threads WHERE thread_id=${op.threadId}),
+        (SELECT request_id FROM factory_ingest_backlog WHERE thread_id=${op.threadId} LIMIT 1),
+        (SELECT request_key FROM factory_thread_roles WHERE thread_id=${op.threadId}),
+        ${workflow},
+        (SELECT request_id FROM factory_threads WHERE thread_id=${root}),
+        (SELECT request_id FROM factory_ingest_backlog WHERE thread_id=${root} LIMIT 1),
+        ${root}
+      )`;
+  return held?.request_id;
+});
+
+const enqueue = Effect.fn("FactoryIngestor.enqueue")(function* (
+  requestId: FactoryRequestId,
+  sequence: number,
+  ops: readonly [FactoryMapOp, ...FactoryMapOp[]],
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const recovery = yield* Effect.serviceOption(ReadOnlyRecoveryGuardPort);
+  if (Option.isSome(recovery) && !(yield* recovery.value.assertWriteAllowed(requestId)).allowed) {
+    return yield* new FactoryCoordinator.FactoryCoordinatorError({
+      operation: "enqueue:read_only_recovery",
+    });
+  }
+  const safe = yield* Effect.forEach(ops, (op) =>
     Effect.gen(function* () {
-      for (const op of mapUpstreamEvent(stored)) yield* apply(op);
-      yield* sql`
+      if (op.op !== "event" || op.command === undefined) return op;
+      const { command, ...rest } = op;
+      const key = yield* commandKey(requestId, command);
+      return key === undefined ? rest : { ...rest, payload: { ...op.payload, commandKey: key } };
+    }),
+  );
+  const encoded = yield* encodeIngestBacklog(safe);
+  yield* sql`INSERT INTO factory_ingest_backlog (upstream_sequence,request_id,thread_id,ops)
+    VALUES (${sequence},${requestId},${ops[0].threadId},${encoded})`;
+});
+
+export const ingestStoredEvent = Effect.fn("FactoryIngestor.ingestStoredEvent")(function* (
+  stored: OrchestrationV2StoredEvent,
+  options: { readonly replayed: boolean },
+) {
+  yield* commitStoredEvent(stored, options).pipe(
+    Effect.catchTags({
+      FactoryCoordinatorError: (failure) =>
+        failure.operation === "appendEvent" && Schema.isSchemaError(failure.cause)
+          ? commitStoredEvent(stored, options, { reason: "unreadable_history", failure })
+          : Effect.fail(failure),
+    }),
+  );
+});
+
+type QuarantineReason = "unreadable_history" | "repeated_failure" | "unbound_request";
+
+// Rolls the cursor back with the transaction: an event that cannot be held is never skipped.
+const CANNOT_HOLD = "hold:no_bound_request";
+
+/**
+ * A request its placement never bound to a project: bind it as placement would have, from the
+ * thread's current projection only, so its owner can see and release the hold.
+ */
+const bindForHold = Effect.fn("FactoryIngestor.bindForHold")(function* (op: FactoryMapOp) {
+  const sql = yield* SqlClient.SqlClient;
+  const roles = yield* Effect.serviceOption(ProjectRolePort);
+  if (Option.isNone(roles)) return undefined;
+  const root = op.op === "place_thread" ? op.requestThreadId : op.threadId;
+  const [key] = yield* sql<{ request_id: FactoryRequestId }>`SELECT COALESCE(
+      (SELECT request_id FROM factory_threads WHERE thread_id=${op.threadId}),
+      (SELECT request_key FROM factory_thread_roles WHERE thread_id=${op.threadId}),
+      (SELECT request_id FROM factory_threads WHERE thread_id=${root}),
+      ${root}) AS request_id`;
+  if (!key) return undefined;
+  const [project] = yield* sql<{ project_id: string }>`
+    SELECT trim(project_id) AS project_id FROM orchestration_v2_projection_threads
+    WHERE thread_id IN (${op.threadId}, ${key.request_id}) AND trim(project_id)<>''
+    ORDER BY thread_id=${op.threadId} DESC LIMIT 1`;
+  if (!project) return undefined;
+  yield* roles.value
+    .bindRequestProject(key.request_id, ProjectId.make(project.project_id))
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new FactoryCoordinator.FactoryCoordinatorError({ operation: "hold:bind_project", cause }),
+      ),
+    );
+  return { request_id: key.request_id, project_id: project.project_id };
+});
+
+/** Returns false only when a hold was asked for and the event has no request it can hold. */
+const commitStoredEvent = Effect.fn("FactoryIngestor.commitStoredEvent")(function* (
+  stored: OrchestrationV2StoredEvent,
+  options: { readonly replayed: boolean },
+  hold?: {
+    readonly reason: QuarantineReason;
+    readonly failure?: FactoryCoordinator.FactoryCoordinatorError;
+  },
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const committed = sql.withTransaction(
+    Effect.gen(function* () {
+      const advanced = yield* sql`
         INSERT INTO factory_ingest_cursor (name, upstream_sequence)
         VALUES (${CURSOR}, ${stored.sequence})
         ON CONFLICT (name) DO UPDATE SET upstream_sequence = excluded.upstream_sequence
+        WHERE factory_ingest_cursor.upstream_sequence < excluded.upstream_sequence
+        RETURNING upstream_sequence
       `;
+      if (advanced.length === 0) return true;
+      const [first, ...rest] = mapUpstreamEvent(stored);
+      if (!first) return true;
+      const held = yield* pendingRequest(first);
+      if (held) {
+        yield* enqueue(held, stored.sequence, [first, ...rest]);
+        return true;
+      }
+      if (!hold) {
+        yield* applyMappedEvent(stored.sequence, [first, ...rest], options);
+        return true;
+      }
+      const cannotHold = Effect.fail(
+        hold.failure ?? new FactoryCoordinator.FactoryCoordinatorError({ operation: CANNOT_HOLD }),
+      );
+      // Only a failure confirmed to belong to one request can advance past a failed write.
+      const [mapped] = yield* sql<{ request_id: FactoryRequestId; project_id: string }>`
+        SELECT t.request_id, m.project_id FROM factory_threads t
+        JOIN factory_request_project_map m ON t.request_id=m.request_id WHERE t.thread_id=${first.threadId}`;
+      const bound =
+        mapped ?? (hold.reason === "repeated_failure" ? yield* bindForHold(first) : undefined);
+      if (!bound) return yield* cannotHold;
+      const reason = mapped ? hold.reason : "unbound_request";
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      if (hold.reason === "unreadable_history") {
+        const projection = yield* Effect.result(coordinator.readProjection(bound.request_id));
+        if (projection._tag !== "Failure" || !Schema.isSchemaError(projection.failure.cause))
+          return yield* cannotHold;
+      }
+      yield* sql`INSERT INTO factory_ingest_quarantine
+        (failed_sequence,project_id,request_id,since_ms,reason)
+        VALUES (${stored.sequence},${bound.project_id},${bound.request_id},${yield* coordinator.now},
+          ${reason})`;
+      yield* enqueue(bound.request_id, stored.sequence, [first, ...rest]);
+      return true;
     }),
   );
+  return yield* committed.pipe(
+    Effect.catchIf(
+      (failure) => failure._tag === "FactoryCoordinatorError" && failure.operation === CANNOT_HOLD,
+      () => Effect.succeed(false),
+    ),
+  );
+});
 
-  // R2-S1-06: After committing the ingest transaction, trigger B2 verification for completed turns
-  // when the project has enabled verifier plugin bindings (safe no-op when none are bound).
-  if (Option.isSome(verificationPipelineOpt) && completedTurnsForVerification.length > 0) {
-    for (const completed of completedTurnsForVerification) {
-      yield* verificationPipelineOpt.value.runVerificationForAttempt(completed).pipe(
-        Effect.asVoid,
-        Effect.catchCause((cause) =>
-          Effect.logWarning("FactoryIngestor post-turn verification pipeline failed", {
-            projectId: completed.projectId,
-            requestId: completed.requestId,
-            runId: completed.runId,
-            attemptId: completed.attemptId,
-            cause,
-          }),
-        ),
-      );
-    }
+/**
+ * Holds the request of an event that kept failing, so the rest of ingestion moves on. The hold
+ * commits with the cursor, so a store that cannot write it is still stuck, never skipped.
+ */
+export const holdStuckEvent = (stored: OrchestrationV2StoredEvent) =>
+  commitStoredEvent(stored, { replayed: false }, { reason: "repeated_failure" });
+
+const invalidReplay = () =>
+  new FactoryCoordinator.FactoryCoordinatorError({
+    operation: "release:invalid_history",
+  });
+const encodeProjection = Schema.encodeEffect(Schema.fromJsonString(FactoryActivityProjection));
+
+interface ReleaseInput {
+  readonly projectId: ProjectId;
+  readonly requestId: FactoryRequestId;
+  readonly actorId: SteeringAuthorId;
+  readonly failedSequence: number;
+}
+
+// The caller checks current ownership in this same transaction. A stale click cannot
+// release a subsequent hold, even if it belongs to the same request.
+const release = Effect.fn("FactoryIngestor.release")(function* ({
+  projectId,
+  requestId,
+  actorId,
+  failedSequence,
+}: ReleaseInput) {
+  const sql = yield* SqlClient.SqlClient;
+  const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const [held] = yield* sql<{
+        last_seq: number | null;
+        latest: number;
+        queued_count: number;
+        available: number;
+        last_queued: number | null;
+      }>`
+      SELECT r.last_seq, q.queued_count,
+        COALESCE((SELECT MAX(seq) FROM factory_events WHERE request_id=q.request_id), 0) AS latest,
+        (SELECT MAX(upstream_sequence) FROM factory_ingest_backlog WHERE request_id=q.request_id) AS last_queued,
+        (SELECT COUNT(*) FROM factory_ingest_backlog b WHERE b.request_id=q.request_id) AS available
+      FROM factory_ingest_quarantine q
+      JOIN factory_request_project_map m USING (project_id,request_id)
+      LEFT JOIN factory_requests r USING (request_id)
+      WHERE q.failed_sequence=${failedSequence} AND q.project_id=${projectId}
+        AND q.request_id=${requestId} AND q.released_at_ms IS NULL`;
+      if (!held) return false;
+      if (
+        !held.queued_count ||
+        held.available !== held.queued_count ||
+        // No request row yet is an empty history, valid only when no event was written either.
+        (held.last_seq ?? 0) !== held.latest ||
+        held.last_queued === null ||
+        held.last_queued > (yield* readIngestCursor())
+      )
+        return yield* invalidReplay();
+      const recovery = yield* Effect.serviceOption(ReadOnlyRecoveryGuardPort);
+      if (
+        (yield* readControlMode(sql)) === "freeze" ||
+        (Option.isSome(recovery) && !(yield* recovery.value.assertWriteAllowed(requestId)).allowed)
+      )
+        return yield* new FactoryCoordinator.FactoryCoordinatorError({
+          operation: "release:paused",
+        });
+
+      // The projection is derived. Rebuild only if the authoritative history is complete.
+      let projection = emptyFactoryActivityProjection;
+      let afterSeq = 0;
+      const lastSeq = held.last_seq ?? 0;
+      while (afterSeq < lastSeq) {
+        const events = yield* coordinator.readEvents({ requestId, afterSeq, limit: 128 });
+        if (!events.length) return yield* invalidReplay();
+        for (const event of events) {
+          if (event.requestId !== requestId || event.seq !== ++afterSeq || afterSeq > lastSeq)
+            return yield* invalidReplay();
+          projection = applyFactoryEvent(projection, event);
+        }
+      }
+      yield* sql`INSERT INTO factory_projections (request_id, projection_json)
+      VALUES (${requestId},${yield* encodeProjection(projection)})
+      ON CONFLICT(request_id) DO UPDATE SET projection_json=excluded.projection_json`;
+      let first = true;
+      while (true) {
+        const batch = yield* sql<{ upstream_sequence: number; thread_id: string; ops: string }>`
+        SELECT upstream_sequence,thread_id,ops FROM factory_ingest_backlog
+        WHERE request_id=${requestId} ORDER BY upstream_sequence LIMIT 128`;
+        if (!batch.length) break;
+        for (const row of batch) {
+          if (first && row.upstream_sequence !== failedSequence) return yield* invalidReplay();
+          first = false;
+          const ops = yield* decodeIngestBacklog(row.ops);
+          if (ops.some((op) => op.threadId !== row.thread_id)) return yield* invalidReplay();
+          const [placed] = yield* sql<{ request_id: string }>`
+            SELECT request_id FROM factory_threads WHERE thread_id=${row.thread_id}`;
+          if (placed ? placed.request_id !== requestId : ops[0].op !== "place_thread")
+            return yield* invalidReplay();
+          yield* applyMappedEvent(row.upstream_sequence, ops, {
+            replayed: true,
+            releasing: requestId,
+          });
+          yield* sql`DELETE FROM factory_ingest_backlog WHERE upstream_sequence=${row.upstream_sequence}`;
+        }
+      }
+      yield* sql`UPDATE factory_ingest_quarantine SET released_at_ms=${yield* coordinator.now},
+      released_by=${actorId} WHERE failed_sequence=${failedSequence}`;
+      return true;
+    }),
+  );
+});
+
+export class IngestRelease extends Context.Service<
+  IngestRelease,
+  {
+    readonly release: (
+      input: ReleaseInput,
+    ) => Effect.Effect<boolean, FactoryCoordinator.FactoryCoordinatorError>;
   }
+>()("t3/factory/FactoryIngestor/IngestRelease") {}
+
+export const makeIngestRelease = Effect.gen(function* () {
+  const services = yield* Effect.context<Effect.Services<ReturnType<typeof release>>>();
+  return IngestRelease.of({
+    release: Effect.fn("IngestRelease.release")((input) =>
+      release(input).pipe(
+        Effect.provideContext(services),
+        Effect.mapError((cause) => {
+          if (isFactoryCoordinatorError(cause)) {
+            if (Schema.isSchemaError(cause.cause)) return invalidReplay();
+            return cause;
+          }
+          if (Schema.isSchemaError(cause)) return invalidReplay();
+          return new FactoryCoordinator.FactoryCoordinatorError({ operation: "release", cause });
+        }),
+      ),
+    ),
+  });
 });
 
 export const readIngestCursor = Effect.fn("FactoryIngestor.readIngestCursor")(function* () {
@@ -734,18 +1008,22 @@ export const readIngestCursor = Effect.fn("FactoryIngestor.readIngestCursor")(fu
 
 /**
  * R2-S1-07: Follows the ingest loop while handling read-only recovery mode with indefinite capped
- * backoff (never permanently stopping the ingestor fiber), while still stopping after repeated
- * unexpected failures so poison events are not silently skipped.
+ * backoff (never permanently stopping the ingestor fiber). After repeated unexpected failures at
+ * one event, `holdStuckEvent` holds that event's request so other requests keep ingesting; if it
+ * cannot, the loop keeps retrying with capped backoff. Without it, the loop stops.
  */
 export const runIngestFollowLoop = Effect.fn("FactoryIngestor.runIngestFollowLoop")(function* <
   E,
   R,
+  E2 = never,
+  R2 = never,
 >(
   follow: Effect.Effect<void, E, R>,
   options?: {
     readonly maxNonRecoveryRetries?: number;
     readonly baseRetryDelayMs?: number;
     readonly maxRecoveryDelayMs?: number;
+    readonly holdStuckEvent?: (cursor: number) => Effect.Effect<boolean, E2, R2>;
   },
 ) {
   const maxNonRecoveryRetries = options?.maxNonRecoveryRetries ?? 5;
@@ -753,6 +1031,7 @@ export const runIngestFollowLoop = Effect.fn("FactoryIngestor.runIngestFollowLoo
   const maxRecoveryDelayMs = options?.maxRecoveryDelayMs ?? 30_000;
   let nonRecoveryFailures = 0;
   let recoveryRetries = 0;
+  let failedAt: number | undefined;
 
   while (true) {
     const exit = yield* Effect.exit(follow);
@@ -783,12 +1062,39 @@ export const runIngestFollowLoop = Effect.fn("FactoryIngestor.runIngestFollowLoo
     }
 
     recoveryRetries = 0;
+    // A follow stream can commit many events before its next failure.
+    const cursor = yield* readIngestCursor().pipe(Effect.option);
+    if (Option.isSome(cursor)) {
+      if (failedAt !== undefined && cursor.value > failedAt) nonRecoveryFailures = 0;
+      failedAt = cursor.value;
+    }
     nonRecoveryFailures += 1;
     if (nonRecoveryFailures > maxNonRecoveryRetries) {
-      yield* Effect.logError("Factory ingestor stopped after repeated failures", {
+      if (!options?.holdStuckEvent) {
+        yield* Effect.logError("Factory ingestor stopped after repeated failures", {
+          cause: exit.cause,
+        });
+        return;
+      }
+      const held =
+        Option.isSome(cursor) &&
+        (yield* options.holdStuckEvent(cursor.value).pipe(Effect.orElseSucceed(() => false)));
+      if (held) {
+        yield* Effect.logError("Factory ingest held one request after repeated failures", {
+          cause: exit.cause,
+          failedAfterSequence: Option.getOrUndefined(cursor),
+        });
+        nonRecoveryFailures = 0;
+        continue;
+      }
+      const delayMs = Math.min(maxRecoveryDelayMs, baseRetryDelayMs * 2 ** maxNonRecoveryRetries);
+      yield* Effect.logError("Factory ingest is stuck and could not hold the failing request", {
         cause: exit.cause,
+        attempt: nonRecoveryFailures,
+        delayMs,
       });
-      return;
+      yield* Effect.sleep(Duration.millis(delayMs));
+      continue;
     }
     const delayMs = baseRetryDelayMs * 2 ** (nonRecoveryFailures - 1);
     yield* Effect.logWarning("Factory ingest failed; retrying from the last committed event", {
@@ -801,10 +1107,14 @@ export const runIngestFollowLoop = Effect.fn("FactoryIngestor.runIngestFollowLoo
 });
 
 /** Off unless T3CODE_FACTORY=1, so the factory never changes an ordinary install. */
-export const layer = Layer.effectDiscard(
+export const layer = Layer.effect(
+  IngestRelease,
   Effect.gen(function* () {
     const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Config.withDefault(false));
-    if (!enabled) return;
+    if (!enabled)
+      return IngestRelease.of({
+        release: Effect.fn("IngestRelease.release")(() => Effect.succeed(false)),
+      });
     const eventSink = yield* EventSink.EventSinkV2;
     const follow = Effect.gen(function* () {
       const cursor = yield* readIngestCursor();
@@ -815,6 +1125,19 @@ export const layer = Layer.effectDiscard(
     });
     // A failed event rolls back with its cursor, so each retry resumes from the last committed
     // event; read-only recovery backs off without permanently stopping the ingestor fiber.
-    yield* forkParked(runIngestFollowLoop(follow));
+    yield* forkParked(
+      runIngestFollowLoop(follow, {
+        holdStuckEvent: (cursor) =>
+          eventSink
+            .stream({ afterSequence: cursor })
+            .pipe(
+              Stream.runHead,
+              Effect.flatMap(
+                Option.match({ onNone: () => Effect.succeed(false), onSome: holdStuckEvent }),
+              ),
+            ),
+      }),
+    );
+    return yield* makeIngestRelease;
   }),
 );

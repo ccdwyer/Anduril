@@ -17,6 +17,8 @@ it.effect("runs fleet migrations cleanly and stays idempotent under query_only",
       [2, "FleetLeases"],
       [3, "WindowsWorkerOs"],
       [4, "RequestScopedLeases"],
+      [5, "WipeCredentials"],
+      [6, "RemoteCheckRoutes"],
     ]);
     assert.isFalse(yield* hasPendingFleetMigrations());
 
@@ -191,6 +193,8 @@ it.effect("3_WindowsWorkerOs preserves existing macos/linux workers when upgradi
     assert.deepStrictEqual(applied, [
       [3, "WindowsWorkerOs"],
       [4, "RequestScopedLeases"],
+      [5, "WipeCredentials"],
+      [6, "RemoteCheckRoutes"],
     ]);
     assert.isFalse(yield* hasPendingFleetMigrations());
 
@@ -214,6 +218,30 @@ it.effect("3_WindowsWorkerOs preserves existing macos/linux workers when upgradi
         ["worker:legacy-mac", "macos"],
         ["worker:new-win", "windows"],
       ],
+    );
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("upgrades unambiguous wipe credentials and fails closed for same-tick rotations", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFleetMigrations();
+    yield* sql`DROP TABLE factory_fleet_wipe_credentials`;
+    // A database from before migration 5 cannot have any later one either.
+    yield* sql`DROP TABLE factory_remote_check_routes`;
+    yield* sql`DELETE FROM factory_fleet_sql_migrations WHERE migration_id >= 5`;
+    yield* sql`INSERT INTO factory_fleet_revocations(worker_id,reason,audit_note,revoked_at_ms,wipe_requested_at_ms)
+      VALUES ('first','retired','fixture',9,9),('second','retired','fixture',9,9)`;
+    yield* sql`INSERT INTO factory_fleet_worker_credentials(credential_id,worker_id,kind,token_sha256,issued_at_ms,revoked_at_ms)
+      VALUES ('old','first','enrollment',${"a".repeat(64)},1,5),('last','first','enrollment',${"b".repeat(64)},5,9),
+      ('one','second','enrollment',${"c".repeat(64)},1,9),('two','second','enrollment',${"d".repeat(64)},9,9)`;
+    yield* runFleetMigrations();
+    const rows = yield* sql<{
+      readonly credential_id: string;
+    }>`SELECT credential_id FROM factory_fleet_wipe_credentials`;
+    assert.deepStrictEqual(
+      rows.map((row) => row.credential_id),
+      ["last"],
     );
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

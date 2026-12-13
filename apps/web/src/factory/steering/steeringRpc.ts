@@ -7,6 +7,7 @@ import {
   type EnvironmentId,
   FACTORY_STEERING_WS_METHODS,
   type SteeringSend,
+  type SteeringSetControlInput,
 } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
 
@@ -56,10 +57,26 @@ export const factorySteeringEnvironment = {
     label: label("release-stop"),
     tag: FACTORY_STEERING_WS_METHODS.releaseStop,
   }),
+  control: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: label("control"),
+    tag: FACTORY_STEERING_WS_METHODS.getControl,
+    refreshIntervalMs: 30_000,
+  }),
+  setControl: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: label("set-control"),
+    tag: FACTORY_STEERING_WS_METHODS.setControl,
+  }),
 };
 
 // Failures are the composer's to show: it reads each outcome, so none is reported twice.
 export const QUIET = { reportFailure: false } as const;
+
+export const setFactoryControl = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: SteeringSetControlInput,
+) =>
+  runAtomCommand(registry, factorySteeringEnvironment.setControl, { environmentId, input }, QUIET);
 
 /** One Send over the steering RPC. The server stamps the author from the session. */
 export const sendSteering = async (
@@ -68,12 +85,12 @@ export const sendSteering = async (
   send: SteeringSend,
   signal?: AbortSignal,
 ): Promise<SteeringSendOutcome> => {
-  const { author: _author, ...request } = send;
+  const { author, ...request } = send;
   return sendOutcome(
     await runAtomCommand(
       registry,
       factorySteeringEnvironment.send,
-      { environmentId, input: request },
+      { environmentId, input: { ...request, expectedAuthor: author } },
       { ...QUIET, ...(signal === undefined ? {} : { signal }) },
     ),
   );

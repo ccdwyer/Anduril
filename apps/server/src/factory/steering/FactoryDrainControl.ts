@@ -9,8 +9,12 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+
+import { sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
+import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
 
 import { recordTransition } from "./SteeringAttribution.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
@@ -82,16 +86,40 @@ export class FactoryDrainControl extends Context.Service<
   }
 >()("t3/factory/steering/FactoryDrainControl") {}
 
+export const FACTORY_FROZEN =
+  "The factory is frozen. A new turn can start once a global operator lifts the freeze, or the environment owner where project roles are off.";
+
 /** The control mode in force; `open` until one is set. */
 export const readControlMode = (sql: SqlClient.SqlClient) =>
-  sql<{ readonly mode: FactoryControlMode }>`
+  sql<{ readonly mode: string }>`
     SELECT mode FROM factory_steering_control_changes ORDER BY seq DESC LIMIT 1
-  `.pipe(Effect.map(([row]) => row?.mode ?? "open"));
+  `.pipe(
+    Effect.map(([row]): FactoryControlMode =>
+      row === undefined
+        ? "open"
+        : row.mode === "open" || row.mode === "drain"
+          ? row.mode
+          : "freeze",
+    ),
+  );
+
+// Standalone execution stores can run without steering. Once installed, a missing
+// or unreadable control table must fail closed.
+export const readInstalledControlMode = Effect.fn("FactoryDrainControl.readInstalledControlMode")(
+  function* (sql: SqlClient.SqlClient) {
+    const [steering] = yield* sql`
+      SELECT 1 FROM sqlite_master WHERE type='table'
+        AND name IN ('factory_steering_sql_migrations','factory_steering_control_changes') LIMIT 1
+    `;
+    return steering ? yield* readControlMode(sql) : ("open" as const);
+  },
+);
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const coordinator = yield* SteeringCoordinatorPort.SteeringCoordinatorPort;
   const appendEvent = yield* makeAppendSteeringEvent;
+  const constructedAudit = yield* Effect.serviceOption(AuditLogPort);
   const storeError = (cause: unknown) => new FactoryDrainControlError({ cause });
 
   const mode: FactoryDrainControl["Service"]["mode"] = readControlMode(sql).pipe(
@@ -131,6 +159,24 @@ const make = Effect.gen(function* () {
             "set_control",
             input.setBy,
           );
+          // The audit row shares the transaction: a change it cannot record does not happen.
+          const audit = Option.orElse(
+            yield* Effect.serviceOption(AuditLogPort),
+            () => constructedAudit,
+          );
+          if (Option.isSome(audit)) {
+            const payload = [change.seq, previous, input.mode, input.role, now, input.reason];
+            yield* audit.value
+              .append({
+                actorId: input.setBy,
+                projectId: null,
+                category: "command",
+                entityId: "factory-control",
+                summary: `Factory control ${previous} → ${input.mode}`,
+                payloadSha256: sha256Hex(payload.join("\n")),
+              })
+              .pipe(Effect.mapError(storeError));
+          }
           const told = new Map<string, FactoryAttemptId | null>();
           for (const active of yield* coordinator.activeRequests()) {
             told.set(active.requestId, active.attemptId);
@@ -177,7 +223,7 @@ const make = Effect.gen(function* () {
     WHERE previous_mode = 'freeze' AND mode <> 'freeze' AND lift_completed_at IS NULL
       AND COALESCE(
         (SELECT mode FROM factory_steering_control_changes ORDER BY seq DESC LIMIT 1), 'open'
-      ) <> 'freeze'
+      ) IN ('open', 'drain')
   `.pipe(
     Effect.map(([row]) => row?.seq ?? null),
     Effect.mapError(storeError),
@@ -193,7 +239,7 @@ const make = Effect.gen(function* () {
       WHERE seq <= ${throughSeq} AND previous_mode = 'freeze' AND lift_completed_at IS NULL
         AND COALESCE(
           (SELECT mode FROM factory_steering_control_changes ORDER BY seq DESC LIMIT 1), 'open'
-        ) <> 'freeze'
+        ) IN ('open', 'drain')
       RETURNING seq
     `.pipe(Effect.mapError(storeError));
     return marked.length > 0;

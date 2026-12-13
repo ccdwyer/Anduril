@@ -1,3 +1,9 @@
+import { distributedEventsMigration } from "./distributed/EventsMigration.ts";
+import { reviewMigration } from "./distributed/ReviewMigration.ts";
+import { distributedMigration } from "./distributed/Migration.ts";
+import { distributedReasonMigration } from "./distributed/ReasonMigration.ts";
+import { collaborationMigration } from "./collaboration/Migration.ts";
+import { errorWatchMigration } from "./errorwatch/ErrorWatchMigration.ts";
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -217,8 +223,71 @@ const migrations = {
   "6_FactoryRequestSecrets": Migration0006,
   "7_FactoryThreadRoles": Migration0007,
   "8_FactoryBuilderLaunches": Migration0008,
+  "9_RequestCollaboration": collaborationMigration,
+  "10_DistributedChecks": distributedMigration,
+  "11_DistributedReviews": reviewMigration,
+  "12_DistributedEvents": distributedEventsMigration,
+  "13_QueueAuthority": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE factory_queue_authority(
+      id INTEGER PRIMARY KEY CHECK(id=1), owner TEXT NOT NULL, external INTEGER NOT NULL CHECK(external IN (0,1,2))
+    )`;
+    yield* sql`INSERT INTO factory_queue_authority VALUES(1,lower(hex(randomblob(24))),0)`;
+  }),
+  "14_PersonalInboxDeferral": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE factory_collab_private ADD COLUMN deferred_until_ms INTEGER`;
+    yield* sql`ALTER TABLE factory_collab_private ADD COLUMN defer_revision INTEGER NOT NULL DEFAULT 0`;
+  }),
+  "15_RequestIngestQuarantine": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE factory_ingest_quarantine (
+      failed_sequence INTEGER PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL,
+      since_ms INTEGER NOT NULL, released_at_ms INTEGER, released_by TEXT
+    )`;
+    yield* sql`CREATE UNIQUE INDEX factory_ingest_held ON factory_ingest_quarantine(request_id)
+      WHERE released_at_ms IS NULL`;
+    yield* sql`CREATE TABLE factory_ingest_backlog (
+      upstream_sequence INTEGER PRIMARY KEY, request_id TEXT NOT NULL, thread_id TEXT NOT NULL,
+      ops TEXT NOT NULL
+    )`;
+    yield* sql`CREATE INDEX factory_ingest_pending ON factory_ingest_backlog(request_id,upstream_sequence)`;
+    yield* sql`CREATE INDEX factory_ingest_threads ON factory_ingest_backlog(thread_id)`;
+  }),
+  "16_QuarantineReceiptCount": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE factory_ingest_quarantine ADD COLUMN queued_count INTEGER NOT NULL DEFAULT 0`;
+    yield* sql`UPDATE factory_ingest_quarantine SET queued_count=(
+      SELECT COUNT(*) FROM factory_ingest_backlog b WHERE b.request_id=factory_ingest_quarantine.request_id
+    ) WHERE released_at_ms IS NULL`;
+    yield* sql`CREATE TRIGGER factory_ingest_count AFTER INSERT ON factory_ingest_backlog
+      BEGIN
+        UPDATE factory_ingest_quarantine SET queued_count=queued_count+1
+        WHERE request_id=NEW.request_id AND released_at_ms IS NULL;
+      END`;
+  }),
+  "17_SettledReminders": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE factory_collab_shared ADD COLUMN settled_through INTEGER`;
+  }),
+  "18_DistributedIndeterminateReason": distributedReasonMigration,
+  "19_ErrorWatch": errorWatchMigration,
+  // Every hold before this one came from a history that would not decode.
+  "20_QuarantineReason": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE factory_ingest_quarantine
+      ADD COLUMN reason TEXT NOT NULL DEFAULT 'unreadable_history'`;
+  }),
+  // Shared and audited. A member's own snooze stays in factory_collab_private.
+  "21_RequestDeferral": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE factory_collab_shared ADD COLUMN deferred_reason TEXT`;
+    yield* sql`ALTER TABLE factory_collab_shared ADD COLUMN deferred_until_ms INTEGER`;
+    yield* sql`ALTER TABLE factory_collab_shared ADD COLUMN deferred_by TEXT`;
+    yield* sql`ALTER TABLE factory_collab_shared ADD COLUMN deferred_at_ms INTEGER`;
+  }),
 };
-const LATEST_FACTORY_MIGRATION_ID = 8;
+const LATEST_FACTORY_MIGRATION_ID = 21;
 
 const run = Migrator.make({});
 

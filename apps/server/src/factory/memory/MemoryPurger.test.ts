@@ -32,7 +32,11 @@ import {
   deleteDecisionCascade,
   layer as cascadingDeleterLayer,
 } from "../ops/retention/CascadingDeleter.ts";
-import { DecisionMemoryStore, layer as memoryStoreLayer } from "./DecisionMemoryStore.ts";
+import {
+  DecisionMemoryStore,
+  makeDecisionMemoryStore,
+  layer as memoryStoreLayer,
+} from "./DecisionMemoryStore.ts";
 import { runMemoryMigrations } from "./MemoryMigrations.ts";
 import {
   layer as memoryPurgerLayer,
@@ -67,6 +71,93 @@ const makeDecision = (
 });
 
 describe("MemoryPurger (F-2)", () => {
+  it.effect(
+    "rejects late artifact references and invalidates independent readers after retention",
+    () =>
+      Effect.gen(function* () {
+        yield* runMemoryMigrations();
+        const writer = yield* makeDecisionMemoryStore();
+        const reader = yield* makeDecisionMemoryStore();
+        const purger = yield* makeMemoryPurger();
+        const artifactId = ArtifactId.make("retired-artifact");
+        const input = { projectId: PROJECT_ALPHA, actorId: SteeringAuthorId.make("pm") };
+        const original = makeDecision("retired", PROJECT_ALPHA, "Sensitive");
+        yield* writer.indexDecisionWithArtifacts(original, [artifactId]);
+        assert.lengthOf((yield* reader.retrieveForContext(input)).currentDecisions, 1);
+        yield* purger.purgeArtifact({
+          ...input,
+          artifactId,
+          deletedAtMs: 2000,
+          reason: "Retention",
+        });
+        assert.lengthOf((yield* reader.retrieveForContext(input)).currentDecisions, 0);
+        assert.strictEqual(
+          (yield* Effect.flip(writer.indexDecision({ ...original, projectId: PROJECT_BETA })))
+            .reason,
+          "invalid_input",
+        );
+        const late = makeDecision("late", PROJECT_ALPHA, "Delayed indexing");
+        assert.strictEqual(
+          (yield* Effect.flip(writer.indexDecisionWithArtifacts(late, [artifactId]))).reason,
+          "invalid_input",
+        );
+        assert.strictEqual(
+          (yield* Effect.flip(writer.indexDecision({ ...late, scopeKeys: [artifactId] }))).reason,
+          "invalid_input",
+        );
+        yield* writer.indexDecision(late);
+        assert.strictEqual(
+          (yield* Effect.flip(
+            writer.linkArtifactToDecision(PROJECT_ALPHA, late.decisionId, artifactId),
+          )).reason,
+          "invalid_input",
+        );
+        yield* purger.purgeDecision({
+          ...input,
+          decisionId: SteeringDecisionId.make("other"),
+          deletedAtMs: 3000,
+          reason: "Missing",
+        });
+        yield* writer.indexDecisionWithArtifacts(makeDecision("other", PROJECT_BETA, "Unrelated"), [
+          artifactId,
+        ]);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("blocks an entire linked purge while a decision is on hold", () =>
+    Effect.gen(function* () {
+      yield* runMemoryMigrations();
+      yield* runComplianceMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* makeDecisionMemoryStore();
+      const purger = yield* makeMemoryPurger();
+      const artifactId = ArtifactId.make("held-artifact");
+      const input = {
+        projectId: PROJECT_ALPHA,
+        actorId: SteeringAuthorId.make("owner"),
+        deletedAtMs: 2000,
+        reason: "Retention",
+      };
+      const held = makeDecision("held", PROJECT_ALPHA, "Preserve");
+      yield* store.indexDecisionWithArtifacts(held, [artifactId]);
+      yield* sql`INSERT INTO factory_legal_holds (hold_id,project_id,target_kind,target_id,owner_id,reason,created_at_ms)
+        VALUES ('hold',${PROJECT_ALPHA},'decision','held','owner','Preserve',1)`;
+      assert.strictEqual(
+        (yield* Effect.flip(purger.purgeArtifact({ ...input, artifactId }))).reason,
+        "legal_hold_active",
+      );
+      assert.strictEqual(
+        (yield* Effect.flip(purger.purgeDecision({ ...input, decisionId: held.decisionId })))
+          .reason,
+        "legal_hold_active",
+      );
+      assert.lengthOf(yield* sql`SELECT * FROM factory_memory_purge_log`, 0);
+      assert.lengthOf((yield* store.retrieveForContext(input)).currentDecisions, 1);
+      yield* sql`UPDATE factory_legal_holds SET released_at_ms=2`;
+      assert.isTrue((yield* purger.purgeArtifact({ ...input, artifactId })).purged);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect(
     "atomically purges decision row, FTS5 entries, and query cache, and writes purge audit log",
     () => {

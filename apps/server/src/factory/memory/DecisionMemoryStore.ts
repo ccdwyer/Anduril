@@ -53,7 +53,8 @@ export const RESTRICTED_MEMORY_ROLES: ReadonlySet<FactoryProjectRole> = new Set<
 export const canAccessRestrictedMemory = (roles?: ReadonlyArray<FactoryProjectRole>): boolean =>
   roles !== undefined && roles.some((role) => RESTRICTED_MEMORY_ROLES.has(role));
 
-const SAFE_FTS_TOKEN_REGEX = /[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*/g;
+const SAFE_FTS_TOKEN_REGEX =
+  /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[_-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*/gu;
 const MAX_FTS_QUERY_TOKENS = 32;
 
 /**
@@ -95,13 +96,6 @@ interface DecisionRow {
   readonly indexed_at_ms: number;
 }
 
-interface ProjectSettingsRow {
-  readonly project_id: string;
-  readonly retrieval_enabled: number;
-  readonly updated_by: string | null;
-  readonly updated_at_ms: number;
-}
-
 const CacheKeyTupleJson = Schema.fromJsonString(
   Schema.Tuple([
     Schema.String,
@@ -120,6 +114,7 @@ const DEFAULT_MEMORY_CACHE_TTL_MS = 60_000 as const;
 interface CacheEntry {
   readonly projectId: ProjectId;
   readonly decisionIds: ReadonlySet<SteeringDecisionId>;
+  readonly revision: number;
   readonly cachedAtMs: number;
   readonly result: DecisionRetrievalResult;
 }
@@ -173,7 +168,7 @@ const mapStoreError =
       ? cause
       : new FactoryMemoryError({
           reason: "store",
-          message: `${operation} failed: ${String(cause)}`,
+          message: `${operation} failed.`,
           ...(projectId !== undefined ? { projectId } : {}),
         });
 
@@ -323,17 +318,34 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
     },
   );
 
-  const isProjectRetrievalEnabled = Effect.fn("DecisionMemoryStore.isProjectRetrievalEnabled")(
-    function* (projectId: ProjectId) {
-      const [row] = yield* sql<ProjectSettingsRow>`
-        SELECT project_id, retrieval_enabled, updated_by, updated_at_ms
-        FROM factory_memory_project_settings
-        WHERE project_id = ${projectId}
-        LIMIT 1
-      `.pipe(Effect.mapError(mapStoreError("Read project memory retrieval setting", projectId)));
-      return row === undefined ? true : row.retrieval_enabled === 1;
-    },
-  );
+  const readProjectState = Effect.fn("DecisionMemoryStore.readProjectState")(function* (
+    projectId: ProjectId,
+  ) {
+    const [row] = yield* sql<{ readonly enabled: number; readonly revision: number }>`
+      SELECT COALESCE((SELECT retrieval_enabled FROM factory_memory_project_settings WHERE project_id = ${projectId}), 1) AS enabled,
+        COALESCE((SELECT revision FROM factory_memory_revisions WHERE project_id = ${projectId}), 0) AS revision
+    `.pipe(Effect.mapError(mapStoreError("Read project memory state", projectId)));
+    return { enabled: row?.enabled === 1, revision: row?.revision ?? 0 };
+  });
+
+  const checkArtifactRetention = Effect.fn("DecisionMemoryStore.checkArtifactRetention")(function* (
+    projectId: ProjectId,
+    artifactIdsJson: string,
+    scopeKeysJson: string,
+  ) {
+    const [deleted] = yield* sql`
+      SELECT 1 FROM factory_memory_purge_log
+      WHERE entity_kind = 'artifact' AND (project_id IS NULL OR project_id = ${projectId})
+        AND entity_id IN (SELECT value FROM json_each(${artifactIdsJson}) UNION ALL SELECT value FROM json_each(${scopeKeysJson}))
+      LIMIT 1
+    `;
+    if (deleted)
+      return yield* new FactoryMemoryError({
+        reason: "invalid_input",
+        projectId,
+        message: "A purged artifact cannot be linked to decision memory.",
+      });
+  });
 
   const upsertDecisionInternal = Effect.fn("DecisionMemoryStore.upsertDecisionInternal")(function* (
     record: ScopedDecisionItem,
@@ -367,24 +379,19 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
             FROM factory_memory_purge_log
             WHERE entity_kind = 'decision'
               AND entity_id = ${normalizedRecord.decisionId}
+              AND (purged_row_count > 0 OR project_id IS NULL OR project_id = ${record.projectId})
             LIMIT 1
           `;
           if (purgedRow !== undefined) {
             return yield* new FactoryMemoryError({
               reason: "invalid_input",
               projectId: normalizedRecord.projectId,
-              message: `Decision ${normalizedRecord.decisionId} was previously purged (${purgedRow.purge_id}) and cannot be re-indexed.`,
+              message: `Decision ${normalizedRecord.decisionId} was previously purged and cannot be re-indexed.`,
             });
           }
 
-          const [existingRow] = yield* sql<{
-            readonly project_id: string;
-            readonly protection_level: MemoryProtectionLevel;
-            readonly state: ScopedDecisionState;
-            readonly superseded_by: string | null;
-            readonly artifact_ids_json: string;
-          }>`
-            SELECT project_id, protection_level, state, superseded_by, artifact_ids_json
+          const [existingRow] = yield* sql<DecisionRow>`
+            SELECT *
             FROM factory_memory_decisions
             WHERE decision_id = ${normalizedRecord.decisionId}
             LIMIT 1
@@ -395,8 +402,55 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
             return yield* new FactoryMemoryError({
               reason: "project_boundary_violation",
               projectId: normalizedRecord.projectId,
-              message: `Decision ${normalizedRecord.decisionId} belongs to project ${existingRow.project_id} and cannot be moved to ${normalizedRecord.projectId}.`,
+              message: "A decision cannot move between projects.",
             });
+          }
+
+          if (
+            existingRow &&
+            (existingRow.source_thread_id !== record.sourceThreadId ||
+              existingRow.intent_revision > record.intentRevision)
+          ) {
+            return yield* new FactoryMemoryError({
+              reason: "invalid_input",
+              projectId: record.projectId,
+              message: "A decision cannot change its source thread or move to an older revision.",
+            });
+          }
+          if (existingRow?.state === "superseded" && normalizedState === "current") {
+            return yield* rowToScopedDecision(existingRow);
+          }
+          if (existingRow === undefined) {
+            const [invalidPredecessor] = yield* sql`SELECT 1 FROM factory_memory_decisions
+              WHERE superseded_by = ${record.decisionId}
+                AND (project_id <> ${record.projectId} OR intent_revision > ${record.intentRevision})
+              LIMIT 1`;
+            if (invalidPredecessor)
+              return yield* new FactoryMemoryError({
+                reason: "invalid_input",
+                projectId: record.projectId,
+                message: "The replacement does not match its predecessor's project and revision.",
+              });
+          }
+          if (record.supersededBy !== null) {
+            // Steering can retire the original before the successor has a receipt.
+            const [replacement] = yield* sql<DecisionRow>`SELECT * FROM factory_memory_decisions
+              WHERE decision_id = ${record.supersededBy}`;
+            if (
+              record.supersededBy === record.decisionId ||
+              (existingRow?.superseded_by && existingRow.superseded_by !== record.supersededBy) ||
+              (replacement &&
+                (replacement.project_id !== record.projectId ||
+                  replacement.intent_revision < record.intentRevision ||
+                  replacement.state !== "current"))
+            ) {
+              return yield* new FactoryMemoryError({
+                reason: "invalid_input",
+                projectId: record.projectId,
+                message:
+                  "The replacement must be a current decision in this project at the same or a later revision.",
+              });
+            }
           }
 
           let artifactIdsJson: string;
@@ -411,6 +465,7 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
             artifactIdsJson = existingRow?.artifact_ids_json ?? "[]";
           }
 
+          yield* checkArtifactRetention(record.projectId, artifactIdsJson, scopeKeysJson);
           yield* sql`
             INSERT INTO factory_memory_decisions (
               decision_id,
@@ -560,6 +615,7 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
           const nextJson = yield* encodeStringArrayJson(next).pipe(
             Effect.mapError(mapStoreError("Encode decision artifact IDs", projectId)),
           );
+          yield* checkArtifactRetention(projectId, nextJson, "[]");
           yield* sql`
             UPDATE factory_memory_decisions
             SET artifact_ids_json = ${nextJson}
@@ -748,16 +804,6 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
   const retrieveForContext: DecisionRetrievalPort["Service"]["retrieveForContext"] = Effect.fn(
     "DecisionMemoryStore.retrieveForContext",
   )(function* (input: RetrieveDecisionContextInput) {
-    const retrievalEnabled = yield* isProjectRetrievalEnabled(input.projectId);
-    if (!retrievalEnabled) {
-      return {
-        projectId: input.projectId,
-        currentDecisions: [],
-        conflicts: [],
-        retrievalEnabled: false,
-      } satisfies DecisionRetrievalResult;
-    }
-
     // Consult optional OrgRolePolicyPort so outsiders with no project role get 0 decisions and
     // restricted memory is strictly gated on server-verified project roles.
     let allowRestricted: boolean;
@@ -802,9 +848,19 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
       normalizedScopeKeys,
       input.limit ?? null,
     ]);
+    const snapshot = yield* readProjectState(input.projectId);
+    if (!snapshot.enabled) {
+      return {
+        projectId: input.projectId,
+        currentDecisions: [],
+        conflicts: [],
+        retrievalEnabled: false,
+      } satisfies DecisionRetrievalResult;
+    }
+
     const cached = queryCache.get(cacheKey);
     if (cached !== undefined) {
-      if (nowMs - cached.cachedAtMs < cacheTtlMs) {
+      if (cached.revision === snapshot.revision && nowMs - cached.cachedAtMs < cacheTtlMs) {
         // Refresh LRU recency.
         queryCache.delete(cacheKey);
         queryCache.set(cacheKey, cached);
@@ -833,7 +889,7 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
             AND d.state = 'current'
             AND d.superseded_by IS NULL
             AND factory_memory_fts MATCH ${safeMatch}
-          ORDER BY d.decided_at_ms ASC, d.decision_id ASC
+          ORDER BY f.rank ASC, d.decided_at_ms ASC, d.decision_id ASC
         `.pipe(Effect.mapError(mapStoreError("FTS5 decision retrieval", input.projectId)));
       } else {
         rows = yield* sql<DecisionRow>`
@@ -851,7 +907,7 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
             AND d.superseded_by IS NULL
             AND d.protection_level = 'project_standard'
             AND factory_memory_fts MATCH ${safeMatch}
-          ORDER BY d.decided_at_ms ASC, d.decision_id ASC
+          ORDER BY f.rank ASC, d.decided_at_ms ASC, d.decision_id ASC
         `.pipe(
           Effect.mapError(mapStoreError("FTS5 standard-only decision retrieval", input.projectId)),
         );
@@ -896,7 +952,32 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
     }
 
     const limited = input.limit !== undefined ? matched.slice(0, input.limit) : matched;
-    const conflicts = buildConflictPairs(matched, limited);
+    // A text hit on one side of a conflict must not imply that it was settled.
+    let competitors = matched;
+    const groups = [
+      ...new Set(
+        limited.flatMap((item) => (item.conflictGroupKey === null ? [] : [item.conflictGroupKey])),
+      ),
+    ];
+    if (trimmedQuery && groups.length > 0) {
+      const keys = yield* encodeStringArrayJson(groups).pipe(
+        Effect.mapError(mapStoreError("Encode conflict groups", input.projectId)),
+      );
+      const related = yield* sql<DecisionRow>`
+        SELECT * FROM factory_memory_decisions
+        WHERE project_id = ${input.projectId} AND state = 'current' AND superseded_by IS NULL
+          AND (${allowRestricted ? 1 : 0} = 1 OR protection_level = 'project_standard')
+          AND conflict_group_key IN (SELECT value FROM json_each(${keys}))
+        ORDER BY decided_at_ms ASC, decision_id ASC
+      `.pipe(Effect.mapError(mapStoreError("Read competing decisions", input.projectId)));
+      competitors = [];
+      for (const row of related) {
+        const item = yield* rowToScopedDecision(row);
+        if (!scopeFilter || item.scopeKeys.some((key) => scopeFilter.has(key)))
+          competitors.push(item);
+      }
+    }
+    const conflicts = buildConflictPairs(competitors, limited);
 
     const result: DecisionRetrievalResult = {
       projectId: input.projectId,
@@ -909,30 +990,58 @@ export const makeDecisionMemoryStore = Effect.fn("DecisionMemoryStore.make")(fun
       yield* options.onBeforeCacheSet();
     }
 
-    // S4-15: Refuse stale cache write if any invalidation/purge occurred while this query ran!
+    if (Option.isSome(orgRolePolicyOpt)) {
+      const current = yield* orgRolePolicyOpt.value
+        .authorize({
+          actorId: input.actorId,
+          projectId: input.projectId,
+          action: "read_request",
+        })
+        .pipe(Effect.mapError(mapStoreError("Recheck decision memory access", input.projectId)));
+      if (
+        !current.allowed ||
+        (allowRestricted && !canAccessRestrictedMemory(current.matchedRoles))
+      ) {
+        return yield* new FactoryMemoryError({
+          reason: "not_permitted",
+          projectId: input.projectId,
+          message: "Project access changed. Refresh to check your current permissions.",
+        });
+      }
+    }
+    const cachedAtMs = yield* currentTimeMs();
+    const latest = yield* readProjectState(input.projectId);
     if (
-      globalGeneration === startGlobalGen &&
-      (projectGeneration.get(input.projectId) ?? 0) === startProjectGen
+      !latest.enabled ||
+      latest.revision !== snapshot.revision ||
+      globalGeneration !== startGlobalGen ||
+      (projectGeneration.get(input.projectId) ?? 0) !== startProjectGen
     ) {
-      const cachedDecisionIds = new Set<SteeringDecisionId>([
-        ...limited.map((item) => item.decisionId),
-        ...conflicts.flatMap((pair) => pair.competingDecisions.map((item) => item.decisionId)),
-      ]);
-      if (queryCache.has(cacheKey)) {
-        queryCache.delete(cacheKey);
-      }
-      while (queryCache.size >= maxCacheEntries) {
-        const oldestKey = queryCache.keys().next().value;
-        if (oldestKey === undefined) break;
-        queryCache.delete(oldestKey);
-      }
-      queryCache.set(cacheKey, {
+      return yield* new FactoryMemoryError({
+        reason: "store",
         projectId: input.projectId,
-        decisionIds: cachedDecisionIds,
-        cachedAtMs: yield* currentTimeMs(),
-        result,
+        message: "Decision memory changed during retrieval. Refresh to see current decisions.",
       });
     }
+    const cachedDecisionIds = new Set<SteeringDecisionId>([
+      ...limited.map((item) => item.decisionId),
+      ...conflicts.flatMap((pair) => pair.competingDecisions.map((item) => item.decisionId)),
+    ]);
+    if (queryCache.has(cacheKey)) {
+      queryCache.delete(cacheKey);
+    }
+    while (queryCache.size >= maxCacheEntries) {
+      const oldestKey = queryCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      queryCache.delete(oldestKey);
+    }
+    queryCache.set(cacheKey, {
+      projectId: input.projectId,
+      decisionIds: cachedDecisionIds,
+      revision: snapshot.revision,
+      cachedAtMs,
+      result,
+    });
 
     return result;
   });

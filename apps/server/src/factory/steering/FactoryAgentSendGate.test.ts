@@ -1,5 +1,12 @@
 import { assert, it } from "@effect/vitest";
-import { CommandId, EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  FactoryRequestId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -11,8 +18,13 @@ import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+import { isMeteredRun } from "../execution/DispatchIdentity.ts";
+import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
+import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import * as FactoryAgentSendGate from "./FactoryAgentSendGate.ts";
 import { HEADER_REFUSED } from "./SteeringDeliveredText.ts";
+import { factorySteerMessageId } from "./SteeringMessageIds.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
 
 const layerWith = (factory = true) =>
@@ -258,6 +270,13 @@ it.effect("refuses every agent send into a factory request under freeze, not und
     assert.isTrue(Exit.isSuccess(yield* delegate("other")));
     yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
     assert.isFalse(yield* allowed("root", send("child")));
+    const scheduled = { ...send("child"), scheduledTaskId: "schedule-freeze" };
+    const fired = yield* fire(scheduled);
+    assert.include(String(Exit.isFailure(fired) && fired.cause), "factory is frozen");
+    assert.deepEqual(yield* scheduleRefusalOf(scheduled.commandId), [
+      { reason: "frozen", thread_id: "child" },
+    ]);
+    assert.isTrue(Exit.isSuccess(yield* fire({ ...send("other"), scheduledTaskId: "stock" })));
   }).pipe(Effect.provide(layerWith())),
 );
 
@@ -284,6 +303,35 @@ it.effect("marks a send stale when its sender works under an older or unknown re
     yield* sendAs("sibling", unknown);
     assert.deepInclude(yield* recordOf(unknown), { sender_intent_revision: null, stale: 1 });
   }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect("keeps queued launches under author control when resuming the whole queue", () =>
+  Effect.gen(function* () {
+    yield* tree;
+    const resume = send("child", "queue.resume");
+    assert.isFalse(yield* allowed("root", resume));
+    assert.equal((yield* recordOf(resume))?.refusal, "not_author");
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO factory_stock_threads (thread_id, refused_at) VALUES ('other', 0)`;
+    assert.isTrue(yield* allowed("root", send("other", "queue.resume")));
+  }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect.each(["queued-run.start", "prepared-run.retry", "queue.resume"])(
+  "a replayed %s cannot start work after freeze",
+  (type) =>
+    Effect.gen(function* () {
+      yield* tree;
+      const sql = yield* SqlClient.SqlClient;
+      const replay = send("child", type);
+      yield* sql`INSERT INTO orchestration_v2_command_receipts (
+        command_id, thread_id, command_type, accepted_at, result_sequence, status
+      ) VALUES (${replay.commandId}, 'child', ${type}, '2026-12-06', 1, 'accepted')`;
+      yield* sql`INSERT INTO factory_steering_control_changes
+        (mode, previous_mode, set_by, role, set_at, reason)
+        VALUES ('freeze', 'open', 'owner', 'owner', '0', 'review')`;
+      assert.isFalse(yield* allowed("root", replay));
+    }).pipe(Effect.provide(layerWith())),
 );
 
 it.effect("leaves calls outside MCP, other commands, replays and a stock factory alone", () =>
@@ -695,8 +743,235 @@ it.effect("refuses an agent's send or delegation into a step a person stopped", 
     assert.deepEqual(yield* scheduleRefusalOf(scheduled.commandId), [
       { reason: "step_stopped", thread_id: "child" },
     ]);
+    yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id = 'child'`;
+    assert.isFalse(yield* allowed("root", send("child")));
+    yield* thread("child", { id: "root", root: "root" });
     // Lifted by a person: the parent may send to it again.
     yield* sql`UPDATE factory_steering_stop_holds SET state = 'released'`;
     assert.isTrue(yield* allowed("root", send("child")));
   }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect.each([
+  { name: "request dollar cap reached", scope: "request", thread: "root", spent: 1, refused: true },
+  { name: "project dollar cap reached", scope: "project", thread: "root", spent: 1, refused: true },
+  { name: "dollar cap not reached", scope: "project", thread: "root", spent: 0.5, refused: false },
+  {
+    name: "a thread with no Factory turn",
+    scope: "project",
+    thread: "other",
+    spent: 1,
+    refused: false,
+  },
+] as const)(
+  "a restart continuation of a Factory turn is refused once its dollar cap is reached ($name)",
+  ({ scope, thread: target, spent, refused }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const budget = yield* BudgetEnforcementPort;
+      yield* tree;
+      yield* run("root", "cancelled");
+      yield* run("other", "cancelled");
+      yield* sql`
+        INSERT INTO factory_dispatch_outbox (
+          dispatch_id, correlation_id, node_id, step_id, attempt_id, provider_family, model,
+          thread_id, turn_id, status, project_id, request_id, input_digest, created_at_ms, updated_at_ms
+        ) VALUES (
+          'disp', 'corr', 'build', 'build', 'attempt', 'codex', 'gpt-5.4',
+          'root', 'run:root', 'dispatched', 'project', 'req-1', 'digest', 0, 0
+        )
+      `;
+      const projectId = ProjectId.make("project");
+      const requestId = FactoryRequestId.make("req-1");
+      yield* budget.setBudgetCap({
+        projectId,
+        scopeKind: scope,
+        scopeId: scope === "request" ? requestId : projectId,
+        ...(scope === "request" ? { requestId } : {}),
+        cap: { maxTurns: 100, maxCostUsd: 1 },
+      });
+      yield* budget.recordUsage({ projectId, requestId, costUsdDelta: spent });
+      const continuation = {
+        ...send(target),
+        commandId: CommandId.make(`command:restart-continuation:run:${target}`),
+        messageId: `message:restart-continuation:run:${target}`,
+        creationSource: "server",
+        restartContinuationOfRunId: `run:${target}`,
+      };
+      const fired = yield* fire(continuation);
+      assert.strictEqual(Exit.isFailure(fired), refused);
+      if (refused) {
+        assert.include(
+          String(Exit.isFailure(fired) && fired.cause),
+          "Factory did not continue this turn after the server restarted, because this request has reached its spending limit.",
+        );
+      }
+      // An ordinary agent message on the same thread is not a continuation and is not refused here.
+      assert.isTrue(Exit.isSuccess(yield* fire(send(target))));
+    }).pipe(
+      Effect.provide(
+        BudgetTracker.layer.pipe(
+          Layer.provide(RunOutcomeLedger.layer),
+          Layer.provideMerge(layerWith()),
+        ),
+      ),
+    ),
+);
+
+it.effect.each([
+  { name: "its turn still open, under its cap", status: "dispatched", spent: 0.5, refusal: null },
+  {
+    name: "its dollar cap reached",
+    status: "dispatched",
+    spent: 1,
+    refusal: "this request has reached its spending limit",
+  },
+  {
+    name: "its step already settled",
+    status: "completed",
+    spent: 0,
+    refusal: "its step had already finished",
+  },
+  { name: "an attempt with no Factory turn", status: null, spent: 1, refusal: null },
+] as const)(
+  "a steering correction's own turn is refused once its step settles or its dollar cap is reached ($name)",
+  ({ status, spent, refusal }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const budget = yield* BudgetEnforcementPort;
+      yield* tree;
+      yield* run("root", "completed");
+      yield* step("root", "req-1", null);
+      if (status !== null) {
+        yield* sql`
+          INSERT INTO factory_dispatch_outbox (
+            dispatch_id, correlation_id, node_id, step_id, attempt_id, provider_family, model,
+            thread_id, turn_id, status, project_id, request_id, input_digest, created_at_ms, updated_at_ms
+          ) VALUES (
+            'disp', 'corr', 'build', 'build', 'attempt', 'codex', 'gpt-5.4',
+            'root', 'run:root', ${status}, 'project', 'req-1', 'digest', 0, 0
+          )
+        `;
+      }
+      const projectId = ProjectId.make("project");
+      const requestId = FactoryRequestId.make("req-1");
+      yield* budget.setBudgetCap({
+        projectId,
+        scopeKind: "request",
+        scopeId: requestId,
+        requestId,
+        cap: { maxTurns: 100, maxCostUsd: 1 },
+      });
+      yield* budget.recordUsage({ projectId, requestId, costUsdDelta: spent });
+      const messageId = `factory-continuation:${encodeURIComponent("attempt:root")}/1`;
+      const carried = {
+        ...send("root"),
+        commandId: CommandId.make(messageId),
+        messageId,
+        createdBy: "system",
+        creationSource: "server",
+      };
+      const fired = yield* fire(carried);
+      assert.strictEqual(Exit.isFailure(fired), refusal !== null);
+      if (refusal !== null) assert.include(String(Exit.isFailure(fired) && fired.cause), refusal);
+      // Once sent, its turn is charged with that dispatch, so the ingestor does not count it again.
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+        ) VALUES (
+          'run:carried', 'root', 2, 'codex', 'completed', '2026-12-06T00:00:00.000Z',
+          ${JSON.stringify({ userMessageId: messageId })}
+        )
+      `;
+      assert.strictEqual(
+        yield* isMeteredRun(sql, "project", "root", "run:carried"),
+        status !== null,
+      );
+    }).pipe(
+      Effect.provide(
+        BudgetTracker.layer.pipe(
+          Layer.provide(RunOutcomeLedger.layer),
+          Layer.provideMerge(layerWith()),
+        ),
+      ),
+    ),
+);
+
+it.effect.each([
+  { mode: { type: "steer_active", targetRunId: "run:root" }, reaches: true },
+  { mode: { type: "queue_after_active" }, reaches: false },
+] as const)(
+  "a correction steered into a builder's running turn still reaches it ($mode.type)",
+  ({ mode, reaches }) =>
+    Effect.gen(function* () {
+      yield* tree;
+      yield* run("root", "running");
+      yield* Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql`
+          INSERT INTO factory_thread_roles (
+            thread_id, role, request_key, root_thread_id, creation_path, written_by, written_at
+          ) VALUES ('root', 'builder', 'req-1', 'root', 'execution', 'server', 0)
+        `,
+      );
+      const messageId = factorySteerMessageId({ providerTurnId: "turn", deliveryId: "cmd#1" });
+      const steer = {
+        ...send("root"),
+        commandId: CommandId.make(messageId),
+        messageId,
+        dispatchMode: mode,
+        createdBy: "user",
+        creationSource: "server",
+      };
+      const fired = yield* fire(steer);
+      assert.strictEqual(Exit.isSuccess(fired), reaches);
+    }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect.each(["restart continuation", "correction's own turn"] as const)(
+  "a server continuation into a request its owner settled starts no turn (%s)",
+  (kind) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* tree;
+      yield* run("root", "cancelled");
+      yield* step("root", "req-1", null);
+      yield* sql`
+        INSERT INTO factory_dispatch_outbox (
+          dispatch_id, correlation_id, node_id, step_id, attempt_id, provider_family, model,
+          thread_id, turn_id, status, project_id, request_id, input_digest, created_at_ms, updated_at_ms
+        ) VALUES (
+          'disp', 'corr', 'build', 'build', 'attempt', 'codex', 'gpt-5.4',
+          'root', 'run:root', 'dispatched', 'project', 'req-1', 'digest', 0, 0
+        )
+      `;
+      const messageId =
+        kind === "restart continuation"
+          ? "message:restart-continuation:run:root"
+          : `factory-continuation:${encodeURIComponent("attempt:root")}/1`;
+      const continuation = {
+        ...send("root"),
+        commandId: CommandId.make(`command:${messageId}`),
+        messageId,
+        createdBy: kind === "restart continuation" ? "agent" : "system",
+        creationSource: "server",
+        ...(kind === "restart continuation" ? { restartContinuationOfRunId: "run:root" } : {}),
+      };
+      assert.isTrue(Exit.isSuccess(yield* fire(continuation)), "an open request continues");
+      yield* sql`INSERT INTO factory_collab_shared (project, request, settled_through)
+        VALUES ('project', 'root', 3)`;
+      const fired = yield* fire(continuation);
+      assert.isTrue(Exit.isFailure(fired));
+      assert.include(
+        String(Exit.isFailure(fired) && fired.cause),
+        "because a project owner settled this request. Reopen it to continue.",
+      );
+    }).pipe(
+      Effect.provide(
+        BudgetTracker.layer.pipe(
+          Layer.provide(RunOutcomeLedger.layer),
+          Layer.provideMerge(layerWith()),
+        ),
+      ),
+    ),
 );

@@ -40,6 +40,7 @@ import { HttpRouter } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../config.ts";
@@ -113,7 +114,7 @@ const makeEStack = (options?: ERuntime.ERuntimeOptions) => {
 
 describe("Milestone E Wave 2 end-to-end real-SQLite integration", () => {
   it.effect(
-    "1. runs full runMigrations() idempotently (including Evidence #3, Fleet #3, and all 3 E ledgers) and persists android criteria + windows workers",
+    "1. runs full runMigrations() idempotently (including Evidence #4, Fleet #5, and all 3 E ledgers) and persists android criteria + windows workers",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -124,7 +125,7 @@ describe("Milestone E Wave 2 end-to-end real-SQLite integration", () => {
         assert.isFalse(yield* hasPendingMigrations());
         assert.isFalse(yield* hasPendingEMigrations());
 
-        // Verify all 3 Milestone E migration ledgers plus widened Evidence #3 and Fleet #3 are recorded.
+        // Verify all 3 Milestone E migration ledgers plus Evidence #4 and Fleet #5 are recorded.
         const ledgers = yield* sql<{ readonly name: string }>`
           SELECT name FROM sqlite_master
           WHERE type = 'table'
@@ -154,8 +155,15 @@ describe("Milestone E Wave 2 end-to-end real-SQLite integration", () => {
         const [fleetMax] = yield* sql<{ readonly id: number }>`
           SELECT MAX(migration_id) AS id FROM factory_fleet_sql_migrations
         `;
-        assert.strictEqual(evidenceMax?.id, 4);
-        assert.strictEqual(fleetMax?.id, 4);
+        assert.strictEqual(evidenceMax?.id, 5);
+        assert.strictEqual(fleetMax?.id, 6);
+        const wipeColumns = yield* sql<{
+          readonly name: string;
+        }>`PRAGMA table_info(factory_fleet_wipe_credentials)`;
+        assert.deepStrictEqual(
+          wipeColumns.map((column) => column.name),
+          ["worker_id", "credential_id"],
+        );
 
         // Persist an "android" criterion through live VerdictStore.
         const verdicts = yield* VerdictPort;
@@ -193,7 +201,7 @@ describe("Milestone E Wave 2 end-to-end real-SQLite integration", () => {
           hostName: "win-build-01.internal",
           os: "windows",
           labels: { pool: "windows-browser", arch: "x64" },
-          capabilities: ["os.windows", "browser.playwright"],
+          capabilities: ["os.windows", "browser.chromium"],
           interactiveSlotsTotal: 1,
           headlessSlotsTotal: 2,
           isolationMode: "os_user_and_exclusive_slot",
@@ -876,7 +884,8 @@ describe("Milestone E Wave 2 end-to-end real-SQLite integration", () => {
         }
 
         // Enroll an active macOS worker so FleetScheduler exercises live HarnessCapabilityPolicyPort gating.
-        yield* workers.enroll({
+        yield* TestClock.setTime(1_700_000_300_000);
+        const enrolled = yield* workers.enroll({
           workerId: WorkerId.make("worker:mac-qual-1"),
           hostName: "mac-qual-01.local",
           os: "macos",
@@ -886,6 +895,10 @@ describe("Milestone E Wave 2 end-to-end real-SQLite integration", () => {
           headlessSlotsTotal: 2,
           isolationMode: "os_user_and_exclusive_slot",
           enrolledAtMs: 1_700_000_300_000,
+        });
+        yield* workers.checkIn({
+          workerId: enrolled.worker.workerId,
+          bearerToken: enrolled.enrollmentToken,
         });
 
         // FleetScheduler hard-refuses assigning a `noninteractive` harness (`xai_grok_build`) to an interactive `builder`!

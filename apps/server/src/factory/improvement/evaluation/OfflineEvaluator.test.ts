@@ -10,6 +10,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { makeFakeFPorts } from "../../f/fakes/FakeFPorts.ts";
 import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
@@ -313,6 +314,41 @@ describe("OfflineEvaluator (F-7)", () => {
     },
   );
 
+  it.effect("rejects stored passes with mismatched or missing case evidence", () => {
+    const fakes = makeFakeFPorts();
+    const testLayer = Layer.provideMerge(
+      makeOfflineEvaluatorLayer(makeDeterministicTestCaseEvaluator()),
+      Layer.mergeAll(
+        NodeSqliteClient.layer({ filename: ":memory:" }),
+        Layer.succeed(DataSplitPort, fakes.dataSplit),
+        Layer.succeed(ProposalStorePort, fakes.proposalStore),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      yield* runEvaluationMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const evaluator = yield* OfflineEvalPort;
+      const { proposal } = yield* setupProposalAndSplit;
+      const report = yield* evaluator.evaluateProposal({ proposalId: proposal.proposalId });
+      assert.strictEqual(report.verdict, "pass");
+
+      yield* sql`
+        UPDATE factory_offline_eval_case_pairs SET case_id = 'wrong-case'
+        WHERE eval_id = ${report.evalId} AND case_id = 'run-eval-1'
+      `;
+      const mismatched = yield* Effect.flip(evaluator.getReport(report.evalId));
+      assert.strictEqual(mismatched.reason, "store");
+
+      yield* sql`
+        DELETE FROM factory_offline_eval_case_pairs
+        WHERE eval_id = ${report.evalId} AND case_id = 'wrong-case'
+      `;
+      const partial = yield* Effect.flip(evaluator.getLatestReportForProposal(proposal.proposalId));
+      assert.strictEqual(partial.reason, "store");
+    }).pipe(Effect.provide(testLayer));
+  });
+
   it.effect(
     "rejects any case outside held_out_eval via DataSplitPort.assertEntityInRole and works with default layer",
     () => {
@@ -332,6 +368,29 @@ describe("OfflineEvaluator (F-7)", () => {
         yield* runEvaluationMigrations();
         const evaluator = yield* OfflineEvalPort;
         const { proposal } = yield* setupProposalAndSplit;
+
+        const ambiguous = yield* fakes.dataSplit.createDisjointSplit({
+          projectId: PROJECT_MAIN,
+          proposalFormationRunIds: [FactoryRunId.make("formation")],
+          heldOutEvalRunIds: [FactoryRunId.make("shared")],
+          heldOutEvalFixtureIds: ["shared"],
+          canaryProjectIds: [PROJECT_CANARY],
+        });
+        const legacy = yield* fakes.proposalStore.createProposal({
+          projectId: PROJECT_MAIN,
+          clusterId: CLUSTER_ID,
+          splitManifestId: ambiguous.splitManifestId,
+          targetKind: "prompt_template",
+          targetRef: "builder",
+          candidatePatchJson: { retry: true },
+          sourceRunIds: [FactoryRunId.make("formation")],
+          requestedScope: "single_project",
+          createdBy: AUTHOR,
+        });
+        const overlap = yield* Effect.flip(
+          evaluator.evaluateProposal({ proposalId: legacy.proposalId }),
+        );
+        assert.strictEqual(overlap.reason, "split_overlap_rejected");
 
         // Contaminated case from proposal_formation MUST be rejected with split_role_mismatch.
         casesByProposal.set(proposal.proposalId, [

@@ -47,6 +47,17 @@ export const factorySteerDelivery = (
 
 const CONTINUATION_PREFIX = "factory-continuation:";
 
+/** Whether a message id is the continuation of some ended turn of this attempt. */
+export const isFactoryContinuationOf = (messageId: string | undefined, attemptId: string) =>
+  messageId?.startsWith(`${CONTINUATION_PREFIX}${encodeURIComponent(attemptId)}/`) === true;
+
+/** The attempt a continuation message id carries a correction for. */
+export const factoryContinuationAttemptOf = (messageId: string | null | undefined) => {
+  if (!messageId?.startsWith(CONTINUATION_PREFIX)) return null;
+  const parts = messageId.slice(CONTINUATION_PREFIX.length).split("/");
+  return parts.length === 2 ? decode(parts[0]) : null;
+};
+
 /**
  * B1-14: the upstream message (and command) id of the one continuation for an ended turn of an
  * attempt, so a repeated start replays its receipt instead of starting a second run.

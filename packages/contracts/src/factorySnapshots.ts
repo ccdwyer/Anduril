@@ -90,6 +90,8 @@ export const FACTORY_SNAPSHOT_WS_METHODS = {
 export const FactorySnapshotsListByRunInput = Schema.Struct({
   runId: FactoryRunId,
   limit: Schema.optional(PositiveInt),
+  /** The run's project, used only while the run has recorded no frames or usage. */
+  projectId: Schema.optional(ProjectId),
 });
 export type FactorySnapshotsListByRunInput = typeof FactorySnapshotsListByRunInput.Type;
 

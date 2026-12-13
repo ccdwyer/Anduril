@@ -1,5 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 of a verifier settings change for the audit log.
+import * as NodeCrypto from "node:crypto";
 import {
   AuthOrchestrationReadScope,
+  FACTORY_NOTIFICATIONS_PLUGIN,
+  FACTORY_REPOSITORY_PLUGIN,
   FactoryPluginError,
   type FactoryPluginsBindProjectInput,
   type FactoryPluginsBindProjectResult,
@@ -9,7 +13,11 @@ import {
   type FactoryPluginsSetEnabledResult,
   type PluginProjectBinding,
   type ProjectId,
+  Sha256Hex,
+  SteeringAuthorId,
 } from "@t3tools/contracts";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -19,13 +27,55 @@ import type * as Schema from "effect/Schema";
 import type { B2RpcSession } from "../../b2/ports/B2Gateways.ts";
 import { PluginHostPort, type PluginHostError } from "../../b2/ports/PluginHostPort.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
+import {
+  checkRepositoryScope,
+  readRepositorySetup,
+  validateRepository,
+} from "../../intake/core/RepositorySetup.ts";
 import {
   GLOBAL_SECRET_REF_APPROVED_CONFIG_KEY,
+  formatProjectIntakeSecretEnvPrefix,
   isProjectScopedIntakeSecretEnvRef,
 } from "../../intake/core/IntakePollerScheduler.ts";
+import {
+  recordPolicy,
+  readNotificationSummary,
+} from "../../notifications/WorkflowNotifications.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 
 const INTAKE_PLUGIN_PREFIX = "factory.intake.";
+const VERIFIER_OWNER_ONLY = "Only a project owner can change or turn off verifier settings.";
+
+const describeVerifierChange = (
+  before: PluginProjectBinding | undefined,
+  after: PluginProjectBinding,
+) => {
+  const changes: Array<string> = [];
+  if (!before || before.enabled !== after.enabled)
+    changes.push(after.enabled ? "turned on" : "turned off");
+  if (before) {
+    const show = (value: unknown) => (value === undefined ? "none" : JSON.stringify(value));
+    const keys = new Set([...Object.keys(before.config), ...Object.keys(after.config)]);
+    for (const key of [...keys].sort()) {
+      const [was, now] = [show(before.config[key]), show(after.config[key])];
+      if (key !== GLOBAL_SECRET_REF_APPROVED_CONFIG_KEY && was !== now)
+        changes.push(`${key} ${was} → ${now}`);
+    }
+  }
+  if (changes.length === 0) return null;
+  // Binding settings are JSON values, so they serialize without throwing.
+  const settings = (binding: PluginProjectBinding | undefined) =>
+    binding && { enabled: binding.enabled, config: binding.config };
+  return {
+    summary: `${after.pluginName} for ${after.projectId}: ${changes.join("; ")}`.slice(0, 1000),
+    payloadSha256: Sha256Hex.make(
+      NodeCrypto.createHash("sha256")
+        .update(JSON.stringify({ before: settings(before), after: settings(after) }))
+        .digest("hex"),
+    ),
+  };
+};
 
 const isOfficialVendorIntakeApiBaseUrl = (pluginName: string, rawUrl: unknown): boolean => {
   if (typeof rawUrl !== "string" || rawUrl.trim().length === 0) return false;
@@ -80,8 +130,10 @@ const mapPluginError = (error: PluginHostError): FactoryPluginError =>
 
 const make = Effect.gen(function* () {
   const host = yield* PluginHostPort;
+  const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
   const identity = yield* SteeringIdentity.SteeringIdentity;
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+  const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
 
   const resolveProjectRoles = () =>
     Effect.serviceOption(ProjectRolePort).pipe(
@@ -140,6 +192,7 @@ const make = Effect.gen(function* () {
       return {
         actorId: actor,
         globalOperator: principalOpt.value.globalOperator,
+        projectOwner: principalOpt.value.rolesByProject[projectId]?.includes("owner") === true,
         hasProjectRoles: true,
       };
     }
@@ -154,6 +207,7 @@ const make = Effect.gen(function* () {
     return {
       actorId: actor,
       globalOperator: true,
+      projectOwner: false,
       hasProjectRoles: false,
     };
   });
@@ -168,8 +222,8 @@ const make = Effect.gen(function* () {
       }
 
       const projectRoles = yield* resolveProjectRoles();
-      let principalActorId: ReturnType<typeof identity.actorOf> = null;
-      if (Option.isSome(projectRoles)) {
+      const readPrincipal = Effect.gen(function* () {
+        if (Option.isNone(projectRoles)) return null;
         const principalOpt = yield* projectRoles.value.resolveActor(session).pipe(
           Effect.mapError(
             (error) =>
@@ -185,7 +239,7 @@ const make = Effect.gen(function* () {
             message: "Authenticated session has no registered project principal.",
           });
         }
-        principalActorId = principalOpt.value.actorId;
+        const principalActorId = principalOpt.value.actorId;
         if (input.projectId !== undefined) {
           const allowed = yield* projectRoles.value
             .canAccessProject({
@@ -209,7 +263,12 @@ const make = Effect.gen(function* () {
             });
           }
         }
-      }
+        return principalOpt.value;
+      });
+      const principal = yield* readPrincipal;
+      const principalActorId = principal?.actorId ?? null;
+      const repositoryOwner =
+        input.projectId && principal?.rolesByProject[input.projectId]?.includes("owner");
 
       const plugins = yield* host
         .listPlugins(input.kind === undefined ? undefined : { kind: input.kind })
@@ -246,21 +305,119 @@ const make = Effect.gen(function* () {
         bindings = visible;
       }
 
+      const repositorySetup =
+        repositoryOwner && input.projectId && input.kind === "harness" && Option.isSome(sqlOpt)
+          ? yield* readRepositorySetup(
+              sqlOpt.value,
+              input.projectId,
+              bindings.find((item) => item.pluginName === FACTORY_REPOSITORY_PLUGIN),
+            )
+          : undefined;
+      if (repositorySetup) {
+        // Git inspection can outlive the owner's membership or signed-in identity.
+        const current = yield* readPrincipal;
+        if (
+          !current ||
+          current.actorId !== principalActorId ||
+          !current.rolesByProject[repositorySetup.projectId]?.includes("owner")
+        )
+          return yield* new FactoryPluginError({
+            reason: "not_permitted",
+            message: "Project access changed. Refresh project access.",
+          });
+      }
+      const summary =
+        input.projectId &&
+        input.kind === "action" &&
+        Option.isSome(sqlOpt) &&
+        plugins.some((plugin) => plugin.name === FACTORY_NOTIFICATIONS_PLUGIN)
+          ? yield* readNotificationSummary(sqlOpt.value, input.projectId).pipe(
+              Effect.mapError(
+                () =>
+                  new FactoryPluginError({
+                    reason: "store",
+                    message: "Cannot retrieve notification history.",
+                  }),
+              ),
+            )
+          : {};
       return {
+        ...summary,
+        ...(repositorySetup ? { repositorySetup } : {}),
+        ...(input.projectId && input.kind === "intake"
+          ? { intakeSecretPrefix: formatProjectIntakeSecretEnvPrefix(input.projectId) }
+          : {}),
         plugins: [...plugins],
-        bindings: [...bindings],
+        bindings: bindings.filter((item) => item.pluginName !== FACTORY_REPOSITORY_PLUGIN),
       };
     },
   );
+
+  const isVerifierPlugin = (pluginName: string) =>
+    host.listPlugins({ kind: "verifier" }).pipe(
+      Effect.map((plugins) => plugins.some((plugin) => plugin.name === pluginName)),
+      Effect.mapError(mapPluginError),
+    );
+
+  // Runs inside the write's transaction, so a change that cannot be recorded is not made.
+  const auditVerifierChange = Effect.fn("PluginRpc.auditVerifierChange")(function* (
+    actorId: string,
+    before: PluginProjectBinding | undefined,
+    after: PluginProjectBinding,
+  ) {
+    const change = describeVerifierChange(before, after);
+    const auditLog = Option.orElse(
+      yield* Effect.serviceOption(AuditLogPort),
+      () => constructedAuditLog,
+    );
+    if (!change || Option.isNone(auditLog)) return;
+    yield* auditLog.value
+      .append({
+        actorId: SteeringAuthorId.make(actorId),
+        projectId: after.projectId,
+        category: "command",
+        entityId: `${after.projectId}:${after.pluginName}`,
+        ...change,
+        createdAtMs: after.updatedAtMs,
+      })
+      .pipe(
+        Effect.mapError(
+          () =>
+            new FactoryPluginError({
+              reason: "store",
+              message: "Cannot record the verifier settings change.",
+            }),
+        ),
+      );
+  });
 
   const bindPluginProject: PluginRpc["Service"]["bindPluginProject"] = Effect.fn(
     "PluginRpc.bindPluginProject",
   )(function* (input, session) {
     const auth = yield* requireOperator(session, input.projectId);
+    if (input.pluginName === FACTORY_REPOSITORY_PLUGIN) {
+      if (!auth.projectOwner || Option.isNone(sqlOpt))
+        return yield* new FactoryPluginError({
+          reason: "not_permitted",
+          message: "A project owner must confirm the repository.",
+        });
+      if (input.expectedUpdatedAtMs === undefined || input.enabled === false)
+        return yield* new FactoryPluginError({
+          reason: "invalid_config",
+          message: "Refresh repository setup before confirming.",
+        });
+      yield* checkRepositoryScope(sqlOpt.value, input.projectId, input.config);
+      yield* validateRepository(input.config);
+    }
     const sanitizedConfig: Record<string, Schema.Json> = { ...input.config };
     delete sanitizedConfig[GLOBAL_SECRET_REF_APPROVED_CONFIG_KEY];
 
-    const isIntakePlugin = input.pluginName.startsWith(INTAKE_PLUGIN_PREFIX);
+    const isIntakePlugin =
+      input.pluginName.startsWith(INTAKE_PLUGIN_PREFIX) ||
+      (auth.hasProjectRoles &&
+        (yield* host.listPlugins({ kind: "intake" }).pipe(Effect.mapError(mapPluginError))).some(
+          (plugin) => plugin.name === input.pluginName,
+        ));
     if (auth.hasProjectRoles && isIntakePlugin) {
       const hasCustomApiBaseUrl =
         sanitizedConfig.apiBaseUrl !== undefined &&
@@ -288,26 +445,134 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const binding = yield* host
-      .bindProject({
-        projectId: input.projectId,
-        pluginName: input.pluginName,
-        ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
-        config: sanitizedConfig,
-        ...(input.secretBindings === undefined ? {} : { secretBindings: input.secretBindings }),
-      })
-      .pipe(Effect.mapError(mapPluginError));
-    return { binding };
+    const isVerifier = yield* isVerifierPlugin(input.pluginName);
+    const isNotification = input.pluginName === FACTORY_NOTIFICATIONS_PLUGIN;
+    if (
+      isNotification &&
+      (!auth.hasProjectRoles || Option.isNone(sqlOpt) || input.expectedUpdatedAtMs === undefined)
+    ) {
+      return yield* new FactoryPluginError({
+        reason: "not_permitted",
+        message: "Notification rules require an authorized, versioned project update.",
+      });
+    }
+    const write = Effect.gen(function* () {
+      const current = Option.getOrUndefined(
+        yield* host
+          .getBinding(input.projectId, input.pluginName)
+          .pipe(Effect.mapError(mapPluginError)),
+      );
+      if (
+        input.expectedUpdatedAtMs !== undefined &&
+        input.expectedUpdatedAtMs !== (current?.updatedAtMs ?? null)
+      ) {
+        return yield* new FactoryPluginError({
+          reason: "invalid_config",
+          message: "This connection changed. Reload before saving.",
+        });
+      }
+      if (input.pluginName === FACTORY_REPOSITORY_PLUGIN && Option.isSome(sqlOpt)) {
+        // The owner or project may have changed while Git was inspecting the checkout.
+        const latest = yield* requireOperator(session, input.projectId);
+        if (!latest.projectOwner || latest.actorId !== auth.actorId)
+          return yield* new FactoryPluginError({
+            reason: "not_permitted",
+            message: "A project owner must confirm the repository.",
+          });
+        yield* checkRepositoryScope(sqlOpt.value, input.projectId, input.config);
+      }
+      if (isVerifier && auth.hasProjectRoles && !auth.projectOwner)
+        return yield* new FactoryPluginError({
+          reason: "not_permitted",
+          message: VERIFIER_OWNER_ONLY,
+        });
+      const binding = yield* host
+        .bindProject({
+          updatedAtMs: Math.max(yield* Clock.currentTimeMillis, (current?.updatedAtMs ?? -1) + 1),
+          projectId: input.projectId,
+          pluginName: input.pluginName,
+          ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+          config: sanitizedConfig,
+          ...(input.secretBindings === undefined ? {} : { secretBindings: input.secretBindings }),
+        })
+        .pipe(Effect.mapError(mapPluginError));
+      if (isVerifier) yield* auditVerifierChange(auth.actorId, current, binding);
+      if (isNotification && Option.isSome(sqlOpt))
+        yield* recordPolicy(sqlOpt.value, binding, auth.actorId).pipe(
+          Effect.catchTags({
+            SqlError: () =>
+              Effect.fail(
+                new FactoryPluginError({
+                  reason: "store",
+                  message: "Cannot record notification policy.",
+                }),
+              ),
+          }),
+        );
+      return { binding };
+    });
+    return yield* Option.isSome(sqlOpt)
+      ? sqlOpt.value.withTransaction(write).pipe(
+          Effect.catchTags({
+            SqlError: () =>
+              Effect.fail(
+                new FactoryPluginError({
+                  reason: "store",
+                  message: "Cannot commit the connection update.",
+                }),
+              ),
+          }),
+        )
+      : write;
   });
 
   const setPluginEnabled: PluginRpc["Service"]["setPluginEnabled"] = Effect.fn(
     "PluginRpc.setPluginEnabled",
   )(function* (input, session) {
-    yield* requireOperator(session, input.projectId);
-    const binding = yield* host
-      .setEnabled(input.projectId, input.pluginName, input.enabled)
-      .pipe(Effect.mapError(mapPluginError));
-    return { binding };
+    const auth = yield* requireOperator(session, input.projectId);
+    if (input.pluginName === FACTORY_REPOSITORY_PLUGIN)
+      return yield* new FactoryPluginError({
+        reason: "invalid_config",
+        message: "Confirm the complete repository configuration.",
+      });
+    if (input.pluginName === FACTORY_NOTIFICATIONS_PLUGIN)
+      return yield* new FactoryPluginError({
+        reason: "invalid_config",
+        message: "Save the complete notification policy to change its status.",
+      });
+    const isVerifier = yield* isVerifierPlugin(input.pluginName);
+    const write = Effect.gen(function* () {
+      const before = isVerifier
+        ? Option.getOrUndefined(
+            yield* host
+              .getBinding(input.projectId, input.pluginName)
+              .pipe(Effect.mapError(mapPluginError)),
+          )
+        : undefined;
+      if (before && auth.hasProjectRoles && !auth.projectOwner)
+        return yield* new FactoryPluginError({
+          reason: "not_permitted",
+          message: VERIFIER_OWNER_ONLY,
+        });
+      const binding = yield* host
+        .setEnabled(input.projectId, input.pluginName, input.enabled)
+        .pipe(Effect.mapError(mapPluginError));
+      if (isVerifier) yield* auditVerifierChange(auth.actorId, before, binding);
+      return { binding };
+    });
+    return yield* Option.isSome(sqlOpt)
+      ? sqlOpt.value.withTransaction(write).pipe(
+          Effect.catchTags({
+            SqlError: () =>
+              Effect.fail(
+                new FactoryPluginError({
+                  reason: "store",
+                  message: "Cannot commit the connection update.",
+                }),
+              ),
+          }),
+        )
+      : write;
   });
 
   return PluginRpc.of({

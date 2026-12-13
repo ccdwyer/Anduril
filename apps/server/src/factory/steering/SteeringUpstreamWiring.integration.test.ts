@@ -10,6 +10,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
@@ -50,8 +51,10 @@ const harness = Effect.fn("harness")(function* (
   const started: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
   const steered: string[] = [];
   const steerSelections: Array<ProviderAdapter.ProviderAdapterV2SteerInput["modelSelection"]> = [];
-  const signals: Array<{ readonly messageId: string; readonly nativeReceipt?: true | undefined }> =
-    [];
+  const signals = yield* Queue.unbounded<{
+    readonly messageId: string;
+    readonly nativeReceipt?: true | undefined;
+  }>();
   const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
     instanceId,
     driver,
@@ -137,7 +140,7 @@ const harness = Effect.fn("harness")(function* (
   ).pipe(
     Layer.provide(
       Layer.succeed(FactorySteerSignals, {
-        steerUpdated: (update) => Effect.sync(() => signals.push(update)),
+        steerUpdated: (update) => Queue.offer(signals, update).pipe(Effect.asVoid),
       }),
     ),
   );
@@ -295,7 +298,7 @@ it.effect("puts a factory steer into the running turn and reports the native rec
       yield* h.steer(factoryMessage, run.id);
       yield* worker.drain();
       assert.deepEqual(h.steered, [steerText(factoryMessage)]);
-      // The ingestor reports the update before it writes the item, so the item's write follows.
+      // Completion commits before receipt delivery. Wait for both independently.
       const written = yield* (yield* Orchestrator.OrchestratorV2).streamDomainEvents.pipe(
         Stream.filter(
           (event) =>
@@ -322,11 +325,15 @@ it.effect("puts a factory steer into the running turn and reports the native rec
         });
       }
       yield* Fiber.join(written);
-      assert.isTrue(
-        h.signals.some(
-          (signal) => signal.messageId === factoryMessage && signal.nativeReceipt === true,
-        ),
-      );
+      const signal = yield* Queue.take(h.signals);
+      assert.strictEqual(signal.messageId, factoryMessage);
+      assert.isTrue(signal.nativeReceipt);
+      // RUN-04: the receipt is also on record upstream, under the id routing derives, so a
+      // crash that loses the signal above still finds it (SteeringUpstreamDelivery.steerRecorded).
+      const item = (yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(
+        h.threadId,
+      )).turnItems.find((entry) => entry.id === derive.userTurnItem({ messageId: factoryMessage }));
+      assert.strictEqual(item?.status, "completed");
     }).pipe(Effect.provide(h.layer));
   }),
 );
@@ -416,6 +423,57 @@ it.effect("sends no stock follow-up for a factory steer the provider declined", 
       );
     }).pipe(Effect.provide(h.layer));
   }),
+);
+
+it.effect(
+  "marks an unread factory steer not read once its run ends, so it never waits forever",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness("factory-steer-unread-ended");
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const run = yield* h.startFirstTurn;
+        const factoryMessage = h.factoryMessage(run);
+        for (const messageId of [factoryMessage, stockMessage]) {
+          yield* h.steer(messageId, run.id);
+          yield* worker.drain();
+          yield* Queue.offer(h.events, {
+            type: "steer.updated",
+            driver,
+            threadId: h.threadId,
+            runId: run.id,
+            messageId,
+            status: "pending",
+          });
+        }
+        // The stock steer's requeue ends the same pass that settles the factory steer.
+        const requeued = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              (event.type === "run.created" || event.type === "run.updated") &&
+              event.payload.userMessageId === stockMessage,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.timeout("10 seconds"),
+          Effect.forkScoped,
+        );
+        yield* h.completeFirstTurn;
+        yield* Fiber.join(requeued);
+        const item = (yield* orchestrator.getThreadProjection(h.threadId)).turnItems.find(
+          (candidate) =>
+            candidate.type === "user_message" &&
+            candidate.messageId === factoryMessage &&
+            candidate.runId === run.id,
+        );
+        assert.equal(item?.status, "cancelled");
+        assert.deepEqual(
+          (yield* h.runsFor(factoryMessage)).filter((candidate) => candidate.id !== run.id),
+          [],
+        );
+      }).pipe(Effect.provide(h.layer));
+    }),
 );
 
 it.effect("leaves an unread factory steer to routing when its run ends", () =>

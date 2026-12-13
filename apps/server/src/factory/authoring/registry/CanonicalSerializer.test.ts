@@ -111,7 +111,16 @@ describe("CanonicalSerializer", () => {
 
   it.effect("round-trips JSON and YAML losslessly preserving extensions, layout, and nodeIds", () =>
     Effect.gen(function* () {
-      const original = makeDefinition();
+      const base = makeDefinition();
+      const original = {
+        ...base,
+        extensions: { ...base.extensions, ["__proto__"]: { label: "Review me" } },
+      };
+      assert.notStrictEqual(
+        canonicalDefinitionSha256(original),
+        canonicalDefinitionSha256(base),
+        "An own extension key was dropped from the reviewed digest",
+      );
       const jsonText = canonicalSerialize(original, "json");
       const yamlText = canonicalSerialize(original, "yaml");
 
@@ -120,6 +129,7 @@ describe("CanonicalSerializer", () => {
 
       assert.strictEqual(canonicalDefinitionSha256(fromJson), canonicalDefinitionSha256(original));
       assert.strictEqual(canonicalDefinitionSha256(fromYaml), canonicalDefinitionSha256(original));
+      assert.deepStrictEqual(fromJson.extensions, original.extensions);
       assert.deepStrictEqual(fromYaml.extensions, original.extensions);
       assert.deepStrictEqual(fromYaml.layout, original.layout);
       assert.deepStrictEqual(

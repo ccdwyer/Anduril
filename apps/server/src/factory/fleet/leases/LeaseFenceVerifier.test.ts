@@ -255,6 +255,66 @@ it.effect(
   },
 );
 
+it.effect.each(["release", "expiry"] as const)(
+  "rejects effects after lease %s during the worker lookup",
+  (change) => {
+    let now = 1_000;
+    return Effect.gen(function* () {
+      yield* runFleetMigrations();
+      const registry = yield* WorkerRegistryPort;
+      const leases = yield* LeasePort;
+      const workerId = WorkerId.make("slow-lookup");
+      yield* registry.enroll({
+        workerId,
+        hostName: "slow.local",
+        os: "linux",
+        capabilities: ["os.linux"],
+        interactiveSlotsTotal: 0,
+        headlessSlotsTotal: 1,
+      });
+      const lease = yield* leases.acquire({
+        workerId,
+        projectId: ProjectId.make("alpha"),
+        requestId: FactoryRequestId.make("request"),
+        runId: FactoryRunId.make("run"),
+        stepId: FactoryStepId.make("check"),
+        attemptId: FactoryAttemptId.make("attempt"),
+        slotId: SlotId.make("slot"),
+        poolKind: "headless",
+        emitterId: FactoryEmitterId.make("runner"),
+        emitterEpoch: FactoryEmitterEpoch.make(1),
+        ttlMs: 10_000,
+      });
+      const verifier = yield* LeaseFenceVerifierPort.pipe(
+        Effect.provide(
+          LeaseFenceVerifier.layerWith({ now: () => now }).pipe(
+            Layer.provide(
+              Layer.succeed(WorkerRegistryPort, {
+                ...registry,
+                getWorker: (id) =>
+                  registry.getWorker(id).pipe(
+                    Effect.tap(() =>
+                      change === "release"
+                        ? leases.release(lease).pipe(Effect.orDie, Effect.asVoid)
+                        : Effect.sync(() => {
+                            now = lease.expiresAtMs;
+                          }),
+                    ),
+                  ),
+              }),
+            ),
+          ),
+        ),
+      );
+      const verdict = yield* verifier.verifyLeaseForEffect({
+        ...lease,
+        leaseFence: lease.fenceToken,
+      });
+      assert.isFalse(verdict.valid);
+    }).pipe(Effect.provide(makeTestLayer(() => now)));
+  },
+);
+
 it.effect("default LeaseFenceVerifier.layer constructs cleanly", () =>
   Effect.gen(function* () {
     yield* runFleetMigrations();

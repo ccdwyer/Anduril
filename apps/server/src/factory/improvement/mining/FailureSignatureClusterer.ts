@@ -30,6 +30,7 @@ import {
 
 const isImprovementError = Schema.is(FactoryImprovementError);
 
+const decodeRunIds = Schema.decodeSync(Schema.fromJsonString(Schema.Array(FactoryRunId)));
 const FailureSignaturesJsonSchema = Schema.fromJsonString(Schema.Array(TrimmedNonEmptyString));
 const decodeFailureSignatures = Schema.decodeUnknownEffect(FailureSignaturesJsonSchema);
 
@@ -201,11 +202,10 @@ interface FailureClusterRow {
   readonly project_id: string;
   readonly signature_key: string;
   readonly category: string;
-  readonly summary: string;
+  readonly run_ids: string;
   readonly recurrence_count: number;
   readonly first_seen_at_ms: number;
   readonly last_seen_at_ms: number;
-  readonly updated_at_ms: number;
 }
 
 interface FailureClusterRunRow {
@@ -431,35 +431,33 @@ const make = Effect.fn("FailureSignatureClusterer.make")(function* (
     );
   });
 
-  const loadClusterRunIds = Effect.fn("FailureSignatureClusterer.loadClusterRunIds")(function* (
-    projectId: ProjectId,
-    clusterId: string,
-  ) {
-    const rows = yield* sql<{ readonly run_id: string }>`
-        SELECT run_id
-        FROM factory_failure_cluster_runs
-        WHERE project_id = ${projectId} AND cluster_id = ${clusterId}
-        ORDER BY recorded_at_ms ASC, run_id ASC
-      `.pipe(Effect.mapError(mapStoreError("Load cluster run IDs", projectId)));
-    return rows.map((row) => FactoryRunId.make(row.run_id));
-  });
+  // Runs can become holdouts after mining. Project every read from the remaining members.
+  const holdoutIds = (projectId: ProjectId) => sql`
+    SELECT sm.entity_id FROM factory_eval_split_members sm
+    JOIN factory_eval_split_manifests m ON m.manifest_id = sm.manifest_id
+    WHERE m.project_id = ${projectId} AND sm.role = 'held_out_eval'
+  `;
 
-  const rowToClusterView = Effect.fn("FailureSignatureClusterer.rowToClusterView")(function* (
-    row: FailureClusterRow,
-  ) {
-    const projectId = ProjectId.make(row.project_id);
-    const sourceRunIds = yield* loadClusterRunIds(projectId, row.cluster_id);
-    return {
-      clusterId: FailureClusterId.make(row.cluster_id),
-      projectId,
-      signature: TrimmedNonEmptyString.make(row.signature_key),
-      normalizedCategory: TrimmedNonEmptyString.make(row.category),
-      runCount: row.recurrence_count,
-      sourceRunIds,
-      sampleSummary: row.summary,
-      firstSeenAtMs: row.first_seen_at_ms,
-      lastSeenAtMs: row.last_seen_at_ms,
-    } satisfies FailureClusterView;
+  const visibleClusters = (projectId: ProjectId) => sql`
+    SELECT c.cluster_id, c.project_id, c.signature_key, c.category,
+           COUNT(*) AS recurrence_count, MIN(r.recorded_at_ms) AS first_seen_at_ms,
+           MAX(r.recorded_at_ms) AS last_seen_at_ms,
+           json_group_array(r.run_id ORDER BY r.recorded_at_ms, r.run_id) AS run_ids
+    FROM factory_failure_clusters c
+    JOIN factory_failure_cluster_runs r ON r.cluster_id = c.cluster_id AND r.project_id = c.project_id
+    WHERE c.project_id = ${projectId} AND r.run_id NOT IN (${holdoutIds(projectId)})
+  `;
+
+  const rowToClusterView = (row: FailureClusterRow): FailureClusterView => ({
+    clusterId: FailureClusterId.make(row.cluster_id),
+    projectId: ProjectId.make(row.project_id),
+    signature: TrimmedNonEmptyString.make(row.signature_key),
+    normalizedCategory: TrimmedNonEmptyString.make(row.category),
+    runCount: row.recurrence_count,
+    sourceRunIds: decodeRunIds(row.run_ids),
+    sampleSummary: `Recurring signature ${row.signature_key} across ${row.recurrence_count} run(s).`,
+    firstSeenAtMs: row.first_seen_at_ms,
+    lastSeenAtMs: row.last_seen_at_ms,
   });
 
   const clusterFailures: FailureMiningPort["Service"]["clusterFailures"] = Effect.fn(
@@ -473,7 +471,13 @@ const make = Effect.fn("FailureSignatureClusterer.make")(function* (
     }
 
     const nowMs = yield* Clock.currentTimeMillis;
-    const outcomes = yield* loadOutcomes(projectId, sinceMs);
+    const protectedRows = yield* sql<{ readonly entity_id: string }>`${holdoutIds(projectId)}`.pipe(
+      Effect.mapError(mapStoreError("Load protected cases", projectId)),
+    );
+    const protectedIds = new Set(protectedRows.map((row) => row.entity_id));
+    const outcomes = (yield* loadOutcomes(projectId, sinceMs)).filter(
+      (run) => !protectedIds.has(run.runId),
+    );
     const runIds = outcomes.map((item) => item.runId);
 
     const sqlTraces = yield* readVerifierTracesFromSqlite(projectId, runIds);
@@ -574,6 +578,7 @@ const make = Effect.fn("FailureSignatureClusterer.make")(function* (
                 SELECT run_id, recorded_at_ms
                 FROM factory_failure_cluster_runs
                 WHERE cluster_id = ${clusterId} AND project_id = ${projectId}
+                  AND run_id NOT IN (${holdoutIds(projectId)})
                 ORDER BY recorded_at_ms ASC, run_id ASC
               `;
             const storedRunIds = storedRuns.map((row) => FactoryRunId.make(row.run_id));
@@ -625,43 +630,23 @@ const make = Effect.fn("FailureSignatureClusterer.make")(function* (
     }
 
     const sinceBound = input.sinceMs ?? null;
-    const rows =
-      input.limit !== undefined
-        ? yield* sql<FailureClusterRow>`
-              SELECT cluster_id, project_id, signature_key, category, summary,
-                     recurrence_count, first_seen_at_ms, last_seen_at_ms, updated_at_ms
-              FROM factory_failure_clusters
-              WHERE project_id = ${input.projectId}
-                AND (${sinceBound} IS NULL OR last_seen_at_ms >= ${sinceBound})
-              ORDER BY recurrence_count DESC, signature_key ASC
-              LIMIT ${input.limit}
-            `.pipe(
-            Effect.mapError(mapStoreError("List failure clusters with limit", input.projectId)),
-          )
-        : yield* sql<FailureClusterRow>`
-              SELECT cluster_id, project_id, signature_key, category, summary,
-                     recurrence_count, first_seen_at_ms, last_seen_at_ms, updated_at_ms
-              FROM factory_failure_clusters
-              WHERE project_id = ${input.projectId}
-                AND (${sinceBound} IS NULL OR last_seen_at_ms >= ${sinceBound})
-              ORDER BY recurrence_count DESC, signature_key ASC
-            `.pipe(Effect.mapError(mapStoreError("List failure clusters", input.projectId)));
-
-    const views: Array<FailureClusterView> = [];
-    for (const row of rows) {
-      views.push(yield* rowToClusterView(row));
-    }
-    return views;
+    const rows = yield* sql<FailureClusterRow>`
+      ${visibleClusters(input.projectId)}
+      GROUP BY c.cluster_id
+      HAVING (${sinceBound} IS NULL OR MAX(r.recorded_at_ms) >= ${sinceBound})
+      ORDER BY recurrence_count DESC, signature_key ASC
+      LIMIT ${input.limit ?? -1}
+    `.pipe(Effect.mapError(mapStoreError("List failure clusters", input.projectId)));
+    return rows.map(rowToClusterView);
   });
 
   const getClusterRuns: FailureMiningPort["Service"]["getClusterRuns"] = Effect.fn(
     "FailureSignatureClusterer.getClusterRuns",
   )(function* (projectId, clusterId) {
     const clusterRows = yield* sql<FailureClusterRow>`
-        SELECT cluster_id, project_id, signature_key, category, summary,
-               recurrence_count, first_seen_at_ms, last_seen_at_ms, updated_at_ms
-        FROM factory_failure_clusters
-        WHERE cluster_id = ${clusterId} AND project_id = ${projectId}
+        ${visibleClusters(projectId)}
+        AND c.cluster_id = ${clusterId}
+        GROUP BY c.cluster_id
         LIMIT 1
       `.pipe(Effect.mapError(mapStoreError("Load failure cluster", projectId)));
 
@@ -678,6 +663,7 @@ const make = Effect.fn("FailureSignatureClusterer.make")(function* (
         SELECT cluster_id, run_id, project_id, outcome_json, recorded_at_ms
         FROM factory_failure_cluster_runs
         WHERE cluster_id = ${clusterId} AND project_id = ${projectId}
+          AND run_id NOT IN (${holdoutIds(projectId)})
         ORDER BY recorded_at_ms ASC, run_id ASC
       `.pipe(Effect.mapError(mapStoreError("Load cluster runs", projectId)));
 
@@ -689,7 +675,7 @@ const make = Effect.fn("FailureSignatureClusterer.make")(function* (
       runs.push(decoded);
     }
 
-    const cluster = yield* rowToClusterView(clusterRow);
+    const cluster = rowToClusterView(clusterRow);
     return { cluster, runs } satisfies ClusterRunsResult;
   });
 

@@ -1,3 +1,4 @@
+import { withoutFactorySecrets } from "@t3tools/shared/HostProcess";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -590,7 +591,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
 // The worker has already booted, so agent shells can drop Electron's Node flag and the AppImage env.
 function scrubCursorWorkerEnvironment(env: NodeJS.ProcessEnv): void {
   delete env.ELECTRON_RUN_AS_NODE;
-  const scrubbed = stripAppImageRuntimeEnv(env);
+  const scrubbed = withoutFactorySecrets(stripAppImageRuntimeEnv(env));
   for (const key of Object.keys(env)) {
     if (!Object.hasOwn(scrubbed, key)) delete env[key];
   }

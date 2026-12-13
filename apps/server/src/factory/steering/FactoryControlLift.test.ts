@@ -242,23 +242,27 @@ it.effect("lifts started together run one after another, so the work goes once",
   }).pipe(Effect.provide(layerWith(mocks, false)));
 });
 
-it.effect("a lift marks only the changes it lifted, not one made while it ran", () => {
-  const again = once();
-  const mocks = recording({
-    onStep: (step) => (step === "verdicts" ? again.take : Effect.void),
-  });
-  return Effect.gen(function* () {
-    // Frozen and lifted again while the first lift runs: that second lift is still owed.
-    yield* again.set(
-      Effect.andThen(freezeNow, setControl("open").pipe(Effect.orDie, Effect.asVoid)),
-    );
-    yield* setControl("freeze");
-    yield* setControl("open");
-    assert.strictEqual(tagOf(yield* liftPending), "Completed");
-    assert.strictEqual(tagOf(yield* liftPending), "Completed");
-    assert.deepStrictEqual(yield* liftPending, notOwed);
-  }).pipe(Effect.provide(layerWith(mocks, false)));
-});
+it.effect(
+  "a second freeze and lift requires fresh verdicts before any sends or continuations",
+  () => {
+    const again = once();
+    const mocks = recording({
+      onStep: (step) => (step === "verdicts" ? again.take : Effect.void),
+    });
+    return Effect.gen(function* () {
+      // Frozen and lifted again while the first lift runs: that second lift is still owed.
+      yield* again.set(
+        Effect.andThen(freezeNow, setControl("open").pipe(Effect.orDie, Effect.asVoid)),
+      );
+      yield* setControl("freeze");
+      yield* setControl("open");
+      assert.strictEqual(tagOf(yield* liftPending), "Incomplete");
+      assert.deepEqual(mocks.calls, ["verdicts"]);
+      assert.strictEqual(tagOf(yield* liftPending), "Completed");
+      assert.deepStrictEqual(yield* liftPending, notOwed);
+    }).pipe(Effect.provide(layerWith(mocks, false)));
+  },
+);
 
 it.effect("a continuation a failed start left behind keeps the lift owed, and says so", () => {
   const mocks = recording();
@@ -397,3 +401,22 @@ it.effect("marking a lift done while frozen marks nothing", () =>
     assert.isNull(yield* control.pendingLift);
   }).pipe(Effect.provide(layerWith(recording(), false))),
 );
+
+it.effect("startup cannot resume continuations or publish ahead of an unrouted correction", () => {
+  const mocks = recording();
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* setControl("freeze");
+    yield* sql`INSERT INTO factory_steering_commands (
+      command_id, payload_json, request_id, author, kind, step_id, seen_attempt_id,
+      expected_intent_revision, received_at, delivery_state, target_attempt_id
+    ) VALUES ('correction', '{}', 'request', 'pm', 'steer', 'build', 'attempt', 0, '0', 'received', 'attempt')`;
+    yield* setControl("drain");
+    const outcome = yield* recoverAtStartup;
+    assert.equal(outcome._tag, "Incomplete");
+    assert.deepEqual(mocks.calls, ["verdicts", "sends", "verdicts", "sends"]);
+    yield* sql`UPDATE factory_steering_commands SET delivery_state = 'routed'`;
+    assert.equal((yield* liftPending)._tag, "Completed");
+    assert.deepEqual(mocks.calls.slice(-3), ["continuations", "effects", "dispatch effect:a"]);
+  }).pipe(Effect.provide(layerWith(mocks)));
+});

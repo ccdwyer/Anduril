@@ -24,6 +24,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -60,6 +61,7 @@ import { makeFakeWorkflowStarter } from "./fakes/FakeC2Ports.ts";
 import { IntakeStorePort } from "./ports/IntakeStorePort.ts";
 import { WorkflowCompositionPort } from "./ports/WorkflowCompositionPort.ts";
 import {
+  makeWorkflowExecutionBridgeLayer,
   WorkflowStarterError,
   WorkflowStarterPort,
   type InvokeChildWorkflowInput,
@@ -69,6 +71,217 @@ const PROJECT_A = ProjectId.make("project-alpha");
 const PROJECT_B = ProjectId.make("project-beta");
 
 describe("Fable Slice 2 Remediation — Milestone C2 Workflows (S2-09..S2-12, S2-21, S2-22, S2-26)", () => {
+  it.effect(
+    "never falls back to cached status, cancellation or child launch on storage loss",
+    () => {
+      let launches = 0;
+      const handler = { version: 1, execute: () => ++launches };
+      const services = C2Runtime.makeInProcessWorkflowStarterLayer({
+        childHandlers: new Map([["wf.child", new Map([[1, handler]])]]),
+      }).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            NodeSqliteClient.layer({ filename: ":memory:" }),
+            makeWorkflowExecutionBridgeLayer(),
+          ),
+        ),
+      );
+      return Effect.gen(function* () {
+        yield* WorkflowCompositionMigrations.runWorkflowCompositionMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const starter = yield* WorkflowStarterPort;
+        const runId = FactoryRunId.make("root");
+        yield* starter.startWorkflow({
+          runId,
+          workflowName: "external",
+          projectId: PROJECT_A,
+          idempotencyKey: "external",
+          input: {},
+        });
+        yield* sql`ALTER TABLE factory_workflow_starter_runs RENAME COLUMN output_json TO offline_output`;
+        const unreadable = yield* Effect.isFailure(starter.getRunStatus(runId));
+        yield* sql`ALTER TABLE factory_workflow_starter_runs RENAME COLUMN offline_output TO output_json`;
+        yield* sql`ALTER TABLE factory_workflow_starter_runs RENAME TO offline`;
+        const status = yield* Effect.isFailure(starter.getRunStatus(runId));
+        const cancel = yield* Effect.isFailure(starter.cancelRun(runId, "stop"));
+        const invoke = yield* Effect.isFailure(
+          starter.invokeChildWorkflow({
+            parentRunId: runId,
+            parentStepId: FactoryStepId.make("step"),
+            projectId: PROJECT_A,
+            child: {
+              workflowName: TrimmedNonEmptyString.make("wf.child"),
+              version: PositiveInt.make(1),
+            },
+            input: {},
+            timeoutMs: 5000,
+            idempotencyKey: "child",
+          }),
+        );
+        assert.deepStrictEqual(
+          { unreadable, status, cancel, invoke, launches },
+          { unreadable: true, status: true, cancel: true, invoke: true, launches: 0 },
+        );
+        yield* sql`ALTER TABLE offline RENAME TO factory_workflow_starter_runs`;
+        yield* starter.cancelRun(runId, "stop");
+        assert.strictEqual(
+          Option.getOrThrow(yield* starter.getRunStatus(runId)).status,
+          "cancelled",
+        );
+      }).pipe(Effect.provide(services));
+    },
+  );
+
+  it.effect(
+    "shares one child claim across starters and scopes its receipt to the original parent",
+    () =>
+      Effect.gen(function* () {
+        yield* WorkflowCompositionMigrations.runWorkflowCompositionMigrations();
+        const started = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
+        let launches = 0;
+        const handler = {
+          version: 1,
+          execute: () =>
+            Effect.gen(function* () {
+              if (++launches === 1) {
+                yield* Deferred.succeed(started, undefined);
+                yield* Deferred.await(finish);
+              }
+              return "private child output";
+            }),
+        };
+        const input = {
+          parentRunId: FactoryRunId.make("parent"),
+          parentStepId: FactoryStepId.make("step"),
+          projectId: PROJECT_A,
+          child: {
+            workflowName: TrimmedNonEmptyString.make("wf.child"),
+            version: PositiveInt.make(1),
+          },
+          input: {},
+          timeoutMs: 5_000,
+          idempotencyKey: "child-key",
+        };
+        const create = WorkflowStarterPort.pipe(
+          Effect.provide(
+            C2Runtime.makeInProcessWorkflowStarterLayer({
+              childHandlers: new Map([[input.child.workflowName, new Map([[1, handler]])]]),
+            }),
+          ),
+        );
+        const first = yield* create;
+        const other = yield* create;
+        const running = yield* Effect.forkChild(first.invokeChildWorkflow(input));
+        yield* Deferred.await(started);
+        const concurrent = yield* Effect.isFailure(other.invokeChildWorkflow(input));
+        yield* Deferred.succeed(finish, undefined);
+        const receipt = yield* Fiber.join(running);
+        assert.strictEqual(receipt.status, "completed");
+        assert.deepStrictEqual(yield* other.invokeChildWorkflow(input), receipt);
+        const rootReplay = yield* Effect.flip(
+          other.startWorkflow({
+            projectId: input.projectId,
+            workflowName: input.child.workflowName,
+            idempotencyKey: input.idempotencyKey,
+            input: input.input,
+          }),
+        );
+        assert.strictEqual(rootReplay.reason, "invalid_input");
+        const denied = yield* Effect.forEach(
+          [
+            { ...input, projectId: ProjectId.make("other") },
+            { ...input, parentRunId: FactoryRunId.make("other") },
+            { ...input, childRunId: FactoryRunId.make("other") },
+            { ...input, parentStepId: FactoryStepId.make("other") },
+            { ...input, input: { changed: true } },
+          ],
+          (request) => Effect.isFailure(other.invokeChildWorkflow(request)),
+        );
+        assert.deepStrictEqual(
+          { launches, concurrent, denied },
+          { launches: 1, concurrent: true, denied: [true, true, true, true, true] },
+        );
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE factory_workflow_starter_runs SET admission_digest=NULL`;
+        assert.strictEqual(
+          (yield* Effect.flip(other.invokeChildWorkflow(input))).reason,
+          "invalid_input",
+        );
+        yield* sql`INSERT INTO factory_workflow_calls
+          (edge_id, parent_run_id, parent_step_id, project_id, child_run_id, child_workflow_name,
+           child_version, idempotency_key, input_json, timeout_ms, slot_handoff, status, started_at_ms)
+          VALUES ('edge', 'parent', 'step', ${PROJECT_A}, ${receipt.runId}, 'wf.child', 1,
+            'child-key', '{}', 5000, 'none', 'completed', 1)`;
+        assert.deepStrictEqual(yield* other.invokeChildWorkflow(input), receipt);
+        assert.strictEqual(
+          (yield* Effect.flip(other.invokeChildWorkflow({ ...input, input: { changed: true } })))
+            .reason,
+          "invalid_input",
+        );
+        assert.strictEqual(launches, 1);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect.each(["cancelled", "lost receipt", "failed"])(
+    "reports the durable child outcome after the handler returns (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        yield* WorkflowCompositionMigrations.runWorkflowCompositionMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const childRunId = FactoryRunId.make("child");
+        const second = yield* WorkflowStarterPort.pipe(
+          Effect.provide(C2Runtime.makeInProcessWorkflowStarterLayer()),
+        );
+        if (scenario === "lost receipt")
+          yield* sql`CREATE TRIGGER fail_child_save BEFORE UPDATE OF output_json ON factory_workflow_starter_runs
+            BEGIN SELECT RAISE(ABORT, 'receipt unavailable'); END`;
+        const handler = {
+          version: 1,
+          execute: () =>
+            Effect.gen(function* () {
+              if (scenario === "cancelled") yield* second.cancelRun(childRunId, "PM cancelled");
+              if (scenario === "failed")
+                return yield* new WorkflowStarterError({
+                  reason: "engine",
+                  message: "child failed",
+                });
+              return "late output";
+            }),
+        };
+        const starter = yield* WorkflowStarterPort.pipe(
+          Effect.provide(
+            C2Runtime.makeInProcessWorkflowStarterLayer({
+              childHandlers: new Map([["wf.child", new Map([[1, handler]])]]),
+            }),
+          ),
+        );
+        const invoke = starter.invokeChildWorkflow({
+          childRunId,
+          parentRunId: FactoryRunId.make("parent"),
+          parentStepId: FactoryStepId.make("step"),
+          projectId: PROJECT_A,
+          child: {
+            workflowName: TrimmedNonEmptyString.make("wf.child"),
+            version: PositiveInt.make(1),
+          },
+          input: {},
+          timeoutMs: 5_000,
+          idempotencyKey: "child-key",
+        });
+        if (scenario === "cancelled") {
+          const result = yield* invoke;
+          assert.strictEqual(result.status, "cancelled");
+          assert.isNull(result.output);
+        } else {
+          assert.isTrue(yield* Effect.isFailure(invoke));
+        }
+        const saved = Option.getOrThrow(yield* second.getRunStatus(childRunId));
+        assert.strictEqual(saved.status, scenario === "lost receipt" ? "running" : scenario);
+        assert.isTrue(yield* Effect.isFailure(invoke));
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect(
     "S2-09: cancelNode and getCompositionTree fail closed for cross-project root runs with no composition edges and when ProjectRolePort is absent",
     () =>

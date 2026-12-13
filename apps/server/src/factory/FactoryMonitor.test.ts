@@ -214,7 +214,57 @@ it.effect("re-reads a spoiled read against an existing baseline and measures the
 /** 10 s past `test_run`'s deadline in force, so a wait opened that long ago is probed. */
 const PAST_TEST_RUN_DEADLINE_MS = FACTORY_WAIT_THRESHOLDS.test_run.deadlineMs! + 10_000;
 
+it.effect("keeps other requests observable when one runner cannot record its heartbeat", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* startTestRun("broken", 0);
+    yield* startTestRun("healthy", 1000);
+    const { sources, retained } = scripted({ live: true, progressed: false });
+    yield* sql`CREATE TEMP TRIGGER fail_heartbeat BEFORE INSERT ON factory_events
+        WHEN NEW.request_id='broken' BEGIN SELECT RAISE(ABORT, 'request unavailable'); END`;
+    yield* monitorTick(sources).pipe(
+      Effect.ensuring(sql`DROP TRIGGER fail_heartbeat`.pipe(Effect.orDie)),
+    );
+    assert.deepStrictEqual((yield* labels("healthy")).at(-1), ["Runner checked in", false]);
+    assert.include(retained.at(-1) ?? [], "healthy\u0000item:healthy-cmd");
+    assert.notInclude(retained.at(-1) ?? [], "broken\u0000item:broken-cmd");
+    yield* monitorTick(sources);
+    assert.deepStrictEqual((yield* labels("broken")).at(-1), ["Runner checked in", false]);
+    assert.include(retained.at(-1) ?? [], "broken\u0000item:broken-cmd");
+  }).pipe(Effect.provide(layer)),
+);
+
 it.layer(layer)("FactoryMonitor", (it) => {
+  it.effect("suspends runner checks only for a quarantined request until release", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* startTestRun("held", 0);
+      yield* startTestRun("other", 1_000);
+      const { sources, retained } = scripted({ live: true, progressed: false });
+      const sampled: string[][] = [];
+      const tick = monitorTick({
+        ...sources,
+        sampleCpu: (targets) =>
+          Effect.sync(() => {
+            sampled.push(targets.map((t) => t.threadId));
+            return new Map();
+          }),
+      });
+      const before = yield* labels("held");
+      yield* sql`INSERT INTO factory_ingest_quarantine(failed_sequence,project_id,request_id,since_ms)
+        VALUES (42,'alpha','held',1)`;
+      yield* tick;
+      assert.deepStrictEqual(sampled[0], ["other"]);
+      assert.deepStrictEqual(yield* labels("held"), before);
+      assert.deepStrictEqual((yield* labels("other")).at(-1), ["Runner checked in", false]);
+      assert.deepStrictEqual(retained.at(-1), ["other\u0000item:other-cmd"]);
+      yield* sql`UPDATE factory_ingest_quarantine SET released_at_ms=2,released_by='owner'`;
+      yield* tick;
+      assert.include(sampled[1]!, "held");
+      assert.deepStrictEqual((yield* labels("held")).at(-1), ["Runner checked in", false]);
+    }),
+  );
+
   it.effect("checks in on a live runner without moving the last useful action", () =>
     Effect.gen(function* () {
       const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
@@ -346,9 +396,9 @@ it.layer(layer)("FactoryMonitor", (it) => {
           ["Output not visible yet", "unknown", [], [], "no_baseline"],
           ["Still using CPU", "progress", ["output", "cpu"], ["cpu"], 9_800],
           ["Still using CPU", "progress", ["output", "cpu"], ["cpu"], 9_800],
-          ["No new output or CPU use", "no_progress", ["output", "cpu"], [], 20],
-          ["No new output or CPU use", "no_progress", ["output", "cpu"], [], 20],
-          ["No new output or CPU use", "no_progress", ["output", "cpu"], [], 20],
+          ["No new output and CPU below threshold", "no_progress", ["output", "cpu"], [], 20],
+          ["No new output and CPU below threshold", "no_progress", ["output", "cpu"], [], 20],
+          ["No new output and CPU below threshold", "no_progress", ["output", "cpu"], [], 20],
         ],
       );
       const projection = yield* coordinator.readProjection("quiet" as FactoryRequestId);
@@ -467,6 +517,23 @@ it.layer(layer)("FactoryMonitor", (it) => {
       cpu = { measured: true, deltaNs: 9_000_000_000, sharedAcrossThreads: true, sinceMs: 10_000 };
       yield* monitorTick(withCpu);
       assert.deepStrictEqual(yield* lastProbe, ["unknown", null, "shared_harness_busy"]);
+      cpu = { ...cpu, sharedAcrossThreads: false };
+      yield* monitorTick(withCpu);
+      assert.deepStrictEqual(yield* lastProbe, ["progress", 9000, undefined]);
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_threads
+          (provider_thread_id, thread_id, provider, provider_session_id, status, updated_at, payload_json)
+        VALUES ('pt-same', 'shared', 'codex', 'shared-session', 'active', '', '{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, provider_thread_id, ordinal, type, status, updated_at, payload_json)
+        VALUES ('shared-cmd', 'shared', 'pt-same', 1, 'command_execution', 'running', '', '{}'),
+          ('sibling', 'shared', 'pt-same', 2, 'command_execution', 'completed',
+          '1970-01-01T00:00:15.000Z', '{}')`;
+      yield* monitorTick(withCpu);
+      assert.deepStrictEqual(yield* lastProbe, ["unknown", null, "shared_harness_busy"]);
+      cpu = { ...cpu, sinceMs: 20_000 };
+      yield* monitorTick(withCpu);
+      assert.deepStrictEqual(yield* lastProbe, ["progress", 9000, undefined]);
+      cpu = { ...cpu, sharedAcrossThreads: true };
       // Another thread on this session's app-server is running a command, before a baseline too.
       yield* sql`
         INSERT INTO orchestration_v2_projection_provider_threads
@@ -488,13 +555,68 @@ it.layer(layer)("FactoryMonitor", (it) => {
     }),
   );
 
+  it.effect("does not credit a sibling command’s CPU or stale pre-deadline output", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      yield* startTestRun("parallel", 1_000);
+      const state = { live: true, progressed: true };
+      const { sources } = scripted(state);
+      const monitored: FactoryMonitorSources = {
+        ...sources,
+        takeProgress: () =>
+          Effect.sync(() => {
+            const grew = state.progressed;
+            state.progressed = false;
+            return grew;
+          }),
+        sampleCpu: () =>
+          Effect.succeed(
+            new Map([
+              [
+                "parallel",
+                {
+                  measured: true as const,
+                  deltaNs: 2_000_000_000,
+                  sharedAcrossThreads: false,
+                  sinceMs: 0,
+                },
+              ],
+            ]),
+          ),
+      };
+      yield* monitorTick(monitored);
+      yield* monitorTick(monitored);
+      assert.isFalse(state.progressed);
+      yield* ingestStoredEvent(
+        stored("turn-item.updated", "parallel", {
+          id: "parallel-other",
+          threadId: "parallel",
+          providerTurnId: "parallel-p1",
+          type: "command_execution",
+          status: "running",
+          input: "npm run build",
+          updatedAt: DateTime.makeUnsafe(yield* coordinator.now),
+        }),
+        { replayed: false },
+      );
+      yield* TestClock.adjust(PAST_TEST_RUN_DEADLINE_MS);
+      yield* monitorTick(monitored);
+      const projection = yield* coordinator.readProjection("parallel" as FactoryRequestId);
+      assert.strictEqual(
+        projection.openWaits["item:parallel-cmd"]?.probesAfterDeadline.at(-1)?.probe,
+        "unknown",
+      );
+    }),
+  );
+
   it.effect("sends neither check-ins nor probes while the session is not live", () =>
     Effect.gen(function* () {
       yield* startTestRun("gone", PAST_TEST_RUN_DEADLINE_MS);
       const before = (yield* labels("gone")).length;
-      const { sources } = scripted({ live: false, progressed: true });
+      const { sources, retained } = scripted({ live: false, progressed: true });
       yield* monitorTick(sources);
       assert.strictEqual((yield* labels("gone")).length, before);
+      assert.deepStrictEqual(retained.at(-1), []);
     }),
   );
 
@@ -551,9 +673,15 @@ it.layer(layer)("FactoryMonitor", (it) => {
                   message: "Lost the thread's event stream.",
                 }),
               )
-            : Stream.make(frame("replace", "tail"), frame("append", "more")).pipe(
-                Stream.concat(Stream.never),
-              ),
+            : subscriptions === 3
+              ? Stream.never
+              : subscriptions === 4
+                ? Stream.make(frame("replace", "previous"), frame("replace", "reset")).pipe(
+                    Stream.concat(Stream.never),
+                  )
+                : Stream.make(frame("replace", "tail"), frame("append", "more")).pipe(
+                    Stream.concat(Stream.never),
+                  ),
       } as unknown as CommandOutputHub.CommandOutputHubShape;
       const sessions = {
         isLive: () => Effect.succeed(true),
@@ -577,6 +705,12 @@ it.layer(layer)("FactoryMonitor", (it) => {
           assert.isTrue(yield* sources.takeProgress("w"));
           assert.isFalse(yield* sources.takeProgress("w"));
           assert.strictEqual(subscriptions, 2);
+          yield* sources.track("pending", target);
+          yield* sources.track("reset", target);
+          yield* settle;
+          assert.isUndefined(yield* sources.takeProgress("pending"));
+          assert.isUndefined(yield* sources.takeProgress("reset"));
+          assert.isFalse(yield* sources.takeProgress("reset"));
         }),
       ).pipe(
         Effect.provide(

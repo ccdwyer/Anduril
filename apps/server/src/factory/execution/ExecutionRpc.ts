@@ -2,8 +2,11 @@
 import * as NodePath from "node:path";
 
 import {
+  FactoryExecutionRevertCheckRefusal,
+  FactoryExecutionReviewRequirementRefusal,
   FactoryRequestId,
   ProjectId,
+  type FactoryCandidateReverifyReason,
   type FactoryIntentRevision,
   type ProjectAccessAction,
   type SteeringDecisionId,
@@ -22,11 +25,19 @@ import {
 } from "./DurableApprovalResumeService.ts";
 import {
   ExecutionLedgerStore,
+  isExecutionStopped,
   type CandidateManifestRecord,
   type ExecutionCorrelationRecord,
   type ExecutionMergeMethod,
+  type RevertOperationRecord,
 } from "./ExecutionLedgerStore.ts";
-import { GitHubPrDeliveryService, type DeliverMergedPrResult } from "./GitHubPrDeliveryService.ts";
+import {
+  GitHubPrDeliveryError,
+  GitHubPrDeliveryService,
+  candidateMatchesExecution,
+  resolveRepository,
+  type DeliverMergedPrResult,
+} from "./GitHubPrDeliveryService.ts";
 
 export class ExecutionRpcError extends Schema.TaggedError<ExecutionRpcError>()(
   "ExecutionRpcError",
@@ -41,6 +52,8 @@ export class ExecutionRpcError extends Schema.TaggedError<ExecutionRpcError>()(
       "execution_failed",
     ]),
     message: Schema.String,
+    revertCheck: Schema.optional(FactoryExecutionRevertCheckRefusal),
+    reviewRequirement: Schema.optional(FactoryExecutionReviewRequirementRefusal),
   },
 ) {}
 
@@ -56,6 +69,8 @@ export interface GetCandidateManifestRpcInput {
 
 export interface DeliverMergedPrRpcInput {
   readonly correlationId: string;
+  readonly expectedPrHost?: string;
+  readonly expectedPrNumber?: number | null;
   /** Optional assertion checked against server-persisted correlation.repo; never trusted as source of truth. */
   readonly repo?: string;
   /** Optional assertion checked against server-persisted correlation.baseBranch; never trusted as source of truth. */
@@ -71,6 +86,8 @@ export interface DeliverMergedPrRpcInput {
 }
 
 export interface RevertRunRpcInput {
+  readonly expectedMergeCommitSha?: string;
+  readonly expectedPrUrl?: string;
   readonly sourceCorrelationId: string;
   /** Optional assertion checked against server-persisted correlation.repo; never trusted as source of truth. */
   readonly repo?: string;
@@ -84,6 +101,8 @@ export interface RevertRunRpcInput {
   /** Optional assertion checked against server-persisted correlation.sourceLandedShas; never trusted as source of truth. */
   readonly sourceLandedShas?: ReadonlyArray<string>;
   readonly revertMergeMethod?: ExecutionMergeMethod;
+  readonly skipBlockedCheck?: { readonly blockedReason: string };
+  readonly releaseUnopenedPr?: { readonly revertBranch: string };
 }
 
 export interface ServerProjectWorkspaceBinding {
@@ -93,11 +112,38 @@ export interface ServerProjectWorkspaceBinding {
   readonly baseBranch?: string | null;
 }
 
+export const chatTargetChanged = (
+  correlation: ExecutionCorrelationRecord,
+  binding: ServerProjectWorkspaceBinding | null,
+  repo: string,
+  baseBranch: string,
+) =>
+  correlation.pmThreadId !== null &&
+  (binding?.repo !== repo ||
+    binding.baseBranch !== baseBranch ||
+    (correlation.repoPath !== null && binding.repoPath !== correlation.repoPath) ||
+    (correlation.worktreeRoot !== null && binding.worktreeRoot !== correlation.worktreeRoot));
+
 export interface ExecutionRpcOptions {
   /** Server-configured project workspace lookup used when correlation fields need project defaults (never client-supplied). */
   readonly resolveProjectWorkspace?: (
     projectId: string,
   ) => Effect.Effect<ServerProjectWorkspaceBinding | null>;
+  /** The project's build check, run on the revert commit before its PR opens. */
+  readonly runRevertCheck?: (input: {
+    readonly projectId: string;
+    readonly workspacePath: string;
+    readonly revertCommitSha: string;
+  }) => Effect.Effect<{
+    readonly ok: boolean;
+    readonly blocked?: boolean;
+    readonly detail?: string;
+  }>;
+  /** Why this verified build must be verified again for the viewer, if it must. */
+  readonly candidateReverify?: (
+    manifest: CandidateManifestRecord,
+    viewer: { readonly actorId: string; readonly intentRevision: number },
+  ) => Effect.Effect<FactoryCandidateReverifyReason | undefined>;
 }
 
 export interface ResumeApprovedRunsRpcInput {
@@ -112,11 +158,35 @@ export class ExecutionRpc extends Context.Service<
     readonly getCorrelation: (
       input: GetCorrelationRpcInput,
       session: ProjectRoleSession,
-    ) => Effect.Effect<{ readonly correlation: ExecutionCorrelationRecord }, ExecutionRpcError>;
+    ) => Effect.Effect<
+      {
+        readonly correlation: ExecutionCorrelationRecord;
+        readonly revert?: RevertOperationRecord | null;
+      },
+      ExecutionRpcError
+    >;
     readonly getCandidateManifest: (
       input: GetCandidateManifestRpcInput,
       session: ProjectRoleSession,
-    ) => Effect.Effect<{ readonly manifest: CandidateManifestRecord }, ExecutionRpcError>;
+    ) => Effect.Effect<
+      {
+        readonly manifest: CandidateManifestRecord;
+        readonly verification?: {
+          readonly status: string;
+          readonly detail: string | null;
+          readonly reverify?: FactoryCandidateReverifyReason;
+        };
+      },
+      ExecutionRpcError
+    >;
+    readonly openPr: (
+      input: DeliverMergedPrRpcInput,
+      session: ProjectRoleSession,
+    ) => Effect.Effect<{ readonly correlation: ExecutionCorrelationRecord }, ExecutionRpcError>;
+    readonly checkPr: (
+      input: DeliverMergedPrRpcInput & { readonly expectedPrNumber: number | null },
+      session: ProjectRoleSession,
+    ) => Effect.Effect<{ readonly correlation: ExecutionCorrelationRecord }, ExecutionRpcError>;
     readonly deliverMergedPr: (
       input: DeliverMergedPrRpcInput,
       session: ProjectRoleSession,
@@ -132,6 +202,16 @@ export class ExecutionRpc extends Context.Service<
       { readonly outcomes: ReadonlyArray<WakeupExecutionOutcome> },
       ExecutionRpcError
     >;
+    /** Owner of the dispatch's own project only; a global operator is not enough to spend. */
+    readonly authorizeDispatchSettlement: (
+      input: { readonly projectId: ProjectId; readonly dispatchId: string },
+      session: ProjectRoleSession,
+    ) => Effect.Effect<{ readonly actorId: string }, ExecutionRpcError>;
+    /** A rerun repeats a blocked candidate's checks, so it needs the right to steer its request. */
+    readonly authorizeCandidateRerun: (
+      input: { readonly candidateId: string },
+      session: ProjectRoleSession,
+    ) => Effect.Effect<{ readonly actorId: string }, ExecutionRpcError>;
   }
 >()("t3/factory/execution/ExecutionRpc") {}
 
@@ -293,7 +373,10 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
             ),
           );
 
-    if (Option.isNone(corrOpt)) {
+    if (
+      Option.isNone(corrOpt) ||
+      (input.requestId !== undefined && corrOpt.value.requestId !== input.requestId)
+    ) {
       return yield* new ExecutionRpcError({
         reason: "not_found",
         message: "Execution correlation not found.",
@@ -308,13 +391,32 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
       action: "read_request",
     });
 
-    return { correlation };
+    // Only a rollback of the delivery as merged now belongs to it; the board applies the same match.
+    const revert =
+      correlation.status === "merged" && !correlation.pendingDelivery
+        ? Option.getOrNull(
+            yield* ledger
+              .findRevertBySourceCorrelation(correlation.correlationId)
+              .pipe(Effect.orElseSucceed(() => Option.none<RevertOperationRecord>())),
+          )
+        : null;
+    return {
+      correlation,
+      revert:
+        revert &&
+        revert.sourceMergeSha === correlation.mergeCommitSha &&
+        revert.sourceMergeMethod === correlation.mergeMethod &&
+        revert.sourcePrNumber === correlation.prNumber &&
+        revert.preRunTreeSha === correlation.preRunTreeSha
+          ? revert
+          : null,
+    };
   });
 
   const getCandidateManifest: ExecutionRpc["Service"]["getCandidateManifest"] = Effect.fn(
     "ExecutionRpc.getCandidateManifest",
   )(function* (input, session) {
-    yield* resolveAuthenticatedActor(session);
+    const principal = yield* resolveAuthenticatedActor(session);
 
     if (input.candidateId === undefined && input.correlationId === undefined) {
       return yield* new ExecutionRpcError({
@@ -359,12 +461,62 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
       action: "read_request",
     });
 
-    return { manifest };
+    const verification = yield* ledger
+      .getCandidateVerification(manifest.candidateId)
+      .pipe(
+        Effect.mapError(
+          (err) => new ExecutionRpcError({ reason: "execution_failed", message: err.message }),
+        ),
+      );
+    if (input.correlationId !== undefined && manifest.correlationId !== input.correlationId) {
+      return yield* new ExecutionRpcError({
+        reason: "not_found",
+        message: "Candidate does not belong to this execution.",
+      });
+    }
+    if (verification?.status === "verified") {
+      const { correlation } = yield* getCorrelation(
+        { correlationId: manifest.correlationId },
+        session,
+      );
+      const latest = yield* ledger
+        .getLatestCandidateManifest(manifest.correlationId)
+        .pipe(
+          Effect.mapError(
+            (err) => new ExecutionRpcError({ reason: "execution_failed", message: err.message }),
+          ),
+        );
+      if (
+        Option.isNone(latest) ||
+        latest.value.candidateId !== manifest.candidateId ||
+        isExecutionStopped(correlation.status) ||
+        verification.intentRevision !== correlation.intentRevision ||
+        !candidateMatchesExecution(manifest, correlation)
+      ) {
+        return {
+          manifest,
+          verification: {
+            status: "stale",
+            detail: "Refresh and verify the current request revision.",
+          },
+        };
+      }
+      const reverify =
+        options.candidateReverify &&
+        (yield* options.candidateReverify(manifest, {
+          actorId: principal.actorId,
+          intentRevision: correlation.intentRevision,
+        }));
+      if (reverify) return { manifest, verification: { ...verification, reverify } };
+    }
+    return { manifest, ...(verification ? { verification } : {}) };
   });
 
-  const deliverMergedPr: ExecutionRpc["Service"]["deliverMergedPr"] = Effect.fn(
-    "ExecutionRpc.deliverMergedPr",
-  )(function* (input, session) {
+  const deliveryInput = Effect.fn("ExecutionRpc.deliveryInput")(function* (
+    input: DeliverMergedPrRpcInput,
+    session: ProjectRoleSession,
+    action: "approve" | "open_pr",
+  ) {
     yield* resolveAuthenticatedActor(session);
 
     const corrOpt = yield* ledger.getCorrelationById(input.correlationId).pipe(
@@ -388,7 +540,7 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
       session,
       projectId: correlation.projectId,
       requestId: correlation.requestId,
-      action: "approve",
+      action,
     });
 
     // H-4: Derive repo & baseBranch strictly from server-persisted ledger/project binding;
@@ -399,6 +551,12 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
         : null;
     const serverRepo = (correlation.repo ?? projectBinding?.repo ?? "").trim();
     const serverBaseBranch = (correlation.baseBranch ?? projectBinding?.baseBranch ?? "").trim();
+    if (chatTargetChanged(correlation, projectBinding, serverRepo, serverBaseBranch)) {
+      return yield* new ExecutionRpcError({
+        reason: "eligibility_failed",
+        message: "The saved request no longer matches the project workspace. Start a new request.",
+      });
+    }
     if (serverRepo.length === 0 || serverBaseBranch.length === 0) {
       return yield* new ExecutionRpcError({
         reason: "invalid_input",
@@ -407,41 +565,130 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
     }
     yield* assertOptionalClientMatch("repo", input.repo, serverRepo);
     yield* assertOptionalClientMatch("baseBranch", input.baseBranch, serverBaseBranch);
+    if (input.expectedPrNumber !== undefined && correlation.prNumber !== input.expectedPrNumber) {
+      return yield* new ExecutionRpcError({
+        reason: "eligibility_failed",
+        message: "Refresh the request and check the recorded pull request and build.",
+      });
+    }
+    const expectedPrNumber = correlation.prNumber ?? input.expectedPrNumber;
+    const configuredHost = resolveRepository(serverRepo).pipe(
+      Effect.map(({ prHost }) => prHost),
+      Effect.orElseSucceed(() => null),
+    );
+    const host = yield* configuredHost;
+    if (!host)
+      return yield* new ExecutionRpcError({
+        reason: "eligibility_failed",
+        message: "Cannot resolve the configured GitHub host.",
+      });
+    yield* assertOptionalClientMatch("prHost", input.expectedPrHost?.toLowerCase(), host);
 
-    const delivery = yield* prDelivery
-      .deliverMergedPr({
-        correlationId: input.correlationId,
-        repo: serverRepo,
-        baseBranch: serverBaseBranch,
-        title: input.title,
-        summary: input.summary,
-        decisionId: input.decisionId,
-        viewerActorId: principal.actorId,
-        expectedHeadSha: input.expectedHeadSha,
-        expectedBuildId: input.expectedBuildId,
-        expectedIntentRevision: input.expectedIntentRevision,
-        ...(input.mergeMethod !== undefined ? { mergeMethod: input.mergeMethod } : {}),
-        ...(input.disallowExceptions !== undefined
-          ? { disallowExceptions: input.disallowExceptions }
-          : {}),
-      })
-      .pipe(
-        Effect.mapError(
-          (err) =>
-            new ExecutionRpcError({
-              reason:
-                err.reason === "not_found"
-                  ? "not_found"
-                  : err.reason === "eligibility_failed"
-                    ? "eligibility_failed"
-                    : err.reason === "remote_unknown_parked"
-                      ? "remote_unknown_parked"
-                      : "execution_failed",
-              message: err.message,
-            }),
+    const checkAccess = Effect.fn("ExecutionRpc.checkDeliveryAccess")(function* (
+      current: ExecutionCorrelationRecord,
+      effect?: "open_pr",
+    ) {
+      const denied = new GitHubPrDeliveryError({
+        reason: "eligibility_failed",
+        message:
+          "Delivery access or target changed. Refresh the request and check your project role.",
+      });
+      if (
+        current.projectId !== correlation.projectId ||
+        current.requestId !== correlation.requestId ||
+        (expectedPrNumber !== undefined && current.prNumber !== expectedPrNumber) ||
+        current.pmThreadId !== correlation.pmThreadId ||
+        current.pmActorId !== correlation.pmActorId ||
+        current.repoPath !== correlation.repoPath ||
+        current.worktreeRoot !== correlation.worktreeRoot
+      )
+        return yield* denied;
+      const binding =
+        (correlation.pmThreadId || !correlation.repo || !correlation.baseBranch) &&
+        options.resolveProjectWorkspace
+          ? yield* options.resolveProjectWorkspace(current.projectId)
+          : null;
+      if (
+        chatTargetChanged(correlation, binding, serverRepo, serverBaseBranch) ||
+        (yield* configuredHost) !== host ||
+        (correlation.repo ?? binding?.repo)?.trim() !== serverRepo ||
+        (correlation.baseBranch ?? binding?.baseBranch)?.trim() !== serverBaseBranch ||
+        (current.repo !== correlation.repo && current.repo !== serverRepo) ||
+        (current.baseBranch !== correlation.baseBranch && current.baseBranch !== serverBaseBranch)
+      )
+        return yield* denied;
+      for (const required of effect && action !== effect ? [action, effect] : [action]) {
+        const actor = yield* assertProjectAndRequestAccess({
+          session,
+          projectId: current.projectId,
+          requestId: current.requestId,
+          action: required,
+        }).pipe(Effect.mapError(() => denied));
+        if (actor.actorId !== principal.actorId) return yield* denied;
+      }
+    });
+
+    return {
+      checkAccess,
+      correlationId: input.correlationId,
+      repo: serverRepo,
+      baseBranch: serverBaseBranch,
+      title: input.title,
+      summary: input.summary,
+      decisionId: input.decisionId,
+      viewerActorId: principal.actorId,
+      expectedHeadSha: input.expectedHeadSha,
+      expectedBuildId: input.expectedBuildId,
+      expectedIntentRevision: input.expectedIntentRevision,
+      ...(input.mergeMethod !== undefined ? { mergeMethod: input.mergeMethod } : {}),
+      ...(input.disallowExceptions !== undefined
+        ? { disallowExceptions: input.disallowExceptions }
+        : {}),
+    };
+  });
+
+  const deliveryError = (err: GitHubPrDeliveryError) =>
+    new ExecutionRpcError({
+      reason:
+        err.reason === "not_found" ||
+        err.reason === "eligibility_failed" ||
+        err.reason === "remote_unknown_parked"
+          ? err.reason
+          : "execution_failed",
+      message: err.message,
+      ...(err.reviewRequirement ? { reviewRequirement: err.reviewRequirement } : {}),
+    });
+
+  const openPr: ExecutionRpc["Service"]["openPr"] = Effect.fn("ExecutionRpc.openPr")(
+    function* (input, session) {
+      const request = yield* deliveryInput(input, session, "open_pr");
+      const correlation = yield* prDelivery.openPr(request).pipe(Effect.mapError(deliveryError));
+      return { correlation };
+    },
+  );
+
+  const checkPr: ExecutionRpc["Service"]["checkPr"] = Effect.fn("ExecutionRpc.checkPr")(
+    function* (input, session) {
+      const request = yield* deliveryInput(input, session, "open_pr").pipe(
+        Effect.catchIf(
+          (error) => error.reason === "not_permitted",
+          () => deliveryInput(input, session, "approve"),
         ),
       );
+      const correlation = yield* prDelivery
+        .checkPr({ ...request, expectedPrNumber: input.expectedPrNumber })
+        .pipe(Effect.mapError(deliveryError));
+      return { correlation };
+    },
+  );
 
+  const deliverMergedPr: ExecutionRpc["Service"]["deliverMergedPr"] = Effect.fn(
+    "ExecutionRpc.deliverMergedPr",
+  )(function* (input, session) {
+    const request = yield* deliveryInput(input, session, "approve");
+    const delivery = yield* prDelivery
+      .deliverMergedPr(request)
+      .pipe(Effect.mapError(deliveryError));
     return { delivery };
   });
 
@@ -466,30 +713,51 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
       }
 
       const correlation = corrOpt.value;
-      yield* assertProjectAccess({
+      yield* assertProjectAndRequestAccess({
         session,
-        projectId: ProjectId.make(correlation.projectId),
+        projectId: correlation.projectId,
+        requestId: correlation.requestId,
         action: "manage_fleet",
       });
 
       // H-4: Derive repo, repoPath, worktreeRoot, baseBranch, and sourceLandedShas strictly from
       // server-persisted ledger/manifest/project config; NEVER trust client-supplied paths or SHAs!
-      const projectBinding =
-        options.resolveProjectWorkspace !== undefined
-          ? yield* options.resolveProjectWorkspace(correlation.projectId)
-          : null;
-      const manifestOpt = yield* ledger
-        .getLatestCandidateManifest(correlation.correlationId)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
-      const derivedWorktreeRoot =
-        correlation.worktreeRoot ??
-        projectBinding?.worktreeRoot ??
-        (Option.isSome(manifestOpt) ? NodePath.dirname(manifestOpt.value.workspacePath) : null);
-
-      const serverRepo = (correlation.repo ?? projectBinding?.repo ?? "").trim();
-      const serverRepoPath = (correlation.repoPath ?? projectBinding?.repoPath ?? "").trim();
-      const serverWorktreeRoot = (derivedWorktreeRoot ?? "").trim();
-      const serverBaseBranch = (correlation.baseBranch ?? projectBinding?.baseBranch ?? "").trim();
+      const resolveTarget = Effect.gen(function* () {
+        const binding =
+          options.resolveProjectWorkspace &&
+          (correlation.pmThreadId !== null ||
+            !correlation.repo ||
+            !correlation.repoPath ||
+            !correlation.worktreeRoot ||
+            !correlation.baseBranch)
+            ? yield* options.resolveProjectWorkspace(correlation.projectId)
+            : null;
+        const serverRepo = (correlation.repo ?? binding?.repo ?? "").trim();
+        const serverBaseBranch = (correlation.baseBranch ?? binding?.baseBranch ?? "").trim();
+        if (chatTargetChanged(correlation, binding, serverRepo, serverBaseBranch)) return null;
+        let root = correlation.worktreeRoot ?? binding?.worktreeRoot;
+        if (root == null) {
+          const manifest = yield* ledger
+            .getLatestCandidateManifest(correlation.correlationId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          if (Option.isSome(manifest)) root = NodePath.dirname(manifest.value.workspacePath);
+        }
+        return {
+          serverRepo,
+          serverRepoPath: (correlation.repoPath ?? binding?.repoPath ?? "").trim(),
+          serverWorktreeRoot: (root ?? "").trim(),
+          serverBaseBranch,
+        };
+      });
+      const target = yield* resolveTarget;
+      if (!target) {
+        return yield* new ExecutionRpcError({
+          reason: "eligibility_failed",
+          message:
+            "The project workspace changed. Refresh the request and review the rollback target.",
+        });
+      }
+      const { serverRepo, serverRepoPath, serverWorktreeRoot, serverBaseBranch } = target;
 
       if (
         serverRepo.length === 0 ||
@@ -516,6 +784,16 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
       );
       yield* assertOptionalClientMatch("baseBranch", input.baseBranch, serverBaseBranch);
 
+      yield* assertOptionalClientMatch(
+        "expectedMergeCommitSha",
+        input.expectedMergeCommitSha,
+        correlation.mergeCommitSha ?? "",
+      );
+      yield* assertOptionalClientMatch(
+        "expectedPrUrl",
+        input.expectedPrUrl?.toLowerCase(),
+        correlation.prUrl?.toLowerCase() ?? "",
+      );
       const serverSourceLandedShas = correlation.sourceLandedShas;
       if (input.sourceLandedShas !== undefined) {
         const clientShas = input.sourceLandedShas;
@@ -535,16 +813,34 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
         .revertRun({
           session,
           sourceCorrelationId: input.sourceCorrelationId,
+          expectedMergeCommitSha: correlation.mergeCommitSha ?? "",
+          expectedPrUrl: correlation.prUrl,
+          checkTarget: resolveTarget.pipe(
+            Effect.map(
+              (current) =>
+                current?.serverRepo === serverRepo &&
+                current.serverRepoPath === serverRepoPath &&
+                current.serverWorktreeRoot === serverWorktreeRoot &&
+                current.serverBaseBranch === serverBaseBranch,
+            ),
+          ),
           repo: serverRepo,
           repoPath: serverRepoPath,
           worktreeRoot: serverWorktreeRoot,
           baseBranch: serverBaseBranch,
           reason: input.reason,
-          ...(serverSourceLandedShas.length > 0
-            ? { sourceLandedShas: serverSourceLandedShas }
-            : {}),
           ...(input.revertMergeMethod !== undefined
             ? { revertMergeMethod: input.revertMergeMethod }
+            : {}),
+          ...(input.skipBlockedCheck ? { skipBlockedCheck: input.skipBlockedCheck } : {}),
+          ...(input.releaseUnopenedPr ? { releaseUnopenedPr: input.releaseUnopenedPr } : {}),
+          ...(options.runRevertCheck
+            ? {
+                runVerificationCheck: (check: {
+                  readonly workspacePath: string;
+                  readonly revertCommitSha: string;
+                }) => options.runRevertCheck!({ ...check, projectId: correlation.projectId }),
+              }
             : {}),
         })
         .pipe(
@@ -558,8 +854,11 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
                       ? "not_found"
                       : err.reason === "conflict_parked"
                         ? "conflict_parked"
-                        : "execution_failed",
+                        : err.reason === "verification_blocked"
+                          ? "eligibility_failed"
+                          : "execution_failed",
                 message: err.message,
+                ...(err.revertCheck ? { revertCheck: err.revertCheck } : {}),
               }),
           ),
         );
@@ -597,9 +896,69 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
     return { outcomes };
   });
 
+  const authorizeDispatchSettlement: ExecutionRpc["Service"]["authorizeDispatchSettlement"] =
+    Effect.fn("ExecutionRpc.authorizeDispatchSettlement")(function* (input, session) {
+      const principal = yield* resolveAuthenticatedActor(session);
+      const dispatch = yield* ledger.getDispatchById(input.dispatchId).pipe(
+        Effect.mapError(
+          (err) =>
+            new ExecutionRpcError({
+              reason: "execution_failed",
+              message: `Failed loading dispatch: ${err.message}`,
+            }),
+        ),
+      );
+      const projectId = Option.isSome(dispatch)
+        ? dispatch.value.projectId
+        : (yield* ledger.getDispatchResolution(input.dispatchId).pipe(
+            Effect.map(Option.map((resolution) => resolution.projectId)),
+            Effect.orElseSucceed(() => Option.none<string>()),
+          )).pipe(Option.getOrNull);
+      if (
+        projectId !== input.projectId ||
+        !principal.rolesByProject[input.projectId]?.includes("owner")
+      ) {
+        return yield* new ExecutionRpcError({
+          reason: "not_permitted",
+          message: "Only an owner of this project can settle its provider turns.",
+        });
+      }
+      return { actorId: principal.actorId };
+    });
+
+  const authorizeCandidateRerun: ExecutionRpc["Service"]["authorizeCandidateRerun"] = Effect.fn(
+    "ExecutionRpc.authorizeCandidateRerun",
+  )(function* (input, session) {
+    const principal = yield* resolveAuthenticatedActor(session);
+    const manifest = yield* ledger
+      .getCandidateManifestById(input.candidateId)
+      .pipe(
+        Effect.mapError(
+          (err) => new ExecutionRpcError({ reason: "execution_failed", message: err.message }),
+        ),
+      );
+    if (Option.isNone(manifest)) {
+      return yield* new ExecutionRpcError({
+        reason: "not_found",
+        message: "Candidate manifest not found.",
+      });
+    }
+    yield* assertProjectAndRequestAccess({
+      session,
+      projectId: manifest.value.projectId,
+      requestId: manifest.value.requestId,
+      action: "steer",
+    });
+    return { actorId: principal.actorId };
+  });
+
   return ExecutionRpc.of({
+    authorizeCandidateRerun,
+    authorizeDispatchSettlement,
     getCorrelation,
     getCandidateManifest,
+    openPr,
+    checkPr,
     deliverMergedPr,
     revertRun,
     resumeApprovedRuns,

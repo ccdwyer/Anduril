@@ -11,6 +11,7 @@ import { FactorySteeringComposer, type FactorySteeringTransport } from "./Factor
 
 /** The server's composer state for one request, with the RPCs that act on it. */
 export interface FactoryComposerConnection {
+  readonly requestId?: FactoryRequestId;
   readonly snapshot: FactoryComposerSnapshot;
   /** The id the server stamps on this caller's Sends; null when this caller cannot send. */
   readonly author: SteeringAuthorId | null;
@@ -41,8 +42,13 @@ export function FactoryComposerSlot(props: {
   const { connection } = props;
   return (
     <FactorySteeringComposer
-      // A recipient picked on one thread never carries over to another viewed thread.
-      key={props.viewedThreadId ?? "none"}
+      // Reviewed actions belong to one caller in one thread.
+      key={JSON.stringify([
+        props.environmentId,
+        props.requestId,
+        props.viewedThreadId,
+        connection.author,
+      ])}
       environmentId={props.environmentId}
       requestId={props.requestId}
       viewedThreadId={props.viewedThreadId}

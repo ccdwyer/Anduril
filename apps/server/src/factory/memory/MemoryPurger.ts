@@ -34,7 +34,7 @@ const mapPurgeError =
       ? cause
       : new FactoryMemoryError({
           reason: "store",
-          message: `${operation} failed: ${String(cause)}`,
+          message: `${operation} failed. Refresh before retrying.`,
           ...(projectId !== null ? { projectId } : {}),
         });
 
@@ -108,6 +108,26 @@ export const makeMemoryPurger = Effect.fn("MemoryPurger.make")(function* (
     );
   });
 
+  // Retention can call the subscriber directly, bypassing the RPC's preflight.
+  const checkHolds = Effect.fn("MemoryPurger.checkHolds")(function* (
+    kind: "artifact" | "decision",
+    id: string,
+    projectId: ProjectId | null,
+  ) {
+    const [table] =
+      yield* sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='factory_legal_holds'`;
+    if (!table) return;
+    const [hold] = yield* sql`SELECT 1 FROM factory_legal_holds
+      WHERE target_kind = ${kind} AND target_id = ${id} AND released_at_ms IS NULL
+      LIMIT 1`;
+    if (hold)
+      return yield* new FactoryMemoryError({
+        reason: "legal_hold_active",
+        ...(projectId === null ? {} : { projectId }),
+        message: "A legal hold prevents this purge. Contact the retention administrator.",
+      });
+  });
+
   const purgeDecision: MemoryDeletionSubscriberPort["Service"]["purgeDecision"] = Effect.fn(
     "MemoryPurger.purgeDecision",
   )(function* (input: MemoryPurgeDecisionInput) {
@@ -121,8 +141,6 @@ export const makeMemoryPurger = Effect.fn("MemoryPurger.make")(function* (
     }
 
     // S4-24: Ensure SQLite secure_delete is enabled before deleting sensitive text.
-    yield* sql`PRAGMA secure_delete = ON`.pipe(Effect.ignore);
-
     yield* sql`PRAGMA secure_delete = ON`.pipe(Effect.ignore);
 
     const txResult = yield* sql
@@ -147,6 +165,7 @@ export const makeMemoryPurger = Effect.fn("MemoryPurger.make")(function* (
             });
           }
 
+          yield* checkHolds("decision", input.decisionId, input.projectId);
           const [decisionCountRow] = yield* sql<{ readonly count: number }>`
             SELECT COUNT(*) AS count
             FROM factory_memory_decisions
@@ -206,7 +225,7 @@ export const makeMemoryPurger = Effect.fn("MemoryPurger.make")(function* (
       actorId: input.actorId,
       projectId: txResult.effectiveProjectId,
       entityId: input.decisionId,
-      summary: `Purged decision ${input.decisionId} from memory (${txResult.purgedCount} rows removed; reason: ${trimmedReason})`,
+      summary: `Purged decision ${input.decisionId} from memory (${txResult.purgedCount} rows removed)`,
       payloadText: `memory_purge_decision|${txResult.effectiveProjectId ?? "global"}|${input.decisionId}|${input.actorId}|${trimmedReason}|${txResult.purgedCount}|${input.deletedAtMs}`,
       createdAtMs: input.deletedAtMs,
     });
@@ -235,6 +254,7 @@ export const makeMemoryPurger = Effect.fn("MemoryPurger.make")(function* (
     const txResult = yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          yield* checkHolds("artifact", input.artifactId, input.projectId);
           const matchingRows =
             input.projectId !== null
               ? yield* sql<{ readonly decision_id: string; readonly project_id: string }>`
@@ -271,6 +291,7 @@ export const makeMemoryPurger = Effect.fn("MemoryPurger.make")(function* (
             const decisionId = SteeringDecisionId.make(row.decision_id);
             const projectId = ProjectId.make(row.project_id);
 
+            yield* checkHolds("decision", decisionId, projectId);
             const [ftsCountRow] = yield* sql<{ readonly count: number }>`
               SELECT COUNT(*) AS count
               FROM factory_memory_fts
@@ -359,7 +380,7 @@ export const makeMemoryPurger = Effect.fn("MemoryPurger.make")(function* (
       actorId: input.actorId,
       projectId: input.projectId ?? txResult.purgedTargets[0]?.projectId ?? null,
       entityId: input.artifactId,
-      summary: `Purged artifact-linked decision memory for ${input.artifactId} (${txResult.purgedCount} rows removed; reason: ${trimmedReason})`,
+      summary: `Purged artifact-linked decision memory for ${input.artifactId} (${txResult.purgedCount} rows removed)`,
       payloadText: `memory_purge_artifact|${input.projectId ?? "global"}|${input.artifactId}|${input.actorId}|${trimmedReason}|${txResult.purgedCount}|${input.deletedAtMs}`,
       createdAtMs: input.deletedAtMs,
     });

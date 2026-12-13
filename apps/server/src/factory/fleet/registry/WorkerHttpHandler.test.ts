@@ -19,15 +19,18 @@ import * as Layer from "effect/Layer";
 import { makeFakeCheckpointStore } from "../../c1/fakes/FakeC1Ports.ts";
 import { C1WorkerHttpGateway } from "../../c1/ports/C1Gateways.ts";
 import { CheckpointPort } from "../../c1/ports/CheckpointPort.ts";
+import { SchedulerPort } from "../../c1/ports/SchedulerPort.ts";
 import { LeasePort } from "../../c1/ports/LeasePort.ts";
 import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
 import * as LeaseStore from "../leases/LeaseStore.ts";
+import * as FleetScheduler from "../scheduler/FleetScheduler.ts";
+import { runSchedulerMigrations } from "../scheduler/SchedulerMigrations.ts";
 import { runFleetMigrations } from "./FleetMigrations.ts";
 import * as WorkerAuthMiddleware from "./WorkerAuthMiddleware.ts";
 import * as WorkerHttpHandler from "./WorkerHttpHandler.ts";
 import * as WorkerRegistry from "./WorkerRegistry.ts";
 
-const makeTestLayer = (now: () => number) => {
+const makeTestLayer = (now: () => number, afterRead: () => void) => {
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
   const registry = WorkerRegistry.layerWith({ signingSecret: "http-test-secret", now }).pipe(
     Layer.provide(sqlite),
@@ -35,19 +38,25 @@ const makeTestLayer = (now: () => number) => {
   const leases = LeaseStore.layerWith({ now }).pipe(
     Layer.provide(Layer.mergeAll(sqlite, registry)),
   );
-  const checkpoints = Layer.succeed(CheckpointPort, makeFakeCheckpointStore({ now }).service);
+  const scheduler = FleetScheduler.liveLayer.pipe(Layer.provide(Layer.mergeAll(sqlite, registry)));
+  const store = makeFakeCheckpointStore({ now }).service;
+  const checkpoints = Layer.succeed(CheckpointPort, {
+    ...store,
+    readDiffBundle: (id) => store.readDiffBundle(id).pipe(Effect.tap(() => Effect.sync(afterRead))),
+  });
   const auth = WorkerAuthMiddleware.layer.pipe(Layer.provide(Layer.mergeAll(registry, leases)));
   const handler = WorkerHttpHandler.layer.pipe(
     Layer.provide(Layer.mergeAll(registry, leases, checkpoints, auth)),
   );
   const gateway = WorkerHttpHandler.gatewayLayer.pipe(Layer.provide(handler));
-  return Layer.mergeAll(sqlite, registry, leases, checkpoints, auth, handler, gateway);
+  return Layer.mergeAll(sqlite, registry, leases, checkpoints, auth, handler, gateway, scheduler);
 };
 
 it.effect(
   "handles checkin, lease-heartbeat, and fenced checkpoint PUT/GET routes with revocation and project ACL",
   () => {
     let currentMs = 1_700_000_000_000;
+    let readMs = 0;
     return Effect.gen(function* () {
       yield* runFleetMigrations();
       const registry = yield* WorkerRegistryPort;
@@ -141,19 +150,19 @@ it.effect(
 
       // 3. PUT /checkpoints/:checkpointId/bundle
       const diffText = "diff --git a/app.ts b/app.ts\n+export const ok = true;\n";
+      const putMetadata = {
+        projectId: projectAlpha,
+        requestId: "req:http-1",
+        runId: "run:http-1",
+        stepId,
+        attemptId,
+        sourceCommit: "abc1234",
+        dependencyLockHash: "a".repeat(64),
+        intentRevision: FactoryIntentRevision.make(1),
+        turnSummary: "Saved clean checkpoint before handoff",
+      };
       const putPayload = new TextEncoder().encode(
-        JSON.stringify({
-          projectId: projectAlpha,
-          requestId: "req:http-1",
-          runId: "run:http-1",
-          stepId,
-          attemptId,
-          sourceCommit: "abc1234",
-          dependencyLockHash: "a".repeat(64),
-          uncommittedDiffText: diffText,
-          intentRevision: FactoryIntentRevision.make(1),
-          turnSummary: "Saved clean checkpoint before handoff",
-        }),
+        JSON.stringify({ ...putMetadata, uncommittedDiffText: diffText }),
       );
 
       // Stale fence on PUT is rejected with 409.
@@ -166,6 +175,53 @@ it.effect(
       });
       assert.strictEqual(stalePut._tag, "Error");
       if (stalePut._tag === "Error") assert.strictEqual(stalePut.status, 409);
+
+      const concurrent = yield* leases.acquire({
+        ...lease,
+        requestId: FactoryRequestId.make("req:http-2"),
+        runId: FactoryRunId.make("run:http-2"),
+        slotId: SlotId.make("slot:2"),
+        ttlMs: 30_000,
+      });
+      assert.strictEqual(concurrent.fenceToken, lease.fenceToken);
+      const unscoped = yield* gateway.putCheckpointBundle({
+        checkpointId: FactoryCheckpointId.make("ckpt:ambiguous"),
+        authorizationHeader: `Bearer ${workerA.enrollmentToken}`,
+        workerIdHeader: workerA.worker.workerId,
+        leaseFenceHeader: String(lease.fenceToken),
+        body: new TextEncoder().encode(
+          JSON.stringify({
+            stepId,
+            attemptId,
+            sourceCommit: "abc1234",
+            dependencyLockHash: "a".repeat(64),
+            uncommittedDiffText: diffText,
+            intentRevision: FactoryIntentRevision.make(1),
+            turnSummary: "No request supplied",
+          }),
+        ),
+      });
+      assert.strictEqual(unscoped.status, 409);
+
+      const uploadEncoded = (id: string, encoded: string, plain?: string) =>
+        gateway.putCheckpointBundle({
+          checkpointId: FactoryCheckpointId.make(id),
+          authorizationHeader: `Bearer ${workerA.enrollmentToken}`,
+          workerIdHeader: workerA.worker.workerId,
+          leaseFenceHeader: String(lease.fenceToken),
+          body: new TextEncoder().encode(
+            JSON.stringify({
+              ...putMetadata,
+              uncommittedDiffBase64: encoded,
+              uncommittedDiffText: plain,
+            }),
+          ),
+        });
+      const encoded = Buffer.from(diffText).toString("base64");
+      const damaged = yield* uploadEncoded("ckpt:damaged", "%%%");
+      const conflicting = yield* uploadEncoded("ckpt:conflict", encoded, "different bytes");
+      const valid = yield* uploadEncoded("ckpt:valid", encoded);
+      assert.deepStrictEqual([damaged.status, conflicting.status, valid.status], [400, 400, 200]);
 
       // Valid active fence on PUT succeeds.
       const okPut = yield* gateway.putCheckpointBundle({
@@ -221,17 +277,22 @@ it.effect(
       }
 
       // Worker A with valid active lease token downloads exact bytes.
-      const okGet = yield* gateway.getCheckpointBundle({
+      const download = gateway.getCheckpointBundle({
         checkpointId,
         authorizationHeader: `Bearer ${workerA.enrollmentToken}`,
         workerIdHeader: workerA.worker.workerId,
         leaseTokenHeader: `${lease.leaseId}:${lease.fenceToken}`,
       });
+      const okGet = yield* download;
       assert.strictEqual(okGet._tag, "Bytes");
       if (okGet._tag === "Bytes") {
         assert.strictEqual(okGet.status, 200);
         assert.strictEqual(new TextDecoder().decode(okGet.bytes), diffText);
       }
+
+      readMs = 30_000;
+      const expiredGet = yield* download;
+      assert.strictEqual(expiredGet.status, 409);
 
       // Revoking Worker A immediately returns 403 worker_revoked on checkin, heartbeat, GET, and PUT.
       yield* registry.revoke(workerA.worker.workerId, "Revoked mid-step");
@@ -270,22 +331,45 @@ it.effect(
       if (wipeRes._tag === "Json") assert.strictEqual(wipeRes.status, 200);
 
       // R2-S2-01: Active Worker B can acquire and release a lease via HTTP handlers.
-      const acquiredRes = yield* handler.handleAcquireLease({
+      yield* runSchedulerMigrations();
+      const scheduler = yield* SchedulerPort;
+      const checkIn = registry.checkIn({
         workerId: workerB.worker.workerId,
-        authorizationHeader: `Bearer ${workerB.enrollmentToken}`,
-        body: {
-          projectId: projectBeta,
-          requestId: "req:http-acquire",
-          runId: "run:http-acquire",
-          stepId: "step:implement",
-          attemptId: "att:http-acquire",
-          slotId: "slot:b:1",
-          poolKind: "headless",
-          emitterId: "emit:b",
-          emitterEpoch: 1,
-          ttlMs: 30_000,
-        },
+        bearerToken: workerB.enrollmentToken,
       });
+      yield* checkIn;
+      const acquire = (slotId: string) =>
+        handler.handleAcquireLease({
+          workerId: workerB.worker.workerId,
+          authorizationHeader: `Bearer ${workerB.enrollmentToken}`,
+          body: {
+            projectId: projectBeta,
+            requestId: "req:http-acquire",
+            runId: "run:http-acquire",
+            stepId: "step:implement",
+            attemptId: "att:http-acquire",
+            slotId,
+            poolKind: "headless",
+            emitterId: "emit:b",
+            emitterEpoch: 1,
+            ttlMs: 30_000,
+          },
+        });
+      assert.strictEqual((yield* acquire("slot:b:1")).status, 409);
+      const placement = yield* scheduler.requestSlot({
+        projectId: projectBeta,
+        requestId: FactoryRequestId.make("req:http-acquire"),
+        runId: FactoryRunId.make("run:http-acquire"),
+        stepId: FactoryStepId.make("step:implement"),
+        requiredPool: "headless",
+        requiredCapabilities: ["os.macos"],
+        nowMs: currentMs,
+      });
+      if (placement._tag !== "Assigned") return assert.fail("expected live worker B");
+      currentMs += 60_001;
+      assert.strictEqual((yield* acquire(placement.slot.slotId)).status, 409);
+      yield* checkIn;
+      const acquiredRes = yield* acquire(placement.slot.slotId);
       assert.strictEqual(acquiredRes._tag, "Json");
       if (acquiredRes._tag === "Json") {
         assert.strictEqual(acquiredRes.status, 200);
@@ -300,6 +384,15 @@ it.effect(
         assert.strictEqual(releasedRes._tag, "Json");
         if (releasedRes._tag === "Json") assert.strictEqual(releasedRes.status, 200);
       }
-    }).pipe(Effect.provide(makeTestLayer(() => currentMs)));
+    }).pipe(
+      Effect.provide(
+        makeTestLayer(
+          () => currentMs,
+          () => {
+            currentMs += readMs;
+          },
+        ),
+      ),
+    );
   },
 );

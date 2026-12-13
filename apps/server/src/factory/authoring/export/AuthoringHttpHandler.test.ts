@@ -17,7 +17,7 @@ import * as Layer from "effect/Layer";
 
 import * as EnvironmentAuth from "../../../auth/EnvironmentAuth.ts";
 import * as ServerHttp from "../../../http.ts";
-import { makeFakeAuthoringAcl } from "../../d/fakes/FakeDPorts.ts";
+import { makeFakeAuthoringAcl, makeFakeWorkflowDefinitionStore } from "../../d/fakes/FakeDPorts.ts";
 import { WorkflowDefinitionStorePort } from "../../d/ports/WorkflowDefinitionStorePort.ts";
 import { layerWith as draftStoreLayerWith } from "../drafts/DraftStore.ts";
 import { runAuthoringMigrations } from "../registry/AuthoringMigrations.ts";
@@ -78,6 +78,54 @@ const makeAuthLayer = (subject: string) => {
 };
 
 describe("AuthoringHttpHandler & exportCommand (D-1 / D-10)", () => {
+  it.effect("refuses ambiguous selectors and unsafe publication versions", () =>
+    Effect.gen(function* () {
+      const flags = ["-p", PROJECT_A, "-w", WF_ID, "-v"];
+      for (const args of [
+        ["9007199254740993"],
+        ["1", "--project", "other"],
+        ["1", "--workflow", "other"],
+        ["1", "-f", "json", "--format", "yaml"],
+      ]) {
+        const error = yield* Effect.flip(parseExportCommandArgs([...flags, ...args]));
+        assert.strictEqual(error.reason, "invalid_input");
+      }
+    }),
+  );
+
+  it.effect("checks the embedded project, digest and UTF-8 byte limit before download", () =>
+    Effect.gen(function* () {
+      const input = {
+        projectId: PROJECT_A,
+        workflowId: WF_ID,
+        version: 1,
+        format: "json" as const,
+      };
+      const definition = makeExportWorkflow();
+      const foreign = { ...definition, projectId: ProjectId.make("other") };
+      for (const [data, signed, reason] of [
+        [foreign, foreign, "store"],
+        [{ ...definition, name: "changed" }, definition, "store"],
+        [{ ...definition, description: "é".repeat(530000) }, definition, "invalid_input"],
+      ] as const) {
+        const store = WorkflowDefinitionStorePort.of({
+          ...makeFakeWorkflowDefinitionStore().service,
+          exportCanonical: () =>
+            Effect.succeed({
+              ...input,
+              content: JSON.stringify(data),
+              canonicalSha256: canonicalDefinitionSha256(signed),
+            }),
+        });
+        const error = yield* exportWorkflowCanonical(input).pipe(
+          Effect.provideService(WorkflowDefinitionStorePort, store),
+          Effect.flip,
+        );
+        assert.strictEqual(error.reason, reason);
+      }
+    }),
+  );
+
   it.effect(
     "enforces 403 authoring_forbidden for PM HTTP export sessions and returns canonical JSON/YAML for admin sessions",
     () =>

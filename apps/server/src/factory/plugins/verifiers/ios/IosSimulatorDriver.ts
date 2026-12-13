@@ -17,7 +17,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import { LSOF_BIN, lsofListenerArgs, singleListenerPid } from "../MobileBuild.ts";
 import { isAllowedToolPath } from "../presets/PresetLoader.ts";
+import {
+  framesOverlap,
+  innermostScreenText,
+  underLaterLayers,
+  type ScreenText,
+} from "../VerifierAssertions.ts";
 import { MINIMAL_PNG_BYTES } from "../web/WebBrowserDriver.ts";
 
 export class IosSimulatorDriverError extends Schema.TaggedError<IosSimulatorDriverError>()(
@@ -44,6 +51,17 @@ export interface IosAccessibilityNode {
   readonly enabled: boolean;
   readonly visible: boolean;
   readonly testId?: string;
+  /** Screen position in points, as the accessibility bridge reported it. */
+  readonly frame?: IosFrame;
+  /** Visible in the tree, but a later view drawn on top may cover it, so it is not judged shown. */
+  readonly underLayer?: boolean;
+}
+
+export interface IosFrame {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
 }
 
 export interface IosSimulatorObservation {
@@ -53,11 +71,22 @@ export interface IosSimulatorObservation {
   readonly activeScreen: string;
   readonly visibleTexts: ReadonlyArray<string>;
   readonly accessibilityTree: ReadonlyArray<IosAccessibilityNode>;
-  readonly crashReports: ReadonlyArray<string>;
-  readonly consoleErrors: ReadonlyArray<string>;
-  readonly layoutIssues: ReadonlyArray<string>;
+  /** Each list is null when it could not be read on this run, never an empty "clean" list. */
+  readonly crashReports: ReadonlyArray<string> | null;
+  readonly consoleErrors: ReadonlyArray<string> | null;
+  readonly layoutIssues: ReadonlyArray<string> | null;
   readonly screenshotPng: Uint8Array;
   readonly assertionsExecuted?: number;
+  /** The bundle id of the app in front, as the device reported it; null or absent when not read. */
+  readonly foregroundBundleId?: string | null;
+  /** Whether the app's process was running when checked; null or absent when not read. */
+  readonly appProcessAlive?: boolean | null;
+  /** How long after the screen was read crash reports were scanned again; absent when not rescanned. */
+  readonly crashSettleMs?: number;
+  /** Why the screen read cannot be tied to this simulator's launch of the app; absent when it can. */
+  readonly unboundScreen?: string;
+  /** Where each visible text sits on screen, for review marks; absent when the bridge gave no frames. */
+  readonly screenText?: ScreenText;
 }
 
 export interface IosSimulatorInspectInput {
@@ -92,6 +121,8 @@ export interface IosSimulatorSession {
 export interface OpenIosSimulatorSessionInput {
   readonly preset: IosVerifierPresetConfig;
   readonly timeoutMs: number;
+  /** The process that held the preset's wdaPort when the build began. */
+  readonly wdaListenerPid?: number | undefined;
 }
 
 /**
@@ -274,19 +305,19 @@ const extractCrashSummary = (fileName: string, content: string): string => {
 /**
  * Scans macOS DiagnosticReports (`~/Library/Logs/DiagnosticReports` by default) for `.ips` and
  * `.crash` crash logs matching the target app bundle/process modified on or after `sinceMs`.
+ * Null when the folder cannot be read, so a missed crash never reads as none.
  */
-export const scanIosCrashReports = (input: ScanIosCrashReportsInput): ReadonlyArray<string> => {
+export const scanIosCrashReports = (
+  input: ScanIosCrashReportsInput,
+): ReadonlyArray<string> | null => {
   const dir =
     input.diagnosticReportsDir ??
     NodePath.join(NodeOS.homedir(), "Library", "Logs", "DiagnosticReports");
-  if (!NodeFS.existsSync(dir)) {
-    return [];
-  }
   let entries: ReadonlyArray<NodeFS.Dirent>;
   try {
     entries = NodeFS.readdirSync(dir, { withFileTypes: true });
   } catch {
-    return [];
+    return null;
   }
 
   const candidates: Array<{
@@ -349,28 +380,51 @@ export interface ParsedAxSnapshot {
   readonly activeScreen: string;
   readonly visibleTexts: ReadonlyArray<string>;
   readonly accessibilityTree: ReadonlyArray<IosAccessibilityNode>;
-  readonly consoleErrors: ReadonlyArray<string>;
-  readonly layoutIssues: ReadonlyArray<string>;
+  readonly consoleErrors: ReadonlyArray<string> | null;
+  readonly layoutIssues: ReadonlyArray<string> | null;
   readonly screenshotPng: Uint8Array | null;
+  readonly screenText?: ScreenText;
 }
 
-const toAccessibilityNode = (raw: unknown): IosAccessibilityNode | null => {
-  if (raw === null || typeof raw !== "object") return null;
-  const obj = raw as Record<string, unknown>;
+// Bridges spell flags as booleans, 1/0 or "1"/"0" (WebDriverAgent's isVisible and isEnabled).
+const flagOf = (value: unknown) =>
+  value === undefined
+    ? undefined
+    : value === true || value === 1 || value === "true" || value === "1";
+
+// agent-device and WebDriverAgent give `rect` as an object; WebDriverAgent's `frame` is "{{x, y}, {w, h}}".
+const frameOf = (obj: Record<string, unknown>): IosFrame | undefined => {
+  const raw = obj["rect"] ?? obj["frame"];
+  const parts =
+    typeof raw === "string"
+      ? /^\{\{(-?[\d.]+), (-?[\d.]+)\}, \{([\d.]+), ([\d.]+)\}\}$/.exec(raw)?.slice(1).map(Number)
+      : raw !== null && typeof raw === "object"
+        ? ["x", "y", "width", "height"].map((key) => (raw as Record<string, unknown>)[key])
+        : undefined;
+  if (!parts?.every((part) => typeof part === "number" && Number.isFinite(part))) return undefined;
+  const [x, y, width, height] = parts as Array<number>;
+  return width! >= 0 && height! >= 0 ? { x: x!, y: y!, width: width!, height: height! } : undefined;
+};
+
+const toAccessibilityNode = (
+  obj: Record<string, unknown>,
+  parentVisible: boolean,
+  screen?: IosFrame,
+): IosAccessibilityNode => {
   const role =
     typeof obj["role"] === "string"
       ? obj["role"]
       : typeof obj["type"] === "string"
         ? obj["type"]
         : "unknown";
+  // WebDriverAgent's `name` is the accessibility identifier when one is set (an RN testID), so it
+  // is never read as displayed text.
   const label =
     typeof obj["label"] === "string"
       ? obj["label"]
-      : typeof obj["name"] === "string"
-        ? obj["name"]
-        : typeof obj["title"] === "string"
-          ? obj["title"]
-          : "";
+      : typeof obj["title"] === "string"
+        ? obj["title"]
+        : "";
   const value =
     typeof obj["value"] === "string" && obj["value"].length > 0
       ? obj["value"]
@@ -378,13 +432,24 @@ const toAccessibilityNode = (raw: unknown): IosAccessibilityNode | null => {
         ? String(obj["value"])
         : undefined;
   const testId =
-    typeof obj["testId"] === "string" && obj["testId"].length > 0
-      ? obj["testId"]
-      : typeof obj["identifier"] === "string" && obj["identifier"].length > 0
-        ? obj["identifier"]
-        : undefined;
-  const enabled = typeof obj["enabled"] === "boolean" ? obj["enabled"] : true;
-  const visible = typeof obj["visible"] === "boolean" ? obj["visible"] : true;
+    [obj["testId"], obj["identifier"], obj["rawIdentifier"]].find(
+      (id): id is string => typeof id === "string" && id.length > 0,
+    ) ??
+    (typeof obj["name"] === "string" && obj["name"].length > 0 && obj["name"] !== label
+      ? obj["name"]
+      : undefined);
+  const enabled = flagOf(obj["enabled"] ?? obj["isEnabled"]) ?? true;
+  const frame = frameOf(obj);
+  // Text laid out off screen (scrolled away) is in the tree but not in front of the user.
+  // Text another view covers, or that a tap cannot reach, is not in front of the user either.
+  const covered =
+    obj["coveredBy"] !== undefined && obj["coveredBy"] !== null && obj["coveredBy"] !== "";
+  const visible =
+    parentVisible &&
+    (flagOf(obj["visible"] ?? obj["isVisible"]) ?? true) &&
+    flagOf(obj["hittable"] ?? obj["isHittable"]) !== false &&
+    !covered &&
+    (!frame || !screen || framesOverlap(frame, screen));
   return {
     role,
     label,
@@ -392,27 +457,129 @@ const toAccessibilityNode = (raw: unknown): IosAccessibilityNode | null => {
     enabled,
     visible,
     ...(testId !== undefined ? { testId } : {}),
+    ...(frame !== undefined ? { frame } : {}),
   };
 };
 
-const flattenAccessibilityNodes = (raw: unknown, out: Array<IosAccessibilityNode>): void => {
+const BUTTON_ROLE = /^(?:XCUIElementType|AX)?Button$/i;
+
+const screenTextOf = (
+  nodes: ReadonlyArray<{ readonly node: IosAccessibilityNode; readonly parent: number }>,
+  screen: IosFrame | undefined,
+) =>
+  innermostScreenText(
+    nodes.map(({ node, parent }) => ({
+      text: [...new Set([node.label.trim(), node.value?.trim() ?? ""])].filter(Boolean).join(" "),
+      visible: node.visible,
+      parent,
+      frame: node.frame,
+      button: BUTTON_ROLE.test(node.role) ? node.label.trim() : undefined,
+    })),
+    screen,
+  );
+
+// The screen is the bridge's measured viewport, or the frame of the root application or window.
+const screenOf = (parsed: Record<string, unknown>, roots: unknown): IosFrame | undefined => {
+  const viewport = frameOf({ rect: { x: 0, y: 0, ...(parsed["viewport"] as object) } });
+  if (viewport && viewport.width > 0 && viewport.height > 0) return viewport;
+  const first = Array.isArray(roots) ? roots[0] : roots;
+  if (first === null || typeof first !== "object") return undefined;
+  const root = first as Record<string, unknown>;
+  const role = String(root["role"] ?? root["type"] ?? "");
+  return /Application|Window/i.test(role) ? frameOf(root) : undefined;
+};
+
+interface FlattenState {
+  readonly placed: Array<{ node: IosAccessibilityNode; parent: number }>;
+  readonly byIndex: Map<number, number>;
+  readonly screen: IosFrame | undefined;
+}
+
+const flattenAccessibilityNodes = (
+  raw: unknown,
+  state: FlattenState,
+  parentVisible = true,
+  parent = -1,
+): void => {
   if (Array.isArray(raw)) {
-    for (const item of raw) flattenAccessibilityNodes(item, out);
+    for (const item of raw) flattenAccessibilityNodes(item, state, parentVisible, parent);
     return;
   }
   if (raw === null || typeof raw !== "object") return;
   const obj = raw as Record<string, unknown>;
-  const node = toAccessibilityNode(obj);
-  if (
-    node !== null &&
-    (node.label.length > 0 || node.value !== undefined || node.role !== "unknown")
-  ) {
-    out.push(node);
-  }
+  const node = toAccessibilityNode(obj, parentVisible, state.screen);
+  // agent-device lists nodes flat, naming each one's parent by index.
+  const listedParent =
+    typeof obj["parentIndex"] === "number" ? state.byIndex.get(obj["parentIndex"]) : undefined;
+  const at = state.placed.push({ node, parent: listedParent ?? parent }) - 1;
+  if (typeof obj["index"] === "number") state.byIndex.set(obj["index"], at);
   const children = obj["children"];
   if (Array.isArray(children)) {
-    for (const child of children) flattenAccessibilityNodes(child, out);
+    for (const child of children) flattenAccessibilityNodes(child, state, node.visible, at);
   }
+};
+
+const MODAL_ROLE = /^(?:XCUIElementType|AX)?(?:Alert|Sheet)$/i;
+
+// An alert or sheet covers whatever lies under it outside its own subtree.
+const coverUnderModals = (placed: FlattenState["placed"]) => {
+  const within = (index: number, ancestor: number) => {
+    for (let at = index; at >= 0; at = placed[at]!.parent) if (at === ancestor) return true;
+    return false;
+  };
+  const modals = placed.flatMap(({ node }, index) =>
+    node.visible && node.frame && MODAL_ROLE.test(node.role) ? [{ index, frame: node.frame }] : [],
+  );
+  const covered = new Set<number>();
+  // Parents come first, so a node with no position follows its parent's fate.
+  placed.forEach((entry, index) => {
+    const { node } = entry;
+    if (!node.visible) return;
+    const outside = modals.filter(
+      (modal) => !within(index, modal.index) && !within(modal.index, index),
+    );
+    if (outside.length === 0) return;
+    if (
+      node.frame
+        ? outside.some((modal) => framesOverlap(node.frame!, modal.frame))
+        : covered.has(entry.parent)
+    ) {
+      entry.node = { ...node, visible: false };
+      covered.add(index);
+    } else if (!node.frame) entry.node = { ...node, underLayer: true };
+  });
+};
+
+const CONTENT_ROLE = /(?:Image|Icon|ActivityIndicator|ProgressIndicator)$/i;
+
+const markUnderLaterLayers = (placed: FlattenState["placed"], screen: IosFrame | undefined) => {
+  const layered = underLaterLayers(
+    placed.map(({ node, parent }) => {
+      const text = `${node.label} ${node.value ?? ""}`.trim();
+      return {
+        parent,
+        visible: node.visible,
+        frame: node.frame,
+        text,
+        content: text !== "" || CONTENT_ROLE.test(node.role),
+      };
+    }),
+    screen,
+  );
+  for (const index of layered) placed[index]!.node = { ...placed[index]!.node, underLayer: true };
+};
+
+const flattenTree = (parsed: Record<string, unknown>, roots: unknown) => {
+  const screen = screenOf(parsed, roots);
+  const state: FlattenState = { placed: [], byIndex: new Map(), screen };
+  flattenAccessibilityNodes(roots, state);
+  coverUnderModals(state.placed);
+  markUnderLaterLayers(state.placed, screen);
+  const nodes = state.placed
+    .map(({ node }) => node)
+    .filter((node) => node.label.length > 0 || node.value !== undefined || node.role !== "unknown");
+  const screenText = screenTextOf(state.placed, screen);
+  return { nodes, ...(screenText ? { screenText } : {}) };
 };
 
 /**
@@ -421,16 +588,18 @@ const flattenAccessibilityNodes = (raw: unknown, out: Array<IosAccessibilityNode
  */
 export const parseAxSnapshotJson = (rawJson: string): ParsedAxSnapshot => {
   const parsed = JSON.parse(rawJson) as Record<string, unknown>;
-  const nodes: Array<IosAccessibilityNode> = [];
-  if (Array.isArray(parsed["nodes"])) {
-    flattenAccessibilityNodes(parsed["nodes"], nodes);
-  } else if (Array.isArray(parsed["accessibilityTree"])) {
-    flattenAccessibilityNodes(parsed["accessibilityTree"], nodes);
-  } else if (parsed["tree"] !== undefined) {
-    flattenAccessibilityNodes(parsed["tree"], nodes);
-  } else if (parsed["value"] !== undefined && typeof parsed["value"] === "object") {
-    flattenAccessibilityNodes(parsed["value"], nodes);
-  }
+  const { nodes, screenText } = flattenTree(
+    parsed,
+    Array.isArray(parsed["nodes"])
+      ? parsed["nodes"]
+      : Array.isArray(parsed["accessibilityTree"])
+        ? parsed["accessibilityTree"]
+        : parsed["tree"] !== undefined
+          ? parsed["tree"]
+          : parsed["value"] !== undefined && typeof parsed["value"] === "object"
+            ? parsed["value"]
+            : [],
+  );
 
   const explicitTexts = Array.isArray(parsed["visibleTexts"])
     ? parsed["visibleTexts"].filter(
@@ -451,12 +620,13 @@ export const parseAxSnapshotJson = (rawJson: string): ParsedAxSnapshot => {
         ? parsed["screen"].trim()
         : "Unknown";
 
+  // A bridge that sends no console or layout list did not read one.
   const consoleErrors = Array.isArray(parsed["consoleErrors"])
     ? parsed["consoleErrors"].filter((item): item is string => typeof item === "string")
-    : [];
+    : null;
   const layoutIssues = Array.isArray(parsed["layoutIssues"])
     ? parsed["layoutIssues"].filter((item): item is string => typeof item === "string")
-    : [];
+    : null;
   const screenshotPng =
     typeof parsed["screenshotBase64"] === "string" && parsed["screenshotBase64"].trim().length > 0
       ? new Uint8Array(Buffer.from(parsed["screenshotBase64"], "base64"))
@@ -469,15 +639,14 @@ export const parseAxSnapshotJson = (rawJson: string): ParsedAxSnapshot => {
     consoleErrors,
     layoutIssues,
     screenshotPng,
+    ...(screenText ? { screenText } : {}),
   };
 };
 
 /** Parses WebDriverAgent `/source?format=json` output into a flat accessibility tree + visible texts. */
 export const parseWdaSourceTree = (rawJson: string): ParsedAxSnapshot => {
   const parsed = JSON.parse(rawJson) as Record<string, unknown>;
-  const root = parsed["value"] ?? parsed;
-  const nodes: Array<IosAccessibilityNode> = [];
-  flattenAccessibilityNodes(root, nodes);
+  const { nodes, screenText } = flattenTree(parsed, parsed["value"] ?? parsed);
   const visibleTexts = Array.from(
     new Set(
       nodes
@@ -492,15 +661,99 @@ export const parseWdaSourceTree = (rawJson: string): ParsedAxSnapshot => {
       node.role.toLowerCase().includes("navigationbar") ||
       node.role.toLowerCase().includes("window"),
   );
+  // WebDriverAgent never reads console output or layout problems.
   return {
-    activeScreen: navNode?.label || "Application",
+    activeScreen: navNode?.label || navNode?.testId || "Application",
     visibleTexts,
     accessibilityTree: nodes,
-    consoleErrors: [],
-    layoutIssues: [],
+    consoleErrors: null,
+    layoutIssues: null,
     screenshotPng: null,
+    ...(screenText ? { screenText } : {}),
   };
 };
+
+// The PID column of `launchctl list` rows naming the app; null when the output is not that table.
+const launchctlAppPids = (output: string, bundleId: string): ReadonlyArray<string> | null => {
+  const [header = "", ...rows] = output.split(/\r?\n/);
+  if (!/^PID\s+Status\s+Label$/.test(header.trim())) return null;
+  return rows
+    .map((row) => row.trim().split(/\s+/))
+    .filter((columns) => columns[2]?.startsWith(`UIKitApplication:${bundleId}[`))
+    .map((columns) => columns[0] ?? "")
+    .filter((pid) => /^\d+$/.test(pid));
+};
+
+/**
+ * Whether `launchctl list` inside the simulator shows the app running. It prints
+ * "PID\tStatus\tLabel" rows, one `UIKitApplication:<bundle id>[...]` per launch, with "-" for an
+ * old launch with no process. Null when the output is not that table, or when two launches run.
+ */
+export const parseLaunchctlAppAlive = (output: string, bundleId: string): boolean | null => {
+  const pids = launchctlAppPids(output, bundleId);
+  return pids === null || pids.length > 1 ? null : pids.length === 1;
+};
+
+/** The app's process id in `launchctl list` inside the simulator; null unless exactly one runs. */
+export const parseLaunchctlAppPid = (output: string, bundleId: string): number | null => {
+  const pids = launchctlAppPids(output, bundleId);
+  return pids?.length === 1 ? Number(pids[0]) : null;
+};
+
+// WebDriverAgent `/wda/activeAppInfo` answers `{ value: { bundleId, pid, name } }`.
+const wdaActiveApp = (
+  response: { readonly status: number; readonly body: string } | null,
+): { readonly bundleId: string | null; readonly pid: number | null } => {
+  if (response === null || response.status < 200 || response.status >= 300)
+    return { bundleId: null, pid: null };
+  try {
+    const value = (JSON.parse(response.body) as { value?: { bundleId?: unknown; pid?: unknown } })
+      .value;
+    const pid = value?.pid;
+    return {
+      bundleId:
+        typeof value?.bundleId === "string" && BUNDLE_ID_RE.test(value.bundleId)
+          ? value.bundleId
+          : null,
+      pid: typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null,
+    };
+  } catch {
+    return { bundleId: null, pid: null };
+  }
+};
+
+type WdaActiveApp = ReturnType<typeof wdaActiveApp>;
+
+// Simulator apps are host processes, so a pid names one launch on one simulator. WebDriverAgent
+// listens on a shared port and may be attached to any simulator; the app it reads before and
+// after the screen must be the same process, and this simulator's.
+const wdaBinding = (
+  udid: string,
+  before: WdaActiveApp,
+  after: WdaActiveApp,
+  simulatorPid: number | null,
+) =>
+  before.pid === null || after.pid === null
+    ? `WebDriverAgent did not report the process of the app in front, so its screen could not be tied to simulator ${udid} and was not checked.`
+    : before.pid !== after.pid || before.bundleId !== after.bundleId
+      ? `The app in front changed while WebDriverAgent read the screen (process ${before.pid}, then ${after.pid}), so the screen was not checked.`
+      : simulatorPid === null
+        ? `The app's process on simulator ${udid} could not be read, so WebDriverAgent's screen could not be tied to it and was not checked.`
+        : after.pid !== simulatorPid
+          ? `WebDriverAgent showed process ${after.pid}, but the app on simulator ${udid} is process ${simulatorPid}, so the screen came from another simulator or another launch and was not checked.`
+          : undefined;
+
+// A WebDriverAgent the build could have started may report any screen.
+const wdaListenerBinding = (
+  port: number,
+  recorded: number | undefined,
+  seen: ReadonlyArray<number | null>,
+) =>
+  recorded === undefined
+    ? `WebDriverAgent was not running on port ${port} before the build, so the screen it reports could come from the build and was not checked. Start WebDriverAgent before verification.`
+    : seen.find((pid) => pid !== recorded) !== undefined
+      ? `WebDriverAgent's listener changed during the build: process ${recorded} held port ${port} before it, ${seen.find((pid) => pid !== recorded) ?? "none or several"} when the screen was read, so the screen was not checked.`
+      : undefined;
 
 export interface IosAxBridgeConfig {
   /** Accessibility bridge kind: "agent_device", "ax_cli", or "wda" (WebDriverAgent HTTP). */
@@ -531,7 +784,9 @@ export interface SimctlIosSimulatorDriverOptions {
   /** Injectable HTTP fetcher for WebDriverAgent bridge tests. */
   readonly fetchHttp?: IosHttpJsonFetcher;
   /** Injectable crash report scanner for deterministic tests. */
-  readonly scanCrashReports?: (input: ScanIosCrashReportsInput) => ReadonlyArray<string>;
+  readonly scanCrashReports?: (input: ScanIosCrashReportsInput) => ReadonlyArray<string> | null;
+  /** How long to wait after reading the screen before scanning for crashes again (default 2000). */
+  readonly crashSettleMs?: number;
   /** Injectable clock for crash-report timestamp filtering. */
   readonly nowMs?: () => number;
 }
@@ -552,6 +807,21 @@ const decodeShotJsonBody = Schema.decodeSync(Schema.fromJsonString(Schema.Unknow
  * Real local `xcrun simctl` + AX bridge simulator driver with DC clean-state reset discipline,
  * `.ips`/`.crash` scanning, and fail-closed `driver_unavailable` when no AX bridge is configured.
  */
+// `simctl list devices -j` answers `{ devices: { <runtime>: [{ udid, name, state }] } }`.
+const simulatorNameOf = (json: string, udid: string): string | null => {
+  try {
+    const { devices } = JSON.parse(json) as {
+      devices?: Record<string, ReadonlyArray<{ udid?: unknown; name?: unknown }>>;
+    };
+    const device = Object.values(devices ?? {})
+      .flat()
+      .find((entry) => entry.udid === udid);
+    return typeof device?.name === "string" ? device.name : null;
+  } catch {
+    return null;
+  }
+};
+
 export const makeSimctlIosSimulatorDriver = (
   options?: SimctlIosSimulatorDriverOptions,
 ): IosSimulatorDriver["Service"] => {
@@ -560,11 +830,13 @@ export const makeSimctlIosSimulatorDriver = (
   const crashScanner = options?.scanCrashReports ?? scanIosCrashReports;
   // @effect-diagnostics-next-line globalDate:off -- Synchronous timestamp provider injected for diagnostic crash-report cutoff.
   const nowMs = options?.nowMs ?? (() => Date.now());
+  const crashSettleMs = options?.crashSettleMs ?? 2_000;
 
   return {
     openSession: Effect.fn("IosSimulatorDriver.simctl.openSession")(function* ({
       preset,
       timeoutMs,
+      wdaListenerPid,
     }) {
       yield* validateIosLaunchUrl(preset.launchUrl, preset.appLinkSchemes);
       const xcrunBin = preset.toolPaths?.["xcrun"] ?? "xcrun";
@@ -585,8 +857,26 @@ export const makeSimctlIosSimulatorDriver = (
         return yield* new IosSimulatorDriverError({
           reason: "boot_failed",
           message:
-            'iOS Simulator driver requires an explicit preset.simulatorUdid (implicit "booted" target is refused by default).',
+            'No device configured: the preset names no simulatorUdid (the implicit "booted" simulator is refused), so no simulator was touched.',
         });
+      }
+      // A UDID can be pasted from another machine or a deleted device; the name says which it is.
+      if (preset.simulatorDeviceName !== undefined) {
+        const listed = yield* Effect.promise(() =>
+          execCommand(xcrunBin, ["simctl", "list", "devices", "-j"], { timeoutMs }).catch(
+            () => null,
+          ),
+        );
+        const name =
+          listed !== null && listed.exitCode === 0 ? simulatorNameOf(listed.stdout, udid) : null;
+        if (name !== preset.simulatorDeviceName)
+          return yield* new IosSimulatorDriverError({
+            reason: "boot_failed",
+            message:
+              name === null
+                ? `Simulator ${udid} was not found, so it may not be the preset's ${preset.simulatorDeviceName}; nothing was erased or uninstalled.`
+                : `Simulator ${udid} is ${name}, not the preset's ${preset.simulatorDeviceName}, so nothing was erased or uninstalled.`,
+          });
       }
 
       const runSimctl = async (
@@ -623,10 +913,25 @@ export const makeSimctlIosSimulatorDriver = (
           }),
       });
 
+      // WebDriverAgent comes from the preset as a port, so it is always on this host.
+      const wdaPort = preset.wdaPort;
+      const wdaPortRefusal =
+        options?.axBridge === undefined &&
+        wdaPort !== undefined &&
+        !(Number.isInteger(wdaPort) && wdaPort >= 1024 && wdaPort <= 65535)
+          ? `The preset's wdaPort ${wdaPort} is not a port from 1024 to 65535, so WebDriverAgent was not reached.`
+          : null;
+      // Only the preset's own port is tied to the WebDriverAgent that ran before the build.
+      const wdaPortListened =
+        options?.axBridge === undefined && wdaPort !== undefined && wdaPortRefusal === null
+          ? wdaPort
+          : undefined;
       const resolvedAxBridge: IosAxBridgeConfig | null = (() => {
         if (options?.axBridge !== undefined) {
           return options.axBridge;
         }
+        if (wdaPort !== undefined && wdaPortRefusal === null)
+          return { kind: "wda", wdaUrl: `http://127.0.0.1:${wdaPort}` };
         const argentPath = preset.toolPaths?.["argent"];
         if (argentPath !== undefined && isAllowedToolPath("argent", argentPath)) {
           return { kind: "agent_device", binary: argentPath };
@@ -685,10 +990,7 @@ export const makeSimctlIosSimulatorDriver = (
         );
         try {
           await runSimctl(["io", udid, "screenshot", "--type=png", tmpFile]);
-          if (NodeFS.existsSync(tmpFile)) {
-            return new Uint8Array(NodeFS.readFileSync(tmpFile));
-          }
-          return MINIMAL_PNG_BYTES;
+          return new Uint8Array(NodeFS.readFileSync(tmpFile));
         } finally {
           try {
             NodeFS.rmSync(tmpFile, { force: true });
@@ -697,6 +999,36 @@ export const makeSimctlIosSimulatorDriver = (
           }
         }
       };
+
+      const scanCrashesSinceLaunch = (bundleId: string) =>
+        crashScanner({
+          ...(options?.diagnosticReportsDir !== undefined
+            ? { diagnosticReportsDir: options.diagnosticReportsDir }
+            : {}),
+          bundleId,
+          sinceMs: launchedAtMs,
+        });
+
+      // After the screen is read: settle so a crash report has time to land, then read whether
+      // the app still runs and scan for crashes again.
+      const readAfterScreen = Effect.fn("IosSimulatorDriver.simctl.readAfterScreen")(function* (
+        bundleId: string,
+        before: ReadonlyArray<string> | null,
+      ) {
+        if (crashSettleMs > 0) yield* Effect.sleep(crashSettleMs);
+        const listed = yield* Effect.promise(() =>
+          execCommand(xcrunBin, ["simctl", "spawn", udid, "launchctl", "list"], {
+            timeoutMs,
+          }).catch(() => null),
+        );
+        const after = scanCrashesSinceLaunch(bundleId);
+        const readable = listed !== null && listed.exitCode === 0;
+        return {
+          appPid: readable ? parseLaunchctlAppPid(listed.stdout, bundleId) : null,
+          appProcessAlive: readable ? parseLaunchctlAppAlive(listed.stdout, bundleId) : null,
+          crashReports: after === null ? null : Array.from(new Set([...(before ?? []), ...after])),
+        };
+      });
 
       const session: IosSimulatorSession = {
         simulatorUdid: udid,
@@ -780,17 +1112,16 @@ export const makeSimctlIosSimulatorDriver = (
         }),
 
         inspect: Effect.fn("IosSimulatorDriver.simctl.inspect")(function* (inspectInput) {
-          const detectedCrashes = crashScanner({
-            ...(options?.diagnosticReportsDir !== undefined
-              ? { diagnosticReportsDir: options.diagnosticReportsDir }
-              : {}),
-            bundleId: inspectInput.bundleId,
-            sinceMs: launchedAtMs,
-          });
+          const detectedCrashes = scanCrashesSinceLaunch(inspectInput.bundleId);
 
+          if (wdaPortRefusal !== null)
+            return yield* new IosSimulatorDriverError({
+              reason: "driver_unavailable",
+              message: wdaPortRefusal,
+            });
           if (resolvedAxBridge === null) {
             const crashSuffix =
-              detectedCrashes.length > 0
+              detectedCrashes !== null && detectedCrashes.length > 0
                 ? ` Detected crash report(s): ${detectedCrashes.join("; ")}.`
                 : "";
             return yield* new IosSimulatorDriverError({
@@ -809,6 +1140,22 @@ export const makeSimctlIosSimulatorDriver = (
             }
             const parsed = yield* Effect.tryPromise({
               try: async () => {
+                const activeApp = async () =>
+                  wdaActiveApp(
+                    await fetchHttp(`${baseUrl}/wda/activeAppInfo`, timeoutMs).catch(() => null),
+                  );
+                const listener = async () =>
+                  wdaPortListened === undefined
+                    ? null
+                    : singleListenerPid(
+                        (
+                          await execCommand(LSOF_BIN, lsofListenerArgs(wdaPortListened), {
+                            timeoutMs,
+                          }).catch(() => null)
+                        )?.stdout ?? "",
+                      );
+                const listenerBefore = await listener();
+                const before = await activeApp();
                 const sourceRes = await fetchHttp(`${baseUrl}/source?format=json`, timeoutMs);
                 if (sourceRes.status < 200 || sourceRes.status >= 300) {
                   throw new Error(`WDA /source returned HTTP ${sourceRes.status}`);
@@ -829,9 +1176,18 @@ export const makeSimctlIosSimulatorDriver = (
                   }
                 }
                 if (screenshotPng === null) {
-                  screenshotPng = await captureScreenshotPng().catch(() => MINIMAL_PNG_BYTES);
+                  screenshotPng = await captureScreenshotPng();
                 }
-                return { ...snapshot, screenshotPng };
+                const after = await activeApp();
+                const listenerAfter = await listener();
+                return {
+                  ...snapshot,
+                  screenshotPng,
+                  foregroundBundleId: before.bundleId === after.bundleId ? after.bundleId : null,
+                  before,
+                  after,
+                  listeners: [listenerBefore, listenerAfter],
+                };
               },
               catch: (cause) =>
                 new IosSimulatorDriverError({
@@ -840,6 +1196,12 @@ export const makeSimctlIosSimulatorDriver = (
                 }),
             });
 
+            const afterScreen = yield* readAfterScreen(inspectInput.bundleId, detectedCrashes);
+            const unboundScreen =
+              (wdaPortListened === undefined
+                ? undefined
+                : wdaListenerBinding(wdaPortListened, wdaListenerPid, parsed.listeners)) ??
+              wdaBinding(udid, parsed.before, parsed.after, afterScreen.appPid);
             return {
               simulatorUdid: udid,
               bundleId: inspectInput.bundleId,
@@ -847,10 +1209,15 @@ export const makeSimctlIosSimulatorDriver = (
               activeScreen: parsed.activeScreen,
               visibleTexts: parsed.visibleTexts,
               accessibilityTree: parsed.accessibilityTree,
-              crashReports: detectedCrashes,
+              crashReports: afterScreen.crashReports,
               consoleErrors: parsed.consoleErrors,
               layoutIssues: parsed.layoutIssues,
               screenshotPng: parsed.screenshotPng,
+              ...(parsed.screenText ? { screenText: parsed.screenText } : {}),
+              foregroundBundleId: parsed.foregroundBundleId,
+              appProcessAlive: afterScreen.appProcessAlive,
+              crashSettleMs,
+              ...(unboundScreen === undefined ? {} : { unboundScreen }),
             };
           }
 
@@ -922,18 +1289,15 @@ export const makeSimctlIosSimulatorDriver = (
           const screenshotPng =
             parsed.screenshotPng ??
             (yield* Effect.tryPromise({
-              try: () => captureScreenshotPng(),
-              catch: () => MINIMAL_PNG_BYTES,
-            }).pipe(Effect.orElseSucceed(() => MINIMAL_PNG_BYTES)));
+              try: captureScreenshotPng,
+              catch: (cause) =>
+                new IosSimulatorDriverError({
+                  reason: "inspect_failed",
+                  message: `Failed to capture iOS screenshot on ${udid}: ${String(cause)}`,
+                }),
+            }));
 
-          const postInspectCrashes = crashScanner({
-            ...(options?.diagnosticReportsDir !== undefined
-              ? { diagnosticReportsDir: options.diagnosticReportsDir }
-              : {}),
-            bundleId: inspectInput.bundleId,
-            sinceMs: launchedAtMs,
-          });
-          const mergedCrashes = Array.from(new Set([...detectedCrashes, ...postInspectCrashes]));
+          const afterScreen = yield* readAfterScreen(inspectInput.bundleId, detectedCrashes);
 
           return {
             simulatorUdid: udid,
@@ -942,10 +1306,16 @@ export const makeSimctlIosSimulatorDriver = (
             activeScreen: parsed.activeScreen,
             visibleTexts: parsed.visibleTexts,
             accessibilityTree: parsed.accessibilityTree,
-            crashReports: mergedCrashes,
+            crashReports: afterScreen.crashReports,
             consoleErrors: parsed.consoleErrors,
             layoutIssues: parsed.layoutIssues,
             screenshotPng,
+            ...(parsed.screenText ? { screenText: parsed.screenText } : {}),
+            // This bridge does not report which app is in front, so the screen cannot be trusted
+            // to be the app's.
+            foregroundBundleId: null,
+            appProcessAlive: afterScreen.appProcessAlive,
+            crashSettleMs,
           };
         }),
 
@@ -1069,6 +1439,8 @@ export const makeFakeIosSimulatorDriver = (
             layoutIssues: [],
             screenshotPng: MINIMAL_PNG_BYTES,
             assertionsExecuted: 1,
+            foregroundBundleId: inspectInput.bundleId,
+            appProcessAlive: true,
           };
         }),
         close: () =>

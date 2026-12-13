@@ -82,6 +82,7 @@ const manifestOfRow = (row: CheckpointRow): CheckpointManifest => ({
   createdAtMs: row.created_at_ms,
 });
 
+const isCheckpointError = Schema.is(CheckpointPortError);
 const storeError =
   (checkpointId?: string) =>
   (cause: unknown): CheckpointPortError =>
@@ -141,7 +142,13 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
   });
 
   const save: CheckpointPort["Service"]["save"] = Effect.fn("CheckpointStore.save")(
-    function* (input) {
+    function* (request) {
+      // Keep the inputs stable across lease checks, scanning and publication.
+      const input = {
+        ...request,
+        openWaits: request.openWaits.map((wait) => ({ ...wait })),
+        uncommittedDiffBytes: new Uint8Array(request.uncommittedDiffBytes),
+      };
       // 1. Refuse revoked source worker before scanning or persisting any bytes.
       yield* ensureWorkerNotRevoked(input.sourceWorkerId, "save", input.checkpointId);
 
@@ -214,6 +221,7 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
       yield* verifySaveLease;
 
       // 3. Mandatory secret scan BEFORE any bytes are persisted to disk or SQLite.
+      const diffBytes = input.uncommittedDiffBytes;
       yield* scanner.assertSecretFree(
         {
           sourceCommit: input.sourceCommit,
@@ -228,7 +236,7 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
             authoritativeAttemptId,
             input.sourceWorkerId,
           ],
-          uncommittedDiffBytes: input.uncommittedDiffBytes,
+          uncommittedDiffBytes: diffBytes,
         },
         input.checkpointId,
       );
@@ -236,7 +244,7 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
       // 4. Validate complete CheckpointManifest contract.
       const checkpointId =
         input.checkpointId ?? FactoryCheckpointId.make(`ckpt:${NodeCrypto.randomUUID()}`);
-      const diffSha256 = sha256Hex(input.uncommittedDiffBytes);
+      const diffSha256 = sha256Hex(diffBytes);
       const createdAtMs = input.createdAtMs ?? (yield* Clock.currentTimeMillis);
 
       const manifest = yield* Effect.try({
@@ -252,10 +260,10 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
             sourceCommit: input.sourceCommit,
             dependencyLockHash: input.dependencyLockHash,
             uncommittedDiffSha256: diffSha256,
-            uncommittedDiffBytes: input.uncommittedDiffBytes.byteLength,
+            uncommittedDiffBytes: diffBytes.byteLength,
             intentRevision: input.intentRevision,
             turnSummary: input.turnSummary,
-            openWaits: [...input.openWaits],
+            openWaits: input.openWaits,
             secretScanPassed: true,
             createdAtMs,
           }),
@@ -278,22 +286,12 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
         .pipe(Effect.mapError(storeError(checkpointId)));
 
       const tempPath = path.join(rootDir, `.tmp-${NodeCrypto.randomUUID()}.patch`);
-      yield* Effect.onError(
-        Effect.gen(function* () {
-          yield* fs.writeFile(tempPath, input.uncommittedDiffBytes);
-          yield* fs.rename(tempPath, finalPath);
-        }).pipe(Effect.mapError(storeError(checkpointId))),
-        () => fs.remove(tempPath, { force: true }).pipe(Effect.ignore),
-      );
-
-      // 6. Re-verify active fence and persist manifest row + lease_fence atomically in SQLite.
+      // Stage the bytes outside the writer lock. Publish only after both fence and insert succeed.
       const openWaitsJson = encodeOpenWaitsJson(manifest.openWaits);
-      const isCheckpointError = Schema.is(CheckpointPortError);
-      yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            yield* verifySaveLease;
-            yield* sql`
+      const publish = sql.withTransaction(
+        Effect.gen(function* () {
+          yield* verifySaveLease;
+          yield* sql`
               INSERT INTO factory_checkpoints (
                 checkpoint_id, project_id, request_id, run_id, step_id, attempt_id,
                 source_worker_id, lease_fence, source_commit, dependency_lock_hash, uncommitted_diff_sha256,
@@ -320,14 +318,17 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
                 ${manifest.createdAtMs}
               )
             `;
-          }),
-        )
-        .pipe(
-          Effect.catchIf(
-            (err): err is Exclude<typeof err, CheckpointPortError> => !isCheckpointError(err),
-            (cause) => Effect.fail(storeError(checkpointId)(cause)),
-          ),
-        );
+          yield* fs.rename(tempPath, finalPath);
+        }),
+      );
+      yield* fs.writeFile(tempPath, diffBytes).pipe(
+        Effect.andThen(publish),
+        Effect.onError(() => fs.remove(tempPath, { force: true }).pipe(Effect.ignore)),
+        Effect.catchIf(
+          (err): err is Exclude<typeof err, CheckpointPortError> => !isCheckpointError(err),
+          (cause) => Effect.fail(storeError(checkpointId)(cause)),
+        ),
+      );
 
       return manifest;
     },
@@ -423,7 +424,8 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
 
     // Require an active lease held by targetWorkerId on (manifest.requestId, manifest.stepId)
     // with matching project, request & fenceToken (N-3).
-    if (Option.isSome(leasePortOpt)) {
+    const verifyRestoreLease = Effect.gen(function* () {
+      if (Option.isNone(leasePortOpt)) return;
       const fenceCheck = yield* leasePortOpt.value
         .verifyActiveFence({
           requestId: manifest.requestId,
@@ -474,16 +476,22 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
           message: `Active lease scope (project=${activeLease.projectId}, request=${activeLease.requestId}) does not match checkpoint scope (project=${manifest.projectId}, request=${manifest.requestId}).`,
         });
       }
-    }
+    });
 
+    yield* verifyRestoreLease;
     const verified = yield* restorer.restoreWorkspace({
       manifest,
       diffBytes,
       targetWorkspacePath: input.targetWorkspacePath,
     });
 
-    const restoredAtMs = input.restoredAtMs ?? (yield* Clock.currentTimeMillis);
-    yield* sql`
+    const restoredAtMs = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* ensureWorkerNotRevoked(input.targetWorkerId, "restore", input.checkpointId);
+          yield* verifyRestoreLease;
+          const completedAtMs = input.restoredAtMs ?? (yield* Clock.currentTimeMillis);
+          yield* sql`
       INSERT INTO factory_checkpoint_restores (
         checkpoint_id, target_worker_id, target_workspace_path, lease_fence,
         verified_commit, verified_dependency_lock_hash, applied_diff_bytes, restored_at_ms
@@ -495,9 +503,17 @@ const makeWith = Effect.fn("CheckpointStore.make")(function* (options: Checkpoin
         ${verified.verifiedCommit},
         ${verified.verifiedDependencyLockHash},
         ${verified.appliedDiffBytes},
-        ${restoredAtMs}
+        ${completedAtMs}
       )
-    `.pipe(Effect.mapError(storeError(input.checkpointId)));
+    `;
+          return completedAtMs;
+        }),
+      )
+      .pipe(
+        Effect.mapError((error) =>
+          isCheckpointError(error) ? error : storeError(input.checkpointId)(error),
+        ),
+      );
 
     const result: RestoreCheckpointResult = {
       manifest,

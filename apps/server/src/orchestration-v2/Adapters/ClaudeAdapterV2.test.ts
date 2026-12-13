@@ -1797,7 +1797,8 @@ describe("ClaudeAdapterV2 factory builder sessions (B1-16)", () => {
         assert.isUndefined(stock?.options.strictMcpConfig);
         assert.isUndefined(stock?.options.settingSources);
         assert.isTrue(builder?.options.strictMcpConfig);
-        assert.deepStrictEqual(builder?.options.settingSources, ["project", "local"]);
+        // Builder containment: no settings from the worktree, which the builder can write.
+        assert.deepStrictEqual(builder?.options.settingSources, []);
         assert.equal(stock?.options.extraArgs?.["mcp-config"], "/tmp/user-mcp.json");
         assert.equal(stock?.options.extraArgs?.["setting-sources"], "user");
         assert.lengthOf(stock?.options.plugins ?? [], 1);
@@ -1822,6 +1823,93 @@ describe("ClaudeAdapterV2 factory builder sessions (B1-16)", () => {
       ),
     ),
   );
+});
+
+describe("ClaudeAdapterV2 factory builder containment", () => {
+  // A builder's metered turn is the only model work Factory reserves and prices; nothing may
+  // wake the CLI after it settles. Ordinary threads keep all of it.
+  const queryOptions = (builder: boolean) =>
+    ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: `native-builder-containment-${builder}`,
+      resume: false,
+      cwd: "/workspace",
+      environment: { HOME: "/Users/fabricated" },
+      mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1:1/mcp" } },
+      promptSuggestions: true,
+      disallowedTools: ["NotebookEdit"],
+      ...(builder ? { builder: true, builderRepoInstructions: "REPO_RULES_SENTINEL" } : {}),
+    });
+  const SELF_WAKING_TOOLS = [
+    "Monitor",
+    "ScheduleWakeup",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "RemoteTrigger",
+    "Workflow",
+  ];
+  const BACKGROUND_SWITCHES = [
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+    "CLAUDE_CODE_DISABLE_CRON",
+    "CLAUDE_CODE_DISABLE_WORKFLOWS",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+    "CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND",
+  ];
+  const settingsEnv = (options: ReturnType<typeof queryOptions>) =>
+    typeof options.settings === "object" && options.settings !== null
+      ? (options.settings.env ?? {})
+      : {};
+  const appendOf = (options: ReturnType<typeof queryOptions>) =>
+    typeof options.systemPrompt === "object" &&
+    !Array.isArray(options.systemPrompt) &&
+    "append" in options.systemPrompt
+      ? (options.systemPrompt.append ?? "")
+      : "";
+
+  it("starts a builder with self-waking tools and background work switched off", () => {
+    const options = queryOptions(true);
+    assert.includeMembers(
+      [...(options.disallowedTools ?? [])],
+      [...SELF_WAKING_TOOLS, "NotebookEdit"],
+    );
+    for (const name of BACKGROUND_SWITCHES) {
+      // Flag settings outrank the worktree's own .claude settings, which the builder can write.
+      assert.equal(settingsEnv(options)[name], "1", name);
+      assert.equal(options.env?.[name], "1", name);
+    }
+    assert.equal(options.env?.HOME, "/Users/fabricated");
+    // B1-20's Bash limits too: a worktree settings file's env would otherwise beat the process env.
+    assert.equal(settingsEnv(options).BASH_DEFAULT_TIMEOUT_MS, "1200000");
+    assert.equal(settingsEnv(options).BASH_MAX_TIMEOUT_MS, "1200000");
+    // Hooks a builder writes into its worktree's .claude settings never run.
+    assert.isTrue(
+      typeof options.settings === "object" && options.settings?.disableAllHooks === true,
+    );
+    // Prompt suggestions are a model call after the turn ends.
+    assert.isFalse(options.promptSuggestions);
+    const append = appendOf(options);
+    assert.notInclude(append, "t3_background_wait");
+    // No worktree settings load; T3 passes the repo's instructions itself.
+    assert.deepStrictEqual(options.settingSources, []);
+    assert.include(append, "REPO_RULES_SENTINEL");
+  });
+
+  it("leaves an ordinary thread its background tools, subagents and prompt suggestions", () => {
+    const options = queryOptions(false);
+    assert.deepStrictEqual(options.disallowedTools, ["NotebookEdit"]);
+    assert.notProperty(
+      typeof options.settings === "object" ? options.settings : {},
+      "disableAllHooks",
+    );
+    for (const name of BACKGROUND_SWITCHES) {
+      assert.notProperty(settingsEnv(options), name);
+      assert.notProperty(options.env ?? {}, name);
+    }
+    assert.isTrue(options.promptSuggestions);
+    const append = appendOf(options);
+    assert.include(append, "t3_background_wait");
+  });
 });
 
 describe("ClaudeAdapterV2 resumeThread", () => {
@@ -8959,143 +9047,176 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     cache_creation_input_tokens: 0,
     cache_read_input_tokens: 0,
   };
-  it.effect.each(["reopened", "new runtime", "no anchor", "fresh", "per-process"] as const)(
-    "a resumed process's first result charges only its own growth (%s)",
-    (scenario) =>
-      Effect.gen(function* () {
-        const harness = yield* makeWakeHarnessWithOptions({ freshQueueOnReopen: true });
-        const now = yield* DateTime.now;
-        const turn = (name: string) =>
-          makeClaudeTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now,
-            attemptId: RunAttemptId.make(name),
-            text: "Continue.",
-            attachments: [],
-          });
-        const modelUsage = (inputTokens: number, outputTokens: number) => ({
-          inputTokens,
-          outputTokens,
-          cacheReadInputTokens: 0,
-          cacheCreationInputTokens: 0,
-          webSearchRequests: 0,
-          costUSD: 0,
-          contextWindow: 200_000,
-          maxOutputTokens: 32_000,
+  it.effect.each([
+    "reopened",
+    "new runtime",
+    "no anchor",
+    "restarted",
+    "fresh",
+    "per-process",
+  ] as const)("a resumed process's first result charges only its own growth (%s)", (scenario) =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({ freshQueueOnReopen: true });
+      const now = yield* DateTime.now;
+      const turn = (name: string) =>
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make(name),
+          text: "Continue.",
+          attachments: [],
         });
-        const main = CLAUDE_TEST_MODEL_SELECTION.model;
-        const helper = "claude-haiku-4-5";
-        const reopen =
-          scenario === "reopened" || scenario === "new runtime" || scenario === "per-process";
-        if (reopen) {
-          yield* harness.runtime.startTurn(turn("earlier-ledger"));
-          yield* Queue.offer(
-            harness.sdkMessages,
-            makeResultFrame({
-              uuid: "result-earlier-ledger",
-              result: "OK",
-              usage: { ...zeroUsage, input_tokens: 1700, output_tokens: 50 },
-              modelUsage: { [main]: modelUsage(1700, 50) },
-            }),
-          );
-          assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
-        }
-        const input = turn("current-ledger");
-        const runtime =
-          scenario === "new runtime"
-            ? yield* harness.adapter.openSession({
-                threadId: harness.threadId,
-                providerSessionId: ProviderSessionId.make("new-runtime-ledger"),
-                modelSelection: input.modelSelection,
-                runtimePolicy: input.runtimePolicy,
-              })
-            : harness.runtime;
-        const completedInNewRuntime =
-          yield* Queue.unbounded<
-            Extract<
-              ProviderAdapter.ProviderAdapterV2Event,
-              { readonly type: "provider_turn.updated" }
-            >
-          >();
-        if (runtime !== harness.runtime) {
-          yield* runtime.events.pipe(
-            Stream.runForEach((event) =>
-              event.type === "provider_turn.updated" && event.providerTurn.status === "completed"
-                ? Queue.offer(completedInNewRuntime, event)
-                : Effect.void,
-            ),
-            Effect.forkScoped,
-          );
-        }
-        yield* runtime.startTurn({
-          ...input,
-          ...(reopen ? { resume: true } : {}),
-          nativeThreadHasTurns: scenario !== "fresh",
-        });
-        assert.equal(
-          harness.getOpenedOptions()?.resume,
-          scenario === "fresh" ? undefined : WAKE_NATIVE_SESSION,
-        );
-        const messages = harness.processQueues[reopen ? 1 : 0]!;
+      const modelUsage = (inputTokens: number, outputTokens: number) => ({
+        inputTokens,
+        outputTokens,
+        cacheReadInputTokens: 0,
+        cacheCreationInputTokens: 0,
+        webSearchRequests: 0,
+        costUSD: 0,
+        contextWindow: 200_000,
+        maxOutputTokens: 32_000,
+      });
+      const main = CLAUDE_TEST_MODEL_SELECTION.model;
+      const helper = "claude-haiku-4-5";
+      const reopen =
+        scenario === "reopened" || scenario === "new runtime" || scenario === "per-process";
+      if (reopen) {
+        yield* harness.runtime.startTurn(turn("earlier-ledger"));
         yield* Queue.offer(
-          messages,
-          claudeSdkFrame({
-            type: "system",
-            subtype: "init",
-            uuid: "init-current-ledger",
-            session_id: WAKE_NATIVE_SESSION,
-            claude_code_version: scenario === "per-process" ? "2.1.111" : "2.1.332",
-          }),
-        );
-        // Claude Code restores a resumed session's model totals, so its first result includes them.
-        // 2.1.111 restarts them, and here its own main usage outgrows the earlier process's ledger.
-        const [historicalInput, historicalOutput] =
-          scenario === "fresh" || scenario === "per-process" ? [0, 0] : [1700, 50];
-        const [ownInput, ownOutput] = scenario === "per-process" ? [2000, 60] : [110, 2];
-        yield* Queue.offer(
-          messages,
+          harness.sdkMessages,
           makeResultFrame({
-            uuid: "result-current-ledger",
+            uuid: "result-earlier-ledger",
             result: "OK",
-            usage: { ...zeroUsage, input_tokens: ownInput, output_tokens: ownOutput },
-            modelUsage: {
-              [main]: modelUsage(historicalInput + ownInput, historicalOutput + ownOutput),
-              [helper]: modelUsage(90_000, 3000),
-            },
+            usage: { ...zeroUsage, input_tokens: 1700, output_tokens: 50 },
+            modelUsage: { [main]: modelUsage(1700, 50) },
           }),
         );
-        const completed = yield* Effect.gen(function* () {
-          if (runtime !== harness.runtime) return yield* Queue.take(completedInNewRuntime);
-          assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
-          return harness.events.findLast((event) => event.type === "provider_turn.updated");
-        });
-        assert.include(completed?.providerTurn.turnTokenUsage ?? {}, {
-          inputTokens: ownInput,
-          outputTokens: ownOutput,
-        });
-        assert.deepEqual(
-          completed?.providerTurn.turnTokenUsage?.otherUsage,
-          {
-            reopened: { inputTokens: 90_000, outputTokens: 3000 },
-            "new runtime": { inputTokens: 90_000, outputTokens: 3000 },
-            // Without a saved anchor the totals may hold earlier turns, so only the result counts.
-            "no anchor": undefined,
-            fresh: { inputTokens: 90_000, outputTokens: 3000 },
-            // Older Claude Code restarts a resumed process's ledger, so it counts from zero.
-            "per-process": { inputTokens: 90_000, outputTokens: 3000 },
-          }[scenario],
-        );
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
+        assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
+      }
+      const input = turn("current-ledger");
+      const runtime =
+        scenario === "new runtime"
+          ? yield* harness.adapter.openSession({
+              threadId: harness.threadId,
+              providerSessionId: ProviderSessionId.make("new-runtime-ledger"),
+              modelSelection: input.modelSelection,
+              runtimePolicy: input.runtimePolicy,
+            })
+          : harness.runtime;
+      const completedInNewRuntime =
+        yield* Queue.unbounded<
+          Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { readonly type: "provider_turn.updated" }
+          >
+        >();
+      if (runtime !== harness.runtime) {
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "completed"
+              ? Queue.offer(completedInNewRuntime, event)
+              : Effect.void,
           ),
+          Effect.forkScoped,
+        );
+      }
+      // R6: after a server restart the anchor comes back from the provider thread's metadata.
+      const restoredLedger = { [main]: { input: 1700, output: 50 } };
+      yield* runtime.startTurn({
+        ...input,
+        ...(scenario === "restarted"
+          ? {
+              providerThread: {
+                ...input.providerThread,
+                nativeMetadata: {
+                  ...input.providerThread.nativeMetadata,
+                  claudeModelLedger: restoredLedger,
+                },
+              },
+            }
+          : {}),
+        ...(reopen ? { resume: true } : {}),
+        nativeThreadHasTurns: scenario !== "fresh",
+      });
+      assert.equal(
+        harness.getOpenedOptions()?.resume,
+        scenario === "fresh" ? undefined : WAKE_NATIVE_SESSION,
+      );
+      const messages = harness.processQueues[reopen ? 1 : 0]!;
+      yield* Queue.offer(
+        messages,
+        claudeSdkFrame({
+          type: "system",
+          subtype: "init",
+          uuid: "init-current-ledger",
+          session_id: WAKE_NATIVE_SESSION,
+          claude_code_version: scenario === "per-process" ? "2.1.111" : "2.1.332",
+        }),
+      );
+      // Claude Code restores a resumed session's model totals, so its first result includes them.
+      // 2.1.111 restarts them, and here its own main usage outgrows the earlier process's ledger.
+      const [historicalInput, historicalOutput] =
+        scenario === "fresh" || scenario === "per-process" ? [0, 0] : [1700, 50];
+      const [ownInput, ownOutput] = scenario === "per-process" ? [2000, 60] : [110, 2];
+      yield* Queue.offer(
+        messages,
+        makeResultFrame({
+          uuid: "result-current-ledger",
+          result: "OK",
+          usage: { ...zeroUsage, input_tokens: ownInput, output_tokens: ownOutput },
+          modelUsage: {
+            [main]: modelUsage(historicalInput + ownInput, historicalOutput + ownOutput),
+            [helper]: modelUsage(90_000, 3000),
+          },
+        }),
+      );
+      const completed = yield* Effect.gen(function* () {
+        if (runtime !== harness.runtime) return yield* Queue.take(completedInNewRuntime);
+        assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
+        return harness.events.findLast((event) => event.type === "provider_turn.updated");
+      });
+      assert.include(completed?.providerTurn.turnTokenUsage ?? {}, {
+        inputTokens: ownInput,
+        outputTokens: ownOutput,
+      });
+      assert.deepEqual(
+        completed?.providerTurn.turnTokenUsage?.otherUsage,
+        {
+          reopened: { inputTokens: 90_000, outputTokens: 3000 },
+          "new runtime": { inputTokens: 90_000, outputTokens: 3000 },
+          // Without a saved anchor the totals may hold earlier turns, so only the result counts.
+          "no anchor": undefined,
+          restarted: { inputTokens: 90_000, outputTokens: 3000 },
+          fresh: { inputTokens: 90_000, outputTokens: 3000 },
+          // Older Claude Code restarts a resumed process's ledger, so it counts from zero.
+          "per-process": { inputTokens: 90_000, outputTokens: 3000 },
+        }[scenario],
+      );
+      if (scenario === "restarted") {
+        // The new totals are recorded, so the next restart anchors on them.
+        const recorded = harness.events.findLast(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.nativeMetadata?.claudeModelLedger !== undefined,
+        );
+        assert.deepEqual(
+          recorded?.type === "provider_thread.updated"
+            ? recorded.providerThread.nativeMetadata?.claudeModelLedger
+            : undefined,
+          { [main]: { input: 1810, output: 52 }, [helper]: { input: 90_000, output: 3000 } },
+        );
+      }
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
         ),
       ),
+    ),
   );
 
   const reportedContextTokens = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>

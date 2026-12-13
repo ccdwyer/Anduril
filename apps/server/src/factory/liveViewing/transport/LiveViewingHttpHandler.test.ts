@@ -1,5 +1,8 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 test digests.
 import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Offline WHIP/WHEP media server fixture.
+import * as NodeHttp from "node:http";
+import { makeSfu, sfuConfig, videoOnly } from "./Sfu.ts";
 
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -9,16 +12,23 @@ import {
   CaptureSourceId,
   FactoryRunId,
   type LiveViewingFrameMeta,
+  LiveViewingSessionId,
+  MediaGrantId,
+  type LiveViewingSessionView,
   ProjectId,
   SteeringAuthorId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Clock from "effect/Clock";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { HttpRouter } from "effect/http";
 
 import * as EnvironmentAuth from "../../../auth/EnvironmentAuth.ts";
+import * as SessionStore from "../../../auth/SessionStore.ts";
 import * as ServerHttp from "../../../http.ts";
 import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
@@ -31,7 +41,11 @@ import {
   layer as sessionManagerLayer,
 } from "../stream/LiveViewingSessionManager.ts";
 import { layerWith as httpHandlerLayerWith } from "./LiveViewingHttpHandler.ts";
-import { layer as relayLayer } from "./LiveViewingRelayService.ts";
+import {
+  layer as relayLayer,
+  layerWith as relayLayerWith,
+  startLoopbackRelayServer,
+} from "./LiveViewingRelayService.ts";
 
 const sha256Bytes = (bytes: Uint8Array) =>
   NodeCrypto.createHash("sha256").update(bytes).digest("hex");
@@ -44,6 +58,7 @@ const RUN_ID = FactoryRunId.make("run-lv-http-1");
 const OWNER = SteeringAuthorId.make("owner:http");
 const VIEWER = SteeringAuthorId.make("viewer:http-1");
 const OTHER_USER = SteeringAuthorId.make("viewer:http-other");
+const PUBLISHER_ID = "00000000-0000-4000-8000-000000000001";
 const SOURCE_1 = CaptureSourceId.make("display:primary");
 const SOURCE_2 = CaptureSourceId.make("window:unauthorized");
 
@@ -123,6 +138,89 @@ const testEnvironmentAuthLayer = Layer.mock(EnvironmentAuth.EnvironmentAuth, {
     ),
 });
 
+const sdp = (direction: string) =>
+  ["v=0", "m=video 9 UDP/TLS/RTP/SAVPF 96", "a=" + direction, ""].join("\r\n");
+async function loopbackSfu() {
+  const viewerOffers: Array<(reply: () => void) => void> = [];
+  const viewerDisconnects: Array<(reply: () => void) => void> = [];
+  const viewerAnswers: string[] = [];
+  const viewerLocations: string[] = [];
+  const hostAnswers: string[] = [];
+  const viewerDeletes: number[] = [];
+  const hostDeletes: number[] = [];
+  const requests: string[] = [];
+  const server = NodeHttp.createServer((req, res) => {
+    const path = req.url ?? "";
+    if (
+      req.headers.authorization !== "Bearer offline-canary" ||
+      !/^\/factory-[a-f0-9]{32}\/wh[ie]p(?:\/peer)?$/.test(path)
+    ) {
+      res.writeHead(403).end();
+      return;
+    }
+    requests.push(req.method + " " + path);
+    if (req.method === "DELETE") {
+      const viewer = path.includes("/whep/");
+      const reply = () =>
+        res.writeHead((viewer ? viewerDeletes : hostDeletes).shift() ?? 204).end();
+      const gate = viewer ? viewerDisconnects.shift() : undefined;
+      if (gate) gate(reply);
+      else reply();
+      return;
+    }
+    req.resume();
+    const reply = () =>
+      res
+        .writeHead(201, {
+          "content-type": "application/sdp",
+          location:
+            (path.endsWith("/whep") ? viewerLocations.shift() : undefined) ?? path + "/peer",
+        })
+        .end(
+          path.endsWith("/whip")
+            ? (hostAnswers.shift() ?? sdp("recvonly"))
+            : (viewerAnswers.shift() ?? sdp("sendonly")),
+        );
+    const gate = path.endsWith("/whep") ? viewerOffers.shift() : undefined;
+    if (gate) gate(reply);
+    else reply();
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Loopback SFU unavailable");
+  return {
+    requests,
+    viewerOffers,
+    viewerDisconnects,
+    viewerDeletes,
+    viewerAnswers,
+    viewerLocations,
+    hostAnswers,
+    hostDeletes,
+    config: { origin: "http://127.0.0.1:" + address.port, token: "offline-canary" },
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+it("disables untrusted signaling origins and rejects audio, input and duplex channels", () => {
+  for (const url of [
+    "http://external.example",
+    "https://user:pass@example.test",
+    "https://example.test/other",
+    "file:///tmp/foo",
+  ])
+    assert.isUndefined(sfuConfig({ FACTORY_LIVE_SFU_URL: url, FACTORY_LIVE_SFU_TOKEN: "canary" }));
+  for (const line of [
+    "m=audio 9 UDP/TLS/RTP/SAVPF 0",
+    "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+    "a=sendrecv",
+  ])
+    assert.isFalse(videoOnly(sdp("recvonly") + line, "recvonly"));
+});
+
 describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
   it.effect(
     "serves state, frames (local/relayed), LV-4 last-frame fallback with CSP/Content-Disposition, HTTP 403 viewer input rejection, and 404 unknown subpaths",
@@ -163,20 +261,33 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
           nowMs: 1_200,
         });
 
+        const relayServer = yield* Effect.acquireRelease(
+          Effect.promise(() => startLoopbackRelayServer()),
+          (server) => Effect.promise(() => server.close()),
+        );
+        const sfu = yield* Effect.acquireRelease(Effect.promise(loopbackSfu), (fixture) =>
+          Effect.promise(fixture.close),
+        );
         const webHandler = HttpRouter.toWebHandler(
           ServerHttp.layerFactoryLiveViewingRoutes.pipe(
             Layer.provideMerge(
               Layer.mergeAll(
                 testEnvironmentAuthLayer,
                 httpHandlerLayerWith({
+                  sfu: sfu.config,
                   authenticateRequest: authenticateTestRequest,
                   allowMissingRolePolicyForTests: true,
                 }).pipe(
                   Layer.provide(
                     Layer.mergeAll(
+                      Layer.succeed(LiveViewingPolicyPort, policy),
                       Layer.succeed(LiveViewingStreamPort, stream),
                       Layer.succeed(LiveViewingSessionManager, manager),
-                      relayLayer,
+                      relayLayerWith({
+                        relayEndpointUrl: relayServer.forwardUrl,
+                        signingSecret: relayServer.signingSecret,
+                        relayId: relayServer.relayId,
+                      }),
                     ),
                   ),
                 ),
@@ -194,6 +305,7 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
             ["GET", "stream"],
             ["POST", "frames"],
             ["POST", "input"],
+            ["POST", "rtc"],
           ] as const) {
             const unauthRes = yield* Effect.promise(() =>
               webHandler.handler(
@@ -227,6 +339,7 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
                   method: "POST",
                   headers: { "content-type": "application/json", "x-test-auth": "viewer" },
                   body: JSON.stringify({
+                    publisherId: PUBLISHER_ID,
                     frame: makeFrame({
                       frameSeq: 1,
                       payloadBytes: VALID_JPEG_BYTES,
@@ -249,6 +362,7 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
                   method: "POST",
                   headers: { "content-type": "application/json", "x-test-auth": "producer" },
                   body: JSON.stringify({
+                    publisherId: PUBLISHER_ID,
                     frame: makeFrame({
                       frameSeq: 1,
                       seed: "xss",
@@ -271,6 +385,7 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
                   method: "POST",
                   headers: { "content-type": "application/json", "x-test-auth": "producer" },
                   body: JSON.stringify({
+                    publisherId: PUBLISHER_ID,
                     frame: makeFrame({
                       frameSeq: 1,
                       payloadBytes: VALID_JPEG_BYTES,
@@ -313,6 +428,8 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
                   method: "POST",
                   headers: { "content-type": "application/json", "x-test-auth": "producer" },
                   body: JSON.stringify({
+                    publisherId: PUBLISHER_ID,
+                    video: true,
                     frame: makeFrame({
                       frameSeq: 1,
                       payloadBytes: VALID_JPEG_BYTES,
@@ -326,15 +443,69 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
           );
           assert.strictEqual(pushRes.status, 200);
           const pushJson = (yield* Effect.promise(() => pushRes.json())) as {
+            readonly videoRoom: string;
             readonly session: {
               readonly state: string;
               readonly lastFrame: { readonly capturedAtMs: number };
             };
             readonly delivery: { readonly networkPath: string; readonly relayHopCount: number };
           };
+          assert.isFalse("payloadBytes" in pushJson.delivery);
           assert.strictEqual(pushJson.delivery.networkPath, "relayed");
           assert.strictEqual(pushJson.delivery.relayHopCount, 1);
           assert.strictEqual(pushJson.session.lastFrame.capturedAtMs, 5_000);
+
+          assert.match(pushJson.videoRoom, /^[0-9a-f]{32}$/);
+          const rtc = (actor: string, fields: object) =>
+            Effect.promise(() =>
+              webHandler.handler(
+                new Request(
+                  "http://localhost/api/factory/live-viewing/sessions/" +
+                    session.sessionId +
+                    "/rtc",
+                  {
+                    method: "POST",
+                    headers: { "content-type": "application/json", "x-test-auth": actor },
+                    body: JSON.stringify({
+                      connection: NodeCrypto.randomUUID(),
+                      room: pushJson.videoRoom,
+                      ...fields,
+                    }),
+                  },
+                ),
+              ),
+            );
+          const host = { action: "publish", publisherId: PUBLISHER_ID, offer: sdp("sendonly") };
+          const watch = { action: "watch", offer: sdp("recvonly") };
+          assert.strictEqual((yield* rtc("viewer", host)).status, 403);
+          assert.strictEqual(
+            (yield* rtc("producer", { ...host, publisherId: NodeCrypto.randomUUID() })).status,
+            403,
+          );
+          assert.strictEqual((yield* rtc("producer", host)).status, 200);
+          assert.strictEqual((yield* rtc("other", watch)).status, 403);
+          assert.strictEqual(
+            (yield* rtc("viewer", { ...watch, offer: sdp("sendrecv") })).status,
+            400,
+          );
+          const answer = yield* rtc("viewer", watch);
+          assert.strictEqual(answer.status, 200);
+          assert.deepStrictEqual(yield* Effect.promise(() => answer.json()), {
+            answer: sdp("sendonly"),
+          });
+          assert.strictEqual(sfu.requests.length, 2);
+          assert.strictEqual(sfu.requests[0]?.replace("whip", "whep"), sfu.requests[1]);
+          const frameResponse = yield* Effect.promise(() =>
+            webHandler.handler(
+              new Request(
+                "http://localhost/api/factory/live-viewing/sessions/" +
+                  session.sessionId +
+                  "/last-frame?format=binary",
+                { headers: { "x-test-auth": "viewer" } },
+              ),
+            ),
+          );
+          assert.strictEqual(frameResponse.headers.get("x-factory-video-room"), pushJson.videoRoom);
 
           // Unauthorized capture source push returns 409 source_change_requires_authorization.
           const unauthPushRes = yield* Effect.promise(() =>
@@ -345,6 +516,7 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
                   method: "POST",
                   headers: { "content-type": "application/json", "x-test-auth": "producer" },
                   body: JSON.stringify({
+                    publisherId: PUBLISHER_ID,
                     frame: makeFrame({
                       frameSeq: 2,
                       seed: "unauth-frame",
@@ -357,6 +529,21 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
             ),
           );
           assert.strictEqual(unauthPushRes.status, 409);
+          assert.strictEqual((yield* rtc("viewer", watch)).status, 409);
+          assert.strictEqual((yield* rtc("producer", host)).status, 409);
+          assert.strictEqual(relayServer.getVerifiedCount(), 1);
+          assert.strictEqual(relayServer.getRejectedCount(), 0);
+
+          const staleFrame = yield* Effect.promise(() =>
+            webHandler.handler(
+              new Request(
+                `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/last-frame?format=binary&seq=0`,
+                { headers: { "x-test-auth": "viewer" } },
+              ),
+            ),
+          );
+          assert.strictEqual(staleFrame.status, 409);
+          assert.strictEqual((yield* Effect.promise(() => staleFrame.arrayBuffer())).byteLength, 0);
 
           // 3. GET /last-frame returns LV-4 fallback frame metadata + base64 payload & CSP/Content-Disposition headers.
           const lastFrameRes = yield* Effect.promise(() =>
@@ -368,6 +555,7 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
             ),
           );
           assert.strictEqual(lastFrameRes.status, 200);
+          assert.isNull(lastFrameRes.headers.get("x-factory-video-room"));
           assert.strictEqual(lastFrameRes.headers.get("cache-control"), "private, no-store");
           assert.strictEqual(lastFrameRes.headers.get("x-content-type-options"), "nosniff");
           assert.strictEqual(
@@ -467,6 +655,7 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
           assert.strictEqual(unknownRes.status, 404);
         } finally {
           yield* Effect.promise(() => webHandler.dispose());
+          assert.strictEqual(sfu.requests.filter((req) => req.startsWith("DELETE ")).length, 2);
         }
       }).pipe(Effect.provide(fullLayer));
     },
@@ -511,6 +700,8 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
           nowMs: 10_200,
         });
 
+        let member = true;
+        let revokeOnRead = false;
         const webHandler = HttpRouter.toWebHandler(
           ServerHttp.layerFactoryLiveViewingRoutes.pipe(
             Layer.provideMerge(
@@ -518,10 +709,29 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
                 testEnvironmentAuthLayer,
                 httpHandlerLayerWith({
                   authenticateRequest: authenticateTestRequest,
+                  heartbeatIntervalMs: 50,
                   allowMissingRolePolicyForTests: true,
                 }).pipe(
                   Layer.provide(
                     Layer.mergeAll(
+                      Layer.succeed(LiveViewingPolicyPort, {
+                        ...policy,
+                        isViewerAuthorizedForRun: () =>
+                          Effect.gen(function* () {
+                            if (revokeOnRead) {
+                              revokeOnRead = false;
+                              yield* policy.revokeViewer({
+                                projectId: PROJECT_ID,
+                                runId: RUN_ID,
+                                viewerId: VIEWER,
+                                actorId: OWNER,
+                                reason: "sse_revocation_test",
+                                nowMs: 10_600,
+                              });
+                            }
+                            return member;
+                          }),
+                      }),
                       Layer.succeed(LiveViewingStreamPort, stream),
                       Layer.succeed(LiveViewingSessionManager, manager),
                       relayLayer,
@@ -535,6 +745,34 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
         );
 
         try {
+          for (const sendFrame of [false, true]) {
+            const membershipResponse = yield* Effect.promise(() =>
+              webHandler.handler(
+                new Request(
+                  `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/stream`,
+                  { headers: { "x-test-auth": "viewer" } },
+                ),
+              ),
+            );
+            const membershipReader = membershipResponse.body!.getReader();
+            const snapshot = yield* Effect.promise(() => membershipReader.read());
+            assert.include(new TextDecoder().decode(snapshot.value), "event: snapshot");
+            member = false;
+            if (sendFrame) {
+              yield* stream.pushFrame({
+                sessionId: session.sessionId,
+                frame: makeFrame({ frameSeq: 0, seed: "in-flight", capturedAtMs: 10_400 }),
+              });
+            }
+            const denied = yield* Effect.promise(() => membershipReader.read());
+            assert.strictEqual(
+              new TextDecoder().decode(denied.value),
+              "event: access_lost\ndata: {}\n\n",
+            );
+            assert.isTrue((yield* Effect.promise(() => membershipReader.read())).done);
+            member = true;
+          }
+
           const sseResponse = yield* Effect.promise(() =>
             webHandler.handler(
               new Request(
@@ -564,13 +802,16 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
             frame: makeFrame({ frameSeq: 1, seed: "sse-frame-1", capturedAtMs: 10_500 }),
             nowMs: 10_510,
           });
-          yield* policy.revokeViewer({
-            projectId: PROJECT_ID,
-            runId: RUN_ID,
-            viewerId: VIEWER,
-            actorId: OWNER,
-            reason: "sse_revocation_test",
-            nowMs: 10_600,
+          const frameChunk = yield* Effect.promise(() => reader.read());
+          assert.isFalse(frameChunk.done);
+          sseText += decoder.decode(frameChunk.value, { stream: true });
+          assert.include(sseText, "event: frame\n");
+          // The next frame leaves the queue before revocation completes during its access check.
+          revokeOnRead = true;
+          yield* stream.pushFrame({
+            sessionId: session.sessionId,
+            frame: makeFrame({ frameSeq: 2, seed: "sse-frame-2", capturedAtMs: 10_550 }),
+            nowMs: 10_560,
           });
 
           // Drain until the stream closes cleanly right after the revoked event.
@@ -581,7 +822,7 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
           }
           sseText += decoder.decode();
           assert.include(sseText, "event: snapshot\n");
-          assert.include(sseText, "event: frame\n");
+          assert.lengthOf(sseText.match(/event: frame\n/g) ?? [], 1);
           assert.include(sseText, "event: revoked\n");
           assert.include(sseText, '"state":"revoked"');
         } finally {
@@ -664,6 +905,7 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
                     "content-type": "application/json",
                   },
                   body: JSON.stringify({
+                    publisherId: PUBLISHER_ID,
                     frame: makeFrame({
                       frameSeq: 1,
                       payloadBytes: VALID_JPEG_BYTES,
@@ -688,6 +930,8 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
     () => {
       const fake = makeFakeLiveViewingPorts();
       const projectRoles = makeFakeProjectRoleStore();
+      let revokeDuringDelivery: SteeringAuthorId | undefined;
+      let duringViewerCheck: Effect.Effect<void> | undefined;
       const policyLayer = Layer.succeed(LiveViewingPolicyPort, fake.policy);
       const streamLayer = sessionManagerLayer.pipe(Layer.provide(policyLayer));
       const rolesLayer = Layer.succeed(ProjectRolePort, projectRoles.service);
@@ -745,11 +989,30 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
                 }).pipe(
                   Layer.provide(
                     Layer.mergeAll(
-                      Layer.succeed(LiveViewingPolicyPort, policy),
+                      Layer.succeed(LiveViewingPolicyPort, {
+                        ...policy,
+                        isViewerAuthorizedForRun: (input) =>
+                          Effect.gen(function* () {
+                            const pending = duringViewerCheck;
+                            duringViewerCheck = undefined;
+                            if (pending) yield* pending;
+                            return yield* policy.isViewerAuthorizedForRun(input);
+                          }),
+                      }),
                       Layer.succeed(LiveViewingStreamPort, stream),
                       Layer.succeed(LiveViewingSessionManager, manager),
                       rolesLayer,
-                      relayLayer,
+                      relayLayerWith({
+                        localForwarder: () =>
+                          revokeDuringDelivery === undefined
+                            ? Effect.succeed({})
+                            : projectRoles.service
+                                .revokeRole({
+                                  projectId: PROJECT_ID,
+                                  actorId: revokeDuringDelivery,
+                                })
+                                .pipe(Effect.orDie, Effect.as({})),
+                      }),
                     ),
                   ),
                 ),
@@ -760,6 +1023,137 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
         );
 
         try {
+          const base = "http://localhost/api/factory/live-viewing";
+          let frameSeq = 0;
+          const discover = (auth = "producer", runId: string = RUN_ID) =>
+            Effect.promise(() =>
+              webHandler.handler(
+                new Request(`${base}/publishable?projectId=${PROJECT_ID}&runId=${runId}`, {
+                  headers: { "x-test-auth": auth },
+                }),
+              ),
+            );
+          const post = (
+            id: string,
+            action: "frames" | "stop",
+            publisherId: string,
+            networkPath = "local",
+            auth = "producer",
+          ) =>
+            Effect.promise(() =>
+              webHandler.handler(
+                new Request(`${base}/sessions/${id}/${action}`, {
+                  method: "POST",
+                  headers: { "x-test-auth": auth, "content-type": "application/json" },
+                  body: JSON.stringify(
+                    action === "stop"
+                      ? { publisherId }
+                      : {
+                          publisherId,
+                          networkPath,
+                          frame: makeFrame({
+                            frameSeq: ++frameSeq,
+                            capturedAtMs: 30_300,
+                            payloadBytes: VALID_JPEG_BYTES,
+                          }),
+                          payloadBase64: Buffer.from(VALID_JPEG_BYTES).toString("base64"),
+                        },
+                  ),
+                }),
+              ),
+            );
+          assert.strictEqual((yield* discover("viewer-operate")).status, 403);
+          const wrongRun = yield* discover("producer", "other-run");
+          assert.deepStrictEqual(yield* Effect.promise(() => wrongRun.json()), { sessions: [] });
+          const available = yield* discover();
+          assert.deepStrictEqual(yield* Effect.promise(() => available.json()), {
+            sessions: [
+              {
+                sessionId: session.sessionId,
+                viewerId: VIEWER,
+                runId: RUN_ID,
+                projectId: PROJECT_ID,
+                authorizedCaptureSourceId: SOURCE_1,
+                networkPath: "local",
+              },
+            ],
+          });
+          const other = "00000000-0000-4000-8000-000000000002";
+          assert.strictEqual(
+            (yield* post(session.sessionId, "frames", other, "relayed")).status,
+            400,
+          );
+          assert.strictEqual((yield* post(session.sessionId, "frames", "bad")).status, 400);
+          const changeSource = (captureSourceId: CaptureSourceId) =>
+            Effect.gen(function* () {
+              yield* manager.reportStreamEvent({
+                sessionId: session.sessionId,
+                kind: "capture_source_changed",
+                captureSourceId,
+              });
+              yield* manager.authorizeCaptureSource({
+                sessionId: session.sessionId,
+                captureSourceId,
+                actorId: OWNER,
+              });
+            }).pipe(Effect.orDie);
+          duringViewerCheck = changeSource(SOURCE_2);
+          const switched = yield* discover();
+          assert.deepStrictEqual(yield* Effect.promise(() => switched.json()), { sessions: [] });
+          const readState = Effect.promise(() =>
+            webHandler.handler(
+              new Request(
+                `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/state`,
+                { method: "GET", headers: { "x-test-auth": "viewer" } },
+              ),
+            ),
+          );
+          duringViewerCheck = changeSource(SOURCE_1);
+          const state = yield* readState;
+          assert.strictEqual(state.status, 200);
+          assert.include(yield* Effect.promise(() => state.json()), {
+            authorizedCaptureSourceId: SOURCE_1,
+          });
+          duringViewerCheck = post(session.sessionId, "frames", PUBLISHER_ID).pipe(
+            Effect.map((response) => assert.strictEqual(response.status, 200)),
+          );
+          const claimedDuringDiscovery = yield* discover();
+          assert.deepStrictEqual(yield* Effect.promise(() => claimedDuringDiscovery.json()), {
+            sessions: [],
+          });
+          const occupied = yield* discover();
+          assert.deepStrictEqual(yield* Effect.promise(() => occupied.json()), { sessions: [] });
+          duringViewerCheck = manager
+            .reportStreamEvent({
+              sessionId: session.sessionId,
+              kind: "disconnect",
+              fallbackToLastFrame: true,
+            })
+            .pipe(Effect.orDie, Effect.asVoid);
+          const fallback = yield* Effect.promise(() =>
+            webHandler.handler(
+              new Request(`${base}/sessions/${session.sessionId}/last-frame`, {
+                headers: { "x-test-auth": "viewer" },
+              }),
+            ),
+          );
+          assert.strictEqual(fallback.status, 200);
+          assert.strictEqual(
+            fallback.headers.get("X-Live-Viewing-Stream-State"),
+            "disconnected_fallback",
+          );
+          assert.include(yield* Effect.promise(() => fallback.json()), {
+            state: "disconnected_fallback",
+            isFallbackFrame: true,
+            isLive: false,
+          });
+          assert.strictEqual((yield* post(session.sessionId, "frames", other)).status, 409);
+          assert.strictEqual((yield* post(session.sessionId, "stop", other)).status, 409);
+          assert.strictEqual(
+            (yield* post(session.sessionId, "stop", PUBLISHER_ID, "local", "viewer-operate"))
+              .status,
+            403,
+          );
           // R2-S4-18: Metadata-only frame push (no payloadBase64) is rejected with 400 invalid_input.
           const metaOnlyRes = yield* Effect.promise(() =>
             webHandler.handler(
@@ -772,6 +1166,7 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
                     "content-type": "application/json",
                   },
                   body: JSON.stringify({
+                    publisherId: PUBLISHER_ID,
                     frame: makeFrame({
                       frameSeq: 1,
                       seed: "metadata-only",
@@ -799,24 +1194,362 @@ describe("LiveViewingHttpHandler (/api/factory/live-viewing/*)", () => {
           );
           assert.strictEqual(okStateRes.status, 200);
 
-          // ...and immediately loses access (403) when removed from the project.
-          yield* projectRoles.service.revokeRole({
+          revokeDuringDelivery = OWNER;
+          const removedPublisher = yield* post(session.sessionId, "frames", PUBLISHER_ID);
+          yield* projectRoles.service.setRole({
             projectId: PROJECT_ID,
-            actorId: VIEWER,
+            actorId: OWNER,
+            role: "owner",
           });
-          const deniedStateRes = yield* Effect.promise(() =>
-            webHandler.handler(
-              new Request(
-                `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/state`,
-                { method: "GET", headers: { "x-test-auth": "viewer" } },
-              ),
-            ),
-          );
+          revokeDuringDelivery = VIEWER;
+          const removedViewer = yield* post(session.sessionId, "frames", PUBLISHER_ID);
+          assert.deepStrictEqual([removedPublisher.status, removedViewer.status], [403, 403]);
+          const deniedStateRes = yield* readState;
           assert.strictEqual(deniedStateRes.status, 403);
+          assert.strictEqual((yield* post(session.sessionId, "frames", PUBLISHER_ID)).status, 403);
+          assert.strictEqual((yield* post(session.sessionId, "stop", PUBLISHER_ID)).status, 200);
+          assert.isTrue(Option.isNone(yield* manager.getLastFramePayload(session.sessionId)));
+          const stopped = yield* stream.getSession(session.sessionId);
+          assert.strictEqual(Option.getOrThrow(stopped).endReason, "publisher_stopped");
+          assert.isNull(Option.getOrThrow(stopped).lastFrame);
+          assert.strictEqual((yield* post(session.sessionId, "frames", PUBLISHER_ID)).status, 409);
         } finally {
           yield* Effect.promise(() => webHandler.dispose());
         }
       }).pipe(Effect.provide(fullLayer));
     },
   );
+});
+
+const roomFixture = Effect.gen(function* () {
+  const upstream = yield* Effect.acquireRelease(Effect.promise(loopbackSfu), (instance) =>
+    Effect.promise(instance.close),
+  );
+  let now = 1000;
+  const clock = yield* Clock.Clock;
+  // Move wall time without running the periodic sweep to exercise the renewal boundary.
+  const service = yield* makeSfu(upstream.config, () => Effect.succeed(true)).pipe(
+    Effect.provideService(Clock.Clock, { ...clock, currentTimeMillisUnsafe: () => now }),
+  );
+  const id = LiveViewingSessionId.make("fixture-session");
+  const view: LiveViewingSessionView = {
+    sessionId: id,
+    projectId: PROJECT_ID,
+    runId: RUN_ID,
+    viewerId: VIEWER,
+    grantId: MediaGrantId.make("fixture-grant"),
+    networkPath: "relayed",
+    viewerOnly: true,
+    state: "active",
+    stateLabel: TrimmedNonEmptyString.make("Active"),
+    authorizedCaptureSourceId: SOURCE_1,
+    pendingCaptureSourceId: null,
+    isFrozen: false,
+    repeatedFrameCount: 0,
+    lastFrame: makeFrame({ frameSeq: 1, capturedAtMs: 1000 }),
+    lastChangedFrameAtMs: 1000,
+    activityPanelPreserved: true,
+    startedAtMs: 1000,
+    updatedAtMs: 1000,
+    endedAtMs: null,
+    endReason: null,
+  };
+  const publisher = {
+    actorId: OWNER,
+    session: {
+      subject: OWNER,
+      sessionId: AuthSessionId.make("producer"),
+      scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    },
+  };
+  const viewer = {
+    actorId: VIEWER,
+    session: {
+      subject: VIEWER,
+      sessionId: AuthSessionId.make("viewer"),
+      scopes: [AuthOrchestrationReadScope],
+    },
+  };
+  const observe = () => service.observed(view, publisher, PUBLISHER_ID);
+  const room = observe();
+  const host = {
+    action: "publish",
+    publisherId: PUBLISHER_ID,
+    connection: NodeCrypto.randomUUID(),
+    room,
+    offer: sdp("sendonly"),
+  };
+  const watch = {
+    action: "watch",
+    connection: NodeCrypto.randomUUID(),
+    room,
+    offer: sdp("recvonly"),
+  };
+  assert.strictEqual((yield* service.signal(id, publisher, host)).status, 200);
+  assert.strictEqual((yield* service.signal(id, viewer, watch)).status, 200);
+  return {
+    room,
+    observe,
+    host,
+    publisher,
+    service,
+    viewer,
+    id,
+    watch,
+    upstream,
+    advance: (ms: number) => {
+      now += ms;
+    },
+  };
+});
+
+it.effect(
+  "rotates the video room when the producer returns after its frame lease expires before a sweep",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* roomFixture;
+      f.advance(5000);
+      const next = f.observe();
+      assert.isString(next);
+      assert.notStrictEqual(next, f.room);
+    }),
+);
+
+it.effect("does not revive a viewer lease with a late frame read before the sweep", () =>
+  Effect.gen(function* () {
+    const f = yield* roomFixture;
+    f.advance(4000);
+    assert.strictEqual(f.observe(), f.room);
+    f.advance(1000);
+    assert.isUndefined(f.service.available(f.id, f.viewer));
+    assert.notStrictEqual(f.observe(), f.room);
+  }),
+);
+
+it.effect("binds video teardown to the paired session that opened the connection", () =>
+  Effect.gen(function* () {
+    const f = yield* roomFixture;
+    const other = {
+      ...f.viewer,
+      session: { ...f.viewer.session, sessionId: AuthSessionId.make("another-device") },
+    };
+    const close = { action: "close", connection: f.watch.connection, room: f.room };
+    yield* f.service.signal(f.id, other, close);
+    assert.strictEqual((yield* f.service.signal(f.id, f.viewer, f.watch)).status, 409);
+    yield* f.service.signal(f.id, f.viewer, close);
+    assert.strictEqual((yield* f.service.signal(f.id, f.viewer, f.watch)).status, 200);
+  }),
+);
+
+it.effect(
+  "retries a transient viewer disconnect once and retires the room on unconfirmed teardown",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* roomFixture;
+      const close = { action: "close", connection: f.watch.connection, room: f.room };
+      const deletes = () =>
+        f.upstream.requests.filter((r) => r.startsWith("DELETE ") && r.includes("/whep/"));
+      f.upstream.viewerDeletes.push(503, 204);
+      assert.strictEqual((yield* f.service.signal(f.id, f.viewer, close)).status, 204);
+      assert.strictEqual(deletes().length, 2);
+      assert.strictEqual(deletes()[0], deletes()[1]);
+      assert.strictEqual(f.observe(), f.room);
+      assert.strictEqual((yield* f.service.signal(f.id, f.viewer, f.watch)).status, 200);
+      f.upstream.viewerDeletes.push(503, 503);
+      assert.strictEqual((yield* f.service.signal(f.id, f.viewer, close)).status, 503);
+      assert.strictEqual(deletes().length, 4);
+      assert.isUndefined(f.service.available(f.id, f.viewer));
+      assert.notStrictEqual(f.observe(), f.room);
+    }),
+);
+
+it.effect("retires a room when a failed viewer negotiation leaves an unconfirmed peer", () =>
+  Effect.gen(function* () {
+    const f = yield* roomFixture;
+    const close = { action: "close", connection: f.watch.connection, room: f.room };
+    assert.strictEqual((yield* f.service.signal(f.id, f.viewer, close)).status, 204);
+    f.upstream.viewerAnswers.push("incomplete answer");
+    f.upstream.viewerDeletes.push(503, 503);
+    assert.strictEqual((yield* f.service.signal(f.id, f.viewer, f.watch)).status, 503);
+    assert.isUndefined(f.service.available(f.id, f.viewer));
+    assert.notStrictEqual(f.observe(), f.room);
+    assert.deepStrictEqual(f.upstream.viewerDeletes, []);
+  }),
+);
+
+it.effect.each(["publisher", "viewer"] as const)(
+  "does not confirm %s close before a pending viewer resource is known",
+  (caller) =>
+    Effect.gen(function* () {
+      const f = yield* roomFixture;
+      const close = { action: "close", connection: f.watch.connection, room: f.room };
+      assert.strictEqual((yield* f.service.signal(f.id, f.viewer, close)).status, 204);
+      const offer = Promise.withResolvers<() => void>();
+      f.upstream.viewerOffers.push(offer.resolve);
+      f.upstream.viewerDeletes.push(503, 503);
+      const pending = yield* Effect.forkChild(f.service.signal(f.id, f.viewer, f.watch));
+      const reply = yield* Effect.promise(() => offer.promise);
+      const response = yield* f.service.signal(f.id, f[caller], {
+        ...close,
+        connection: caller === "publisher" ? f.host.connection : f.watch.connection,
+      });
+      reply();
+      assert.strictEqual((yield* Fiber.join(pending)).status, 503);
+      assert.strictEqual(response.status, 503);
+      assert.deepStrictEqual(f.upstream.viewerDeletes, []);
+      assert.notStrictEqual(f.observe(), f.room);
+    }),
+);
+
+it.effect("rotates a failed publisher connection even when the upstream issued a resource", () =>
+  Effect.gen(function* () {
+    const f = yield* roomFixture;
+    f.service.stop(f.id);
+    const room = f.observe();
+    f.upstream.hostAnswers.push("invalid answer");
+    const failed = yield* f.service.signal(f.id, f.publisher, { ...f.host, room });
+    assert.strictEqual(failed.status, 503);
+    assert.notStrictEqual(f.observe(), room);
+  }),
+);
+
+it.effect("retires the upstream if a created viewer has no usable removal location", () =>
+  Effect.gen(function* () {
+    const f = yield* roomFixture;
+    const close = { action: "close", connection: f.watch.connection, room: f.room };
+    assert.strictEqual((yield* f.service.signal(f.id, f.viewer, close)).status, 204);
+    f.upstream.viewerLocations.push("");
+    assert.strictEqual((yield* f.service.signal(f.id, f.viewer, f.watch)).status, 503);
+    assert.isUndefined(f.service.available(f.id, f.viewer));
+    assert.notStrictEqual(f.observe(), f.room);
+  }),
+);
+
+it.effect("keeps a disconnecting viewer bound until the upstream confirms removal", () =>
+  Effect.gen(function* () {
+    const f = yield* roomFixture;
+    const deletion = Promise.withResolvers<() => void>();
+    f.upstream.viewerDisconnects.push(deletion.resolve);
+    f.upstream.viewerDeletes.push(503, 503);
+    const close = { action: "close", connection: f.watch.connection, room: f.room };
+    const first = yield* Effect.forkChild(f.service.signal(f.id, f.viewer, close));
+    const reply = yield* Effect.promise(() => deletion.promise);
+    const duplicate = yield* Effect.forkChild(f.service.signal(f.id, f.viewer, close), {
+      startImmediately: true,
+    });
+    const reconnect = yield* f.service.signal(f.id, f.viewer, f.watch);
+    reply();
+    assert.strictEqual((yield* Fiber.join(first)).status, 503);
+    assert.strictEqual((yield* Fiber.join(duplicate)).status, 503);
+    assert.strictEqual(reconnect.status, 409);
+    assert.deepStrictEqual(f.upstream.viewerDeletes, []);
+    assert.notStrictEqual(f.observe(), f.room);
+  }),
+);
+
+it.effect("confirms publisher close only when host and viewer teardown both settle", () =>
+  Effect.gen(function* () {
+    for (const failed of ["host", "viewer", "neither"]) {
+      const f = yield* roomFixture;
+      f.upstream.hostDeletes.push(503, failed === "host" ? 503 : 204);
+      f.upstream.viewerDeletes.push(503, failed === "viewer" ? 503 : 404);
+      const close = { action: "close", connection: f.host.connection, room: f.room };
+      const response = yield* f.service.signal(f.id, f.publisher, close);
+      assert.strictEqual(response.status, failed === "neither" ? 204 : 503);
+      const deletes = f.upstream.requests.filter((r) => r.startsWith("DELETE "));
+      assert.strictEqual(deletes.length, 4);
+      assert.strictEqual(new Set(deletes).size, 2);
+      assert.isUndefined(f.service.available(f.id, f.viewer));
+      assert.notStrictEqual(f.observe(), f.room);
+    }
+  }),
+);
+
+it.effect("ends a viewer's stream as soon as their paired session is revoked", () => {
+  const fake = makeFakeLiveViewingPorts();
+  const policyLayer = Layer.succeed(LiveViewingPolicyPort, fake.policy);
+  const streamLayer = sessionManagerLayer.pipe(Layer.provide(policyLayer));
+  return Effect.gen(function* () {
+    const policy = yield* LiveViewingPolicyPort;
+    const stream = yield* LiveViewingStreamPort;
+    const manager = yield* LiveViewingSessionManager;
+    yield* policy.setProjectEnabled({
+      projectId: PROJECT_ID,
+      enabled: true,
+      actorId: OWNER,
+      nowMs: 10_000,
+    });
+    yield* policy.grantRunViewerAccess({
+      projectId: PROJECT_ID,
+      runId: RUN_ID,
+      viewerId: VIEWER,
+      grantedBy: OWNER,
+    });
+    const grant = yield* policy.issueMediaGrant({
+      projectId: PROJECT_ID,
+      runId: RUN_ID,
+      viewerId: VIEWER,
+      networkPath: "local",
+      nowMs: 10_100,
+    });
+    const session = yield* stream.startSession({
+      grantId: grant.grantId,
+      accessToken: grant.accessToken,
+      captureSourceId: SOURCE_1,
+      nowMs: 10_200,
+    });
+    const revoked = yield* Deferred.make<void>();
+    const watched: Array<string> = [];
+    const webHandler = HttpRouter.toWebHandler(
+      ServerHttp.layerFactoryLiveViewingRoutes.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            testEnvironmentAuthLayer,
+            httpHandlerLayerWith({
+              heartbeatIntervalMs: 3_600_000,
+              allowMissingRolePolicyForTests: true,
+            }).pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  testEnvironmentAuthLayer,
+                  Layer.mock(SessionStore.SessionStore, {
+                    cookieName: "t3-session",
+                    legacyCookieName: undefined,
+                    awaitInvalidation: (sessionId) => {
+                      watched.push(sessionId);
+                      return Deferred.await(revoked);
+                    },
+                  }),
+                  Layer.succeed(LiveViewingPolicyPort, policy),
+                  Layer.succeed(LiveViewingStreamPort, stream),
+                  Layer.succeed(LiveViewingSessionManager, manager),
+                  relayLayer,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      { disableLogger: true },
+    );
+    try {
+      const response = yield* Effect.promise(() =>
+        webHandler.handler(
+          new Request(
+            `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/stream`,
+            { headers: { "x-test-auth": "viewer" } },
+          ),
+        ),
+      );
+      assert.strictEqual(response.status, 200);
+      const reader = response.body!.getReader();
+      const snapshot = yield* Effect.promise(() => reader.read());
+      assert.include(new TextDecoder().decode(snapshot.value), "event: snapshot");
+      assert.deepStrictEqual(watched, ["lv-http-test-session"]);
+      yield* Deferred.succeed(revoked, undefined);
+      assert.isTrue((yield* Effect.promise(() => reader.read())).done);
+    } finally {
+      yield* Effect.promise(() => webHandler.dispose());
+    }
+  }).pipe(Effect.provide(Layer.mergeAll(policyLayer, streamLayer, relayLayer)));
 });

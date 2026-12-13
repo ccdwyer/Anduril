@@ -31,6 +31,7 @@ const insertAttempt = (sql: SqlClient.SqlClient, attemptId: string, turnEpoch: n
 
 const rollbackB2SteeringMigrations = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
+    yield* sql`ALTER TABLE factory_steering_commands DROP COLUMN route_failures`;
     yield* sql`DROP INDEX IF EXISTS factory_steering_decisions_by_request`;
     yield* sql`ALTER TABLE factory_steering_decisions DROP COLUMN request_id`;
     yield* sql`ALTER TABLE factory_steering_effects DROP COLUMN readback_confirmed_at`;
@@ -103,7 +104,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      // Roll back steering migrations 36..39 so the DB is in the exact state migration 35 left behind.
+      // Roll back steering migrations 36..40 so the DB is in the exact state migration 35 left behind.
       yield* rollbackB2SteeringMigrations(sql);
       yield* sql`ALTER TABLE factory_steering_commands DROP COLUMN delivery_path`;
       yield* sql`ALTER TABLE factory_steering_revision_followups DROP COLUMN source_delivery_id`;
@@ -124,7 +125,7 @@ it.effect(
       const [latest] = yield* sql<{ readonly id: number | null }>`
         SELECT MAX(migration_id) AS id FROM factory_steering_sql_migrations
       `;
-      assert.strictEqual(latest?.id, 39);
+      assert.strictEqual(latest?.id, 40);
       const afterCols = yield* sql<{ readonly name: string }>`
         PRAGMA table_info(factory_steering_revision_followups)
       `;
@@ -166,15 +167,20 @@ it.effect(
       const [latest] = yield* sql<{ readonly id: number | null }>`
         SELECT MAX(migration_id) AS id FROM factory_steering_sql_migrations
       `;
-      assert.strictEqual(latest?.id, 39);
+      assert.strictEqual(latest?.id, 40);
       const [row] = yield* sql<{
         readonly command_id: string;
         readonly delivery_path: string | null;
+        readonly route_failures: number;
       }>`
-        SELECT command_id, delivery_path FROM factory_steering_commands
+        SELECT command_id, delivery_path, route_failures FROM factory_steering_commands
         WHERE command_id = 'command:pre37'
       `;
-      assert.deepStrictEqual(row, { command_id: "command:pre37", delivery_path: null });
+      assert.deepStrictEqual(row, {
+        command_id: "command:pre37",
+        delivery_path: null,
+        route_failures: 0,
+      });
     }).pipe(Effect.provide(Sqlite.layerMemory)),
 );
 
@@ -216,7 +222,7 @@ it.effect(
       const [latest] = yield* sql<{ readonly id: number | null }>`
         SELECT MAX(migration_id) AS id FROM factory_steering_sql_migrations
       `;
-      assert.strictEqual(latest?.id, 39);
+      assert.strictEqual(latest?.id, 40);
 
       const effectCols = yield* sql<{ readonly name: string }>`
         PRAGMA table_info(factory_steering_effects)

@@ -124,7 +124,7 @@ const fsyncDirBestEffortSync = (dirPath: string): void => {
 const writeSidecarAtomic = (dbPath: string, record: UpgradeSidecarRecord): void => {
   const target = sidecarJournalPathForDb(dbPath);
   const tmp = `${target}.tmp.${process.pid}.${NodeCrypto.randomUUID()}`;
-  const fd = NodeFS.openSync(tmp, "w");
+  const fd = NodeFS.openSync(tmp, "wx", 0o600);
   try {
     NodeFS.writeFileSync(fd, encodeSidecarJson(record), "utf8");
     NodeFS.fsyncSync(fd);
@@ -140,6 +140,11 @@ const readSidecarIfExists = (dbPath: string): UpgradeSidecarRecord | null => {
   if (!NodeFS.existsSync(target)) return null;
   const raw = NodeFS.readFileSync(target, "utf8");
   return decodeSidecarJson(raw);
+};
+
+export const hasPendingUpgradeSidecar = (dbPath: string): boolean => {
+  const journal = readSidecarIfExists(dbPath);
+  return journal?.state === "started" || journal?.state === "migrating";
 };
 
 const ensureUpgradeJournalTable = (db: NodeSqlite.DatabaseSync): void => {
@@ -199,6 +204,20 @@ const checkSqliteIntegrity = (db: NodeSqlite.DatabaseSync): boolean => {
   return row?.integrity_check === "ok";
 };
 
+const verifyDatabase = (path: string) => {
+  const db = new NodeSqlite.DatabaseSync(path, { readOnly: true });
+  try {
+    if (!checkSqliteIntegrity(db))
+      throw new CrashSafeUpgradeError({
+        reason: "integrity_check_failed",
+        message:
+          "SQLite integrity check failed. Preserve the database and select a verified checkpoint.",
+      });
+  } finally {
+    db.close();
+  }
+};
+
 const restoreDbFromCheckpoint = (
   dbPath: string,
   checkpointPath: string,
@@ -210,21 +229,31 @@ const restoreDbFromCheckpoint = (
       message: `Pre-upgrade checkpoint missing at ${checkpointPath}.`,
     });
   }
-  const actualSha = sha256File(checkpointPath);
-  if (actualSha !== expectedSha256) {
+  if (!NodeFS.lstatSync(checkpointPath).isFile())
     throw new CrashSafeUpgradeError({
       reason: "checkpoint_corrupted",
-      message: `Pre-upgrade checkpoint SHA-256 mismatch: expected ${expectedSha256}, got ${actualSha}.`,
+      message: "Select a regular checkpoint file without symlinks.",
     });
-  }
   const stagingPath = `${dbPath}.restoring.${process.pid}.${NodeCrypto.randomUUID()}`;
-  NodeFS.copyFileSync(checkpointPath, stagingPath);
-  fsyncFileSync(stagingPath);
-  // Remove WAL and SHM sidecars before swapping so no torn WAL frames from the killed upgrade replay.
-  NodeFS.rmSync(`${dbPath}-wal`, { force: true });
-  NodeFS.rmSync(`${dbPath}-shm`, { force: true });
-  NodeFS.renameSync(stagingPath, dbPath);
-  fsyncDirBestEffortSync(NodePath.dirname(dbPath));
+  NodeFS.copyFileSync(checkpointPath, stagingPath, NodeFS.constants.COPYFILE_EXCL);
+  try {
+    const actualSha = sha256File(stagingPath);
+    if (actualSha !== expectedSha256) {
+      throw new CrashSafeUpgradeError({
+        reason: "checkpoint_corrupted",
+        message: `Pre-upgrade checkpoint SHA-256 mismatch: expected ${expectedSha256}, got ${actualSha}.`,
+      });
+    }
+    verifyDatabase(stagingPath);
+    fsyncFileSync(stagingPath);
+    // Remove WAL and SHM sidecars before swapping so no torn WAL frames from the killed upgrade replay.
+    NodeFS.rmSync(`${dbPath}-wal`, { force: true });
+    NodeFS.rmSync(`${dbPath}-shm`, { force: true });
+    NodeFS.renameSync(stagingPath, dbPath);
+    fsyncDirBestEffortSync(NodePath.dirname(dbPath));
+  } finally {
+    NodeFS.rmSync(stagingPath, { force: true });
+  }
 };
 
 const readDbJournalRow = (dbPath: string, upgradeId?: string): UpgradeSidecarRecord | null => {
@@ -298,43 +327,95 @@ const readDbJournalRow = (dbPath: string, upgradeId?: string): UpgradeSidecarRec
   }
 };
 
+// A sidecar can describe a live async migration. Lock a separate inode because rollback
+// replaces the database. SQLite drops the lock automatically if the owner crashes.
+const withUpgradeLock = async <T>(dbPath: string, run: () => T | Promise<T>): Promise<T> => {
+  const path = NodeFS.existsSync(dbPath) ? NodeFS.realpathSync(dbPath) : NodePath.resolve(dbPath);
+  const lock = new NodeSqlite.DatabaseSync(`${path}.upgrade-lock`);
+  try {
+    try {
+      lock.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;");
+    } catch (cause) {
+      if (!(cause instanceof Error && "errcode" in cause && cause.errcode === 5)) throw cause;
+      throw new CrashSafeUpgradeError({
+        reason: "incomplete_upgrade_present",
+        message:
+          "An upgrade is running. Wait for it to finish before starting recovery or another upgrade.",
+      });
+    }
+    return await run();
+  } finally {
+    lock.close();
+  }
+};
+
 const findIncompleteJournalRecord = (dbPath: string): UpgradeSidecarRecord | null => {
   const sidecar = readSidecarIfExists(dbPath);
-  if (sidecar !== null) {
-    if (sidecar.state === "committed") {
-      // Sidecar committed first; reconcile DB journal row if crash occurred before DB journal update.
-      if (NodeFS.existsSync(dbPath)) {
-        const dbRow = readDbJournalRow(dbPath, sidecar.upgradeId);
-        if (dbRow !== null && (dbRow.state === "started" || dbRow.state === "migrating")) {
-          const db = new NodeSqlite.DatabaseSync(dbPath);
-          try {
-            if (checkSqliteIntegrity(db)) {
-              upsertJournalRow(db, sidecar);
-            }
-          } finally {
-            db.close();
-          }
-        }
+  if (sidecar === null) return readDbJournalRow(dbPath);
+
+  const dbRow = readDbJournalRow(dbPath, sidecar.upgradeId);
+  if (
+    sidecar.state === "committed" &&
+    (dbRow?.state === "started" || dbRow?.state === "migrating")
+  ) {
+    // The sidecar commits first. Repair a crash before the corresponding database update.
+    const db = new NodeSqlite.DatabaseSync(dbPath);
+    try {
+      if (!checkSqliteIntegrity(db)) {
+        throw new CrashSafeUpgradeError({
+          reason: "integrity_check_failed",
+          message: "Check database integrity before repairing the committed upgrade journal.",
+        });
       }
-      return null;
+      upsertJournalRow(db, sidecar);
+    } finally {
+      db.close();
     }
-    if (sidecar.state === "started" || sidecar.state === "migrating") {
-      // S3-22: Reconcile against DB journal — if DB already committed this upgrade, never roll back!
-      const dbRow = readDbJournalRow(dbPath, sidecar.upgradeId);
-      if (dbRow !== null && dbRow.state === "committed") {
-        writeSidecarAtomic(dbPath, dbRow);
-        return null;
-      }
-      return sidecar;
-    }
+  } else if (sidecar.state === "started" || sidecar.state === "migrating") {
+    if (dbRow?.state !== "committed" && dbRow?.state !== "rolled_back") return sidecar;
+    writeSidecarAtomic(dbPath, dbRow);
   }
+
   return readDbJournalRow(dbPath);
+};
+
+const assertReplayIsCurrent = (dbPath: string, pending: UpgradeSidecarRecord) => {
+  if (!NodeFS.existsSync(dbPath)) return;
+  const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+  try {
+    if (
+      !db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='factory_upgrade_journal'",
+        )
+        .get()
+    )
+      return;
+    const conflict = db
+      .prepare(`
+      SELECT 1 FROM factory_upgrade_journal
+      WHERE upgrade_id <> ? AND (state IN ('started', 'migrating') OR completed_at_ms > ?)
+      LIMIT 1
+    `)
+      .get(pending.upgradeId, pending.startedAtMs);
+    if (conflict) {
+      throw new CrashSafeUpgradeError({
+        reason: "incomplete_upgrade_present",
+        upgradeId: pending.upgradeId,
+        message:
+          "Another upgrade is incomplete or landed later. Check the upgrade journal before restoring a checkpoint.",
+      });
+    }
+  } finally {
+    db.close();
+  }
 };
 
 const recoverInterruptedUpgradeSync = (dbPath: string): UpgradeRecoveryResult => {
   const startedPerf = nowEpochMs();
   const incomplete = findIncompleteJournalRecord(dbPath);
   if (incomplete === null) {
+    verifyDatabase(dbPath);
     return {
       recovered: false,
       upgradeId: null,
@@ -347,6 +428,7 @@ const recoverInterruptedUpgradeSync = (dbPath: string): UpgradeRecoveryResult =>
     };
   }
 
+  assertReplayIsCurrent(dbPath, incomplete);
   restoreDbFromCheckpoint(dbPath, incomplete.checkpointPath, incomplete.checkpointSha256);
 
   const nowMs = nowEpochMs();
@@ -393,6 +475,17 @@ const recoverInterruptedUpgradeSync = (dbPath: string): UpgradeRecoveryResult =>
 };
 
 const runCrashSafeUpgradeAsync = async (input: UpgradeRunInput): Promise<UpgradeRunResult> => {
+  const upgradeId = input.upgradeId ?? `upg-${NodeCrypto.randomUUID()}`;
+  if (
+    !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(upgradeId) ||
+    !NodeFS.statSync(input.dbPath, { throwIfNoEntry: false })?.isFile()
+  ) {
+    throw new CrashSafeUpgradeError({
+      reason: "checkpoint_failed",
+      message:
+        "Select an existing database and a unique upgrade ID using letters, digits, dots, underscores or hyphens.",
+    });
+  }
   const existingIncomplete = findIncompleteJournalRecord(input.dbPath);
   if (existingIncomplete !== null) {
     if (input.autoRecoverIncomplete) {
@@ -406,11 +499,21 @@ const runCrashSafeUpgradeAsync = async (input: UpgradeRunInput): Promise<Upgrade
     }
   }
 
-  const upgradeId = input.upgradeId ?? `upg-${NodeCrypto.randomUUID()}`;
   const startedAtMs = nowEpochMs();
-  NodeFS.mkdirSync(input.checkpointDir, { recursive: true });
-  const checkpointPath = NodePath.join(input.checkpointDir, `${upgradeId}.checkpoint.sqlite`);
+  NodeFS.mkdirSync(input.checkpointDir, { recursive: true, mode: 0o700 });
+  const checkpointPath = NodePath.resolve(input.checkpointDir, `${upgradeId}.checkpoint.sqlite`);
 
+  if (
+    NodeFS.lstatSync(checkpointPath, { throwIfNoEntry: false }) ||
+    readDbJournalRow(input.dbPath, upgradeId)
+  ) {
+    throw new CrashSafeUpgradeError({
+      reason: "checkpoint_failed",
+      upgradeId,
+      message:
+        "Checkpoint or upgrade ID already exists. Preserve the previous checkpoint and retry with a new upgrade ID.",
+    });
+  }
   // Step 1: Take consistent pre-upgrade SQLite snapshot via VACUUM INTO
   let checkpointSha256: Sha256Hex;
   const preDb = new NodeSqlite.DatabaseSync(input.dbPath);
@@ -418,7 +521,7 @@ const runCrashSafeUpgradeAsync = async (input: UpgradeRunInput): Promise<Upgrade
     preDb.exec("PRAGMA busy_timeout = 5000;");
     preDb.exec("PRAGMA journal_mode = WAL;");
     ensureUpgradeJournalTable(preDb);
-    NodeFS.rmSync(checkpointPath, { force: true });
+    NodeFS.closeSync(NodeFS.openSync(checkpointPath, "wx", 0o600));
     preDb.exec(`VACUUM INTO ${sqlStringLiteral(checkpointPath)}`);
   } catch (cause) {
     throw new CrashSafeUpgradeError({
@@ -429,7 +532,9 @@ const runCrashSafeUpgradeAsync = async (input: UpgradeRunInput): Promise<Upgrade
   } finally {
     preDb.close();
   }
+  verifyDatabase(checkpointPath);
   fsyncFileSync(checkpointPath);
+  fsyncDirBestEffortSync(input.checkpointDir);
   checkpointSha256 = sha256File(checkpointPath);
 
   let record: UpgradeSidecarRecord = {
@@ -449,6 +554,7 @@ const runCrashSafeUpgradeAsync = async (input: UpgradeRunInput): Promise<Upgrade
   // Step 2: Persist started -> migrating state durably in sidecar + DB journal
   writeSidecarAtomic(input.dbPath, record);
   const appliedSteps: Array<string> = [];
+  let committed = false;
   const db = new NodeSqlite.DatabaseSync(input.dbPath);
   try {
     db.exec("PRAGMA busy_timeout = 5000;");
@@ -492,6 +598,7 @@ const runCrashSafeUpgradeAsync = async (input: UpgradeRunInput): Promise<Upgrade
     };
     // S3-22: Write fsynced sidecar "committed" BEFORE DB journal so a crash between the two never rolls back a committed upgrade.
     writeSidecarAtomic(input.dbPath, record);
+    committed = true;
     upsertJournalRow(db, record);
 
     return {
@@ -507,6 +614,13 @@ const runCrashSafeUpgradeAsync = async (input: UpgradeRunInput): Promise<Upgrade
       completedAtMs,
     };
   } catch (cause) {
+    if (committed) {
+      throw new CrashSafeUpgradeError({
+        reason: "io_error",
+        upgradeId,
+        message: `Upgrade ${upgradeId} committed, but its database journal needs repair. Run recoverInterrupted before retrying any migration.`,
+      });
+    }
     db.close();
     try {
       restoreDbFromCheckpoint(input.dbPath, checkpointPath, checkpointSha256);
@@ -552,7 +666,7 @@ const runCrashSafeUpgrade = Effect.fn("CrashSafeUpgradeRunner.runCrashSafeUpgrad
   input: UpgradeRunInput,
 ) {
   return yield* Effect.tryPromise({
-    try: () => runCrashSafeUpgradeAsync(input),
+    try: () => withUpgradeLock(input.dbPath, () => runCrashSafeUpgradeAsync(input)),
     catch: (cause) =>
       isCrashSafeUpgradeError(cause)
         ? cause
@@ -565,8 +679,8 @@ const runCrashSafeUpgrade = Effect.fn("CrashSafeUpgradeRunner.runCrashSafeUpgrad
 
 const recoverInterruptedUpgrade = Effect.fn("CrashSafeUpgradeRunner.recoverInterruptedUpgrade")(
   function* (dbPath: string) {
-    return yield* Effect.try({
-      try: () => recoverInterruptedUpgradeSync(dbPath),
+    return yield* Effect.tryPromise({
+      try: () => withUpgradeLock(dbPath, () => recoverInterruptedUpgradeSync(dbPath)),
       catch: (cause) =>
         isCrashSafeUpgradeError(cause)
           ? cause

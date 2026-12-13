@@ -158,4 +158,42 @@ describe("DeclarativeFixtureService", () => {
     assert.notInclude(redacted, "superpass");
     assert.include(redacted, "[REDACTED]");
   });
+
+  it.effect("binds path parameters and read checks to the approved fixture scope", () =>
+    Effect.gen(function* () {
+      const svc = yield* DeclarativeFixtureService;
+      const step = { as: "primary", method: "GET", path: "/lists" };
+      const plan = {
+        version: 1,
+        setup: "Scoped list",
+        requiredRoles: ["standard"],
+        steps: [step],
+        checks: [step],
+      };
+      for (const check of [
+        { ...step, path: "/lists/{id}" },
+        { ...step, path: "/lists/{id}", params: { id: "../admin" } },
+        { ...step, path: "/lists/{id}", params: { id: "auth" } },
+        { ...step, path: "/lists/{id}", params: { id: "%2e%2e" } },
+        { ...step, query: { q: { $ref: "missing" } } },
+        { ...step, method: "POST", path: "/items/search", body: { q: { $ref: "missing" } } },
+      ]) {
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(svc.validateSeedPlan({ ...plan, checks: [check] }, DEMO_POLICY)),
+          ),
+        );
+      }
+      assert.isTrue(
+        Exit.isFailure(
+          yield* Effect.exit(
+            svc.validateSeedPlan(
+              { ...plan, steps: [{ ...step, path: "/lists/{id}", params: { id: "../../admin" } }] },
+              DEMO_POLICY,
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(DeclarativeFixtureLayer)),
+  );
 });

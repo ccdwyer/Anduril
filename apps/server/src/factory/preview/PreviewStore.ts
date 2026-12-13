@@ -96,7 +96,7 @@ const make = Effect.gen(function* () {
         }),
     });
     const serializedProvenance = encodeProvenanceJson(card.binaryProvenance);
-    yield* sql`
+    const [persisted] = yield* sql<{ readonly created_at_ms: number }>`
       INSERT INTO factory_preview_cards (
         card_id, request_id, run_id, step_id, intent_revision,
         artifact_kind, artifact_identity, tested_head, build_id,
@@ -111,20 +111,27 @@ const make = Effect.gen(function* () {
         ${card.createdAtMs}, ${card.updatedAtMs}
       )
       ON CONFLICT (card_id) DO UPDATE SET
-        artifact_kind = excluded.artifact_kind,
         artifact_identity = excluded.artifact_identity,
-        tested_head = excluded.tested_head,
-        build_id = excluded.build_id,
         binary_provenance_json = excluded.binary_provenance_json,
-        effect_key = excluded.effect_key,
         state = excluded.state,
         remote_ref = excluded.remote_ref,
         preview_url = excluded.preview_url,
         expires_at_ms = excluded.expires_at_ms,
         edge_detail = excluded.edge_detail,
         updated_at_ms = excluded.updated_at_ms
+      WHERE request_id = excluded.request_id AND run_id = excluded.run_id
+        AND step_id = excluded.step_id AND intent_revision = excluded.intent_revision
+        AND artifact_kind = excluded.artifact_kind AND effect_key = excluded.effect_key
+        AND tested_head = excluded.tested_head AND build_id = excluded.build_id
+      RETURNING created_at_ms
     `.pipe(Effect.mapError(mapSqlError));
-    return card;
+    if (!persisted) {
+      return yield* new PreviewStoreError({
+        reason: "invalid_card",
+        message: `Preview card ${card.cardId} belongs to another candidate or effect.`,
+      });
+    }
+    return { ...card, createdAtMs: persisted.created_at_ms };
   });
 
   const listByRequest: PreviewStorePort["Service"]["listByRequest"] = Effect.fn(

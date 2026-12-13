@@ -16,6 +16,7 @@ import {
   type LiveViewingLatencySample,
   type LiveViewingNetworkPath,
   LiveViewingPathMeasurement,
+  LiveViewingSessionView,
   ProjectId,
   SteeringAuthorId,
   TrimmedNonEmptyString,
@@ -49,7 +50,18 @@ export interface LvClockSyncMeasurement {
   readonly rttMs: number;
 }
 
+const decodePush = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ session: LiveViewingSessionView })),
+);
+const decodeDiscovery = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      sessions: Schema.Array(Schema.Struct({ sessionId: Schema.String, viewerId: Schema.String })),
+    }),
+  ),
+);
 export interface LvLatencyHarnessOptions {
+  readonly captureFrames?: readonly { bytes: Uint8Array; width: number; height: number }[];
   /** Included sample count required independently on EACH path (default: 100). */
   readonly includedSamplesPerPath?: number;
   /** Intentional-disconnect trials excluded per path per § 3.8 (default: 3). */
@@ -129,7 +141,12 @@ const httpRequestLoopback = (
     readonly jsonBody?: string;
     readonly extraHeaders?: Readonly<Record<string, string>>;
   },
-): Promise<{ readonly statusCode: number; readonly body: string }> =>
+): Promise<{
+  readonly statusCode: number;
+  readonly body: string;
+  readonly bytes: Buffer;
+  readonly mime: string | undefined;
+}> =>
   new Promise((resolve, reject) => {
     const parsed = new URL(urlString);
     const headers: Record<string, string | number> = {
@@ -155,9 +172,12 @@ const httpRequestLoopback = (
           chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
         });
         res.on("end", () => {
+          const bytes = Buffer.concat(chunks);
           resolve({
             statusCode: res.statusCode ?? 500,
-            body: Buffer.concat(chunks).toString("utf8"),
+            body: res.headers["content-type"]?.startsWith("image/") ? "" : bytes.toString("utf8"),
+            bytes,
+            mime: res.headers["content-type"],
           });
         });
       },
@@ -693,6 +713,24 @@ export const runLvLatencyHarness = async (
               const lastFrameUrl = `${appBaseUrl}${FACTORY_LIVE_VIEWING_HTTP_PREFIX}/sessions/${sessionId}/last-frame?format=binary`;
               const stateUrl = `${appBaseUrl}${FACTORY_LIVE_VIEWING_HTTP_PREFIX}/sessions/${sessionId}/state`;
 
+              const producerHeaders = { "x-lv-subject": OWNER_ID, "x-lv-operate": "true" };
+              const discovery = await httpRequestLoopback(
+                appBaseUrl +
+                  FACTORY_LIVE_VIEWING_HTTP_PREFIX +
+                  "/publishable?" +
+                  new URLSearchParams({ projectId: PROJECT_ID, runId: RUN_ID }),
+                "GET",
+                clientAgent,
+                { extraHeaders: producerHeaders },
+              );
+              if (
+                discovery.statusCode !== 200 ||
+                !decodeDiscovery(discovery.body).sessions.some(
+                  (s) => s.sessionId === sessionId && s.viewerId === VIEWER_ID,
+                )
+              )
+                throw new Error("Missing waiting viewer " + discovery.statusCode);
+              const publisherId = "00000000-0000-4000-8000-000000000001";
               for (let sampleIndex = 0; sampleIndex < totalTrials; sampleIndex += 1) {
                 if (disconnectIndices.has(sampleIndex)) {
                   // S4-07: Execute a REAL aborted TCP/HTTP disconnect + real stream disconnect/reconnect lifecycle!
@@ -723,7 +761,11 @@ export const runLvLatencyHarness = async (
                 const traceId = TrimmedNonEmptyString.make(
                   `lv2-${networkPath}-trial-${sampleIndex}`,
                 );
-                const payload = makeJpegPayload(framePayloadBytes, sampleIndex + 1);
+                const sample = options.captureFrames?.length
+                  ? options.captureFrames[includedLatencies.length % options.captureFrames.length]
+                  : undefined;
+                const payload =
+                  sample?.bytes ?? makeJpegPayload(framePayloadBytes, sampleIndex + 1);
                 const payloadSha256 = sha256Hex(payload);
                 const visibleActionAtMs = Math.round(wallNowMs());
                 const frame: LiveViewingFrameMeta = {
@@ -734,8 +776,8 @@ export const runLvLatencyHarness = async (
                   captureSourceId: SOURCE_ID,
                   mimeType: TrimmedNonEmptyString.make("image/jpeg"),
                   byteLength: payload.byteLength,
-                  width: 1280,
-                  height: 720,
+                  width: sample?.width ?? 1280,
+                  height: sample?.height ?? 720,
                   isFallbackFrame: false,
                   label: null,
                 };
@@ -744,6 +786,7 @@ export const runLvLatencyHarness = async (
                 const pushRes = await httpRequestLoopback(framesUrl, "POST", clientAgent, {
                   jsonBody: JSON.stringify({
                     frame,
+                    publisherId,
                     payloadBase64: Buffer.from(payload).toString("base64"),
                     networkPath,
                     visibleActionAtMs,
@@ -761,12 +804,24 @@ export const runLvLatencyHarness = async (
                 }
 
                 // Viewer fetches the live served frame from real LiveViewingHttpHandler /last-frame.
-                const viewRes = await httpRequestLoopback(lastFrameUrl, "GET", clientAgent, {
-                  extraHeaders: {
-                    "x-lv-subject": VIEWER_ID,
+                const ack = decodePush(pushRes.body).session.lastFrame;
+                if (ack?.contentSha256 !== payloadSha256)
+                  throw new Error("Incorrect frame acknowledgement");
+                const viewRes = await httpRequestLoopback(
+                  lastFrameUrl + "&seq=" + ack.frameSeq + "&sha=" + payloadSha256.slice(0, 12),
+                  "GET",
+                  clientAgent,
+                  {
+                    extraHeaders: {
+                      "x-lv-subject": VIEWER_ID,
+                    },
                   },
-                });
-                if (viewRes.statusCode !== 200) {
+                );
+                if (
+                  viewRes.statusCode !== 200 ||
+                  viewRes.mime?.split(";")[0] !== "image/jpeg" ||
+                  !viewRes.bytes.equals(payload)
+                ) {
                   throw new FactoryLiveViewingError({
                     reason: "relay_unavailable",
                     message: `${networkPath} trial ${sampleIndex} GET /last-frame failed with HTTP ${viewRes.statusCode}.`,
@@ -798,6 +853,23 @@ export const runLvLatencyHarness = async (
                 }
               }
 
+              const stop = await httpRequestLoopback(
+                framesUrl.replace(/frames$/, "stop"),
+                "POST",
+                clientAgent,
+                { extraHeaders: producerHeaders, jsonBody: JSON.stringify({ publisherId }) },
+              );
+              const afterStop = await httpRequestLoopback(lastFrameUrl, "GET", clientAgent, {
+                extraHeaders: { "x-lv-subject": VIEWER_ID },
+              });
+              if (
+                stop.statusCode !== 200 ||
+                afterStop.statusCode !== 410 ||
+                afterStop.mime?.startsWith("image/")
+              )
+                throw new Error(
+                  "Failed to retire capture " + stop.statusCode + " " + afterStop.statusCode,
+                );
               const p95Ms = computeNearestRankP95(includedLatencies);
               const maxMs =
                 includedLatencies.length > 0 ? round3(Math.max(...includedLatencies)) : 0;

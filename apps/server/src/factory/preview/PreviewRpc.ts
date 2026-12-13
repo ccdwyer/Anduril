@@ -8,7 +8,7 @@ import {
   type FactoryPreviewReconcileInput,
   type FactoryPreviewReconcileResult,
   type FactoryRequestId,
-  type PreviewPublishInput,
+  type PreviewPublishCommand,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -19,6 +19,7 @@ import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
 import type { B2RpcSession } from "../b2/ports/B2Gateways.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
+import { makeVerifiedPreviewPublisher } from "./CandidatePreviewTurn.ts";
 import { PreviewPublisherService } from "./PreviewPublisherService.ts";
 
 /**
@@ -33,7 +34,7 @@ export class PreviewRpc extends Context.Service<
       session: B2RpcSession,
     ) => Effect.Effect<FactoryPreviewListByRequestResult, FactoryPreviewError>;
     readonly publish: (
-      input: PreviewPublishInput,
+      input: PreviewPublishCommand,
       session: B2RpcSession,
     ) => Effect.Effect<FactoryPreviewPublishResult, FactoryPreviewError>;
     readonly reconcile: (
@@ -50,6 +51,7 @@ const canRead = (session: B2RpcSession): boolean =>
 const make = Effect.gen(function* () {
   const publisher = yield* PreviewPublisherService;
   const identity = yield* SteeringIdentity.SteeringIdentity;
+  const publishVerified = yield* makeVerifiedPreviewPublisher(publisher);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
 
   const resolveProjectRoles = () =>
@@ -143,13 +145,17 @@ const make = Effect.gen(function* () {
     const projectRoles = yield* resolveProjectRoles();
     if (Option.isSome(projectRoles)) {
       const principal = yield* resolvePrincipalOrFail(projectRoles.value, session, "list");
-      yield* requireRequestAccess(
+      const authorize = requireRequestAccess(
         projectRoles.value,
         principal.actorId,
         input.requestId,
         "read_request",
         "list",
       );
+      yield* authorize;
+      const cards = yield* publisher.listByRequest(input.requestId, principal.actorId);
+      yield* authorize;
+      return { cards };
     }
     const cards = yield* publisher.listByRequest(input.requestId);
     return { cards };
@@ -158,16 +164,44 @@ const make = Effect.gen(function* () {
   const publish: PreviewRpc["Service"]["publish"] = Effect.fn("PreviewRpc.publish")(
     function* (input, session) {
       const auth = yield* requireOperate(session, "publish");
-      if (Option.isSome(auth)) {
-        yield* requireRequestAccess(
+      const authorize = Option.isSome(auth)
+        ? requireRequestAccess(
+            auth.value.projectRoles,
+            auth.value.principal.actorId,
+            input.requestId,
+            "publish_preview",
+            "publish",
+          )
+        : Effect.void;
+      yield* authorize;
+      if ("verifiedCandidateId" in input) {
+        if (Option.isNone(auth)) {
+          return yield* new FactoryPreviewError({
+            reason: "not_permitted",
+            message: "Candidate previews require project authorization.",
+          });
+        }
+        const card = yield* publishVerified(
+          input,
           auth.value.projectRoles,
           auth.value.principal.actorId,
-          input.requestId,
-          "publish_preview",
-          "publish",
+          authorize,
         );
+        yield* authorize;
+        return { card };
       }
-      const card = yield* publisher.publish(input);
+      const card = yield* publisher.publish(input, {
+        authorize,
+        ...(input.targetKind !== "ios_simulator_build" && Option.isSome(auth)
+          ? {
+              candidateProof: {
+                producerAttemptId: input.attemptId,
+                viewerActorId: auth.value.principal.actorId,
+              },
+            }
+          : {}),
+      });
+      yield* authorize;
       return { card };
     },
   );
@@ -175,23 +209,18 @@ const make = Effect.gen(function* () {
   const reconcile: PreviewRpc["Service"]["reconcile"] = Effect.fn("PreviewRpc.reconcile")(
     function* (input, session) {
       const auth = yield* requireOperate(session, "reconcile");
-      if (Option.isSome(auth)) {
-        const cardOpt = yield* publisher.getCard(input.cardId);
-        if (Option.isNone(cardOpt)) {
-          return yield* new FactoryPreviewError({
-            reason: "not_found",
-            message: `Preview card ${input.cardId} not found.`,
-          });
-        }
-        yield* requireRequestAccess(
+      if (Option.isNone(auth)) return yield* publisher.reconcile(input.cardId);
+      const authorize = (requestId: FactoryRequestId) =>
+        requireRequestAccess(
           auth.value.projectRoles,
           auth.value.principal.actorId,
-          cardOpt.value.requestId,
+          requestId,
           "publish_preview",
           "reconcile",
-        );
-      }
-      return yield* publisher.reconcile(input.cardId);
+        ).pipe(Effect.as(auth.value.principal.actorId));
+      const result = yield* publisher.reconcile(input.cardId, authorize);
+      yield* authorize(result.card.requestId);
+      return result;
     },
   );
 

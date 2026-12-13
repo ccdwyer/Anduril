@@ -26,6 +26,19 @@ describe("shouldHandleAppLink", () => {
   it.each(["t3code://expo-sharing/anything"])("ignores lifecycle URL %s", (url) => {
     expect(shouldHandleAppLink(url, true)).toBe(false);
   });
+
+  it("leaves a delivery tracking link to the receipt tracker, never navigating", () => {
+    expect(
+      shouldHandleAppLink("t3code-preview://factory/delivery?environment=env-1&delivery=d-1", true),
+    ).toBe(false);
+    // Anything the shared parser refuses, such as an extra key, is not a tracking link.
+    expect(
+      shouldHandleAppLink(
+        "t3code://factory/delivery?environment=env-1&delivery=d-1&token=secret",
+        true,
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("file deep links", () => {

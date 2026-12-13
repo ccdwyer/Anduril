@@ -163,7 +163,7 @@ const makeSampleWorkflow = (overrides?: Partial<WorkflowDefinitionV1>): Workflow
   },
   extensions: {
     "x-ui-zoom": 1.5,
-    "x-custom": { tag: "lossless" },
+    "x-custom": { tag: "lossless", ["__proto__"]: "retained" },
   },
   ...overrides,
 });
@@ -283,13 +283,17 @@ describe("Milestone D Wave 0 fakes & seams", () => {
         );
 
         // Rollback active pointer from v2 -> v1 leaves both v1 and v2 immutable and intact
-        const rollback = yield* store.service.rollbackPointer({
+        const reviewedRollback = {
           projectId: PROJECT_A,
           workflowId: WF_RELEASE,
+          expectedActiveVersion: 2,
           targetVersion: 1,
           reason: "Revert regression in v2",
           authorId: OWNER_ACTOR,
-        });
+        };
+        const rollback = yield* store.service.rollbackPointer(reviewedRollback);
+        const stale = yield* Effect.flip(store.service.rollbackPointer(reviewedRollback));
+        assert.strictEqual(stale.reason, "active_version_conflict");
         assert.strictEqual(rollback.previousVersion, 2);
         assert.strictEqual(rollback.active.definition.version, 1);
         assert.isTrue(rollback.active.isActive);
@@ -315,6 +319,7 @@ describe("Milestone D Wave 0 fakes & seams", () => {
         );
         assert.strictEqual(exportedJson.content, canonicalSerializeJson(publishedV1.definition));
         assert.include(exportedJson.content, '"x-ui-zoom": 1.5');
+        assert.include(exportedJson.content, '"__proto__": "retained"');
 
         const exportedYaml = yield* store.service.exportCanonical({
           projectId: PROJECT_A,
@@ -525,13 +530,21 @@ describe("Milestone D Wave 0 fakes & seams", () => {
         assert.strictEqual(pins[0]?.contentSha256, v1.contentSha256);
 
         // Creating v2 never mutates v1 or active run pins
-        const v2 = yield* templateStore.service.createVersion({
+        const edit = {
           projectId: PROJECT_A,
           templateId: "builder",
+          expectedBaseVersion: 1,
           body: "Build v2: {{task}}",
           authorId: ADMIN_ACTOR,
-        });
+        } as const;
+        const v2 = yield* templateStore.service.createVersion(edit);
         assert.strictEqual(v2.version, 2);
+        assert.deepStrictEqual(yield* templateStore.service.createVersion(edit), v2);
+        assert.strictEqual(
+          (yield* Effect.flip(templateStore.service.createVersion({ ...edit, body: "Stale" })))
+            .reason,
+          "version_conflict",
+        );
         assert.notStrictEqual(v2.contentSha256, v1.contentSha256);
 
         const stillV1 = yield* templateStore.service.getVersion(PROJECT_A, "builder", 1);
@@ -611,8 +624,8 @@ describe("Milestone D Wave 0 fakes & seams", () => {
       const okHttpGateway = Layer.succeed(
         DHttpGateway,
         DHttpGateway.of({
-          exportWorkflowVersion: Effect.fn("TestDHttpGateway.exportWorkflowVersion")(
-            function* (input) {
+          exportWorkflowVersion: Effect.fn("TestDHttpGateway.exportWorkflowVersion")((input) =>
+            Effect.sync(() => {
               return {
                 _tag: "Ok" as const,
                 contentType: "application/json; charset=utf-8",
@@ -625,7 +638,7 @@ describe("Milestone D Wave 0 fakes & seams", () => {
                 filename: `${input.workflowId}-v${input.version}.${input.format}`,
                 canonicalSha256: VALID_SHA,
               };
-            },
+            }),
           ),
         }),
       );

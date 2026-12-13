@@ -1,0 +1,417 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Pin committed Git objects with bounded, non-shell reads.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeUtil from "node:util";
+import { FactoryAuthoringError } from "@t3tools/contracts";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import { listRoutes } from "../fleet/checks/CheckRoutes.ts";
+import { registeredCheckRefusal } from "../fleet/checks/TrustedChecks.ts";
+import { StepFailed, type TrustedActionHandler } from "../interpreter/ControlFlowExecutor.ts";
+import * as JobStore from "./JobStore.ts";
+import { packRevision } from "./Snapshot.ts";
+import { JobSpec } from "./Protocol.ts";
+
+const { projectId, actionId, version, contentSha256, capability } = JobSpec.fields;
+const isRevision = Schema.is(JobSpec.fields.revision);
+const isAuthoringError = Schema.is(FactoryAuthoringError);
+const Pin = Schema.Struct({
+  projectId,
+  actionId,
+  version,
+  contentSha256,
+  capability,
+  syncFromCoordinator: Schema.optionalKey(Schema.Boolean),
+});
+const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Pin)), {
+  onExcessProperty: "error",
+});
+const routeKey = (route: { readonly projectId: string; readonly actionId: string }) =>
+  JSON.stringify([route.projectId, route.actionId]);
+
+/** Whether the server setting routes this check. It wins over a route stored from the app. */
+export const settingRoutes = Effect.fn("RemoteCheck.settingRoutes")(
+  function* (projectId: string, actionId: string) {
+    const key = routeKey({ projectId, actionId });
+    return !!(yield* envPins)?.some((route) => routeKey(route) === key);
+  },
+  Effect.orElseSucceed(() => false),
+);
+
+const envPins = Effect.gen(function* () {
+  const provider = yield* ConfigProvider.ConfigProvider;
+  const key = "T3CODE_FACTORY_REMOTE_CHECKS";
+  const raw = yield* provider.load([key]);
+  if (raw === undefined) {
+    // Empty environment variables are not values in ConfigProvider.
+    const root = yield* provider.load([]);
+    const parent = yield* provider.load(["T3CODE", "FACTORY", "REMOTE"]);
+    if (
+      (root?._tag === "Record" && root.keys.has(key)) ||
+      (parent?._tag === "Record" && parent.keys.has("CHECKS"))
+    )
+      return null;
+    return [];
+  }
+  if (raw._tag !== "Value") return null;
+  const entries = yield* decode(raw.value);
+  const unique = new Set(entries.map(routeKey));
+  return unique.size === entries.length ? entries : null;
+}).pipe(Effect.orElseSucceed(() => null));
+const decodeStored = Schema.decodeUnknownEffect(Schema.Array(Pin));
+// Env routes win for the same project and check. Unreadable stored routes refuse every check,
+// so a routed check never quietly runs on This server instead.
+const pins = Effect.fn("RemoteCheck.pins")(
+  function* (stateSql: SqlClient.SqlClient) {
+    const env = yield* envPins;
+    if (!env) return null;
+    const stored = yield* listRoutes().pipe(
+      Effect.flatMap(decodeStored),
+      Effect.provideService(SqlClient.SqlClient, stateSql),
+    );
+    const taken = new Set(env.map(routeKey));
+    return [...env, ...stored.filter((route) => !taken.has(routeKey(route)))];
+  },
+  Effect.orElseSucceed(() => null),
+);
+
+const registeredChecks = Effect.fn("RemoteCheck.registeredChecks")(function* (
+  project: string,
+  capabilities?: readonly string[],
+) {
+  const routes = yield* pins(yield* SqlClient.SqlClient);
+  if (!routes) return { checks: [], reason: "invalid_routes" as const };
+  const candidates = routes.filter(
+    (route) =>
+      route.projectId === project &&
+      route.actionId !== "review.codex" &&
+      route.actionId !== "build.codex",
+  );
+  if (!candidates.length) return { checks: [], reason: "no_routes" as const };
+  const eligible = candidates.filter(
+    (route) => !capabilities || capabilities.includes(route.capability),
+  );
+  if (!eligible.length) return { checks: [], reason: "missing_capability" as const };
+  const sql = yield* SqlClient.SqlClient;
+  const actions = yield* sql<{
+    readonly action_id: string;
+    readonly version: number;
+    readonly content_sha256: string;
+    readonly script_rel_path: string;
+    readonly workspace_dir: string | null;
+  }>`SELECT action_id, version, content_sha256, script_rel_path, workspace_dir FROM factory_trusted_actions
+      WHERE action_id IN ${sql.in(eligible.map((route) => route.actionId))}`;
+  const checks = eligible.flatMap((route) => {
+    const { projectId, actionId, version, contentSha256, capability } = route;
+    const match = actions.find(
+      (action) =>
+        action.action_id === actionId &&
+        action.version === version &&
+        action.content_sha256 === contentSha256,
+    );
+    return match
+      ? [
+          {
+            projectId,
+            actionId,
+            version,
+            contentSha256,
+            capability,
+            scriptRelPath: match.script_rel_path,
+            syncFromCoordinator: route.syncFromCoordinator === true,
+            rooted: match.workspace_dir !== null,
+          },
+        ]
+      : [];
+  });
+  const pending = eligible
+    .filter((route) => !checks.some((check) => check.actionId === route.actionId))
+    .map(({ actionId, version, contentSha256 }) => ({ actionId, version, contentSha256 }));
+  if (checks.length) return { checks, pending };
+  return { checks, reason: "not_registered" as const, pending };
+});
+
+export const suggestedChecks = Effect.fn("RemoteCheck.suggestedChecks")(function* (
+  project: string,
+  capabilities: readonly string[],
+) {
+  const result = yield* registeredChecks(project, capabilities);
+  if (result.reason) return { checks: [], reason: result.reason };
+  return {
+    checks: result.checks.map(({ capability: _capability, rooted: _rooted, ...check }) => check),
+  };
+});
+
+export const checkSetup = Effect.fn("RemoteCheck.checkSetup")(function* (project: string) {
+  const result = yield* registeredChecks(project);
+  if (result.reason === "not_registered") return { reason: result.reason, pending: result.pending };
+  if (result.reason && result.reason !== "missing_capability") return { reason: result.reason };
+  const reregister = result.checks
+    .filter((check) => !check.rooted)
+    .map(({ actionId, contentSha256 }) => ({ actionId, contentSha256 }));
+  return {
+    capabilities: [...new Set(result.checks.map((check) => check.capability))],
+    ...(reregister.length ? { reregister } : {}),
+    ...(result.pending?.length ? { pending: result.pending } : {}),
+  };
+});
+
+type Workspace = {
+  readonly workspacePath: string;
+  readonly baseSha: string;
+  readonly requestId: string;
+};
+const refuse = (message: string) => new FactoryAuthoringError({ reason: "store", message });
+const indeterminateReasons = {
+  snapshot_integrity:
+    "the project snapshot failed its integrity check. The server owner should check the server’s checkout of this revision and the worker’s Git and free disk space. Retrying this step will not help. Start a new run.",
+  snapshot_too_large:
+    "the project snapshot would check out more than 256 MiB. This check cannot pass as set up, so retrying or starting a new run will not help. The server owner should use a provisioned repository or shrink the tree.",
+  snapshot_missing:
+    "the coordinator staged no snapshot for this job because its route does not send one, while the worker’s action expects one. The server owner can turn on Send this server’s snapshot of each revision for this check in Connections → Workers, or remove syncFrom from the worker’s manifest. Retrying this step will not help. Start a new run after that.",
+};
+const names = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)));
+const dispatch = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ dispatch: Schema.optionalKey(Schema.String) })),
+);
+// Names the workers a project's check could have gone to, so the owner knows what to change.
+const unclaimedReason = (stateSql: SqlClient.SqlClient, projectId: string, capability: string) =>
+  stateSql<{
+    readonly host_name: string;
+    readonly status: string;
+    readonly labels_json: string;
+    readonly allowed_project_ids_json: string | null;
+    readonly capabilities_json: string;
+    readonly headless_slots_total: number;
+  }>`SELECT host_name, status, labels_json, allowed_project_ids_json, capabilities_json,
+    headless_slots_total FROM factory_fleet_workers WHERE status <> 'revoked' ORDER BY host_name`.pipe(
+    Effect.map((rows) => {
+      const able = rows.filter(
+        (row) =>
+          row.headless_slots_total > 0 &&
+          Option.exists(dispatch(row.labels_json), (l) => l.dispatch === "distributed") &&
+          Option.exists(names(row.allowed_project_ids_json), (ids) => ids.includes(projectId)) &&
+          Option.exists(names(row.capabilities_json), (caps) => caps.includes(capability)),
+      );
+      const ready = able.filter((row) => row.status === "active");
+      if (!able.length)
+        return `no worker for this project offers the “${capability}” capability. Add one in Connections → Workers, then start a new run.`;
+      if (!ready.length)
+        return `${able.map((row) => `${row.host_name} is ${row.status === "draining" ? "paused" : row.status}`).join(", ")}. Resume a worker or add one in Connections → Workers, then start a new run.`;
+      return `${ready.map((row) => row.host_name).join(", ")} did not take it. Check that the worker is running and that its approved checks include this one, then start a new run.`;
+    }),
+  );
+const lostReason = (stateSql: SqlClient.SqlClient, workerId: string) =>
+  stateSql<{ readonly host_name: string; readonly status: string }>`SELECT host_name, status
+    FROM factory_fleet_workers WHERE worker_id = ${workerId}`.pipe(
+    Effect.map(([row]) =>
+      row?.status === "revoked"
+        ? `${row.host_name} was removed while it ran this check. Start a new run.`
+        : `${row?.host_name ?? workerId} stopped responding while it ran this check. Check that the worker is running, then start a new run.`,
+    ),
+  );
+const exec = NodeUtil.promisify(NodeChildProcess.execFile);
+const jobKey = (runId: string, nodeId: string) => JSON.stringify([runId, nodeId]);
+const sha256 = (value: string | Buffer) =>
+  NodeCrypto.createHash("sha256").update(value).digest("hex");
+
+const committedRevision = (workspace: Workspace, script: string, digest: string) =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      const git = async (...args: string[]) =>
+        (
+          await exec(
+            "git",
+            ["--no-replace-objects", "--literal-pathspecs", "-c", "core.fsmonitor=false", ...args],
+            {
+              cwd: workspace.workspacePath,
+              signal,
+              timeout: 10_000,
+              encoding: "buffer",
+              maxBuffer: 4 * 1024 * 1024,
+              env: {
+                PATH: process.env.PATH,
+                GIT_CONFIG_NOSYSTEM: "1",
+                GIT_CONFIG_GLOBAL: "/dev/null",
+                GIT_OPTIONAL_LOCKS: "0",
+                GIT_TERMINAL_PROMPT: "0",
+              },
+            },
+          )
+        ).stdout;
+      const head = async () =>
+        (await git("rev-parse", "--verify", "HEAD^{commit}")).toString().trim();
+      const revision = await head();
+      if (!isRevision(workspace.baseSha)) return null;
+      await git("merge-base", "--is-ancestor", workspace.baseSha, revision);
+      const entry = (await git("ls-tree", "-z", revision, "--", script)).toString();
+      const blob = /^100(?:644|755) blob ([0-9a-f]+)\t/.exec(entry)?.[1];
+      if (!blob || sha256(await git("cat-file", "blob", blob)) !== digest) return null;
+      const changes = await git(
+        "status",
+        "--porcelain",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+      );
+      return changes.length === 0 && (await head()) === revision ? revision : null;
+    },
+    catch: () => refuse("Remote check could not verify the leased Git revision."),
+  });
+
+export const makeRemoteCheckHandler =
+  (options: {
+    readonly local: TrustedActionHandler;
+    readonly sql: SqlClient.SqlClient;
+    /** The server state database holding trusted actions. The queue may be a different database. */
+    readonly stateSql: SqlClient.SqlClient;
+    readonly resolveWorkspace: (
+      runId: string,
+      projectId: string,
+    ) => Effect.Effect<Workspace | null>;
+  }): TrustedActionHandler =>
+  (context) =>
+    Effect.gen(function* () {
+      const { node, definition, descriptor, runId } = context;
+      const action = node.trustedAction;
+      const configured = yield* pins(options.stateSql);
+      if (!configured) return yield* refuse("Invalid T3CODE_FACTORY_REMOTE_CHECKS configuration.");
+      const pin = configured.find(
+        (p) => p.projectId === definition.projectId && p.actionId === action.actionId,
+      );
+      // A restart can change routing. Never repeat an already dispatched check locally.
+      const jobId = sha256(jobKey(runId, node.nodeId));
+      if (!pin) {
+        const previous =
+          yield* options.sql`SELECT 1 FROM factory_distributed_jobs WHERE job_id=${jobId}`;
+        if (previous.length)
+          return yield* refuse("A prior remote check requires its original pin.");
+        return yield* options.local(context);
+      }
+      const ext = node.extensions ?? {};
+      if (
+        pin.contentSha256 !== action.contentSha256 ||
+        pin.version !== action.version ||
+        descriptor.actionId !== pin.actionId ||
+        descriptor.version !== pin.version ||
+        descriptor.contentSha256 !== pin.contentSha256 ||
+        (ext.args !== undefined && (!Array.isArray(ext.args) || ext.args.length !== 0)) ||
+        ext.cwdRelPath !== undefined
+      )
+        return yield* new FactoryAuthoringError({
+          reason: "trusted_action_mismatch",
+          message:
+            "Remote check requires the exact approved action, no arguments and the repository root.",
+        });
+      const moved = yield* registeredCheckRefusal(
+        options.stateSql,
+        definition.projectId,
+        pin.actionId,
+        pin.contentSha256,
+      );
+      if (moved) return yield* refuse(moved);
+      const workspace = yield* options.resolveWorkspace(runId, definition.projectId);
+      if (
+        !workspace ||
+        (context.requestId !== undefined && workspace.requestId !== context.requestId)
+      )
+        return yield* refuse("Remote check requires a leased workspace.");
+      const revision = yield* committedRevision(
+        workspace,
+        descriptor.scriptRelPath,
+        pin.contentSha256,
+      );
+      if (!revision)
+        return yield* refuse("Remote check requires a clean commit with the approved script.");
+      const timeoutMs = node.budget?.maxDurationMs ?? 120_000;
+      const { syncFromCoordinator, ...identity } = pin;
+      const spec = {
+        ...identity,
+        jobId,
+        requestId: workspace.requestId,
+        runId,
+        stepId: node.nodeId,
+        revision,
+        timeoutMs,
+      };
+      const replayed = yield* JobStore.replay(spec, syncFromCoordinator === true);
+      const snapshot =
+        syncFromCoordinator && !replayed
+          ? yield* packRevision(workspace.workspacePath, revision).pipe(
+              Effect.mapError((e) => refuse(e.message)),
+            )
+          : undefined;
+      const verifyWorkspace = Effect.gen(function* () {
+        const current = yield* options.resolveWorkspace(runId, definition.projectId);
+        if (
+          !current ||
+          current.requestId !== workspace.requestId ||
+          current.workspacePath !== workspace.workspacePath ||
+          current.baseSha !== workspace.baseSha
+        )
+          return yield* refuse("Remote check requires a leased workspace.");
+      });
+      yield* verifyWorkspace;
+      let view = replayed ?? (yield* JobStore.enqueue(spec, snapshot, verifyWorkspace));
+      // Interruption detaches the waiter. A checkpoint restart resumes this same job and deadline.
+      const deadline = view.createdAtMs + timeoutMs;
+      while (view.state === "queued" || view.state === "running") {
+        // Status enforces the deadline on the queue clock, which can differ from this host's.
+        yield* Effect.sleep(500);
+        const next = yield* JobStore.status(jobId);
+        if (!next) return yield* refuse("Remote check disappeared.");
+        view = next;
+      }
+      if (
+        view.state !== "passed" ||
+        !view.receipt?.ok ||
+        view.receipt.exitCode !== 0 ||
+        view.updatedAtMs > deadline
+      ) {
+        const workerId = view.workerId;
+        const explained =
+          view.state === "cancelled" && workerId === null
+            ? yield* unclaimedReason(options.stateSql, definition.projectId, pin.capability).pipe(
+                Effect.map((why) => `Remote check ${jobId} was not picked up in time: ${why}`),
+                Effect.option,
+              )
+            : view.state === "indeterminate" && !view.indeterminateReason && workerId !== null
+              ? yield* lostReason(options.stateSql, workerId).pipe(
+                  Effect.map((why) => `Remote check ${jobId} has no result: ${why}`),
+                  Effect.option,
+                )
+              : Option.none<string>();
+        // The job id is fixed per run and node, so a retry rereads this finished job.
+        return yield* new StepFailed({
+          reason: "store",
+          message: view.indeterminateReason
+            ? `Remote check ${jobId} did not run: ${indeterminateReasons[view.indeterminateReason]}`
+            : Option.getOrElse(
+                explained,
+                () =>
+                  `Remote check ${jobId} ${view.updatedAtMs > deadline ? "timed out" : view.state}.`,
+              ),
+        });
+      }
+      return {
+        output: {
+          actionId: pin.actionId,
+          version: pin.version,
+          exitCode: 0,
+          jobId,
+          revision,
+          workerId: view.workerId,
+          outputSha256: view.receipt.outputSha256,
+        },
+        durationMs: view.updatedAtMs - view.createdAtMs,
+      };
+    }).pipe(
+      Effect.provideService(SqlClient.SqlClient, options.sql),
+      Effect.mapError((error) =>
+        isAuthoringError(error)
+          ? error
+          : refuse("Remote check could not access or reconcile its durable job."),
+      ),
+    );

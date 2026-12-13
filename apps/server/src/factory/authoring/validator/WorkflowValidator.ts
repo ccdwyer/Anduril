@@ -1,27 +1,32 @@
+import { routeIssues, validateBranchExpressionSyntax } from "../../interpreter/BranchRouting.ts";
+import { STRICT_ROLE_STRENGTH as ROLE_STRENGTH } from "../../roles/GatePolicy.ts";
 import {
-  type FactoryProjectRole,
   type ManagedPromptTemplateId,
   type WorkflowDefinitionV1,
   type WorkflowGraphEdge,
   type WorkflowGraphNode,
   type WorkflowNodeId,
+  WorkflowNodeKind,
   type WorkflowValidationIssue,
   type WorkflowValidationResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.ts";
 import { TrustedActionRegistryPort } from "../../d/ports/TrustedActionRegistryPort.ts";
 import { WorkflowValidatorPort } from "../../d/ports/WorkflowValidatorPort.ts";
+
+export const isSupportedInstruction = Schema.is(WorkflowNodeKind);
 
 /** Hard static bounds on declarative `fanout` nodes (`D-5`). */
 export const MAX_FANOUT_BRANCHES = 32;
 export const MAX_FANOUT_CONCURRENCY = 16;
 
 /** Hard static bounds on workflow graph size and nesting depth (`R2-S3-22`). */
-const MAX_WORKFLOW_NODES = 128;
+export const MAX_WORKFLOW_NODES = 128;
 const MAX_GRAPH_DEPTH = 128;
 const MAX_INLINE_SCAN_DEPTH = 128;
 
@@ -40,88 +45,6 @@ const MANAGED_TEMPLATE_IDS = new Set<string>([
   "verifier",
   "planner",
 ]);
-
-// S3-10: Strict role hierarchy: owner > gate_approver > operator > workflow_admin > developer > pm
-// workflow_admin MUST be strictly weaker than gate_approver.
-const ROLE_STRENGTH: Readonly<Record<FactoryProjectRole, number>> = {
-  pm: 1,
-  developer: 2,
-  workflow_admin: 3,
-  operator: 4,
-  gate_approver: 5,
-  owner: 6,
-};
-
-const VALID_IDENTIFIER_PATH_RE = /^[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*$/;
-const VALID_NUMBER_LITERAL_RE = /^-?\d+(?:\.\d+)?$/;
-
-const isValidExpressionAtom = (raw: string): boolean => {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return false;
-  if (trimmed === "true" || trimmed === "false" || trimmed === "null") return true;
-  if (VALID_NUMBER_LITERAL_RE.test(trimmed)) return Number.isFinite(Number(trimmed));
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
-  ) {
-    const quote = trimmed[0]!;
-    const inner = trimmed.slice(1, -1);
-    return !inner.includes(quote) && !inner.includes("\n") && !inner.includes("\r");
-  }
-  return VALID_IDENTIFIER_PATH_RE.test(trimmed);
-};
-
-const COMPARISON_OPERATORS = ["===", "!==", "==", "!=", ">=", "<=", ">", "<"] as const;
-
-/**
- * Validates declarative branch `conditionExpr` against the runtime expression grammar (`S3-24`).
- * Returns an error description if invalid, or `null` when valid.
- */
-const validateBranchExpressionSyntax = (expr: string): string | null => {
-  const trimmed = expr.trim();
-  if (trimmed.length === 0) {
-    return "Expression must be non-empty.";
-  }
-  const orParts = trimmed.split("||");
-  for (const orPart of orParts) {
-    if (orPart.trim().length === 0) {
-      return `Empty operand around '||' in expression "${expr}".`;
-    }
-    const andParts = orPart.split("&&");
-    for (const andPart of andParts) {
-      let clause = andPart.trim();
-      if (clause.length === 0) {
-        return `Empty operand around '&&' in expression "${expr}".`;
-      }
-      while (clause.startsWith("!") && !clause.startsWith("!=")) {
-        clause = clause.slice(1).trim();
-        if (clause.length === 0) {
-          return `Dangling negation '!' in expression "${expr}".`;
-        }
-      }
-      let matchedOp: (typeof COMPARISON_OPERATORS)[number] | null = null;
-      let opIdx = -1;
-      for (const op of COMPARISON_OPERATORS) {
-        const idx = clause.indexOf(op);
-        if (idx !== -1) {
-          matchedOp = op;
-          opIdx = idx;
-          break;
-        }
-      }
-      if (matchedOp !== null) {
-        const left = clause.slice(0, opIdx).trim();
-        const right = clause.slice(opIdx + matchedOp.length).trim();
-        if (!isValidExpressionAtom(left) || !isValidExpressionAtom(right)) {
-          return `Invalid comparison "${clause}" in expression "${expr}".`;
-        }
-      } else if (!isValidExpressionAtom(clause)) {
-        return `Invalid expression atom "${clause}" in expression "${expr}".`;
-      }
-    }
-  }
-  return null;
-};
 
 const FORBIDDEN_INLINE_CODE_KEYS = new Set<string>([
   "inlineCode",
@@ -356,6 +279,23 @@ const makeWorkflowValidator = Effect.gen(function* () {
     }
 
     for (const node of definition.nodes) {
+      if (!isSupportedInstruction(node.kind)) {
+        issues.push({
+          severity: "error",
+          code: "invalid_node_config",
+          nodeId: node.nodeId,
+          message: `Node "${node.nodeId}" uses an unsupported instruction. Choose a supported workflow node.`,
+        });
+      }
+      // A node id is its step's workspace lease key; ideation sessions lease under this prefix.
+      if (node.nodeId.startsWith("ideation:")) {
+        issues.push({
+          severity: "error",
+          code: "invalid_node_config",
+          nodeId: node.nodeId,
+          message: 'Step ids cannot start with "ideation:". That prefix is reserved.',
+        });
+      }
       if (nodesById.has(node.nodeId)) {
         issues.push({
           severity: "error",
@@ -549,11 +489,16 @@ const makeWorkflowValidator = Effect.gen(function* () {
         if (nextColor === "gray") {
           if (!reportedCycleNodes.has(next)) {
             reportedCycleNodes.add(next);
+            const closingEdge = outgoingEdges
+              .get(top.nodeId)
+              ?.find((edge) => edge.toNodeId === next);
+            const route = closingEdge ? `edge "${closingEdge.edgeId}"` : "defaultEdgeTarget";
             issues.push({
               severity: "error",
               code: "cycle_detected",
               nodeId: next,
-              message: `Cycle detected in workflow graph involving node "${next}" (edge ${top.nodeId} -> ${next}).`,
+              ...(closingEdge ? { edgeId: closingEdge.edgeId } : {}),
+              message: `Cycle detected in workflow graph via ${route} (${top.nodeId} -> ${next}).`,
             });
           }
         } else if (nextColor === undefined) {
@@ -581,6 +526,20 @@ const makeWorkflowValidator = Effect.gen(function* () {
 
     // 8. Node-kind specific static checks (D-4, D-5, D-6)
     for (const node of nodesById.values()) {
+      const routes = outgoingEdges.get(node.nodeId) ?? [];
+      if (node.kind !== "branch") {
+        for (const [index, edge] of routes.entries()) {
+          if (edge.condition !== undefined || (index > 0 && node.kind !== "fanout")) {
+            issues.push({
+              severity: "error",
+              code: "invalid_node_config",
+              nodeId: node.nodeId,
+              edgeId: edge.edgeId,
+              message: `Node "${node.nodeId}" cannot select route "${edge.edgeId}". Use a branch for conditions or a fanout for parallel work.`,
+            });
+          }
+        }
+      }
       switch (node.kind) {
         case "step": {
           if (node.templateId !== undefined) {
@@ -835,8 +794,16 @@ const makeWorkflowValidator = Effect.gen(function* () {
               message: `Branch "${node.nodeId}" defaultEdgeTarget "${node.defaultEdgeTarget}" does not exist.`,
             });
           }
-          const branchEdges = outgoingEdges.get(node.nodeId) ?? [];
-          if (branchEdges.length === 0 && node.defaultEdgeTarget === undefined) {
+          for (const issue of routeIssues(node, routes)) {
+            issues.push({
+              severity: "error",
+              code: "invalid_node_config",
+              nodeId: node.nodeId,
+              edgeId: issue.edgeId,
+              message: `Branch "${node.nodeId}", route "${issue.edgeId}": ${issue.message}`,
+            });
+          }
+          if (routes.length === 0 && node.defaultEdgeTarget === undefined) {
             issues.push({
               severity: "error",
               code: "invalid_node_config",

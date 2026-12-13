@@ -26,6 +26,8 @@ import {
   setProjectMemoryRetrievalEnabled,
 } from "./memoryRpc";
 
+vi.mock("../../hooks/useSettings", () => ({ useClientSettings: () => "locale" }));
+
 const queryState = vi.hoisted(() => ({
   data: null as DecisionRetrievalResult | null,
   error: null as string | null,
@@ -128,16 +130,25 @@ describe("DecisionMemoryPanel (F-1 / F-2)", () => {
 
     expect(
       screen.getByTestId("memory-protection-badge-dec-conflict-a").element().textContent,
-    ).toContain("project_standard");
+    ).toContain("Standard");
     expect(
       screen.getByTestId("memory-protection-badge-dec-conflict-b").element().textContent,
-    ).toContain("project_restricted");
+    ).toContain("Restricted");
     expect(
       screen.getByTestId("memory-alternatives-dec-conflict-a").element().textContent,
     ).toContain("15-minute TTL");
     await expect.element(screen.getByTestId("memory-supersession-trail")).toBeVisible();
     await expect.element(screen.getByTestId("memory-trail-item-dec-legacy-1")).toBeVisible();
 
+    const filter = screen.getByRole("searchbox");
+    await userEvent.fill(filter, " PREVIEW-TTL ");
+    await expect.element(screen.getByTestId("memory-conflict-pair-preview-ttl")).toBeVisible();
+    await expect.element(screen.getByTestId("memory-decision-card-dec-conflict-a")).toBeVisible();
+    await expect.element(screen.getByTestId("memory-decision-card-dec-conflict-b")).toBeVisible();
+    await userEvent.fill(filter, "THREAD-alpha-2");
+    expect(screen.getByTestId("memory-decision-card-dec-conflict-a").query()).toBeNull();
+    await expect.element(screen.getByTestId("memory-conflict-card-dec-conflict-a")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Clear" }));
     await userEvent.click(screen.getByTestId("memory-thread-link-dec-conflict-a"));
     expect(onOpenThread).toHaveBeenCalledWith(ThreadId.make("thread-alpha-1"));
 
@@ -145,6 +156,43 @@ describe("DecisionMemoryPanel (F-1 / F-2)", () => {
     expect(onSetProtection).toHaveBeenCalledWith(
       SteeringDecisionId.make("dec-conflict-a"),
       "project_restricted",
+    );
+  });
+
+  it("withholds mixed-project conflicts and restricted data after loss of access", async () => {
+    const local = makeDecision({ decisionId: "local", rationale: "Public" });
+    const secret = makeDecision({
+      decisionId: "private",
+      rationale: "Hidden",
+      protectionLevel: "project_restricted",
+    });
+    const result = {
+      projectId: PROJECT_ALPHA,
+      retrievalEnabled: true,
+      currentDecisions: [local],
+      conflicts: [
+        {
+          conflictGroupKey: TrimmedNonEmptyString.make("group"),
+          scopeSummary: "Hidden",
+          competingDecisions: [local, { ...secret, projectId: ProjectId.make("other") }],
+        },
+      ],
+    };
+    await using screen = await render(
+      <DecisionMemoryPanel projectId={PROJECT_ALPHA} result={result} canManageMemory />,
+    );
+    await expect.element(screen.getByRole("alert")).toBeVisible();
+    expect(screen.getByTestId("decision-memory-panel").element().textContent).not.toContain(
+      "Hidden",
+    );
+    await screen.rerender(
+      <DecisionMemoryPanel
+        projectId={PROJECT_ALPHA}
+        result={{ ...result, conflicts: [], currentDecisions: [secret] }}
+      />,
+    );
+    expect(screen.getByTestId("decision-memory-panel").element().textContent).not.toContain(
+      "Hidden",
     );
   });
 
@@ -209,7 +257,26 @@ describe("DecisionMemoryPanel (F-1 / F-2)", () => {
     );
 
     await expect.element(connected.getByTestId("decision-memory-panel")).toBeVisible();
-    await expect.element(connected.getByTestId("memory-empty-state")).toBeVisible();
+    await expect.element(connected.getByTestId("memory-loading")).toBeVisible();
+    expect(connected.getByTestId("memory-retrieval-toggle").query()).toBeNull();
+    queryState.data = {
+      projectId: PROJECT_ALPHA,
+      retrievalEnabled: true,
+      conflicts: [],
+      currentDecisions: [makeDecision({ decisionId: "old", rationale: "Former member data" })],
+    };
+    await connected.rerender(
+      <DecisionMemoryPanelConnected
+        environmentId={EnvironmentId.make("env:f-test")}
+        projectId={PROJECT_ALPHA}
+        actorRoles={[]}
+      />,
+    );
+    expect(connected.getByTestId("decision-memory-panel").element().textContent).not.toContain(
+      "Former member data",
+    );
+    await expect.element(connected.getByRole("alert")).toBeVisible();
+    queryState.data = null;
     expect(typeof factoryMemoryEnvironment.retrieveDecisions).toBe("function");
     expect(typeof setProjectMemoryRetrievalEnabled).toBe("function");
     expect(typeof deleteMemoryDecision).toBe("function");

@@ -1,3 +1,4 @@
+import "../../index.css";
 import {
   FactoryRequestId,
   FactoryRunId,
@@ -73,8 +74,34 @@ const OUTCOME_1: AttributableRunOutcome = {
 };
 
 describe("BudgetMetersPanel (E-7)", () => {
+  it("shows a blocking zero limit without assigning a percentage to zero spend", async () => {
+    await using screen = await render(
+      <BudgetMetersPanel
+        projectId={PROJECT_A}
+        projectBudget={{
+          ...PROJECT_BUDGET,
+          cap: { maxCostUsd: 0 },
+          spentCostUsd: 0,
+          exceeded: true,
+          exceededReason: "max_cost_usd",
+        }}
+        requestBudget={null}
+        outcomes={[{ ...OUTCOME_1, totalCostUsd: 0.000001 }]}
+      />,
+    );
+    const meter = screen.getByTestId("org-budget-project-meter").element().textContent;
+    expect(meter).toContain("Cost limit reached");
+    expect(meter).toContain("$0.00 / $0.00 (zero cost limit)");
+    expect(meter).not.toContain("100%");
+    expect(screen.getByTestId("org-outcome-row-run-1").element().textContent).toContain(
+      "$0.000001",
+    );
+  });
+
   it("renders project & breached request meters, attributable run outcomes, and cap editor", async () => {
-    const onSetBudgetCap = vi.fn().mockResolvedValue(PROJECT_BUDGET);
+    const onSetBudgetCap = vi
+      .fn()
+      .mockResolvedValue({ ...PROJECT_BUDGET, cap: { ...PROJECT_BUDGET.cap, maxCostUsd: 50 } });
 
     await using screen = await render(
       <BudgetMetersPanel
@@ -92,8 +119,7 @@ describe("BudgetMetersPanel (E-7)", () => {
     await expect.element(screen.getByTestId("org-budget-request-meter-breach-badge")).toBeVisible();
     const breachText =
       screen.getByTestId("org-budget-request-meter-breach-badge").element().textContent ?? "";
-    expect(breachText).toContain("budget_cap_reached");
-    expect(breachText).toContain("max_turns");
+    expect(breachText).toContain("Turn limit reached");
     await expect.element(screen.getByTestId("org-outcome-row-run-1")).toBeVisible();
 
     await userEvent.clear(screen.getByTestId("org-budget-max-cost"));
@@ -107,9 +133,53 @@ describe("BudgetMetersPanel (E-7)", () => {
       cap: {
         maxCostUsd: 50,
         maxTurns: 20,
-        maxDurationMs: 300_000,
+        maxDurationMs: 60_000,
       },
     });
     await expect.element(screen.getByTestId("org-budget-status")).toBeVisible();
+  });
+
+  it("rejects fractional turns and keeps request edits recoverable after unconfirmed saves", async () => {
+    const save = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({
+        ...BREACHED_REQUEST_BUDGET,
+        cap: { ...BREACHED_REQUEST_BUDGET.cap, maxTurns: 4 },
+      });
+    await using screen = await render(
+      <BudgetMetersPanel
+        projectId={PROJECT_A}
+        requestId={REQ_1}
+        projectBudget={PROJECT_BUDGET}
+        requestBudget={BREACHED_REQUEST_BUDGET}
+        outcomes={[]}
+        canManageBudgets
+        onSetBudgetCap={save}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Request", exact: true }));
+    const turns = screen.getByTestId("org-budget-max-turns");
+    const submit = screen.getByTestId("org-budget-save-cap");
+    await expect.element(turns).toHaveValue("3");
+    await userEvent.fill(turns, "3.9");
+    await userEvent.click(submit);
+    expect(save).not.toHaveBeenCalled();
+    await userEvent.fill(turns, "4");
+    for (const message of [/permissions/, /connection/]) {
+      await userEvent.click(submit);
+      expect(screen.getByRole("alert").element().textContent).toMatch(message);
+      expect(screen.container.querySelector('[role="status"]')).toBeNull();
+    }
+    await userEvent.click(submit);
+    expect(save).toHaveBeenLastCalledWith({
+      projectId: PROJECT_A,
+      scopeId: REQ_1,
+      requestId: REQ_1,
+      scopeKind: "request",
+      cap: { maxCostUsd: 2, maxTurns: 4 },
+    });
+    expect(screen.getByRole("status").element().textContent).toContain("still at its limit");
   });
 });

@@ -133,6 +133,19 @@ describe("ImprovementRpc (F-4..F-10 WS RPC handlers)", () => {
         );
         assert.strictEqual(clusterRuns.runs.length, 2);
 
+        const authorSplit = yield* Effect.flip(
+          rpc.createDataSplit(
+            {
+              projectId: PROJECT_MAIN,
+              proposalFormationRunIds: [FactoryRunId.make("run-rpc-1")],
+              heldOutEvalRunIds: [FactoryRunId.make("run-rpc-2")],
+              canaryProjectIds: [PROJECT_CANARY],
+            },
+            AUTHOR_SESSION,
+          ),
+        );
+        assert.strictEqual(authorSplit.reason, "not_permitted");
+
         // 3: createDataSplit
         const splitResult = yield* rpc.createDataSplit(
           {
@@ -219,6 +232,7 @@ describe("ImprovementRpc (F-4..F-10 WS RPC handlers)", () => {
           OWNER_SESSION,
         );
         assert.strictEqual(evalResult.report.verdict, "pass");
+        assert.deepStrictEqual(evalResult.report.caseDiffs, []);
 
         // 6: recordOwnerDecision
         const decisionResult = yield* rpc.recordOwnerDecision(

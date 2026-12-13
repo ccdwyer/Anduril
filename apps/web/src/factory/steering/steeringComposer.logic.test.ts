@@ -45,8 +45,12 @@ describe("resolveSteeringComposer", () => {
     expect(resolveSteeringComposer({ targets: [], selection: null })).toEqual({ kind: "idle" });
   });
 
-  it("names the only active child as the Steer target", () => {
-    const state = resolveSteeringComposer({ targets: [ios], selection: null });
+  it("names the viewed child as the Steer target", () => {
+    const state = resolveSteeringComposer({
+      targets: [ios],
+      selection: null,
+      defaultStepId: ios.stepId,
+    });
     expect(state).toEqual({
       kind: "ready",
       target: ios,
@@ -90,17 +94,17 @@ describe("resolveSteeringComposer", () => {
     expect(state).toEqual({ kind: "pick", options: [ios, android], ended: null });
   });
 
-  it("keeps the seen attempt when the picked step's attempt was replaced", () => {
+  it("never assumes a lone unviewed recipient", () => {
+    expect(send(resolveSteeringComposer({ targets: [ios], selection: null }))).toBeNull();
+  });
+
+  it("requires a new choice when the selected attempt changes", () => {
     const restarted = { ...android, attemptId: FactoryAttemptId.make("attempt:android-2") };
-    const state = resolveSteeringComposer({
-      targets: [ios, restarted],
-      selection: selectSteeringTarget(android),
-    });
-    expect(state).toMatchObject({ kind: "ready", target: restarted });
-    expect(send(state)?.target).toEqual({
-      stepId: android.stepId,
-      seenAttemptId: android.attemptId,
-    });
+    const selection = selectSteeringTarget(android);
+    const state = resolveSteeringComposer({ targets: [restarted], selection });
+    expect(state).toMatchObject({ kind: "pick", restarted: selection });
+    expect(send(state)).toBeNull();
+    expect(send({ kind: "ready", target: restarted, seenAttemptId: android.attemptId })).toBeNull();
   });
 
   it("never falls back to another child when the picked one ended", () => {
@@ -120,17 +124,31 @@ describe("resolveSteeringComposer", () => {
 
 describe("buildSteeringSend", () => {
   it("sends to the target the author was shown, even if it ended before the click", () => {
-    const shown = resolveSteeringComposer({ targets: [ios], selection: null });
+    const shown = resolveSteeringComposer({
+      targets: [ios],
+      selection: null,
+      defaultStepId: ios.stepId,
+    });
     // The iOS child ends and an Android child starts before the click: the Send still names iOS,
     // so the server reports it undeliverable instead of steering Android.
-    expect(resolveSteeringComposer({ targets: [android], selection: null })).toMatchObject({
+    expect(
+      resolveSteeringComposer({
+        targets: [android],
+        selection: null,
+        defaultStepId: android.stepId,
+      }),
+    ).toMatchObject({
       target: android,
     });
     expect(send(shown)?.target.stepId).toBe(ios.stepId);
   });
 
   it("queues only when the author chose Queue", () => {
-    const state = resolveSteeringComposer({ targets: [ios], selection: null });
+    const state = resolveSteeringComposer({
+      targets: [ios],
+      selection: null,
+      defaultStepId: ios.stepId,
+    });
     expect(send(state)?.kind).toBe("steer");
     expect(send(state, "queue")?.kind).toBe("queue");
   });

@@ -111,7 +111,7 @@ export class ReplaySafeEffect extends Context.Service<
   }
 >()("t3/factory/workflows/ReplaySafeEffect") {}
 
-const encodeUnknownJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 
 const make = Effect.gen(function* () {
   const dispatcher = yield* OutboundDispatcher;
@@ -120,10 +120,16 @@ const make = Effect.gen(function* () {
   const executeEffect: ReplaySafeEffect["Service"]["executeEffect"] = Effect.fn(
     "ReplaySafeEffect.executeEffect",
   )(function* (input) {
-    if (input.logicalEffectName.trim().length === 0 || input.effectType.trim().length === 0) {
+    if (
+      input.logicalEffectName.trim().length === 0 ||
+      input.effectType.trim().length === 0 ||
+      ![input.runId, input.stepId, input.logicalEffectName, input.effectType].every((part) =>
+        part.isWellFormed(),
+      )
+    ) {
       return yield* new ReplaySafeEffectError({
         reason: "invalid_input",
-        message: "logicalEffectName and effectType must be non-empty.",
+        message: "Effect identifiers must be non-empty and well-formed.",
       });
     }
 
@@ -134,7 +140,7 @@ const make = Effect.gen(function* () {
       attemptIntentRevision: input.attemptIntentRevision,
     });
 
-    const payloadJson = yield* encodeUnknownJsonString(input.payload).pipe(
+    const payloadJson = yield* encodePayload(input.payload).pipe(
       Effect.mapError(
         (err) =>
           new ReplaySafeEffectError({
@@ -151,7 +157,7 @@ const make = Effect.gen(function* () {
         requestId: input.requestId,
         stepId: input.stepId,
         attemptId: input.attemptId,
-        fence: input.fence,
+        fence: { ...input.fence, attemptIntentRevision: input.attemptIntentRevision },
         payload: payloadJson,
         ...(input.readbackKey === undefined ? {} : { readbackKey: input.readbackKey }),
       })
@@ -181,12 +187,15 @@ const make = Effect.gen(function* () {
                 }),
             ),
           );
-          return {
-            _tag: "Dispatched" as const,
-            effectKey,
-            newClaimsCreated: 0 as const,
-            dispatchOutcome,
-          };
+          // Another sender may already own the send marker or have finished since claim().
+          if (dispatchOutcome._tag !== "NotDispatchable") {
+            return {
+              _tag: "Dispatched" as const,
+              effectKey,
+              newClaimsCreated: 0 as const,
+              dispatchOutcome,
+            };
+          }
         }
         const existingOpt = yield* dispatcher.getEffect(effectKey).pipe(
           Effect.mapError(
@@ -203,7 +212,7 @@ const make = Effect.gen(function* () {
           _tag: "ReplayedDuplicate" as const,
           effectKey,
           newClaimsCreated: 0 as const,
-          existingState: claimOutcome.state,
+          existingState: Option.isSome(existingOpt) ? existingOpt.value.state : claimOutcome.state,
           remoteRef,
         };
       }
@@ -244,6 +253,12 @@ const make = Effect.gen(function* () {
   const inspectRunClaims: ReplaySafeEffect["Service"]["inspectRunClaims"] = Effect.fn(
     "ReplaySafeEffect.inspectRunClaims",
   )(function* (runIds) {
+    if (runIds.some((id) => !id.isWellFormed())) {
+      return yield* new ReplaySafeEffectError({
+        reason: "invalid_input",
+        message: "Run identifiers must be well-formed.",
+      });
+    }
     const rows = yield* sql<{ readonly effect_key: string; readonly claim: number }>`
       SELECT effect_key, claim
       FROM factory_steering_effects

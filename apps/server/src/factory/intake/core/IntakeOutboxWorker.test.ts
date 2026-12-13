@@ -6,8 +6,16 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { makeInProcessWorkflowStarterLayer } from "../../c2/C2Runtime.ts";
+import {
+  WorkflowStarterPort,
+  WorkflowStarterError,
+  makeWorkflowExecutionBridgeLayer,
+} from "../../c2/ports/WorkflowStarterPort.ts";
+import { runWorkflowCompositionMigrations } from "../../workflows/WorkflowCompositionMigrations.ts";
 import { makeFakeWorkflowStarter } from "../../c2/fakes/FakeC2Ports.ts";
 import { IntakeStoreError, IntakeStorePort } from "../../c2/ports/IntakeStorePort.ts";
+import { LOCAL_COORDINATOR_PAUSED } from "../../execution/LocalCoordinatorWorker.ts";
 import { runIntakeMigrations } from "./IntakeMigrations.ts";
 import { IntakeOutboxWorker, layer, layerWith } from "./IntakeOutboxWorker.ts";
 import * as IntakeStore from "./IntakeStore.ts";
@@ -40,6 +48,288 @@ const makeItem = (incidentKey: string, observedAtMs: number) => ({
 });
 
 describe("C2-3 IntakeOutboxWorker crash-safety (R20)", () => {
+  it.effect(
+    "does not spend later submissions' admission attempts when the first start crashes",
+    () => {
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const fake = makeFakeWorkflowStarter();
+      const services = Layer.mergeAll(
+        IntakeStore.layerWith({ maxOutboxAttempts: 1, staleClaimTimeoutMs: 100 }).pipe(
+          Layer.provide(sqlite),
+        ),
+        fake.layer,
+        sqlite,
+      );
+      return Effect.gen(function* () {
+        yield* runIntakeMigrations();
+        const store = yield* IntakeStorePort;
+        const starter = yield* WorkflowStarterPort;
+        yield* store.ingestBatchAtomic({
+          projectId: PROJECT_ALPHA,
+          pluginName: "bugsnag",
+          items: [makeItem("one", 1), makeItem("two", 2), makeItem("three", 3)],
+          advanceCursor: false,
+          nowMs: 1,
+        });
+        let interrupted: string | undefined;
+        const crashing = yield* IntakeOutboxWorker.pipe(
+          Effect.provide(layer),
+          Effect.provideService(WorkflowStarterPort, {
+            ...starter,
+            startWorkflow: (input) => {
+              interrupted = input.idempotencyKey;
+              return Effect.interrupt;
+            },
+          }),
+        );
+        const crash = yield* Effect.exit(crashing.drainOnce({ nowMs: 10 }));
+        assert.strictEqual(crash._tag, "Failure");
+        assert.isDefined(interrupted);
+        const recovered = yield* IntakeOutboxWorker.pipe(Effect.provide(layer));
+        const result = yield* recovered.drainOnce({ nowMs: 200 });
+        assert.strictEqual(result.dispatchedCount, 2);
+        const items = yield* store.listWorkItems({ projectId: PROJECT_ALPHA });
+        assert.deepStrictEqual(
+          items.filter((item) => !item.workflowRunId).map((item) => item.idempotencyKey),
+          [interrupted],
+        );
+      }).pipe(Effect.provide(services));
+    },
+  );
+
+  it.effect("holds a build queued while this server is paused, then starts it after Resume", () => {
+    const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+    return Effect.gen(function* () {
+      yield* runIntakeMigrations();
+      yield* runWorkflowCompositionMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* IntakeStorePort;
+      yield* store.ingestBatchAtomic({
+        projectId: PROJECT_ALPHA,
+        pluginName: "bugsnag",
+        items: [makeItem("paused", 1)],
+        advanceCursor: false,
+        nowMs: 1,
+      });
+      // Five claims used to exhaust the attempts and fail the build while Factory was paused.
+      for (let round = 0; round < 6; round++) {
+        const nowMs = 1_000 * (round + 1);
+        const [claim] = yield* store.claimPendingOutbox({ nowMs, limit: 1 });
+        assert.isDefined(claim, `round ${round} reclaims the held build`);
+        yield* sql`INSERT OR REPLACE INTO factory_workflow_starter_runs
+          (run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms,error_message)
+          SELECT 'paused',workflow_name,workflow_version,idempotency_key,project_id,'pending',${nowMs},${LOCAL_COORDINATOR_PAUSED}
+          FROM factory_intake_outbox`;
+        const row = yield* store.markOutboxFailed!({
+          outboxId: claim!.outboxId,
+          expectedClaimedAtMs: nowMs,
+          nowMs: nowMs + 1,
+          message: LOCAL_COORDINATOR_PAUSED,
+        });
+        assert.notStrictEqual(row.status, "failed");
+        assert.isAtMost(row.attempts, 1);
+      }
+      // Resume: the next claim starts the same build with no click.
+      yield* sql`UPDATE factory_workflow_starter_runs SET error_message=NULL`;
+      const [resumed] = yield* store.claimPendingOutbox({ nowMs: 10_000, limit: 1 });
+      assert.isDefined(resumed);
+    }).pipe(
+      Effect.provide(
+        IntakeStore.layerWith({ maxOutboxAttempts: 2, staleClaimTimeoutMs: 100 }).pipe(
+          Layer.provideMerge(sqlite),
+        ),
+      ),
+    );
+  });
+
+  it.effect("retries a store error once but never a lost lease", () => {
+    const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+    const fake = makeFakeWorkflowStarter();
+    return Effect.gen(function* () {
+      yield* runIntakeMigrations();
+      const store = yield* IntakeStorePort;
+      const batch = yield* store.ingestBatchAtomic({
+        projectId: PROJECT_ALPHA,
+        pluginName: "bugsnag",
+        items: [makeItem("transient", 1), makeItem("lost", 2)],
+        advanceCursor: false,
+        nextCursorToken: null,
+      });
+      let writes = 0;
+      let conflicts = 0;
+      const worker = yield* IntakeOutboxWorker.pipe(
+        Effect.provide(
+          layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                fake.layer,
+                Layer.succeed(IntakeStorePort, {
+                  ...store,
+                  markOutboxDispatched: (input) =>
+                    Effect.suspend(() => {
+                      if (input.outboxId === batch.outboxIds[1]) {
+                        conflicts++;
+                        return Effect.fail(
+                          new IntakeStoreError({ reason: "conflict", message: "lease lost" }),
+                        );
+                      }
+                      writes++;
+                      return writes === 1
+                        ? Effect.fail(new IntakeStoreError({ reason: "store", message: "busy" }))
+                        : store.markOutboxDispatched(input);
+                    }),
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      const result = yield* worker.drainOnce();
+      assert.strictEqual(writes, 2);
+      assert.strictEqual(conflicts, 1);
+      assert.strictEqual(result.dispatchedCount, 1);
+      assert.strictEqual(result.failedCount, 1);
+      assert.strictEqual(result.failures[0]?.outboxId, batch.outboxIds[1]);
+      assert.strictEqual(fake.runsById.size, 2);
+    }).pipe(Effect.provide(IntakeStore.layer.pipe(Layer.provideMerge(sqlite))));
+  });
+
+  it.effect(
+    "never acknowledges a chat through missing storage, an offline bridge or a broken pin binding",
+    () => {
+      const services = Layer.mergeAll(
+        NodeSqliteClient.layer({ filename: ":memory:" }),
+        makeWorkflowExecutionBridgeLayer(),
+      );
+      return Effect.gen(function* () {
+        const starter = yield* WorkflowStarterPort;
+        const input = {
+          projectId: PROJECT_ALPHA,
+          workflowName: "factory.intake.triage",
+          version: 1,
+          idempotencyKey: "queued",
+          input: {
+            source: "manual",
+            requestId: "chat",
+            pmThreadId: "chat",
+            defaultWorkflowSha: "a".repeat(64),
+            defaultWorkflowVersion: 1,
+          },
+        };
+        assert.match((yield* Effect.flip(starter.startWorkflow(input))).message, /storage/);
+        yield* runWorkflowCompositionMigrations();
+        for (let attempt = 0; attempt < 2; attempt++) {
+          assert.strictEqual((yield* Effect.flip(starter.startWorkflow(input))).reason, "engine");
+        }
+        const broken = {
+          ...input,
+          idempotencyKey: "broken",
+          input: { ...input.input, pmThreadId: " " },
+        };
+        assert.strictEqual(
+          (yield* Effect.flip(starter.startWorkflow(broken))).reason,
+          "invalid_input",
+        );
+        const restarted = yield* WorkflowStarterPort.pipe(
+          Effect.provide(makeInProcessWorkflowStarterLayer()),
+        );
+        assert.strictEqual(
+          (yield* Effect.flip(restarted.startWorkflow({ ...input, idempotencyKey: "broken" })))
+            .reason,
+          "invalid_input",
+        );
+        const sql = yield* SqlClient.SqlClient;
+        assert.deepStrictEqual(
+          (yield* sql<{
+            status: string;
+          }>`SELECT status FROM factory_workflow_starter_runs ORDER BY idempotency_key`).map(
+            (row) => row.status,
+          ),
+          ["failed", "pending"],
+        );
+      }).pipe(
+        Effect.provide(makeInProcessWorkflowStarterLayer().pipe(Layer.provideMerge(services))),
+      );
+    },
+  );
+
+  it.effect.each(["store", "conflict"] as const)(
+    "continues the batch after a %s error recording a terminal refusal",
+    (reason) => {
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const fake = makeFakeWorkflowStarter();
+      return Effect.gen(function* () {
+        yield* runIntakeMigrations();
+        const store = yield* IntakeStorePort;
+        const starter = yield* WorkflowStarterPort;
+        const batch = yield* store.ingestBatchAtomic({
+          projectId: PROJECT_ALPHA,
+          pluginName: "bugsnag",
+          items: [makeItem("blocked", 1), makeItem("healthy", 2)],
+          advanceCursor: false,
+          nextCursorToken: null,
+        });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE factory_intake_outbox SET created_at_ms=1 WHERE outbox_id=${batch.outboxIds[0]!}`;
+        let nowMs = 10;
+        let writes = 0;
+        let refused = 0;
+        const worker = yield* IntakeOutboxWorker.pipe(
+          Effect.provide(
+            layerWith({ now: () => nowMs }).pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(IntakeStorePort, {
+                    ...store,
+                    markOutboxFailed: (input) =>
+                      Effect.suspend(() => {
+                        writes++;
+                        return writes === 1
+                          ? Effect.fail(new IntakeStoreError({ reason, message: "write failed" }))
+                          : store.markOutboxFailed!(input);
+                      }),
+                  }),
+                  Layer.succeed(WorkflowStarterPort, {
+                    ...starter,
+                    startWorkflow: (input) => {
+                      if (!input.idempotencyKey.includes("blocked"))
+                        return starter.startWorkflow(input);
+                      refused++;
+                      nowMs += 65_000;
+                      return Effect.fail(
+                        new WorkflowStarterError({ reason: "invalid_input", message: "refused" }),
+                      );
+                    },
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+        const result = yield* worker.drainOnce();
+        assert.strictEqual(result.claimedCount, 2);
+        assert.strictEqual(result.dispatchedCount, 1);
+        assert.strictEqual(fake.runsById.size, 1);
+        if (reason === "store") {
+          yield* worker.drainOnce();
+          assert.strictEqual(refused, 1);
+          const [row] = yield* sql`SELECT status, updated_at_ms FROM factory_intake_outbox
+            WHERE outbox_id=${batch.outboxIds[0]!}`;
+          assert.deepInclude(row, { status: "failed", updated_at_ms: nowMs });
+        }
+        assert.strictEqual(
+          result.failures[0]?.stage,
+          reason === "store" ? "start_workflow" : "mark_failed",
+        );
+        assert.strictEqual(writes, reason === "store" ? 2 : 1);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(sqlite, IntakeStore.layer.pipe(Layer.provide(sqlite)), fake.layer),
+        ),
+      );
+    },
+  );
+
   it.effect(
     "guarantees strictly 1 work item and 1 workflow run across crash-before-commit, crash-after-commit-before-start, and crash-after-start-before-ack",
     () => {

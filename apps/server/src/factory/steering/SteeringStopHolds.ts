@@ -61,6 +61,36 @@ const makeHoldStep = Effect.gen(function* () {
     `;
     if (held.length > 0) return;
     const at = DateTime.formatIso(now);
+    // An older interrupt can finish after a later Stop was delivered and even released.
+    // Preserve its receipt as replaced without touching the newer hold or its hand-offs.
+    const [superseded] = yield* sql<{ readonly released_by_command: string }>`
+      INSERT INTO factory_steering_stop_holds (
+        command_id, request_id, step_id, stopped_at, cursor_attempt_id, cursor_epoch,
+        state, released_by_command, released_at
+      )
+      SELECT s.command_id, s.request_id, h.step_id, ${at}, s.attempt_id,
+             COALESCE(s.after_turn_epoch, 0), 'released', h.command_id, ${at}
+      FROM factory_steering_stops s
+      JOIN factory_steering_stop_holds h ON h.request_id = s.request_id AND h.step_id = ${command.stepId}
+      JOIN factory_steering_stops n ON n.command_id = h.command_id
+      WHERE s.command_id = ${command.commandId}
+        AND (n.received_at, n.command_id) > (s.received_at, s.command_id)
+      ORDER BY n.received_at DESC, n.command_id DESC LIMIT 1
+      RETURNING released_by_command
+    `;
+    if (superseded) {
+      yield* appendEvent({
+        requestId: command.requestId,
+        stepId: command.stepId,
+        attemptId: null,
+        payload: {
+          type: "stop.released",
+          commandId: command.commandId,
+          byCommandId: CommandId.make(superseded.released_by_command),
+        },
+      });
+      return;
+    }
     const replaced = yield* sql<{ readonly command_id: string }>`
       UPDATE factory_steering_stop_holds
       SET state = 'released', released_by_command = ${command.commandId}, released_at = ${at}
@@ -145,7 +175,6 @@ export const makeDeliverStop = Effect.gen(function* () {
       RETURNING command_id
     `;
     if (changed.length === 0) return false;
-    yield* holdStep(command, attemptId, now);
     yield* recordTransition(sql, command.commandId, "stop_delivered", command.actor);
     yield* appendEvent({
       requestId: command.requestId,
@@ -153,6 +182,7 @@ export const makeDeliverStop = Effect.gen(function* () {
       attemptId,
       payload: { type: "stop.delivered", commandId: command.commandId, settledBy },
     });
+    yield* holdStep(command, attemptId, now);
     return true;
   });
 });
@@ -165,7 +195,7 @@ export type LiftOutcome = "released" | "already_released" | "stale" | "wrong_ste
 
 /**
  * Lifts the hold of `stopCommandId`, inside the caller's transaction, when it holds the step the
- * caller names (any step for releaseStop). Strict: only the Stop holding the step now lifts it; a
+ * caller names. Strict: only the Stop holding the step now lifts it; a
  * Stop a newer Stop replaced is stale. It starts nothing; the next Send runs the step.
  */
 export const makeLiftStopHold = Effect.gen(function* () {
@@ -173,8 +203,8 @@ export const makeLiftStopHold = Effect.gen(function* () {
   const appendEvent = yield* makeAppendSteeringEvent;
   return Effect.fn("SteeringStopHolds.lift")(function* (input: {
     readonly stopCommandId: CommandId;
-    readonly requestId: FactoryRequestId | null;
-    readonly stepId: FactoryStepId | null;
+    readonly requestId: FactoryRequestId;
+    readonly stepId: FactoryStepId;
     /** The Send that lifts it; null for releaseStop. */
     readonly byCommandId: CommandId | null;
     readonly actor: SteeringAuthorId;
@@ -198,10 +228,7 @@ export const makeLiftStopHold = Effect.gen(function* () {
     `;
     if (hold === undefined) return { outcome: "not_a_stop", requestId: null, stepId: null };
     const where = { requestId: hold.request_id, stepId: hold.step_id };
-    if (
-      (input.requestId !== null && hold.request_id !== input.requestId) ||
-      (input.stepId !== null && hold.step_id !== input.stepId)
-    ) {
+    if (hold.request_id !== input.requestId || hold.step_id !== input.stepId) {
       return { outcome: "wrong_step", ...where };
     }
     if (hold.state === "released") {
@@ -613,7 +640,8 @@ const make = Effect.gen(function* () {
       SELECT r.command_id, r.scheduled_task_id, r.thread_id, t.request_id, t.step_id, r.reason
       FROM factory_steering_schedule_refusals r
       JOIN factory_threads t ON t.thread_id = r.thread_id
-      WHERE r.surfaced_at IS NULL
+      -- Frozen refusals remain auditable until the wire supports this reason.
+      WHERE r.surfaced_at IS NULL AND r.reason NOT IN ('frozen', 'request_settled', 'request_deferred')
       ORDER BY r.refused_at, r.command_id
     `;
     let surfaced = 0;

@@ -1,3 +1,4 @@
+import "../../index.css";
 import {
   NonNegativeInt,
   Sha256Hex,
@@ -6,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import {
   CompatibilityMatrixPanel,
@@ -101,6 +103,31 @@ const SAMPLE_ROWS: ReadonlyArray<CompatibilityMatrixRow> = [
 ];
 
 describe("CompatibilityMatrixPanel (E-13 Tested-Only Matrix UI)", () => {
+  it("locks sibling harnesses during a family and OS update and keeps failed rows reversible", async () => {
+    const first = SAMPLE_ROWS[0]!;
+    const other = TrimmedNonEmptyString.make("Other");
+    const sibling = {
+      ...first,
+      harnessName: other,
+      profile: { ...first.profile!, harnessName: other },
+    };
+    const failed = { ...SAMPLE_ROWS[2]!, status: "failed" as const, enabledForDeployment: true };
+    const onToggle = vi.fn();
+    await using screen = await render(
+      <CompatibilityMatrixPanel
+        rows={[first, sibling, failed]}
+        canToggleDeployment
+        pendingToggleKeys={new Set([compatibilityRowKey(first)])}
+        onToggleEnabled={onToggle}
+      />,
+    );
+    const saving = screen.getByRole("button", { name: /Deployment for all Anthropic/ }).all();
+    expect(saving).toHaveLength(2);
+    for (const toggle of saving) await expect.element(toggle).toBeDisabled();
+    await screen.getByTestId("compat-toggle-enabled-google_gemini-macos").click();
+    expect(onToggle).toHaveBeenCalledWith(failed, false);
+  });
+
   it("renders tested-only rows, highlights untested cells, shows noninteractive builder warning & unsupported notes, and handles deployment toggles", async () => {
     const onToggle = vi.fn();
 
@@ -116,6 +143,15 @@ describe("CompatibilityMatrixPanel (E-13 Tested-Only Matrix UI)", () => {
       "3 tested · 1 untested · 2 enabled",
     );
 
+    await expect
+      .element(screen.getByTestId("compat-toggle-enabled-openai_codex-windows"))
+      .toBeDisabled();
+    const search = screen.getByRole("searchbox", { name: "Search compatibility" });
+    await userEvent.fill(search, "SONNET");
+    await expect.element(screen.getByRole("status")).toHaveTextContent("Showing 1 of 4");
+    await screen.getByText("Qualification evidence").click();
+    await expect.element(screen.getByText(DIGEST)).toBeVisible();
+    await screen.getByRole("button", { name: "Reset filters" }).click();
     // Untested row explicitly displays `untested` status and `Not yet tested` placeholder.
     await expect
       .element(screen.getByTestId("compat-status-openai_codex-windows"))
@@ -130,7 +166,7 @@ describe("CompatibilityMatrixPanel (E-13 Tested-Only Matrix UI)", () => {
       .toHaveTextContent("noninteractive");
     await expect
       .element(screen.getByTestId("compat-no-builder-badge-meta_muse_code-linux"))
-      .toHaveTextContent("builder forbidden");
+      .toHaveTextContent("interactive builder forbidden");
     await expect
       .element(screen.getByTestId("compat-unsupported-meta_muse_code-linux"))
       .toHaveTextContent("Native mid-turn steering unsupported; interactive builder forbidden.");

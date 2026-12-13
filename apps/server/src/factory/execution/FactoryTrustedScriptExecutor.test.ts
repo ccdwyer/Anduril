@@ -7,16 +7,48 @@ import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import {
   FactoryAuthoringError,
+  FactoryRequestId,
+  FactoryRunId,
+  ProjectId,
   type Sha256Hex,
+  SteeringAuthorId,
   TrustedActionId,
   TrimmedNonEmptyString,
+  WorkerId,
+  WorkflowDefId,
+  WorkflowNodeId,
 } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import { makeFakeLeaseStore, makeFakeProjectRoleStore } from "../c1/fakes/FakeC1Ports.ts";
+import { LeasePort } from "../c1/ports/LeasePort.ts";
+import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
+import { makeFakeWorkflowDefinitionStore } from "../d/fakes/FakeDPorts.ts";
 import { TrustedActionRegistryPort } from "../d/ports/TrustedActionRegistryPort.ts";
+import { WorkflowInterpreterPort } from "../d/ports/WorkflowInterpreterPort.ts";
+import * as LeaseStore from "../fleet/leases/LeaseStore.ts";
+import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
+import * as WorkerRegistry from "../fleet/registry/WorkerRegistry.ts";
+import * as Interpreter from "../interpreter/FactoryWorkflowInterpreter.ts";
+import { runInterpreterMigrations } from "../interpreter/InterpreterMigrations.ts";
+import { FACTORY_FROZEN } from "../steering/FactoryDrainControl.ts";
+import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
+import * as Approval from "./DurableApprovalResumeService.ts";
+import * as Ledger from "./ExecutionLedgerStore.ts";
+import { runFactoryExecutionMigrations } from "./ExecutionMigrations.ts";
 import * as FactoryTrustedScriptExecutor from "./FactoryTrustedScriptExecutor.ts";
+import { LOCAL_COORDINATOR_PAUSED } from "./LocalCoordinatorWorker.ts";
+import {
+  hasTrustedActionAccess,
+  resolveTrustedActionWorkspace,
+} from "./ProjectWorkspaceBinding.ts";
+import { WorktreeSessionCoordinator } from "./WorktreeSessionCoordinator.ts";
 
 const sha256File = (path: string): Sha256Hex =>
   NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(path)).digest("hex") as Sha256Hex;
@@ -72,6 +104,516 @@ const makeRegistryLayer = (
   );
 
 describe("FactoryTrustedScriptExecutor", () => {
+  it.effect.each([
+    "before launch",
+    "lost result",
+    "lost checkpoint",
+    "lost approval checkpoint",
+    "uncertain exit",
+    "no lease service",
+    "no headless slots",
+    "worker sleeps during claim",
+    "paused on this server",
+    "freeze during claim",
+    "budget changed during claim",
+    "revoked before launch",
+    "revoked after launch",
+    "revised during claim",
+    "revised during settlement",
+    "PM changed during claim",
+    "root changed during claim",
+    "base changed during claim",
+    "branch changed during settlement",
+    "project changed during claim",
+    "chat access changed during settlement",
+    "workflow changed before launch",
+    "workflow changed during claim",
+    "workflow changed during settlement",
+    "chat changed during settlement",
+  ])("never spawns a trusted script twice after restart (%s)", (scenario) =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireRelease(
+        Effect.sync(() => NodeFS.mkdtempSync("/tmp/factory-script-restart-")),
+        (path) => Effect.sync(() => NodeFS.rmSync(path, { recursive: true, force: true })),
+      );
+      const script = writeExecutable(
+        root,
+        "script.sh",
+        `#!/bin/sh\necho ran >> calls\necho done\nexit ${scenario === "uncertain exit" ? 7 : 0}\n`,
+      );
+      const action = {
+        actionId: TrustedActionId.make("local-check"),
+        version: 1,
+        contentSha256: script.sha,
+        displayLabel: "Local check",
+        editable: false as const,
+      };
+      const registry = makeRegistryLayer([{ ...action, scriptRelPath: "script.sh" }]);
+      const executor = yield* FactoryTrustedScriptExecutor.FactoryTrustedScriptExecutor.pipe(
+        Effect.provide(FactoryTrustedScriptExecutor.layer.pipe(Layer.provide(registry))),
+      );
+      const store = makeFakeWorkflowDefinitionStore();
+      const projectId = ProjectId.make("project");
+      const workflowId = WorkflowDefId.make("checks");
+      const entryNodeId = WorkflowNodeId.make("check");
+      store.seedPublished({
+        schemaVersion: 1,
+        projectId,
+        workflowId,
+        version: 1,
+        name: "Checks",
+        entryNodeId,
+        layout: {},
+        pinnedTemplates: {},
+        edges: [],
+        nodes: [
+          { nodeId: entryNodeId, kind: "trusted_action", label: "Check", trustedAction: action },
+        ],
+      });
+      const runId = FactoryRunId.make("check-run");
+      const ledger = yield* Ledger.ExecutionLedgerStore.pipe(Effect.provide(Ledger.layer));
+      yield* runFactoryExecutionMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const roles = makeFakeProjectRoleStore().service;
+      const config = ConfigProvider.fromUnknown({ T3CODE_FACTORY_WORKTREE_ROOT: root });
+      const coordinator = yield* WorktreeSessionCoordinator.pipe(
+        Effect.provide(
+          Layer.mock(WorktreeSessionCoordinator, {
+            verifyWorkspace: ({ workspacePath }) => Effect.succeed(workspacePath),
+          }),
+        ),
+      );
+      yield* sql`CREATE TABLE projects (id TEXT, workspace_root TEXT)`;
+      yield* sql`INSERT INTO projects VALUES (${projectId}, ${root})`;
+      const chat =
+        scenario === "chat access changed during settlement"
+          ? {
+              pmActorId: SteeringAuthorId.make("pm"),
+              pmThreadId: "request",
+              intentRevision: 0,
+              specId: "spec",
+              criteriaHash: "a".repeat(64),
+            }
+          : undefined;
+      if (chat) {
+        yield* roles.bindRequestProject(FactoryRequestId.make(chat.pmThreadId), projectId);
+        yield* roles.setRole({ projectId, actorId: chat.pmActorId, role: "pm" });
+        yield* sql`CREATE TABLE orchestration_v2_projection_threads
+          (thread_id TEXT, project_id TEXT, deleted_at TEXT, payload_json TEXT)`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES
+          ('request', ${projectId}, NULL, '{"lineage":{"rootThreadId":"request"}}')`;
+      }
+      const original = yield* ledger.createCorrelation({
+        ...chat,
+        requestId: "request",
+        interpretedRunId: runId,
+        projectId,
+        repoPath: root,
+        baseBranch: "main",
+        baseSha: "a".repeat(40),
+        worktreeRoot: root,
+        workspacePath: root,
+        status: "running",
+      });
+      yield* ledger.updateCorrelation(original.correlationId, { prBranch: "factory/test" });
+      const leases = makeFakeLeaseStore();
+      const noCapacity = scenario === "no headless slots";
+      const asleep = scenario === "worker sleeps during claim";
+      const paused = scenario === "paused on this server";
+      const workers = yield* WorkerRegistryPort.pipe(Effect.provide(WorkerRegistry.layer));
+      if (noCapacity || asleep || paused) {
+        yield* runFleetMigrations();
+        yield* workers.enroll({
+          workerId: WorkerId.make("worker:local-coordinator"),
+          hostName: "local-coordinator",
+          os: "macos",
+          capabilities: [],
+          interactiveSlotsTotal: 1,
+          headlessSlotsTotal: noCapacity ? 0 : 1,
+        });
+        if (paused) yield* workers.drain(WorkerId.make("worker:local-coordinator"));
+      }
+      const initial =
+        noCapacity || asleep || paused
+          ? yield* LeasePort.pipe(Effect.provide(LeaseStore.layer))
+          : undefined;
+      let checks = 0;
+      const startServer = (restart = false) => {
+        const service = !restart && initial ? initial : leases.service;
+        const hooks = Layer.succeed(Interpreter.FactoryInterpreterHooks, {
+          trustedActionHandler: executor.makeInterpreterTrustedActionHook({
+            verifyWorkspaceAccess: (binding) =>
+              hasTrustedActionAccess(binding, Option.some(sql), roles).pipe(
+                Effect.provideService(ConfigProvider.ConfigProvider, config),
+              ),
+            resolveWorkspaceRoot: (id, project) =>
+              resolveTrustedActionWorkspace(
+                id,
+                project,
+                ledger,
+                coordinator,
+                Option.some(sql),
+                roles,
+              ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, config)),
+            ledger,
+            ...(!restart && initial ? { workerRegistry: workers } : {}),
+            ...(restart || scenario !== "no lease service"
+              ? {
+                  leasePort: {
+                    ...service,
+                    verifyActiveFence: (input) => {
+                      checks++;
+                      return !restart &&
+                        (scenario === "revoked before launch" ||
+                          (scenario === "revoked after launch" && checks > 1))
+                        ? Effect.succeed({ valid: false as const })
+                        : service.verifyActiveFence(input);
+                    },
+                  },
+                }
+              : {}),
+          }),
+        });
+        return WorkflowInterpreterPort.pipe(
+          Effect.provide(
+            Interpreter.layer.pipe(Layer.provide(Layer.mergeAll(store.layer, registry, hooks))),
+          ),
+        );
+      };
+      yield* runInterpreterMigrations();
+      const lostCheckpoint =
+        scenario === "lost checkpoint" || scenario === "lost approval checkpoint";
+      if (scenario === "freeze during claim" || lostCheckpoint)
+        yield* runFactorySteeringMigrations();
+      if (scenario === "before launch")
+        yield* sql`CREATE TRIGGER fail_checkpoint BEFORE INSERT ON factory_interpreter_local_actions
+            BEGIN SELECT RAISE(ABORT, 'claim unavailable'); END`;
+      else if (asleep)
+        yield* sql`CREATE TRIGGER fail_checkpoint AFTER INSERT ON factory_interpreter_local_actions
+            BEGIN UPDATE factory_fleet_workers SET health_note='health:sleep'; END`;
+      else if (scenario === "freeze during claim")
+        yield* sql`CREATE TRIGGER fail_checkpoint AFTER INSERT ON factory_interpreter_local_actions
+            BEGIN INSERT INTO factory_steering_control_changes (mode,previous_mode,set_by,role,set_at,reason)
+            VALUES ('freeze','open','pm','owner','now','drill'); END`;
+      else if (scenario === "budget changed during claim")
+        yield* sql`CREATE TRIGGER fail_checkpoint AFTER INSERT ON factory_interpreter_local_actions
+            BEGIN UPDATE factory_execution_correlations SET status='budget_exceeded'
+            WHERE interpreted_run_id=NEW.run_id; END`;
+      else if (scenario === "revised during claim")
+        yield* sql`CREATE TRIGGER fail_checkpoint AFTER INSERT ON factory_interpreter_local_actions
+            BEGIN UPDATE factory_execution_correlations SET intent_revision=intent_revision+1
+            WHERE interpreted_run_id=NEW.run_id; END`;
+      else if (scenario === "PM changed during claim")
+        yield* sql`CREATE TRIGGER fail_checkpoint AFTER INSERT ON factory_interpreter_local_actions
+            BEGIN UPDATE factory_execution_correlations SET pm_actor_id='replacement'
+            WHERE interpreted_run_id=NEW.run_id; END`;
+      else if (scenario === "root changed during claim")
+        yield* sql`CREATE TRIGGER fail_checkpoint AFTER INSERT ON factory_interpreter_local_actions
+            BEGIN UPDATE factory_execution_correlations SET outer_run_id='replacement'
+            WHERE interpreted_run_id=NEW.run_id; END`;
+      else if (scenario === "base changed during claim")
+        yield* sql`CREATE TRIGGER fail_checkpoint AFTER INSERT ON factory_interpreter_local_actions
+            BEGIN UPDATE factory_execution_correlations SET base_sha='replacement'
+            WHERE interpreted_run_id=NEW.run_id; END`;
+      else if (scenario === "branch changed during settlement")
+        yield* sql`CREATE TRIGGER fail_checkpoint AFTER UPDATE OF result_json ON factory_interpreter_local_actions
+            BEGIN UPDATE factory_execution_correlations SET pr_branch='factory/replaced'
+            WHERE interpreted_run_id=NEW.run_id; END`;
+      else if (scenario === "project changed during claim")
+        yield* sql`CREATE TRIGGER fail_checkpoint AFTER INSERT ON factory_interpreter_local_actions
+            BEGIN UPDATE projects SET workspace_root='/moved'; END`;
+      else if (scenario === "chat access changed during settlement")
+        yield* sql`CREATE TRIGGER fail_checkpoint AFTER UPDATE OF result_json ON factory_interpreter_local_actions
+            BEGIN UPDATE orchestration_v2_projection_threads SET deleted_at='now'; END`;
+      else if (scenario === "workflow changed before launch")
+        yield* ledger.updateCorrelation(original.correlationId, { workflowDigest: "a".repeat(64) });
+      else if (scenario === "workflow changed during claim")
+        yield* sql`CREATE TRIGGER fail_checkpoint AFTER INSERT ON factory_interpreter_local_actions
+            BEGIN UPDATE factory_execution_correlations SET workflow_id='replacement'
+            WHERE interpreted_run_id=NEW.run_id; END`;
+      else if (scenario === "workflow changed during settlement")
+        yield* sql`CREATE TRIGGER fail_checkpoint AFTER UPDATE OF result_json ON factory_interpreter_local_actions
+            BEGIN UPDATE factory_execution_correlations SET workflow_version=2
+            WHERE interpreted_run_id=NEW.run_id; END`;
+      else if (scenario === "chat changed during settlement")
+        yield* sql`CREATE TRIGGER fail_checkpoint AFTER UPDATE OF result_json ON factory_interpreter_local_actions
+            BEGIN UPDATE factory_execution_correlations SET pm_thread_id='replacement'
+            WHERE interpreted_run_id=NEW.run_id; END`;
+      else if (scenario === "lost result")
+        yield* sql`CREATE TRIGGER fail_checkpoint BEFORE UPDATE ON factory_interpreter_local_actions
+            BEGIN SELECT RAISE(ABORT, 'result interrupted'); END`;
+      else if (scenario === "revised during settlement")
+        yield* sql`CREATE TRIGGER fail_checkpoint AFTER UPDATE OF result_json ON factory_interpreter_local_actions
+            BEGIN UPDATE factory_execution_correlations SET intent_revision=intent_revision+1
+            WHERE interpreted_run_id=NEW.run_id; END`;
+      else if (lostCheckpoint) {
+        yield* sql`CREATE TRIGGER freeze_action AFTER UPDATE OF result_json ON factory_interpreter_local_actions
+            BEGIN INSERT INTO factory_steering_control_changes (mode,previous_mode,set_by,role,set_at,reason)
+            VALUES ('freeze','open','pm','owner','now','drill'); END`;
+        yield* sql`CREATE TRIGGER fail_checkpoint BEFORE UPDATE OF completed_node_ids_json ON factory_interpreter_runs
+            BEGIN SELECT RAISE(ABORT, 'checkpoint interrupted'); END`;
+      }
+      const first = yield* startServer();
+      const interruptedApproval =
+        scenario === "lost approval checkpoint" || scenario === "lost result";
+      if (interruptedApproval || scenario === "freeze during claim") {
+        yield* ledger.enqueueApprovalWakeup({
+          decisionId: "approved",
+          gateId: "release",
+          correlationId: original.correlationId,
+          interpretedRunId: runId,
+          intentRevision: original.intentRevision,
+        });
+      }
+      if (interruptedApproval) {
+        const [claim] = yield* ledger.claimPendingWakeups({
+          claimerId: "before-restart",
+          nowMs: 1,
+          maxAttempts: 1,
+        });
+        assert.strictEqual(claim?.attemptCount, 1);
+      }
+      const error = yield* Effect.flip(
+        first.startInterpretedRun({
+          projectId,
+          requestId: FactoryRequestId.make("request"),
+          workflowId,
+          runId,
+          input: chat ?? {},
+          idempotencyKey: "check",
+        }),
+      );
+      if (
+        noCapacity ||
+        asleep ||
+        paused ||
+        scenario === "before launch" ||
+        scenario === "workflow changed before launch" ||
+        scenario.endsWith("during claim") ||
+        scenario === "no lease service" ||
+        scenario === "revoked before launch"
+      )
+        assert.isFalse(NodeFS.existsSync(NodePath.join(root, "calls")));
+      if (
+        noCapacity ||
+        asleep ||
+        scenario.startsWith("revoked") ||
+        scenario === "workflow changed before launch" ||
+        scenario.includes("changed during") ||
+        scenario === "no lease service" ||
+        scenario.startsWith("revised")
+      )
+        assert.include(error.message, "workspace_not_leased");
+      // Exact, so Intake can hold the start until the server resumes.
+      else if (paused) assert.strictEqual(error.message, LOCAL_COORDINATOR_PAUSED);
+      else if (scenario === "uncertain exit") assert.include(error.message, "code 7");
+      else if (scenario === "freeze during claim")
+        assert.include(error.message, "factory is frozen");
+      else if (lostCheckpoint)
+        assert.include(error.message, "Failed to update interpreted run state");
+      else assert.include(error.message, "Reconcile the existing run");
+      const resumeApproval = (interpreter: typeof first) =>
+        Approval.DurableApprovalResumeService.pipe(
+          Effect.flatMap((service) =>
+            service.processPendingWakeups({ maxAttempts: 1, nowMs: 70000 }),
+          ),
+          Effect.provide(Approval.layer),
+          Effect.provideService(WorkflowInterpreterPort, interpreter),
+          Effect.provideService(Ledger.ExecutionLedgerStore, ledger),
+        );
+      if (scenario === "freeze during claim") {
+        const [held] = yield* resumeApproval(first);
+        assert.strictEqual(held?.errorMessage, FACTORY_FROZEN);
+        assert.isFalse(NodeFS.existsSync(NodePath.join(root, "calls")));
+        const [row] = yield* sql`SELECT status, attempt_count FROM factory_approval_wakeups`;
+        assert.strictEqual(row?.status, "pending");
+        assert.strictEqual(row?.attempt_count, 0);
+      }
+      if (scenario !== "lost approval checkpoint")
+        yield* sql`DROP TRIGGER IF EXISTS fail_checkpoint`;
+      if (scenario === "workflow changed before launch")
+        yield* ledger.updateCorrelation(original.correlationId, { workflowDigest: null });
+      const restarted = yield* startServer(true);
+      if (interruptedApproval) {
+        if (scenario === "lost result")
+          yield* sql`INSERT INTO factory_interpreter_local_actions (run_id,node_id,result_json)
+            VALUES (${runId},'other','{"output":{"stdout":"done"}}')`;
+        assert.isEmpty(yield* resumeApproval(restarted));
+        const wakeup = Option.getOrThrow(yield* ledger.getWakeupByDecisionId("approved"));
+        assert.strictEqual(wakeup.status, lostCheckpoint ? "pending" : "failed");
+        if (lostCheckpoint) {
+          assert.strictEqual(wakeup.attemptCount, 0);
+          yield* sql`INSERT INTO factory_steering_control_changes (mode,previous_mode,set_by,role,set_at,reason)
+            VALUES ('open','freeze','pm','owner','later','resume')`;
+          const [interrupted] = yield* resumeApproval(restarted);
+          assert.strictEqual(interrupted?.status, "failed");
+          assert.notInclude(interrupted?.errorMessage ?? "", "checkpoint interrupted");
+          const retry = Option.getOrThrow(yield* ledger.getWakeupByDecisionId("approved"));
+          assert.deepEqual([retry.status, retry.attemptCount], ["pending", 0]);
+          yield* sql`DROP TRIGGER fail_checkpoint`;
+        }
+      }
+      if (scenario === "freeze during claim" || scenario === "lost approval checkpoint") {
+        const [resumed] = yield* resumeApproval(restarted);
+        assert.strictEqual(resumed?.interpretedStatus, "completed");
+      }
+      if (scenario === "before launch") {
+        yield* ledger.updateCorrelation(original.correlationId, { interpretedRunId: null });
+        const sibling = yield* ledger.createCorrelation({
+          requestId: "sibling",
+          interpretedRunId: runId,
+          projectId,
+          workspacePath: root,
+          status: "running",
+        });
+        assert.isTrue(yield* Effect.isFailure(restarted.resumeRun(runId)));
+        assert.isFalse(NodeFS.existsSync(NodePath.join(root, "calls")));
+        yield* ledger.updateCorrelation(sibling.correlationId, { interpretedRunId: null });
+        yield* ledger.updateCorrelation(original.correlationId, { interpretedRunId: runId });
+      }
+      const result = yield* Effect.exit(restarted.resumeRun(runId));
+      assert.strictEqual(NodeFS.readFileSync(NodePath.join(root, "calls"), "utf8"), "ran\n");
+      if (
+        scenario === "uncertain exit" ||
+        scenario === "lost result" ||
+        scenario.endsWith("during settlement") ||
+        scenario === "revoked after launch"
+      )
+        assert.isTrue(Exit.isFailure(result));
+      else {
+        assert.isTrue(Exit.isSuccess(result));
+        const [row] = yield* sql<{
+          stdout: string;
+        }>`SELECT json_extract(execution_context_json,'$.outputs.check.stdout') AS stdout
+            FROM factory_interpreter_runs WHERE run_id=${runId} AND status='completed'`;
+        assert.strictEqual(row?.stdout, "done\n");
+      }
+      assert.isAbove(leases.snapshot().length, 0);
+      for (const lease of leases.snapshot()) {
+        assert.strictEqual(lease.runId, runId);
+        assert.strictEqual(lease.requestId, "request");
+        assert.strictEqual(lease.stepId, "check");
+        assert.strictEqual(lease.attemptId, "check-run:check");
+        assert.isNotNull(lease.releasedAtMs);
+      }
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("runs a first trusted step on a fresh machine with no enrolled local worker", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireRelease(
+        Effect.sync(() => NodeFS.mkdtempSync("/tmp/factory-script-fresh-")),
+        (path) => Effect.sync(() => NodeFS.rmSync(path, { recursive: true, force: true })),
+      );
+      const script = writeExecutable(
+        root,
+        "script.sh",
+        "#!/bin/sh\necho ran >> calls\necho done\n",
+      );
+      const action = {
+        actionId: TrustedActionId.make("local-check"),
+        version: 1,
+        contentSha256: script.sha,
+        displayLabel: "Local check",
+        editable: false as const,
+      };
+      const registry = makeRegistryLayer([{ ...action, scriptRelPath: "script.sh" }]);
+      const executor = yield* FactoryTrustedScriptExecutor.FactoryTrustedScriptExecutor.pipe(
+        Effect.provide(FactoryTrustedScriptExecutor.layer.pipe(Layer.provide(registry))),
+      );
+      const store = makeFakeWorkflowDefinitionStore();
+      const projectId = ProjectId.make("project");
+      const workflowId = WorkflowDefId.make("checks");
+      const entryNodeId = WorkflowNodeId.make("check");
+      store.seedPublished({
+        schemaVersion: 1,
+        projectId,
+        workflowId,
+        version: 1,
+        name: "Checks",
+        entryNodeId,
+        layout: {},
+        pinnedTemplates: {},
+        edges: [],
+        nodes: [
+          { nodeId: entryNodeId, kind: "trusted_action", label: "Check", trustedAction: action },
+        ],
+      });
+      const runId = FactoryRunId.make("check-run");
+      const ledger = yield* Ledger.ExecutionLedgerStore.pipe(Effect.provide(Ledger.layer));
+      yield* runFactoryExecutionMigrations();
+      yield* runFleetMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const roles = makeFakeProjectRoleStore().service;
+      const config = ConfigProvider.fromUnknown({ T3CODE_FACTORY_WORKTREE_ROOT: root });
+      const coordinator = yield* WorktreeSessionCoordinator.pipe(
+        Effect.provide(
+          Layer.mock(WorktreeSessionCoordinator, {
+            verifyWorkspace: ({ workspacePath }) => Effect.succeed(workspacePath),
+          }),
+        ),
+      );
+      yield* sql`CREATE TABLE projects (id TEXT, workspace_root TEXT)`;
+      yield* sql`INSERT INTO projects VALUES (${projectId}, ${root})`;
+      const original = yield* ledger.createCorrelation({
+        requestId: "request",
+        interpretedRunId: runId,
+        projectId,
+        repoPath: root,
+        baseBranch: "main",
+        baseSha: "a".repeat(40),
+        worktreeRoot: root,
+        workspacePath: root,
+        status: "running",
+      });
+      yield* ledger.updateCorrelation(original.correlationId, { prBranch: "factory/test" });
+      const workers = yield* WorkerRegistryPort.pipe(Effect.provide(WorkerRegistry.layer));
+      const leasePort = yield* LeasePort.pipe(
+        Effect.provide(LeaseStore.layer.pipe(Layer.provide(WorkerRegistry.layer))),
+      );
+      const hooks = Layer.succeed(Interpreter.FactoryInterpreterHooks, {
+        trustedActionHandler: executor.makeInterpreterTrustedActionHook({
+          verifyWorkspaceAccess: (binding) =>
+            hasTrustedActionAccess(binding, Option.some(sql), roles).pipe(
+              Effect.provideService(ConfigProvider.ConfigProvider, config),
+            ),
+          resolveWorkspaceRoot: (id, project) =>
+            resolveTrustedActionWorkspace(
+              id,
+              project,
+              ledger,
+              coordinator,
+              Option.some(sql),
+              roles,
+            ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, config)),
+          ledger,
+          leasePort,
+          workerRegistry: workers,
+        }),
+      });
+      yield* runInterpreterMigrations();
+      const interpreter = yield* WorkflowInterpreterPort.pipe(
+        Effect.provide(
+          Interpreter.layer.pipe(Layer.provide(Layer.mergeAll(store.layer, registry, hooks))),
+        ),
+      );
+      const run = yield* interpreter.startInterpretedRun({
+        projectId,
+        requestId: FactoryRequestId.make("request"),
+        workflowId,
+        runId,
+        input: {},
+        idempotencyKey: "check",
+      });
+      assert.strictEqual(run.status, "completed");
+      assert.strictEqual(NodeFS.readFileSync(NodePath.join(root, "calls"), "utf8"), "ran\n");
+      const worker = Option.getOrThrow(
+        yield* workers.getWorker(WorkerId.make("worker:local-coordinator")),
+      );
+      assert.strictEqual(worker.status, "active");
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect(
     "verifies pinned SHA-256, scrubs env, caps stdout at 64 KiB, and propagates nonzero exit & timeouts",
     () =>
@@ -137,6 +679,7 @@ describe("FactoryTrustedScriptExecutor", () => {
                 contentSha256: okScript.sha,
                 workspaceRoot: tempDir,
                 args: ["hello; echo injected"],
+                envMetadata: { FACTORY_ACTION_ID: "spoofed" },
               });
               assert.strictEqual(ok.exitCode, 0);
               assert.include(ok.stdout, "arg1=hello; echo injected");

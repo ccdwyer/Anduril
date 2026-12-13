@@ -147,6 +147,7 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
+  BUILDER_CODEX_CONFIG,
   builderEnvironment,
   builderLaunch,
   type FactoryBuilderConfig,
@@ -1759,6 +1760,12 @@ export const CODEX_THREAD_CONFIG = {
   "features.concurrent_reasoning_summaries": true,
 } as const;
 
+/** A builder's app-server arguments: its config's features switched off after the instance's own. */
+export const codexBuilderAppServerArgs = (args: ReadonlyArray<string>): ReadonlyArray<string> => [
+  ...args,
+  ...Object.entries(BUILDER_CODEX_CONFIG).flatMap(([key, value]) => ["-c", `${key}=${value}`]),
+];
+
 // request_secret can wait an hour; keep Codex's MCP timeout above that.
 const CODEX_T3_MCP_TOOL_TIMEOUT_SEC = 65 * 60;
 const CODEX_T3_MCP_SERVER = "t3-code";
@@ -1880,6 +1887,7 @@ function codexThreadRuntimeParams(input: {
             (input.stdioMcpServers ?? []).map((name) => [`mcp_servers.${name}.enabled`, false]),
           )
         : {}),
+      ...(input.builder === true ? BUILDER_CODEX_CONFIG : {}),
       // Thread config is Codex's session-flags layer, which its skill rules
       // read alongside the user's config.toml; a later name rule wins.
       ...(tools.disabledSkills.length === 0
@@ -2177,7 +2185,11 @@ export const layerAppServerClientFactory: Layer.Layer<
         const launch =
           input.launchAs === undefined
             ? { command: binaryPath, args, env: environment }
-            : builderLaunch(input.launchAs, { command: binaryPath, args, env: environment });
+            : builderLaunch(input.launchAs, {
+                command: binaryPath,
+                args: codexBuilderAppServerArgs(args),
+                env: environment,
+              });
         const { command, unit } = yield* makeCodexAppServerSpawnCommand({
           command: launch.command,
           args: launch.args,

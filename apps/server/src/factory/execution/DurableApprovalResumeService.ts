@@ -1,7 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for deterministic wakeup claimer identifiers.
 import * as NodeCrypto from "node:crypto";
 
-import { FactoryRunId } from "@t3tools/contracts";
+import { FactoryIntakeError, FactoryRunId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -10,13 +11,23 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { isSqlError } from "effect/sql/SqlError";
 
 import {
   WorkflowInterpreterPort,
+  type InterpretedRunPin,
   type InterpretedRunRecord,
   type InterpretedRunStatus,
 } from "../d/ports/WorkflowInterpreterPort.ts";
-import { ExecutionLedgerStore, type ApprovalWakeupRecord } from "./ExecutionLedgerStore.ts";
+import { FACTORY_FROZEN } from "../steering/FactoryDrainControl.ts";
+import {
+  ExecutionLedgerStore,
+  isExecutionStopped,
+  type ExecutionCorrelationRecord,
+  type ApprovalWakeupRecord,
+} from "./ExecutionLedgerStore.ts";
+
+const isIntakeError = Schema.is(FactoryIntakeError);
 
 export class DurableApprovalResumeError extends Schema.TaggedError<DurableApprovalResumeError>()(
   "DurableApprovalResumeError",
@@ -131,7 +142,7 @@ const make = Effect.fn("DurableApprovalResumeService.make")(function* (
         const sql = sqlOpt.value;
         const hasTable = yield* sql<{ readonly name: string }>`
           SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_workflow_starter_runs'
-        `.pipe(Effect.orElseSucceed(() => []));
+        `;
 
         if (hasTable.length > 0) {
           const endedAtMs = mappedOuterStatus === "running" ? null : interpretedRun.updatedAtMs;
@@ -142,27 +153,18 @@ const make = Effect.fn("DurableApprovalResumeService.make")(function* (
             status: interpretedRun.status,
             completedNodeIds: [...interpretedRun.completedNodeIds],
           });
-          yield* sql`
+          const rows = yield* sql<{ run_id: string }>`
             UPDATE factory_workflow_starter_runs
             SET status = ${mappedOuterStatus},
                 output_json = ${outputJson},
                 error_message = ${interpretedRun.failureReason},
                 ended_at_ms = ${endedAtMs}
-            WHERE run_id = ${outerRunId}
-          `.pipe(Effect.ignore);
-          updated = true;
+            WHERE run_id = ${outerRunId} AND project_id = ${interpretedRun.pin.projectId}
+              AND status IN ('pending','running')
+            RETURNING run_id
+          `;
+          updated = rows.length > 0;
         }
-      }
-
-      if (options.onOuterRunSynced !== undefined) {
-        yield* options
-          .onOuterRunSynced({
-            outerRunId,
-            interpretedRun,
-            mappedOuterStatus,
-          })
-          .pipe(Effect.ignore);
-        updated = true;
       }
 
       return updated;
@@ -182,64 +184,146 @@ const make = Effect.fn("DurableApprovalResumeService.make")(function* (
       );
     });
 
+  const staleWakeup = new DurableApprovalResumeError({
+    reason: "invalid_input",
+    message:
+      "This approval no longer matches the workflow run or request revision. Review the current request before resuming.",
+  });
+  const matchesPin = (corr: ExecutionCorrelationRecord, pin: InterpretedRunPin) =>
+    corr.interpretedRunId === pin.runId &&
+    corr.projectId === pin.projectId &&
+    (corr.workflowId === null || corr.workflowId === pin.workflowId) &&
+    (corr.workflowVersion === null || corr.workflowVersion === pin.version) &&
+    (corr.workflowDigest === null || corr.workflowDigest === pin.canonicalSha256);
+
+  const readBinding = Effect.fn("DurableApprovalResumeService.readBinding")(function* (
+    wakeup: ApprovalWakeupRecord,
+    projectId?: string,
+  ) {
+    const corr = yield* ledger.getCorrelationById(wakeup.correlationId);
+    if (
+      Option.isNone(corr) ||
+      corr.value.interpretedRunId !== wakeup.interpretedRunId ||
+      corr.value.intentRevision !== wakeup.intentRevision ||
+      (projectId !== undefined && corr.value.projectId !== projectId) ||
+      isExecutionStopped(corr.value.status)
+    )
+      return yield* staleWakeup;
+    return corr.value;
+  });
+
   const processPendingWakeups: DurableApprovalResumeService["Service"]["processPendingWakeups"] =
     Effect.fn("DurableApprovalResumeService.processPendingWakeups")(function* (input = {}) {
-      const claimerId = input.claimerId?.trim() || `resumer:${NodeCrypto.randomUUID()}`;
-      const claimed = yield* ledger
-        .claimPendingWakeups({
-          claimerId,
-          ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
-          ...(inFlightRunIds.size > 0 ? { excludeRunIds: [...inFlightRunIds] } : {}),
-          ...(input.limit !== undefined ? { limit: input.limit } : {}),
-          ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
-          ...(input.staleClaimTtlMs !== undefined
-            ? { staleClaimTtlMs: input.staleClaimTtlMs }
-            : {}),
-          ...(input.maxAttempts !== undefined ? { maxAttempts: input.maxAttempts } : {}),
-        })
-        .pipe(
-          Effect.mapError(
-            (err) =>
-              new DurableApprovalResumeError({
-                reason: "ledger_error",
-                message: `Failed claiming pending approval wakeups: ${err.message}`,
-              }),
-          ),
-        );
-
+      if (input.projectId !== undefined && !input.projectId.trim())
+        return yield* new DurableApprovalResumeError({
+          reason: "invalid_input",
+          message: "Choose a project before resuming approvals.",
+        });
+      const claimerId = `${input.claimerId?.trim() || "resumer"}:${NodeCrypto.randomUUID()}`;
       const outcomes: Array<WakeupExecutionOutcome> = [];
+      const resumedRunIds: Array<string> = [];
+      const limit = Math.max(1, Math.min(200, Math.floor(input.limit ?? 20)));
+      // Only a running resume has a heartbeat. A queued claim could expire without ever running.
+      for (let index = 0; index < limit; index++) {
+        const [wakeup] = yield* ledger
+          .claimPendingWakeups({
+            claimerId,
+            ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
+            excludeRunIds: [...inFlightRunIds, ...resumedRunIds],
+            limit: 1,
+            excludeWakeupIds: outcomes.map((outcome) => outcome.wakeupId),
+            ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
+            ...(input.staleClaimTtlMs !== undefined
+              ? { staleClaimTtlMs: input.staleClaimTtlMs }
+              : {}),
+            ...(input.maxAttempts !== undefined ? { maxAttempts: input.maxAttempts } : {}),
+          })
+          .pipe(
+            Effect.mapError(
+              (err) =>
+                new DurableApprovalResumeError({
+                  reason: "ledger_error",
+                  message: `Failed claiming pending approval wakeups: ${err.message}`,
+                }),
+            ),
+          );
 
-      for (const wakeup of claimed) {
+        if (!wakeup) break;
         // N-1: Double-check in-process guard before resuming in case two claims raced.
         if (inFlightRunIds.has(wakeup.interpretedRunId)) {
           continue;
         }
         inFlightRunIds.add(wakeup.interpretedRunId);
 
-        const resumeExit = yield* Effect.scoped(
+        let settlingTerminal = false;
+        const resumeExit = yield* Effect.exit(
           Effect.gen(function* () {
-            // N-1: Periodically refresh `claimed_at_ms` while `resumeRun` is executing so long
-            // resumed segments (> 60s) are never falsely treated as stale claims.
-            const refreshClaim = currentTimeMs().pipe(
-              Effect.flatMap((heartbeatNowMs) =>
-                ledger.touchWakeupClaim({
-                  wakeupId: wakeup.wakeupId,
-                  claimerId,
-                  nowMs: heartbeatNowMs,
-                }),
-              ),
-              Effect.asVoid,
-              Effect.ignore,
+            const renew = (nowMs: number) =>
+              ledger
+                .touchWakeupClaim({ wakeupId: wakeup.wakeupId, claimerId, nowMs })
+                .pipe(Effect.flatMap((owned) => (owned ? Effect.void : Effect.fail(staleWakeup))));
+            const heartbeat = Effect.sleep(Duration.millis(heartbeatIntervalMs)).pipe(
+              Effect.andThen(currentTimeMs()),
+              Effect.flatMap(renew),
+              Effect.forever,
             );
-            yield* Effect.forkScoped(
-              Effect.sleep(Duration.millis(heartbeatIntervalMs)).pipe(
-                Effect.andThen(refreshClaim),
-                Effect.forever,
-              ),
-            );
-            return yield* Effect.exit(
-              interpreter.resumeRun(FactoryRunId.make(wakeup.interpretedRunId)),
-            );
+            const runId = FactoryRunId.make(wakeup.interpretedRunId);
+            const before = yield* readBinding(wakeup, input.projectId);
+            const pin = yield* interpreter.getRunNodePin(runId);
+            if (
+              Option.isSome(pin) ? !matchesPin(before, pin.value) : before.workflowDigest !== null
+            )
+              return yield* staleWakeup;
+            yield* renew(yield* currentTimeMs(input.nowMs));
+            // A new approval arriving during this resume belongs to the next pass.
+            resumedRunIds.push(wakeup.interpretedRunId);
+            const run = yield* Effect.raceFirst(heartbeat, interpreter.resumeRun(runId));
+            if (run.runId !== runId || !matchesPin(before, run.pin)) return yield* staleWakeup;
+            const nowMs = yield* currentTimeMs(input.nowMs);
+            const settle = Effect.gen(function* () {
+              yield* renew(nowMs);
+              const current = yield* readBinding(wakeup, before.projectId);
+              if (
+                !matchesPin(current, run.pin) ||
+                current.outerRunId !== before.outerRunId ||
+                current.requestId !== before.requestId ||
+                (current.status === "completed" && run.status !== "completed")
+              )
+                return yield* staleWakeup;
+              const updated =
+                current.outerRunId !== null && (yield* syncOuterRunStatus(current.outerRunId, run));
+              // A stopped workflow blocks later delivery, but cannot undo a dispatched or landed merge.
+              if (
+                current.pendingDelivery !== "merge" &&
+                !current.mergeCommitSha &&
+                current.status !== "merged" &&
+                (isExecutionStopped(run.status) ||
+                  (!current.status.startsWith("pr_") && current.status !== "remote_unknown_parked"))
+              ) {
+                yield* ledger.updateCorrelation(wakeup.correlationId, {
+                  expectedDelivery: current,
+                  status: run.status,
+                  nowMs,
+                });
+              }
+              yield* ledger.completeWakeup({ wakeupId: wakeup.wakeupId, claimerId, nowMs });
+              return updated;
+            });
+            // A terminal receipt can be read back without executing another step.
+            settlingTerminal = mapInterpretedToOuterStatus(run.status) !== "running";
+            let updated = yield* Option.isSome(sqlOpt)
+              ? sqlOpt.value.withTransaction(settle)
+              : settle;
+            settlingTerminal = false;
+            if (before.outerRunId !== null && options.onOuterRunSynced !== undefined) {
+              yield* options.onOuterRunSynced({
+                outerRunId: before.outerRunId,
+                interpretedRun: run,
+                mappedOuterStatus: mapInterpretedToOuterStatus(run.status),
+              });
+              updated = true;
+            }
+            return { run, updated };
           }),
         ).pipe(
           Effect.ensuring(
@@ -252,16 +336,45 @@ const make = Effect.fn("DurableApprovalResumeService.make")(function* (
         const nowMs = yield* currentTimeMs(input.nowMs);
 
         if (resumeExit._tag === "Failure") {
-          const errMessage = String(resumeExit.cause);
+          const error = Option.getOrUndefined(Cause.findErrorOption(resumeExit.cause));
+          const busy =
+            error !== undefined &&
+            "activeRunId" in error &&
+            error.activeRunId === wakeup.interpretedRunId;
+          const verifierHold =
+            error !== undefined && "verifierHold" in error && isIntakeError(error.verifierHold);
+          const dispatchHold =
+            error !== undefined && "dispatchHold" in error ? error.dispatchHold : null;
+          const errMessage =
+            dispatchHold === "budget_cap_reached"
+              ? "Ask the project owner to review the request spend and budget limit before resuming. [budget_cap_reached]."
+              : dispatchHold === "frozen"
+                ? FACTORY_FROZEN
+                : error !== undefined &&
+                    (verifierHold || dispatchHold === "reconciling" || error === staleWakeup)
+                  ? error.message
+                  : "Could not resume or save this workflow. Check its latest checkpoint and retry the approval wakeup.";
           yield* ledger
             .failWakeup({
               wakeupId: wakeup.wakeupId,
               claimerId,
-              errorMessage: errMessage,
+              errorMessage: busy ? wakeup.lastError : errMessage,
+              checkpointFailed:
+                error !== undefined &&
+                "checkpointRunId" in error &&
+                error.checkpointRunId === wakeup.interpretedRunId,
+              held:
+                busy ||
+                (settlingTerminal && (isSqlError(error) || error?.reason === "store")) ||
+                verifierHold ||
+                dispatchHold === "budget_cap_reached" ||
+                dispatchHold === "frozen" ||
+                dispatchHold === "reconciling",
               nowMs,
             })
             .pipe(Effect.ignore);
 
+          if (busy) continue;
           outcomes.push({
             wakeupId: wakeup.wakeupId,
             decisionId: wakeup.decisionId,
@@ -275,41 +388,7 @@ const make = Effect.fn("DurableApprovalResumeService.make")(function* (
           continue;
         }
 
-        const resumedRun = resumeExit.value;
-        let outerRunUpdated = false;
-
-        // Refresh correlation status & C2 outer run status
-        const corrOpt = yield* ledger
-          .getCorrelationById(wakeup.correlationId)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        if (Option.isSome(corrOpt)) {
-          yield* ledger
-            .updateCorrelation(wakeup.correlationId, {
-              status: resumedRun.status,
-              nowMs,
-            })
-            .pipe(Effect.ignore);
-
-          if (corrOpt.value.outerRunId !== null) {
-            outerRunUpdated = yield* syncOuterRunStatus(corrOpt.value.outerRunId, resumedRun);
-          }
-        }
-
-        yield* ledger
-          .completeWakeup({
-            wakeupId: wakeup.wakeupId,
-            claimerId,
-            nowMs,
-          })
-          .pipe(
-            Effect.mapError(
-              (err) =>
-                new DurableApprovalResumeError({
-                  reason: "ledger_error",
-                  message: `Failed completing wakeup ${wakeup.wakeupId}: ${err.message}`,
-                }),
-            ),
-          );
+        const { run: resumedRun, updated: outerRunUpdated } = resumeExit.value;
 
         outcomes.push({
           wakeupId: wakeup.wakeupId,

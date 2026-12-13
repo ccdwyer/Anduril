@@ -137,8 +137,34 @@ const migration0001DecisionMemoryIndex = Effect.gen(function* () {
   `;
 });
 
+// A purge or protection change can commit in another store instance or process.
+const migration0002MemoryRevisions = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE INDEX factory_memory_predecessors ON factory_memory_decisions (superseded_by)
+    WHERE superseded_by IS NOT NULL`;
+  yield* sql`CREATE TABLE factory_memory_revisions (
+    project_id TEXT PRIMARY KEY, revision INTEGER NOT NULL
+  ) WITHOUT ROWID`;
+  yield* sql`CREATE TRIGGER factory_memory_revision_insert AFTER INSERT ON factory_memory_decisions
+    BEGIN
+      INSERT INTO factory_memory_revisions VALUES (new.project_id, 1)
+      ON CONFLICT(project_id) DO UPDATE SET revision = revision + 1;
+    END`;
+  yield* sql`CREATE TRIGGER factory_memory_revision_update AFTER UPDATE ON factory_memory_decisions
+    BEGIN
+      INSERT INTO factory_memory_revisions VALUES (new.project_id, 1)
+      ON CONFLICT(project_id) DO UPDATE SET revision = revision + 1;
+    END`;
+  yield* sql`CREATE TRIGGER factory_memory_revision_delete AFTER DELETE ON factory_memory_decisions
+    BEGIN
+      INSERT INTO factory_memory_revisions VALUES (old.project_id, 1)
+      ON CONFLICT(project_id) DO UPDATE SET revision = revision + 1;
+    END`;
+});
+
 const MEMORY_MIGRATIONS = {
   "1_DecisionMemoryIndex": migration0001DecisionMemoryIndex,
+  "2_MemoryRevisions": migration0002MemoryRevisions,
 };
 
 const loader = Migrator.fromRecord(MEMORY_MIGRATIONS);

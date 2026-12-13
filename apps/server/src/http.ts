@@ -77,6 +77,14 @@ import { WorkerRegistryPort } from "./factory/c1/ports/WorkerRegistryPort.ts";
 import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
 import * as DGateways from "./factory/d/ports/DGateways.ts";
 import * as EGateways from "./factory/e/ports/EGateways.ts";
+import { handleProjectInvitations } from "./factory/roles/ProjectInvitations.ts";
+import { handleMemberSettings } from "./factory/execution/MemberSettings.ts";
+import { handleWorkerJob } from "./factory/distributed/WorkerHttp.ts";
+import { presenceLayer } from "./factory/collaboration/Presence.ts";
+import { handleRemoteChecks } from "./factory/distributed/OperatorHttp.ts";
+import { handleMemberIdentity } from "./factory/identity/IdentityHttp.ts";
+import { handleTeam } from "./factory/collaboration/Team.ts";
+import { handleCollaboration } from "./factory/collaboration/Collaboration.ts";
 import * as LiveViewingGateways from "./factory/liveViewing/ports/LiveViewingGateways.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
@@ -1657,13 +1665,95 @@ const LIVE_VIEWING_HTTP_HEADERS = {
   "X-Content-Type-Options": "nosniff",
 } as const;
 
+const distributedWorkerRoute = (
+  operation: "setup" | "manifest" | "pull" | "renew" | "finish" | "snapshot" | "abandon",
+) => {
+  // A 16k review can occupy 96k after JSON escaping.
+  const maxBytes = operation === "finish" ? 2 * 1024 * 1024 : FACTORY_JSON_MAX_BODY_BYTES;
+  const prefix = "/api/factory/workers/";
+  const suffix = `/jobs/${operation}` as const;
+  return HttpRouter.add(
+    "POST",
+    `${prefix}:workerId${suffix}`,
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const id = extractFactoryFleetSegment(request, prefix, suffix);
+      if (!id) return HttpServerResponse.empty({ status: 400 });
+      if (isContentLengthOverLimit(request, maxBytes))
+        return payloadTooLargeJsonResponse(C1_FLEET_HEADERS);
+      return yield* handleWorkerJob(request, WorkerId.make(id), operation);
+    }).pipe(withFactoryMaxBodySize(maxBytes)),
+  );
+};
+export const layerFactoryDistributedWorkerRoutes = Layer.mergeAll(
+  distributedWorkerRoute("setup"),
+  distributedWorkerRoute("manifest"),
+  distributedWorkerRoute("pull"),
+  distributedWorkerRoute("renew"),
+  distributedWorkerRoute("finish"),
+  distributedWorkerRoute("snapshot"),
+  distributedWorkerRoute("abandon"),
+);
+
+const memberRoute = (
+  path: `/api/factory/${string}`,
+  handle:
+    | typeof handleRemoteChecks
+    | typeof handleMemberIdentity
+    | typeof handleTeam
+    | typeof handleCollaboration
+    | typeof handleMemberSettings
+    | typeof handleProjectInvitations,
+) =>
+  HttpRouter.add(
+    "POST",
+    path,
+    Effect.gen(function* () {
+      const session = yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      if (
+        session.subject === EnvironmentAuth.MCP_CLIENT_SUBJECT ||
+        !session.scopes.includes(AuthOrchestrationReadScope)
+      )
+        return HttpServerResponse.empty({ status: 403 });
+      if (
+        request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json"
+      )
+        return HttpServerResponse.empty({ status: 415 });
+      if (isContentLengthOverLimit(request, FACTORY_JSON_MAX_BODY_BYTES))
+        return payloadTooLargeJsonResponse(LIVE_VIEWING_HTTP_HEADERS);
+      const bytes = yield* request.arrayBuffer.pipe(Effect.orElseSucceed(() => null));
+      if (!bytes || bytes.byteLength > FACTORY_JSON_MAX_BODY_BYTES)
+        return payloadTooLargeJsonResponse(LIVE_VIEWING_HTTP_HEADERS);
+      const response = yield* handle(request, session);
+      return HttpServerResponse.setHeader(response, "cache-control", "no-store");
+    }).pipe(
+      withFactoryMaxBodySize(FACTORY_JSON_MAX_BODY_BYTES),
+      Effect.catchTags({
+        EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+        EnvironmentInternalError: HttpServerRespondable.toResponse,
+        EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+      }),
+    ),
+  );
+export const layerFactoryMemberRoutes = Layer.mergeAll(
+  memberRoute("/api/factory/team", handleTeam),
+  memberRoute("/api/factory/identity", handleMemberIdentity),
+  memberRoute("/api/factory/remote-checks", handleRemoteChecks),
+  memberRoute("/api/factory/invitations", handleProjectInvitations),
+  memberRoute("/api/factory/member-settings", handleMemberSettings),
+  memberRoute("/api/factory/collaboration", handleCollaboration),
+).pipe(Layer.provide(presenceLayer));
+
 const handleFactoryLiveViewingHttpRequest = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const method = request.method.toUpperCase();
-  // S4-01: Authenticate every live-viewing route with read scope on GET/HEAD and operate scope
-  // on mutating methods (POST/PUT/PATCH/DELETE) BEFORE reading body or invoking the gateway.
+  // The live-view gateway rechecks ownership and requires operate scope for RTC publishing.
+  const viewerOperation =
+    method === "POST" &&
+    /^\/api\/factory\/live-viewing\/sessions\/[a-zA-Z0-9_:-]+\/(?:leave|rtc)$/.test(request.url);
   const requiredScope =
-    method === "GET" || method === "HEAD"
+    method === "GET" || method === "HEAD" || viewerOperation
       ? AuthOrchestrationReadScope
       : AuthOrchestrationOperateScope;
   const session = yield* authenticateRawRouteWithScope(requiredScope);

@@ -98,6 +98,13 @@ describe("RetentionSweeper", () => {
           )
         `;
 
+        yield* sql`INSERT INTO factory_restore_recovery_state(singleton_id,mode,restored_from_backup_id,missing_blob_count,entered_at_ms,updated_at_ms) VALUES(1,'read_only_recovery','backup',0,1,1)`;
+        assert.strictEqual(
+          (yield* Effect.flip(service.sweepExpiredSnapshots(nowMs, proj))).reason,
+          "not_permitted",
+        );
+        assert.isTrue(yield* blobController.service.hasBlob(shaExp));
+        yield* sql`UPDATE factory_restore_recovery_state SET mode='normal'`;
         const snapResult = yield* service.sweepExpiredSnapshots(nowMs, proj);
         assert.deepStrictEqual(snapResult.sweptSnapshotIds, ["snap-expired"]);
         assert.deepStrictEqual(snapResult.skippedUnderHoldIds, ["snap-held"]);
@@ -106,7 +113,7 @@ describe("RetentionSweeper", () => {
         assert.isTrue(yield* blobController.service.hasBlob(shaFresh));
 
         // Seed 2 artifacts: one expired & unheld, one expired & directly held
-        const artExpSha = sha("art-exp");
+        const artExpSha = shaHeld;
         const artHeldSha = sha("art-held");
         yield* blobController.service.putBlob(artExpSha, new Uint8Array([10, 11]));
         yield* blobController.service.putBlob(artHeldSha, new Uint8Array([12, 13]));
@@ -129,11 +136,19 @@ describe("RetentionSweeper", () => {
           )
         `;
 
+        const unsafe = yield* Effect.flip(
+          service.sweepExpiredArtifacts({ projectId: proj, nowMs }),
+        );
+        assert.strictEqual(unsafe.reason, "invalid_input");
+        assert.isTrue(yield* blobController.service.hasBlob(artExpSha));
+        assert.strictEqual(hooksController.deletedArtifacts.length, 0);
+        yield* sql`CREATE TABLE factory_request_project_map (request_id TEXT PRIMARY KEY, project_id TEXT)`;
+        yield* sql`INSERT INTO factory_request_project_map VALUES ('req-1', ${proj}), ('req-2', ${proj})`;
         const artResult = yield* service.sweepExpiredArtifacts({ projectId: proj, nowMs });
         assert.deepStrictEqual(artResult.sweptArtifactIds, [ArtifactId.make("art-expired")]);
         assert.deepStrictEqual(artResult.skippedUnderHoldIds, [ArtifactId.make("art-held")]);
         assert.strictEqual(artResult.purgedDerivedCount, 2);
-        assert.isFalse(yield* blobController.service.hasBlob(artExpSha));
+        assert.isTrue(yield* blobController.service.hasBlob(artExpSha));
         assert.isTrue(yield* blobController.service.hasBlob(artHeldSha));
         assert.strictEqual(hooksController.deletedArtifacts.length, 1);
 
@@ -279,6 +294,8 @@ describe("RetentionSweeper", () => {
           assert.deepStrictEqual(snapRes.sweptSnapshotIds, ["snap-disk-1"]);
           assert.isFalse(NodeFS.existsSync(snapFullPath));
 
+          yield* sql`CREATE TABLE factory_request_project_map (request_id TEXT PRIMARY KEY, project_id TEXT)`;
+          yield* sql`INSERT INTO factory_request_project_map VALUES ('req-1', ${proj})`;
           const artRes = yield* service.sweepExpiredArtifacts({ projectId: proj, nowMs });
           assert.deepStrictEqual(artRes.sweptArtifactIds, [ArtifactId.make("art-disk-1")]);
           assert.isFalse(NodeFS.existsSync(artFullPath));

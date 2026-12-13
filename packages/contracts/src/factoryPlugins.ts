@@ -105,6 +105,10 @@ export const WebVerifierPresetConfig = Schema.Struct({
   accountProvider: VerifierAccountProviderConfig,
   login: VerifierLoginConfig,
   timeoutMs: Schema.optional(PositiveInt),
+  /** How long a clicked action's result may take to appear (default 5 s); the no-click control waits as long. */
+  actionResultTimeoutMs: Schema.optional(PositiveInt),
+  /** Relative build output directory; the runner's default applies when omitted. */
+  buildOutputDir: Schema.optional(TrimmedNonEmptyString),
 });
 export type WebVerifierPresetConfig = typeof WebVerifierPresetConfig.Type;
 
@@ -118,9 +122,13 @@ export const IosVerifierPresetConfig = Schema.Struct({
   appLinkSchemes: Schema.Array(TrimmedNonEmptyString),
   launchUrl: Schema.optional(TrimmedNonEmptyString),
   appPath: Schema.optional(TrimmedNonEmptyString),
+  /** Repository folders outside the app folder that the app builds from, such as shared packages. */
+  sourcePaths: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   simulatorDriver: Schema.optional(Schema.Literals(["simctl", "argent"])),
   simulatorDeviceName: Schema.optional(TrimmedNonEmptyString),
   simulatorUdid: Schema.optional(TrimmedNonEmptyString),
+  /** WebDriverAgent on the verification host, reached at http://127.0.0.1:<port> only. */
+  wdaPort: Schema.optional(PositiveInt),
   resetMode: Schema.optional(Schema.Literals(["uninstall_reinstall", "erase_boot"])),
   derivedDataDir: Schema.optional(TrimmedNonEmptyString),
   agentHome: Schema.optional(TrimmedNonEmptyString),
@@ -141,6 +149,8 @@ export const AndroidVerifierPresetConfig = Schema.Struct({
   appLinkSchemes: Schema.Array(TrimmedNonEmptyString),
   launchUrl: Schema.optional(TrimmedNonEmptyString),
   apkPath: Schema.optional(TrimmedNonEmptyString),
+  /** Repository folders outside the app folder that the app builds from, such as shared packages. */
+  sourcePaths: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   emulatorDriver: Schema.optional(Schema.Literals(["adb", "agent_device"])),
   emulatorAvdName: Schema.optional(TrimmedNonEmptyString),
   emulatorSerial: Schema.optional(TrimmedNonEmptyString),
@@ -213,13 +223,78 @@ export const FactoryPluginsListInput = Schema.Struct({
 });
 export type FactoryPluginsListInput = typeof FactoryPluginsListInput.Type;
 
+export const FACTORY_NOTIFICATIONS_PLUGIN = TrimmedNonEmptyString.make(
+  "factory.action.notifications",
+);
+export const NotificationRule = Schema.Struct({
+  trigger: Schema.Literals(["needs_attention", "blocked", "done", "lane_entered"]),
+  target: TrimmedNonEmptyString,
+  workflowId: Schema.optional(TrimmedNonEmptyString),
+  nodeId: Schema.optional(TrimmedNonEmptyString),
+  enabled: Schema.Boolean,
+});
+export type NotificationRule = typeof NotificationRule.Type;
+export const FACTORY_REPOSITORY_PLUGIN = TrimmedNonEmptyString.make("factory.workspace.repository");
+export const FactoryRepositoryConfig = Schema.Struct({
+  repoPath: TrimmedNonEmptyString,
+  repo: Schema.String,
+  baseBranch: TrimmedNonEmptyString,
+  worktreeRoot: TrimmedNonEmptyString,
+});
+export type FactoryRepositoryConfig = typeof FactoryRepositoryConfig.Type;
+export const FactoryRepositorySetup = Schema.Union([
+  Schema.Struct({
+    projectId: ProjectId,
+    status: Schema.Literal("not_git"),
+    repoPath: Schema.String,
+    managed: Schema.optional(Schema.Literal(true)),
+  }),
+  Schema.Struct({
+    ...FactoryRepositoryConfig.fields,
+    projectId: ProjectId,
+    status: Schema.Literals([
+      "unbound",
+      "configured",
+      "managed",
+      "no_commit",
+      "invalid_origin",
+      "invalid_branch",
+      "invalid_worktree",
+    ]),
+    expectedUpdatedAtMs: Schema.NullOr(NonNegativeInt),
+  }),
+]);
+export type FactoryRepositorySetup = typeof FactoryRepositorySetup.Type;
 export const FactoryPluginsListResult = Schema.Struct({
+  repositorySetup: Schema.optional(FactoryRepositorySetup),
+  intakeSecretPrefix: Schema.optional(Schema.String),
+  notificationTargets: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        format: Schema.Literals(["generic", "slack"]),
+      }),
+    ),
+  ),
+  notificationReceipts: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        seq: NonNegativeInt,
+        runId: Schema.String,
+        target: Schema.String,
+        trigger: Schema.String,
+        status: Schema.String,
+        atMs: NonNegativeInt,
+      }),
+    ),
+  ),
   plugins: Schema.Array(PluginManifest),
   bindings: Schema.Array(PluginProjectBinding),
 });
 export type FactoryPluginsListResult = typeof FactoryPluginsListResult.Type;
 
 export const FactoryPluginsBindProjectInput = Schema.Struct({
+  expectedUpdatedAtMs: Schema.optional(Schema.NullOr(NonNegativeInt)),
   projectId: ProjectId,
   pluginName: TrimmedNonEmptyString,
   enabled: Schema.optional(Schema.Boolean),
@@ -248,6 +323,9 @@ export type FactoryPluginsSetEnabledResult = typeof FactoryPluginsSetEnabledResu
 export class FactoryPluginError extends Schema.TaggedError<FactoryPluginError>()(
   "FactoryPluginError",
   {
+    repositoryIssue: Schema.optional(
+      Schema.Literals(["checkout", "branch", "worktree", "origin", "managed"]),
+    ),
     reason: Schema.Literals([
       "not_found",
       "not_permitted",

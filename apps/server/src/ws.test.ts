@@ -33,6 +33,8 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
+  FACTORY_ERROR_WATCH_WS_METHODS,
+  FACTORY_IDEATION_ROUND_WS_METHODS,
   WS_METHODS,
   WsRpcGroup,
   WsServerRefreshProvidersRpc,
@@ -95,8 +97,12 @@ import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
 import * as DGateways from "./factory/d/ports/DGateways.ts";
 import * as EGateways from "./factory/e/ports/EGateways.ts";
 import * as FGateways from "./factory/f/ports/FGateways.ts";
+import * as ErrorWatchRpc from "./factory/errorwatch/ErrorWatchRpc.ts";
+import * as ErrorWatchFixture from "./factory/errorwatch/ErrorWatchRpc.testSupport.ts";
 import * as ExecutionRuntime from "./factory/execution/ExecutionRuntime.ts";
 import * as IdeationRuntime from "./factory/ideation/IdeationRuntime.ts";
+import * as IdeationRoundRunner from "./factory/ideation/IdeationRoundRunner.ts";
+import * as RoundFixture from "./factory/ideation/IdeationRoundRunner.testSupport.ts";
 import * as LiveViewingGateways from "./factory/liveViewing/ports/LiveViewingGateways.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as BuiltInDrivers from "./sourceControl/builtInDrivers.ts";
@@ -852,6 +858,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   LiveViewingGateways.layerRpcStub,
   ExecutionRuntime.layerRpcStub,
   IdeationRuntime.layerRpcStub,
+  Layer.mock(ErrorWatchRpc.ErrorWatchRpc)({}),
   Layer.succeed(FactoryStockSendGate.FactoryStockSendGate, {
     guard: () => (dispatch) => dispatch,
   }),
@@ -3017,3 +3024,191 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
     assert.deepEqual(calls, []);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
+
+const roundTags = [FACTORY_IDEATION_ROUND_WS_METHODS.runRound] as const;
+const roundRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      (typeof roundTags)[number]
+    > => !(roundTags as ReadonlyArray<string>).includes(tag),
+  ),
+);
+
+/** A runRound client for `subject`, served by the real ws route over the round runner in context. */
+const makeRoundClient = Effect.fn("test.makeRoundClient")(function* (
+  subject: string,
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+) {
+  const runner = yield* IdeationRoundRunner.IdeationRoundRunner;
+  const services = Layer.mergeAll(
+    layerUnusedConfigRpcServices,
+    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+    Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+    Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+    Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    Layer.mock(Workflows.Workflows)({}),
+    Layer.succeed(IdeationRoundRunner.IdeationRoundRunner, runner),
+  );
+  return yield* RpcTest.makeClient(roundRpcs).pipe(
+    Effect.provide(
+      layerWsRpc(
+        {
+          sessionId: AuthSessionId.make(`round-${subject}`),
+          subject,
+          method: "browser-session-cookie",
+          scopes: [...scopes],
+        },
+        {},
+        yield* ServerBrowser.ServerBrowser,
+        () => Effect.void,
+        { secretReferences: true },
+      ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+    ),
+  );
+});
+
+it.effect("runs a metered ideation round over the RPC and checks the caller there", () => {
+  const rounds = RoundFixture.harness();
+  return Effect.gen(function* () {
+    yield* RoundFixture.seed;
+    yield* RoundFixture.setProjectCap({ maxCostUsd: 5 });
+    const operate = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const input = { sessionId: RoundFixture.SESSION_ID, roundKey: "rpc-1", brief: "Rename Save." };
+
+    const readOnly = yield* makeRoundClient("subj-alice", [AuthOrchestrationReadScope]);
+    const scopeRefusal = yield* readOnly[FACTORY_IDEATION_ROUND_WS_METHODS.runRound](input).pipe(
+      Effect.flip,
+    );
+    assert.strictEqual(scopeRefusal._tag, "EnvironmentAuthorizationError");
+    const stranger = yield* makeRoundClient("subj-mallory", operate);
+    const roleRefusal = yield* stranger[FACTORY_IDEATION_ROUND_WS_METHODS.runRound](input).pipe(
+      Effect.flip,
+    );
+    assert.strictEqual(
+      roleRefusal._tag === "FactoryIdeationRoundError" ? roleRefusal.reason : roleRefusal._tag,
+      "not_permitted",
+    );
+    assert.lengthOf(yield* RoundFixture.outboxRows, 0);
+
+    rounds.transport.queue.push({ text: RoundFixture.json(RoundFixture.DISCUSS_BOUNDED) });
+    const owner = yield* makeRoundClient("subj-alice", operate);
+    const result = yield* owner[FACTORY_IDEATION_ROUND_WS_METHODS.runRound](input);
+    assert.strictEqual(result.round.status, "recorded");
+    assert.strictEqual(result.round.versionNumber, 1);
+    assert.strictEqual(result.session.shortPathOfferedVersion, 1);
+    const resent = yield* owner[FACTORY_IDEATION_ROUND_WS_METHODS.runRound](input);
+    assert.deepStrictEqual(resent.round, result.round);
+    assert.lengthOf(yield* RoundFixture.outboxRows, 1);
+    assert.strictEqual((yield* RoundFixture.projectSpend).turns, 1);
+  }).pipe(Effect.provide(Layer.mergeAll(layerWorkflowRpcTest, rounds.layer)), Effect.scoped);
+});
+
+type ErrorWatchTag =
+  (typeof FACTORY_ERROR_WATCH_WS_METHODS)[keyof typeof FACTORY_ERROR_WATCH_WS_METHODS];
+const errorWatchTags: ReadonlyArray<string> = Object.values(FACTORY_ERROR_WATCH_WS_METHODS);
+const errorWatchRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (tag): tag is Exclude<keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES, ErrorWatchTag> =>
+      !errorWatchTags.includes(tag),
+  ),
+);
+
+/** An error-watch client for `subject`, served by the real ws route over error watch in context. */
+const makeErrorWatchClient = Effect.fn("test.makeErrorWatchClient")(function* (
+  subject: string,
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+) {
+  const errorWatch = yield* ErrorWatchRpc.ErrorWatchRpc;
+  const services = Layer.mergeAll(
+    layerUnusedConfigRpcServices,
+    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+    Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+    Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+    Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    Layer.mock(Workflows.Workflows)({}),
+    Layer.mock(IdeationRoundRunner.IdeationRoundRunner)({}),
+    Layer.succeed(ErrorWatchRpc.ErrorWatchRpc, errorWatch),
+  );
+  return yield* RpcTest.makeClient(errorWatchRpcs).pipe(
+    Effect.provide(
+      layerWsRpc(
+        {
+          sessionId: AuthSessionId.make(`error-watch-${subject}`),
+          subject,
+          method: "browser-session-cookie",
+          scopes: [...scopes],
+        },
+        {},
+        yield* ServerBrowser.ServerBrowser,
+        () => Effect.void,
+        { secretReferences: true },
+      ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+    ),
+  );
+});
+
+it.effect("error watch over the ws route answers only a current project owner", () => {
+  const errorWatch = ErrorWatchFixture.harness();
+  return Effect.gen(function* () {
+    yield* errorWatch.migrate;
+    const project = { projectId: ErrorWatchFixture.PROJECT };
+    const draft = { ...project, draftId: "ewd-missing", reason: "" };
+    const operate = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const refusal = (error: { readonly _tag: string; readonly reason?: unknown }) =>
+      error._tag === "FactoryErrorWatchError" ? error.reason : error._tag;
+    errorWatch.setRoles("subj-erin", { [ErrorWatchFixture.PROJECT]: ["developer"] });
+    errorWatch.setRoles("subj-alice", { [ErrorWatchFixture.PROJECT]: ["owner"] });
+
+    const member = yield* makeErrorWatchClient("subj-erin", operate);
+    const memberRefusals = yield* Effect.all([
+      member[FACTORY_ERROR_WATCH_WS_METHODS.listDrafts](project).pipe(Effect.flip),
+      member[FACTORY_ERROR_WATCH_WS_METHODS.approveDraft](draft).pipe(Effect.flip),
+    ]);
+    assert.deepEqual(memberRefusals.map(refusal), ["not_permitted", "not_permitted"]);
+
+    const readOnly = yield* makeErrorWatchClient("subj-alice", [AuthOrchestrationReadScope]);
+    const scopeRefusal = yield* readOnly[FACTORY_ERROR_WATCH_WS_METHODS.approveDraft](draft).pipe(
+      Effect.flip,
+    );
+    assert.strictEqual(scopeRefusal._tag, "EnvironmentAuthorizationError");
+
+    const owner = yield* makeErrorWatchClient("subj-alice", operate);
+    assert.deepEqual((yield* owner[FACTORY_ERROR_WATCH_WS_METHODS.listDrafts](project)).drafts, []);
+    assert.strictEqual(
+      refusal(yield* owner[FACTORY_ERROR_WATCH_WS_METHODS.approveDraft](draft).pipe(Effect.flip)),
+      "not_found",
+    );
+
+    errorWatch.setRoles("subj-alice", { [ErrorWatchFixture.PROJECT]: ["developer"] });
+    const demotedRefusals = yield* Effect.all([
+      owner[FACTORY_ERROR_WATCH_WS_METHODS.listDrafts](project).pipe(Effect.flip),
+      owner[FACTORY_ERROR_WATCH_WS_METHODS.discardDraft](draft).pipe(Effect.flip),
+      owner[FACTORY_ERROR_WATCH_WS_METHODS.decide]({
+        ...project,
+        source: "sentry",
+        incidentKey: "4471",
+        release: "web@4f2c9a1",
+        choice: "decline",
+        reason: "",
+      }).pipe(Effect.flip),
+    ]);
+    assert.deepEqual(demotedRefusals.map(refusal), [
+      "not_permitted",
+      "not_permitted",
+      "not_permitted",
+    ]);
+  }).pipe(Effect.provide(Layer.mergeAll(layerWorkflowRpcTest, errorWatch.layer)), Effect.scoped);
+});

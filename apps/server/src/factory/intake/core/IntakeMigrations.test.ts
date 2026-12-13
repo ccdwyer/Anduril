@@ -6,7 +6,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { hasPendingIntakeMigrations, runIntakeMigrations } from "./IntakeMigrations.ts";
 
-it.effect("runs all 5 intake migrations cleanly and stays idempotent under query_only", () =>
+it.effect("runs all intake migrations cleanly and stays idempotent under query_only", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     assert.isTrue(yield* hasPendingIntakeMigrations());
@@ -18,6 +18,10 @@ it.effect("runs all 5 intake migrations cleanly and stays idempotent under query
       [3, "FactoryIntakeOutbox"],
       [4, "FactoryIntakeWebhooks"],
       [5, "FactoryIntakeDedupAndDeliveryReceipts"],
+      [6, "QueuedBuildSettlement"],
+      [7, "IntakeOutboxStartError"],
+      [8, "SettlementMutationAndReason"],
+      [9, "SettlementEndedDeferral"],
     ]);
     assert.isFalse(yield* hasPendingIntakeMigrations());
 

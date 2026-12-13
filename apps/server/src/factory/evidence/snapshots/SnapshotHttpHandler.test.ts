@@ -56,6 +56,7 @@ it.effect(
       assert.strictEqual(ok.status, 200);
       assert.strictEqual(ok.headers["X-Factory-Evidence-Store"], "ambient");
       assert.strictEqual(ok.headers["Cache-Control"], "private, no-store");
+      assert.strictEqual(ok.headers["Cross-Origin-Resource-Policy"], "same-origin");
       assert.strictEqual(ok.headers["X-Content-Type-Options"], "nosniff");
       assert.deepStrictEqual(ok.body, bytes);
 
@@ -146,6 +147,7 @@ it.effect(
         scopes: [AuthOrchestrationReadScope],
       });
       assert.strictEqual(crossProject.status, 403);
+      assert.strictEqual(crossProject.body, "Snapshot access denied.");
 
       // Authorized project-a member -> 200 with bytes.
       const authorized = yield* handler.handleHttpRequest(recorded.snapshot.snapshotId, {

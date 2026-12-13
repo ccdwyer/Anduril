@@ -246,9 +246,15 @@ const migration0002 = Effect.gen(function* () {
   `;
 });
 
+const migration0003 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_workflow_starter_runs ADD COLUMN admission_digest TEXT`;
+});
+
 const WORKFLOW_COMPOSITION_MIGRATIONS = {
   "1_FactoryWorkflowComposition": migration0001,
   "2_FactoryWorkflowDurability": migration0002,
+  "3_FactoryWorkflowAdmissionDigest": migration0003,
 };
 
 const loader = Migrator.fromRecord(WORKFLOW_COMPOSITION_MIGRATIONS);

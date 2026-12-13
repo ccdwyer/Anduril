@@ -1,4 +1,5 @@
 import {
+  type CoordinatorRecoveryMode,
   FactoryComplianceError,
   type FactoryRequestId,
   LegalHoldId,
@@ -113,20 +114,23 @@ const make = Effect.gen(function* () {
       () => constructedProjectRoles,
     );
     if (Option.isNone(rolesOpt)) return Option.none();
-    return yield* rolesOpt.value
-      .resolveActor({
-        subject: session.subject,
-        scopes: session.scopes,
-      })
-      .pipe(
-        Effect.mapError(
-          (err) =>
-            new FactoryComplianceError({
-              reason: err.reason === "not_permitted" ? "not_permitted" : "store",
-              message: err.message,
-            }),
-        ),
-      );
+    const principal = yield* rolesOpt.value.resolveActor(session).pipe(
+      Effect.mapError(
+        (err) =>
+          new FactoryComplianceError({
+            reason: err.reason === "not_permitted" ? "not_permitted" : "store",
+            message: err.message,
+          }),
+      ),
+    );
+    // With a role store mounted, the subject is never an actor: a session name could match anyone's actor ID.
+    if (Option.isNone(principal)) {
+      return yield* new FactoryComplianceError({
+        reason: "not_permitted",
+        message: "Authenticated session is not mapped to a registered project principal.",
+      });
+    }
+    return principal;
   });
 
   const resolveProjectForRequest = Effect.fn("ComplianceRpc.resolveProjectForRequest")(function* (
@@ -199,7 +203,7 @@ const make = Effect.gen(function* () {
     const policy = yield* requirePolicy();
     const principalOpt = yield* resolvePrincipal(session);
     if (Option.isSome(principalOpt) && principalOpt.value.globalOperator) {
-      return;
+      return principalOpt.value.actorId;
     }
     const actorId = Option.isSome(principalOpt)
       ? principalOpt.value.actorId
@@ -227,6 +231,7 @@ const make = Effect.gen(function* () {
           `Actor ${session.subject} is not permitted to perform ${action} on ${projectId}.`,
       });
     }
+    return actorId;
   });
 
   const resolveAuditReadScope = Effect.fn("ComplianceRpc.resolveAuditReadScope")(function* (
@@ -402,11 +407,7 @@ const make = Effect.gen(function* () {
   const setRetentionPolicy: ComplianceRpcService["setRetentionPolicy"] = Effect.fn(
     "ComplianceRpc.setRetentionPolicy",
   )(function* (input, session) {
-    yield* authorizeProjectAction(session, input.policy.projectId, "manage_fleet");
-    const principalOpt = yield* resolvePrincipal(session);
-    const actorId = Option.isSome(principalOpt)
-      ? principalOpt.value.actorId
-      : actorIdFromSession(session);
+    const actorId = yield* authorizeProjectAction(session, input.policy.projectId, "manage_fleet");
     const policy = yield* Effect.provideService(
       retention.setRetentionPolicy(input.policy),
       RetentionPolicyActor,
@@ -418,12 +419,12 @@ const make = Effect.gen(function* () {
   const requestArtifactDeletion: ComplianceRpcService["requestArtifactDeletion"] = Effect.fn(
     "ComplianceRpc.requestArtifactDeletion",
   )(function* (input, session) {
-    yield* authorizeProjectAction(session, input.projectId, "manage_fleet");
+    const actorId = yield* authorizeProjectAction(session, input.projectId, "manage_fleet");
     return yield* retention
       .deleteArtifactCascade({
         projectId: input.projectId,
         artifactId: input.artifactId,
-        actorId: actorIdFromSession(session),
+        actorId,
         reason: input.reason,
       })
       .pipe(Effect.mapError(mapRetentionError));
@@ -432,13 +433,13 @@ const make = Effect.gen(function* () {
   const createLegalHold: ComplianceRpcService["createLegalHold"] = Effect.fn(
     "ComplianceRpc.createLegalHold",
   )(function* (input, session) {
-    yield* authorizeProjectAction(session, input.projectId, "manage_fleet");
+    const actorId = yield* authorizeProjectAction(session, input.projectId, "manage_fleet");
     const hold = yield* retention
       .placeLegalHold({
         projectId: input.projectId,
         targetKind: input.targetKind,
         targetId: input.targetId,
-        ownerId: actorIdFromSession(session),
+        ownerId: actorId,
         reason: input.reason,
       })
       .pipe(Effect.mapError(mapRetentionError));
@@ -448,16 +449,45 @@ const make = Effect.gen(function* () {
   const releaseLegalHold: ComplianceRpcService["releaseLegalHold"] = Effect.fn(
     "ComplianceRpc.releaseLegalHold",
   )(function* (input, session) {
-    yield* authorizeProjectAction(session, input.projectId, "manage_fleet");
+    const actorId = yield* authorizeProjectAction(session, input.projectId, "manage_fleet");
     const hold = yield* retention
       .releaseLegalHold({
         projectId: input.projectId,
         holdId: input.holdId,
-        actorId: actorIdFromSession(session),
+        actorId,
         ...(input.reason !== undefined ? { reason: input.reason } : {}),
       })
       .pipe(Effect.mapError(mapRetentionError));
     return { hold };
+  });
+
+  const redactedRecovery = (
+    recovery: CoordinatorRecoveryMode,
+    pendingReconciliationRequestIds: ReadonlyArray<FactoryRequestId>,
+  ) => ({
+    mode: recovery.mode,
+    restoredFromBackupId: null,
+    pendingReconciliationRequestIds,
+    missingBlobCount: 0,
+  });
+
+  const projectRecoveryStatus = Effect.fn("ComplianceRpc.projectRecoveryStatus")(function* (
+    recovery: CoordinatorRecoveryMode,
+    session: ERpcSession,
+  ) {
+    const visiblePending: Array<FactoryRequestId> = [];
+    for (const reqId of recovery.pendingReconciliationRequestIds) {
+      const projectOpt = yield* resolveProjectForRequest(reqId);
+      if (
+        Option.isSome(projectOpt) &&
+        (yield* isOwnerOrOperatorOnProject(session, projectOpt.value))
+      ) {
+        visiblePending.push(reqId);
+      }
+    }
+    return visiblePending.length === recovery.pendingReconciliationRequestIds.length
+      ? recovery
+      : redactedRecovery(recovery, visiblePending);
   });
 
   const getRecoveryStatus: ComplianceRpcService["getRecoveryStatus"] = Effect.fn(
@@ -475,27 +505,14 @@ const make = Effect.gen(function* () {
     }
 
     if (recovery.pendingReconciliationRequestIds.length > 0) {
-      const visiblePending: Array<FactoryRequestId> = [];
-      for (const reqId of recovery.pendingReconciliationRequestIds) {
-        const projectOpt = yield* resolveProjectForRequest(reqId);
-        if (Option.isNone(projectOpt)) continue;
-        const allowed = yield* isOwnerOrOperatorOnProject(session, projectOpt.value);
-        if (allowed) {
-          visiblePending.push(reqId);
-        }
-      }
-      if (visiblePending.length === 0) {
+      const visible = yield* projectRecoveryStatus(recovery, session);
+      if (visible.pendingReconciliationRequestIds.length === 0) {
         return yield* new FactoryComplianceError({
           reason: "not_permitted",
           message: `Actor ${session.subject} is not permitted to inspect recovery reconciliation status.`,
         });
       }
-      return {
-        recovery: {
-          ...recovery,
-          pendingReconciliationRequestIds: visiblePending,
-        },
-      };
+      return { recovery: visible };
     }
 
     if (Option.isSome(principalOpt)) {
@@ -559,7 +576,13 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(mapRecoveryError));
       return {
         requestId: input.requestId,
-        recovery,
+        recovery:
+          Option.isSome(principalOpt) && principalOpt.value.globalOperator
+            ? recovery
+            : yield* projectRecoveryStatus(recovery, session).pipe(
+                // Reconciliation committed. A failed visibility lookup must not suggest retrying it.
+                Effect.orElseSucceed(() => redactedRecovery(recovery, [])),
+              ),
         reconciledAtMs,
       };
     });

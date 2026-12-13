@@ -117,18 +117,20 @@ export const makeRpcGateway = Effect.fn("LiveViewingRpc.make")(function* (
     let actorId = rawActorId;
     let rolesFromPrincipal: ReadonlyArray<FactoryProjectRole> = [];
     let isGlobalOperator = false;
-    let resolvedPrincipal = false;
 
     if (Option.isSome(projectRolesOpt)) {
       const principalOpt = yield* projectRolesOpt.value
         .resolveActor(session)
         .pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isSome(principalOpt)) {
-        resolvedPrincipal = true;
-        actorId = principalOpt.value.actorId;
-        isGlobalOperator = principalOpt.value.globalOperator;
-        rolesFromPrincipal = principalOpt.value.rolesByProject[projectId] ?? [];
-      }
+      if (Option.isNone(principalOpt))
+        return yield* new FactoryLiveViewingError({
+          reason: "unauthorized",
+          projectId,
+          message: "No project identity is bound to this session.",
+        });
+      actorId = principalOpt.value.actorId;
+      isGlobalOperator = principalOpt.value.globalOperator;
+      rolesFromPrincipal = principalOpt.value.rolesByProject[projectId] ?? [];
     }
 
     if (Option.isSome(orgRolePolicyOpt)) {
@@ -152,21 +154,14 @@ export const makeRpcGateway = Effect.fn("LiveViewingRpc.make")(function* (
     }
 
     if (Option.isSome(projectRolesOpt)) {
-      if (resolvedPrincipal) {
-        const effectiveRoles: ReadonlyArray<FactoryProjectRole> = isGlobalOperator
-          ? rolesFromPrincipal.length > 0
-            ? rolesFromPrincipal
-            : ["owner"]
-          : rolesFromPrincipal;
-        return {
-          actorId,
-          roles: effectiveRoles,
-          hasPolicySource: true,
-        };
-      }
+      const effectiveRoles: ReadonlyArray<FactoryProjectRole> = isGlobalOperator
+        ? rolesFromPrincipal.length > 0
+          ? rolesFromPrincipal
+          : ["owner"]
+        : rolesFromPrincipal;
       return {
         actorId,
-        roles: [],
+        roles: effectiveRoles,
         hasPolicySource: true,
       };
     }
@@ -363,9 +358,12 @@ export const makeRpcGateway = Effect.fn("LiveViewingRpc.make")(function* (
       const principalOpt = yield* projectRolesOpt.value
         .resolveActor(session)
         .pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isSome(principalOpt)) {
-        actorId = principalOpt.value.actorId;
-      }
+      if (Option.isNone(principalOpt))
+        return yield* new FactoryLiveViewingError({
+          reason: "unauthorized",
+          message: "No project identity is bound to this session.",
+        });
+      actorId = principalOpt.value.actorId;
     }
 
     // S4-08: Authenticated session subject must match grant.viewerId.

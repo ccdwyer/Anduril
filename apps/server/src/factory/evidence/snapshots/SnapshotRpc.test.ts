@@ -1,3 +1,4 @@
+import * as SqlClient from "effect/sql/SqlClient";
 import { assert, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
@@ -19,6 +20,8 @@ import { SnapshotStorePort } from "../../b2/ports/SnapshotStorePort.ts";
 import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
+import * as ExecutionLedgerStore from "../../execution/ExecutionLedgerStore.ts";
+import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
 import { runFactorySnapshotMigrations } from "./SnapshotMigrations.ts";
 import * as SnapshotRpc from "./SnapshotRpc.ts";
 import * as SnapshotStore from "./SnapshotStore.ts";
@@ -138,18 +141,112 @@ it.effect("S1-09: enforces ProjectRolePort read isolation on listSnapshotsByRun"
     const ok = yield* rpc.listSnapshotsByRun({ runId }, aliceSession);
     assert.strictEqual(ok.snapshots.length, 1);
 
-    // R2-S1-20: If a run contains a snapshot from another project (row 1+), access to EVERY
-    // distinct projectId is checked rather than only row 0!
-    yield* store.recordFrame({
-      requestId: FactoryRequestId.make("req:snap-b"),
-      runId,
-      projectId: projectB,
-      trigger: "interaction",
-      sourceIdentity: "window:app",
-      mimeType: "image/png",
-      bytes: new TextEncoder().encode("frame-b-in-same-run"),
-    });
+    const conflict = yield* Effect.flip(
+      store.recordFrame({
+        requestId: FactoryRequestId.make("req:snap-b"),
+        runId,
+        projectId: projectB,
+        trigger: "interaction",
+        sourceIdentity: "window:app",
+        mimeType: "image/png",
+        bytes: new TextEncoder().encode("frame-b-in-same-run"),
+      }),
+    );
+    assert.strictEqual(conflict.reason, "invalid_config");
+
+    // Simulate a legacy row hidden by the page limit, with the latest frame still owned by Alice.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO factory_snapshots
+      SELECT 'snap:legacy', request_id, run_id, ${projectB}, captured_at_ms, trigger,
+             source_identity, frame_sha256, bytes, mime_type, rel_path, expires_at_ms
+      FROM factory_snapshots WHERE run_id = ${runId}`;
+    yield* sql`UPDATE factory_snapshots SET captured_at_ms = 1 WHERE snapshot_id <> 'snap:legacy'`;
+    const pageDenied = yield* Effect.flip(
+      rpc.listSnapshotsByRun({ runId, limit: 1 }, aliceSession),
+    );
+    assert.strictEqual(pageDenied.reason, "not_permitted");
     const mixedDenied = yield* Effect.flip(rpc.listSnapshotsByRun({ runId }, aliceSession));
     assert.strictEqual(mixedDenied.reason, "not_permitted");
   }).pipe(Effect.provide(isolatedLayer));
+});
+
+it.effect("lets a project's PM read a run that has no snapshots yet", () => {
+  const roleStore = makeFakeProjectRoleStore();
+  const projectA = ProjectId.make("proj:snap-a");
+  const projectB = ProjectId.make("proj:snap-b");
+  const session = (name: string) => ({
+    subject: `user:${name}`,
+    scopes: [AuthOrchestrationReadScope],
+  });
+  const layer = SnapshotRpc.layer.pipe(
+    Layer.provideMerge(Layer.succeed(ProjectRolePort, roleStore.service)),
+    Layer.provideMerge(SnapshotStore.layer),
+    Layer.provideMerge(ExecutionLedgerStore.layer),
+    Layer.provideMerge(SteeringIdentity.layer),
+    Layer.provideMerge(Layer.effectDiscard(runFactorySnapshotMigrations())),
+    Layer.provideMerge(Layer.effectDiscard(runFactoryExecutionMigrations())),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-snap-rpc-empty-" })),
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    Layer.provideMerge(NodeServices.layer),
+  );
+  return Effect.gen(function* () {
+    for (const [name, projectId] of [
+      ["alice", projectA],
+      ["bob", projectB],
+    ] as const) {
+      const actorId = SteeringAuthorId.make(`pm:${name}`);
+      roleStore.registerPrincipal({ subject: `user:${name}`, actorId, displayName: name });
+      yield* roleStore.service.setRole({ projectId, actorId, role: "pm" });
+    }
+    const store = yield* SnapshotStorePort;
+    const rpc = yield* SnapshotRpc.SnapshotRpc;
+    const empty = FactoryRunId.make("run:snap-empty");
+
+    const listed = yield* rpc.listSnapshotsByRun(
+      { runId: empty, projectId: projectA },
+      session("alice"),
+    );
+    assert.strictEqual(listed.snapshots.length, 0);
+    assert.strictEqual(listed.config.projectId, projectA);
+    const outsider = yield* Effect.flip(
+      rpc.listSnapshotsByRun({ runId: empty, projectId: projectA }, session("bob")),
+    );
+    assert.strictEqual(outsider.reason, "not_permitted");
+
+    // A run with recorded frames keeps its own project; the requested one cannot replace it.
+    const recorded = FactoryRunId.make("run:snap-recorded");
+    yield* store.recordFrame({
+      requestId: FactoryRequestId.make("req:snap-a"),
+      runId: recorded,
+      projectId: projectA,
+      trigger: "interaction",
+      sourceIdentity: "window:app",
+      mimeType: "image/png",
+      bytes: new TextEncoder().encode("frame-a"),
+    });
+    const borrowed = yield* Effect.flip(
+      rpc.listSnapshotsByRun({ runId: recorded, projectId: projectB }, session("bob")),
+    );
+    assert.strictEqual(borrowed.reason, "not_permitted");
+
+    // The server knows an executing run's project, so naming another one reveals nothing.
+    const owned = FactoryRunId.make("run:snap-b-owned");
+    const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+    yield* ledger.createCorrelation({
+      projectId: projectB,
+      requestId: "req:snap-b",
+      pmThreadId: "req:snap-b",
+      interpretedRunId: owned,
+      workflowId: "factory.intake.triage",
+      intentRevision: 0,
+    });
+    const named = yield* Effect.flip(
+      rpc.listSnapshotsByRun({ runId: owned, projectId: projectA }, session("alice")),
+    );
+    const unnamed = yield* Effect.flip(rpc.listSnapshotsByRun({ runId: owned }, session("alice")));
+    assert.deepStrictEqual([named.reason, named.message], [unnamed.reason, unnamed.message]);
+    assert.strictEqual(named.reason, "not_permitted");
+    const member = yield* rpc.listSnapshotsByRun({ runId: owned }, session("bob"));
+    assert.strictEqual(member.config.projectId, projectB);
+  }).pipe(Effect.provide(layer));
 });

@@ -1,7 +1,7 @@
 import {
   connectionErrorText,
-  connectionStatusText,
   type EnvironmentConnectionPresentation,
+  phoneConnectionStatusText,
 } from "@t3tools/client-runtime/connection";
 import type { MarkedText } from "@t3tools/client-runtime/errors";
 
@@ -25,8 +25,5 @@ export function environmentStatusText(
   connection: EnvironmentConnectionPresentation,
   resolve: MessageResolver = m,
 ): string {
-  const error = connectionErrorText(connection, resolve);
-  return connection.phase === "unsupported" && error !== null
-    ? error
-    : connectionStatusText(connection, resolve);
+  return phoneConnectionStatusText(connection, resolve);
 }

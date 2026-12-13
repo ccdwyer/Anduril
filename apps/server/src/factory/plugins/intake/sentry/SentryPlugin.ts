@@ -15,6 +15,8 @@ import {
 } from "@t3tools/factory-intake-sdk";
 import * as DateTime from "effect/DateTime";
 
+import { lookupHeaderCaseInsensitive } from "../../../intake/webhooks/SignatureVerifier.ts";
+
 export const SENTRY_PLUGIN_NAME = "factory.intake.sentry";
 export const SENTRY_SOURCE_NAME = "sentry";
 export const SENTRY_DEFAULT_API_BASE_URL = "https://sentry.io/api/0";
@@ -32,6 +34,7 @@ export interface SentryPluginOptions {
 }
 
 export interface SentryCursorState {
+  readonly scopeDigest?: string;
   readonly nextUrl: string | null;
   readonly nextCursor: string | null;
   readonly watermarkLastSeen: string | null;
@@ -164,17 +167,6 @@ const maxIsoTimestamp = (left: string | null, right: string | null): string | nu
   return Date.parse(right) > Date.parse(left) ? right : left;
 };
 
-const lookupHeaderCaseInsensitive = (
-  headers: Readonly<Record<string, string | undefined>>,
-  name: string,
-): string | undefined => {
-  const needle = name.toLowerCase();
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() === needle) return value;
-  }
-  return undefined;
-};
-
 const constantTimeEqualHex = (left: string, right: string): boolean => {
   const leftBuf = Buffer.from(left.toLowerCase(), "utf8");
   const rightBuf = Buffer.from(right.toLowerCase(), "utf8");
@@ -195,6 +187,7 @@ export const parseSentryCursor = (cursorToken: string | null): SentryCursorState
   try {
     const parsed = JSON.parse(cursorToken) as Record<string, unknown>;
     return {
+      ...(typeof parsed.scopeDigest === "string" ? { scopeDigest: parsed.scopeDigest } : {}),
       nextUrl: readNonEmptyString(parsed.nextUrl),
       nextCursor: readNonEmptyString(parsed.nextCursor),
       watermarkLastSeen: parseIsoTimestamp(parsed.watermarkLastSeen)?.iso ?? null,
@@ -213,6 +206,7 @@ export const parseSentryCursor = (cursorToken: string | null): SentryCursorState
 /** Encodes durable Sentry cursor state into a compact JSON string. */
 export const encodeSentryCursor = (state: SentryCursorState): string =>
   JSON.stringify({
+    scopeDigest: state.scopeDigest,
     nextUrl: state.nextUrl,
     nextCursor: state.nextCursor,
     watermarkLastSeen: state.watermarkLastSeen,
@@ -629,11 +623,13 @@ const parseValidatedHttpsBaseUrl = (rawBaseUrl: string): URL => {
   try {
     parsed = new URL(rawBaseUrl);
   } catch {
-    throw new Error(`Invalid Sentry apiBaseUrl "${rawBaseUrl}".`);
+    throw new Error("Invalid Sentry apiBaseUrl.");
   }
   if (parsed.protocol !== "https:") {
     throw new Error(`Sentry apiBaseUrl must use https:// (got "${parsed.protocol}").`);
   }
+  if (parsed.search || parsed.hash)
+    throw new Error("API base URL must not contain a query or fragment.");
   if (parsed.username.length > 0 || parsed.password.length > 0) {
     throw new Error("Sentry apiBaseUrl must not contain embedded credentials.");
   }
@@ -690,10 +686,18 @@ const readBoundedJsonResponse = async (response: Response, maxBytes: number): Pr
   return JSON.parse(new TextDecoder().decode(buffer)) as unknown;
 };
 
-const isSameOriginHttpsUrl = (candidateUrl: string, expectedOrigin: string): boolean => {
+const isPollPage = (candidateUrl: string, initialUrl: string): boolean => {
   try {
     const parsed = new URL(candidateUrl);
-    return parsed.protocol === "https:" && parsed.origin === expectedOrigin;
+    const initial = new URL(initialUrl);
+    return (
+      parsed.protocol === "https:" &&
+      parsed.origin === initial.origin &&
+      parsed.pathname === initial.pathname &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.hash
+    );
   } catch {
     return false;
   }
@@ -785,29 +789,31 @@ export const createSentryIntakePlugin = (options?: SentryPluginOptions): IntakeP
       const projectSlug =
         readNonEmptyString(context.config.projectSlug) ?? defaultProjectSlug ?? context.projectId;
       const query = readNonEmptyString(context.config.query) ?? "is:unresolved";
+      if ([organizationSlug, projectSlug].some((part) => part === "." || part === ".."))
+        throw new Error("Invalid project path segment.");
       const configuredLimit =
         typeof context.config.limit === "number" && Number.isFinite(context.config.limit)
           ? Math.floor(context.config.limit)
           : context.maxItems;
       const limit = Math.max(1, Math.min(100, Math.min(configuredLimit, context.maxItems)));
 
-      const cursor = parseSentryCursor(context.cursorToken);
-      // S2-14: Only follow cursor.nextUrl if it is HTTPS and shares the exact origin of apiBaseUrl.
-      const safeCursorNextUrl =
-        cursor.nextUrl !== null && isSameOriginHttpsUrl(cursor.nextUrl, validatedBase.origin)
-          ? cursor.nextUrl
-          : null;
-      const requestUrl =
-        safeCursorNextUrl ??
-        buildInitialPollUrl(
-          apiBaseUrl,
-          organizationSlug,
-          projectSlug,
-          limit,
-          query,
-          cursor.watermarkLastSeen,
-        );
+      const scopeDigest = NodeCrypto.createHash("sha256")
+        .update(JSON.stringify([validatedBase.href, organizationSlug, projectSlug, query]))
+        .digest("hex");
+      const stored = parseSentryCursor(context.cursorToken);
+      const cursor =
+        stored.scopeDigest && stored.scopeDigest !== scopeDigest ? parseSentryCursor(null) : stored;
+      const initialUrl = buildInitialPollUrl(
+        apiBaseUrl,
+        organizationSlug,
+        projectSlug,
+        limit,
+        query,
+        cursor.watermarkLastSeen,
+      );
 
+      const requestUrl =
+        cursor.nextUrl && isPollPage(cursor.nextUrl, initialUrl) ? cursor.nextUrl : initialUrl;
       const response = await fetchImpl(requestUrl, {
         method: "GET",
         redirect: "error",
@@ -864,9 +870,7 @@ export const createSentryIntakePlugin = (options?: SentryPluginOptions): IntakeP
       const nextLink = parseSentryLinkHeader(response.headers.get("link"));
       // S2-14: Reject cross-origin or non-HTTPS Link next-page URLs before storing or following.
       const safeNextLink =
-        nextLink !== null &&
-        nextLink.hasResults &&
-        isSameOriginHttpsUrl(nextLink.url, validatedBase.origin)
+        nextLink !== null && nextLink.hasResults && isPollPage(nextLink.url, initialUrl)
           ? nextLink
           : null;
       const hasMore = safeNextLink !== null;
@@ -886,7 +890,7 @@ export const createSentryIntakePlugin = (options?: SentryPluginOptions): IntakeP
 
       return {
         events,
-        nextCursorToken: encodeSentryCursor(nextCursor),
+        nextCursorToken: encodeSentryCursor({ ...nextCursor, scopeDigest }),
         hasMore,
         ...(rateLimit === undefined ? {} : { rateLimit }),
       };
@@ -896,24 +900,19 @@ export const createSentryIntakePlugin = (options?: SentryPluginOptions): IntakeP
       verifySentrySignature(request),
 
     parseWebhook: (request: IntakeWebhookRequest): ReadonlyArray<IntakeNormalizedEvent> => {
-      const decoded = new TextDecoder().decode(request.rawBody);
+      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(request.rawBody);
       const payload = JSON.parse(decoded) as SentryWebhookPayload;
       if (payload === null || typeof payload !== "object" || payload.data === undefined) {
         return [];
       }
 
       const action = readNonEmptyString(payload.action);
-      const requestId =
-        lookupHeaderCaseInsensitive(request.headers, "request-id") ??
-        lookupHeaderCaseInsensitive(request.headers, "x-webhook-delivery-id") ??
-        null;
-
       const issue = payload.data.issue;
       if (issue !== undefined && typeof issue === "object") {
         const normalized = normalizeSentryIssue(issue, {
           action,
           fallbackNowMs: request.receivedAtMs,
-          vendorEventId: requestId ?? readNonEmptyString(issue.id),
+          vendorEventId: readNonEmptyString(issue.id),
           rawPayload: payload,
         });
         return normalized === null ? [] : [normalized];
@@ -936,7 +935,7 @@ export const createSentryIntakePlugin = (options?: SentryPluginOptions): IntakeP
         const normalized = normalizeSentryIssue(syntheticIssue, {
           action,
           fallbackNowMs: request.receivedAtMs,
-          vendorEventId: readNonEmptyString(event.event_id) ?? requestId,
+          vendorEventId: readNonEmptyString(event.event_id) ?? issueId,
           rawPayload: payload,
         });
         return normalized === null ? [] : [normalized];

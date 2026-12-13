@@ -273,11 +273,22 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
       ORDER BY case_id ASC
     `.pipe(Effect.mapError(mapStoreError("Load offline evaluation case diffs")));
 
+    if (pairRows.length !== row.matched_case_count) {
+      return yield* new FactoryImprovementError({
+        reason: "store",
+        message: `Eval ${row.eval_id} expected ${row.matched_case_count} case pairs, found ${pairRows.length}.`,
+      });
+    }
     const caseDiffs: Array<OfflineEvalCaseDiff> = [];
     for (const pairRow of pairRows) {
-      caseDiffs.push(
-        yield* parseCaseDiffOrFail(pairRow.case_diff_json, row.eval_id, pairRow.case_id),
-      );
+      const diff = yield* parseCaseDiffOrFail(pairRow.case_diff_json, row.eval_id, pairRow.case_id);
+      if (diff.caseId !== pairRow.case_id) {
+        return yield* new FactoryImprovementError({
+          reason: "store",
+          message: `Case diff ID mismatch for case ${pairRow.case_id} in eval ${row.eval_id}.`,
+        });
+      }
+      caseDiffs.push(diff);
     }
     return rowToReport(row, caseDiffs);
   });
@@ -285,7 +296,6 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
   const evaluateProposal: OfflineEvalPort["Service"]["evaluateProposal"] = Effect.fn(
     "OfflineEvaluator.evaluateProposal",
   )(function* (input: EvaluateProposalInput) {
-    const completedAtMs = yield* currentTimeMs(input.nowMs);
     const minRequiredCases = input.minRequiredCases ?? defaultMinCases;
     if (!Number.isSafeInteger(minRequiredCases) || minRequiredCases < 1) {
       return yield* new FactoryImprovementError({
@@ -304,7 +314,7 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
     const proposal = proposalOpt.value;
 
     const splitOpt = yield* dataSplit.getSplit(proposal.splitManifestId);
-    if (Option.isNone(splitOpt)) {
+    if (Option.isNone(splitOpt) || splitOpt.value.projectId !== proposal.projectId) {
       return yield* new FactoryImprovementError({
         reason: "not_found",
         projectId: proposal.projectId,
@@ -314,6 +324,22 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
     const splitManifest = splitOpt.value;
 
     const heldOutCases = collectHeldOutDescriptors(splitManifest);
+    // Older manifests could reuse an ID across runs and fixtures. The runner returns only IDs.
+    const formationIds = new Set<string>([
+      ...splitManifest.proposalFormationRunIds,
+      ...splitManifest.proposalFormationFixtureIds,
+    ]);
+    if (
+      new Set(heldOutCases.map((item) => item.caseId)).size !== heldOutCases.length ||
+      heldOutCases.some((item) => formationIds.has(item.caseId))
+    ) {
+      return yield* new FactoryImprovementError({
+        reason: "split_overlap_rejected",
+        projectId: proposal.projectId,
+        message:
+          "Evaluation case IDs are ambiguous. Create a split with unique run and fixture IDs.",
+      });
+    }
     const rawOutcomes: ReadonlyArray<MatchedCaseOutcome> =
       caseRunner !== undefined
         ? yield* caseRunner({
@@ -416,6 +442,7 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
           ? "inconclusive"
           : rawVerdict;
 
+    const completedAtMs = yield* currentTimeMs(input.nowMs);
     evalSeq += 1;
     const evalId = OfflineEvalId.make(
       `eval:${sha256Short(`${proposal.proposalId}:${completedAtMs}:${evalSeq}:${NodeCrypto.randomUUID()}`)}`,

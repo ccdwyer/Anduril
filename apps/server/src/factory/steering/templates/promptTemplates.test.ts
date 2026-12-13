@@ -59,6 +59,19 @@ it("refuses to render with a missing or unexpected variable", () =>
     assert.strictEqual(error.template, templateRef(builder));
   }).pipe(Effect.runPromise));
 
+it.effect("treats non-string bindings as missing while preserving empty strings", () =>
+  Effect.gen(function* () {
+    const template = { ...latestTemplate("builder"), body: "[{{task}}]" };
+    for (const task of [undefined, null, 0, false]) {
+      const variables = { task } as unknown as Record<string, string>;
+      const error = yield* Effect.flip(renderTemplate(template, variables));
+      assert.deepStrictEqual(error.missing, ["task"]);
+      assert.deepStrictEqual(error.unexpected, []);
+    }
+    assert.strictEqual(yield* renderTemplate(template, { task: "" }), "[]");
+  }),
+);
+
 it("keeps `$` sequences in values literal", () =>
   Effect.gen(function* () {
     const prompt = yield* renderTemplate(latestTemplate("builder"), {
@@ -122,4 +135,16 @@ it.effect("refuses a second version of a template within one run", () =>
       { templateId: "builder", version: builder.version, contentHash: contentHash(builder) },
     ]);
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "rejects malformed legacy templates before rendering without disclosing their contents",
+  () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        renderTemplate({ ...latestTemplate("builder"), body: "Private {{invalid field}}" }, {}),
+      );
+      assert.notInclude(error.message, "Private");
+      assert.notInclude(error.message, "invalid field");
+    }),
 );

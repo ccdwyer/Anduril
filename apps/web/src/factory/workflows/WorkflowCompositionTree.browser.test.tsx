@@ -1,3 +1,4 @@
+import "../../index.css";
 import {
   FactoryRunId,
   NonNegativeInt,
@@ -79,39 +80,93 @@ describe("WorkflowCompositionTree (C2-9 / C2-10 / C2-11 / C2-12)", () => {
       },
     ];
 
-    const onCancelNode = vi.fn();
+    const onCancelNode = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("internal details"))
+      .mockResolvedValue(undefined);
+    const nested = {
+      ...nodes[1]!,
+      edgeId: WorkflowEdgeId.make("edge:nested"),
+      runId: FactoryRunId.make("run:nested"),
+      parentRunId: nodes[1]!.runId,
+      workflowName: TrimmedNonEmptyString.make("factory.release.check-links"),
+      cancellationPolicy: "cancel_with_parent" as const,
+      budget: { maxDurationMs: PositiveInt.make(250), maxCostUsd: 0.00015 },
+    };
 
-    await using screen = await render(
+    const view = (child: typeof nested, canCancel = true) => (
       <WorkflowCompositionTree
         rootRunId={rootRunId}
-        nodes={nodes}
+        nodes={[child, ...nodes]}
         pilotWorkflows={pilotWorkflows}
-        onCancelNode={onCancelNode}
-      />,
+        {...(canCancel ? { onCancelNode } : {})}
+      />
     );
+    await using screen = await render(view(nested));
 
-    await expect.element(screen.getByTestId("workflow-node-count")).toHaveTextContent("2");
+    await expect.element(screen.getByTestId("workflow-node-count")).toHaveTextContent("3");
     await expect
       .element(screen.getByTestId("workflow-node-slot-run:call-verify"))
       .toHaveTextContent("slot transferred");
     await expect
       .element(screen.getByTestId("workflow-node-policy-run:task-notes"))
       .toHaveTextContent("independent");
-    expect(
-      screen.getByTestId("workflow-node-budget-run:task-notes").element().textContent,
-    ).toContain("8 turns");
+    expect(screen.getByTestId("workflow-node-budget-run:task-notes").element().textContent).toMatch(
+      /^Budget: .*8 turns/,
+    );
     expect(
       screen.getByTestId("workflow-node-budget-run:task-notes").element().textContent,
     ).toContain("$1.50");
+    const nestedLimit = screen.getByTestId("workflow-node-budget-run:nested").element().textContent;
+    expect.soft(nestedLimit).toContain("$0.00015");
+    expect.soft(nestedLimit).toContain("0.25s");
     await expect
       .element(screen.getByTestId("pilot-workflow-feature-verified-preview"))
       .toBeVisible();
 
     // Cancel the running detached task.
     await userEvent.click(screen.getByTestId("workflow-cancel-node-run:task-notes"));
+    expect(onCancelNode).not.toHaveBeenCalled();
+    await expect.element(screen.getByText("Parent: run:task-notes")).toBeVisible();
+    expect(screen.getByTestId("workflow-cancel-root-button").query()).toBeNull();
+    await expect.element(screen.getByText(/Active descendants to stop: 1/)).toBeVisible();
+    await userEvent.click(screen.getByText("Show affected run IDs"));
+    const review = screen.getByRole("group", { name: "Review cancellation" });
+    await expect.element(review.getByRole("listitem")).toHaveTextContent("run:nested");
+    const replacement = { ...nested, runId: FactoryRunId.make("run:replacement") };
+    await screen.rerender(view(replacement));
+    expect(screen.getByRole("button", { name: "Confirm cancellation" }).query()).toBeNull();
+    await screen.rerender(view(nested));
+    expect(review.query(), "Previously replaced descendants").toBeNull();
+    await screen.rerender(view(replacement));
+    await userEvent.click(screen.getByTestId("workflow-cancel-node-run:task-notes"));
+    await screen.rerender(view(replacement, false));
+    expect(review.query()).toBeNull();
+    await screen.rerender(view(replacement));
+    expect(review.query(), "Restored steering access").toBeNull();
+    await userEvent.click(screen.getByTestId("workflow-cancel-node-run:task-notes"));
+    await userEvent.click(screen.getByText("Show affected run IDs"));
+    await expect.element(review.getByRole("listitem")).toHaveTextContent("run:replacement");
+    await userEvent.click(screen.getByRole("button", { name: "Keep running" }));
+    expect(onCancelNode).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByTestId("workflow-cancel-node-run:task-notes"));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm cancellation" }));
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent(
+        "Cancellation unconfirmed. Check the latest run status and your permissions before retrying.",
+      );
+    await screen.rerender(view(replacement, false));
+    await screen.rerender(view(replacement));
+    expect(review.query()).toBeNull();
+    expect(screen.getByRole("alert").query()?.textContent).toContain("Cancellation unconfirmed");
+    await userEvent.click(screen.getByTestId("workflow-cancel-node-run:task-notes"));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm cancellation" }));
+    expect(onCancelNode).toHaveBeenCalledTimes(2);
     expect(onCancelNode).toHaveBeenCalledWith({
       runId: "run:task-notes",
       reason: "cancelled_from_ui",
+      reviewedDescendantIds: ["run:replacement"],
     });
   });
 });

@@ -189,11 +189,10 @@ function FactoryFSlotExpandedContent(props: FactoryFSlotExpandedBodyProps) {
 
   return (
     <div data-testid="factory-f-body" className="space-y-2 border-t border-border/60 p-2.5">
-      <div role="tablist" aria-label={gt`Milestone F panels`} className="flex flex-wrap gap-1.5">
+      <div role="group" aria-label={gt`Factory insights`} className="flex flex-wrap gap-1.5">
         <button
           type="button"
-          role="tab"
-          aria-selected={activeTab === "memory"}
+          aria-pressed={activeTab === "memory"}
           data-testid="factory-f-tab-memory"
           onClick={() => onSelectTab("memory")}
           className={`rounded border px-2.5 py-1 text-2xs font-medium ${
@@ -206,8 +205,7 @@ function FactoryFSlotExpandedContent(props: FactoryFSlotExpandedBodyProps) {
         </button>
         <button
           type="button"
-          role="tab"
-          aria-selected={activeTab === "improvement"}
+          aria-pressed={activeTab === "improvement"}
           data-testid="factory-f-tab-improvement"
           onClick={() => onSelectTab("improvement")}
           className={`rounded border px-2.5 py-1 text-2xs font-medium ${
@@ -222,7 +220,7 @@ function FactoryFSlotExpandedContent(props: FactoryFSlotExpandedBodyProps) {
 
       {activeTab === "memory" ? (
         <DecisionMemoryPanelConnected
-          key={projectId}
+          key={JSON.stringify([environmentId, projectId])}
           environmentId={environmentId}
           projectId={projectId}
           {...(actorRoles !== undefined ? { actorRoles } : {})}
@@ -231,7 +229,7 @@ function FactoryFSlotExpandedContent(props: FactoryFSlotExpandedBodyProps) {
         />
       ) : (
         <ImprovementDashboardConnected
-          key={projectId}
+          key={JSON.stringify([environmentId, projectId])}
           environmentId={environmentId}
           projectId={projectId}
           {...(actorRoles !== undefined ? { actorRoles } : {})}
@@ -294,6 +292,7 @@ export function FactoryFSlot(props: FactoryFSlotProps) {
         <button
           type="button"
           data-testid="factory-f-toggle"
+          aria-label={gt`Decision Memory & Reviewed Improvement`}
           aria-expanded={open}
           onClick={() => setOpen((prev) => !prev)}
           className="rounded border border-border px-2 py-0.5 text-2xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground"

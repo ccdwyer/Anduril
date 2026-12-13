@@ -1,0 +1,78 @@
+# Set up a Factory team
+
+## Choose a trust boundary
+
+Use a Factory server shared by trusted collaborators. A Factory invitation adds project membership to someone who already has an authenticated connection. Review the environment permissions granted by that connection separately. Expiring a Factory role does not disconnect the device, revoke terminal permissions, or isolate the host OS. Use separate environments for people who should not share a host.
+
+Select **Add project → Local folder** and confirm the folder on the server, or open a new chat in an existing project. Select **Open Factory workspace** below the project name or in an existing chat’s sign-in prompt. Sign in with SSO. You can use **Back to chat** after signing in. Only the initial owner configured by the server administrator can select **Become owner of this project** on the Board, in Team or directly in Designer. Check the project name before confirming. Ownership lets you manage members and project settings. Signing in alone does not assign a role. Once the project has an owner, ask that owner to invite you.
+
+### First owner on a new server
+
+On a server without an identity provider and without a configured initial owner, open Anduril from the link the server prints when it starts, then select **Open Factory workspace** and **Become the first owner of this project**. You become the project’s owner and an administrator of the server who can manage every project on it. This works only in the browser opened from that link, only while Factory has no members, and only once. That browser stays eligible after a server restart on the same data directory, because whoever holds the startup link already administers the machine. Afterwards, on another project without an owner, the same browser offers **Become owner of this project**. Other browsers wait for an invitation.
+
+To name the first owner in advance instead, the server administrator sets `T3CODE_FACTORY_INITIAL_OWNER_SUBJECT` to one person’s sign-in subject and restarts the server. With an identity provider, that is the person’s subject at the provider. A shared sign-in such as `administrative-bootstrap` is refused, and the Board says so.
+
+If you’re a global operator assigning the first owner to someone else, follow **Team** or **Role Policies** in the ownership notice. Select **owner**, review the member and their new permissions, then select **Grant owner**. Opening the link leaves permissions unchanged.
+
+1. Connect both clients to the same environment using separate sign-ins. Both connections need permission to operate. If either is read-only, ask the server administrator for that permission before exchanging an invitation. The recipient selects **Join a Factory project** from the workspace access message or **Settings → Access**, then selects **Copy my invitation ID**, which copies the ID and keeps it on screen. Send the ID to the project owner. For a session-bound identity, use the same sign-in throughout.
+2. The owner opens the project’s **Team** tab, then **Project access → Invite a teammate**. Verify the ID, choose a role and duration, and review the saved permissions shown for that role in the invitation. For **Project manager**, review **Can submit work to this project**. Clear it to skip the individual grant. If the PM role already includes **Manage intake**, clearing the box leaves that permission in place. Select **Create invitation**, then **Copy invitation** and send the link or code privately to the intended recipient. If you notice a mistake, select **Revoke invitation** beside the link. **Hide invitation** leaves the link active. You can revoke it later under **Pending invitations**. If the browser blocks copying, copy the selected text manually. The link expires after 24 hours and works once. No email is sent automatically.
+3. The recipient reviews the project, role, submission access and duration in **Settings → Access** and accepts. Select **Open Factory workspace** on the receipt to go to the project’s Board. If acceptance is unconfirmed, use that same link to check whether you already have access before retrying. For a temporary role, the membership clock starts when the recipient accepts. In **Team**, the end time appears beside the temporary role in **Members** and in its **Role Policies** access review. Repeating a grant for the same active role keeps the original end time. To keep someone on with no end date, select **Review** next to them in **Team → Role Policies**, then **Make <role> permanent**; this works only while the temporary role is still active and leaves their submission access unchanged. To replace temporary access with a new term, revoke that role and grant it again. If the recipient already has that role, the link opens their existing workspace and leaves their permissions and expiry unchanged. The owner can change their access in Team. If the invitation is unavailable, check the machine and sign-in, then ask the owner for a new link and review it again.
+4. To remove someone, select **Remove** next to them in **Team → Role Policies** and confirm. This removes all their project roles and cancels their pending invitations to the project. To change their role instead, select **Change role** and choose one role; it replaces their current roles in one step. Review global operator rights separately. Revoke the underlying device separately in **Settings → Access** if it should no longer connect.
+
+## Check project setup
+
+Open **Board → Project setup**. The count includes the required checks for a verified web preview. Pull request settings are optional. You can review what’s missing without running a build. The checklist updates as you work. It checks your own provider assignment and shows the published workflow version, project owner and who can submit work.
+
+Use **Designer** for the default workflow. If the workflow needs a web preset, enable web verification on the Board first. Ask the server administrator to resolve any disabled server settings.
+
+On one machine, local build capacity counts as ready before the first build: the local worker registers itself with free build slots when a build first needs it. You don’t need to add a worker. **Waiting for a build slot** means all slots are busy. Refresh after a build finishes. When you can submit and the required settings are in place, select **New request** at the end of the required checks. It opens a new request chat in one action without sending a provider message. If submission access is missing, **Someone can submit work** names the owner to ask and links to **Team → Role Policies**. To add a separate worker for remote checks, follow **Workers for remote checks** to Connections.
+
+## Connect the repository
+
+In **Board → Project setup → Repository and base branch**, review the detected project folder, base branch and worktree directory. Select **Use this repository** to confirm. Adding a folder alone leaves the repository check open. Choose a local branch with at least one commit. A tag with the same name cannot replace the branch. If the repository has an origin, check that it has one push URL matching the saved repository. Factory builds from the base branch as origin has it, and refuses to start while the server checkout has unpushed commits on that branch. A project without a remote can build locally. Ask the server administrator to change a server-managed binding.
+
+## Give a PM submission access
+
+From **Board → Project setup**, select **Review PM submission access** or open **Team → Role Policies**. Choose **pm**, then **Review** next to a project member. For a registered person outside the roster, enter their actor ID and verify it before granting access. **Can submit work to this project** is checked for a new PM. Clear it for someone who should only prepare a brief, then select **Grant pm**. This decision applies to that person in this project. Existing members keep their grants.
+
+A PM needs **Read requests**, **Steer work** and **Approve decisions** to start a request from a project chat. If Team warns that any are missing, check **Role Policies** and the person’s other roles before granting submission access. A PM with request access but no submission access can still draft a brief. The Board and the project chat show who can grant access before the PM starts writing. If **New request** is unavailable because of a missing role permission, follow **Team → Role Policies** to see which role needs attention.
+
+To change an existing PM’s submission access, select **Review**, change the checkbox and select **Save submission access**. If another owner changes the role or grant while you’re editing, select **Review** to check the new permissions before continuing. Check their other roles as well. Anyone with **Manage intake** can already submit work. Removing the PM role removes the individual submission grant.
+
+## Enable web verification
+
+On the project’s **Board**, open **Project setup → Web verification**. A project owner can review the detected web preset and build command and select **Enable web verification**. This saves the configuration without starting a build. Other connected Boards update automatically.
+
+For a disabled preset, select **Enable web verification** to reuse the saved settings. If the preset needs review, check its version, permissions and saved build command, then select **Approve and enable**. Custom commands are labeled without displaying their arguments. A teammate can send the owner the review link on the same row.
+
+For an invalid preset, select **Repair web preset**, check the suggested build command, preview URL or both, then select **Save and enable**. Repairing these fields keeps your other settings. If the entire preset needs replacement, the Board warns you before resetting it to the standard web preset without login.
+
+If no build command appears, follow **Review repository settings** to confirm the repository first. Factory looks for a build script in the project’s root `package.json` or a root `build.mjs` file. After adding one, select **Refresh** under **Web verification**. With a build script and a `package-lock.json`, the suggested command installs locked dependencies before building. If the server has verification turned off, its administrator must set `T3CODE_FACTORY_VERIFIERS_ENABLED=1` and remove `T3CODE_FACTORY_WEB_VERIFIER=0`, then restart the server. Enabling the server feature alone does not configure a project.
+
+## Coordinate work
+
+Open **Team workspace** on a request or current run. People with the workspace open and visible appear in project activity. Handoffs and mentions appear in **Team → My requests**. The assignment is for human coordination and leaves execution authority and billing unchanged. Shared notes and assignments use revision checks. A conflicting save leaves the draft available for review. Save drafts before closing the workspace. Private notes are scoped to a member on the server and are readable by anyone with direct database access.
+
+For live viewing, follow the [sharing guide](lv/live-viewing-runbook.md). Removing a viewer from a share ends that session. Revoke run access to prevent future viewing.
+
+## Configure model accounts
+
+New setup conversations use the member’s choice, then the shared project choice, then the server-wide organization choice, then existing project settings. Only a global operator can set the organization choice. These preferences select configured models and do not create provider accounts.
+
+To restrict metered workflow execution, provision separate authenticated provider instances and set the server environment variable `T3CODE_FACTORY_MEMBER_PROVIDERS` to a JSON array. Each mapping needs a unique instance ID. For example, a two-person test project could use this value.
+
+```json
+[
+  {
+    "projectId": "demo",
+    "actorId": "alice",
+    "providerFamily": "codex",
+    "instanceId": "alice_codex"
+  },
+  { "projectId": "demo", "actorId": "bob", "providerFamily": "codex", "instanceId": "bob_codex" }
+]
+```
+
+Use actual IDs from your environment. Keep secrets out of this configuration. Include every permitted project, billing actor and provider family on the server before restarting. An unset variable preserves the existing shared routing. An empty or malformed mapping denies metered dispatches. Verify each instance uses a separate provider account and credential store. This restriction covers the Factory metered dispatcher. It does not change account access for general chat or the terminal.
+
+Member caps apply to cumulative attributed metered workflow usage within one project. A running turn may exceed its cap before settlement. The cap blocks subsequent dispatches. Review unresolved charges before retrying an interrupted turn.

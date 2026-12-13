@@ -2,6 +2,7 @@ import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as ServerConfig from "../config.ts";
 import * as FactoryCoordinator from "../factory/FactoryCoordinator.ts";
 import * as FactoryIngestor from "../factory/FactoryIngestor.ts";
+import * as CandidateVerification from "../factory/b2/CandidateVerification.ts";
 import * as FactoryMonitor from "../factory/FactoryMonitor.ts";
 import * as FactoryAgentSendGate from "../factory/steering/FactoryAgentSendGate.ts";
 import * as FactoryDrainControl from "../factory/steering/FactoryDrainControl.ts";
@@ -14,17 +15,22 @@ import * as B2Runtime from "../factory/b2/B2Runtime.ts";
 import * as ArtifactStore from "../factory/evidence/artifacts/ArtifactStore.ts";
 import * as C1Runtime from "../factory/c1/C1Runtime.ts";
 import * as C2Runtime from "../factory/c2/C2Runtime.ts";
+import * as ConcurrencyGate from "../factory/concurrency/ConcurrencyGate.ts";
 import { makeWorkflowExecutionBridgeLayer } from "../factory/c2/ports/WorkflowStarterPort.ts";
 import * as DRuntime from "../factory/d/DRuntime.ts";
 import * as ERuntime from "../factory/e/ERuntime.ts";
 import * as ExecutionLedgerStore from "../factory/execution/ExecutionLedgerStore.ts";
+import * as ErrorWatchRuntime from "../factory/errorwatch/ErrorWatchRuntime.ts";
 import * as ExecutionRuntime from "../factory/execution/ExecutionRuntime.ts";
 import * as FactoryTrustedScriptExecutor from "../factory/execution/FactoryTrustedScriptExecutor.ts";
 import * as ProviderMeteredDispatcher from "../factory/execution/ProviderMeteredDispatcher.ts";
 import * as WorktreeSessionCoordinator from "../factory/execution/WorktreeSessionCoordinator.ts";
 import * as FRuntime from "../factory/f/FRuntime.ts";
 import * as IdeationRuntime from "../factory/ideation/IdeationRuntime.ts";
+import * as IdeationRoundRunner from "../factory/ideation/IdeationRoundRunner.ts";
+import * as IdeationScratchWorkspaces from "../factory/ideation/IdeationScratchWorkspaces.ts";
 import * as LiveViewingRuntime from "../factory/liveViewing/LiveViewingRuntime.ts";
+import * as MobileDeliveryRuntime from "../factory/mobileDelivery/MobileDeliveryRuntime.ts";
 import * as TrustedActionRegistry from "../factory/authoring/registry/TrustedActionRegistry.ts";
 import * as AuditLogStore from "../factory/ops/audit/AuditLogStore.ts";
 import * as OrgRolePolicyEngine from "../factory/org/policies/OrgRolePolicyEngine.ts";
@@ -495,7 +501,9 @@ const layerFactoryC1Guards = C1Runtime.layerGuardPorts;
 const layerFactorySteeringIdentity = ProjectRoleStore.steeringIdentityLayer.pipe(
   Layer.provide(layerFactoryC1Guards),
 );
-const layerFactoryArtifactStore = ArtifactStore.layer.pipe(Layer.provide(layerFactoryC1Guards));
+const layerFactoryArtifactStore = ArtifactStore.layerWithRoles.pipe(
+  Layer.provide(layerFactoryC1Guards),
+);
 const layerFactoryAuditLog = Layer.unwrap(
   Effect.gen(function* () {
     const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
@@ -532,8 +540,16 @@ const layerFactoryCoordinator = FactoryCoordinator.layer.pipe(
   Layer.provide(layerFactoryCoordinatorGuards),
 );
 
+// Readiness and intake must see the same effective publication, including canaries.
+const layerFactoryWorkflowBridge = makeWorkflowExecutionBridgeLayer();
 const layerFactoryC1 = C1Runtime.layer.pipe(
-  Layer.provide(Layer.mergeAll(layerFactoryCoordinator, layerFactoryCoordinatorGuards)),
+  Layer.provide(
+    Layer.mergeAll(
+      layerFactoryCoordinator,
+      layerFactoryCoordinatorGuards,
+      layerFactoryWorkflowBridge,
+    ),
+  ),
 );
 
 // R2-S4-15: Mount Milestone D target stores ahead of FRuntime so CanaryController & ImprovementRpc
@@ -554,7 +570,7 @@ const layerFactorySteeringCoordinator = SteeringCoordinatorAdapter.layer.pipe(
   Layer.provide(Layer.mergeAll(layerFactoryCoordinator, layerFactorySteeringIdentity)),
 );
 const layerFactoryDrainControl = FactoryDrainControl.layer.pipe(
-  Layer.provide(layerFactorySteeringCoordinator),
+  Layer.provide(Layer.mergeAll(layerFactorySteeringCoordinator, layerFactoryAuditLog)),
 );
 const layerFactoryOutboundDispatcher = Layer.effect(
   OutboundDispatcher.OutboundDispatcher,
@@ -591,6 +607,7 @@ const layerFactoryTrustedActions = TrustedActionRegistry.layerWith({ workspaceDi
 const layerFactoryB2 = B2Runtime.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerFactoryC1,
       layerFactoryCoordinator,
       layerFactoryCoordinatorGuards,
       layerFactorySteeringIdentity,
@@ -630,9 +647,6 @@ const layerSteeringDependencies = Layer.mergeAll(
   layerCommandReceiptStoreProvided,
 );
 
-// R2-S2-02 / R2-S2-03 / R2-S4-09: Shared WorkflowExecutionBridge connects C2Runtime's production
-// WorkflowStarterPort to live Milestone D PublishController.resolveEffectiveVersion & WorkflowInterpreterPort.
-const layerFactoryWorkflowBridge = makeWorkflowExecutionBridgeLayer();
 const layerFactoryC2 = C2Runtime.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -676,9 +690,26 @@ const layerFactoryExecutionDispatchers = Layer.mergeAll(
   ),
   FactoryTrustedScriptExecutor.layer.pipe(Layer.provide(layerFactoryTrustedActions)),
 );
+// Composed after the dispatchers: the worktree coordinator they need already depends on ideation.
+const layerFactoryIdeationRounds = Layer.mergeAll(
+  IdeationRoundRunner.layer,
+  IdeationScratchWorkspaces.layerWithSweeps,
+).pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerFactoryIdeation,
+      layerFactoryExecutionDispatchers,
+      layerFactoryExecutionLedger,
+      layerFactoryC1,
+      layerFactoryWorktreeCoordinator,
+      layerFactoryB2,
+    ),
+  ),
+);
 const layerFactoryD = DRuntime.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      ConcurrencyGate.layerFromEnv.pipe(Layer.provide(layerFactoryCoordinator)),
       layerFactoryCoordinator,
       layerFactoryCoordinatorGuards,
       layerFactorySteeringIdentity,
@@ -699,6 +730,7 @@ const layerFactoryD = DRuntime.layer.pipe(
 const layerFactoryExecution = ExecutionRuntime.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerFactoryCoordinator,
       layerFactoryExecutionLedger,
       layerFactoryWorktreeCoordinator,
       layerFactoryApprovalWakeupBridge,
@@ -716,8 +748,22 @@ const layerFactoryExecution = ExecutionRuntime.layer.pipe(
 const layerFactoryLiveViewing = LiveViewingRuntime.layer.pipe(
   Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryEFoundation)),
 );
+// M7-1 error watch, owner side: it reverts through Delivery's ExecutionRpc, composed after C2.
+const layerFactoryErrorWatch = ErrorWatchRuntime.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerFactoryC1, layerFactoryExecution, layerFactoryExecutionLedger)),
+);
 
 export const layerProduction = Layer.mergeAll(
+  CandidateVerification.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerFactoryB2,
+        layerFactoryC1,
+        layerFactoryExecutionLedger,
+        layerFactoryCoordinator,
+      ),
+    ),
+  ),
   // B1 live progress: off unless T3CODE_FACTORY=1. Both share one guarded coordinator (layers
   // memoize by reference), so live delivery sees every append and every guard runs on registerAttempt.
   FactoryIngestor.layer.pipe(
@@ -744,9 +790,15 @@ export const layerProduction = Layer.mergeAll(
     layerFactoryF,
     layerFactoryLiveViewing,
     layerFactoryExecution,
+    layerFactoryErrorWatch,
+    ProjectRoleStore.formerMemberSweepLayer.pipe(
+      Layer.provide(Layer.mergeAll(layerFactoryC1Guards, layerFactoryAuditLog)),
+    ),
     layerFactoryIdeation,
+    layerFactoryIdeationRounds,
     layerFactorySenderRegistry,
     layerFactoryOutboundDispatcher,
+    MobileDeliveryRuntime.layer,
   ),
   FactoryStockSendGate.layer.pipe(Layer.provide(layerSteeringDependencies)),
   FactoryMonitor.layer.pipe(

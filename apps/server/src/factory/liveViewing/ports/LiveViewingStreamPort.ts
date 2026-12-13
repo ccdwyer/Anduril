@@ -27,6 +27,8 @@ export interface StartLiveViewingSessionInput {
 export interface PushLiveViewingFrameInput {
   readonly sessionId: LiveViewingSessionId;
   readonly frame: LiveViewingFrameMeta;
+  /** A source can switch away and back during a relay round trip. */
+  readonly sourceGeneration?: symbol;
   readonly payloadBytes?: Uint8Array;
   readonly staticFrameThreshold?: number;
   readonly nowMs?: number;

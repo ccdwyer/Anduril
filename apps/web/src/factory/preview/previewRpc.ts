@@ -7,7 +7,7 @@ import {
   type EnvironmentId,
   FACTORY_PREVIEW_WS_METHODS,
   type FactoryPreviewReconcileInput,
-  type PreviewPublishInput,
+  type PreviewPublishCommand,
 } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
 
@@ -36,7 +36,7 @@ export const factoryPreviewEnvironment = {
 export const publishFactoryPreview = (
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
-  input: PreviewPublishInput,
+  input: PreviewPublishCommand,
   signal?: AbortSignal,
 ) =>
   runAtomCommand(

@@ -335,6 +335,34 @@
       "types": "./src/state/factoryActivity.ts",
       "default": "./src/state/factoryActivity.ts"
     },
+    "./state/factory-decisions": {
+      "types": "./src/state/factoryDecisions.ts",
+      "default": "./src/state/factoryDecisions.ts"
+    },
+    "./state/factory-decision-outbox": {
+      "types": "./src/state/factoryDecisionOutbox.ts",
+      "default": "./src/state/factoryDecisionOutbox.ts"
+    },
+    "./state/factory-work": {
+      "types": "./src/state/factoryWork.ts",
+      "default": "./src/state/factoryWork.ts"
+    },
+    "./state/factory-ideation": {
+      "types": "./src/state/factoryIdeation.ts",
+      "default": "./src/state/factoryIdeation.ts"
+    },
+    "./state/factory-collaboration": {
+      "types": "./src/state/factoryCollaboration.ts",
+      "default": "./src/state/factoryCollaboration.ts"
+    },
+    "./state/factory-delivery": {
+      "types": "./src/state/factoryDelivery.ts",
+      "default": "./src/state/factoryDelivery.ts"
+    },
+    "./state/factory-delivery-receipt": {
+      "types": "./src/state/factoryDeliveryReceipt.ts",
+      "default": "./src/state/factoryDeliveryReceipt.ts"
+    },
     "./state/thread-stream": {
       "types": "./src/state/threadStream.ts",
       "default": "./src/state/threadStream.ts"

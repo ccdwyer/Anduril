@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   EnvironmentId,
+  FactoryRequestId,
   ProjectId,
   type ScopedThreadRef,
   ThreadId,
@@ -25,12 +26,15 @@ import {
 import { t3Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
+import { environmentCatalog } from "../state/environmentCatalog.ts";
 import { environmentPresentations } from "../state/environments.ts";
+import { trackFactoryDelivery } from "../state/factoryDelivery.ts";
 import { beginNewChat } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
-import { setComposeTabHidden } from "../ui/uikit.ts";
+import { setComposeTabHidden, showAlert } from "../ui/uikit.ts";
 import { type AppLink, parseAppLink } from "./appLinks.ts";
+import { factoryLinkTarget } from "./factoryLinks.ts";
 import { notificationLinkFromBody } from "./notificationLinks.ts";
 import { isPresentedRoute } from "./routePresentations.ts";
 import {
@@ -377,6 +381,61 @@ function resolveScheduledTaskEnvironmentId(preferred?: string): EnvironmentId | 
   );
 }
 
+/**
+ * A Factory link opens only on a computer saved here, once the saved list has loaded; whether
+ * this device may still read the work is the server's answer, shown by the screen it opens.
+ */
+function openFactoryLink(link: Extract<AppLink, { readonly kind: "factory" }>): void {
+  const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
+  if (!catalog.isReady) {
+    const stop = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, (next) => {
+      if (!next.isReady) return;
+      stop();
+      openFactoryLink(link);
+    });
+    return;
+  }
+  if (factoryLinkTarget(link, new Set(catalog.entries.keys())).kind === "unknown-environment") {
+    void showAlert(
+      m(msg("This link is for another computer")),
+      m(
+        msg(
+          "This device isn't connected to the computer that holds this work, so it can't open it.",
+        ),
+      ),
+    );
+    return;
+  }
+  const environmentId = EnvironmentId.make(link.environmentId);
+  const projectId = ProjectId.make(link.projectId);
+  const tab = hasTab("Chats") ? "Chats" : "SettingsTab";
+  if (link.requestId === undefined) {
+    showDetailInTab(
+      tab,
+      { name: "FactoryInbox", params: { environmentId, projectId } },
+      [],
+      (route) =>
+        route.name === "FactoryInbox" &&
+        routeParams(route).environmentId === link.environmentId &&
+        routeParams(route).projectId === link.projectId,
+    );
+    return;
+  }
+  const requestId = FactoryRequestId.make(link.requestId);
+  showDetailInTab(
+    tab,
+    {
+      name: "FactoryRequest",
+      params: { environmentId, projectId, requestId, title: m(msg("Factory request")) },
+    },
+    [],
+    (route) =>
+      route.name === "FactoryRequest" &&
+      routeParams(route).environmentId === link.environmentId &&
+      routeParams(route).requestId === link.requestId,
+  );
+}
+
 /** Opens the screen `link` names, after the navigation tree mounts if it has not yet. */
 export function openAppLink(link: AppLink): void {
   if (container === null || !container.isReady()) {
@@ -413,6 +472,12 @@ export function openAppLink(link: AppLink): void {
       );
       return;
     }
+    case "factory-delivery":
+      void trackFactoryDelivery(EnvironmentId.make(link.environmentId), link.deliveryId);
+      return;
+    case "factory":
+      openFactoryLink(link);
+      return;
     case "new-chat":
       beginNewChat();
       if (link.promptSearch) {

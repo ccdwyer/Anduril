@@ -11,6 +11,10 @@ import {
 import { useGT } from "gt-react";
 import { useState } from "react";
 
+import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
+import { Input } from "~/components/ui/input";
+
 export interface CredentialVaultDrawerProps {
   readonly projectId: ProjectId;
   readonly credentials: ReadonlyArray<CredentialRecordView>;
@@ -24,236 +28,325 @@ export interface CredentialVaultDrawerProps {
   ) => void | Promise<FactoryOrgRevokeCredentialResult | undefined>;
 }
 
-function shortFingerprint(sha256: string | undefined): string {
-  if (!sha256) return "-";
-  return sha256.length > 14 ? `${sha256.slice(0, 12)}…` : sha256;
+export function CredentialVaultDrawer(props: CredentialVaultDrawerProps) {
+  return <ProjectVault key={props.projectId} {...props} />;
 }
 
-/**
- * E-6 Credential Vault Drawer:
- * Displays credential metadata and SHA-256 fingerprints ONLY (never plaintext secrets), supports
- * hot atomic credential rotation without restarting the coordinator, and supports immediate
- * credential revocation with active-session termination counts.
- */
-export function CredentialVaultDrawer(props: CredentialVaultDrawerProps) {
+function ProjectVault({
+  projectId,
+  credentials,
+  includeRevoked = false,
+  onToggleIncludeRevoked,
+  onRotateCredential,
+  onRevokeCredential,
+}: CredentialVaultDrawerProps) {
   const gt = useGT();
-  const {
-    projectId,
-    credentials,
-    includeRevoked = false,
-    onToggleIncludeRevoked,
-    onRotateCredential,
-    onRevokeCredential,
-  } = props;
+  const [name, setName] = useState("");
+  const [reference, setReference] = useState("");
+  const [grace, setGrace] = useState("0");
+  const [reason, setReason] = useState("");
+  const [selection, setTarget] = useState<CredentialRecordView | null>(null);
+  const [busy, setBusy] = useState<"rotate" | "revoke" | null>(null);
+  const [error, setError] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const visible = credentials
+    .filter((c) => c.projectId === projectId && (includeRevoked || c.status !== "revoked"))
+    .toSorted((a, b) => a.secretName.localeCompare(b.secretName) || b.version - a.version);
+  const target = visible.find(
+    (c) => c.credentialId === selection?.credentialId && c.status === selection.status,
+  );
+  const active = visible.find((c) => c.secretName === name.trim() && c.status === "active");
 
-  const [secretName, setSecretName] = useState("");
-  const [secretMaterialRef, setSecretMaterialRef] = useState("");
-  const [gracePeriodMs, setGracePeriodMs] = useState("0");
-  const [revokeReason, setRevokeReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  function selectTarget(next: CredentialRecordView | null) {
+    setTarget(next);
+    setReason("");
+    setError("");
+    setFeedback("");
+  }
 
-  const visibleCredentials = includeRevoked
-    ? credentials
-    : credentials.filter((item) => item.status !== "revoked");
-
-  const handleRotate = async () => {
-    if (!onRotateCredential) return;
-    const trimmedName = secretName.trim();
-    const trimmedRef = secretMaterialRef.trim();
-    if (trimmedName.length === 0 || trimmedRef.length === 0) {
-      setErrorMessage(gt`Secret name and secret reference are required.`);
+  async function rotate() {
+    if (!onRotateCredential || busy) return;
+    setFeedback("");
+    const ref = reference.trim();
+    if (!name.trim() || !/^(?:env:[A-Za-z_][A-Za-z0-9_]*|(?:file|vault):\S[^\r\n]*)$/.test(ref)) {
+      setReference("");
+      setError(
+        gt`Enter a credential name and an env:, file: or vault: reference. Never paste a secret value.`,
+      );
       return;
     }
-    const parsedGrace = Number.parseInt(gracePeriodMs.trim() || "0", 10);
-    if (!Number.isFinite(parsedGrace) || parsedGrace < 0) {
-      setErrorMessage(gt`Grace period must be a non-negative integer in milliseconds.`);
+    const ms = Number(grace);
+    if (!/^\d+$/.test(grace) || !Number.isSafeInteger(ms + Date.now())) {
+      setError(gt`Use whole milliseconds, starting at zero.`);
       return;
     }
-
-    setErrorMessage(null);
-    setFeedbackMessage(null);
-    setBusy(true);
+    setBusy("rotate");
+    setReference("");
+    setError("");
+    const failed = gt`Rotation unconfirmed. Check the latest version and the server’s reference permissions before retrying.`;
     try {
       const result = await onRotateCredential({
         projectId,
-        secretName: TrimmedNonEmptyString.make(trimmedName),
-        secretMaterialRef: TrimmedNonEmptyString.make(trimmedRef),
-        ...(parsedGrace > 0 ? { gracePeriodMs: NonNegativeInt.make(parsedGrace) } : {}),
+        secretName: TrimmedNonEmptyString.make(name.trim()),
+        secretMaterialRef: TrimmedNonEmptyString.make(ref),
+        ...(ms > 0 ? { gracePeriodMs: NonNegativeInt.make(ms) } : {}),
       });
-      setSecretMaterialRef("");
-      if (result) {
-        setFeedbackMessage(
-          gt`Rotated credential to v${result.credential.version} (active immediately without restart).`,
-        );
-      } else {
-        setFeedbackMessage(gt`Credential rotation requested.`);
+      if (
+        !result ||
+        result.credential.projectId !== projectId ||
+        result.credential.secretName !== name.trim() ||
+        result.credential.status !== "active"
+      ) {
+        setError(failed);
+        return;
       }
+      setFeedback(
+        gt`${result.credential.secretName} v${result.credential.version} is active for new calls.`,
+      );
+      setName("");
+      setGrace("0");
+    } catch {
+      setError(failed);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
-  };
+  }
 
-  const handleRevoke = async (cred: CredentialRecordView) => {
-    if (!onRevokeCredential) return;
-    const reason = revokeReason.trim() || "operator_revoked";
-    setErrorMessage(null);
-    setFeedbackMessage(null);
-    setBusy(true);
+  async function revoke(cred: CredentialRecordView) {
+    if (!onRevokeCredential || busy || !reason.trim()) return;
+    setError("");
+    setFeedback("");
+    if (reason.trim().startsWith("retired:")) {
+      setError(gt`Use a revocation reason without the reserved retirement prefix.`);
+      return;
+    }
+    setBusy("revoke");
+    const failed = gt`Revocation unconfirmed. Check revoked versions and active sessions before retrying.`;
     try {
       const result = await onRevokeCredential({
         projectId,
         credentialId: cred.credentialId,
         secretName: cred.secretName,
-        reason: TrimmedNonEmptyString.make(reason),
+        reason: TrimmedNonEmptyString.make(reason.trim()),
       });
-      setRevokeReason("");
-      if (result) {
-        setFeedbackMessage(
-          gt`Revoked credential; terminated ${result.terminatedSessionsCount} active session(s) and triggered ${result.reconciliationTriggeredCount} reconciliation(s).`,
-        );
-      } else {
-        setFeedbackMessage(gt`Credential revocation requested.`);
+      if (
+        !result ||
+        result.credential.projectId !== projectId ||
+        result.credential.credentialId !== cred.credentialId ||
+        result.credential.status !== "revoked"
+      ) {
+        setError(failed);
+        return;
       }
+      selectTarget(null);
+      setFeedback(
+        gt`Revoked ${cred.secretName} v${cred.version}. Sessions marked terminated: ${result.terminatedSessionsCount}. Reconciliations triggered: ${result.reconciliationTriggeredCount}.`,
+      );
+    } catch {
+      setError(failed);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
-  };
+  }
 
   return (
     <section
       data-testid="org-credential-vault-drawer"
       aria-label={gt`Credential vault`}
-      className="space-y-3 rounded-md border border-border bg-background p-3 text-xs"
+      className="space-y-3 rounded-md border border-border bg-background p-3 text-xs text-foreground"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="space-y-0.5">
-          <h3 className="font-semibold text-foreground">{gt`Hot Credential Rotation & Revocation`}</h3>
-          <p className="text-2xs text-muted-foreground">
-            {gt`Metadata and SHA-256 fingerprints only. Rotations take effect on the very next call without coordinator restart.`}
-          </p>
-        </div>
-        <label className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-          <input
-            type="checkbox"
+        <h3 className="text-sm font-semibold">{gt`Credential vault`}</h3>
+        <label className="flex items-center gap-2">
+          <Checkbox
             checked={includeRevoked}
+            disabled={!onToggleIncludeRevoked || !!busy}
             data-testid="org-cred-include-revoked"
-            onChange={(event) => onToggleIncludeRevoked?.(event.target.checked)}
+            onCheckedChange={(next) => onToggleIncludeRevoked?.(next)}
           />
-          <span>{gt`Show revoked`}</span>
+          {gt`Show revoked`}
         </label>
       </div>
-
-      <div className="grid grid-cols-1 gap-2 rounded border border-border bg-muted/10 p-2.5 sm:grid-cols-4">
-        <input
-          type="text"
-          value={secretName}
-          onChange={(event) => setSecretName(event.target.value)}
-          placeholder={gt`Secret name (e.g. GITHUB_TOKEN)`}
-          data-testid="org-cred-secret-name"
-          className="rounded border border-border bg-background px-2 py-1 font-mono text-2xs"
-        />
-        <input
-          type="text"
-          value={secretMaterialRef}
-          onChange={(event) => setSecretMaterialRef(event.target.value)}
-          placeholder={gt`Secret ref only (e.g. env:GITHUB_TOKEN, file:/path, vault:key)`}
-          aria-label={gt`Secret reference (reference-only, never raw secret)`}
-          data-testid="org-cred-secret-ref"
-          className="rounded border border-border bg-background px-2 py-1 font-mono text-2xs"
-        />
-        <input
-          type="number"
-          min={0}
-          value={gracePeriodMs}
-          onChange={(event) => setGracePeriodMs(event.target.value)}
-          placeholder={gt`Grace ms (0 = immediate)`}
-          data-testid="org-cred-grace-ms"
-          className="rounded border border-border bg-background px-2 py-1 font-mono text-2xs"
-        />
-        <button
-          type="button"
-          disabled={busy || !onRotateCredential}
-          onClick={() => void handleRotate()}
-          data-testid="org-cred-rotate-submit"
-          className="rounded border border-info/50 bg-info/15 px-2.5 py-1 text-2xs font-medium text-info hover:bg-info/25 disabled:opacity-50"
+      {onRotateCredential && (
+        <fieldset
+          disabled={!!busy || !!target}
+          className="min-w-0 space-y-2 rounded-md border border-border bg-muted/20 p-3"
         >
-          {busy ? gt`Rotating…` : gt`Hot rotate secret`}
-        </button>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          type="text"
-          value={revokeReason}
-          onChange={(event) => setRevokeReason(event.target.value)}
-          placeholder={gt`Revocation reason (e.g. suspected exposure)`}
-          data-testid="org-cred-revoke-reason"
-          className="min-w-56 flex-1 rounded border border-border bg-background px-2 py-1 text-2xs"
-        />
-      </div>
-
-      {errorMessage ? (
-        <p data-testid="org-cred-error" className="text-2xs text-destructive">
-          {errorMessage}
-        </p>
-      ) : null}
-      {feedbackMessage ? (
-        <p data-testid="org-cred-feedback" className="text-2xs text-success">
-          {feedbackMessage}
-        </p>
-      ) : null}
-
-      {visibleCredentials.length === 0 ? (
-        <p data-testid="org-cred-empty" className="text-2xs text-muted-foreground">
-          {gt`No credentials registered for this project yet.`}
-        </p>
-      ) : (
-        <div className="space-y-1.5">
-          {visibleCredentials.map((cred) => (
-            <div
-              key={cred.credentialId}
-              data-testid={`org-cred-row-${cred.secretName}-v${cred.version}`}
-              className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-muted/10 px-2.5 py-1.5"
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="grid min-w-0 flex-[1_1_9rem] gap-1">
+              {gt`Credential name`}
+              <Input
+                size="compact"
+                font="mono"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                data-testid="org-cred-secret-name"
+                placeholder={gt`GITHUB_TOKEN`}
+              />
+            </label>
+            <label className="grid min-w-0 flex-[2_1_14rem] gap-1">
+              {gt`Server reference`}
+              <Input
+                type="password"
+                autoComplete="new-password"
+                spellCheck={false}
+                size="compact"
+                font="mono"
+                value={reference}
+                onChange={(e) => setReference(e.target.value)}
+                data-testid="org-cred-secret-ref"
+                placeholder="env:T3_FACTORY_TENANT_SECRET_GH"
+              />
+            </label>
+            <label className="grid min-w-0 flex-[1_1_6rem] gap-1">
+              {gt`Grace (ms)`}
+              <Input
+                size="compact"
+                inputMode="numeric"
+                value={grace}
+                onChange={(e) => setGrace(e.target.value)}
+                data-testid="org-cred-grace-ms"
+              />
+            </label>
+            <Button
+              size="sm"
+              disabled={!!busy || !!target}
+              onClick={() => void rotate()}
+              data-testid="org-cred-rotate-submit"
             >
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono font-semibold text-foreground">{cred.secretName}</span>
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-3xs">
-                  v{cred.version}
-                </span>
-                <span
-                  data-testid={`org-cred-status-${cred.secretName}-v${cred.version}`}
-                  className={`rounded px-1.5 py-0.5 font-mono text-3xs ${
-                    cred.status === "active"
-                      ? "bg-success/15 text-success"
-                      : cred.status === "rotated_grace"
-                        ? "bg-warning/15 text-warning"
-                        : "bg-destructive/15 text-destructive"
-                  }`}
-                >
-                  {cred.status}
-                </span>
-                <span className="font-mono text-3xs text-muted-foreground">
-                  sha256:{shortFingerprint(cred.fingerprintSha256)}
-                </span>
-              </div>
-
-              {cred.status !== "revoked" ? (
-                <button
-                  type="button"
-                  disabled={busy || !onRevokeCredential}
-                  onClick={() => void handleRevoke(cred)}
-                  data-testid={`org-cred-revoke-${cred.secretName}-v${cred.version}`}
-                  className="rounded border border-destructive/40 bg-destructive/10 px-2 py-0.5 text-2xs font-medium text-destructive hover:bg-destructive/20 disabled:opacity-50"
-                >
-                  {gt`Revoke now`}
-                </button>
-              ) : null}
-            </div>
-          ))}
-        </div>
+              {busy === "rotate"
+                ? gt`Saving…`
+                : active
+                  ? gt`Rotate v${active.version}`
+                  : gt`Add or rotate`}
+            </Button>
+          </div>
+          <p className="text-muted-foreground">{gt`Use env:, file: or vault: references only. New calls switch immediately. Zero grace ends previous sessions now.`}</p>
+        </fieldset>
       )}
+      {error && (
+        <p role="alert" data-testid="org-cred-error" className="text-destructive">
+          {error}
+        </p>
+      )}
+      {feedback && (
+        <p role="status" data-testid="org-cred-feedback" className="wrap-anywhere text-success">
+          {feedback}
+        </p>
+      )}
+      {!visible.length && (
+        <p
+          data-testid="org-cred-empty"
+          className="text-muted-foreground"
+        >{gt`No credentials to display in this view.`}</p>
+      )}
+      {visible.map((cred) => {
+        const confirming =
+          target?.credentialId === cred.credentialId && target.status === cred.status;
+        const timestamp = cred.revokedAtMs ?? cred.rotatedAtMs;
+        return (
+          <div
+            key={cred.credentialId}
+            data-testid={`org-cred-row-${cred.secretName}-v${cred.version}`}
+            className="space-y-2 rounded-md border border-border p-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong className="font-mono wrap-anywhere">
+                    {cred.secretName} v{cred.version}
+                  </strong>
+                  <span
+                    data-testid={`org-cred-status-${cred.secretName}-v${cred.version}`}
+                    className={
+                      cred.status === "active"
+                        ? "text-success"
+                        : cred.status === "rotated_grace"
+                          ? "text-warning"
+                          : "text-muted-foreground"
+                    }
+                  >
+                    {cred.status === "active"
+                      ? gt`Active`
+                      : cred.status === "rotated_grace"
+                        ? gt`Grace period`
+                        : gt`Revoked`}
+                  </span>
+                </div>
+                <p className="text-muted-foreground">
+                  <span className="font-mono">{gt`SHA-256 ${cred.fingerprintSha256?.slice(0, 12)}…`}</span>
+                  {timestamp != null &&
+                    (cred.revokedAtMs != null
+                      ? gt` · Revoked ${new Date(timestamp).toLocaleString()}`
+                      : gt` · Rotated ${new Date(timestamp).toLocaleString()}`)}
+                </p>
+              </div>
+              {!confirming && (
+                <div className="flex flex-wrap gap-2">
+                  {cred.status === "active" && onRotateCredential && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!!busy}
+                      onClick={() => {
+                        selectTarget(null);
+                        setName(cred.secretName);
+                        setReference("");
+                        setGrace("0");
+                      }}
+                    >{gt`Rotate`}</Button>
+                  )}
+                  {cred.status !== "revoked" && onRevokeCredential && (
+                    <Button
+                      size="sm"
+                      variant="destructive-outline"
+                      disabled={!!busy}
+                      aria-label={gt`Revoke ${cred.secretName} v${cred.version}`}
+                      onClick={() => {
+                        setReference("");
+                        selectTarget(cred);
+                      }}
+                      data-testid={`org-cred-revoke-${cred.secretName}-v${cred.version}`}
+                    >{gt`Revoke`}</Button>
+                  )}
+                </div>
+              )}
+            </div>
+            {confirming && (
+              <div className="space-y-2 border-t border-border pt-2">
+                <p className="wrap-anywhere">{gt`Revoke only ${cred.secretName} v${cred.version}? This ends its sessions and may block project work. Other versions and the provider key remain unchanged.`}</p>
+                <label className="grid gap-1">
+                  {gt`Audit reason (required, no secrets)`}
+                  <Input
+                    size="compact"
+                    value={reason}
+                    disabled={!!busy}
+                    onChange={(e) => setReason(e.target.value)}
+                    data-testid="org-cred-revoke-reason"
+                  />
+                </label>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!!busy}
+                    onClick={() => selectTarget(null)}
+                  >{gt`Cancel`}</Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={!!busy || !reason.trim()}
+                    data-testid="org-cred-confirm"
+                    onClick={() => void revoke(cred)}
+                  >
+                    {busy === "revoke" ? gt`Revoking…` : gt`Revoke v${cred.version} now`}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
     </section>
   );
 }

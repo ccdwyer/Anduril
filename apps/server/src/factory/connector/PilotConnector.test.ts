@@ -1,10 +1,12 @@
 import { assert, it } from "@effect/vitest";
 import {
+  CriterionId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+  NonNegativeInt,
   ProjectId,
   SteeringAuthorId,
   TrimmedNonEmptyString,
@@ -13,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import { sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
 import {
   layerFromConnector,
   PilotConnectorService,
@@ -119,5 +122,91 @@ it.effect("skips publishPreview whenever verification acceptance is false", () =
       svc.run(validConfig, sampleRequest),
     ).pipe(Effect.provide(layerFromConnector(connector)));
     assert.strictEqual(viaService.status, "blocked");
+  }),
+);
+
+it.effect.each([
+  ["connector", "config"],
+  ["request", "ingestRequest"],
+  ["criterion", "ingestRequest"],
+  ["step", "ingestRequest"],
+  ["digest", "ingestRequest"],
+  ["duplicate", "ingestRequest"],
+  ["head", "prepareWorkspace"],
+  ["build", "prepareWorkspace"],
+  ["run", "runVerification"],
+  ["revision", "runVerification"],
+  ["platform", "runVerification"],
+  ["unexecuted", "runVerification"],
+  ["incomplete", "runVerification"],
+  ["blocked", "runVerification"],
+] as const)("refuses a mismatched %s before publication", ([change, stage]) =>
+  Effect.gen(function* () {
+    let published = false;
+    const next = FactoryIntentRevision.make(1);
+    const count = change === "duplicate" ? 2 : 1;
+    const connector: PilotConnector = {
+      ingestRequest: (_, request) =>
+        Effect.succeed({
+          request:
+            change === "request"
+              ? { ...request, viewers: [SteeringAuthorId.make("other")] }
+              : request,
+          criteria: Array.from(
+            { length: count },
+            () =>
+              ({
+                criterionId: CriterionId.make("header"),
+                requestId: request.requestId,
+                intentRevision: change === "criterion" ? next : request.intentRevision,
+                title: request.pmRequestText,
+                expectationText: request.pmRequestText,
+                textSha256: sha256Hex(change === "digest" ? "other" : request.pmRequestText),
+                platform: change === "platform" ? "ios" : "web",
+                scopeStepIds: [change === "step" ? FactoryStepId.make("other") : request.stepId],
+                createdAtMs: NonNegativeInt.make(0),
+              }) as const,
+          ),
+          diagnostics: [],
+        }),
+      prepareWorkspace: () =>
+        Effect.succeed({
+          repoPath: "fixture://repo",
+          headRevision: change === "head" ? "different" : sampleRequest.headRevision,
+          buildId: change === "build" ? "different" : sampleRequest.buildId,
+          diagnostics: [],
+        }),
+      runVerification: () =>
+        Effect.succeed({
+          acceptance: {
+            requestId: sampleRequest.requestId,
+            runId: change === "run" ? FactoryRunId.make("other") : sampleRequest.runId,
+            intentRevision: change === "revision" ? next : sampleRequest.intentRevision,
+            accepted: true,
+            accounting: {
+              total: change === "incomplete" ? 2 : count,
+              executed: change === "unexecuted" ? 0 : count,
+              passed: count,
+              failed: 0,
+              blocked: 0,
+              excepted: 0,
+            },
+            blockingReasons: change === "blocked" ? ["No proof"] : [],
+          },
+          diagnostics: [],
+        }),
+      publishPreview: () =>
+        Effect.sync(() => {
+          published = true;
+          return { previewCards: [], diagnostics: [] };
+        }),
+    };
+    const config =
+      change === "connector"
+        ? { ...validConfig, connectorId: TrimmedNonEmptyString.make("another") }
+        : validConfig;
+    const error = yield* Effect.flip(runPilotConnectorPipeline(connector, config, sampleRequest));
+    assert.strictEqual(error.stage, stage);
+    assert.isFalse(published);
   }),
 );

@@ -8,6 +8,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { FactoryBuilderConfig } from "./BuilderIsolation.ts";
 import { type FactoryLaunchRole, launchRole } from "./ThreadRoles.ts";
 
+/** A builder turn runs only on a reserved, metered dispatch; anything else would be unpriced. */
+export const BUILDER_UNMETERED_TURN =
+  "Factory did not start this turn on a builder thread, because no factory dispatch reserved and priced it. The step's next dispatch carries the work.";
+
 /** Harnesses whose adapters apply the builder environment and launch; any other refuses a builder. */
 export const BUILDER_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent"]);
 

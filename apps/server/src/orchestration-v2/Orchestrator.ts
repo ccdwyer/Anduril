@@ -183,7 +183,13 @@ import {
   type GuestShareCommand,
 } from "./GuestShareDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
-import { isBuilderThread } from "../factory/builder/BuilderSessions.ts";
+import { BUILDER_UNMETERED_TURN, isBuilderThread } from "../factory/builder/BuilderSessions.ts";
+import { isMeteredRun, reservedDispatch } from "../factory/execution/DispatchIdentity.ts";
+import {
+  factoryWorkDeleteRefusal,
+  openFactoryWorkOf,
+} from "../factory/execution/FactoryThreadGuards.ts";
+import { factoryArchiveRefusal } from "../factory/concurrency/FactoryArchiveGuard.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -242,6 +248,7 @@ import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import {
+  factoryContinuationAttemptOf,
   factorySteerDelivery,
   isFactorySteerMessage,
 } from "../factory/steering/SteeringMessageIds.ts";
@@ -1813,6 +1820,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.provideService(SqlClient.SqlClient, factoryDatabase),
           ),
     );
+  // Builder containment: a run the server or a provider starts on a builder thread is one Factory
+  // reserved and priced. Runs are created only in dispatchMessage, so a message a command makes for
+  // itself (a pull-request watch wake, an answer, idle compaction) is held to this too.
+  const unmeteredBuilderTurn = Effect.fn("Orchestrator.unmeteredBuilderTurn")(
+    function* (
+      command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+      projectId: string,
+    ) {
+      // A person's or an agent's own send is the client and MCP gates' to judge.
+      if (command.creationSource !== "provider" && command.creationSource !== "server")
+        return false;
+      if (!(yield* factoryOn) || !(yield* isBuilderThread(command.threadId))) return false;
+      // A steer joins the open turn its dispatch already priced; one that cannot is refused later.
+      if (isFactorySteerMessage(command.messageId) && command.dispatchMode.type === "steer_active")
+        return false;
+      // Charged to the corrected step's or the restarted run's dispatch; the send gate prices both.
+      if (factoryContinuationAttemptOf(command.messageId) !== null) return false;
+      const continued = command.restartContinuationOfRunId;
+      if (
+        continued !== undefined &&
+        (yield* isMeteredRun(factoryDatabase, projectId, command.threadId, continued))
+      )
+        return false;
+      const reserved = yield* reservedDispatch(
+        factoryDatabase,
+        projectId,
+        command.messageId,
+        command.threadId,
+      );
+      return reserved === undefined;
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(SqlClient.SqlClient, factoryDatabase),
+        // An unreadable check refuses, like the send gate.
+        Effect.orElseSucceed(() => true),
+      ),
+  );
   const projects = yield* ProjectStore.ProjectStoreV2;
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
@@ -3833,9 +3878,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const unread = turnItems.filter(
       (item) =>
         item.type === "user_message" &&
-        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
-        // B1 Steering: routing owns an unread factory steer's fallback.
-        !isFactorySteerMessage(item.messageId),
+        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
     );
     if (unread.length === 0) return;
     const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
@@ -3858,8 +3901,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
+      // B1 Steering: routing owns an unread factory steer's fallback, so its item only ends here.
+      const factorySteer = item.type === "user_message" && isFactorySteerMessage(item.messageId);
       // Stop drops a steer it reached; say so, as the adapter does for steers it still held.
-      if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) {
+      if (factorySteer || (yield* projectionStore.hasRunInterruptRequest(threadId, run.id))) {
         const now = yield* DateTime.now;
         yield* writeSystemEvents([
           {
@@ -3871,35 +3916,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: { ...item, status: "cancelled" as const, completedAt: now, updatedAt: now },
           },
-          {
-            type: "turn-item.updated",
-            threadId,
-            runId: run.id,
-            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: {
-              id: idAllocator.derive.runSignalTurnItem({
-                runId: run.id,
-                signal: `unread-steer:${message.id}`,
-              }),
-              threadId,
-              runId: run.id,
-              nodeId: item.nodeId,
-              providerThreadId: item.providerThreadId ?? null,
-              providerTurnId: item.providerTurnId ?? null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: item.ordinal,
-              type: "system_notice" as const,
-              status: "completed" as const,
-              title: "Steer delivery not confirmed",
-              message: `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${message.text}"`,
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-            },
-          },
+          ...(factorySteer
+            ? []
+            : [
+                {
+                  type: "turn-item.updated" as const,
+                  threadId,
+                  runId: run.id,
+                  ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+                  providerInstanceId: run.providerInstanceId,
+                  occurredAt: now,
+                  payload: {
+                    id: idAllocator.derive.runSignalTurnItem({
+                      runId: run.id,
+                      signal: `unread-steer:${message.id}`,
+                    }),
+                    threadId,
+                    runId: run.id,
+                    nodeId: item.nodeId,
+                    providerThreadId: item.providerThreadId ?? null,
+                    providerTurnId: item.providerTurnId ?? null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: item.ordinal,
+                    type: "system_notice" as const,
+                    status: "completed" as const,
+                    title: "Steer delivery not confirmed",
+                    message: `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${message.text}"`,
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                  },
+                },
+              ]),
         ]);
         continue;
       }
@@ -4550,14 +4599,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
           ),
         );
-      const { others = [], wake, ...primary } = command;
+      // A builder takes no watch wakes, so a watch set before that rule ends at its next read.
+      const builder =
+        (yield* factoryOn) &&
+        (yield* isBuilderThread(command.threadId).pipe(
+          Effect.provideService(SqlClient.SqlClient, factoryDatabase),
+        ));
+      const { others = [], wake: sent, ...primary } = command;
+      const wake = builder ? undefined : sent;
+      const ended = <Entry extends { readonly watch: ThreadPullRequestWatch | null }>(
+        entry: Entry,
+      ) =>
+        builder && entry.watch !== null
+          ? { ...entry, watch: null, endedWatch: entry.watch }
+          : entry;
       const entries = [
-        { ...primary, includesRemarks: wake?.includesRemarks },
+        { ...ended(primary), includesRemarks: wake?.includesRemarks },
         ...others.map((other) => ({
           type: primary.type,
           commandId: primary.commandId,
           threadId: primary.threadId,
-          ...other,
+          ...ended(other),
         })),
       ].map((entry) => {
         const key = normalizeThreadPullRequestKey(entry);
@@ -7802,6 +7864,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    if (yield* unmeteredBuilderTurn(command, projection.thread.projectId)) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: BUILDER_UNMETERED_TURN,
+      });
+    }
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
@@ -17215,6 +17284,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return { events: [], effects: [] };
           }
         }
+        // A builder mid-step keeps its thread until the step ends; stock threads read no factory work.
+        for (const threadId of [command.threadId, ...cascadeIds]) {
+          const { thread } = yield* projectionStore
+            .getThreadRecords(threadId, [])
+            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+          const request = yield* openFactoryWorkOf(threadId, thread.worktreePath).pipe(
+            Effect.provideService(SqlClient.SqlClient, factoryDatabase),
+          );
+          if (Option.isSome(request)) {
+            return yield* new OrchestratorCommandRejectedError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: factoryWorkDeleteRefusal(request.value),
+            });
+          }
+        }
         // The dispatch wrapper holds each cascaded thread's lock, so none can commit after this plan.
         const plans = [
           yield* planDeletion(command),
@@ -17244,6 +17329,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       case "thread.archive":
       case "thread.unarchive": {
+        // A builder mid-step keeps its thread visible until the step ends, as delete does.
+        if (command.type === "thread.archive") {
+          const { thread } = yield* projectionStore
+            .getThreadRecords(command.threadId, [])
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+              ),
+            );
+          const refusal = yield* factoryArchiveRefusal(command.threadId, thread.worktreePath).pipe(
+            Effect.provideService(SqlClient.SqlClient, factoryDatabase),
+          );
+          if (Option.isSome(refusal)) {
+            return yield* new OrchestratorCommandRejectedError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: refusal.value,
+            });
+          }
+        }
         const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;
         yield* dispatchThreadMutation(command, events, effects);
         // Unarchive restores the side chats this parent's archive took, not ones archived before it.
@@ -17293,7 +17398,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pull-request-link.sync":
       case "thread.issue.link":
       case "thread.issue.unlink":
-      case "thread.pull-request.watch":
       case "thread.pull-request.sync":
       case "thread.title.regeneration.complete":
       case "thread.workspace.move":
@@ -17301,6 +17405,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.interaction-mode.set":
       case "thread.model-selection.set":
       case "provider.switch":
+        yield* dispatchThreadMutation(command, events, effects);
+        break;
+      case "thread.pull-request.watch":
+        // A watch wakes its thread with unpriced turns; a builder may still stop one.
+        if (
+          command.watching &&
+          (yield* factoryOn) &&
+          (yield* isBuilderThread(command.threadId).pipe(
+            Effect.provideService(SqlClient.SqlClient, factoryDatabase),
+          ))
+        )
+          return yield* new OrchestratorCommandRejectedError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause:
+              "A factory builder thread cannot watch a pull request: each wake would be a turn Factory did not price.",
+          });
         yield* dispatchThreadMutation(command, events, effects);
         break;
       case "thread.metadata.update": {

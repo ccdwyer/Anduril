@@ -89,6 +89,29 @@ it.effect(
       assert.strictEqual(parsed.expiresAtMs, 1_700_003_600_000);
       assert.strictEqual(parsed.provenance, "eas_device_build");
       assert.strictEqual(parsed.deviceInstallVerified, false);
+
+      const accepted = eas.recordsByReadbackKey().get(readbackKey);
+      if (!accepted) throw new Error("Expected an accepted build");
+      for (const patch of [
+        { readbackKey: computeEasReadbackKey("different-effect") },
+        { kind: "eas_compatible_update" },
+        { provenance: "ios_simulator_build" },
+        { runtimeVersion: "2.0.0" },
+        { installableBinaryId: "sim-binary-001" },
+        { installableBinaryId: "another-device-build" },
+        { previewUrl: "https://expo.dev/projects/demo/builds/wrong" },
+      ] as const) {
+        const record = { ...accepted, ...patch };
+        const { submitHandler } = yield* registerEasPreviewSenders({
+          ...eas.transport,
+          submitBuild: () => Effect.succeed({ _tag: "Confirmed", record }),
+          lookupByReadbackKey: () => Effect.succeed({ _tag: "Found", record }),
+        });
+        assert.deepStrictEqual(yield* submitHandler.readback(effect), { _tag: "Unknown" });
+        const mismatch = yield* Effect.flip(submitHandler.send(effect));
+        assert.strictEqual(mismatch.operation, "preview.eas.receipt_mismatch");
+      }
+      assert.strictEqual(eas.submissionCount(readbackKey), 1);
     }).pipe(Effect.provideService(OutboundSenderRegistryPort, makeFakeOutboundSenderRegistry())),
 );
 
@@ -97,7 +120,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const clean = yield* sanitizeEasPreviewUrl(
-        "https://user:cleartext@expo.dev/accounts/org/projects/app/builds/1?install=internal&password=secret&token=tok",
+        "https://user:cleartext@expo.dev/accounts/org/projects/app/builds/1?install=internal&password=secret&token=tok&signature=123#secret",
       );
       assert.strictEqual(
         clean,
@@ -107,6 +130,11 @@ it.effect(
       assert.notInclude(clean, "secret");
       assert.notInclude(clean, "tok");
 
+      for (const url of ["http://expo.dev/builds/1", "https://expo.dev.example.com/?secret=test"]) {
+        const error = yield* Effect.flip(sanitizeEasPreviewUrl(url));
+        assert.strictEqual(error.operation, "preview.eas.invalid_url");
+        assert.notInclude(String(error.cause), url);
+      }
       const invalid = yield* Effect.flip(sanitizeEasPreviewUrl("file:///etc/passwd"));
       assert.strictEqual(invalid.operation, "preview.eas.invalid_url");
     }),

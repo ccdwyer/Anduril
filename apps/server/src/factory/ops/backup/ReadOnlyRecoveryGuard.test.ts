@@ -4,6 +4,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
 import { ReadOnlyRecoveryGuardPort } from "../../e/ports/ReadOnlyRecoveryGuardPort.ts";
@@ -16,6 +17,110 @@ import {
 } from "./ReadOnlyRecoveryGuard.ts";
 
 describe("ReadOnlyRecoveryGuard", () => {
+  it.effect.each(["manual", "readback"] as const)(
+    "keeps recovery locked until reconciliation is audited (%s)",
+    (method) => {
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const audit = auditLogLayer.pipe(Layer.provideMerge(sqlite));
+      const services = Layer.mergeAll(recoveryGuardLayer, reconcilerLayer).pipe(
+        Layer.provideMerge(audit),
+      );
+      return Effect.gen(function* () {
+        yield* runComplianceMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const guard = yield* ReadOnlyRecoveryGuardPort;
+        const reconciler = yield* ReadOnlyRecoveryReconciler;
+        const auditLog = yield* AuditLogPort;
+        const requestId = FactoryRequestId.make("req-audit");
+        yield* reconciler.enqueuePostSnapshotEffects({
+          backupId: BackupId.make("backup-audit"),
+          effects: [{ requestId, effectKey: "revert:42", readbackCapable: method === "readback" }],
+        });
+        yield* sql`CREATE TRIGGER reject_audit BEFORE INSERT ON factory_audit_log
+          BEGIN SELECT RAISE(ABORT, 'audit failed'); END`;
+        const reconcile =
+          method === "manual"
+            ? guard.reconcileRequestManual({
+                requestId,
+                actorId: SteeringAuthorId.make("operator"),
+                note: "checked receipt",
+              })
+            : reconciler
+                .reconcileReadbackCapable(() =>
+                  Effect.succeed({
+                    reconciled: true,
+                    status: "confirmed_sent",
+                    note: "checked receipt",
+                  }),
+                )
+                .pipe(Effect.map((res) => res.recovery));
+        const failure = yield* Effect.flip(reconcile);
+        assert.strictEqual(failure.reason, "store");
+        assert.isFalse((yield* guard.assertWriteAllowed(requestId)).allowed);
+        assert.deepStrictEqual((yield* guard.getRecoveryStatus()).pendingReconciliationRequestIds, [
+          requestId,
+        ]);
+        yield* sql`DROP TRIGGER reject_audit`;
+        assert.strictEqual((yield* reconcile).mode, "normal");
+        assert.lengthOf(yield* auditLog.query({ category: "restore" }), 2);
+        assert.isTrue((yield* auditLog.verifyHashChain()).valid);
+      }).pipe(Effect.provide(services));
+    },
+  );
+
+  it.effect.each(["same tick", "manual lock", "manual first", "missing blobs"] as const)(
+    "preserves recovery barriers when re-enqueuing effects (%s)",
+    (variant) => {
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const services = Layer.mergeAll(recoveryGuardLayer, reconcilerLayer).pipe(
+        Layer.provideMerge(sqlite),
+      );
+      return Effect.gen(function* () {
+        yield* runComplianceMigrations();
+        const guard = yield* ReadOnlyRecoveryGuardPort;
+        const reconciler = yield* ReadOnlyRecoveryReconciler;
+        const requestId = FactoryRequestId.make("req-rollback");
+        const backupId = BackupId.make("backup-retry");
+        const effectKey = variant.startsWith("manual")
+          ? `restore-pending:${requestId}`
+          : "pr_merge:42";
+        const batch = {
+          backupId,
+          effects: [{ requestId, effectKey, readbackCapable: true }],
+          enteredAtMs: 1000,
+        };
+        if (variant === "missing blobs") {
+          yield* guard.enterReadOnlyRecovery({
+            backupId,
+            pendingRequestIds: [],
+            missingBlobCount: 2,
+          });
+        }
+        if (variant === "manual first") {
+          yield* guard.enterReadOnlyRecovery({ backupId, pendingRequestIds: [requestId] });
+        }
+        yield* reconciler.enqueuePostSnapshotEffects(batch);
+        if (variant === "manual lock") {
+          yield* guard.enterReadOnlyRecovery({ backupId, pendingRequestIds: [requestId] });
+        }
+        const result = yield* reconciler.reconcileReadbackCapable(() =>
+          Effect.gen(function* () {
+            if (variant === "same tick") yield* reconciler.enqueuePostSnapshotEffects(batch);
+            return { reconciled: true, status: "confirmed_sent" as const, note: "earlier receipt" };
+          }),
+        );
+        assert.isFalse((yield* guard.assertWriteAllowed(requestId)).allowed);
+        if (variant === "missing blobs") {
+          assert.strictEqual(result.recovery.missingBlobCount, 2);
+          assert.deepStrictEqual(result.reconciledEffectKeys, [effectKey]);
+        } else {
+          assert.deepStrictEqual(result.reconciledEffectKeys, []);
+          assert.deepStrictEqual(result.recovery.pendingReconciliationRequestIds, [requestId]);
+        }
+      }).pipe(Effect.provide(services));
+    },
+  );
+
   it.effect(
     "enforces F4 read_only_recovery, auto-reconciles only readback-capable effects, and keeps non-readback requests locked until manual reconciliation",
     () => {
@@ -109,6 +214,36 @@ describe("ReadOnlyRecoveryGuard", () => {
         const restoreEvents = yield* auditLog.query({ category: "restore" });
         assert.strictEqual(restoreEvents.length, 3);
         assert.isTrue((yield* auditLog.verifyHashChain()).valid);
+
+        const effect = {
+          requestId: reqReadback,
+          effectKey: "pr_create:req-1",
+          readbackCapable: true,
+        };
+        yield* reconciler.enqueuePostSnapshotEffects({
+          backupId,
+          effects: [effect],
+          enteredAtMs: 4000,
+        });
+        const stale = yield* reconciler.reconcileReadbackCapable(
+          () =>
+            Effect.gen(function* () {
+              yield* reconciler.enqueuePostSnapshotEffects({
+                backupId: BackupId.make("new-backup"),
+                effects: [effect],
+                enteredAtMs: 5000,
+              });
+              return {
+                reconciled: true,
+                status: "confirmed_sent" as const,
+                note: "Earlier receipt",
+              };
+            }),
+          4500,
+        );
+        assert.deepStrictEqual(stale.reconciledEffectKeys, []);
+        assert.deepStrictEqual(stale.indeterminateEffectKeys, [effect.effectKey]);
+        assert.isFalse((yield* guard.assertWriteAllowed(reqReadback)).allowed);
       }).pipe(Effect.provide(testLayer));
     },
   );

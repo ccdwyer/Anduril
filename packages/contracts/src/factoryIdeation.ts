@@ -65,11 +65,21 @@ export const FactoryIdeationErrorReason = Schema.Literals([
 ]);
 export type FactoryIdeationErrorReason = typeof FactoryIdeationErrorReason.Type;
 
+/** The chat was created while Factory was stopped, so it can never be queued. */
+export const FactoryIdeationStoppedChat = Schema.Struct({
+  /** Factory's mode now: `open` once the stop has been lifted. */
+  mode: Schema.Literals(["open", "drain", "freeze"]),
+  /** Who set the stop that is still in force; null once lifted. */
+  setBy: Schema.NullOr(Schema.String),
+});
+export type FactoryIdeationStoppedChat = typeof FactoryIdeationStoppedChat.Type;
+
 export class FactoryIdeationError extends Schema.TaggedError<FactoryIdeationError>()(
   "FactoryIdeationError",
   {
     reason: FactoryIdeationErrorReason,
     message: Schema.String,
+    stoppedChat: Schema.optionalKey(FactoryIdeationStoppedChat),
   },
 ) {}
 
@@ -130,6 +140,8 @@ export const FactoryIdeationEngineerNoteView = Schema.Struct({
 export type FactoryIdeationEngineerNoteView = typeof FactoryIdeationEngineerNoteView.Type;
 
 export const FactoryIdeationScenarioCriterionView = Schema.Struct({
+  platform: Schema.optional(Schema.Literals(["web", "ios", "android"])),
+  stepId: Schema.optional(Schema.String),
   criterionId: Schema.String,
   title: Schema.String,
   setup: Schema.String,
@@ -247,6 +259,9 @@ export const FactoryIdeationGetSessionResult = Schema.Struct({
 export type FactoryIdeationGetSessionResult = typeof FactoryIdeationGetSessionResult.Type;
 
 export const FactoryIdeationStartSessionInput = Schema.Struct({
+  brief: Schema.optional(Schema.String),
+  platform: Schema.optional(Schema.Literals(["web", "ios", "android"])),
+  reviseFrom: Schema.optional(Schema.String),
   sessionId: Schema.optional(Schema.String),
   projectId: Schema.String,
   requestId: Schema.String,
@@ -289,6 +304,16 @@ export const FactoryIdeationOverrideAnswerResult = Schema.Struct({
 });
 export type FactoryIdeationOverrideAnswerResult = typeof FactoryIdeationOverrideAnswerResult.Type;
 
+/** The criterion a PM saw for a guided visible change, as the server would freeze it. */
+export const FactoryIdeationShownCriterion = Schema.Struct({
+  platform: Schema.Literals(["web", "ios", "android"]),
+  title: Schema.String,
+  /** Omitted by older clients, which only show the start-screen text check. */
+  steps: Schema.optional(Schema.Array(Schema.String)),
+  expectedObservations: Schema.Array(Schema.String),
+});
+export type FactoryIdeationShownCriterion = typeof FactoryIdeationShownCriterion.Type;
+
 export const FactoryIdeationAcceptVersionInput = Schema.Struct({
   sessionId: Schema.String,
   stage: FactoryIdeationStage,
@@ -296,6 +321,8 @@ export const FactoryIdeationAcceptVersionInput = Schema.Struct({
   nextStage: Schema.optional(FactoryIdeationStage),
   carryRecommended: Schema.optional(Schema.Boolean),
   nowMs: Schema.optional(Schema.Number),
+  /** Guided visible change only: accept and freeze in one step, refused unless it matches. */
+  shownCriterion: Schema.optional(FactoryIdeationShownCriterion),
 });
 export type FactoryIdeationAcceptVersionInput = typeof FactoryIdeationAcceptVersionInput.Type;
 
@@ -378,3 +405,45 @@ export const FactoryIdeationListScreenshotAnnotationsResult = Schema.Struct({
 });
 export type FactoryIdeationListScreenshotAnnotationsResult =
   typeof FactoryIdeationListScreenshotAnnotationsResult.Type;
+
+/**
+ * The short path's one check: text on the start screen, or (web only) text that appears after
+ * clicking a button, optionally still there after a reload. A typed answer is one line, so the
+ * action form is stored as three lines. The frozen wording must match the web verifier's
+ * `parseButtonAction` grammar; a server test feeds it through that parser.
+ */
+export interface FactoryVisibleCheck {
+  readonly text: string;
+  readonly action?: { readonly button: string; readonly reload: boolean };
+}
+
+const plainLine = (text: string) => !!text && text.length <= 256 && !/["\\\r\n]/.test(text);
+
+export const encodeVisibleAnswer = ({ text, action }: FactoryVisibleCheck) =>
+  action ? [text, action.button, action.reload ? "reload" : ""].join("\n") : text;
+
+export function decodeVisibleAnswer(answer: string): FactoryVisibleCheck | null {
+  const [text = "", button, reload, ...rest] = answer.split("\n").map((line) => line.trim());
+  if (!plainLine(text) || rest.length) return null;
+  if (button === undefined) return { text };
+  if (!plainLine(button) || (reload !== undefined && reload !== "" && reload !== "reload"))
+    return null;
+  return { text, action: { button, reload: reload === "reload" } };
+}
+
+export function visibleCriterion({ text, action }: FactoryVisibleCheck) {
+  return action
+    ? {
+        steps: [`Click "${action.button}".`],
+        expectedObservations: [
+          `After clicking "${action.button}", the page shows "${text}"${action.reload ? " and still shows it after reload" : ""}.`,
+        ],
+      }
+    : { steps: ["Inspect the start screen."], expectedObservations: [`Displays "${text}"`] };
+}
+
+/** Deterministic and deliberately broad: a match only preselects the action shape. */
+export const briefNamesAction = (brief: string) =>
+  /\b(?:tap|taps|tapped|tapping|click|clicks|clicked|clicking|press|presses|pressed|pressing|submit|submits|submitted|submitting|save|saves|saving|reload|reloads|reloading|refresh|refreshes|after)\b/i.test(
+    brief,
+  );

@@ -4,9 +4,8 @@ import {
   type ManagedPromptTemplateId,
   ProjectId,
   type PromptRunPin,
-  type PromptTemplateVersionRecord,
+  PromptTemplateVersionRecord,
   type Sha256Hex,
-  SteeringAuthorId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -21,6 +20,7 @@ import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePo
 import {
   contentHash,
   getRegisteredTemplate,
+  hasInvalidVariables,
   listRegisteredTemplates,
 } from "../../steering/templates/promptTemplates.ts";
 import { registerB2PromptTemplates } from "../../verification/templates/b2Templates.ts";
@@ -58,16 +58,32 @@ interface RunPinRow {
   readonly pinned_at_ms: number;
 }
 
-const rowToTemplateRecord = (row: TemplateVersionRow): PromptTemplateVersionRecord => ({
-  projectId: ProjectId.make(row.project_id),
-  templateId: row.template_id,
-  version: row.version,
-  body: TrimmedNonEmptyString.make(row.body),
-  contentSha256: row.content_sha256 as Sha256Hex,
-  authorId: SteeringAuthorId.make(row.author_id),
-  createdAtMs: row.created_at_ms,
-  ...(row.note !== null ? { note: row.note } : {}),
-});
+const isTemplateRecord = Schema.is(PromptTemplateVersionRecord);
+const rowToTemplateRecord = (row: TemplateVersionRow) => {
+  const record = {
+    projectId: row.project_id,
+    templateId: row.template_id,
+    version: row.version,
+    body: row.body,
+    contentSha256: row.content_sha256,
+    authorId: row.author_id,
+    createdAtMs: row.created_at_ms,
+    ...(row.note !== null ? { note: row.note } : {}),
+  };
+  if (
+    !isTemplateRecord(record) ||
+    sha256Hex(record.body) !== record.contentSha256 ||
+    hasInvalidVariables(record.body)
+  ) {
+    return Effect.fail(
+      new FactoryTemplateError({
+        reason: "version_conflict",
+        message: `Cannot verify ${row.template_id}@${row.version}. Review its content and variables before pinning.`,
+      }),
+    );
+  }
+  return Effect.succeed(record);
+};
 
 const rowToRunPin = (row: RunPinRow): PromptRunPin => ({
   runId: FactoryRunId.make(row.run_id),
@@ -94,7 +110,7 @@ const mapTemplateStoreError =
     }
     return new FactoryTemplateError({
       reason: "store",
-      message: `${operation} failed: ${text}`,
+      message: `${operation} failed. Check the template store and retry.`,
     });
   };
 
@@ -133,7 +149,7 @@ const make = Effect.fn("PromptTemplateStore.make")(function* (
             ORDER BY version ASC
           `;
 
-      return rows.map(rowToTemplateRecord);
+      return yield* Effect.forEach(rows, rowToTemplateRecord);
     },
     Effect.mapError(mapTemplateStoreError("List prompt template versions")),
   );
@@ -150,7 +166,7 @@ const make = Effect.fn("PromptTemplateStore.make")(function* (
       LIMIT 1
     `.pipe(Effect.mapError(mapTemplateStoreError("Get prompt template version")));
 
-    return rows[0] !== undefined ? Option.some(rowToTemplateRecord(rows[0])) : Option.none();
+    return rows[0] !== undefined ? Option.some(yield* rowToTemplateRecord(rows[0])) : Option.none();
   });
 
   const getLatestVersion: PromptTemplateStorePort["Service"]["getLatestVersion"] = Effect.fn(
@@ -167,20 +183,28 @@ const make = Effect.fn("PromptTemplateStore.make")(function* (
         .resolveOverride(projectId, "prompt_template", templateId)
         .pipe(Effect.mapError(mapTemplateStoreError("Resolve canary prompt template override")));
       if (Option.isSome(overrideOpt)) {
-        const overrideRows = yield* sql<TemplateVersionRow>`
-          SELECT project_id, template_id, version, body, content_sha256, author_id, note, created_at_ms
-          FROM factory_prompt_template_versions
-          WHERE project_id = ${projectId}
-            AND template_id = ${templateId}
-            AND version = ${overrideOpt.value.version}
-          LIMIT 1
-        `.pipe(Effect.mapError(mapTemplateStoreError("Get canary prompt template version")));
-        if (overrideRows[0] !== undefined) {
-          return Option.some(rowToTemplateRecord(overrideRows[0]));
+        const override = overrideOpt.value;
+        const builtIn = getRegisteredTemplate(`${templateId}@${override.version}`);
+        const custom = builtIn
+          ? Option.none()
+          : yield* getVersion(projectId, templateId, override.version);
+        const digest = builtIn
+          ? contentHash(builtIn)
+          : Option.isSome(custom)
+            ? custom.value.contentSha256
+            : undefined;
+        if (
+          override.canaryProjectId !== projectId ||
+          override.targetKind !== "prompt_template" ||
+          override.targetRef !== templateId ||
+          digest !== override.contentSha256
+        ) {
+          return yield* new FactoryTemplateError({
+            reason: "version_conflict",
+            message: `Cannot verify the canary pin for ${templateId}@${override.version}. Review the rollout before retrying.`,
+          });
         }
-        if (overrideOpt.value.version === 1) {
-          return Option.none();
-        }
+        return custom;
       }
     }
 
@@ -192,7 +216,7 @@ const make = Effect.fn("PromptTemplateStore.make")(function* (
       LIMIT 1
     `.pipe(Effect.mapError(mapTemplateStoreError("Get latest prompt template version")));
 
-    return rows[0] !== undefined ? Option.some(rowToTemplateRecord(rows[0])) : Option.none();
+    return rows[0] !== undefined ? Option.some(yield* rowToTemplateRecord(rows[0])) : Option.none();
   });
 
   const createVersion: PromptTemplateStorePort["Service"]["createVersion"] = Effect.fn(
@@ -203,6 +227,13 @@ const make = Effect.fn("PromptTemplateStore.make")(function* (
       return yield* new FactoryTemplateError({
         reason: "invalid_input",
         message: "Prompt template body must be non-empty.",
+      });
+    }
+
+    if (hasInvalidVariables(body)) {
+      return yield* new FactoryTemplateError({
+        reason: "invalid_input",
+        message: "Use {{name}} with letters, digits or underscores. Prototype keys are reserved.",
       });
     }
 
@@ -220,7 +251,25 @@ const make = Effect.fn("PromptTemplateStore.make")(function* (
           `;
           // S3-16: Start custom template versions at max(builtInVersion) + 1 so built-in @1 is NEVER shadowed!
           const builtInFloor = maxBuiltInVersionFor(input.templateId);
-          const nextVersion = Math.max(latestRows[0]?.max_version ?? 0, builtInFloor) + 1;
+          const latest = Math.max(latestRows[0]?.max_version ?? 0, builtInFloor);
+          if (input.expectedBaseVersion !== undefined && input.expectedBaseVersion !== latest) {
+            if (input.expectedBaseVersion + 1 === latest) {
+              const current = yield* getVersion(input.projectId, input.templateId, latest);
+              if (
+                Option.isSome(current) &&
+                current.value.authorId === input.authorId &&
+                current.value.contentSha256 === digest &&
+                current.value.note === input.note
+              )
+                return current.value;
+            }
+            return yield* new FactoryTemplateError({
+              reason: "version_conflict",
+              message:
+                "The template changed. Compare your edits with the latest version before saving.",
+            });
+          }
+          const nextVersion = latest + 1;
 
           yield* sql`
             INSERT INTO factory_prompt_template_versions (
@@ -281,7 +330,19 @@ const make = Effect.fn("PromptTemplateStore.make")(function* (
             ORDER BY template_id ASC
           `;
           if (existingRows.length > 0) {
-            return existingRows.map(rowToRunPin);
+            if (
+              existingRows.length !== requestedByTemplate.size ||
+              existingRows.some(
+                (row) =>
+                  row.project_id !== input.projectId ||
+                  requestedByTemplate.get(row.template_id) !== row.version,
+              )
+            ) {
+              return yield* new FactoryTemplateError({
+                reason: "version_conflict",
+                message: "This run already has different prompt pins. Reload the original run.",
+              });
+            }
           }
 
           const pins: Array<PromptRunPin> = [];
@@ -295,15 +356,8 @@ const make = Effect.fn("PromptTemplateStore.make")(function* (
               builtIn !== undefined ? (contentHash(builtIn) as Sha256Hex) : undefined;
 
             if (resolvedSha === undefined) {
-              const customRows = yield* sql<{ readonly content_sha256: string }>`
-                SELECT content_sha256
-                FROM factory_prompt_template_versions
-                WHERE project_id = ${input.projectId}
-                  AND template_id = ${templateId}
-                  AND version = ${version}
-                LIMIT 1
-              `;
-              resolvedSha = customRows[0]?.content_sha256 as Sha256Hex | undefined;
+              const custom = yield* getVersion(input.projectId, templateId, version);
+              if (Option.isSome(custom)) resolvedSha = custom.value.contentSha256;
             }
 
             if (resolvedSha === undefined) {
@@ -311,6 +365,19 @@ const make = Effect.fn("PromptTemplateStore.make")(function* (
                 reason: "not_found",
                 message: `Prompt template ${templateId}@${version} not found in project ${input.projectId}.`,
               });
+            }
+
+            if (existingRows.length > 0) {
+              if (
+                existingRows.find((row) => row.template_id === templateId)?.content_sha256 !==
+                resolvedSha
+              ) {
+                return yield* new FactoryTemplateError({
+                  reason: "version_conflict",
+                  message: `The recorded digest for ${templateId}@${version} has changed. Stop this run and review the pin.`,
+                });
+              }
+              continue;
             }
 
             yield* sql`
@@ -332,7 +399,7 @@ const make = Effect.fn("PromptTemplateStore.make")(function* (
             });
           }
 
-          return pins;
+          return existingRows.length > 0 ? existingRows.map(rowToRunPin) : pins;
         }),
       )
       .pipe(Effect.mapError(mapTemplateStoreError("Pin prompt templates for run")));

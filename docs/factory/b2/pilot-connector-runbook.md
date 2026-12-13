@@ -55,6 +55,7 @@ Confirm:
 3. **Run isolated verification:**
    - Launch configured verifier plugin(s) through `VerifierLauncher`.
    - Confirm every verification artifact carries all 8 required § 3.7 bindings (`buildId`, `headRevision`, `attemptId`, `criterionId`, `toolCallId`, `contentSha256`, `intentRevision`, `viewers`) and is stored under `<stateDir>/factory/evidence/<sha256>`.
+   - Read access is checked live: a reader must currently hold a project role that may read evidence, so a member removed later loses access. The connector's `viewers` are also bound as an explicit restriction, so only listed people who still hold a role can read this evidence. Verification run by Factory itself lists the project's members instead; that list is not a restriction, so an owner added later can read the proof.
    - Confirm ambient snapshots (if enabled) remain strictly separate under `<stateDir>/factory/snapshots/` and are tagged `store: "ambient"`.
 4. **Verify derived acceptance & publish preview:**
    - Call `factory.evidence.getRunReport` and verify `acceptance.accepted === true`, `accounting.blocked === 0`, `accounting.failed === 0`.

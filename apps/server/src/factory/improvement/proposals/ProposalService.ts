@@ -12,7 +12,6 @@ import {
   type ProposalTargetKind,
   Sha256Hex,
   SplitManifestId,
-  type SplitManifestView,
   SteeringAuthorId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
@@ -80,7 +79,7 @@ const detectSelfBlessingViolation = (params: {
   readonly title?: string;
   readonly rationale?: string;
   readonly candidatePatchJson: Schema.Json;
-  readonly manifest: SplitManifestView;
+  readonly holdouts: ReadonlySet<string>;
 }): string | null => {
   const targetRef = params.targetRef.normalize("NFKC").trim();
 
@@ -92,20 +91,6 @@ const detectSelfBlessingViolation = (params: {
     return `Proposal targetRef '${targetRef}' targets protected built-in verifier/reviewer prompt template.`;
   }
 
-  const heldOutFixtureIds = new Set<string>([
-    ...params.manifest.heldOutEvalFixtureIds,
-    ...params.manifest.members
-      .filter((member) => member.role === "held_out_eval" && member.entityKind === "fixture")
-      .map((member) => member.entityId),
-  ]);
-
-  const heldOutRunIds = new Set<string>([
-    ...params.manifest.heldOutEvalRunIds,
-    ...params.manifest.members
-      .filter((member) => member.role === "held_out_eval" && member.entityKind === "run")
-      .map((member) => member.entityId),
-  ]);
-
   const patchLeaves = collectJsonStringLeaves(params.candidatePatchJson, "candidatePatchJson");
   const allTextFields = [
     ...(params.title !== undefined ? [{ location: "title", text: params.title }] : []),
@@ -114,25 +99,12 @@ const detectSelfBlessingViolation = (params: {
   ];
 
   // Guard 1: Targeting or referencing ANY held-out fixture OR held-out run across ALL targetKinds.
-  for (const fixtureId of heldOutFixtureIds) {
-    if (matchesIdentifierBoundary(targetRef, fixtureId)) {
-      return `Proposal targetRef '${targetRef}' targets held_out_eval fixture '${fixtureId}'.`;
-    }
-    for (const field of allTextFields) {
-      if (matchesIdentifierBoundary(field.text, fixtureId)) {
-        return `Proposal ${field.location} references held_out_eval fixture '${fixtureId}'.`;
-      }
-    }
-  }
-
-  for (const runId of heldOutRunIds) {
-    if (matchesIdentifierBoundary(targetRef, runId)) {
-      return `Proposal targetRef '${targetRef}' targets held_out_eval run '${runId}'.`;
-    }
-    for (const field of allTextFields) {
-      if (matchesIdentifierBoundary(field.text, runId)) {
-        return `Proposal ${field.location} references held_out_eval run '${runId}'.`;
-      }
+  for (const identifier of params.holdouts) {
+    if (
+      matchesIdentifierBoundary(targetRef, identifier) ||
+      allTextFields.some((field) => matchesIdentifierBoundary(field.text, identifier))
+    ) {
+      return "Proposal references a protected evaluation case. Use only formation data.";
     }
   }
 
@@ -276,6 +248,16 @@ const make = Effect.gen(function* () {
       });
     }
     const manifest = manifestOpt.value;
+    const protectedCases = yield* sql<{ readonly entity_id: string }>`
+      SELECT DISTINCT sm.entity_id FROM factory_eval_split_members sm
+      JOIN factory_eval_split_manifests m ON m.manifest_id = sm.manifest_id
+      WHERE m.project_id = ${input.projectId} AND sm.role = 'held_out_eval'
+    `.pipe(Effect.mapError(mapProposalStoreError("Check project holdouts", input.projectId)));
+    const holdouts = new Set<string>([
+      ...manifest.heldOutEvalRunIds,
+      ...manifest.heldOutEvalFixtureIds,
+      ...protectedCases.map((row) => row.entity_id),
+    ]);
 
     const trimmedTitle =
       input.title !== undefined && input.title.trim().length > 0 ? input.title.trim() : undefined;
@@ -287,7 +269,7 @@ const make = Effect.gen(function* () {
       ...(trimmedTitle !== undefined ? { title: trimmedTitle } : {}),
       ...(input.rationale !== undefined ? { rationale: input.rationale } : {}),
       candidatePatchJson: input.candidatePatchJson,
-      manifest,
+      holdouts,
     });
     if (selfBlessingViolation !== null) {
       return yield* new FactoryImprovementError({

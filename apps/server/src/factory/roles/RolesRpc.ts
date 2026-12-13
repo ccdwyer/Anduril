@@ -1,4 +1,5 @@
 import {
+  AuthOrchestrationOperateScope,
   FactoryRolesError,
   type FactoryRolesListProjectMembersInput,
   type FactoryRolesListProjectMembersResult,
@@ -11,13 +12,26 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
+import { ServerConfig } from "../../config.ts";
+import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import {
+  readMobileVerifier,
+  readMobileVerifierBindings,
+} from "../intake/manual/MobileVerifierReadiness.ts";
+import { makeProofStorageCheck, readProjectSetup } from "./ProjectReadiness.ts";
 import type { C1RpcSession } from "../c1/ports/C1Gateways.ts";
-import { ProjectRolePort, type ProjectRoleError } from "../c1/ports/ProjectRolePort.ts";
-import { ProjectAccessGuard } from "./ProjectAccessGuard.ts";
+import { ProjectRoleError } from "../c1/ports/ProjectRolePort.ts";
+import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
+import { WorkflowExecutionBridge } from "../c2/ports/WorkflowStarterPort.ts";
+import { validateRepository } from "../intake/core/RepositorySetup.ts";
+import { MembershipSession, ProjectRoleStore, roleAllowsAction } from "./ProjectRoleStore.ts";
+import { canSubmitWork, ProjectAccessGuard } from "./ProjectAccessGuard.ts";
 
 /** C1-6 WS RPC handler implementing `FACTORY_ROLES_WS_METHODS` (`whoami`, `listProjectMembers`, `setProjectRole`, `revokeProjectRole`). */
 export class RolesRpc extends Context.Service<
@@ -49,8 +63,18 @@ const mapRoleError = (error: ProjectRoleError): FactoryRolesError =>
   });
 
 const make = Effect.gen(function* () {
-  const roles = yield* ProjectRolePort;
+  const roles = yield* ProjectRoleStore;
   const guard = yield* ProjectAccessGuard;
+  const sql = yield* SqlClient.SqlClient;
+  const workers = yield* WorkerRegistryPort;
+  const checkProofStorage = yield* makeProofStorageCheck;
+  const fs = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
+  const bridge = Option.getOrUndefined(yield* Effect.serviceOption(WorkflowExecutionBridge));
+  const providers = Option.getOrUndefined(yield* Effect.serviceOption(ProviderRegistry));
+  const desktopHost = Option.exists(
+    yield* Effect.serviceOption(ServerConfig),
+    (config) => config.mode === "desktop",
+  );
 
   const whoami: RolesRpc["Service"]["whoami"] = Effect.fn("RolesRpc.whoami")(
     function* (_input, session) {
@@ -62,9 +86,24 @@ const make = Effect.gen(function* () {
       }
       const principalOpt = yield* roles.resolveActor(session).pipe(Effect.mapError(mapRoleError));
       if (Option.isNone(principalOpt)) {
+        const needsOwner = yield* roles.needsInitialOwner().pipe(Effect.mapError(mapRoleError));
+        const claim =
+          needsOwner &&
+          (yield* roles.canClaimInitialOwner(session).pipe(Effect.mapError(mapRoleError)));
+        const refusal = needsOwner ? roles.initialOwnerRefusal() : undefined;
         return yield* new FactoryRolesError({
           reason: "not_found",
-          message: `No project principal registered for subject "${session.subject}".`,
+          ...(needsOwner
+            ? {
+                initialOwnerRequired: true,
+                ...(claim ? { initialOwnerClaim: true } : {}),
+                ...(refusal ? { initialOwnerRefused: true } : {}),
+                ...(desktopHost ? { initialOwnerOnDesktopHost: true } : {}),
+              }
+            : roles.needsSignIn(session)
+              ? { signInRequired: true }
+              : {}),
+          message: refusal ?? "No Factory principal registered for this sign-in.",
         });
       }
       return { principal: principalOpt.value };
@@ -74,21 +113,166 @@ const make = Effect.gen(function* () {
   const listProjectMembers: RolesRpc["Service"]["listProjectMembers"] = Effect.fn(
     "RolesRpc.listProjectMembers",
   )(function* (input, session) {
-    yield* guard.assertProjectAccess(session, input.projectId, "read_request");
+    const checkMember = Effect.gen(function* () {
+      const principal = yield* guard.assertProjectAccess(session, input.projectId, "read_request");
+      if (
+        (input.readinessFor !== undefined && input.readinessFor !== principal.actorId) ||
+        (input.submissionFor !== undefined && input.submissionFor !== principal.actorId)
+      )
+        return yield* new ProjectRoleError({
+          reason: "not_permitted",
+          message: "The signed-in project member changed. Refresh project access.",
+        });
+      return principal;
+    });
+    const initial = yield* checkMember;
+    const mobileVerifiers =
+      input.readinessFor !== undefined || input.submissionFor !== undefined
+        ? {
+            ios: yield* readMobileVerifier(input.projectId, "ios", sql),
+            android: yield* readMobileVerifier(input.projectId, "android", sql),
+          }
+        : undefined;
+    const queueAccess = (principal: typeof initial) => {
+      if (!session.scopes.includes(AuthOrchestrationOperateScope))
+        return Effect.succeed("read_only" as const);
+      if (principal.globalOperator) return Effect.succeed("allowed" as const);
+      return canSubmitWork(roles, principal.actorId, input.projectId).pipe(
+        Effect.map((allowed) => (allowed ? ("allowed" as const) : ("role_required" as const))),
+        Effect.orElseSucceed(() => "unavailable" as const),
+      );
+    };
+    const permission = (
+      principal: typeof initial,
+      action: "steer" | "publish_preview" | "open_pr" | "approve" | "manage_fleet",
+    ) => {
+      if (!session.scopes.includes(AuthOrchestrationOperateScope))
+        return Effect.succeed("read_only" as const);
+      if (
+        action === "manage_fleet" &&
+        !roleAllowsAction(
+          principal.rolesByProject[input.projectId] ?? [],
+          principal.globalOperator,
+          action,
+        )
+      )
+        return Effect.succeed("role_required" as const);
+      const allowed = roles.canAccessProject({
+        actorId: principal.actorId,
+        projectId: input.projectId,
+        action,
+      });
+      return allowed.pipe(
+        Effect.map((allowed) => (allowed ? ("allowed" as const) : ("role_required" as const))),
+        Effect.orElseSucceed(() => "unavailable" as const),
+      );
+    };
+    if (input.readinessFor !== undefined) {
+      const mobileVerifierBindings = yield* readMobileVerifierBindings(input.projectId, sql);
+      const readiness = yield* readProjectSetup(
+        input.projectId,
+        input.readinessFor,
+        sql,
+        workers,
+        bridge?.getDelegate(),
+        providers ? yield* providers.getProviders : undefined,
+        fs,
+        validateRepository,
+        providers?.awaitingFirstCheck ? yield* providers.awaitingFirstCheck : [],
+      );
+      const proofStorage = yield* checkProofStorage;
+      // Workflow and storage checks can outlive the signed-in member's project role.
+      const principal = yield* checkMember;
+      const members = yield* roles.listProjectMembers(input.projectId);
+      const approve = yield* permission(principal, "approve");
+      const submitterId = yield* roles
+        .findSubmitter(input.projectId, members)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      return {
+        members,
+        ...(mobileVerifiers ? { mobileVerifiers } : {}),
+        requestAccess: { steer: yield* permission(principal, "steer"), approve },
+        ...(submitterId !== undefined ? { submitterId } : {}),
+        ...(principal.globalOperator &&
+        session.scopes.includes(AuthOrchestrationOperateScope) &&
+        (yield* roles.canBecomeOwner(session, principal.actorId, input.projectId))
+          ? { canBecomeOwner: true }
+          : {}),
+        readiness: {
+          ...readiness,
+          ...(mobileVerifierBindings.length ? { mobileVerifierBindings } : {}),
+          proofStorage,
+          actions: {
+            queueBuild: yield* queueAccess(principal),
+            publishPreview: yield* permission(principal, "publish_preview"),
+            openPr: yield* permission(principal, "open_pr"),
+            deliverPr: approve,
+            revertRun: yield* permission(principal, "manage_fleet"),
+          },
+        },
+      };
+    }
     const members = yield* roles.listProjectMembers(input.projectId);
-    return { members: [...members] };
+    if (input.submissionFor !== undefined) {
+      const access = yield* queueAccess(initial);
+      const requestAccess = {
+        steer: yield* permission(initial, "steer"),
+        approve: yield* permission(initial, "approve"),
+      };
+      yield* checkMember;
+      return {
+        members,
+        ...(mobileVerifiers ? { mobileVerifiers } : {}),
+        requestAccess,
+        submission: { actorId: initial.actorId, projectId: input.projectId, access },
+      };
+    }
+    return { members };
   }, Effect.mapError(mapRoleError));
 
   const setProjectRole: RolesRpc["Service"]["setProjectRole"] = Effect.fn(
     "RolesRpc.setProjectRole",
   )(function* (input, session) {
+    if (input.becomeOwner && !session.scopes.includes(AuthOrchestrationOperateScope))
+      return yield* new ProjectRoleError({
+        reason: "not_permitted",
+        message: "Taking ownership requires an operating connection.",
+      });
+    if (
+      input.becomeOwner &&
+      input.role === "owner" &&
+      (yield* roles.canClaimInitialOwner(session))
+    ) {
+      yield* roles.claimInitialOwner(session, {
+        projectId: input.projectId,
+        actorId: input.actorId,
+        ...(input.displayName === undefined ? {} : { displayName: input.displayName }),
+      });
+      const claimed = (yield* roles.listProjectMembers(input.projectId)).find(
+        (entry) => entry.actorId === input.actorId,
+      );
+      if (claimed) return { member: claimed };
+    }
     yield* guard.assertProjectOwnerOrGlobalOperator(session, input.projectId);
-    const member = yield* roles.setRole({
-      projectId: input.projectId,
-      actorId: input.actorId,
-      ...(input.displayName === undefined ? {} : { displayName: input.displayName }),
-      role: input.role,
-    });
+    const member = yield* roles
+      .setRole({
+        projectId: input.projectId,
+        actorId: input.actorId,
+        ...(input.displayName === undefined ? {} : { displayName: input.displayName }),
+        role: input.role,
+        ...(input.becomeOwner ? { becomeOwner: true } : {}),
+        ...(input.permanent ? { permanent: true } : {}),
+        ...(input.replaceRoles ? { replaceRoles: true } : {}),
+        ...(input.expectedRoles === undefined ? {} : { expectedRoles: input.expectedRoles }),
+        ...(input.submitWork === undefined ? {} : { submitWork: input.submitWork }),
+        ...(input.expectedSubmitWork === undefined
+          ? {}
+          : { expectedSubmitWork: input.expectedSubmitWork }),
+        ...(input.expectedExpiresAtMs === undefined
+          ? {}
+          : { expectedExpiresAtMs: input.expectedExpiresAtMs }),
+      })
+      .pipe(Effect.provideService(MembershipSession, session));
     return { member };
   }, Effect.mapError(mapRoleError));
 
@@ -96,11 +280,17 @@ const make = Effect.gen(function* () {
     "RolesRpc.revokeProjectRole",
   )(function* (input, session) {
     yield* guard.assertProjectOwnerOrGlobalOperator(session, input.projectId);
-    const result = yield* roles.revokeRole({
-      projectId: input.projectId,
-      actorId: input.actorId,
-      ...(input.role === undefined ? {} : { role: input.role }),
-    });
+    const result = yield* roles
+      .revokeRole({
+        projectId: input.projectId,
+        actorId: input.actorId,
+        ...(input.role === undefined ? {} : { role: input.role }),
+        ...(input.expectedRoles === undefined ? {} : { expectedRoles: input.expectedRoles }),
+        ...(input.expectedExpiresAtMs === undefined
+          ? {}
+          : { expectedExpiresAtMs: input.expectedExpiresAtMs }),
+      })
+      .pipe(Effect.provideService(MembershipSession, session));
     return {
       revoked: result.revoked,
       remainingRoles: [...result.remainingRoles],
@@ -115,5 +305,4 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer: Layer.Layer<RolesRpc, never, ProjectRolePort | ProjectAccessGuard> =
-  Layer.effect(RolesRpc, make);
+export const layer = Layer.effect(RolesRpc, make);

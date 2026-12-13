@@ -109,6 +109,11 @@ describe("OrgRolePolicyEngine (E-5)", () => {
         assert.strictEqual(listed.defaults.length, DEFAULT_ORG_ROLE_POLICIES.length);
         assert.deepStrictEqual(listed.overrides, []);
 
+        for (const actorId of [PM_A, DEV_A, OWNER_A, APPROVER_A, OPERATOR_A, WF_ADMIN_A]) {
+          const decision = yield* port.authorize({ actorId, projectId: PROJ_A, action: "open_pr" });
+          assert.strictEqual(decision.allowed, [PM_A, DEV_A, OWNER_A].includes(actorId));
+        }
+
         // PM on PROJ_A: allowed read_request/steer/approve/read_artifact/read_snapshot on PROJ_A...
         assert.isTrue(
           (yield* port.authorize({ actorId: PM_A, projectId: PROJ_A, action: "steer" })).allowed,
@@ -243,6 +248,7 @@ describe("OrgRolePolicyEngine (E-5)", () => {
               .allowed,
           );
 
+          yield* roleStore.setRole({ projectId: PROJ_A, actorId: OWNER_A, role: "owner" });
           // Apply override strictly on PROJ_A granting developer `steer`.
           const override = yield* engine.setProjectPolicy({
             projectId: PROJ_A,
@@ -328,15 +334,72 @@ describe("OrgRolePolicyEngine (E-5)", () => {
         );
         assert.strictEqual(escalateErr.reason, "not_permitted");
 
-        // 4. Allows granting subset of actions caller DOES hold
+        const store = yield* ProjectRoleStore.ProjectRoleStore;
+        yield* store.setRole({ projectId: PROJ_A, actorId: OWNER_A, role: "owner" });
+        // A current owner may delegate a subset of their actions.
         const validOverride = yield* engine.setProjectPolicy({
           projectId: PROJ_A,
           role: "developer",
           allowedActions: ["read_request", "publish_preview"],
-          actorId: OPERATOR_A,
-          actorRole: "operator",
+          actorId: OWNER_A,
+          actorRole: "owner",
         });
         assert.deepStrictEqual(validOverride.allowedActions, ["publish_preview", "read_request"]);
       }).pipe(Effect.provide(makeTestLayer())),
   );
 });
+
+it.effect(
+  "keeps actor IDs distinct from login subjects and rechecks ownership after revocation",
+  () =>
+    Effect.gen(function* () {
+      yield* runRolesMigrations();
+      yield* runOrgPolicyMigrations();
+      const store = yield* ProjectRoleStore.ProjectRoleStore;
+      const engine = yield* OrgRolePolicyEngine.OrgRolePolicyEngine;
+      yield* store.registerPrincipal({
+        actorId: GLOBAL_OP,
+        subject: DEV_A,
+        displayName: "Global",
+        globalOperator: true,
+      });
+      yield* store.registerPrincipal({
+        actorId: DEV_A,
+        subject: "sub:dev",
+        displayName: "Developer",
+      });
+      yield* store.setRole({ projectId: PROJ_A, actorId: DEV_A, role: "developer" });
+      const change = {
+        actorId: DEV_A,
+        actorRole: "owner",
+        projectId: PROJ_A,
+        role: "pm",
+        allowedActions: [],
+      } as const;
+      assert.isFalse(
+        (yield* engine.authorize({ actorId: DEV_A, projectId: PROJ_B, action: "read_request" }))
+          .allowed,
+      );
+      assert.strictEqual(
+        (yield* Effect.flip(engine.setProjectPolicy(change))).reason,
+        "not_permitted",
+      );
+      yield* store.setRole({ projectId: PROJ_A, actorId: OWNER_A, role: "owner" });
+      yield* store.setRole({ projectId: PROJ_A, actorId: DEV_A, role: "owner" });
+      yield* engine.setProjectPolicy(change);
+      yield* store.revokeRole({ projectId: PROJ_A, actorId: DEV_A });
+      assert.strictEqual(
+        (yield* Effect.flip(engine.setProjectPolicy({ ...change, allowedActions: ["approve"] })))
+          .reason,
+        "not_permitted",
+      );
+      assert.deepStrictEqual(yield* engine.getEffectiveRoleActions(PROJ_A, "pm"), []);
+      assert.isFalse(
+        yield* store.canAccessProject({
+          actorId: DEV_A,
+          projectId: PROJ_A,
+          action: "read_request",
+        }),
+      );
+    }).pipe(Effect.provide(makeTestLayer())),
+);

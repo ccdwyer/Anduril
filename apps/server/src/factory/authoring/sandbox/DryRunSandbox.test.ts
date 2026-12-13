@@ -259,6 +259,270 @@ describe("DryRunSandbox (D-8)", () => {
           slowReport.stepTraces.map((t) => t.nodeId),
           [nodeId("n-branch"), nodeId("n-slow")],
         );
+        const routed: WorkflowDefinitionV1 = {
+          ...branchWorkflow,
+          nodes: [
+            {
+              nodeId: nodeId("n-branch"),
+              kind: "branch",
+              label: "Outcome",
+              conditionExpr: "outputs.check.status",
+            },
+            ...branchWorkflow.nodes.slice(1),
+          ],
+          edges: [
+            { ...branchWorkflow.edges[0]!, condition: "success" },
+            {
+              edgeId: "e-hold",
+              fromNodeId: nodeId("n-branch"),
+              toNodeId: nodeId("n-slow"),
+              condition: "blocked",
+            },
+          ],
+        };
+        for (const [status, expected] of [
+          ["success", "n-fast"],
+          ["blocked", "n-slow"],
+          ["unknown", null],
+        ] as const) {
+          const report = yield* sandbox.executeDryRun({
+            definition: routed,
+            draftOrVersion: { kind: "version", version: 1 },
+            sampleInput: { outputs: { check: { status } } },
+          });
+          assert.strictEqual(report.status, expected ? "passed" : "failed");
+          assert.deepStrictEqual(
+            report.stepTraces.map((t) => t.nodeId),
+            expected ? ["n-branch", expected] : ["n-branch"],
+          );
+        }
+      }).pipe(Effect.provide(DryRunSandbox.layer)),
+  );
+  it.effect(
+    "fails closed on missing values, bad instructions, loops and dangling targets without storing samples",
+    () =>
+      Effect.gen(function* () {
+        const sandbox = yield* DryRunSandboxPort;
+        const start = nodeId("route");
+        const end = nodeId("end");
+        for (const [conditionExpr, target, reason] of [
+          ["!outputs.check.ready", end, "Missing outputs.check.ready"],
+          ["input.missing != 'blocked'", end, "Missing input.missing"],
+          ["input.a === input.b", end, "Missing input.a"],
+          ["input.object", end, "scalar field"],
+          ["input.status()", end, "Unsupported syntax"],
+          ["true", start, "Cycle"],
+          ["true", nodeId("absent"), "does not exist"],
+        ] as const) {
+          const report = yield* sandbox.executeDryRun({
+            definition: {
+              ...makeSampleWorkflow(),
+              entryNodeId: start,
+              nodes: [
+                {
+                  kind: "branch",
+                  nodeId: start,
+                  label: "Route",
+                  conditionExpr,
+                  defaultEdgeTarget: target,
+                },
+                { kind: "step", nodeId: end, label: "End" },
+              ],
+              edges: [],
+            },
+            draftOrVersion: { kind: "version", version: 1 },
+            sampleInput: { privateField: "sensitive-example", object: { toString: "value" } },
+          });
+          assert.strictEqual(report.status, "failed");
+          assert.include(report.failureMessage ?? "", reason);
+          assert.strictEqual(report.stepTraces.at(-1)?.status, "failed");
+          assert.isFalse(JSON.stringify(report).includes("privateField"));
+          assert.isFalse(JSON.stringify(report).includes("sensitive-example"));
+          assert.isTrue(report.sandboxIsolationVerified);
+        }
+      }).pipe(Effect.provide(DryRunSandbox.layer)),
+  );
+
+  it.effect(
+    "routes on actual earlier choices, waits for every parallel path and rejects ignored instructions",
+    () =>
+      Effect.gen(function* () {
+        const sandbox = yield* DryRunSandboxPort;
+        const start = nodeId("start");
+        const split = nodeId("split");
+        const left = nodeId("left");
+        const right = nodeId("right");
+        const join = nodeId("join");
+        const check = nodeId("check");
+        const end = nodeId("end");
+        const definition: WorkflowDefinitionV1 = {
+          ...makeSampleWorkflow(),
+          entryNodeId: start,
+          nodes: [
+            {
+              kind: "branch",
+              nodeId: start,
+              label: "Start",
+              conditionExpr: "input.label == 'a || b' || input.absent",
+            },
+            {
+              kind: "fanout",
+              nodeId: split,
+              label: "Split",
+              fanOutBounds: { maxBranches: 2, maxConcurrency: 2, joinNodeId: join },
+            },
+            { kind: "step", nodeId: left, label: "Left" },
+            { kind: "step", nodeId: right, label: "Right" },
+            { kind: "join", nodeId: join, label: "Join", fanOutNodeId: split },
+            {
+              kind: "branch",
+              nodeId: check,
+              label: "Check",
+              conditionExpr:
+                "outputs.start.selectedTarget == 'split' && steps.join.branches.right.ok == true",
+            },
+            { kind: "step", nodeId: end, label: "End" },
+          ],
+          edges: [
+            { edgeId: "begin", fromNodeId: start, toNodeId: split, condition: "true" },
+            { edgeId: "a", fromNodeId: split, toNodeId: left },
+            { edgeId: "b", fromNodeId: split, toNodeId: right },
+            { edgeId: "a-done", fromNodeId: left, toNodeId: join },
+            { edgeId: "b-done", fromNodeId: right, toNodeId: join },
+            { edgeId: "joined", fromNodeId: join, toNodeId: check },
+            { edgeId: "finish", fromNodeId: check, toNodeId: end, condition: "true" },
+          ],
+        };
+        const run = (edges: WorkflowDefinitionV1["edges"]) =>
+          sandbox.executeDryRun({
+            definition: { ...definition, edges },
+            draftOrVersion: { kind: "version", version: 1 },
+            sampleInput: {
+              label: "a || b",
+              outputs: { start: { selectedTarget: "forged" }, right: { ok: true } },
+            },
+          });
+        const ok = yield* run(definition.edges);
+        assert.strictEqual(ok.status, "passed");
+        assert.deepStrictEqual(
+          ok.stepTraces.map((t) => t.nodeId),
+          [start, split, left, right, join, check, end],
+        );
+        const early = yield* run(definition.edges.filter((e) => e.edgeId !== "b-done"));
+        assert.include(early.failureMessage ?? "", "ends before join");
+        assert.isFalse(early.stepTraces.some((t) => t.nodeId === join));
+        const ignored = yield* run(
+          definition.edges.map((e) => (e.edgeId === "a-done" ? { ...e, condition: "false" } : e)),
+        );
+        assert.include(ignored.failureMessage ?? "", "Unsupported routing");
+      }).pipe(Effect.provide(DryRunSandbox.layer)),
+  );
+  it.effect(
+    "simulates remaining siblings after a failed route only when the join waits for all",
+    () =>
+      Effect.gen(function* () {
+        const sandbox = yield* DryRunSandboxPort;
+        const split = nodeId("split");
+        const route = nodeId("route");
+        const call = nodeId("n-call");
+        const join = nodeId("join");
+        const workflow = makeSampleWorkflow();
+        for (const joinPolicy of ["all", "fail_fast"] as const) {
+          const report = yield* sandbox.executeDryRun({
+            definition: {
+              ...workflow,
+              entryNodeId: split,
+              nodes: [
+                {
+                  kind: "fanout",
+                  nodeId: split,
+                  label: "Split",
+                  fanOutBounds: { maxBranches: 2, maxConcurrency: 1, joinNodeId: join },
+                },
+                { kind: "branch", nodeId: route, label: "Route", conditionExpr: "input.ready" },
+                workflow.nodes.find((node) => node.nodeId === call)!,
+                { kind: "join", nodeId: join, label: "Join", fanOutNodeId: split, joinPolicy },
+              ],
+              edges: [
+                { edgeId: "a", fromNodeId: split, toNodeId: route },
+                { edgeId: "b", fromNodeId: split, toNodeId: call },
+                { edgeId: "a-done", fromNodeId: route, toNodeId: join },
+                { edgeId: "b-done", fromNodeId: call, toNodeId: join },
+              ],
+            },
+            draftOrVersion: { kind: "version", version: 1 },
+            sampleInput: {},
+          });
+          assert.strictEqual(report.status, "failed");
+          assert.include(report.failureMessage ?? "", "Missing input.ready");
+          assert.deepStrictEqual(
+            report.stepTraces.map((trace) => trace.nodeId),
+            joinPolicy === "all" ? [split, route, call] : [split, route],
+          );
+          assert.strictEqual(report.stepTraces[1]?.status, "failed");
+          assert.deepStrictEqual(
+            report.fakeEffectReceipts.map((receipt) => receipt.nodeId),
+            joinPolicy === "all" ? [call] : [],
+          );
+        }
+      }).pipe(Effect.provide(DryRunSandbox.layer)),
+  );
+
+  it.effect(
+    "distinguishes explicit null from missing predicate data and rejects unknown instructions",
+    () =>
+      Effect.gen(function* () {
+        const sandbox = yield* DryRunSandboxPort;
+        const workflow = makeSampleWorkflow();
+        const start = workflow.entryNodeId;
+        const end = nodeId("end");
+        const definition: WorkflowDefinitionV1 = {
+          ...workflow,
+          nodes: [
+            {
+              kind: "branch",
+              nodeId: start,
+              label: "Route",
+              conditionExpr: "input.status",
+              defaultEdgeTarget: start,
+            },
+            { kind: "step", nodeId: end, label: "End" },
+          ],
+          edges: [
+            {
+              edgeId: "check",
+              fromNodeId: start,
+              toNodeId: end,
+              condition: "input.approved === null",
+            },
+          ],
+        };
+        const draftOrVersion = { kind: "version", version: 1 } as const;
+        const explicit = yield* sandbox.executeDryRun({
+          definition,
+          draftOrVersion,
+          sampleInput: { status: "pending", approved: null },
+        });
+        assert.strictEqual(explicit.status, "passed");
+        const missing = yield* sandbox.executeDryRun({
+          definition,
+          draftOrVersion,
+          sampleInput: { status: "input.approved === null" },
+        });
+        assert.include(missing.failureMessage ?? "", "Missing input.approved");
+        const unsupported = yield* sandbox.executeDryRun({
+          definition: {
+            ...definition,
+            nodes: [
+              { ...definition.nodes[0]!, kind: "unsupported" },
+            ] as unknown as WorkflowDefinitionV1["nodes"],
+          },
+          draftOrVersion,
+          sampleInput: {},
+        });
+        assert.strictEqual(unsupported.status, "failed");
+        assert.include(unsupported.failureMessage ?? "", "Unsupported instruction");
+        assert.deepStrictEqual(unsupported.stepTraces, []);
       }).pipe(Effect.provide(DryRunSandbox.layer)),
   );
 });

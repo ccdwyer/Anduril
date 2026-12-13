@@ -1,3 +1,4 @@
+import "../../index.css";
 import {
   ArtifactId,
   CriterionId,
@@ -200,6 +201,14 @@ describe("VerdictSummaryTable (B2-3)", () => {
       "Copy change intentionally deferred to rev 3.",
     );
 
+    await expect
+      .element(screen.getByText("No check completed. Review the verifier setup and retry."))
+      .toBeVisible();
+    await userEvent.click(
+      screen.getByTestId("verdict-row-c:pass").getByText("Proof references (1)"),
+    );
+    await expect.element(screen.getByText("art:1")).toBeVisible();
+    onGrantException.mockRejectedValueOnce(new Error("private diagnostics"));
     // Exercise revision-bound exception waiver submission on the failed criterion.
     await userEvent.click(screen.getByTestId("grant-exception-button-c:fail"));
     await userEvent.type(
@@ -212,11 +221,36 @@ describe("VerdictSummaryTable (B2-3)", () => {
     );
     await userEvent.click(screen.getByTestId("waiver-submit-c:fail"));
 
+    expect(screen.getByRole("alert").element().textContent).toContain("Waiver not confirmed");
+    await expect
+      .element(screen.getByTestId("waiver-rationale-c:fail"))
+      .toHaveValue("Known validation edge case tracked in follow-up.");
+    await userEvent.click(screen.getByTestId("waiver-submit-c:fail"));
+    await expect.element(screen.getByTestId("waiver-form-c:fail")).not.toBeInTheDocument();
     expect(onGrantException).toHaveBeenCalledWith({
       criterionId: cFail.criterionId,
       rationale: "Known validation edge case tracked in follow-up.",
       alternativesConsidered: ["Block preview", "Fix regex immediately"],
     });
+    await userEvent.click(screen.getByTestId("grant-exception-button-c:fail"));
+    await userEvent.type(screen.getByTestId("waiver-rationale-c:fail"), "First failure only");
+    await screen.rerender(
+      <VerdictSummaryTable
+        criteria={[cPass, cFail, cBlocked, cExc]}
+        verdicts={verdicts.map((record) =>
+          record.criterionId === cFail.criterionId
+            ? { ...record, verdictId: VerdictId.make("v:retry") }
+            : record,
+        )}
+        accounting={accounting}
+        acceptance={acceptance}
+        canGrantException
+        onGrantException={onGrantException}
+      />,
+    );
+    expect(screen.container.querySelector('[data-testid="waiver-form-c:fail"]')).toBeNull();
+    await userEvent.click(screen.getByTestId("grant-exception-button-c:fail"));
+    await expect.element(screen.getByTestId("waiver-rationale-c:fail")).toHaveValue("");
   });
 
   it("renders Run accepted banner when all criteria pass", async () => {
@@ -271,5 +305,110 @@ describe("VerdictSummaryTable (B2-3)", () => {
     expect(screen.getByTestId("verdict-acceptance-banner").element().textContent).toContain(
       "Run accepted",
     );
+  });
+
+  it("says how many criteria were waived when a run is accepted with waivers", async () => {
+    const cPass = makeCriterion("c:ok", "Page renders", "web");
+    const accounting = (excepted: number): SuiteAccounting => ({
+      total: 1 + excepted,
+      executed: 1 + excepted,
+      passed: 1,
+      failed: 0,
+      blocked: 0,
+      excepted,
+    });
+    const table = (excepted: number) => (
+      <VerdictSummaryTable
+        criteria={[cPass]}
+        verdicts={[]}
+        accounting={accounting(excepted)}
+        acceptance={{
+          requestId,
+          runId,
+          intentRevision: rev,
+          accepted: true,
+          accounting: accounting(excepted),
+          blockingReasons: [],
+        }}
+      />
+    );
+    await using screen = await render(table(2));
+    const banner = screen.getByTestId("verdict-acceptance-banner");
+    await expect.element(banner).toBeVisible();
+    expect(banner.element().textContent).toContain("Run accepted with 2 waived criteria");
+    await screen.rerender(table(1));
+    expect(banner.element().textContent).toContain("Run accepted with 1 waived criterion");
+    await screen.rerender(table(0));
+    expect(banner.element().textContent).not.toContain("waived");
+  });
+
+  it("offers no waiver for a check whose proof is lost, since verifying again recovers it", async () => {
+    const lost = makeCriterion("c:lost", "Checkout completes", "web");
+    const failed = makeCriterion("c:failed", "Banner updates", "web");
+    const record = (criterion: CriterionSpec, patch: Partial<VerdictRecord>): VerdictRecord => ({
+      verdictId: VerdictId.make(`v:${criterion.criterionId}`),
+      criterionId: criterion.criterionId,
+      requestId,
+      runId,
+      attemptId,
+      intentRevision: rev,
+      pluginName: TrimmedNonEmptyString.make("factory.verifier.web"),
+      pluginVersion: TrimmedNonEmptyString.make("1.0.0"),
+      verdict: "fail",
+      executed: true,
+      expectedSummary: "",
+      observedSummary: "",
+      blockedCause: null,
+      waiver: null,
+      artifactIds: [],
+      recordedAtMs: 1_700_000_000_000,
+      invalidatedAtMs: null,
+      invalidatedByCommandId: null,
+      valid: true,
+      ...patch,
+    });
+    const accounting: SuiteAccounting = {
+      total: 2,
+      executed: 2,
+      passed: 0,
+      failed: 1,
+      blocked: 1,
+      excepted: 0,
+    };
+    await using screen = await render(
+      <VerdictSummaryTable
+        criteria={[lost, failed]}
+        verdicts={[
+          record(lost, { verdict: "blocked", blockedCause: "missing_artifact" }),
+          record(failed, {}),
+        ]}
+        accounting={accounting}
+        acceptance={{
+          requestId,
+          runId,
+          intentRevision: rev,
+          accepted: false,
+          accounting,
+          blockingReasons: [],
+        }}
+        canGrantException
+        onGrantException={vi.fn()}
+        waiverStatus={() => "request"}
+        onRequestWaiver={vi.fn()}
+      />,
+    );
+
+    const lostRow = screen.getByTestId("verdict-row-c:lost");
+    await expect
+      .element(lostRow.getByText("Run verification again", { exact: false }))
+      .toBeVisible();
+    expect(lostRow.element().textContent).not.toContain("Request waiver approval");
+    await expect
+      .element(
+        screen
+          .getByTestId("verdict-row-c:failed")
+          .getByRole("button", { name: "Request waiver approval" }),
+      )
+      .toBeVisible();
   });
 });

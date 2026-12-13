@@ -1,12 +1,17 @@
+import { RequestCollaboration } from "../factory/collaboration/RequestCollaboration";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import { Button } from "./ui/button";
 import { FactoryActivityPanel } from "../factory/activity/FactoryActivityPanel";
 import { FactoryB2Slot } from "../factory/b2/FactoryB2Slot";
 import { FactoryC1Slot } from "../factory/c1/FactoryC1Slot";
 import { FactoryC2Slot } from "../factory/c2/FactoryC2Slot";
-import { FactoryDSlot } from "../factory/d/FactoryDSlot";
+import { isFactoryRoot } from "../factory/workspace/factoryLocation";
+import { factoryRolesEnvironment } from "../factory/fleet/fleetRpc";
+import { FactoryAccessIssue, FactoryEntry } from "../factory/workspace/FactoryEntry";
+import { useFactoryAccessRemoved } from "../factory/useFactoryAccessRemoved";
 import { FactoryESlot } from "../factory/e/FactoryESlot";
 import { FactoryFSlot } from "../factory/f/FactoryFSlot";
 import { FactoryIdeationSlot } from "../factory/ideation/FactoryIdeationSlot";
@@ -93,7 +98,6 @@ import {
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
-  FactoryRunId,
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
   type AssistantCitation,
@@ -1436,15 +1440,53 @@ export default function ChatView(props: ChatViewProps) {
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
   const activeEnvironmentUnavailable =
     activeEnvironment !== null && activeEnvironment.connection.phase !== "connected";
-  // The request's factory composer state; null keeps the stock composer (Fable, 2026-12-06).
+  const factoryRoot = useQuietThreadShell(
+    isServerThread && activeThread
+      ? scopeThreadRef(activeThread.environmentId, activeThread.lineage.rootThreadId)
+      : null,
+  );
+  const factoryScope =
+    activeThread &&
+    isServerThread &&
+    activeProject &&
+    !activeProject.archivedAt &&
+    !activeProject.isScratch &&
+    activeProject.environmentId === activeThread.environmentId &&
+    activeProject.id === activeThread.projectId &&
+    isFactoryRoot(
+      factoryRoot,
+      activeThread.environmentId,
+      activeThread.projectId,
+      activeThread.lineage.rootThreadId,
+    );
+  const factoryAccess = useEnvironmentQuery(
+    factoryScope && activeThread
+      ? factoryRolesEnvironment.whoami({ environmentId: activeThread.environmentId, input: {} })
+      : null,
+  );
+  const principal = factoryAccess.isSuccess ? factoryAccess.data?.principal : null;
+  const factoryRoles = activeThread && principal?.rolesByProject[activeThread.projectId];
+  const factoryMember =
+    principal?.globalOperator || (Array.isArray(factoryRoles) && factoryRoles.length > 0);
+  const factoryAccessRemoved = useFactoryAccessRemoved(
+    activeThread?.environmentId,
+    activeThread?.projectId,
+    factoryScope ? principal : null,
+  );
+  const planningRequest = useLocation({
+    select: (location) => location.hash === "factory-plan-change",
+  });
   const factoryComposer = useFactoryComposerConnection(
-    activeThread
+    factoryScope && activeThread
       ? {
           environmentId: activeThread.environmentId,
           requestId: activeThread.lineage.rootThreadId,
         }
       : null,
   );
+  const factoryRequestId =
+    (factoryComposer && factoryComposer !== "checking" ? factoryComposer.requestId : undefined) ??
+    activeThread?.lineage.rootThreadId;
   const activeEnvironmentUnavailableLabel = activeEnvironment?.label ?? null;
   const activeEnvironmentUnavailableState = (() => {
     if (!activeEnvironmentUnavailable || !activeEnvironmentUnavailableLabel || !activeEnvironment) {
@@ -4026,7 +4068,12 @@ export default function ChatView(props: ChatViewProps) {
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
-                  hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
+                  hideEmptyPlaceholder={
+                    isDraftHeroState ||
+                    threadDetailLoading ||
+                    (planningRequest && !!factoryScope && factoryMember) ||
+                    factoryAccessRemoved
+                  }
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
                   {...(threadHistoryControls === undefined
@@ -4094,60 +4141,95 @@ export default function ChatView(props: ChatViewProps) {
                         : undefined
                     }
                   >
-                    {activeThread ? (
-                      <>
+                    {factoryScope && factoryAccess.error && !activeEnvironmentUnavailable ? (
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        <span role="status">
+                          <FactoryAccessIssue
+                            environmentId={activeThread.environmentId}
+                            chat={{
+                              projectId: activeThread.projectId,
+                              requestId: activeThread.lineage.rootThreadId,
+                            }}
+                            failure={factoryAccess.failure}
+                            fallback={gt`Could not verify Factory access.`}
+                          />
+                        </span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="compact"
+                          disabled={factoryAccess.isPending}
+                          onClick={factoryAccess.refresh}
+                        >{gt`Check access again`}</Button>
+                      </div>
+                    ) : null}
+                    {factoryAccessRemoved ? (
+                      <p role="status" className="text-xs text-muted-foreground">
+                        {gt`Your access to this project was removed.`}
+                      </p>
+                    ) : null}
+                    {activeThread && factoryScope && factoryMember && factoryRequestId ? (
+                      <div
+                        // With no conversation to keep in view, the panel takes the free height.
+                        className={`${timelineEmpty ? "max-h-[calc(100dvh-13rem)]" : "max-h-[50dvh]"} overflow-y-auto overscroll-contain`}
+                        key={JSON.stringify([
+                          activeThread.environmentId,
+                          activeThread.projectId,
+                          factoryRequestId,
+                        ])}
+                      >
+                        <FactoryEntry
+                          requestId={factoryRequestId}
+                          environmentId={activeThread.environmentId}
+                          projectId={activeThread.projectId}
+                        />
                         <FactoryActivityPanel
                           environmentId={activeThread.environmentId}
-                          requestId={activeThread.lineage.rootThreadId}
+                          requestId={factoryRequestId}
+                          waitForBinding
                         />
                         <FactoryB2Slot
-                          key={`b2:${activeThread.environmentId}:${activeThread.projectId}`}
                           environmentId={activeThread.environmentId}
-                          requestId={activeThread.lineage.rootThreadId}
+                          requestId={factoryRequestId}
                           activeThreadId={activeThread.id}
                           projectId={activeThread.projectId}
                           composerConnection={factoryComposer}
                         />
                         <FactoryIdeationSlot
-                          key={`ideation:${activeThread.environmentId}:${activeThread.projectId}`}
                           environmentId={activeThread.environmentId}
                           projectId={activeThread.projectId}
-                          requestId={activeThread.lineage.rootThreadId}
+                          requestId={factoryRequestId}
                         />
                         <FactoryC1Slot
-                          key={`c1:${activeThread.environmentId}:${activeThread.projectId}`}
                           environmentId={activeThread.environmentId}
-                          requestId={activeThread.lineage.rootThreadId}
+                          requestId={factoryRequestId}
                           projectId={activeThread.projectId}
                         />
                         <FactoryC2Slot
-                          key={`c2:${activeThread.environmentId}:${activeThread.projectId}`}
                           environmentId={activeThread.environmentId}
-                          requestId={activeThread.lineage.rootThreadId}
-                          projectId={activeThread.projectId}
-                        />
-                        <FactoryDSlot
-                          key={`d:${activeThread.environmentId}:${activeThread.projectId}`}
-                          environmentId={activeThread.environmentId}
+                          requestId={factoryRequestId}
                           projectId={activeThread.projectId}
                         />
                         <FactoryESlot
-                          key={`e:${activeThread.environmentId}:${activeThread.projectId}`}
                           environmentId={activeThread.environmentId}
                           projectId={activeThread.projectId}
                         />
                         <FactoryFSlot
-                          key={`f:${activeThread.environmentId}:${activeThread.projectId}`}
                           environmentId={activeThread.environmentId}
                           projectId={activeThread.projectId}
+                        />
+                        <RequestCollaboration
+                          expectedActorId={principal?.actorId}
+                          environmentId={activeThread.environmentId}
+                          projectId={activeThread.projectId}
+                          requestId={factoryRequestId}
                         />
                         <FactoryLiveViewingSlot
-                          key={`lv:${activeThread.environmentId}:${activeThread.projectId}`}
                           environmentId={activeThread.environmentId}
                           projectId={activeThread.projectId}
-                          runId={FactoryRunId.make(activeThread.id)}
+                          requestId={factoryRequestId}
                         />
-                      </>
+                      </div>
                     ) : null}
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     <div className="relative">
@@ -4201,20 +4283,22 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {/* Q1 (Fable 02:47 UTC): a stopped step stays reachable on every thread. */}
                             {activeThread &&
+                            factoryRequestId &&
                             factoryComposer !== null &&
                             factoryComposer !== "checking" ? (
                               <FactoryStopHolds
                                 connection={factoryComposer}
                                 environmentId={activeThread.environmentId}
-                                requestId={activeThread.lineage.rootThreadId}
+                                requestId={factoryRequestId}
                               />
                             ) : null}
                             {!composerMounted ? null : activeThread &&
+                              factoryRequestId &&
                               usesFactoryComposer(factoryComposer) ? (
                               <FactoryComposerSlot
                                 connection={factoryComposer}
                                 environmentId={activeThread.environmentId}
-                                requestId={activeThread.lineage.rootThreadId}
+                                requestId={factoryRequestId}
                                 viewedThreadId={activeThread.id}
                                 draftTarget={composerDraftTarget}
                                 offline={activeEnvironmentUnavailable}

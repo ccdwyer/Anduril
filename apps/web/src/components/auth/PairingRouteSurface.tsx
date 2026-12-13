@@ -41,7 +41,7 @@ export function PairingRouteSurface({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const [autoPairToken] = useState(peekPairingTokenFromUrl);
+  const [autoPairToken, setAutoPairToken] = useState(peekPairingTokenFromUrl);
   const [credential, setCredential] = useState(autoPairToken ?? "");
   const [errorMessage, setErrorMessage] = useState(initialErrorMessage ?? "");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -87,6 +87,19 @@ export function PairingRouteSurface({
     stripPairingTokenFromUrl();
     autoSubmit(autoPairToken);
   }, [autoPairToken]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pairing link opened in this tab changes only the hash, which does not reload the page
+  useEffect(() => {
+    const takeLinkedToken = () => {
+      const next = peekPairingTokenFromUrl();
+      if (!next) return;
+      autoSubmitAttemptedRef.current = false;
+      setCredential(next);
+      setAutoPairToken(next);
+    };
+    window.addEventListener("hashchange", takeLinkedToken);
+    return () => window.removeEventListener("hashchange", takeLinkedToken);
+  }, []);
 
   return (
     <StandalonePage>

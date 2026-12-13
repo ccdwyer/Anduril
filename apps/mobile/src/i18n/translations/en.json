@@ -1,6 +1,4 @@
 {
-  "20bcb51b72f81d18": "Load anyway",
-  "ff043b6f11a3c75e": "This file is too large to preview.",
   "1cddd78588e82fc5": "Chats",
   "b6bcd5a674924f68": "Pull requests",
   "fa6d4078ba835d1f": "Issues",
@@ -58,6 +56,7 @@
   "32fc3d65c651252d": "Confirm action",
   "ee4d104c54e60bd3": "Agents",
   "a3a757da09429992": "Background work",
+  "5f8af013bf8a84ed": "Factory inbox",
   "ee013911cb499b1e": "Linked pull requests",
   "ee6c5844f9bfa854": "Share with guest",
   "338147cdb95ab166": "Continue on another machine",
@@ -75,6 +74,9 @@
   "b7593803ebac3aeb": "Filter by author",
   "d203713c8ff65b1e": "PRs",
   "307416b42698c471": "Issues",
+  "e3b24eac4a5992ed": "This link is for another computer",
+  "04e2cd9e2949a355": "This device isn't connected to the computer that holds this work, so it can't open it.",
+  "710e342b39be006f": "Factory request",
   "9549028c19657d3b": "Workflow",
   "f080d6e3b4b5fd44": ["Remove attachments until there are at most ", ["max"], "."],
   "35325225704f953e": "Retry or remove the failed attachment",
@@ -94,6 +96,7 @@
   "ccebb91c05069165": "Could not import shared content.",
   "d4e09351930b6f94": ["'", ["name"], "' is empty or could not be read."],
   "6a83bbe00d8ace94": ["'", ["name"], "' was skipped because this server does not support files."],
+  "b27d431b7e94de06": "Not sent: this device can no longer approve work on this computer.",
   "24d9cbd49d4a3685": "The connection dropped before this finished.",
   "78d84dfb70888176": "The environment request failed.",
   "f5367df81d216e89": "The request failed. Try again.",
@@ -268,12 +271,12 @@
   "82bcca755b3375da": "The preview tunnel is off there, so its local servers only open in the streamed browser.",
   "02149a5e94cf92b9": "This device can't open localhost pages",
   "01e9eeba94f16e47": [["reason"], " You can still use the streamed browser for this tab."],
-  "dfeb121b3d5b58c6": ["Update Anduril on ", ["environment"]],
+  "dfeb121b3d5b58c6": ["Update T3 Code on ", ["environment"]],
   "75468727bc97f171": ["Not connected to ", ["environment"]],
   "ef0966762e0bc8a2": ["Can't reach ", ["host"]],
   "af5b12bdf2165f3d": [
     ["environment"],
-    " runs a version of Anduril that can't open its localhost pages on this device. Update it there, then try again."
+    " runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     "Pages on ",
@@ -319,22 +322,11 @@
   "79be67c8885af022": "Reconnect",
   "d3525873a1d4f72a": "New tab",
   "25ac3bfd75b701a9": ["New device signed in to ", ["environment"]],
-  "eafabd7f251f7a5b": [
-    "New device signed in to ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " environment"],
-        "other": [["count"], " environments"]
-      }
-    ]
-  ],
   "dc169b011b0738a6": [
     ["device"],
     " connected through ",
     ["product"],
-    ". If this was not you, remove it in Settings → Access in Anduril on that computer."
+    ". If this was not you, remove it in Settings → Access in T3 Code on that computer."
   ],
   "c8b9648b261cadc6": [
     [
@@ -347,26 +339,7 @@
     ],
     " connected through ",
     ["product"],
-    ". If this was not you, remove them in Settings → Access in Anduril on that computer."
-  ],
-  "264a434905bff2fe": [
-    ["device"],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove it in Settings → Access in Anduril on each computer."
-  ],
-  "6d9f3fb9c7f97392": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " device"],
-        "other": [["count"], " devices"]
-      }
-    ],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove them in Settings → Access in Anduril on each computer."
+    ". If this was not you, remove them in Settings → Access in T3 Code on that computer."
   ],
   "1b724aa461039271": "Deny",
   "24cb27df6ff1c9fc": "Approve",
@@ -409,6 +382,118 @@
   "cf52823935e4598e": "Device viewer stopped. Reconnect to try again.",
   "df0b8521871fc0bc": "Device viewer could not load. Reconnect to try again.",
   "0fa184e38ea1281b": "Device stream failed.",
+  "8e4718c779c60cce": "Settled",
+  "0b9c765f8a2e4ab3": "1 decision waiting",
+  "c8ce9aad4c3014bf": [["count"], " decisions waiting"],
+  "816e25bd919b8177": "Paused: the project is finishing current work before it stops",
+  "c2f866d510d58f2a": "Paused: the project is frozen",
+  "448c688dd0dd421b": "Paused: this computer's worker is paused",
+  "cfe2a59b41c5e648": "Held for a person to look at",
+  "d5bfc7d75e58c204": "Stopped: over its budget",
+  "7648cd8201317d85": "Failed",
+  "6d7d7fdff36841d6": "Needs attention on the computer",
+  "34c3fe619d8dfc0c": "Checking the build",
+  "2da5f5afe1b35d20": "Pull request waiting for review",
+  "f5655e9e3559a718": "Working",
+  "5fd3e9d8430ef53c": "Queued",
+  "0a85b907cb9dc873": "Done",
+  "71ec5c988659e039": "Status not known yet",
+  "55206802c053d88b": "Waiting for a decision",
+  "634864320a9f8b16": "Stopped or held",
+  "9f6c523d5c8281ea": "In progress",
+  "153dca26049e2574": "Finished",
+  "1e0d6b5372056e9f": "Could not load the inbox",
+  "cdf0cacc0e88dc5f": "Loading the inbox…",
+  "a8ee96b0bd7d584c": "One moment.",
+  "44311511a373552d": "You no longer have access to this work",
+  "1d27026c037d68d7": "This computer refused this device's Factory access.",
+  "eb2c065af198bba6": "Nothing here yet",
+  "d3ba19842762a60b": "Requests you can see on this computer show up here.",
+  "4b17db625df81d8a": "Builds delivered to this phone",
+  "27e5e9b4d83f81c3": "a project owner",
+  "082c38befa72b6a1": "a gate approver",
+  "3bb9b4efc1241152": "an operator",
+  "1725efd9a117db5b": "a developer",
+  "120dcf421e03fd42": "a project manager",
+  "7fcb5a8a6de401ba": [
+    ["who"],
+    " approved this before your decision reached this computer, so yours was not recorded."
+  ],
+  "831ef618a2f4ae0f": [
+    ["who"],
+    " requested changes before your decision reached this computer, so yours was not recorded."
+  ],
+  "a9957761856fdbfa": "Another member approved this before your decision reached this computer, so yours was not recorded.",
+  "c2ae518ca766364e": "Another member requested changes before your decision reached this computer, so yours was not recorded.",
+  "26a907575fd20b86": "This request is settled, so nothing on it can be decided.",
+  "cdaadf3ccba07565": "A newer card replaced this one.",
+  "f316025730dccc9b": "Changes were requested before your decision reached this computer, so yours was not recorded.",
+  "92c4daeaee09b66c": "Approved before your decision reached this computer, so yours was not recorded.",
+  "7b54b48088ad5260": "Your approval from this phone was recorded.",
+  "3260f1ba22881d50": "Your request for changes from this phone was recorded.",
+  "c46c3e097660dfe6": "Changes requested.",
+  "16c952133b1fd8d6": "Approved.",
+  "c788eb04c979d406": "Approved, but the approval no longer covers the current build.",
+  "e619c3ef28139535": ["Approved by ", ["who"], "."],
+  "08a617e5e6474eb2": [["who"], " requested changes."],
+  "8a4641ddf8aca1e2": "Approved by another member.",
+  "8c4a2046680f62c2": "Another member requested changes.",
+  "9e2296b205ff6840": "You approved this.",
+  "2198116626cb690a": "You requested changes.",
+  "948b7d6e5972c25e": "Sending your approval. It goes as soon as this device reconnects.",
+  "3ebf3ae2c45946a4": "Sending your request for changes. It goes as soon as this device reconnects.",
+  "8d1b0c6fd8de40fa": ["Waiting for ", ["who"], "."],
+  "dc53f3c048347449": "another member",
+  "a95fc12419c43248": "Could not save your decision",
+  "d897f575609b9fa2": "This device is still connecting to this computer. Try again in a moment.",
+  "1a1f6c37865a03ce": "Build",
+  "8a703b8a93e89acc": "Commit",
+  "5fbbd2e4a889d838": "Approving this card lets the build ship.",
+  "2a4696825de14021": "Approving this card does not ship the build.",
+  "a9c009ddc444e832": "Dismiss",
+  "86fcbd3bb27b56e9": [
+    "Your last decision did not count: ",
+    ["reason"],
+    " Look again before deciding."
+  ],
+  "67054b57b644e471": "Why, in a sentence. It is recorded with your decision.",
+  "0521b5748d7f17ca": "Request changes",
+  "dc7b01804bd13d81": "Could not load this request",
+  "6921db32286d478d": "Loading the request…",
+  "ceb81c50cbdfa5ed": "Settled by a project owner.",
+  "f84f4c06f41615e8": "Nothing on this request waits for a decision.",
+  "ff6429ea54e57d5d": "Open the request chat",
+  "ae1d637b1cb065be": "Not accepted yet. Try again.",
+  "3daf02f815cc7ee1": "Accept this version",
+  "e72fde0355deef79": "Send answer",
+  "6d819cc9ee27b690": "Queue this work",
+  "78d5c6a625588add": "Accept and queue",
+  "5353009bc5ab9dd4": "Sending this answer also freezes the brief and queues the build.",
+  "2809aeaf6482b9b8": "Your answer",
+  "e2db01cec7ce378d": "Brief",
+  "1d10fa45254d7cf7": "The brief is not frozen yet, so nothing was queued.",
+  "f6f9f631d07d215b": "This phone is running a different update",
+  "852620ab2c51a4c7": "This phone is running the app's built-in version",
+  "7ad7774b31c5186a": "Install the delivered build on this phone, then open it.",
+  "ae6425c2d4d4ab38": "This phone has a different app build installed",
+  "796174a682a1643b": "Close the app completely and open it again. The delivered update downloads, then applies the next time the app opens.",
+  "96225dfa25ea8c97": "Installed on this phone",
+  "2adbd8c19448c906": "The brief is still being written.",
+  "8a1a3f6e1597a1d4": "The brief is frozen. Waiting for the request owner to queue it.",
+  "034d3d177364d1a4": "Waiting for the request owner to accept the brief.",
+  "43ff5500107b2175": "Waiting for the request owner to answer.",
+  "47e41d6b77cb355f": "Queued for a build.",
+  "5d341cc5fab25e83": "The brief is frozen. Queue it to start the build.",
+  "3c0a4beefb9577f0": ["Version ", ["version"], " of the brief is ready for you to accept."],
+  "1d335034d87ab476": "Not queued yet. Try again: the same brief cannot be queued twice.",
+  "da5d387ef11d1e52": ["This computer could not queue the brief as it stands: ", ["reason"]],
+  "68fd0cc97555882e": "Queuing work by hand is turned off for this project on the computer.",
+  "0b904e3d43d68764": "This computer no longer lets you queue work for this project.",
+  "7496c029e4b05371": "This project needs a repository and base branch before work can be queued. Set them up on the computer, then try again.",
+  "ba8de5d4430c3b88": "Your answer was saved but not frozen. Check it, then accept it.",
+  "51573e55d0985d91": "Your answer was not sent. Check the connection and try again.",
+  "fb1762a6b3943856": "This phone is running a different build",
+  "64067997db4c5673": "Not installed on this phone yet",
   "d07e2b7e8fb4477a": "The file could not be loaded. Reconnect and try again.",
   "083d5ea0ddfdc86c": "Could not read this file.",
   "bcc89d4ec2759476": ["Attachment · ", ["size"]],
@@ -469,12 +554,13 @@
   "0510d67033913b3f": "Couldn't browse this ZIP",
   "af8f2a96e9672196": [["error"], " Save the ZIP to open it in another app."],
   "7fcd2323ff2d0db8": "It may be incomplete or damaged. Save the ZIP to open it in another app.",
-  "c93f1b3dfbe58a92": "Too large to browse here",
+  "ff043b6f11a3c75e": "This file is too large to preview.",
   "b401dc3c2f7e61bb": "Couldn't download this ZIP",
   "8c18fd07bd45995d": "Check the connection to this environment and try again.",
   "da7046455e7d4ecb": "Opening ZIP...",
   "ea130b171ebcb8cd": "Download cancelled",
   "bde787813659d239": "The ZIP wasn't downloaded. Try again to list its files.",
+  "20bcb51b72f81d18": "Load anyway",
   "fecb660d5f347ef9": "Save ZIP",
   "1b3dad9b33723237": [
     [
@@ -501,6 +587,7 @@
     ]
   ],
   "dacf5e91681c0bf1": "Back",
+  "c93f1b3dfbe58a92": "Too large to browse here",
   "e484739922d1e141": ["Previews stop at ", ["size"], ". Save the file to open it in another app."],
   "e37a0d0f47315ac9": [
     [
@@ -606,7 +693,7 @@
   "86bfd4007360f1b2": "Agents fail once the disk is full. Remove worktrees you no longer need.",
   "54088d2b7b56b87b": [
     ["free"],
-    " left where Anduril keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+    " left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "Work waits for a free CPU most of the time, so agents and builds run slowly.",
   "a6932d527b6e3772": "Work waits on disk reads and writes most of the time, so agents run slowly.",
@@ -637,7 +724,6 @@
   "ea787f86d6102a07": "Active",
   "0cf13c0cce4c25bc": "Snoozed",
   "f8d9f7cd7fdae259": "Settled",
-  "0a85b907cb9dc873": "Done",
   "e708e26a76b0d6d4": "Drag to reorder, pin, or settle. Changes save when you drop.",
   "d01cbbcbbb3545c6": "Move up",
   "020d18c320e5dd3f": "Move down",
@@ -849,7 +935,7 @@
   "06f372b474ad4cc7": "Environment offline",
   "d499607681259951": "Reconnect to load issues.",
   "9d4dd7d1d3c2c1bf": "Issues unavailable",
-  "129754340233135d": "Update the environment's Anduril server to browse issues.",
+  "129754340233135d": "Update the environment's T3 Code server to browse issues.",
   "a20baba0c6f9c47f": "Connect an environment",
   "6302509a41c43566": "Add an environment in Settings to browse its issues.",
   "ee07a37a7d4fa36f": "The next page failed.",
@@ -901,14 +987,14 @@
   "c64ab020a8d1c210": "Model",
   "aaefb2f83f151149": "Default",
   "0487e070e5500e83": "Legacy",
+  "7c8d8879807f87f4": "Show less",
+  "31339673e5f0d894": "Show more",
   "9102cb0042528fe0": "Runtime",
   "7ea4418c69b344ce": "Options",
   "3affeaee1763fbcb": "Favorites",
   "64f1aeaf473ec492": "No matching models",
   "7aad45683a1c4096": "No favorite models",
   "d6fc8b1c41dc890e": "No available models",
-  "056a7d2d40da10d3": "Favorites only",
-  "3810eda57e4cf9bb": "Show legacy models",
   "c5d0d5f1f2266b17": "Find a model",
   "8c56b3d0091c0616": "current",
   "7b40332712128cb9": "worktree",
@@ -1485,8 +1571,6 @@
   "aab252b6f21fd9e3": "Edit",
   "a23adc330fb9a3a3": "Show less",
   "c269e209043238c5": "Show more",
-  "7c8d8879807f87f4": "Show less",
-  "31339673e5f0d894": "Show more",
   "9ff8fea51677383d": "Checks completed",
   "157fff4c984665e4": "Checks failing",
   "e4069c27c3532b77": "Checks running",
@@ -1494,7 +1578,6 @@
   "ce1b5bbd4fb7b003": "Reviews",
   "0bfeccb3889fefd7": "Comment",
   "1549a5d96bbb3b25": "Approve",
-  "0521b5748d7f17ca": "Request changes",
   "21bb835e9417726d": "Add your feedback and check your permissions before submitting.",
   "1b88033bee5a9d4e": "Submitting…",
   "eecfd4350888a86f": "Post comment",
@@ -2367,7 +2450,7 @@
   "67b629d0f2dcabdb": "When I ask",
   "0c642bfe7530bfda": "When you ask, you see a short report and send it if you approve.",
   "7649181bd2173f19": "Automatic",
-  "1c3550ca6f3e631a": "Agents also report Anduril problems they hit on their own.",
+  "1c3550ca6f3e631a": "Agents also report T3 Code problems they hit on their own.",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "1c1929d5704758d3": "Linked environments",
   "c7bf5f50c9f01bd4": "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
@@ -3535,7 +3618,7 @@
   "6d49600afc9dede2": "No messages waiting in this queue.",
   "509a461bc24d0107": "Attachments",
   "7ac271fd763812bc": "Queued message",
-  "202218c66cf95127": "Sent by Anduril",
+  "202218c66cf95127": "Sent by T3 Code",
   "79dc8f0e03d92a29": "Editing",
   "a4a5a4c55a65e00d": ["Actions for queued message ", ["number"]],
   "30acc752519ca54c": "Send now",
@@ -3607,7 +3690,6 @@
   "e2b5f170e6809236": [["guestName"], " is a guest"],
   "b3aad2dbbbd74823": "Could not send guest message",
   "3bb3bdfb5d4897f5": "Could not dismiss guest message",
-  "a9c009ddc444e832": "Dismiss",
   "07e1ec06abd2c4fd": "Send",
   "e99e4f88c2647948": "Send or dismiss pending guest messages in the thread before creating a new link.",
   "db30c2a1ad04dfa0": "Guest messages are waiting",
@@ -4024,7 +4106,6 @@
   "cc1e7cb932c643db": "Loading the run's steps…",
   "2f5a7fc2b59e90be": "Loading the run…",
   "1560ba9b106abab6": "Could not load the run",
-  "a8ee96b0bd7d584c": "One moment.",
   "0f06b04571a97324": "This run is not in the list",
   "38913777e08a3d12": "It may be older than the runs this server still lists.",
   "7f9ba1635ae9dda1": "Workflow runs",
@@ -4351,8 +4432,8 @@
   "ece7c59acc26a52f": "Resolving deltas",
   "72ff7998c0bc5796": "Checking out files",
   "f999afca00c8768e": "Stalled",
-  "1c0b60942485e277": [["organization"], " manages Anduril updates."],
-  "3790963245580be2": [
+  "a56ee4a6ffc7e2dd": [["organization"], " manages Anduril updates."],
+  "473e5d01896dcea8": [
     ["organization"],
     " manages Anduril updates. Only stable releases can be installed."
   ],
@@ -4365,7 +4446,7 @@
   "ee9ff58cbf4e181d": "This project's Claude settings turn auto mode off.",
   "4066a6fa46581d96": "Claude's settings turn auto mode off.",
   "38a44e5419e8155a": [["organization"], "'s policy does not allow connecting from other devices."],
-  "9f63780fba436eaf": [["organization"], "'s policy does not allow Anduril Connect."],
+  "e8915ae7dc8253a1": [["organization"], "'s policy does not allow Anduril Connect."],
   "ce3cd163937e0408": [["organization"], "'s policy does not allow webhook tasks."],
   "dd55ffa14363ed2b": [["organization"], "'s policy does not allow importing browser cookies."],
   "dd955cc248d3f3c2": [
@@ -4383,7 +4464,7 @@
   "173fdc5b4643db9d": "Not installed on this machine.",
   "844111bf06abda7b": "Needs Keychain access to read its cookies.",
   "5200d1e06ba2b6af": "No encryption key in your Keychain. Sign in to that browser once, then retry.",
-  "5ca851d41763ed6e": "Give Anduril Full Disk Access in System Settings → Privacy & Security, then retry.",
+  "dfc263240c14173a": "Give Anduril Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Quit the browser first so its cookie database can be read.",
   "a9c9b92f663fa340": "Importing from this browser isn't possible on this platform.",
   "d8429a8868b599d8": "The system keyring could not be accessed. Make sure your desktop keyring is running and unlocked, then retry.",
@@ -5998,6 +6079,66 @@
       }
     ]
   ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked MCP servers ", ["count"], " time"],
+        "other": ["Checked MCP servers ", ["count"], " times"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check MCP servers ", ["count"], " time"],
+        "other": ["Tried to check MCP servers ", ["count"], " times"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set up ", ["count"], " MCP server"],
+        "other": ["Set up ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set up ", ["count"], " MCP server"],
+        "other": ["Tried to set up ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Removed ", ["count"], " MCP server"],
+        "other": ["Removed ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to remove ", ["count"], " MCP server"],
+        "other": ["Tried to remove ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",
@@ -6879,9 +7020,9 @@
   "01072a167f10eb08": "Compacting…",
   "cd7b04b6cf312a8e": "Auto-compacted before cache expiry",
   "29996e99c60908c9": "Context compacted before sending",
-  "b4dc01021faf4127": "Link this environment to Anduril Connect for a public URL.",
-  "c197c95f5ed66584": "Only this computer can call this address. Link Anduril Connect for a public URL.",
-  "656bc2938fa43ab7": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link Anduril Connect for a public URL.",
+  "6801a2e53502abe5": "Link this environment to Anduril Connect for a public URL.",
+  "7e4d149deeabeb98": "Only this computer can call this address. Link Anduril Connect for a public URL.",
+  "24195c938574c3b8": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link Anduril Connect for a public URL.",
   "50bf2c8a1914d74d": "No longer registered on this server",
   "ff740b9a85183f7a": "Runs as part of other workflows",
   "3a22d6e521b377c5": "Started by hand",
@@ -6917,7 +7058,7 @@
   ],
   "f2364cf2e915fb11": "Could not create the websocket authorization proof.",
   "fa218ed09d743bea": "Your cloud sign-in changed. Sign in again to authorize the environment.",
-  "b333695edbedd54d": "Waiting for the Anduril Connect sign-in to load.",
+  "6cea9cb5da23288d": "Waiting for the Anduril Connect sign-in to load.",
   "84d2e00915e85ac4": "Could not create the environment authorization proof.",
   "bb92b468263bf828": "Could not load the environment authorization key.",
   "10a08bee0ec77b65": "Timed out renewing the environment credential.",
@@ -6926,42 +7067,42 @@
     ["host"],
     "."
   ],
-  "c74f5d4944999841": [
+  "70bcd54b91f545ae": [
     "This client requires a newer server. Update Anduril on ",
     ["host"],
     " to connect."
   ],
   "061db4286660c980": "This device is offline",
-  "7ada273df5553bca": "This device is still loading its Anduril Connect sign-in",
+  "a7221d05fa1cb0e9": "This device is still loading its Anduril Connect sign-in",
   "bc1e9f13486ec3a5": [["host"], " is waiting for someone to approve this device"],
-  "48914c27b7c236c1": [["host"], " runs an older Anduril"],
+  "100f3bd7bfebf3f8": [["host"], " runs an older Anduril"],
   "1264a8595d7f54c0": "This device's clock is off",
-  "7f1fbbeca06af652": [["host"], " is not linked to your Anduril Connect account"],
-  "a74cb03733de05dd": "Anduril Connect returned an error",
+  "a06a861bb8156c21": [["host"], " is not linked to your Anduril Connect account"],
+  "32b13a3fdd8310c9": "Anduril Connect returned an error",
   "9cb566bb725d2984": [["host"], "'s tunnel is still being set up"],
-  "57dea97fc7fb406f": ["Anduril Connect is not turned on for ", ["host"]],
+  "f0d6f49a1fd8272f": ["Anduril Connect is not turned on for ", ["host"]],
   "ec84381209552a7a": [["host"], "'s tunnel is offline"],
-  "ff7dd3aab2eb7853": ["Tunnel works, but Anduril on ", ["host"], " did not answer"],
-  "d5e292bd317ce0f5": ["Anduril on ", ["host"], " sent an unexpected answer"],
+  "8bb3c452c78541d3": ["Tunnel works, but Anduril on ", ["host"], " did not answer"],
+  "e5828cfb4feaa4da": ["Anduril on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": [["host"], "'s tunnel address did not resolve"],
   "e10f24b8aaffb6cc": ["Secure connection to ", ["host"], "'s tunnel failed"],
   "89afd6fd3f7e1da0": [["host"], "'s tunnel refused the connection"],
   "b55a208cde6310e5": [["host"], " did not answer in time"],
   "0e7c41f9168ff3d4": "This device could not prepare the connection",
-  "232d79ff914c910d": "Anduril Connect did not accept this device's sign-in",
-  "c987a6d0235cc6c4": "This device can't reach Anduril Connect",
+  "4f680354f82e2513": "Anduril Connect did not accept this device's sign-in",
+  "b8c98e26faa7e3eb": "This device can't reach Anduril Connect",
   "8f820ec6dbabefd2": ["This device can't reach ", ["host"], "'s tunnel"],
-  "5ec39810fe974f5c": ["Anduril Connect could not reach ", ["host"], "'s tunnel"],
-  "51ae508ed80acee6": ["Anduril on ", ["host"], " did not accept this device"],
-  "0bdc021cb93821d7": ["Anduril on ", ["host"], " did not answer"],
+  "2daa38951e5baf89": ["Anduril Connect could not reach ", ["host"], "'s tunnel"],
+  "99aabf15947e1740": ["Anduril on ", ["host"], " did not accept this device"],
+  "34bfb2491eed1f5e": ["Anduril on ", ["host"], " did not answer"],
   "bb54c41bcdcd711b": [
     "On ",
     ["host"],
     ", check Settings > Sharing & access or run `t3 connect status`."
   ],
-  "b3fb340aca1c3cf1": "Connect this device to the internet. Anduril reconnects on its own.",
-  "6c121f1343c70355": "Wait a moment. Anduril retries on its own.",
-  "50aa3d832d08ed63": "If it keeps waiting, reload or restart Anduril on this device.",
+  "dda803d08e0762b0": "Connect this device to the internet. Anduril reconnects on its own.",
+  "1a1a2a8ee9271832": "Wait a moment. Anduril retries on its own.",
+  "2499c49f9aa5b8f4": "If it keeps waiting, reload or restart Anduril on this device.",
   "d8acbd125d2486c5": [
     "On a device already connected to ",
     ["host"],
@@ -6975,38 +7116,38 @@
     ", open Settings > Sharing & access and approve this device."
   ],
   "f3e316ff9ac84c8f": ["Or run `t3 auth connect-device approve ", ["code"], "` on ", ["host"], "."],
-  "2cdb53a074eaf3e2": ["Update Anduril on ", ["host"], "."],
+  "06c2af977fb712e9": ["Update Anduril on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Turn on automatic date and time on this device and on ",
     ["host"],
     ", then retry."
   ],
-  "959db46811a67482": "Check that this device is signed in to the same Anduril Connect account as the host.",
-  "08623649139481e8": [
+  "bd4c8901f22901b4": "Check that this device is signed in to the same Anduril Connect account as the host.",
+  "06aa5c8ec995a7da": [
     "On ",
     ["host"],
     ", open Settings > Sharing & access and turn Anduril Connect on."
   ],
-  "5aa542d96a0586e4": "Wait a minute. Anduril retries on its own.",
-  "da20a85d67fc4a71": "Wait a few minutes. Anduril retries on its own.",
+  "763d965045f483e4": "Wait a minute. Anduril retries on its own.",
+  "36242873efed8282": "Wait a few minutes. Anduril retries on its own.",
   "e3f82d69d5f4af68": "If it keeps failing, copy the diagnostics and report it.",
-  "22c061bbf746d551": ["Make sure ", ["host"], " is awake and Anduril is running on it."],
+  "17180cc78241151d": ["Make sure ", ["host"], " is awake and Anduril is running on it."],
   "39eb7a38b5f05efa": [
     "A VPN or Tailscale exit node on ",
     ["host"],
     " can block the tunnel (port 7844). Turn it off or allow the tunnel."
   ],
-  "3819e28f9f4791d8": ["Open or restart Anduril on ", ["host"], "."],
+  "2197a9d153742b0f": ["Open or restart Anduril on ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Make sure ", ["host"], " is awake and online."],
-  "66be29976146fa46": "Restart Anduril on this device.",
+  "09adcd670b980583": "Restart Anduril on this device.",
   "a06bdd94d9a766d7": [
     "If it keeps failing, remove ",
     ["host"],
     " from this device and add it again."
   ],
-  "a300aff809415eee": "Sign out of Anduril Connect and sign in again.",
+  "e2dec9d1d4189582": "Sign out of Anduril Connect and sign in again.",
   "e074b845dd506894": "Check this device's internet connection.",
-  "886730f4461ac81a": "A VPN, firewall, or ad blocker on this device can block Anduril Connect.",
+  "7824ec89085b7b34": "A VPN, firewall, or ad blocker on this device can block Anduril Connect.",
   "78e71c35396e1200": "A VPN, firewall, or DNS filter on this device can block the tunnel.",
   "1a91e028fcc66d25": "Try another network, or add a direct route such as a Tailscale address.",
   "a13e24621d73dee1": [
@@ -7016,10 +7157,10 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Make sure Anduril is running on ", ["host"], "."],
+  "7e44757215f44ee3": ["Make sure Anduril is running on ", ["host"], "."],
   "908211dc25baaa25": "Retry. If it keeps failing, copy the diagnostics.",
   "febd60fc49e52e52": [["host"], " tunnel"],
-  "77cf0dd437e97fc8": ["Anduril on ", ["host"]],
+  "85149d70c6ac8927": ["Anduril on ", ["host"]],
   "19525502f7f9d83d": "Cause",
   "142615b813f083e3": "HTTP status",
   "5097e97ca9105f0b": "Attempts",
@@ -7033,7 +7174,7 @@
   "1a0b465bc6ae14a6": [["host"], " did not answer on any saved route."],
   "f5ab5f07f6647836": ["Connection profile ", ["connectionId"], " is unavailable."],
   "1b71a62f4551088c": ["Connection credential ", ["connectionId"], " is unavailable."],
-  "14c3786a3f156c23": [
+  "0158302ff02506a2": [
     "This address now runs a different Anduril install (",
     ["actual"],
     ", not ",
@@ -7061,7 +7202,7 @@
     ],
     ")."
   ],
-  "c8b5aa11f271a13f": ["Anduril on ", ["host"], " was too busy to answer."],
+  "808d00a803763bd6": ["Anduril on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "The pairing details are invalid.",
   "f0d1a3ad1f6a872f": [
     "That address reaches ",
@@ -7072,8 +7213,8 @@
   "78b74c9039fcde9a": "Only saved bearer environments can be edited.",
   "3aebd53b885b54da": "The saved bearer credential is unavailable.",
   "91944040850cf263": "Environment label cannot be empty.",
-  "b621c5f18bf15dbe": ["Update Anduril on ", ["host"], " manually; it cannot update itself."],
-  "eb5348123c451d7e": [["host"], " did not come back on a compatible Anduril version."],
+  "0d1f4fefc7b7ecd4": ["Update Anduril on ", ["host"], " manually; it cannot update itself."],
+  "77e07a32963f52d5": [["host"], " did not come back on a compatible Anduril version."],
   "967e098b5f1cd486": "Available",
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Connecting...",
@@ -7085,6 +7226,8 @@
   "9dbe8b76006179c9": "Connection failed",
   "d6cc08524015978e": "Waiting for approval",
   "1519e7e4a83d00bb": "Failed to connect. Reconnecting...",
+  "40ec14323b72bc14": "Its access was revoked or signed out on that computer. Pair this phone again with a new pairing link from the computer.",
+  "552ac6c0d40117f6": "This computer no longer accepts this phone",
   "279a88b41264b2ee": "Pull request routing preferences are unavailable on this client.",
   "6321741d2a855181": "This environment does not have a saved connection endpoint.",
   "d1e6755c9ba29266": [
@@ -7093,7 +7236,7 @@
     ", which is already saved. Add it as a route from that environment's settings instead."
   ],
   "dbd54874f8c4c135": "The route order must list every saved route once.",
-  "29c315e16c5b92cc": "Anduril Connect environments cannot be renamed here.",
+  "911c289500f3de4b": "Anduril Connect environments cannot be renamed here.",
   "35ae3cbd471897be": ["Connection profile ", ["connectionId"], " is not a bearer connection."],
   "da5aa1c1c5cb3638": ["Connection profile ", ["connectionId"], " is not an SSH connection."],
   "05d5d32d5a866e9e": "Tailscale HTTPS",
@@ -7126,7 +7269,7 @@
   "4f334daae8d6f5fd": "This browser cannot receive the device's WebRTC stream.",
   "f1b60a28c714227b": "This browser cannot decode the Android stream (WebCodecs unavailable).",
   "65dacd78e64ee408": "This browser cannot decode this device's stream (WebCodecs unavailable).",
-  "d3136d981487784d": "Your DNS or firewall may be blocking Anduril Connect. Try another network, such as a different Wi-Fi or mobile data.",
+  "f871c1da1503e6fc": "Your DNS or firewall may be blocking Anduril Connect. Try another network, such as a different Wi-Fi or mobile data.",
   "6fe2a1d2cdd2b639": "It may be overloaded, asleep, or off the network.",
   "94bf1f38fc8b649e": [["host"], " did not confirm the message within 60 seconds."],
   "43f8b64a91308514": "Git URL",
@@ -7161,9 +7304,9 @@
   "c0f95819f7b40c4a": "Relay rejected the authenticated request.",
   "d97bd3895f42af39": "Relay rejected an expired environment link proof.",
   "ef1c3cc4ca798ef0": ["Relay rejected the environment link proof (", ["reason"], ")."],
-  "f1d9007e232392b0": "Relay has no active link for this environment. If it was deregistered from Anduril Connect, link it again on that machine.",
-  "8589743dd6d95593": "The environment's Anduril Connect tunnel is still being set up.",
-  "7ce2293d65777d54": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn Anduril Connect on.",
+  "11ee5b075b621a48": "Relay has no active link for this environment. If it was deregistered from Anduril Connect, link it again on that machine.",
+  "5f89f7d736c67c9a": "The environment's Anduril Connect tunnel is still being set up.",
+  "ad48e70288d9b6b8": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn Anduril Connect on.",
   "0185144978496216": ["Relay rejected the environment connection request (", ["reason"], ")."],
   "7862e9408c2e2094": "Relay rejected the environment connection request.",
   "a7ae4d73f8f95762": ["Relay could not reach the environment endpoint (", ["reason"], ")."],
@@ -7177,7 +7320,7 @@
     "."
   ],
   "0eb6b4d6d8d550e8": ["Relay cannot provision the managed endpoint (", ["reason"], ")."],
-  "9d908d3bc33e3492": [
+  "2965cd4ff571ef1c": [
     "Relay refused the link: this account already has its maximum of ",
     ["maxTunnels"],
     " managed tunnels. Unlink an environment, or link a paid T3 Chat account in your Anduril Connect account settings on web or desktop. Pro raises the default limit to ",
@@ -7196,7 +7339,7 @@
   "95690dfe04bff138": ["Relay encountered an internal error (", ["reason"], ")."],
   "451052f59781a678": "Relay timed out before it finished the request (HTTP 504). Try again in a few minutes. If it keeps failing, copy the trace ID when you report it.",
   "cd1b7f7fe4209f60": ["Relay returned an unexpected HTTP ", ["status"], "."],
-  "9aaa21da01497d8d": "Offline for a while, so its Anduril Connect tunnel was removed. Start Anduril on that computer and update it to the latest version to reconnect.",
+  "d301dc654b32b51b": "Offline for a while, so its Anduril Connect tunnel was removed. Start Anduril on that computer and update it to the latest version to reconnect.",
   "2047a3b7ca77f365": "Could not load relay DPoP proof key.",
   "9516251633488486": "Relay DPoP access token exchange timed out.",
   "1860144bdea16f13": "Relay environment listing timed out.",
@@ -7247,14 +7390,14 @@
   "732a89aba392f0e2": "Relay granted unexpected DPoP access token scopes.",
   "5f452876d6f22e93": "Could not create relay token DPoP proof.",
   "5ccb5d6ac62fb4c4": "Could not create relay request DPoP proof.",
-  "6901989f53524711": "Could not obtain the Anduril Connect session token.",
-  "33a1468c910c1c59": "Timed out obtaining the Anduril Connect session token.",
-  "8d8c6560ae7c6983": "The Anduril Connect session token is unavailable.",
-  "5dcd1920bf4390e5": "Sign in to Anduril Connect before deregistering an environment.",
-  "90eecee7de5a621f": "Sign in to Anduril Connect before linking T3 Chat.",
-  "165d0f587b040a74": "Sign in to Anduril Connect before unlinking T3 Chat.",
-  "4ab74e5b04bcbbdb": "Sign in to Anduril Connect before loading relay data.",
-  "f50c2c167df8c59e": "Could not load Anduril Connect data.",
+  "3cff78cb4baffd98": "Could not obtain the Anduril Connect session token.",
+  "414e7d83e08e7844": "Timed out obtaining the Anduril Connect session token.",
+  "3502d7c3a1ca7430": "The Anduril Connect session token is unavailable.",
+  "c41c23e303f93ff2": "Sign in to Anduril Connect before deregistering an environment.",
+  "17817b9a4733f62f": "Sign in to Anduril Connect before linking T3 Chat.",
+  "c7e6939dd78abf24": "Sign in to Anduril Connect before unlinking T3 Chat.",
+  "bd5442fa2c0a0856": "Sign in to Anduril Connect before loading relay data.",
+  "c408124e5fe4f06a": "Could not load Anduril Connect data.",
   "3d04fa76db44a4c8": ["This connection requires ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " is not connected."],
   "0521142bfed308ba": [
@@ -7306,7 +7449,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' exceeds the ", ["size"], " attachment limit."],
-  "7a852a806bf97a90": "Could not reach that environment through Anduril Connect with this account.",
+  "123b1e17f999ad49": "Could not reach that environment through Anduril Connect with this account.",
   "2cab5cc58b8bf952": "Device tool versions have not been checked.",
   "faf9a54c3da0cfa0": "Device hub",
   "dd60f32ec278b01d": "Agent tools",
@@ -7567,12 +7710,12 @@
   "94e485621988ab44": ["Path: ", ["path"]],
   "ff56417bdb195448": ["Environment: ", ["environment"]],
   "d4c2ae84e841347e": ["This removes ", ["count"], " grouped project entries."],
-  "883dcb0264d65bf1": "Those threads and any archived threads are deleted from Anduril. Provider sessions are kept.",
-  "f8991a490732b907": "Any archived threads are deleted from Anduril. Provider sessions are kept.",
+  "4a8a0405387c3fdf": "Those threads and any archived threads are deleted from Anduril. Provider sessions are kept.",
+  "d0d217afa2d02cd5": "Any archived threads are deleted from Anduril. Provider sessions are kept.",
   "bebcd316dae945d9": "This removes only the project entries, not the files on disk.",
   "35dbd4fa0d95b57e": "Other entries in this grouped project are unaffected.",
   "0e54bead1984a4c7": "This action cannot be undone.",
-  "fc2ffe5f298d89fa": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Anduril.",
+  "b93703f8c51d7e93": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Anduril.",
   "f35ed412353e4761": "The environment did not respond to the PR request.",
   "fbd8f6c6e68baa18": "The environment was removed.",
   "d08ccb18ce9f350f": "The environment HTTP connection is not ready.",
@@ -7685,10 +7828,8 @@
       }
     ]
   ],
-  "f5655e9e3559a718": "Working",
   "8f87dd57633cf866": "Needs approval",
   "775c4a4f12684201": "Needs your input",
-  "7648cd8201317d85": "Failed",
   "cfc3f175863ddf0f": "Stopped",
   "914c456caa0095e0": ["Loading ", ["provider"], " plugins"],
   "51922e4821d3a5fd": ["Starting ", ["provider"], " MCP servers"],
@@ -7803,7 +7944,7 @@
   "86fd5e56fce46f08": "Configured hook",
   "983f531acc51c3c2": "Why am I being asked this?",
   "2f74dfe54d8347e3": "Full access skips approvals, but an ask rule in the agent's own settings matches this action, so it still asks. Remove or narrow that rule to stop these prompts.",
-  "ec72bcb7a2beb08b": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Anduril can't turn these off, so check the request and approve it if it's what you expect.",
+  "517b6a56b1f1d754": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Anduril can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -9491,6 +9632,48 @@
       }
     ]
   ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed MCP servers",
+        "declined": "Declined to list MCP servers",
+        "failed": "Failed to list MCP servers",
+        "inProgress": "Listing MCP servers",
+        "other": "Listing MCP servers",
+        "stopped": "Stopped listing MCP servers"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Set up an MCP server",
+        "declined": "Declined to set up an MCP server",
+        "failed": "Failed to set up an MCP server",
+        "inProgress": "Setting up an MCP server",
+        "other": "Setting up an MCP server",
+        "stopped": "Stopped setting up an MCP server"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Removed an MCP server",
+        "declined": "Declined to remove an MCP server",
+        "failed": "Failed to remove an MCP server",
+        "inProgress": "Removing an MCP server",
+        "other": "Removing an MCP server",
+        "stopped": "Stopped removing an MCP server"
+      }
+    ]
+  ],
   "18b653ce619754d2": [
     [
       "status",
@@ -9752,9 +9935,9 @@
   "db5c97ba37b447fc": "View relay",
   "ab1791be94df42b5": "Inspect managed relay connectivity.",
   "c4753af3e09f2b90": "Manage relay",
-  "33b60e0f1fb5dd0a": "Update relay preferences or unlink Anduril Connect.",
+  "8d01fdf18df2a2d2": "Update relay preferences or unlink Anduril Connect.",
   "131302c65dab486f": "Configure relay (admin)",
-  "e1b7c11173f4c01a": "Set up or replace Anduril Connect, including its trusted pairing credential issuer.",
+  "154bc3ce1de04129": "Set up or replace Anduril Connect, including its trusted pairing credential issuer.",
   "b71c623f6b725126": "Connect to this environment to view this session’s permissions.",
   "e15223b5e89cdd51": "This environment did not accept your session. Reconnect to try again.",
   "599f8a0035749616": "Could not verify your permissions. Retrying automatically.",
@@ -9778,15 +9961,15 @@
   "b6696b946a92478c": [["name"], " (setup, on settle)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
   "88cabe9d3d76aa3c": [["name"], " (on settle)"],
-  "1d532ae8b2574e59": [
+  "8d0aa2cf5b689b0c": [
     "This prompt is longer than ",
     ["maxLength"],
     " characters, so Anduril did not open it."
   ],
-  "6c259b0d84925fb1": "This prompt had only hidden characters, so it may be malicious. Anduril did not open it.",
-  "5ce2e1997e265e92": "This link names a pull request Anduril cannot read.",
+  "34422d47f14530f5": "This prompt had only hidden characters, so it may be malicious. Anduril did not open it.",
+  "2ee08c6b990c0674": "This link names a pull request Anduril cannot read.",
   "7e2a2a42f64ae9aa": "This link has no prompt.",
-  "a1c2c8fb58478ef7": "This link names a repository Anduril cannot read.",
+  "edb96f345526298a": "This link names a repository Anduril cannot read.",
   "f6dd82054d2c8b75": [
     "After you stop, ",
     ["environment"],
@@ -9901,6 +10084,9 @@
   "4dd1e2dd1d52ded5": "Update environment preferences",
   "ed540e076c53684e": "Read themes",
   "d2adc348f98c2ee6": "Set the theme",
+  "97c5edf5963a188d": "List MCP servers",
+  "eb9a5eca00ab1289": "Set up an MCP server",
+  "8c543c73a3b7c3f5": "Remove an MCP server",
   "5d0073f8f89c6872": "Launch a project thread",
   "4409a4deca3eda41": "List projects",
   "f9e808763f69d497": "Read a project",
@@ -10031,7 +10217,7 @@
   "5d4dcc8a1fbee6bf": "Preview",
   "11d80d67a8861a8c": "Beta",
   "72204cfcf2944f48": "Mobile control surface for your live coding environments",
-  "4dff75c6cde64b6e": "Anduril, Threads",
+  "35547676b8e08a59": "Anduril, Threads",
   "fef8fba3d31d6e90": ["Retry uploading ", ["name"]],
   "c487d01b5d9e8bf4": ["Uploading ", ["name"], ", ", ["percent"], "%"],
   "b7fc3c8b11777d62": ["Open ", ["name"]],
@@ -10680,6 +10866,11 @@
   "f85063dff043ecce": ["Address ", ["url"], ". Show the browser controls"],
   "c2e9b932ea44799a": "Exit picture in picture",
   "ae2afe28c1d8d481": "Picture in picture",
+  "8529b1716ee5b2ba": ["Update Anduril on ", ["environment"]],
+  "d4cb001cfbd38611": [
+    ["environment"],
+    " runs a version of Anduril that can't open its localhost pages on this device. Update it there, then try again."
+  ],
   "ca6caf15eddf0fb3": "The upload was refused.",
   "1e1462aa94650d01": "Could not save the download",
   "e0dba26c06830eb7": "Choose files",
@@ -10708,7 +10899,7 @@
       "t": "s"
     }
   },
-  "bb42e5259b4a0da4": "Helps the Anduril team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Anduril > Diagnostics.",
+  "e9689e8a27784443": "Helps the Anduril team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Anduril > Diagnostics.",
   "303f9e0e53a6ce33": ["Actions for ", ["environment"]],
   "380ac33a4ff9f22e": "Loading environments",
   "5db99c0d6e154509": "Connections on this device are managed in Settings.",
@@ -10744,6 +10935,55 @@
   "607d719bf7cd6933": ["Enable ", ["environment"]],
   "a35685d9ad9de747": "Loading linked cloud environments.",
   "91ca3ba7b2f9d6b6": "No additional linked cloud environments.",
+  "eafabd7f251f7a5b": [
+    "New device signed in to ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " environment"],
+        "other": [["count"], " environments"]
+      }
+    ]
+  ],
+  "a825dfb49e6796a7": [
+    ["device"],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove it in Settings → Access in Anduril on that computer."
+  ],
+  "f588b599cc9e2d88": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove them in Settings → Access in Anduril on that computer."
+  ],
+  "7671cb9c5877ae1d": [
+    ["device"],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove it in Settings → Access in Anduril on each computer."
+  ],
+  "545d21fcd151a8bd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove them in Settings → Access in Anduril on each computer."
+  ],
   "30da3cd3e5597bc9": "What to try",
   "561f8e3097bf9636": ["Collapse details for ", ["environment"]],
   "e3bd74271920fc48": ["Expand details for ", ["environment"]],
@@ -10869,14 +11109,14 @@
   "7464b878a45eda77": "Startup crash records are only kept in store and TestFlight builds.",
   "b769ecfb64585798": "Crash reports",
   "dc7bb245682702c3": "Send crash reports",
-  "e98d7b1583b5057c": [
+  "8624ebd878057b81": [
     "When the app connects to a computer through ",
     ["product"],
     ", it sends the Anduril team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "Reading crash log…",
   "4429ccae147b2b2f": "Paste the report into a GitHub issue. It contains the app version, the JavaScript error message, and the component stack. Error messages can quote values from the app, so read it over before sharing.",
-  "58df920ec2681250": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Anduril team. Each launch also sends startup timings. Reports carry a random ID for this install.",
+  "810e83805a66b152": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Anduril team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "Could not display diff",
   "9f5803fbf9c4c9f2": "Try loading the diff view again.",
   "6303d25312581389": "Retry diff",
@@ -10966,6 +11206,10 @@
     }
   ],
   "da26d922c7e1895b": ["Force stop ", ["name"]],
+  "e6cc739e13231483": [
+    ["free"],
+    " left where Anduril keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+  ],
   "c4664e872a13bbbb": "Filter threads by environment",
   "52df2c66071357de": "Filter threads by project",
   "e0b74d6b4e32d3af": "Reset thread filters",
@@ -11029,6 +11273,7 @@
   "6fe4f3dc8564a2e4": "Loading more issues",
   "916ef61df1b2381a": "Retry loading more issues",
   "ceb3277ddbff1866": "Load more issues",
+  "17935d824dfdf558": "Update the environment's Anduril server to browse issues.",
   "c0a2d58ea50122a3": "The tracker refused it.",
   "f101ed3586e8039c": "Close command palette",
   "fc080539514cc277": "Search commands, projects, and threads",
@@ -11822,6 +12067,7 @@
   "1c86fec6cd534e04": ["Move ", ["item"], " later"],
   "7a9aecbb0df4bf6b": ["Move ", ["item"], " to ", ["line"]],
   "2c1b72057929c0eb": ["Remove ", ["item"]],
+  "a52983711cefe8d5": "Agents also report Anduril problems they hit on their own.",
   "c8c52fccfab3ed12": "Inactive days",
   "bd1801b4c1402c9f": "Auto-settle defaults differ",
   "a39859173ceced06": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
@@ -12370,6 +12616,7 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "a2195e7a986c1341": "Pending",
   "c2cd1abeed1da46d": "Context compaction",
+  "ba1acaa5482cc356": "Sent by Anduril",
   "c37f986818531665": "Edit pending message",
   "de5331276861cb54": "Copy message",
   "afe99176d9110617": "Fork from this response",
@@ -12483,7 +12730,9 @@
   "fd0e3dabf28f6c06": "Thread settings",
   "92482884b20a2264": "Cancel thread settings",
   "686ff5c5493e3e5b": "Model filters",
+  "056a7d2d40da10d3": "Favorites only",
   "c1899370994a56c8": "Provider",
+  "3810eda57e4cf9bb": "Show legacy models",
   "6981a79a41fb2188": "Save",
   "58ca2fa0558f5710": "Done",
   "44e006e05711cd76": "Option",
@@ -12748,6 +12997,8 @@
       }
     ]
   ],
+  "e45412564f224588": "Steer · not read in this turn",
+  "6069b9380f1fca64": "The turn ended before the agent read this steer.",
   "5661986afecc9e5e": "Steer · waiting to be read",
   "270bc6ec122a3a2f": "Steer waiting for the agent to read it after the running command finishes",
   "f79d0bbc0cdc88f6": "Steer",
@@ -12785,7 +13036,7 @@
   ],
   "1f8486f9b5a75976": "Could not save usage access",
   "411d9136c9e0dae3": "Show agent usage?",
-  "b8621dc367f22530": "Anduril reads these from each agent, system-wide. Pick which agents to allow.",
+  "a76f418137b2dc8e": "Anduril reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "You can change this for each agent in web or desktop Settings → Providers.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Allow",
@@ -12982,7 +13233,7 @@
   "c43ff42b3f7fabea": "Hides dictation controls",
   "6cd19936ba9f9f89": "Retry dictation",
   "136e886dfbe5951a": "The voice recorder isn’t ready. Try again.",
-  "8aa3e3ac3bbc5255": "Update Anduril to transcribe on an environment.",
+  "a3a3a2fe8d0aee69": "Update Anduril to transcribe on an environment.",
   "60fbd9ca94b40a70": ["Reason for ", ["title"]],
   "5609160185fd6322": [
     "asked",
@@ -13215,110 +13466,5 @@
   "1ab119761e56e578": "Sets both light and dark appearances",
   "24acaf6376f08666": [["theme"], " theme"],
   "fc81bc22e1922b68": [["mode"], " appearance"],
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "8c543c73a3b7c3f5": "Remove an MCP server",
-  "97c5edf5963a188d": "List MCP servers",
-  "aef5df95b3f3c660": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Checked MCP servers ", ["count"], " time"],
-        "other": ["Checked MCP servers ", ["count"], " times"]
-      }
-    ]
-  ],
-  "51963f5d0bd9ccdf": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Listed MCP servers",
-        "declined": "Declined to list MCP servers",
-        "failed": "Failed to list MCP servers",
-        "inProgress": "Listing MCP servers",
-        "other": "Listing MCP servers",
-        "stopped": "Stopped listing MCP servers"
-      }
-    ]
-  ],
-  "b4bd920198f2446f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Removed ", ["count"], " MCP server"],
-        "other": ["Removed ", ["count"], " MCP servers"]
-      }
-    ]
-  ],
-  "eb9a5eca00ab1289": "Set up an MCP server",
-  "e6cda34a73899236": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Set up an MCP server",
-        "declined": "Declined to set up an MCP server",
-        "failed": "Failed to set up an MCP server",
-        "inProgress": "Setting up an MCP server",
-        "other": "Setting up an MCP server",
-        "stopped": "Stopped setting up an MCP server"
-      }
-    ]
-  ],
-  "e9b9f9db57cc859f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Set up ", ["count"], " MCP server"],
-        "other": ["Set up ", ["count"], " MCP servers"]
-      }
-    ]
-  ],
-  "5ab61492f25b40ff": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Removed an MCP server",
-        "declined": "Declined to remove an MCP server",
-        "failed": "Failed to remove an MCP server",
-        "inProgress": "Removing an MCP server",
-        "other": "Removing an MCP server",
-        "stopped": "Stopped removing an MCP server"
-      }
-    ]
-  ],
-  "f80b4b6d124f8863": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to set up ", ["count"], " MCP server"],
-        "other": ["Tried to set up ", ["count"], " MCP servers"]
-      }
-    ]
-  ],
-  "b9a1b086b2f18ed6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to remove ", ["count"], " MCP server"],
-        "other": ["Tried to remove ", ["count"], " MCP servers"]
-      }
-    ]
-  ],
-  "888e374f90f72c5c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to check MCP servers ", ["count"], " time"],
-        "other": ["Tried to check MCP servers ", ["count"], " times"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
 }

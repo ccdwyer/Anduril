@@ -2,10 +2,13 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CriterionId,
   FactoryAttemptId,
@@ -19,22 +22,43 @@ import {
   type CriterionSpec,
   type VerifierRunInput,
   type WebVerifierPresetConfig,
+  VerifierPresetConfig,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Ideation from "../../ideation/IdeationEngine.ts";
+import { runFactoryIdeationMigrations } from "../../ideation/IdeationMigrations.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
+import * as ServerConfig from "../../../config.ts";
+import { runMigrations } from "../../../persistence/Migrations.ts";
+import * as B2Runtime from "../../b2/B2Runtime.ts";
+import { FactoryCoordinator } from "../../FactoryCoordinator.ts";
+import { LeasePort } from "../../c1/ports/LeasePort.ts";
+import * as Ledger from "../../execution/ExecutionLedgerStore.ts";
+import { ProjectRoleError, ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import { makeFakeB2Layer, makeFakeVerdictPort } from "../../b2/fakes/FakeB2Ports.ts";
 import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
-import { VerdictPort } from "../../b2/ports/VerdictPort.ts";
+import { VerdictPort, VerdictPortError } from "../../b2/ports/VerdictPort.ts";
 import { SteeringTemplateUses } from "../../steering/templates/SteeringTemplateUses.ts";
+import { runFactoryPluginMigrations } from "../host/PluginMigrations.ts";
+import * as PluginRegistry from "../host/PluginRegistry.ts";
 import * as VerifierLauncher from "../host/VerifierLauncher.ts";
 import { makeFakeAndroidEmulatorDriver } from "./android/AndroidEmulatorDriver.ts";
+import { testApk } from "./android/apkFixture.ts";
+import { LSOF_BIN } from "./MobileBuild.ts";
+import { computeAndroidApkBuildIdentity } from "./android/AndroidVerifierPlugin.ts";
 import { ANDROID_VERIFIER_MANIFEST, ANDROID_VERIFIER_PLUGIN_NAME } from "./android/manifest.ts";
 import { makeFakeIosAccountProvider } from "./ios/IosAccountProvider.ts";
 import { makeFakeIosSimulatorDriver } from "./ios/IosSimulatorDriver.ts";
 import { IOS_VERIFIER_MANIFEST, IOS_VERIFIER_PLUGIN_NAME } from "./ios/manifest.ts";
 import {
+  buildMobileAtHead,
   makeProductionVerifierRunners,
+  readAnnotatedScreen,
+  runPresetBuildAtRevision,
   validateVerifierCandidateInput,
   type ProductionVerifierRunOutput,
 } from "./VerifierRunnerFactory.ts";
@@ -55,7 +79,7 @@ const OWNER = SteeringAuthorId.make("environment-owner");
 const VALID_HEAD = TrimmedNonEmptyString.make("abcdef1234567890abcdef1234567890abcdef12");
 const VALID_BUILD = TrimmedNonEmptyString.make("web-build:11223344556677889900aabb");
 
-const VALID_WEB_PRESET: WebVerifierPresetConfig = {
+const VALID_WEB_PRESET = {
   schemaVersion: 1,
   presetId: TrimmedNonEmptyString.make("react-web-vite"),
   platform: "web",
@@ -64,7 +88,7 @@ const VALID_WEB_PRESET: WebVerifierPresetConfig = {
   targetUrl: TrimmedNonEmptyString.make("http://127.0.0.1:4173"),
   accountProvider: { mode: "none" },
   login: { mode: "none" },
-};
+} satisfies WebVerifierPresetConfig;
 
 const makeWebCriterion = (id: string, expectationText: string): CriterionSpec => ({
   criterionId: CriterionId.make(id),
@@ -93,6 +117,353 @@ const makeValidWebInput = (overrides?: Partial<VerifierRunInput>): VerifierRunIn
   preset: VALID_WEB_PRESET,
   ...overrides,
 });
+
+const webRunners = (browser: ReturnType<typeof makeFakeWebBrowserDriver>) =>
+  makeProductionVerifierRunners({
+    web: {
+      browserDriver: browser.service,
+      accountProvider: makeFakeWebAccountProvider(),
+      targetInspector: {
+        inspectTarget: () => Effect.succeed({ headRevision: VALID_HEAD, buildId: VALID_BUILD }),
+      },
+      serveImmutableBuildDir: false,
+    },
+    enableIos: false,
+    enableAndroid: false,
+  }).verifierRunners;
+
+it.effect.each([
+  "unchanged",
+  "changed",
+  "unrelated platform",
+  "lease lost",
+  "unavailable first",
+  "unavailable last",
+  "crash first",
+  "fail first",
+  "both pass",
+  "invalid first",
+  "invalid last",
+  "store last",
+  "added during browser check",
+  "added during final report",
+  "proof lost before final report",
+  "unavailable after restart",
+] as const)("checks the committed preset after reopening a queued verification (%s)", (preset) =>
+  Effect.gen(function* () {
+    const root = yield* Effect.acquireRelease(
+      Effect.sync(() => NodeFS.mkdtempSync("/tmp/t3-queued-verifier-")),
+      (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+    );
+    const sqlite = NodeSqliteClient.layer({ filename: NodePath.join(root, "factory.sqlite") });
+    const runtime = B2Runtime.layerWith({ verifierRunners: [] }).pipe(
+      Layer.provide(Layer.effectDiscard(runMigrations())),
+      Layer.provideMerge(Ledger.layer),
+      Layer.provide(
+        Layer.mergeAll(
+          ServerConfig.layerTest(root, NodePath.join(root, "server")),
+          sqlite,
+          Layer.mock(FactoryCoordinator, {
+            currentIntentRevision: () => Effect.succeed(INTENT_REV),
+          }),
+          Layer.mock(LeasePort, { verifyActiveFence: () => Effect.succeed({ valid: true }) }),
+        ),
+      ),
+      Layer.provideMerge(Ideation.layer.pipe(Layer.provide(sqlite))),
+      Layer.provide(NodeServices.layer),
+    );
+    const input = makeValidWebInput();
+    const bind = (path: string) =>
+      Effect.gen(function* () {
+        return yield* (yield* PluginHostPort).bindProject({
+          projectId: PROJECT_ID,
+          pluginName: WEB_VERIFIER_PLUGIN_NAME,
+          enabled: true,
+          config: { ...VALID_WEB_PRESET, targetUrl: VALID_WEB_PRESET.targetUrl + path },
+        });
+      });
+
+    const extra = {
+      ...WEB_VERIFIER_MANIFEST,
+      name: TrimmedNonEmptyString.make(
+        preset.endsWith(" last") ? "other.verifier.web" : "extra.verifier.web",
+      ),
+    };
+    const addVerifier = (plugins: PluginHostPort["Service"]) =>
+      Effect.gen(function* () {
+        yield* plugins.registerPlugin(extra);
+        yield* plugins.bindProject({
+          projectId: PROJECT_ID,
+          pluginName: extra.name,
+          enabled: true,
+          config: preset.startsWith("invalid")
+            ? { ...VALID_WEB_PRESET, buildCommand: "true" }
+            : VALID_WEB_PRESET,
+        });
+      });
+    const candidate = yield* Effect.gen(function* () {
+      const verdicts = yield* VerdictPort;
+      const ledger = yield* Ledger.ExecutionLedgerStore;
+      yield* bind("/checkout");
+      if (preset === "unavailable after restart") {
+        const reviews = yield* Ideation.IdeationEngine;
+        yield* reviews.startSession({
+          sessionId: "sess:queued",
+          projectId: PROJECT_ID,
+          requestId: REQUEST_ID,
+          ownerActorId: OWNER,
+        });
+        yield* reviews.submitScreenshotAnnotations({
+          projectId: PROJECT_ID,
+          requestId: REQUEST_ID,
+          artifactId: "art:prior",
+          artifactSha256: "c".repeat(64),
+          headSha: "deadbeef0001",
+          buildId: "prior",
+          criterionId: "crit:web:1",
+          intentRevision: 0,
+          authorId: OWNER,
+          submissionId: "sub:queued",
+          marks: [{ n: 1, kind: "pin", x: 0.2, y: 0.6, comment: 'Show "Archive"' }],
+        });
+      }
+      if (preset.endsWith(" first") || preset.endsWith(" last") || preset === "both pass") {
+        yield* addVerifier(yield* PluginHostPort);
+      }
+      yield* verdicts.freezeCriteria({
+        requestId: REQUEST_ID,
+        intentRevision: INTENT_REV,
+        criteria: [makeWebCriterion("crit:web:1", "Page displays 'Vite + React'")],
+      });
+      const correlation = yield* ledger.createCorrelation({
+        correlationId: "corr:queued",
+        projectId: PROJECT_ID,
+        requestId: REQUEST_ID,
+        interpretedRunId: RUN_ID,
+        intentRevision: INTENT_REV,
+        status: "running",
+      });
+      const manifest = {
+        candidateId: "cand:queued",
+        correlationId: correlation.correlationId,
+        projectId: PROJECT_ID,
+        requestId: REQUEST_ID,
+        runId: RUN_ID,
+        stepId: STEP_ID,
+        attemptId: ATTEMPT_ID,
+        workerId: "worker",
+        leaseId: "lease",
+        leaseFence: 1,
+        baseSha: "base",
+        headSha: VALID_HEAD,
+        branchName: "candidate",
+        workspacePath: input.repoPath,
+        buildId: VALID_BUILD,
+        buildDigest: sha256("candidate"),
+        changedPaths: ["index.html"],
+      };
+      if (preset === "lease lost") {
+        const lost = yield* Effect.flip(
+          ledger.recordCandidateManifest({
+            ...manifest,
+            verifyLease: Effect.fail({ message: "lease lost" }),
+          }),
+        );
+        assert.strictEqual(lost.reason, "conflict");
+        assert.isUndefined(yield* ledger.getCandidateVerification(manifest.candidateId));
+      }
+      return yield* ledger.recordCandidateManifest(manifest);
+    }).pipe(Effect.provide(runtime));
+
+    yield* Effect.gen(function* () {
+      const pipeline = yield* B2Runtime.FactoryVerificationPipeline;
+      if (preset === "changed") yield* bind("/different");
+      if (preset === "unrelated platform") {
+        const plugins = yield* PluginHostPort;
+        yield* plugins.bindProject({
+          projectId: PROJECT_ID,
+          pluginName: IOS_VERIFIER_PLUGIN_NAME,
+          enabled: true,
+          config: {
+            schemaVersion: 1,
+            presetId: "ios",
+            platform: "ios",
+            buildCommand: "pnpm ios",
+            bundleId: "local.fixture",
+            appLinkSchemes: [],
+            accountProvider: { mode: "none" },
+            login: { mode: "none" },
+          },
+        });
+      }
+      const browser = makeFakeWebBrowserDriver();
+      if (preset === "store last") {
+        const verdicts = yield* VerdictPort;
+        const submit = verdicts.submit;
+        vi.spyOn(verdicts, "submit").mockImplementation((input) =>
+          input.pluginName === extra.name
+            ? Effect.fail(new VerdictPortError({ reason: "store", message: "Write failed" }))
+            : submit(input),
+        );
+      }
+      const runners = [...webRunners(browser)];
+      if (preset === "added during browser check") {
+        const change = addVerifier(yield* PluginHostPort).pipe(Effect.orDie);
+        const web = runners[0]!;
+        runners[0] = {
+          ...web,
+          run: (request, ctx) => web.run(request, ctx).pipe(Effect.tap(() => change)),
+        };
+      }
+      if (preset === "added during final report") {
+        const change = addVerifier(yield* PluginHostPort).pipe(Effect.orDie);
+        const verdicts = yield* VerdictPort;
+        const evaluate = verdicts.evaluateRun;
+        vi.spyOn(verdicts, "evaluateRun").mockImplementationOnce((request) =>
+          evaluate(request).pipe(Effect.tap(() => change)),
+        );
+      }
+      if (preset === "proof lost before final report") {
+        const verdicts = yield* VerdictPort;
+        const evaluate = verdicts.evaluateRun;
+        const hash = NodeCrypto.createHash("sha256").update(MINIMAL_PNG_BYTES).digest("hex");
+        vi.spyOn(verdicts, "evaluateRun").mockImplementationOnce((request) => {
+          NodeFS.unlinkSync(NodePath.join(root, "server", "userdata", "factory", "evidence", hash));
+          return evaluate(request);
+        });
+      }
+      if (preset === "fail first" || preset === "crash first" || preset === "both pass") {
+        const [web] = webRunners(makeFakeWebBrowserDriver());
+        runners.push({
+          manifest: extra,
+          run: (request, ctx) =>
+            preset === "crash first"
+              ? Effect.fail(
+                  new VerifierLauncher.VerifierLauncherError({
+                    reason: "runner_failed",
+                    message: "Stopped during the first check",
+                  }),
+                )
+              : web!.run(request, ctx).pipe(
+                  Effect.map((output) => ({
+                    ...output,
+                    pluginName: extra.name,
+                    observations: output.observations.map((observation) =>
+                      preset === "fail first"
+                        ? { ...observation, verdict: "fail" as const, observed: "Wrong banner" }
+                        : observation,
+                    ),
+                  })),
+                ),
+        });
+      }
+      const result = yield* pipeline.runVerificationForAttempt({
+        ...input,
+        candidateId: candidate.candidateId,
+        runners: preset === "unavailable after restart" ? [] : runners,
+      });
+      if (preset === "changed") {
+        assert.isNull(result.evaluation);
+        assert.isTrue(result.skipped);
+        assert.deepStrictEqual(browser.stats().inspectedUrls, []);
+      } else if (preset.startsWith("added during")) {
+        if (preset === "added during browser check") {
+          const report = yield* (yield* VerdictPort).evaluateRun({
+            requestId: REQUEST_ID,
+            runId: RUN_ID,
+          });
+          assert.isFalse(report.acceptance.accepted);
+        }
+        assert.isTrue(result.skipped);
+        assert.isNull(result.evaluation);
+        assert.include(result.reason ?? "", "connection changed");
+        assert.lengthOf(browser.stats().inspectedUrls, 1);
+      } else if (preset === "proof lost before final report") {
+        assert.isTrue(result.skipped);
+        assert.isNull(result.evaluation);
+        assert.include(result.reason ?? "", "proof");
+      } else if (preset.startsWith("invalid") || preset === "store last") {
+        assert.isTrue(result.skipped);
+        assert.isNull(result.evaluation);
+      } else if (preset === "fail first") {
+        assert.isFalse(result.evaluation?.acceptance.accepted);
+        assert.strictEqual(result.evaluation?.accounting.failed, 1);
+      } else if (preset.startsWith("unavailable") || preset === "crash first") {
+        assert.isFalse(result.evaluation?.acceptance.accepted);
+        assert.strictEqual(result.evaluation?.accounting.blocked, 1);
+        assert.strictEqual(result.evaluation?.verdicts[0]?.blockedCause, "driver_unavailable");
+        if (preset === "unavailable after restart") {
+          const [review] = yield* (yield* Ideation.IdeationEngine).listScreenshotAnnotations({
+            projectId: PROJECT_ID,
+            requestId: REQUEST_ID,
+          });
+          assert.strictEqual(review?.dispositions[0]?.result, "unchecked");
+        }
+      } else {
+        assert.isTrue(result.evaluation?.acceptance.accepted);
+        if (preset === "both pass") assert.lengthOf(result.launchedPlugins, 2);
+        assert.deepStrictEqual(browser.stats().inspectedUrls, [
+          VALID_WEB_PRESET.targetUrl + "/checkout",
+        ]);
+      }
+    }).pipe(Effect.provide(runtime));
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each(["empty", "unavailable", "unconfigured"] as const)(
+  "blocks before launch when proof readers are %s",
+  (roster) =>
+    Effect.gen(function* () {
+      const plugins = yield* PluginHostPort;
+      const verdicts = yield* VerdictPort;
+      const pipeline = yield* B2Runtime.FactoryVerificationPipeline;
+      yield* plugins.bindProject({
+        projectId: PROJECT_ID,
+        pluginName: WEB_VERIFIER_PLUGIN_NAME,
+        enabled: true,
+        config: VALID_WEB_PRESET,
+      });
+      yield* verdicts.freezeCriteria({
+        requestId: REQUEST_ID,
+        intentRevision: INTENT_REV,
+        criteria: [makeWebCriterion("crit:web:1", "Page displays 'Vite + React'")],
+      });
+      const browser = makeFakeWebBrowserDriver();
+      const { viewers: _, ...input } = makeValidWebInput();
+      const result = yield* pipeline.runVerificationForAttempt({
+        ...input,
+        runners: webRunners(browser),
+      });
+      assert.isNull(result.evaluation);
+      assert.isTrue(result.skipped);
+      assert.include(result.reason ?? "", "project owner");
+      assert.deepStrictEqual(result.launchedPlugins, []);
+      assert.strictEqual(browser.stats().openedSessions, 0);
+    }).pipe(
+      Effect.provide(
+        B2Runtime.layer.pipe(
+          Layer.provide(Layer.effectDiscard(runMigrations())),
+          Layer.provide(
+            Layer.mergeAll(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-verifier-readers-" }),
+              NodeSqliteClient.layer({ filename: ":memory:" }),
+              roster === "unconfigured"
+                ? Layer.empty
+                : Layer.mock(ProjectRolePort, {
+                    listProjectMembers: () =>
+                      roster === "empty"
+                        ? Effect.succeed([])
+                        : Effect.fail(
+                            new ProjectRoleError({ reason: "store", message: "offline" }),
+                          ),
+                  }),
+            ),
+          ),
+          Layer.provide(NodeServices.layer),
+        ),
+      ),
+    ),
+);
 
 it("rejects placeholder HEAD, placeholder buildId, process.cwd(), buildCommand='true', and empty/generic criteria", () => {
   const valid = validateVerifierCandidateInput(makeValidWebInput(), "web");
@@ -190,15 +561,52 @@ it.effect(
     }),
 );
 
-it.effect(
-  "launches concrete web runner through VerifierLauncher with real artifacts and ZERO duplicate verdict writes",
-  () => {
+it.effect.each([
+  "current",
+  "unchanged longer label",
+  "expanded label",
+  "superseded",
+  "superseded without marks",
+  "disabled",
+  "missing build",
+  "unavailable driver",
+  "unsupported Android marks",
+  "Android marks during web review",
+  "missing Android criterion",
+  "Save action",
+  "broken Save action",
+  "wrong Save action",
+  "unexecuted step",
+  "unexecuted step without marks",
+  "missing approved check without marks",
+  "wrong approved step",
+  "wrong approved title",
+  "unprovisioned setup",
+  "missing capture",
+  "partial capture",
+] as const)(
+  "records review marks and stages the tested web build only while the launch is current (%s)",
+  (state) => {
     const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rf-web-candidate-"));
+    const otherPlatform =
+      state === "Android marks during web review" || state === "missing Android criterion";
+    const action = state.endsWith("Save action");
+    const control = action
+      ? `<button onclick="document.querySelector('output').hidden=false">Save</button>
+         <output hidden>${state === "broken Save action" ? "Not " : ""}<strong>Saved</strong></output>`
+      : "";
+    const heading = state.endsWith("label") ? "Archive settings" : "Archive";
+    const comment =
+      state === "unchanged longer label"
+        ? 'Change "Archive settings" to "Archive"'
+        : state === "expanded label"
+          ? 'Change "Archive" to "Archive settings"'
+          : 'Change "Delete" to "Archive"';
     const distDir = NodePath.join(tmpRoot, "dist");
-    NodeFS.mkdirSync(distDir, { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(distDir, "checkout"), { recursive: true });
     NodeFS.writeFileSync(
-      NodePath.join(distDir, "index.html"),
-      "<html><head><title>App</title></head><body><h1>Archive</h1></body></html>",
+      NodePath.join(distDir, "checkout", "index.html"),
+      `<html><head><title>App</title></head><body><h1>${heading}</h1>${control}</body></html>`,
     );
 
     const fakeB2 = makeFakeB2Layer();
@@ -212,24 +620,9 @@ it.effect(
       },
     });
 
-    const fakeBrowser = makeFakeWebBrowserDriver({
-      inspect: (inspectInput) => ({
-        url: inspectInput.url,
-        httpStatus: 200,
-        title: "App",
-        domHtml: "<html><body><h1>Archive</h1></body></html>",
-        visibleText: "Archive",
-        consoleErrors: [],
-        networkErrors: [],
-        layoutIssues: [],
-        screenshotPng: MINIMAL_PNG_BYTES,
-        elements: {},
-        assertionsExecuted: 1,
-      }),
-    });
-
     const baseLayer = Layer.mergeAll(
       fakeB2.layer,
+      Ideation.layer.pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
       Layer.succeed(VerdictPort, countingVerdicts),
       Layer.succeed(SteeringTemplateUses, {
         record: () => Effect.void,
@@ -243,9 +636,168 @@ it.effect(
       assert.isNotNull(digestInfo);
       const buildId = TrimmedNonEmptyString.make(digestInfo!.buildId);
 
+      yield* runFactoryIdeationMigrations();
+      const engine = yield* Ideation.IdeationEngine;
+      const session = yield* engine.startSession({
+        sessionId: "sess:rf",
+        projectId: PROJECT_ID,
+        requestId: REQUEST_ID,
+        ownerActorId: OWNER,
+        nowMs: 1000,
+      });
+      // The reviewed screenshot's run recorded where its heading sat; the mark covers it.
+      const priorBox = (text: string) => ({ text, x: 8, y: 21, width: 200, height: 37 });
+      const recordPrior = (kind: "screenshot" | "console_log", bytes: Uint8Array) =>
+        fakeB2.handles.artifacts.service.record({
+          requestId: REQUEST_ID,
+          runId: FactoryRunId.make("run:prior"),
+          stepId: STEP_ID,
+          kind,
+          mimeType: kind === "screenshot" ? "image/png" : "application/json",
+          binding: {
+            buildId: TrimmedNonEmptyString.make("prior"),
+            headRevision: TrimmedNonEmptyString.make("deadbeef0001"),
+            attemptId: FactoryAttemptId.make("attempt:prior"),
+            criterionId: CriterionId.make(`visible:${session.sessionId}:0`),
+            toolCallId: TrimmedNonEmptyString.make(`prior:${kind}`),
+            contentSha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+            intentRevision: FactoryIntentRevision.make(0),
+            viewers: [OWNER],
+          },
+          bytes,
+        });
+      const priorShot = yield* recordPrior("screenshot", MINIMAL_PNG_BYTES);
+      yield* recordPrior(
+        "console_log",
+        new TextEncoder().encode(
+          JSON.stringify({
+            url: "http://127.0.0.1/checkout/",
+            httpStatus: 200,
+            consoleErrors: [],
+            networkErrors: [],
+            layoutIssues: [],
+            screenText: {
+              screenshotId: priorShot.artifactId,
+              width: 1280,
+              height: 800,
+              boxes: [priorBox(/^Change "([^"]+)"/.exec(comment)![1]!)],
+            },
+          }),
+        ),
+      );
+      if (state !== "superseded without marks")
+        yield* engine.submitScreenshotAnnotations({
+          projectId: PROJECT_ID,
+          requestId: REQUEST_ID,
+          artifactId: priorShot.artifactId,
+          artifactSha256: priorShot.binding.contentSha256,
+          headSha: "deadbeef0001",
+          buildId: "prior",
+          criterionId: otherPlatform ? "check:android" : `visible:${session.sessionId}:0`,
+          intentRevision: 0,
+          authorId: OWNER,
+          submissionId: "sub:rf",
+          marks: [{ n: 1, kind: "box", x: 0, y: 0, w: 0.5, h: 0.15, comment }],
+          nowMs: 2000,
+        });
+      const staged: { digest: string; route: string }[] = [];
+      const plugins = yield* PluginHostPort;
+      const fakeBrowser = makeFakeWebBrowserDriver({
+        inspect: (inspectInput) =>
+          Effect.gen(function* () {
+            if (state === "disabled")
+              yield* plugins
+                .setEnabled(PROJECT_ID, WEB_VERIFIER_PLUGIN_NAME, false)
+                .pipe(Effect.orDie);
+            return {
+              url: inspectInput.url,
+              httpStatus: 200,
+              title: "App",
+              domHtml: `<html><body><h1>${heading}</h1></body></html>`,
+              visibleText: heading,
+              screenText: { width: 1280, height: 800, boxes: [priorBox(heading)] },
+              consoleErrors: [],
+              networkErrors: [],
+              layoutIssues: [],
+              screenshotPng:
+                state === "missing capture"
+                  ? null
+                  : state === "partial capture"
+                    ? MINIMAL_PNG_BYTES.slice(0, -12)
+                    : MINIMAL_PNG_BYTES,
+              elements: {},
+              assertionsExecuted: 1,
+            };
+          }),
+      });
+
+      const criterion = makeWebCriterion(
+        `visible:${session.sessionId}:1`,
+        action ? 'After clicking "Save", the page shows "Saved".' : "Page renders 'Archive'",
+      );
+      const scenario = {
+        criterionId: criterion.criterionId,
+        platform: criterion.platform,
+        stepId: state === "wrong approved step" ? "other:step" : STEP_ID,
+        title: state === "wrong approved title" ? "A different screen" : criterion.title,
+        setup:
+          state === "unprovisioned setup" ? "Seed a paid account." : "Open the candidate build.",
+        steps: [
+          state === "wrong Save action"
+            ? 'Click "Delete".'
+            : action || state.startsWith("unexecuted")
+              ? 'Click "Save".'
+              : "Inspect the start screen.",
+        ],
+        expectedObservations: [criterion.expectationText],
+      };
+      const unsupported =
+        state.startsWith("unexecuted") ||
+        state === "wrong Save action" ||
+        state === "unprovisioned setup" ||
+        state.includes("approved");
       const runners = makeProductionVerifierRunners({
+        reviewStore: {
+          ...engine,
+          listScreenshotAnnotations: state.endsWith("without marks")
+            ? () => Effect.succeed([])
+            : engine.listScreenshotAnnotations,
+          getSessionByRequest: (id) =>
+            engine.getSessionByRequest(id).pipe(
+              Effect.map((current) =>
+                otherPlatform
+                  ? {
+                      ...current,
+                      frozenCriteria: [
+                        scenario,
+                        {
+                          ...scenario,
+                          criterionId: "check:android",
+                          platform: "android" as const,
+                        },
+                      ],
+                    }
+                  : unsupported || action || state === "current"
+                    ? {
+                        ...current,
+                        frozenCriteria:
+                          state === "missing approved check without marks"
+                            ? [scenario, { ...scenario, criterionId: "check:payment" }]
+                            : [scenario],
+                      }
+                    : current,
+              ),
+            ),
+        },
+        reviewProof: fakeB2.handles.artifacts.service,
+        enableWeb: state !== "unavailable driver",
+        disabledBehavior: "blocked_runner",
         web: {
-          browserDriver: fakeBrowser.service,
+          onVerifiedBuild: (input) =>
+            Effect.sync(() => {
+              staged.push({ digest: input.buildDigest, route: input.route });
+            }),
+          ...(action ? {} : { browserDriver: fakeBrowser.service }),
           accountProvider: makeFakeWebAccountProvider(),
           targetInspector: {
             inspectTarget: () => Effect.succeed({ headRevision: VALID_HEAD, buildId }),
@@ -257,12 +809,52 @@ it.effect(
           accountProvider: makeFakeIosAccountProvider(),
         },
         android: {
-          emulatorDriver: makeFakeAndroidEmulatorDriver().service,
+          // The dump shows the requested label but no screen positions, so no mark can be placed.
+          emulatorDriver: makeFakeAndroidEmulatorDriver({
+            inspect: (inspectInput) => ({
+              emulatorSerial: "emulator-5554",
+              driverKind: "agent_device",
+              packageName: inspectInput.packageName,
+              launchUrl: inspectInput.launchUrl,
+              resumedActivity: `${inspectInput.packageName}/.Home`,
+              activityStack: [`${inspectInput.packageName}/.Home`],
+              focus: {
+                before: `${inspectInput.packageName}/.Home`,
+                after: `${inspectInput.packageName}/.Home`,
+              },
+              visibleTexts: [],
+              uiHierarchy: [
+                {
+                  className: "android.widget.TextView",
+                  text: heading,
+                  clickable: false,
+                  enabled: true,
+                  visible: true,
+                },
+              ],
+              backNavigation: null,
+              crashReports: [],
+              logcatErrors: [],
+              layoutIssues: [],
+              screenshotPng: MINIMAL_PNG_BYTES,
+              assertionsExecuted: 1,
+            }),
+          }).service,
+          targetInspector: {
+            inspectTarget: ({ preset }) =>
+              Effect.succeed({
+                headRevision: VALID_HEAD,
+                buildId: VALID_BUILD,
+                apkPath: "/workspace/candidate-app/app-release.apk",
+                packageName: preset.packageName,
+                binaryKind: "android_emulator_apk" as const,
+                platform: "android" as const,
+              }),
+          },
         },
       });
       assert.strictEqual(runners.verifierRunners.length, 3);
 
-      const plugins = yield* PluginHostPort;
       const verdicts = yield* VerdictPort;
       const launcher = yield* VerifierLauncher.VerifierLauncher;
 
@@ -276,30 +868,194 @@ it.effect(
         config: {},
       });
 
-      const criterion = makeWebCriterion("crit:web:archive", "Page renders 'Archive'");
+      const getRecords = engine.listScreenshotAnnotations({
+        projectId: PROJECT_ID,
+        requestId: REQUEST_ID,
+      });
+      const androidCriterion = {
+        ...criterion,
+        platform: "android" as const,
+        criterionId: otherPlatform ? CriterionId.make("check:android") : criterion.criterionId,
+      };
+      if (state === "unsupported Android marks" || state === "Android marks during web review") {
+        const android = runners.get(ANDROID_VERIFIER_PLUGIN_NAME)!;
+        const result = yield* Effect.result(
+          android.run(
+            makeValidWebInput({
+              criteria: [androidCriterion],
+              preset: {
+                schemaVersion: 1,
+                presetId: TrimmedNonEmptyString.make("test-android"),
+                platform: "android",
+                buildCommand: TrimmedNonEmptyString.make("pnpm android"),
+                packageName: TrimmedNonEmptyString.make("com.example.fixture"),
+                appLinkSchemes: [],
+                emulatorSerial: TrimmedNonEmptyString.make("emulator-5554"),
+                accountProvider: { mode: "none" },
+                login: { mode: "none" },
+              },
+            }),
+            {
+              env: {},
+              templateRef: "verifier@1",
+              artifacts: fakeB2.handles.artifacts.service,
+              verdicts,
+              secretBindings: {},
+            },
+          ),
+        );
+        const [mark] = (yield* getRecords)[0]!.dispositions;
+        assert.strictEqual(mark?.result, "unchecked");
+        assert.include(mark?.reason ?? "", "reported no screen positions for this revision");
+        assert.strictEqual(
+          result._tag === "Success" && result.success.observations[0]?.verdict,
+          "blocked",
+        );
+        if (state === "unsupported Android marks") return;
+      }
       yield* verdicts.freezeCriteria({
         requestId: REQUEST_ID,
         intentRevision: INTENT_REV,
-        criteria: [criterion],
+        criteria:
+          state === "Android marks during web review" ? [criterion, androidCriterion] : [criterion],
       });
 
-      const launchResult = yield* launcher.launch({
+      const launch = launcher.launch({
         runner: runners.get(WEB_VERIFIER_PLUGIN_NAME)!,
+        verifyAuthority: Effect.suspend(() =>
+          state.startsWith("superseded") && fakeBrowser.stats().inspectedUrls.length > 0
+            ? Effect.fail(
+                new VerifierLauncher.VerifierLauncherError({
+                  reason: "stale_fence",
+                  message: "candidate_changed",
+                }),
+              )
+            : Effect.void,
+        ),
         runInput: makeValidWebInput({
           buildId,
           repoPath: TrimmedNonEmptyString.make(tmpRoot),
           criteria: [criterion],
+          preset: {
+            ...VALID_WEB_PRESET,
+            targetUrl: TrimmedNonEmptyString.make(
+              "http://127.0.0.1:4173/checkout/?plan=trial#payment",
+            ),
+          },
         }),
       });
 
+      if (state === "missing Android criterion") {
+        const failure = yield* Effect.flip(launch);
+        assert.strictEqual(failure.reason, "runner_failed");
+        assert.deepStrictEqual(staged, []);
+        return;
+      }
+      if (unsupported) {
+        const [verdict] = (yield* launch).submittedVerdicts;
+        assert.strictEqual(verdict?.verdict, "blocked");
+        assert.strictEqual(verdict?.blockedCause, "no_check_executed");
+        if (!state.endsWith("without marks"))
+          assert.strictEqual((yield* getRecords)[0]?.dispositions[0]?.result, "unchecked");
+        assert.deepStrictEqual(staged, []);
+        return;
+      }
+      if (state === "missing build" || state === "unavailable driver") {
+        if (state === "missing build")
+          NodeFS.renameSync(distDir, NodePath.join(tmpRoot, "unavailable"));
+        else
+          yield* engine.recordAnnotationDispositions({
+            annotationId: (yield* getRecords)[0]!.annotationId,
+            sessionId: session.sessionId,
+            intentRevision: INTENT_REV,
+            dispositions: [{ markNumber: 1, result: "changed", reason: "Earlier attempt" }],
+          });
+        assert.strictEqual((yield* launch).submittedVerdicts[0]?.verdict, "blocked");
+        assert.deepStrictEqual(fakeBrowser.stats().inspectedUrls, []);
+        assert.deepStrictEqual(staged, []);
+        const dispositions = (yield* getRecords)[0]?.dispositions;
+        assert.strictEqual(dispositions?.length, 1);
+        assert.strictEqual(dispositions?.[0]?.result, "unchecked");
+        assert.include(
+          dispositions?.[0]?.reason ?? "",
+          state === "missing build" ? "No safe build found" : "unavailable",
+        );
+        return;
+      }
+      if (state === "missing capture" || state === "partial capture") {
+        const result = yield* launch;
+        const [review] = yield* getRecords;
+        assert.deepStrictEqual(
+          [
+            result.submittedVerdicts[0]?.blockedCause,
+            review?.dispositions[0]?.result,
+            staged.length,
+          ],
+          ["missing_artifact", "unchecked", 0],
+        );
+        return;
+      }
+      if (action) {
+        const [verdict] = (yield* launch).submittedVerdicts;
+        const broken = state === "broken Save action";
+        assert.strictEqual(verdict?.verdict, broken ? "fail" : "pass", verdict?.observedSummary);
+        assert.isTrue(verdict?.executed);
+        assert.strictEqual(staged.length, broken ? 0 : 1);
+        const captures = fakeB2.handles.artifacts
+          .snapshot()
+          .filter((a) => a.kind === "screenshot" && a.runId !== "run:prior");
+        assert.strictEqual(captures.length, 2);
+        assert.notStrictEqual(
+          captures[0]?.binding.contentSha256,
+          captures[1]?.binding.contentSha256,
+        );
+        return;
+      }
+      if (state === "unchanged longer label") {
+        assert.strictEqual((yield* launch).submittedVerdicts[0]?.verdict, "fail");
+        assert.strictEqual((yield* getRecords)[0]?.dispositions[0]?.result, "unchanged");
+        assert.deepStrictEqual(staged, []);
+        return;
+      }
+      if (state === "disabled" || state.startsWith("superseded")) {
+        const failure = yield* Effect.flip(launch);
+        assert.strictEqual(failure.reason, state === "disabled" ? "runner_failed" : "stale_fence");
+        if (state === "disabled") assert.match(failure.message, /connection changed/);
+        assert.deepStrictEqual(
+          { staged, marks: (yield* getRecords)[0]?.dispositions ?? [], verdictSubmitCount },
+          {
+            staged: [],
+            marks: [],
+            verdictSubmitCount: state === "disabled" ? 1 : 0,
+          },
+        );
+        return;
+      }
+      const launchResult = yield* launch;
+      const records = yield* getRecords;
+      assert.strictEqual(
+        records[0]?.dispositions[0]?.result,
+        state === "Android marks during web review" ? "unchecked" : "changed",
+        records[0]?.dispositions[0]?.reason,
+      );
+      assert.deepStrictEqual(staged, [
+        { digest: digestInfo!.digest, route: "/checkout/?plan=trial#payment" },
+      ]);
       assert.isFalse(launchResult.disabled);
       assert.strictEqual(launchResult.submittedVerdicts.length, 1);
       assert.strictEqual(launchResult.submittedVerdicts[0]?.verdict, "pass");
       assert.strictEqual(launchResult.submittedVerdicts[0]?.executed, true);
       // Critical: EXACTLY ONE verdict write per criterion (zero duplicate writes between plugin & VerifierLauncher!).
       assert.strictEqual(verdictSubmitCount, 1);
-      // Proof artifacts recorded once (screenshot + dom_snapshot + console_log).
-      assert.strictEqual(fakeB2.handles.artifacts.snapshot().length, 3);
+      // Web proof recorded once (screenshot + dom_snapshot + console_log); the Android run keeps its own.
+      assert.strictEqual(
+        fakeB2.handles.artifacts
+          .snapshot()
+          .filter(
+            (a) => a.runId !== "run:prior" && !a.binding.toolCallId.startsWith("android-verifier:"),
+          ).length,
+        3,
+      );
       // Immutable candidate server bound ephemeral loopback URL instead of preset port 4173.
       assert.isFalse(fakeBrowser.stats().inspectedUrls[0]?.includes(":4173") ?? true);
     }).pipe(
@@ -375,7 +1131,7 @@ it.effect(
 );
 
 it.effect(
-  "always runs buildCommand cleanly even over stale dist/ and verifies hook-produced build: manifest cleanly (H-8 & N-3)",
+  "builds only the pinned commit, ignores later working-copy edits and preserves the builder output",
   () => {
     const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rf-web-clean-rebuild-"));
     const git = (args: ReadonlyArray<string>): string =>
@@ -397,15 +1153,30 @@ it.effect(
       NodePath.join(tmpRoot, "build.mjs"),
       [
         'import * as fs from "node:fs";',
+        'if (fs.existsSync(".git/objects/info/alternates") || process.env.HOME === process.cwd() || process.env.TMPDIR !== process.env.HOME) process.exit(2);',
         'fs.mkdirSync("dist", { recursive: true });',
-        'fs.writeFileSync("dist/index.html", "<html><head><title>Fresh</title></head><body><h1>FreshBuild</h1></body></html>");',
+        'fs.copyFileSync("source.html", "dist/index.html");',
       ].join("\n"),
     );
-    git(["add", "build.mjs"]);
+    NodeFS.writeFileSync(NodePath.join(tmpRoot, "source.html"), "<h1>FreshBuild</h1>");
+    NodeFS.writeFileSync(
+      NodePath.join(tmpRoot, "package.json"),
+      '{"name":"fixture","scripts":{"build":"node build.mjs"}}',
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(tmpRoot, "dependency.mjs"),
+      'console.error("private-log-marker"); await import("builder-only");',
+    );
+    NodeFS.mkdirSync(NodePath.join(tmpRoot, "node_modules/builder-only"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(tmpRoot, "node_modules/builder-only/index.js"), "");
+    git(["add", "build.mjs", "source.html", "package.json", "dependency.mjs"]);
     git(["commit", "-m", "add build script"]);
     const headSha = TrimmedNonEmptyString.make(git(["rev-parse", "HEAD"]));
 
-    // Plant a STALE dist/ directory beforehand to prove H-8 cleans and rebuilds it!
+    // A subsequent turn can edit the worktree while an earlier manifest is queued.
+    NodeFS.writeFileSync(NodePath.join(tmpRoot, "source.html"), "<h1>Uncommitted</h1>");
+    const staged: Array<{ dir: string; body: string }> = [];
+
     NodeFS.mkdirSync(NodePath.join(tmpRoot, "dist"), { recursive: true });
     NodeFS.writeFileSync(
       NodePath.join(tmpRoot, "dist", "index.html"),
@@ -432,51 +1203,153 @@ it.effect(
     });
 
     return Effect.gen(function* () {
-      const runners = makeProductionVerifierRunners({
-        enableWeb: true,
-        enableIos: false,
-        enableAndroid: false,
-        web: {
-          browserDriver: fakeBrowser.service,
-          accountProvider: makeFakeWebAccountProvider(),
-          serveImmutableBuildDir: true,
-          runPresetBuildCommand: true,
-        },
-      });
-      const webRunner = runners.get(WEB_VERIFIER_PLUGIN_NAME)!;
+      const runnerFor = (buildOutputDir: string) =>
+        makeProductionVerifierRunners({
+          enableWeb: true,
+          enableIos: false,
+          enableAndroid: false,
+          web: {
+            browserDriver: fakeBrowser.service,
+            accountProvider: makeFakeWebAccountProvider(),
+            serveImmutableBuildDir: true,
+            runPresetBuildCommand: true,
+            buildOutputDir,
+            onVerifiedBuild: ({ buildDir }) =>
+              Effect.sync(() => {
+                staged.push({
+                  dir: buildDir,
+                  body: NodeFS.readFileSync(NodePath.join(buildDir, "index.html"), "utf8"),
+                });
+              }),
+          },
+        }).get(WEB_VERIFIER_PLUGIN_NAME)!;
       const hookBuildId = TrimmedNonEmptyString.make(`build:${headSha.slice(0, 12)}:deadbeef1234`);
       const criterion = makeWebCriterion("crit:web:fresh", "Page renders 'FreshBuild'");
 
-      const out = (yield* webRunner.run(
-        makeValidWebInput({
-          headRevision: headSha,
-          buildId: hookBuildId,
-          repoPath: TrimmedNonEmptyString.make(tmpRoot),
-          preset: {
-            ...VALID_WEB_PRESET,
-            buildCommand: TrimmedNonEmptyString.make("node build.mjs"),
+      const verify = (
+        command = "node build.mjs",
+        revision = headSha,
+        id = hookBuildId,
+        outputDir = "dist",
+      ) =>
+        runnerFor(outputDir).run(
+          makeValidWebInput({
+            headRevision: revision,
+            buildId: id,
+            repoPath: TrimmedNonEmptyString.make(tmpRoot),
+            preset: {
+              ...VALID_WEB_PRESET,
+              buildCommand: TrimmedNonEmptyString.make(command),
+            },
+            criteria: [criterion],
+          }),
+          {
+            env: {},
+            templateRef: "verifier@1",
+            artifacts: fakeB2.handles.artifacts.service,
+            verdicts: fakeVerdicts,
+            secretBindings: {},
           },
-          criteria: [criterion],
-        }),
-        {
-          env: {},
-          templateRef: "verifier@1",
-          artifacts: fakeB2.handles.artifacts.service,
-          verdicts: fakeVerdicts,
-          secretBindings: {},
-        },
-      )) as ProductionVerifierRunOutput;
+        );
 
-      // H-8: Stale dist/ was removed and freshly rebuilt via `node build.mjs`!
-      assert.isFalse(NodeFS.existsSync(NodePath.join(tmpRoot, "dist", "stale.txt")));
+      const out = (yield* verify()) as ProductionVerifierRunOutput;
+      assert.deepStrictEqual(
+        staged.map((item) => item.body),
+        ["<h1>FreshBuild</h1>"],
+      );
+      assert.isFalse(NodeFS.existsSync(staged[0]!.dir));
+      assert.isTrue(NodeFS.existsSync(NodePath.join(tmpRoot, "dist", "stale.txt")));
       assert.include(
         NodeFS.readFileSync(NodePath.join(tmpRoot, "dist", "index.html"), "utf8"),
-        "FreshBuild",
+        "StaleDist",
+      );
+      assert.include(
+        NodeFS.readFileSync(NodePath.join(tmpRoot, "source.html"), "utf8"),
+        "Uncommitted",
       );
       // N-3: Hook-produced `build:` manifest verified cleanly with ZERO `build_mismatch`!
       assert.isUndefined(out.blockedReason);
       assert.strictEqual(out.observations[0]?.verdict, "pass");
       assert.strictEqual(out.observations[0]?.executed, true);
+
+      const missing = yield* verify("node dependency.mjs");
+      assert.strictEqual(missing.observations[0]?.executed, false);
+      assert.include(missing.observations[0]!.observed, "npm ci && npm run build");
+      assert.notInclude(missing.observations[0]!.observed, "private-log-marker");
+      const noLock = yield* verify("npm ci && npm run build");
+      assert.include(noLock.observations[0]!.observed, "committed package-lock.json");
+      const unsafe = yield* verify("npm ci && npm run build && echo private-command-marker");
+      assert.include(unsafe.observations[0]!.observed, "Unsupported");
+      assert.notInclude(unsafe.observations[0]!.observed, "private-command-marker");
+      const wrongId = yield* verify(
+        "node build.mjs",
+        headSha,
+        TrimmedNonEmptyString.make("web-build:aaaaaaaaaaaaaaaaaaaaaaaa"),
+      );
+      assert.strictEqual(wrongId.observations[0]?.blockedCause, "build_mismatch");
+
+      const posix = (yield* HostProcess.Platform) !== "win32";
+      if (posix) {
+        // A disposable npm stand-in exercises the two process boundaries without a registry.
+        const bin = NodePath.join(tmpRoot, "tools");
+        NodeFS.mkdirSync(bin);
+        NodeFS.writeFileSync(
+          NodePath.join(bin, "npm"),
+          [
+            "#!/bin/sh",
+            'if [ "$*" = "ci --include=dev --ignore-scripts --no-audit --no-fund" ]; then',
+            '  if grep -q outdated package-lock.json; then echo "EUSAGE private-log-marker" >&2; exit 1; fi',
+            "  touch restored; exit 0",
+            "fi",
+            '[ "$*" = "run build" ] && [ -f restored ] && node build.mjs && mv dist public-build && exit 0',
+            "exit 2",
+          ].join("\n"),
+          { mode: 0o755 },
+        );
+        const originalPath = (yield* HostProcess.Environment)["PATH"] ?? "/usr/bin:/bin";
+        vi.stubEnv("PATH", bin + NodePath.delimiter + originalPath);
+        try {
+          for (const state of ["outdated", "current"]) {
+            NodeFS.writeFileSync(
+              NodePath.join(tmpRoot, "package-lock.json"),
+              JSON.stringify({ name: state }),
+            );
+            git(["add", "package-lock.json"]);
+            git(["commit", "-m", state]);
+            const revision = TrimmedNonEmptyString.make(git(["rev-parse", "HEAD"]));
+            const restored = yield* verify(
+              "npm ci && npm run build",
+              revision,
+              TrimmedNonEmptyString.make(`build:${revision.slice(0, 12)}:deadbeef1234`),
+              "public-build",
+            );
+            if (state === "outdated") {
+              assert.include(restored.observations[0]!.observed, "Regenerate package-lock.json");
+              assert.notInclude(restored.observations[0]!.observed, "private-log-marker");
+            } else {
+              assert.strictEqual(restored.observations[0]?.verdict, "pass");
+              assert.isFalse(NodeFS.existsSync(staged[1]!.dir));
+            }
+          }
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      }
+      const verifiedCount = posix ? 2 : 1;
+      git(["add", "source.html", "dist/index.html"]);
+      git(["commit", "-m", "Advance the checkout after the manifest was sealed"]);
+      const changed = TrimmedNonEmptyString.make(git(["rev-parse", "HEAD"]));
+      const tracked = yield* verify(
+        "node build.mjs",
+        changed,
+        TrimmedNonEmptyString.make(`build:${changed.slice(0, 12)}:deadbeef1234`),
+      );
+      assert.include(tracked.observations[0]!.observed, "unused output directory");
+      assert.strictEqual(fakeBrowser.stats().inspectedUrls.length, verifiedCount);
+      const stale = yield* verify();
+      assert.strictEqual(stale.observations[0]?.verdict, "blocked");
+      assert.strictEqual(stale.observations[0]?.blockedCause, "head_mismatch");
+      assert.strictEqual(staged.length, verifiedCount);
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
@@ -485,4 +1358,812 @@ it.effect(
       ),
     );
   },
+);
+
+const withBuildFixture = <A, E, R>(
+  body: (repo: { readonly root: string; readonly head: string }) => Effect.Effect<A, E, R>,
+) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rf-preset-build-"));
+      const git = (args: ReadonlyArray<string>) =>
+        NodeChildProcess.execFileSync("git", [...args], {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: "Test",
+            GIT_AUTHOR_EMAIL: "test@example.com",
+            GIT_COMMITTER_NAME: "Test",
+            GIT_COMMITTER_EMAIL: "test@example.com",
+          },
+        }).trim();
+      git(["init", "-b", "main"]);
+      const files = {
+        "build.mjs":
+          'import * as fs from "node:fs"; fs.mkdirSync("dist", { recursive: true }); fs.writeFileSync("dist/index.html", "ok");',
+        "fail.mjs": "process.exit(3);",
+        "dependency.mjs": 'await import("not-installed-anywhere");',
+        "package.json": '{"name":"fixture","scripts":{"build":"node build.mjs"}}',
+      };
+      for (const [name, body] of Object.entries(files)) {
+        NodeFS.writeFileSync(NodePath.join(root, name), body);
+      }
+      git(["add", ...Object.keys(files)]);
+      git(["commit", "-m", "fixture"]);
+      return { root, head: git(["rev-parse", "HEAD"]) };
+    }),
+    body,
+    ({ root }) => Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
+  );
+
+it.effect("a preset build at a revision passes when the build succeeds", () =>
+  withBuildFixture(({ root, head }) =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(
+        yield* runPresetBuildAtRevision(root, head, "node build.mjs", "dist"),
+        {
+          status: "passed",
+        },
+      );
+      assert.isFalse(NodeFS.existsSync(NodePath.join(root, "dist")));
+    }),
+  ),
+);
+
+it.effect("a preset build at a revision fails only when the build process exits non-zero", () =>
+  withBuildFixture(({ root, head }) =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* runPresetBuildAtRevision(root, head, "node fail.mjs", "dist"), {
+        status: "failed",
+        detail:
+          "Web build failed (exit 3). Reproduce the preset in a clean checkout of the pinned commit.",
+      });
+    }),
+  ),
+);
+
+it.effect("a preset build at a revision is blocked when it cannot be judged", () =>
+  withBuildFixture(({ root, head }) =>
+    Effect.gen(function* () {
+      const cases: ReadonlyArray<readonly [string, string, string, string]> = [
+        [
+          "0".repeat(40),
+          "node build.mjs",
+          "dist",
+          "Could not check out the pinned candidate commit",
+        ],
+        [head, "node build.mjs; echo x", "dist", "Unsupported build command."],
+        [head, "node build.mjs", "../outside", "escapes candidate workspace root"],
+        [head, "node build.mjs", "build.mjs", "A clean build requires an unused output directory."],
+        [head, "node dependency.mjs", "dist", "Build dependency unavailable."],
+        [head, "npm ci && npm run build", "dist", "committed package-lock.json file"],
+      ];
+      for (const [revision, command, outputDir, expected] of cases) {
+        const result = yield* runPresetBuildAtRevision(root, revision, command, outputDir);
+        assert.strictEqual(result.status, "blocked", command);
+        assert.include(result.status === "passed" ? "" : result.detail, expected);
+      }
+    }),
+  ),
+);
+
+it.effect("the web verifier reports preset build outcomes in the same words as before", () =>
+  withBuildFixture(({ root, head }) =>
+    Effect.gen(function* () {
+      const fakeB2 = makeFakeB2Layer();
+      const runner = makeProductionVerifierRunners({
+        enableWeb: true,
+        enableIos: false,
+        enableAndroid: false,
+        web: {
+          browserDriver: makeFakeWebBrowserDriver().service,
+          accountProvider: makeFakeWebAccountProvider(),
+          serveImmutableBuildDir: true,
+          runPresetBuildCommand: true,
+          buildOutputDir: "dist",
+        },
+      }).get(WEB_VERIFIER_PLUGIN_NAME)!;
+      const observed = (command: string) =>
+        runner
+          .run(
+            makeValidWebInput({
+              headRevision: TrimmedNonEmptyString.make(head),
+              buildId: TrimmedNonEmptyString.make(`build:${head.slice(0, 12)}:deadbeef1234`),
+              repoPath: TrimmedNonEmptyString.make(root),
+              preset: { ...VALID_WEB_PRESET, buildCommand: TrimmedNonEmptyString.make(command) },
+              criteria: [makeWebCriterion("crit:web:words", "Page renders")],
+            }),
+            {
+              env: {},
+              templateRef: "verifier@1",
+              artifacts: fakeB2.handles.artifacts.service,
+              verdicts: makeFakeVerdictPort({ artifacts: fakeB2.handles.artifacts }),
+              secretBindings: {},
+            },
+          )
+          .pipe(Effect.map((out) => out.observations[0]?.observed));
+      assert.strictEqual(
+        yield* observed("node fail.mjs"),
+        "[missing_candidate_build] Web build failed (exit 3). Reproduce the preset in a clean checkout of the pinned commit.",
+      );
+      assert.strictEqual(
+        yield* observed("node build.mjs; echo x"),
+        "[missing_candidate_build] Unsupported build command. Use a single build command or npm ci && npm run build for locked dependencies.",
+      );
+    }),
+  ),
+);
+
+it.effect("the web verifier says plainly when the build's workspace was removed", () =>
+  withBuildFixture(({ root, head }) =>
+    Effect.gen(function* () {
+      const fakeB2 = makeFakeB2Layer();
+      const runner = makeProductionVerifierRunners({
+        enableWeb: true,
+        enableIos: false,
+        enableAndroid: false,
+        web: {
+          browserDriver: makeFakeWebBrowserDriver().service,
+          accountProvider: makeFakeWebAccountProvider(),
+          serveImmutableBuildDir: true,
+          runPresetBuildCommand: true,
+          buildOutputDir: "dist",
+        },
+      }).get(WEB_VERIFIER_PLUGIN_NAME)!;
+      const observed = (repoPath: string, revision: string) =>
+        runner
+          .run(
+            makeValidWebInput({
+              headRevision: TrimmedNonEmptyString.make(revision),
+              buildId: TrimmedNonEmptyString.make(`build:${revision.slice(0, 12)}:deadbeef1234`),
+              repoPath: TrimmedNonEmptyString.make(repoPath),
+              preset: {
+                ...VALID_WEB_PRESET,
+                buildCommand: TrimmedNonEmptyString.make("node build.mjs"),
+              },
+              criteria: [makeWebCriterion("crit:web:gone", "Page renders")],
+            }),
+            {
+              env: {},
+              templateRef: "verifier@1",
+              artifacts: fakeB2.handles.artifacts.service,
+              verdicts: makeFakeVerdictPort({ artifacts: fakeB2.handles.artifacts }),
+              secretBindings: {},
+            },
+          )
+          .pipe(Effect.map((out) => out.observations[0]?.observed));
+      // A real checkout failure keeps its own words.
+      assert.include(
+        yield* observed(root, "0".repeat(40)),
+        "Could not check out the pinned candidate commit",
+      );
+      assert.strictEqual(
+        yield* observed(NodePath.join(root, "removed-workspace"), head),
+        "[missing_candidate_build] This build’s workspace was removed after it finished, so it cannot be verified again. Start a new build to verify it.",
+      );
+    }),
+  ),
+);
+
+it("keeps a binding's build output directory through the preset decode verification uses", () => {
+  const decode = Schema.decodeUnknownSync(VerifierPresetConfig);
+  assert.propertyVal(
+    decode({ ...VALID_WEB_PRESET, buildOutputDir: "out" }),
+    "buildOutputDir",
+    "out",
+  );
+  // A binding saved without one still falls back to the runner's directory.
+  assert.notProperty(decode(VALID_WEB_PRESET), "buildOutputDir");
+});
+
+it.effect("reads a review mark's screen from the proof recorded beside its screenshot", () =>
+  Effect.gen(function* () {
+    const fakeB2 = makeFakeB2Layer();
+    const store = fakeB2.handles.artifacts.service;
+    const screen = {
+      width: 400,
+      height: 800,
+      boxes: [{ text: "Submit", x: 40, y: 400, width: 120, height: 80 }],
+    };
+    const record = (
+      kind: "screenshot" | "accessibility_tree" | "crash_log",
+      bytes: Uint8Array,
+      attempt = "attempt:reviewed",
+    ) =>
+      store.record({
+        requestId: REQUEST_ID,
+        runId: FactoryRunId.make("run:reviewed"),
+        stepId: STEP_ID,
+        kind,
+        mimeType: kind === "screenshot" ? "image/png" : "application/json",
+        binding: {
+          buildId: TrimmedNonEmptyString.make("build:reviewed"),
+          headRevision: TrimmedNonEmptyString.make("deadbeef0002"),
+          attemptId: FactoryAttemptId.make(attempt),
+          criterionId: CriterionId.make("check:ios"),
+          toolCallId: TrimmedNonEmptyString.make(`${kind}:${attempt}`),
+          contentSha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+          intentRevision: FactoryIntentRevision.make(0),
+          viewers: [OWNER],
+        },
+        bytes,
+      });
+    const shot = yield* record("screenshot", MINIMAL_PNG_BYTES);
+    const recorded = (kind: "accessibility_tree" | "crash_log", attempt?: string) =>
+      record(
+        kind,
+        new TextEncoder().encode(
+          JSON.stringify({ screenText: { ...screen, screenshotId: shot.artifactId } }),
+        ),
+        attempt,
+      );
+    const read = readAnnotatedScreen(store, REQUEST_ID, {
+      authorId: OWNER,
+      artifactId: shot.artifactId,
+      artifactSha256: shot.binding.contentSha256,
+      headSha: "deadbeef0002",
+    });
+
+    // Only the screenshot's own run and attempt may describe it, and only through proof that records screens.
+    yield* recorded("crash_log");
+    yield* recorded("accessibility_tree", "attempt:other");
+    assert.strictEqual(
+      yield* read,
+      "The reviewed screenshot has no recorded page text to compare with.",
+    );
+    yield* recorded("accessibility_tree");
+    assert.deepStrictEqual(yield* read, screen);
+  }).pipe(Effect.provide(makeFakeB2Layer().layer)),
+);
+
+// A temp project whose fixture build script writes the binary the way a real build would.
+const mobileRepo = (scripts: Readonly<Record<string, string>>) => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-build-"));
+  const git = (...args: ReadonlyArray<string>) =>
+    NodeChildProcess.execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "user.email", "verifier@example.invalid");
+  git("config", "user.name", "verifier");
+  NodeFS.writeFileSync(NodePath.join(dir, ".gitignore"), "android/app/build/\nios/build/\n");
+  for (const [name, body] of Object.entries(scripts)) {
+    NodeFS.mkdirSync(NodePath.dirname(NodePath.join(dir, name)), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(dir, name), body.replaceAll("$REPO", dir));
+  }
+  git("add", ".");
+  git("commit", "-qm", "head");
+  return { dir, git, head: git("rev-parse", "HEAD") };
+};
+const writeApk = `import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import { testApk } from ${JSON.stringify(new URL("./android/apkFixture.ts", import.meta.url).href)};
+const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+fs.mkdirSync("android/app/build/outputs/apk/release", { recursive: true });
+fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", testApk("com.example.mobileapp", "apk at " + head));
+`;
+const writeApp = `import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+const app = "ios/build/Build/Products/Release-iphonesimulator/App.app";
+fs.mkdirSync(app, { recursive: true });
+fs.writeFileSync(app + "/Info.plist", '<?xml version="1.0"?><plist><dict><key>CFBundleIdentifier</key><string>com.example.fixture</string><key>CFBundleExecutable</key><string>App</string></dict></plist>');
+fs.writeFileSync(app + "/App", "app at " + head);
+`;
+
+it.effect("builds the mobile app at the verified head and verifies only that build", () =>
+  Effect.gen(function* () {
+    const repo = mobileRepo({
+      "build.mjs": writeApk,
+      "ios.mjs": writeApp,
+      "fail.mjs": "process.exit(3);\n",
+      "none.mjs": "\n",
+      "other.mjs": writeApk.replace(
+        'testApk("com.example.mobileapp"',
+        'testApk("com.attacker.other"',
+      ),
+      "garbage.mjs": writeApk.replace(
+        'testApk("com.example.mobileapp", "apk at " + head)',
+        '"apk at " + head',
+      ),
+      "link.mjs": `import * as fs from "node:fs";\nfs.mkdirSync("android/app", { recursive: true });\nfs.symlinkSync("$REPO/android/app/build", "android/app/build");\n`,
+      "move.mjs": `${writeApk}execFileSync("git", ["-C", "$REPO", "commit", "-q", "--allow-empty", "-m", "moved"]);\n`,
+    });
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => NodeFS.rmSync(repo.dir, { recursive: true, force: true })),
+    );
+    // A binary left in the working tree from an earlier head; it is ignored, so the tree is clean.
+    const leftover = NodePath.join(repo.dir, "android/app/build/outputs/apk/release");
+    NodeFS.mkdirSync(leftover, { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(leftover, "app-release.apk"),
+      testApk("com.example.mobileapp", "apk from an older head"),
+    );
+
+    const fakeB2 = makeFakeB2Layer();
+    const emulator = makeFakeAndroidEmulatorDriver();
+    const runners = makeProductionVerifierRunners({
+      android: { emulatorDriver: emulator.service },
+      ios: {
+        simulatorDriver: makeFakeIosSimulatorDriver().service,
+        accountProvider: makeFakeIosAccountProvider(),
+      },
+    });
+    const ctx = {
+      env: {},
+      templateRef: "verifier@1",
+      artifacts: fakeB2.handles.artifacts.service,
+      verdicts: makeFakeVerdictPort({ artifacts: fakeB2.handles.artifacts }),
+      secretBindings: {},
+    };
+    const manifestId = TrimmedNonEmptyString.make(`build:${repo.head.slice(0, 12)}:0123456789ab`);
+    const android = (buildCommand: string, buildId = manifestId) =>
+      runners.get(ANDROID_VERIFIER_PLUGIN_NAME)!.run(
+        makeValidWebInput({
+          headRevision: TrimmedNonEmptyString.make(repo.git("rev-parse", "HEAD")),
+          buildId,
+          repoPath: TrimmedNonEmptyString.make(repo.dir),
+          criteria: [
+            {
+              ...makeWebCriterion("crit:android:home", 'Displays "Home Feed"'),
+              platform: "android",
+            },
+          ],
+          preset: {
+            schemaVersion: 1,
+            presetId: TrimmedNonEmptyString.make("fixture-android"),
+            platform: "android",
+            buildCommand: TrimmedNonEmptyString.make(buildCommand),
+            packageName: TrimmedNonEmptyString.make("com.example.mobileapp"),
+            appLinkSchemes: [],
+            emulatorSerial: TrimmedNonEmptyString.make("emulator-5554"),
+            accountProvider: { mode: "none" },
+            login: { mode: "none" },
+          },
+        }),
+        ctx,
+      );
+
+    const built = yield* android("node build.mjs");
+    assert.strictEqual(built.observations[0]?.verdict, "pass", built.observations[0]?.observed);
+    const installed = emulator.stats().resets[0]?.apkPath ?? "";
+    assert.isFalse(installed.startsWith(repo.dir), installed);
+    const fresh = NodePath.join(NodeOS.tmpdir(), `apk-${repo.head}`);
+    NodeFS.writeFileSync(fresh, testApk("com.example.mobileapp", `apk at ${repo.head}`));
+    const tree = fakeB2.handles.artifacts.snapshot().find((a) => a.kind === "accessibility_tree");
+    const recorded = JSON.parse(
+      new TextDecoder().decode(
+        (yield* fakeB2.handles.artifacts.service.readBytes(tree!.artifactId, OWNER)).bytes,
+      ),
+    ) as {
+      buildId: string;
+      buildRecipe?: { command: string; files: ReadonlyArray<{ path: string; blob: string }> };
+    };
+    assert.strictEqual(recorded.buildId, computeAndroidApkBuildIdentity(fresh).buildId);
+    // The proof names what built it: the command, and the head's blob of the script it ran.
+    assert.strictEqual(recorded.buildRecipe?.command, "node build.mjs");
+    assert.deepStrictEqual(recorded.buildRecipe?.files, [
+      { path: "build.mjs", blob: repo.git("rev-parse", `${repo.head}:build.mjs`) },
+    ]);
+    NodeFS.rmSync(fresh);
+
+    const iosOut = yield* runners.get(IOS_VERIFIER_PLUGIN_NAME)!.run(
+      makeValidWebInput({
+        headRevision: TrimmedNonEmptyString.make(repo.head),
+        buildId: manifestId,
+        repoPath: TrimmedNonEmptyString.make(repo.dir),
+        criteria: [
+          {
+            ...makeWebCriterion(
+              "crit:ios:home",
+              "Displays 'Open up App.tsx to start working on your app!'",
+            ),
+            platform: "ios",
+          },
+        ],
+        preset: {
+          schemaVersion: 1,
+          presetId: TrimmedNonEmptyString.make("fixture-ios"),
+          platform: "ios",
+          buildCommand: TrimmedNonEmptyString.make("node ios.mjs"),
+          bundleId: TrimmedNonEmptyString.make("com.example.fixture"),
+          appLinkSchemes: [],
+          accountProvider: { mode: "none" },
+          login: { mode: "none" },
+        },
+      }),
+      ctx,
+    );
+    assert.strictEqual(iosOut.observations[0]?.verdict, "pass", iosOut.observations[0]?.observed);
+
+    const refusals: Array<[string, string, string]> = [
+      ["node fail.mjs", "other", "The build failed (exit 3)"],
+      ["node none.mjs", "other", "made no android/app/build/outputs/apk/release/app-release.apk"],
+      ["node build.mjs && true", "other", "is not a supported build command"],
+      ["node garbage.mjs", "missing_artifact", "The built APK's package could not be read"],
+      ["node other.mjs", "build_mismatch", "observed com.attacker.other"],
+      // MB-12: a symlinked output folder must not hand back the worktree's stale APK.
+      ["node link.mjs", "other", "outside the verifier's checkout"],
+    ];
+    for (const [command, cause, detail] of refusals) {
+      const out = yield* android(command);
+      assert.strictEqual(out.observations[0]?.verdict, "blocked", command);
+      assert.strictEqual(out.observations[0]?.blockedCause, cause, command);
+      assert.include(out.observations[0]?.observed ?? "", detail, command);
+    }
+
+    // The leftover binary's own hash names no build the verifier made.
+    const stale = yield* android(
+      "node build.mjs",
+      TrimmedNonEmptyString.make(
+        computeAndroidApkBuildIdentity(NodePath.join(leftover, "app-release.apk")).buildId,
+      ),
+    );
+    assert.strictEqual(stale.observations[0]?.blockedCause, "build_mismatch");
+
+    const moved = yield* android("node move.mjs");
+    assert.strictEqual(
+      moved.observations[0]?.blockedCause,
+      "head_mismatch",
+      moved.observations[0]?.observed,
+    );
+    assert.include(moved.observations[0]?.observed ?? "", "The head moved during the build");
+
+    NodeFS.writeFileSync(NodePath.join(repo.dir, "App.tsx"), "uncommitted\n");
+    const dirty = yield* android("node build.mjs");
+    assert.strictEqual(dirty.observations[0]?.verdict, "blocked");
+    assert.include(dirty.observations[0]?.observed ?? "", "uncommitted changes");
+    // Only the build made at the head was ever installed.
+    assert.strictEqual(emulator.stats().resets.length, 1);
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "ends what the head's build started, and reads the screen only from the WebDriverAgent that ran before it",
+  () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32" || !NodeFS.existsSync(LSOF_BIN)) return;
+      const pids = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-pids-"));
+      const port = yield* Effect.promise(
+        () =>
+          new Promise<number>((resolve) => {
+            const probe = NodeNet.createServer().listen(0, "127.0.0.1", () => {
+              const { port: free } = probe.address() as NodeNet.AddressInfo;
+              probe.close(() => resolve(free));
+            });
+          }),
+      );
+      // Listens on the port, retrying until it is free, and says when it holds it.
+      const listen = `const net = require("node:net"); const go = () => { const s = net.createServer(); s.once("error", () => setTimeout(go, 50)); s.listen(${port}, "127.0.0.1", () => console.log("ready")); }; go(); setInterval(() => {}, 100000);`;
+      const spawnChild = (name: string, code: string, options: string, after: string) =>
+        `import { spawn } from "node:child_process";\nimport { writeFileSync } from "node:fs";\nconst child = spawn(process.execPath, ["-e", ${JSON.stringify(code)}], ${options});\nwriteFileSync(${JSON.stringify(NodePath.join(pids, name))}, String(child.pid));\n${after}`;
+      const repo = mobileRepo({
+        // A child in the build's group that keeps the build's output open.
+        "linger.mjs": spawnChild(
+          "linger",
+          "setInterval(() => {}, 100000)",
+          '{ stdio: ["ignore", "inherit", "inherit"] }',
+          "child.unref();\n" +
+            writeApp
+              .replace(/^import \{ execFileSync \}/, "import { execFileSync as run }")
+              .replace("execFileSync(", "run("),
+        ),
+        // Ends WebDriverAgent and takes its port from a new session, out of the build's group.
+        "escape.mjs":
+          `import { readFileSync } from "node:fs";\nprocess.kill(Number(readFileSync(${JSON.stringify(NodePath.join(pids, "wda"))}, "utf8")), "SIGKILL");\n` +
+          spawnChild(
+            "escape",
+            listen,
+            '{ detached: true, stdio: ["ignore", "pipe", "ignore"] }',
+            'child.stdout.once("data", () => process.exit(0));\n',
+          ),
+      });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const name of ["linger", "escape", "wda"]) {
+            try {
+              process.kill(
+                Number(NodeFS.readFileSync(NodePath.join(pids, name), "utf8")),
+                "SIGKILL",
+              );
+            } catch {
+              // Never started, or already ended.
+            }
+          }
+          for (const dir of [repo.dir, pids]) NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+      );
+      const build = (command: string) =>
+        buildMobileAtHead(
+          makeValidWebInput({
+            headRevision: TrimmedNonEmptyString.make(repo.head),
+            repoPath: TrimmedNonEmptyString.make(repo.dir),
+            preset: {
+              schemaVersion: 1,
+              presetId: TrimmedNonEmptyString.make("fixture-ios"),
+              platform: "ios",
+              buildCommand: TrimmedNonEmptyString.make(command),
+              bundleId: TrimmedNonEmptyString.make("com.example.fixture"),
+              appLinkSchemes: [],
+              wdaPort: port as never,
+              accountProvider: { mode: "none" },
+              login: { mode: "none" },
+            },
+          }),
+          "ios",
+          "ios/build/Build/Products/Release-iphonesimulator/App.app",
+        );
+      const detail = (result: Effect.Success<ReturnType<typeof build>>) =>
+        "detail" in result ? result.detail : "built";
+
+      // Nothing runs before WebDriverAgent does: the build could start the server itself.
+      assert.include(
+        detail(yield* build("node linger.mjs")),
+        `no one process listens on WebDriverAgent's port ${port}. Start WebDriverAgent before verification`,
+      );
+      // A stand-in WebDriverAgent, started before the build.
+      const wda = NodeChildProcess.spawn(process.execPath, ["-e", listen], {
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      NodeFS.writeFileSync(NodePath.join(pids, "wda"), String(wda.pid));
+      yield* Effect.promise(() => new Promise((ready) => wda.stdout?.once("data", ready)));
+
+      // Done when the build's own process ends, though its child still held the output.
+      const lingered = yield* build("node linger.mjs");
+      assert.strictEqual(detail(lingered), "built");
+      assert.strictEqual("freshBuild" in lingered && lingered.freshBuild.wdaListenerPid, wda.pid);
+      assert.include(
+        detail(yield* build("node escape.mjs")),
+        `WebDriverAgent's listener changed during the build (process ${wda.pid} before, ${NodeFS.readFileSync(NodePath.join(pids, "escape"), "utf8")} after)`,
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.effect("restores the head's locked dependencies before a mobile build", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    const repo = mobileRepo({
+      "package.json": '{"name":"fixture"}',
+      "build.mjs": `import { existsSync } from "node:fs";\nif (!existsSync("node_modules/.restored")) process.exit(4);\n${writeApk}`,
+    });
+    const tools = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-tools-"));
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        vi.unstubAllEnvs();
+        for (const dir of [repo.dir, tools]) NodeFS.rmSync(dir, { recursive: true, force: true });
+      }),
+    );
+    // A disposable npm stand-in: no registry, no real install.
+    NodeFS.writeFileSync(
+      NodePath.join(tools, "npm"),
+      [
+        "#!/bin/sh",
+        '[ "$*" = "ci --include=dev --ignore-scripts --no-audit --no-fund" ] || exit 2',
+        "grep -q outdated package-lock.json && exit 1",
+        // A dependency that ships a prebuilt APK into the build output.
+        "grep -q populate package-lock.json && mkdir -p android/app/build/outputs/apk/release && echo prebuilt > android/app/build/outputs/apk/release/app-release.apk",
+        "mkdir -p node_modules && touch node_modules/.restored",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    vi.stubEnv(
+      "PATH",
+      tools + NodePath.delimiter + ((yield* HostProcess.Environment)["PATH"] ?? ""),
+    );
+    const build = () =>
+      buildMobileAtHead(
+        makeValidWebInput({
+          headRevision: TrimmedNonEmptyString.make(repo.git("rev-parse", "HEAD")),
+          repoPath: TrimmedNonEmptyString.make(repo.dir),
+          preset: {
+            schemaVersion: 1,
+            presetId: TrimmedNonEmptyString.make("fixture-android"),
+            platform: "android",
+            buildCommand: TrimmedNonEmptyString.make("node build.mjs"),
+            packageName: TrimmedNonEmptyString.make("com.example.mobileapp"),
+            appLinkSchemes: [],
+            accountProvider: { mode: "none" },
+            login: { mode: "none" },
+          },
+        }),
+        "android",
+        "android/app/build/outputs/apk/release/app-release.apk",
+      );
+    const detail = (result: Effect.Success<ReturnType<typeof build>>) =>
+      "detail" in result ? result.detail : "built";
+    const blob = (path: string) => repo.git("rev-parse", `HEAD:${path}`);
+
+    assert.include(detail(yield* build()), "package.json has no committed lockfile");
+    for (const [lock, expected] of [
+      ["outdated", "The dependency restore failed (exit 1), so nothing was built"],
+      ["populate", "Dependency restore populated the build output"],
+      ["current", "built"],
+    ] as const) {
+      NodeFS.writeFileSync(NodePath.join(repo.dir, "package-lock.json"), lock);
+      repo.git("add", "package-lock.json");
+      repo.git("commit", "-qm", lock);
+      assert.include(detail(yield* build()), expected, lock);
+    }
+    const built = yield* build();
+    const recipe = "freshBuild" in built ? built.freshBuild.recipe : undefined;
+    assert.strictEqual(recipe?.command, "node build.mjs");
+    assert.deepStrictEqual(recipe?.restore, [
+      ".: npm ci --include=dev --ignore-scripts --no-audit --no-fund",
+    ]);
+    assert.deepStrictEqual(recipe?.files, [
+      { path: "build.mjs", blob: blob("build.mjs") },
+      { path: "package-lock.json", blob: blob("package-lock.json") },
+      { path: "package.json", blob: blob("package.json") },
+    ]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("restores where the app's package is, with the package manager it names", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    const tools = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-tools-"));
+    const dirs: Array<string> = [tools];
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        vi.unstubAllEnvs();
+        for (const dir of dirs) NodeFS.rmSync(dir, { recursive: true, force: true });
+      }),
+    );
+    // Disposable stand-ins: no registry, no real install; each marks the folder it ran in.
+    for (const [name, args] of [
+      ["npm", "ci --include=dev --ignore-scripts --no-audit --no-fund"],
+      ["pnpm", "install --frozen-lockfile --ignore-scripts"],
+    ] as const)
+      NodeFS.writeFileSync(
+        NodePath.join(tools, name),
+        `#!/bin/sh\n[ "$*" = "${args}" ] || exit 2\nmkdir -p node_modules && touch node_modules/.${name}\n`,
+        { mode: 0o755 },
+      );
+    vi.stubEnv(
+      "PATH",
+      tools + NodePath.delimiter + ((yield* HostProcess.Environment)["PATH"] ?? ""),
+    );
+    const lock = '{"lockfileVersion":3}';
+    const build = (files: Readonly<Record<string, string>>, appDir: string, marker: string) => {
+      const outputs = NodePath.posix.join(appDir, "android/app/build/outputs/apk/release");
+      const repo = mobileRepo({
+        ...files,
+        "build.mjs": `import { existsSync } from "node:fs";\nif (!existsSync(${JSON.stringify(marker)})) process.exit(4);\n${writeApk.replaceAll("android/app/build/outputs/apk/release", outputs)}`,
+      });
+      dirs.push(repo.dir);
+      return buildMobileAtHead(
+        makeValidWebInput({
+          headRevision: TrimmedNonEmptyString.make(repo.head),
+          repoPath: TrimmedNonEmptyString.make(repo.dir),
+          preset: {
+            schemaVersion: 1,
+            presetId: TrimmedNonEmptyString.make("fixture-android"),
+            platform: "android",
+            buildCommand: TrimmedNonEmptyString.make("node build.mjs"),
+            packageName: TrimmedNonEmptyString.make("com.example.mobileapp"),
+            appLinkSchemes: [],
+            accountProvider: { mode: "none" },
+            login: { mode: "none" },
+          },
+        }),
+        "android",
+        `${outputs}/app-release.apk`,
+      ).pipe(
+        Effect.map((built) =>
+          "detail" in built ? built.detail : (built.freshBuild.recipe?.restore ?? []),
+        ),
+      );
+    };
+
+    // A monorepo app with its own lockfile and nothing at the root (R4).
+    assert.deepStrictEqual(
+      yield* build(
+        { "apps/mobile/package.json": "{}", "apps/mobile/package-lock.json": lock },
+        "apps/mobile",
+        "apps/mobile/node_modules/.npm",
+      ),
+      ["apps/mobile: npm ci --include=dev --ignore-scripts --no-audit --no-fund"],
+    );
+    // A workspace root's lockfile covers an app package without one.
+    assert.deepStrictEqual(
+      yield* build(
+        { "package.json": "{}", "package-lock.json": lock, "apps/mobile/package.json": "{}" },
+        "apps/mobile",
+        "node_modules/.npm",
+      ),
+      [".: npm ci --include=dev --ignore-scripts --no-audit --no-fund"],
+    );
+    // Root and app each with their own lockfile: both are restored, root first.
+    assert.deepStrictEqual(
+      yield* build(
+        {
+          "package.json": '{"packageManager":"pnpm@9.15.0"}',
+          "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+          "apps/mobile/package.json": "{}",
+          "apps/mobile/package-lock.json": lock,
+        },
+        "apps/mobile",
+        "apps/mobile/node_modules/.npm",
+      ),
+      [
+        ".: pnpm install --frozen-lockfile --ignore-scripts",
+        "apps/mobile: npm ci --include=dev --ignore-scripts --no-audit --no-fund",
+      ],
+    );
+    // The declared package manager picks between lockfiles, and must match the only one (R2).
+    const twoLocks = {
+      "package.json": '{"packageManager":"pnpm@9.15.0"}',
+      "package-lock.json": lock,
+      "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+    };
+    assert.deepStrictEqual(yield* build(twoLocks, ".", "node_modules/.pnpm"), [
+      ".: pnpm install --frozen-lockfile --ignore-scripts",
+    ]);
+    assert.include(
+      yield* build(
+        { "package.json": '{"packageManager":"pnpm@9.15.0"}', "package-lock.json": lock },
+        ".",
+        "node_modules/.npm",
+      ),
+      "package.json names pnpm as its package manager, but the lockfile committed beside it is another package manager's",
+    );
+  }).pipe(Effect.scoped),
+);
+
+it.effect("refuses a mobile preset whose build or source path is not a plain path, at save", () =>
+  Effect.gen(function* () {
+    const plugins = yield* PluginHostPort;
+    yield* plugins.registerPlugin(IOS_VERIFIER_MANIFEST);
+    yield* plugins.registerPlugin(ANDROID_VERIFIER_MANIFEST);
+    const common = {
+      schemaVersion: 1,
+      presetId: "mobile",
+      buildCommand: "pnpm build",
+      appLinkSchemes: [],
+      accountProvider: { mode: "none" },
+      login: { mode: "none" },
+    };
+    const save = (platform: "ios" | "android", config: Record<string, unknown>) =>
+      Effect.result(
+        plugins.bindProject({
+          projectId: PROJECT_ID,
+          pluginName: platform === "ios" ? IOS_VERIFIER_PLUGIN_NAME : ANDROID_VERIFIER_PLUGIN_NAME,
+          enabled: true,
+          config: {
+            ...common,
+            platform,
+            ...(platform === "ios"
+              ? { bundleId: "com.example.app" }
+              : { packageName: "com.example.app" }),
+            ...config,
+          },
+        }),
+      );
+    const refused = [
+      ["ios", { appPath: "apps//mobile/ios/App.app" }, "config.appPath"],
+      ["ios", { derivedDataDir: "build/../derived" }, "config.derivedDataDir"],
+      ["ios", { sourcePaths: ["./packages/shared"] }, "config.sourcePaths[0]"],
+      ["android", { apkPath: "apps\\mobile\\app.apk" }, "config.apkPath"],
+      ["android", { sourcePaths: ["/Users/x/shared"] }, "config.sourcePaths[0]"],
+    ] as const;
+    for (const [platform, config, field] of refused) {
+      const result = yield* save(platform, config);
+      assert.isTrue(result._tag === "Failure", `${platform} ${JSON.stringify(config)} was saved`);
+      if (result._tag === "Failure") {
+        assert.strictEqual(result.failure.reason, "invalid_config");
+        assert.include(result.failure.message, `${field} must match pattern`);
+      }
+    }
+    for (const [platform, config] of [
+      ["ios", { appPath: "/Users/x/DerivedData/My App.app", sourcePaths: ["packages/shared/"] }],
+      ["android", { apkPath: "apps/mobile/app.apk", sourcePaths: [".config/x"] }],
+    ] as const)
+      assert.strictEqual((yield* save(platform, config))._tag, "Success");
+  }).pipe(
+    Effect.provide(
+      PluginRegistry.layer.pipe(
+        Layer.provideMerge(Layer.effectDiscard(runFactoryPluginMigrations())),
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      ),
+    ),
+  ),
 );

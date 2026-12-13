@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { ProjectId } from "./baseSchemas.ts";
-import { FactoryIntentRevision } from "./factory.ts";
+import { FactoryIntentRevision, FactoryRequestId, FactoryRunId } from "./factory.ts";
 import { SteeringDecisionId } from "./factorySteering.ts";
 
 /**
@@ -11,11 +11,16 @@ import { SteeringDecisionId } from "./factorySteering.ts";
  */
 
 export const FACTORY_EXECUTION_WS_METHODS = {
+  getRunTrace: "factory.execution.getRunTrace",
   getCorrelation: "factory.execution.getCorrelation",
   getCandidateManifest: "factory.execution.getCandidateManifest",
+  openPr: "factory.execution.openPr",
+  checkPr: "factory.execution.checkPr",
   deliverMergedPr: "factory.execution.deliverMergedPr",
   revertRun: "factory.execution.revertRun",
   resumeApprovedRuns: "factory.execution.resumeApprovedRuns",
+  settleUnresolvedDispatch: "factory.execution.settleUnresolvedDispatch",
+  rerunCandidateVerification: "factory.execution.rerunCandidateVerification",
 } as const;
 
 export const FactoryExecutionMergeMethod = Schema.Literals(["merge", "squash", "rebase"]);
@@ -45,6 +50,96 @@ export const FactoryExecutionInterpretedStatus = Schema.Literals([
 ]);
 export type FactoryExecutionInterpretedStatus = typeof FactoryExecutionInterpretedStatus.Type;
 
+/** An authorized projection of the pinned graph. No prompts, outputs or unredacted failure messages. */
+export const FactoryExecutionGetRunTraceInput = Schema.Struct({
+  projectId: ProjectId,
+  requestId: FactoryRequestId,
+});
+export type FactoryExecutionGetRunTraceInput = typeof FactoryExecutionGetRunTraceInput.Type;
+export const FactoryExecutionGetRunTraceResult = Schema.Struct({
+  ...FactoryExecutionGetRunTraceInput.fields,
+  runId: FactoryRunId,
+  workflowId: Schema.String,
+  version: Schema.Number,
+  startedAtMs: Schema.Number,
+  nodes: Schema.Array(
+    Schema.Struct({
+      nodeId: Schema.String,
+      label: Schema.String,
+      kind: Schema.String,
+      role: Schema.NullOr(Schema.String),
+    }),
+  ),
+  edges: Schema.Array(
+    Schema.Struct({
+      edgeId: Schema.String,
+      fromNodeId: Schema.String,
+      toNodeId: Schema.String,
+      route: Schema.NullOr(Schema.String),
+    }),
+  ),
+  completed: Schema.Array(Schema.String),
+  checkpoints: Schema.Array(
+    Schema.Struct({
+      seq: Schema.Number,
+      atMs: Schema.Number,
+      status: FactoryExecutionInterpretedStatus,
+      nodeId: Schema.NullOr(Schema.String),
+      completedCount: Schema.Number,
+    }),
+  ),
+  truncated: Schema.Boolean,
+  dispatches: Schema.Array(
+    Schema.Struct({
+      nodeId: Schema.String,
+      attemptId: Schema.String,
+      pendingDebitDispatchId: Schema.optional(Schema.NullOr(Schema.String)),
+      unconfirmedDispatchId: Schema.optional(Schema.NullOr(Schema.String)),
+      /** What an owner's settle would charge for an unconfirmed turn; null: no tariff pinned. */
+      estimatedCostUsd: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+      resolution: Schema.optionalKey(
+        Schema.NullOr(
+          Schema.Struct({
+            actorId: Schema.String,
+            outcome: Schema.Literals(["settled_estimate", "released"]),
+            costUsd: Schema.Number,
+            createdAtMs: Schema.Number,
+          }),
+        ),
+      ),
+      provider: Schema.String,
+      model: Schema.String,
+      status: Schema.String,
+      costUsd: Schema.NullOr(Schema.Number),
+      pricingSource: Schema.String,
+      /** Why part of the charge is an estimate, in plain words; null when nothing to say. */
+      pricingNote: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      durationMs: Schema.NullOr(Schema.Number),
+      updatedAtMs: Schema.Number,
+    }),
+  ),
+  activity: Schema.Array(
+    Schema.Struct({
+      seq: Schema.Number,
+      atMs: Schema.Number,
+      stepId: Schema.NullOr(Schema.String),
+      label: Schema.String,
+      kind: Schema.String,
+    }),
+  ),
+  /** The request's top-level runs, oldest first, such as a failed run and its restart. */
+  runs: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        runId: FactoryRunId,
+        status: FactoryExecutionInterpretedStatus,
+        startedAtMs: Schema.Number,
+      }),
+    ),
+  ),
+});
+export type FactoryExecutionGetRunTraceResult = typeof FactoryExecutionGetRunTraceResult.Type;
+
 export const FactoryExecutionErrorReason = Schema.Literals([
   "not_permitted",
   "not_found",
@@ -57,11 +152,44 @@ export const FactoryExecutionErrorReason = Schema.Literals([
 ]);
 export type FactoryExecutionErrorReason = typeof FactoryExecutionErrorReason.Type;
 
+/** Why an owner cannot settle a turn yet: something can still answer for it. */
+export const FactoryExecutionSettleRefusal = Schema.Literals([
+  "active",
+  "readback_available",
+  "not_unresolved",
+  "pricing_unknown",
+]);
+export type FactoryExecutionSettleRefusal = typeof FactoryExecutionSettleRefusal.Type;
+
+/** Narrows a settle refusal; clients that do not know it show the refusal alone. */
+export const FactoryExecutionSettleDetail = Schema.Literals(["still_running"]);
+export type FactoryExecutionSettleDetail = typeof FactoryExecutionSettleDetail.Type;
+
+/** Why a rollback was not published: its build check failed, or could not run. */
+export const FactoryExecutionRevertCheckRefusal = Schema.Struct({
+  status: Schema.Literals(["failed", "blocked"]),
+  detail: Schema.String,
+});
+export type FactoryExecutionRevertCheckRefusal = typeof FactoryExecutionRevertCheckRefusal.Type;
+
+/** Why a merge was refused: the branch now requires fewer approvals than when its PR opened. */
+export const FactoryExecutionReviewRequirementRefusal = Schema.Struct({
+  required: Schema.Number,
+  /** Null when the branch's review rules can no longer be read. */
+  live: Schema.NullOr(Schema.Number),
+});
+export type FactoryExecutionReviewRequirementRefusal =
+  typeof FactoryExecutionReviewRequirementRefusal.Type;
+
 export class FactoryExecutionError extends Schema.TaggedError<FactoryExecutionError>()(
   "FactoryExecutionError",
   {
     reason: FactoryExecutionErrorReason,
     message: Schema.String,
+    settleRefusal: Schema.optional(FactoryExecutionSettleRefusal),
+    settleDetail: Schema.optional(FactoryExecutionSettleDetail),
+    revertCheck: Schema.optional(FactoryExecutionRevertCheckRefusal),
+    reviewRequirement: Schema.optional(FactoryExecutionReviewRequirementRefusal),
   },
 ) {}
 
@@ -85,8 +213,13 @@ export const FactoryExecutionCorrelationView = Schema.Struct({
   yeetBuilt: Schema.Boolean,
   prNumber: Schema.NullOr(Schema.Number),
   prUrl: Schema.NullOr(Schema.String),
+  prHost: Schema.optional(Schema.String),
   prBranch: Schema.NullOr(Schema.String),
   prHeadSha: Schema.NullOr(Schema.String),
+  prDecisionId: Schema.optional(Schema.NullOr(Schema.String)),
+  pendingDelivery: Schema.optional(Schema.NullOr(Schema.Literals(["create", "merge"]))),
+  repairHeadSha: Schema.optional(Schema.NullOr(Schema.String)),
+  repairReason: Schema.optional(Schema.NullOr(Schema.Literals(["ci_failed", "changes_requested"]))),
   mergeCommitSha: Schema.NullOr(Schema.String),
   mergeMethod: Schema.NullOr(FactoryExecutionMergeMethod),
   preRunTreeSha: Schema.NullOr(Schema.String),
@@ -158,8 +291,18 @@ export const FactoryExecutionRevertOperationView = Schema.Struct({
   errorMessage: Schema.NullOr(Schema.String),
   createdAtMs: Schema.Number,
   completedAtMs: Schema.NullOr(Schema.Number),
+  /** Set once when an owner published without the blocked build check. Never cleared. */
+  checkSkip: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({ actorId: Schema.String, atMs: Schema.Number, reason: Schema.String }),
+    ),
+  ),
 });
 export type FactoryExecutionRevertOperationView = typeof FactoryExecutionRevertOperationView.Type;
+/** Starts a revert's errorMessage when GitHub refused to create its PR; a retry creates it again. */
+export const REVERT_PR_NOT_CREATED = "Revert PR was not created: ";
+/** Begins the reason a rollback is held after an unanswered PR request; an owner can release it. */
+export const REVERT_HELD_UNOPENED = "Base advanced after a revert PR was requested from ";
 
 export const FactoryExecutionRevertResultView = Schema.Struct({
   operation: FactoryExecutionRevertOperationView,
@@ -188,6 +331,8 @@ export type FactoryExecutionGetCorrelationInput = typeof FactoryExecutionGetCorr
 
 export const FactoryExecutionGetCorrelationResult = Schema.Struct({
   correlation: FactoryExecutionCorrelationView,
+  /** The latest rollback of this merged delivery, so its state survives a reload. */
+  revert: Schema.optional(Schema.NullOr(FactoryExecutionRevertOperationView)),
 });
 export type FactoryExecutionGetCorrelationResult = typeof FactoryExecutionGetCorrelationResult.Type;
 
@@ -198,14 +343,34 @@ export const FactoryExecutionGetCandidateManifestInput = Schema.Struct({
 export type FactoryExecutionGetCandidateManifestInput =
   typeof FactoryExecutionGetCandidateManifestInput.Type;
 
+/**
+ * Why a verified build must be verified again before approval: its proof is missing or changed for
+ * the viewer, its verifier settings changed, or a verifier it needs is turned off.
+ */
+export const FactoryCandidateReverifyReason = Schema.Literals([
+  "proof_lost",
+  "settings_changed",
+  "verifier_off",
+]);
+export type FactoryCandidateReverifyReason = typeof FactoryCandidateReverifyReason.Type;
+
 export const FactoryExecutionGetCandidateManifestResult = Schema.Struct({
   manifest: FactoryExecutionCandidateManifestView,
+  verification: Schema.optional(
+    Schema.Struct({
+      status: Schema.String,
+      detail: Schema.NullOr(Schema.String),
+      reverify: Schema.optional(FactoryCandidateReverifyReason),
+    }),
+  ),
 });
 export type FactoryExecutionGetCandidateManifestResult =
   typeof FactoryExecutionGetCandidateManifestResult.Type;
 
-export const FactoryExecutionDeliverMergedPrInput = Schema.Struct({
+export const FactoryExecutionOpenPrInput = Schema.Struct({
   correlationId: Schema.String,
+  expectedPrHost: Schema.optional(Schema.String),
+  expectedPrNumber: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
   /** Deprecated: server derives repo from ExecutionLedgerStore correlation; mismatched values are rejected. */
   repo: Schema.optional(Schema.String),
   /** Deprecated: server derives baseBranch from ExecutionLedgerStore correlation; mismatched values are rejected. */
@@ -216,8 +381,19 @@ export const FactoryExecutionDeliverMergedPrInput = Schema.Struct({
   expectedHeadSha: Schema.String,
   expectedBuildId: Schema.String,
   expectedIntentRevision: FactoryIntentRevision,
-  mergeMethod: Schema.optional(FactoryExecutionMergeMethod),
   disallowExceptions: Schema.optional(Schema.Boolean),
+});
+export type FactoryExecutionOpenPrInput = typeof FactoryExecutionOpenPrInput.Type;
+
+export const FactoryExecutionCheckPrInput = Schema.Struct({
+  ...FactoryExecutionOpenPrInput.fields,
+  expectedPrNumber: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
+});
+export type FactoryExecutionCheckPrInput = typeof FactoryExecutionCheckPrInput.Type;
+
+export const FactoryExecutionDeliverMergedPrInput = Schema.Struct({
+  ...FactoryExecutionOpenPrInput.fields,
+  mergeMethod: Schema.optional(FactoryExecutionMergeMethod),
 });
 export type FactoryExecutionDeliverMergedPrInput = typeof FactoryExecutionDeliverMergedPrInput.Type;
 
@@ -228,6 +404,8 @@ export type FactoryExecutionDeliverMergedPrResult =
   typeof FactoryExecutionDeliverMergedPrResult.Type;
 
 export const FactoryExecutionRevertRunInput = Schema.Struct({
+  expectedMergeCommitSha: Schema.optional(Schema.String),
+  expectedPrUrl: Schema.optional(Schema.String),
   sourceCorrelationId: Schema.String,
   /** Deprecated: server derives repo from ExecutionLedgerStore correlation; mismatched values are rejected. */
   repo: Schema.optional(Schema.String),
@@ -241,6 +419,10 @@ export const FactoryExecutionRevertRunInput = Schema.Struct({
   /** Deprecated: server derives sourceLandedShas from ExecutionLedgerStore correlation; mismatched values are rejected. */
   sourceLandedShas: Schema.optional(Schema.Array(Schema.String)),
   revertMergeMethod: Schema.optional(FactoryExecutionMergeMethod),
+  /** Owner-only: publish without a blocked build check, quoting the blocked reason shown. */
+  skipBlockedCheck: Schema.optional(Schema.Struct({ blockedReason: Schema.String })),
+  /** Owner or global operator: retire a rollback held on an unanswered PR request GitHub never opened. */
+  releaseUnopenedPr: Schema.optional(Schema.Struct({ revertBranch: Schema.String })),
 });
 export type FactoryExecutionRevertRunInput = typeof FactoryExecutionRevertRunInput.Type;
 
@@ -262,3 +444,44 @@ export const FactoryExecutionResumeApprovedRunsResult = Schema.Struct({
 });
 export type FactoryExecutionResumeApprovedRunsResult =
   typeof FactoryExecutionResumeApprovedRunsResult.Type;
+
+/** Owner-only: charge the pinned tariff estimate once for a turn no provider receipt can settle. */
+export const FactoryExecutionSettleUnresolvedDispatchInput = Schema.Struct({
+  projectId: ProjectId,
+  dispatchId: Schema.String,
+  reason: Schema.String,
+});
+export type FactoryExecutionSettleUnresolvedDispatchInput =
+  typeof FactoryExecutionSettleUnresolvedDispatchInput.Type;
+
+export const FactoryExecutionSettleUnresolvedDispatchResult = Schema.Struct({
+  resolution: Schema.Struct({
+    dispatchId: Schema.String,
+    projectId: ProjectId,
+    requestId: FactoryRequestId,
+    actorId: Schema.String,
+    reason: Schema.String,
+    /** `released`: the provider had no message for the turn, so nothing was charged. */
+    outcome: Schema.Literals(["settled_estimate", "released"]),
+    costUsd: Schema.Number,
+    pricingSource: Schema.Literal("tariff_estimate"),
+    createdAtMs: Schema.Number,
+  }),
+});
+export type FactoryExecutionSettleUnresolvedDispatchResult =
+  typeof FactoryExecutionSettleUnresolvedDispatchResult.Type;
+
+/** Queues a blocked candidate's checks again on the same commit; a new commandId is a new rerun. */
+export const FactoryExecutionRerunCandidateVerificationInput = Schema.Struct({
+  candidateId: Schema.String,
+  commandId: Schema.String,
+});
+export type FactoryExecutionRerunCandidateVerificationInput =
+  typeof FactoryExecutionRerunCandidateVerificationInput.Type;
+
+export const FactoryExecutionRerunCandidateVerificationResult = Schema.Struct({
+  status: Schema.String,
+  replayed: Schema.Boolean,
+});
+export type FactoryExecutionRerunCandidateVerificationResult =
+  typeof FactoryExecutionRerunCandidateVerificationResult.Type;

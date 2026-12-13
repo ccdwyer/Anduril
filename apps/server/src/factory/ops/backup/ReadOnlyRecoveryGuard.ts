@@ -13,6 +13,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
@@ -28,11 +29,15 @@ const SYSTEM_RECOVERY_ACTOR = SteeringAuthorId.make("system:restore-recovery");
 const sha256Hex = (input: string): string =>
   NodeCrypto.createHash("sha256").update(input, "utf8").digest("hex");
 
+const isRecoveryError = Schema.is(ReadOnlyRecoveryGuardPortError);
+
 const storeError = (cause: unknown): ReadOnlyRecoveryGuardPortError =>
-  new ReadOnlyRecoveryGuardPortError({
-    reason: "store",
-    message: `ReadOnlyRecoveryGuard SQLite error: ${String(cause)}`,
-  });
+  isRecoveryError(cause)
+    ? cause
+    : new ReadOnlyRecoveryGuardPortError({
+        reason: "store",
+        message: `ReadOnlyRecoveryGuard SQLite error: ${String(cause)}`,
+      });
 
 interface RecoveryStateRow {
   readonly mode: RecoveryModeKind;
@@ -46,6 +51,7 @@ interface PendingEffectRow {
   readonly effect_key: string;
   readonly backup_id: string;
   readonly readback_capable: number;
+  readonly created_at_ms: number;
 }
 
 export interface PostSnapshotEffectEntry {
@@ -234,7 +240,10 @@ const makeInternal = Effect.gen(function* () {
               ON CONFLICT(singleton_id) DO UPDATE SET
                 mode = 'read_only_recovery',
                 restored_from_backup_id = excluded.restored_from_backup_id,
-                missing_blob_count = excluded.missing_blob_count,
+                missing_blob_count = CASE
+                  WHEN restored_from_backup_id = excluded.restored_from_backup_id
+                    AND ${input.missingBlobCount ?? null} IS NULL THEN missing_blob_count
+                  ELSE excluded.missing_blob_count END,
                 entered_at_ms = excluded.entered_at_ms,
                 updated_at_ms = excluded.updated_at_ms
             `;
@@ -258,7 +267,9 @@ const makeInternal = Effect.gen(function* () {
                 )
                 ON CONFLICT(request_id, effect_key) DO UPDATE SET
                   backup_id = excluded.backup_id,
+                  readback_capable = 0,
                   status = 'pending',
+                  created_at_ms = MAX(created_at_ms + 1, excluded.created_at_ms),
                   reconciled_by = NULL,
                   reconciliation_note = NULL,
                   reconciled_at_ms = NULL
@@ -305,7 +316,10 @@ const makeInternal = Effect.gen(function* () {
               ON CONFLICT(singleton_id) DO UPDATE SET
                 mode = 'read_only_recovery',
                 restored_from_backup_id = excluded.restored_from_backup_id,
-                missing_blob_count = excluded.missing_blob_count,
+                missing_blob_count = CASE
+                  WHEN restored_from_backup_id = excluded.restored_from_backup_id
+                    AND ${input.missingBlobCount ?? null} IS NULL THEN missing_blob_count
+                  ELSE excluded.missing_blob_count END,
                 entered_at_ms = excluded.entered_at_ms,
                 updated_at_ms = excluded.updated_at_ms
             `;
@@ -329,8 +343,11 @@ const makeInternal = Effect.gen(function* () {
                 )
                 ON CONFLICT(request_id, effect_key) DO UPDATE SET
                   backup_id = excluded.backup_id,
-                  readback_capable = excluded.readback_capable,
+                  readback_capable = CASE WHEN status = 'pending'
+                    THEN MIN(readback_capable, excluded.readback_capable)
+                    ELSE excluded.readback_capable END,
                   status = 'pending',
+                  created_at_ms = MAX(created_at_ms + 1, excluded.created_at_ms),
                   reconciled_by = NULL,
                   reconciliation_note = NULL,
                   reconciled_at_ms = NULL
@@ -354,57 +371,75 @@ const makeInternal = Effect.gen(function* () {
     Effect.fn("ReadOnlyRecoveryGuard.reconcileReadbackCapable")(function* (probe, nowMsInput) {
       const nowMs = nowMsInput ?? (yield* Clock.currentTimeMillis);
       const pendingRows = yield* sql<PendingEffectRow>`
-        SELECT request_id, effect_key, backup_id, readback_capable
+        SELECT request_id, effect_key, backup_id, readback_capable, created_at_ms
         FROM factory_restore_reconciliation_queue
         WHERE status = 'pending'
         ORDER BY request_id ASC, effect_key ASC
       `.pipe(Effect.mapError(storeError));
 
-      const reconciledEffectKeys: Array<string> = [];
-      const skippedNonReadbackEffectKeys: Array<string> = [];
-      const indeterminateEffectKeys: Array<string> = [];
-
+      // Remote probes must finish outside the transaction that commits their receipts and audit.
+      const observations: Array<{ row: PendingEffectRow; outcome: ReadbackProbeOutcome | null }> =
+        [];
       for (const row of pendingRows) {
-        // F4 ruling: effects without readback are NEVER auto-reconciled; a missing receipt never proves nothing was sent.
-        if (row.readback_capable === 0) {
-          skippedNonReadbackEffectKeys.push(row.effect_key);
-          continue;
-        }
-        const outcome = yield* probe(FactoryRequestId.make(row.request_id), row.effect_key);
-        if (outcome.reconciled && outcome.status !== "indeterminate") {
-          yield* sql`
-            UPDATE factory_restore_reconciliation_queue
-            SET status = 'reconciled_readback',
-                reconciled_by = ${SYSTEM_RECOVERY_ACTOR},
-                reconciliation_note = ${`${outcome.status}: ${outcome.note}`},
+        const outcome =
+          row.readback_capable === 0
+            ? null
+            : yield* probe(FactoryRequestId.make(row.request_id), row.effect_key);
+        observations.push({ row, outcome });
+      }
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const reconciledEffectKeys: Array<string> = [];
+            const skippedNonReadbackEffectKeys: Array<string> = [];
+            const indeterminateEffectKeys: Array<string> = [];
+            for (const { row, outcome } of observations) {
+              if (!outcome) {
+                skippedNonReadbackEffectKeys.push(row.effect_key);
+                continue;
+              }
+              // Re-enqueue advances created_at_ms even on a clock tie so an older probe cannot unlock it.
+              if (outcome.reconciled && outcome.status !== "indeterminate") {
+                const updated = yield* sql`
+                    UPDATE factory_restore_reconciliation_queue
+                    SET status = 'reconciled_readback',
+                        reconciled_by = ${SYSTEM_RECOVERY_ACTOR},
+                        reconciliation_note = ${`${outcome.status}: ${outcome.note}`},
                 reconciled_at_ms = ${nowMs}
             WHERE request_id = ${row.request_id}
               AND effect_key = ${row.effect_key}
+              AND status = 'pending' AND readback_capable = 1
+              AND backup_id = ${row.backup_id} AND created_at_ms = ${row.created_at_ms}
+            RETURNING effect_key
           `.pipe(Effect.mapError(storeError));
-          reconciledEffectKeys.push(row.effect_key);
-        } else {
-          indeterminateEffectKeys.push(row.effect_key);
-        }
-      }
+                if (updated.length === 1) reconciledEffectKeys.push(row.effect_key);
+                else indeterminateEffectKeys.push(row.effect_key);
+              } else {
+                indeterminateEffectKeys.push(row.effect_key);
+              }
+            }
 
-      yield* recomputeModeIfClear(nowMs);
-      const recovery = yield* loadStatus();
+            yield* recomputeModeIfClear(nowMs);
+            const recovery = yield* loadStatus();
 
-      if (reconciledEffectKeys.length > 0) {
-        yield* appendRestoreAudit(
-          SYSTEM_RECOVERY_ACTOR,
-          recovery.restoredFromBackupId ?? "restore",
-          `Readback reconciliation resolved ${reconciledEffectKeys.length} effect(s); ${skippedNonReadbackEffectKeys.length} non-readback effect(s) remain locked read-only.`,
-          nowMs,
-        );
-      }
+            if (reconciledEffectKeys.length > 0) {
+              yield* appendRestoreAudit(
+                SYSTEM_RECOVERY_ACTOR,
+                recovery.restoredFromBackupId ?? "restore",
+                `Readback reconciliation resolved ${reconciledEffectKeys.length} effect(s); ${skippedNonReadbackEffectKeys.length} non-readback effect(s) remain locked read-only.`,
+                nowMs,
+              );
+            }
 
-      return {
-        reconciledEffectKeys,
-        skippedNonReadbackEffectKeys,
-        indeterminateEffectKeys,
-        recovery,
-      } satisfies ReadbackReconciliationSummary;
+            return {
+              reconciledEffectKeys,
+              skippedNonReadbackEffectKeys,
+              indeterminateEffectKeys,
+              recovery,
+            } satisfies ReadbackReconciliationSummary;
+          }),
+        )
+        .pipe(Effect.mapError(storeError));
     });
 
   const assertWriteAllowed: ReadOnlyRecoveryGuardPort["Service"]["assertWriteAllowed"] = Effect.fn(
@@ -416,62 +451,60 @@ const makeInternal = Effect.gen(function* () {
     }
     const isPending = status.pendingReconciliationRequestIds.includes(requestId);
     const reason = isPending
-      ? `Request ${requestId} is locked in read-only recovery pending post-restore reconciliation (backup ${status.restoredFromBackupId ?? "unknown"}).`
+      ? `Request ${requestId} is locked in read-only recovery for backup ${status.restoredFromBackupId ?? "unknown"}. Check downstream receipts before retrying. Record a manual reconciliation note for effects without readback.`
       : status.missingBlobCount > 0
-        ? `Coordinator is in read-only recovery with ${status.missingBlobCount} missing blob(s).`
-        : `Coordinator is in read-only recovery pending reconciliation of ${status.pendingReconciliationRequestIds.length} request(s).`;
+        ? `Coordinator is in read-only recovery with ${status.missingBlobCount} missing blob(s). Restore and verify the missing files before resuming writes.`
+        : status.pendingReconciliationRequestIds.length > 0
+          ? `Coordinator is read-only. Reconcile ${status.pendingReconciliationRequestIds.length} pending request(s) before resuming writes.`
+          : "Coordinator is read-only. Run reconciliation and check for unresolved effects before resuming writes.";
     return { allowed: false, mode: "read_only_recovery" as const, reason };
   });
 
   const reconcileRequestManual: ReadOnlyRecoveryGuardPort["Service"]["reconcileRequestManual"] =
-    Effect.fn("ReadOnlyRecoveryGuard.reconcileRequestManual")(function* (
-      input: ReconcileRequestManualInput,
-    ) {
-      const note = input.note.trim();
-      if (note.length === 0) {
-        return yield* new ReadOnlyRecoveryGuardPortError({
-          reason: "invalid_input",
-          message: "Manual reconciliation requires a non-empty operator note.",
-        });
-      }
+    Effect.fn("ReadOnlyRecoveryGuard.reconcileRequestManual")(
+      function* (input: ReconcileRequestManualInput) {
+        const note = input.note.trim();
+        if (note.length === 0) {
+          return yield* new ReadOnlyRecoveryGuardPortError({
+            reason: "invalid_input",
+            message: "Manual reconciliation requires a non-empty operator note.",
+          });
+        }
 
-      const pendingForRequest = yield* sql<{ readonly effect_key: string }>`
-        SELECT effect_key
-        FROM factory_restore_reconciliation_queue
-        WHERE request_id = ${input.requestId}
-          AND status = 'pending'
-      `.pipe(Effect.mapError(storeError));
+        const reconciledAtMs = input.reconciledAtMs ?? (yield* Clock.currentTimeMillis);
+        const pendingForRequest = yield* sql<{ readonly effect_key: string }>`
+          UPDATE factory_restore_reconciliation_queue
+          SET status = 'reconciled_manual',
+              reconciled_by = ${input.actorId},
+              reconciliation_note = ${note},
+              reconciled_at_ms = ${reconciledAtMs}
+          WHERE request_id = ${input.requestId}
+            AND status = 'pending'
+          RETURNING effect_key
+        `;
 
-      if (pendingForRequest.length === 0) {
-        return yield* new ReadOnlyRecoveryGuardPortError({
-          reason: "not_found",
-          message: `Request ${input.requestId} is not pending post-restore reconciliation.`,
-        });
-      }
+        if (pendingForRequest.length === 0) {
+          return yield* new ReadOnlyRecoveryGuardPortError({
+            reason: "not_found",
+            message: `Request ${input.requestId} is not pending post-restore reconciliation.`,
+          });
+        }
 
-      const reconciledAtMs = input.reconciledAtMs ?? (yield* Clock.currentTimeMillis);
-      yield* sql`
-        UPDATE factory_restore_reconciliation_queue
-        SET status = 'reconciled_manual',
-            reconciled_by = ${input.actorId},
-            reconciliation_note = ${note},
-            reconciled_at_ms = ${reconciledAtMs}
-        WHERE request_id = ${input.requestId}
-          AND status = 'pending'
-      `.pipe(Effect.mapError(storeError));
+        yield* recomputeModeIfClear(reconciledAtMs);
+        const recovery = yield* loadStatus();
 
-      yield* recomputeModeIfClear(reconciledAtMs);
-      const recovery = yield* loadStatus();
+        yield* appendRestoreAudit(
+          input.actorId,
+          input.requestId,
+          `Manual post-restore reconciliation completed for ${input.requestId} (${pendingForRequest.length} effect(s)): ${note} -> mode=${recovery.mode}`,
+          reconciledAtMs,
+        );
 
-      yield* appendRestoreAudit(
-        input.actorId,
-        input.requestId,
-        `Manual post-restore reconciliation completed for ${input.requestId} (${pendingForRequest.length} effect(s)): ${note} -> mode=${recovery.mode}`,
-        reconciledAtMs,
-      );
-
-      return recovery;
-    });
+        return recovery;
+      },
+      sql.withTransaction,
+      Effect.mapError(storeError),
+    );
 
   return {
     guard: ReadOnlyRecoveryGuardPort.of({

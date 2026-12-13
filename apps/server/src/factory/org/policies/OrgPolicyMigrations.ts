@@ -275,10 +275,21 @@ const migration0003OrgBudgetsAndOutcomes = Effect.gen(function* () {
   `;
 });
 
+const migration0004OpenPr = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    UPDATE factory_org_role_policies
+    SET allowed_actions_json = json_insert(allowed_actions_json, '$[#]', 'open_pr')
+    WHERE role IN ('pm', 'developer', 'owner')
+      AND NOT EXISTS (SELECT 1 FROM json_each(allowed_actions_json) WHERE value = 'open_pr')
+  `;
+});
+
 const ORG_POLICY_MIGRATIONS = {
   "1_OrgRolePolicies": migration0001OrgRolePolicies,
   "2_OrgCredentials": migration0002OrgCredentials,
   "3_OrgBudgetsAndOutcomes": migration0003OrgBudgetsAndOutcomes,
+  "4_OpenPr": migration0004OpenPr,
 };
 
 const loader = Migrator.fromRecord(ORG_POLICY_MIGRATIONS);

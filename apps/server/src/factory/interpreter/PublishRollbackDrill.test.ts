@@ -14,6 +14,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import { makeFakeProjectRoleStore } from "../c1/fakes/FakeC1Ports.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import * as WorkflowValidator from "../authoring/validator/WorkflowValidator.ts";
 import { makeFakeWorkflowComposition, makeFakeWorkflowStarter } from "../c2/fakes/FakeC2Ports.ts";
 import {
@@ -32,7 +34,7 @@ import { approvalGateDecisionId } from "./StepGovernance.ts";
 const PROJECT_A = ProjectId.make("proj-drill-d9");
 const WF_ID = WorkflowDefId.make("wf-publish-rollback");
 const ADMIN = SteeringAuthorId.make("admin-1");
-const OWNER = SteeringAuthorId.make("role:owner");
+const OWNER = SteeringAuthorId.make("owner:drill");
 const nodeId = (raw: string) => WorkflowNodeId.make(raw);
 
 const makeV1Definition = (): WorkflowDefinitionV1 => ({
@@ -179,6 +181,8 @@ describe("PublishRollbackDrill (D-9)", () => {
           );
         };
 
+        const roles = makeFakeProjectRoleStore();
+        yield* roles.service.setRole({ projectId: PROJECT_A, actorId: OWNER, role: "owner" });
         const baseEnv = Layer.mergeAll(
           sqliteLayer,
           Layer.effectDiscard(
@@ -198,7 +202,7 @@ describe("PublishRollbackDrill (D-9)", () => {
             ),
             Layer.provide(sqliteLayer),
           ),
-        );
+        ).pipe(Layer.provideMerge(Layer.succeed(ProjectRolePort, roles.service)));
 
         yield* Effect.gen(function* () {
           // 1. Start v1 run on Process Instance #1; pauses at v1 approval gate
@@ -267,6 +271,7 @@ describe("PublishRollbackDrill (D-9)", () => {
           const rollback = yield* defStore.service.rollbackPointer({
             projectId: PROJECT_A,
             workflowId: WF_ID,
+            expectedActiveVersion: 2,
             targetVersion: 1,
             reason: "Rollback v2 regression during drill",
             authorId: ADMIN,

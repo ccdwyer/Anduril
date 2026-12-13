@@ -7,11 +7,14 @@ import {
   PreviewCardId,
   SteeringEffectKey,
   TrimmedNonEmptyString,
+  type CriterionPlatform,
   type FactoryRequestId,
   type PreviewArtifactKind,
   type PreviewBinaryProvenance,
   type PreviewCard,
   type PreviewPublishInput,
+  type SteeringAuthorId,
+  type SteeringEffectState,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -22,21 +25,40 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
 import { OutboundSenderRegistryPort } from "../b2/ports/OutboundSenderRegistryPort.ts";
 import { PreviewStorePort } from "../b2/ports/PreviewStorePort.ts";
 import { VerdictPort } from "../b2/ports/VerdictPort.ts";
+import { checkCandidateProof } from "../evidence/checkCandidateProof.ts";
+import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import * as OutboundDispatcher from "../steering/OutboundDispatcher.ts";
-import type { OutboundEffect } from "../steering/OutboundEffectSender.ts";
+import { currentVerifiedPreview } from "./CandidatePreviewTurn.ts";
 import {
+  computeEasEffectKey,
   computeEasReadbackKey,
   EAS_SUBMIT_EFFECT_TYPE,
   EAS_UPDATE_EFFECT_TYPE,
+  EasEffectPayload,
   EasRemoteRefPayload,
+  matchesDeviceCandidate,
+  matchesEasReceipt,
 } from "./EasPreviewSender.ts";
 import { NativeChangeDetector, type NativeFingerprintInputs } from "./NativeChangeDetector.ts";
-import { WEB_PREVIEW_EFFECT_TYPE, WebPreviewRemoteRefPayload } from "./WebPreviewSender.ts";
+import {
+  computeWebPreviewEffectKey,
+  matchesCandidate,
+  WEB_PREVIEW_EFFECT_TYPE,
+  WebPreviewEffectPayload,
+  WebPreviewRemoteRefPayload,
+} from "./WebPreviewSender.ts";
 
 export interface PreviewPublishOptions {
+  readonly authorize?: Effect.Effect<void, FactoryPreviewError>;
+  readonly candidateProof?: {
+    readonly producerAttemptId: string;
+    readonly intentRevision?: FactoryIntentRevision;
+    readonly viewerActorId: SteeringAuthorId;
+  };
   /** Base device binary fingerprint for `eas_compatible_update` checks (defaults to latest ready device build card). */
   readonly baseNativeFingerprint?: string | null;
   readonly baseNativeInputs?: NativeFingerprintInputs | null;
@@ -64,10 +86,69 @@ interface ParsedRemoteMetadata {
   readonly installableBinaryId?: string;
 }
 
+const decodeWebEffect = Schema.decodeUnknownOption(Schema.fromJsonString(WebPreviewEffectPayload));
 const decodeWebRemoteRef = Schema.decodeUnknownOption(
   Schema.fromJsonString(WebPreviewRemoteRefPayload),
 );
+const decodeEasEffect = Schema.decodeUnknownOption(Schema.fromJsonString(EasEffectPayload));
 const decodeEasRemoteRef = Schema.decodeUnknownOption(Schema.fromJsonString(EasRemoteRefPayload));
+
+const inconclusiveReadback = (key: string) =>
+  `Readback is still inconclusive for ${key}; check the provider status or retry Reconcile later.`;
+
+function matchesEasInput(card: PreviewCard, raw: string, receipt?: EasRemoteRefPayload) {
+  const payload = Option.getOrUndefined(decodeEasEffect(raw));
+  return (
+    payload !== undefined &&
+    (receipt === undefined || matchesEasReceipt(receipt, payload)) &&
+    payload.requestId === card.requestId &&
+    payload.stepId === card.stepId &&
+    payload.runId === card.runId &&
+    payload.testedHead === card.testedHead &&
+    payload.buildId === card.buildId &&
+    payload.runtimeVersion === card.binaryProvenance.runtimeVersion &&
+    payload.nativeFingerprint === card.binaryProvenance.nativeFingerprint &&
+    payload.verifiedOnBinaryId === card.binaryProvenance.verifiedOnBinaryId
+  );
+}
+
+function matchesPreviewEffect(
+  card: PreviewCard,
+  effect: OutboundDispatcher.OutboundEffectRecord,
+  receipt?: EasRemoteRefPayload,
+) {
+  if (
+    effect.requestId !== card.requestId ||
+    effect.stepId !== card.stepId ||
+    effect.intentRevision !== card.intentRevision ||
+    effect.effectType !== effectTypeForTargetKind(card.artifactKind)
+  )
+    return false;
+  if (card.artifactKind !== "web_preview") return matchesEasInput(card, effect.payload, receipt);
+  const payload = Option.getOrUndefined(decodeWebEffect(effect.payload));
+  return (
+    payload?.requestId === card.requestId &&
+    payload.stepId === card.stepId &&
+    payload.runId === card.runId &&
+    payload.testedHead === card.testedHead &&
+    payload.buildId === card.buildId
+  );
+}
+
+function matchingEasExpiry(stored: string, observed: string): number | null {
+  const before = Option.getOrUndefined(decodeEasRemoteRef(stored));
+  const after = Option.getOrUndefined(decodeEasRemoteRef(observed));
+  return before !== undefined &&
+    after !== undefined &&
+    before.kind === after.kind &&
+    before.readbackKey === after.readbackKey &&
+    before.easId === after.easId &&
+    before.installableBinaryId === after.installableBinaryId &&
+    before.updateGroupId === after.updateGroupId &&
+    before.runtimeVersion === after.runtimeVersion
+    ? Math.min(before.expiresAtMs, after.expiresAtMs)
+    : null;
+}
 
 function parseRemoteRefMetadata(raw: string): ParsedRemoteMetadata {
   const web = decodeWebRemoteRef(raw);
@@ -154,6 +235,17 @@ export function validateBinaryProvenanceSeparation(
   }
 }
 
+export function proofPlatforms(kind: PreviewArtifactKind): ReadonlyArray<CriterionPlatform> {
+  if (kind === "web_preview") return ["web"];
+  // The publisher selects an ios_device_build as the compatible update’s install target.
+  return [easBuildPlatform()];
+}
+
+/** Every EAS kind is an iOS artifact; an Android one needs its own kind and Android criteria. */
+function easBuildPlatform(): "ios" {
+  return "ios";
+}
+
 function effectTypeForTargetKind(targetKind: PreviewArtifactKind): string {
   switch (targetKind) {
     case "web_preview":
@@ -166,8 +258,15 @@ function effectTypeForTargetKind(targetKind: PreviewArtifactKind): string {
   }
 }
 
-function makeEffectKey(input: PreviewPublishInput, effectType: string): SteeringEffectKey {
-  const raw = `${effectType}:${input.requestId}:${input.stepId}:${input.testedHead}:${input.buildId}`;
+function makeEffectKey(
+  input: PreviewPublishInput,
+  effectType: string,
+  candidateId?: string,
+): SteeringEffectKey {
+  const raw =
+    effectType === WEB_PREVIEW_EFFECT_TYPE
+      ? computeWebPreviewEffectKey(input, candidateId)
+      : computeEasEffectKey(effectType, input, candidateId);
   return SteeringEffectKey.make(raw);
 }
 
@@ -180,6 +279,7 @@ function buildEffectPayload(
   input: PreviewPublishInput,
   effectType: string,
   options?: PreviewPublishOptions,
+  approvedBinaryId?: string,
 ): string {
   if (effectType === WEB_PREVIEW_EFFECT_TYPE) {
     return JSON.stringify({
@@ -197,9 +297,12 @@ function buildEffectPayload(
     stepId: input.stepId,
     testedHead: input.testedHead,
     buildId: input.buildId,
+    // Build for the platform the proof was read for, never a transport default.
+    platform: easBuildPlatform(),
     runtimeVersion: input.binaryProvenance.runtimeVersion,
     nativeFingerprint: input.binaryProvenance.nativeFingerprint,
     verifiedOnBinaryId: input.binaryProvenance.verifiedOnBinaryId,
+    ...(approvedBinaryId === undefined ? {} : { approvedBinaryId }),
     ...(options?.profile === undefined ? {} : { profile: options.profile }),
     ...(options?.channel === undefined ? {} : { channel: options.channel }),
     ...(options?.ttlMs === undefined ? {} : { ttlMs: options.ttlMs }),
@@ -248,6 +351,7 @@ export class PreviewPublisherService extends Context.Service<
   {
     readonly listByRequest: (
       requestId: FactoryRequestId,
+      viewerActorId?: SteeringAuthorId,
     ) => Effect.Effect<ReadonlyArray<PreviewCard>, FactoryPreviewError>;
     readonly getCard: (
       cardId: PreviewCardId,
@@ -258,6 +362,9 @@ export class PreviewPublisherService extends Context.Service<
     ) => Effect.Effect<PreviewCard, FactoryPreviewError>;
     readonly reconcile: (
       cardId: PreviewCardId,
+      authorize?: (
+        requestId: FactoryRequestId,
+      ) => Effect.Effect<SteeringAuthorId, FactoryPreviewError>,
     ) => Effect.Effect<
       { readonly card: PreviewCard; readonly reconciled: boolean },
       FactoryPreviewError
@@ -272,6 +379,8 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
   const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
   const senderRegistry = yield* OutboundSenderRegistryPort;
   const verdicts = yield* VerdictPort;
+  const artifacts = yield* Effect.serviceOption(ArtifactStorePort);
+  const ledger = Option.getOrUndefined(yield* Effect.serviceOption(ExecutionLedgerStore));
   const nativeDetector = yield* NativeChangeDetector;
   const constructedCoordinator = yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator);
   const constructedSql = yield* Effect.serviceOption(SqlClient.SqlClient);
@@ -290,17 +399,224 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
     return {
       ...card,
       state: "link_expired",
+      previewUrl: null,
       edgeDetail: "Preview link expired. Request a fresh preview.",
     };
   };
 
+  const blockedDeployment = (card: PreviewCard): PreviewCard => ({
+    ...card,
+    state: "blocked",
+    previewUrl: null,
+    edgeDetail:
+      "This deployment could not be confirmed. Refresh previews and use the latest verified build.",
+  });
+
+  const readDeployment = Effect.fn("PreviewPublisherService.readDeployment")(function* (
+    card: PreviewCard,
+    mode: "live" | "stored" = "live",
+  ) {
+    if (card.state !== "ready" || card.artifactKind === "ios_simulator_build") return card;
+    const effect = Option.getOrUndefined(
+      yield* dispatcher.getEffect(card.effectKey).pipe(Effect.orElseSucceed(() => Option.none())),
+    );
+    if (
+      !effect?.remoteRef ||
+      !(
+        effect.state === "confirmed" ||
+        (effect.state === "reconciled" && effect.outcome === "sent")
+      ) ||
+      card.remoteRef !== card.artifactIdentity
+    )
+      return blockedDeployment(card);
+    if (card.artifactKind !== "web_preview") {
+      const receipt = Option.getOrUndefined(decodeEasRemoteRef(effect.remoteRef));
+      if (
+        !receipt ||
+        !matchesPreviewEffect(card, effect, receipt) ||
+        receipt.kind !== card.artifactKind ||
+        receipt.readbackKey !== computeEasReadbackKey(card.effectKey) ||
+        receipt.easId !== card.artifactIdentity ||
+        receipt.previewUrl !== card.previewUrl ||
+        receipt.installableBinaryId !== card.binaryProvenance.installableBinaryId ||
+        card.expiresAtMs === null ||
+        card.expiresAtMs > receipt.expiresAtMs
+      )
+        return blockedDeployment(card);
+      return card;
+    }
+    const stored = Option.getOrUndefined(decodeWebRemoteRef(effect.remoteRef));
+    if (
+      !stored ||
+      !matchesPreviewEffect(card, effect) ||
+      stored.deploymentId !== card.artifactIdentity ||
+      stored.previewUrl !== card.previewUrl ||
+      stored.expiresAtMs !== card.expiresAtMs
+    )
+      return blockedDeployment(card);
+    if (mode === "stored") return card;
+    const readback = yield* senderRegistry.sender
+      .readback(effect)
+      .pipe(Effect.orElseSucceed(() => ({ _tag: "Unknown" }) as const));
+    const receipt =
+      readback._tag === "Sent"
+        ? decodeWebRemoteRef(readback.remoteRef)
+        : Option.none<WebPreviewRemoteRefPayload>();
+    if (
+      Option.isNone(receipt) ||
+      receipt.value.previewUrl !== card.previewUrl ||
+      receipt.value.deploymentId !== card.artifactIdentity ||
+      receipt.value.expiresAtMs !== card.expiresAtMs ||
+      card.binaryProvenance.verifiedOnBinaryId !== card.buildId
+    ) {
+      return blockedDeployment(card);
+    }
+    return card;
+  });
+
+  const candidateWeb = (card: PreviewCard) =>
+    card.artifactKind === "web_preview" && card.stepId.startsWith("preview:");
+
+  const blockedProof = (card: PreviewCard): PreviewCard => ({
+    ...card,
+    state: "blocked",
+    blockedReason: "proof_unavailable",
+    previewUrl: null,
+    edgeDetail: null,
+  });
+
+  const currentCards = Effect.fn("PreviewPublisherService.currentCards")(function* (
+    views: readonly PreviewCard[],
+    needsCheck: (card: PreviewCard) => boolean,
+  ) {
+    const active = views.find(needsCheck);
+    const revision = active
+      ? yield* resolveCurrentExpectedIntentRevision(active.requestId)
+      : Option.none();
+    const current =
+      ledger && active && views.some((card) => card.artifactKind !== "ios_simulator_build")
+        ? yield* currentVerifiedPreview(ledger, active.requestId).pipe(
+            Effect.mapError(mapStoreError),
+          )
+        : null;
+    const reassigned = new Set<string>();
+    if (ledger && active && current === null) {
+      for (const runId of new Set(views.filter(needsCheck).map((card) => card.runId))) {
+        const owner = yield* ledger
+          .getCorrelationByInterpretedRun(runId)
+          .pipe(Effect.mapError(mapStoreError));
+        if (Option.isSome(owner) && owner.value.requestId !== active.requestId)
+          reassigned.add(runId);
+      }
+    }
+    const completedAt = yield* Clock.currentTimeMillis;
+    const cards = views.map((stored) => {
+      const card = applyExpiryView(stored, completedAt);
+      if (needsCheck(card)) {
+        if (
+          reassigned.has(card.runId) ||
+          (Option.isSome(revision) && card.intentRevision !== revision.value)
+        )
+          return blockedDeployment(card);
+        if (
+          card.artifactKind === "web_preview"
+            ? !matchesCandidate(card, current, card.intentRevision)
+            : card.artifactKind !== "ios_simulator_build" &&
+              !matchesDeviceCandidate(
+                card,
+                current,
+                card.intentRevision,
+                effectTypeForTargetKind(card.artifactKind),
+              )
+        )
+          return blockedDeployment(card);
+      }
+      return card.state !== "ready" && card.previewUrl !== null
+        ? { ...card, previewUrl: null }
+        : card;
+    });
+    return { current, cards };
+  });
+
+  const viewCards = Effect.fn("PreviewPublisherService.viewCards")(function* (
+    cards: readonly PreviewCard[],
+    nowMs: number,
+    viewerActorId?: SteeringAuthorId,
+  ) {
+    // Reconcile can dispatch a replacement if the original send never arrived.
+    const needsCheck = (card: PreviewCard) =>
+      card.state === "ready" ||
+      (viewerActorId !== undefined &&
+        card.state === "submission_ambiguous" &&
+        card.artifactKind !== "ios_simulator_build");
+    const { current, cards: eligible } = yield* currentCards(
+      cards.map((card) => applyExpiryView(card, nowMs)),
+      needsCheck,
+    );
+    if (!eligible.some((card) => card.artifactKind !== "ios_simulator_build" && needsCheck(card)))
+      return eligible;
+
+    // Read proof once after deployment lookup, then fence both reads against a changed candidate.
+    let views = yield* Effect.forEach(eligible, (card) => readDeployment(card));
+    if (viewerActorId && defaultEnforceAcceptance) {
+      for (const [index, card] of views.entries()) {
+        if (card.artifactKind === "ios_simulator_build" || candidateWeb(card) || !needsCheck(card))
+          continue;
+        // A worker publishes under the producing attempt. Only the dispatch ledger retains its ID.
+        const effect = Option.getOrUndefined(
+          yield* dispatcher
+            .getEffect(card.effectKey)
+            .pipe(Effect.orElseSucceed(() => Option.none())),
+        );
+        if (
+          !effect ||
+          !matchesPreviewEffect(card, effect) ||
+          !(yield* Effect.isSuccess(
+            resolveIntentRevision(card, card.artifactKind, true, {
+              viewerActorId,
+              producerAttemptId: effect.attemptId,
+              intentRevision: card.intentRevision,
+            }),
+          ))
+        )
+          views[index] = blockedProof(card);
+      }
+    }
+    if (current && viewerActorId && views.some((card) => candidateWeb(card) && needsCheck(card))) {
+      const proof = Option.isSome(artifacts)
+        ? yield* checkCandidateProof(
+            current.manifest,
+            {
+              viewerActorId,
+              expectedIntentRevision: FactoryIntentRevision.make(current.revision),
+              previewPlatforms: ["web"],
+              disallowExceptions: true,
+            },
+            verdicts,
+            artifacts.value,
+          ).pipe(Effect.option)
+        : Option.none();
+      if (Option.isNone(proof) || proof.value.blockingReasons.length > 0) {
+        views = views.map((card) =>
+          candidateWeb(card) && needsCheck(card) ? blockedProof(card) : card,
+        );
+      }
+    }
+    // A later deployment or proof lookup can outlast an earlier card's receipt.
+    const confirmed = yield* Effect.forEach(views, (card) => readDeployment(card, "stored"));
+    return (yield* currentCards(confirmed, needsCheck)).cards;
+  });
+
+  const viewCard = (card: PreviewCard, nowMs: number, viewerActorId?: SteeringAuthorId) =>
+    viewCards([card], nowMs, viewerActorId).pipe(Effect.map((views) => views[0]!));
+
   // S1-18: Compute link_expired on read without mutating the database.
   const listByRequest: PreviewPublisherService["Service"]["listByRequest"] = Effect.fn(
     "PreviewPublisherService.listByRequest",
-  )(function* (requestId) {
+  )(function* (requestId, viewerActorId) {
     const nowMs = yield* Clock.currentTimeMillis;
     const cards = yield* store.listByRequest(requestId).pipe(Effect.mapError(mapStoreError));
-    return cards.map((card) => applyExpiryView(card, nowMs));
+    return yield* viewCards(cards, nowMs, viewerActorId);
   });
 
   const getCard: PreviewPublisherService["Service"]["getCard"] = Effect.fn(
@@ -309,7 +625,7 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
     const nowMs = yield* Clock.currentTimeMillis;
     const existing = yield* store.getCard(cardId).pipe(Effect.mapError(mapStoreError));
     if (Option.isNone(existing)) return Option.none();
-    return Option.some(applyExpiryView(existing.value, nowMs));
+    return Option.some(yield* viewCard(existing.value, nowMs));
   });
 
   // R5 / R2-S1-10: Fail closed when resolving current intentRevision fails (never convert errors
@@ -371,10 +687,52 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
   });
 
   const resolveIntentRevision = Effect.fn("PreviewPublisherService.resolveIntentRevision")(
-    function* (input: PreviewPublishInput, enforceAcceptance: boolean) {
+    function* (
+      input: Pick<PreviewPublishInput, "requestId" | "runId" | "testedHead" | "buildId">,
+      targetKind: PreviewArtifactKind,
+      enforceAcceptance: boolean,
+      candidate?: PreviewPublishOptions["candidateProof"],
+    ) {
       // R5 & S1-06: Pass current coordinator intentRevision, testedHead, and buildId into evaluateRun
       // so stale passes from an earlier intent revision or build cannot gate publishing.
       const expectedRevOpt = yield* resolveCurrentExpectedIntentRevision(input.requestId);
+      if (candidate) {
+        const revision = candidate.intentRevision ?? Option.getOrUndefined(expectedRevOpt);
+        if (
+          Option.isNone(artifacts) ||
+          revision === undefined ||
+          (Option.isSome(expectedRevOpt) && expectedRevOpt.value !== revision)
+        ) {
+          return yield* new FactoryPreviewError({
+            reason: "not_accepted",
+            message: "A current, independently verified candidate is required for a web preview.",
+          });
+        }
+        const proof = yield* checkCandidateProof(
+          {
+            requestId: input.requestId,
+            runId: input.runId,
+            attemptId: candidate.producerAttemptId,
+            headSha: input.testedHead,
+            buildId: input.buildId,
+          },
+          {
+            viewerActorId: candidate.viewerActorId,
+            expectedIntentRevision: revision,
+            previewPlatforms: proofPlatforms(targetKind),
+            disallowExceptions: true,
+          },
+          verdicts,
+          artifacts.value,
+        ).pipe(Effect.mapError(mapStoreError));
+        if (proof.blockingReasons.length > 0) {
+          return yield* new FactoryPreviewError({
+            reason: "not_accepted",
+            message: `Cannot publish preview before verification acceptance: ${proof.blockingReasons.join("; ")}`,
+          });
+        }
+        return revision;
+      }
       const evaluated = yield* verdicts
         .evaluateRun({
           requestId: input.requestId,
@@ -410,13 +768,20 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
     "PreviewPublisherService.findLatestCompatibleDeviceBase",
   )(function* (requestId: FactoryRequestId, runtimeVersion: string | null) {
     const cards = yield* store.listByRequest(requestId).pipe(Effect.mapError(mapStoreError));
+    const now = yield* Clock.currentTimeMillis;
     const deviceCards = cards.filter(
       (card) =>
         card.artifactKind === "ios_device_build" &&
         card.state === "ready" &&
+        card.expiresAtMs !== null &&
+        card.expiresAtMs > now &&
+        card.binaryProvenance.installableBinaryId === card.artifactIdentity &&
         (runtimeVersion === null || card.binaryProvenance.runtimeVersion === runtimeVersion),
     );
-    return deviceCards.length > 0 ? deviceCards[deviceCards.length - 1] : undefined;
+    for (const device of deviceCards.reverse()) {
+      if ((yield* readDeployment(device)).state === "ready") return device;
+    }
+    return undefined;
   });
 
   const buildNormalizedProvenance = (
@@ -451,10 +816,7 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
         });
       }
       if (targetKind === "eas_compatible_update") {
-        const installable =
-          inputProvenance.installableBinaryId ??
-          baseDeviceCard?.binaryProvenance.installableBinaryId ??
-          baseDeviceCard?.artifactIdentity;
+        const installable = parsed.installableBinaryId;
         if (installable !== undefined && installable === inputProvenance.verifiedOnBinaryId) {
           return Effect.fail(
             new FactoryPreviewError({
@@ -496,8 +858,22 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
       });
     }
 
+    if (
+      input.targetKind === "web_preview" &&
+      input.buildId !== input.binaryProvenance.verifiedOnBinaryId
+    ) {
+      return yield* new FactoryPreviewError({
+        reason: "not_accepted",
+        message: "Web preview build must match the verified binary.",
+      });
+    }
     const enforceAcceptance = options?.enforceAcceptance ?? defaultEnforceAcceptance;
-    const intentRevision = yield* resolveIntentRevision(input, enforceAcceptance);
+    const intentRevision = yield* resolveIntentRevision(
+      input,
+      input.targetKind,
+      enforceAcceptance,
+      enforceAcceptance || input.targetKind === "web_preview" ? options?.candidateProof : undefined,
+    );
 
     // Local simulator build is verification-only metadata; it does not dispatch to EAS device distribution.
     if (input.targetKind === "ios_simulator_build") {
@@ -523,13 +899,66 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
         createdAtMs: nowMs,
         updatedAtMs: nowMs,
       };
+      if (options?.authorize) yield* options.authorize;
       return yield* store.upsertCard(card).pipe(Effect.mapError(mapStoreError));
     }
 
+    const current = ledger
+      ? yield* currentVerifiedPreview(ledger, input.requestId, input.runId).pipe(
+          Effect.mapError(mapStoreError),
+        )
+      : null;
+    const candidateId = current?.manifest.candidateId;
+    if (
+      input.targetKind === "web_preview"
+        ? !matchesCandidate(input, current, intentRevision)
+        : !matchesDeviceCandidate(input, current, intentRevision)
+    ) {
+      return yield* new FactoryPreviewError({
+        reason: "not_accepted",
+        message:
+          input.targetKind === "web_preview"
+            ? "A current, independently verified candidate is required for a web preview."
+            : "This deployment could not be confirmed. Refresh previews and use the latest verified build.",
+      });
+    }
+
     const effectType = effectTypeForTargetKind(input.targetKind);
-    const effectKey = makeEffectKey(input, effectType);
-    const cardId = makeCardId(effectKey);
     const nowMs = yield* Clock.currentTimeMillis;
+    let effectKey = makeEffectKey(input, effectType, candidateId);
+    if (input.targetKind === "web_preview") {
+      // A retry shares its predecessor's renewal key, even across a crash before dispatch.
+      const history = yield* store
+        .listByRequest(input.requestId)
+        .pipe(Effect.mapError(mapStoreError));
+      const expired = history.findLast(
+        (card) =>
+          card.artifactKind === "web_preview" &&
+          card.effectKey.split(":renew:", 1)[0] === effectKey &&
+          card.runId === input.runId &&
+          card.stepId === input.stepId &&
+          card.testedHead === input.testedHead &&
+          card.buildId === input.buildId &&
+          card.expiresAtMs !== null &&
+          card.expiresAtMs <= nowMs,
+      );
+      if (expired) effectKey = SteeringEffectKey.make(`${effectKey}:renew:${expired.cardId}`);
+    } else if (candidateId) {
+      // Older device submissions used a key without the candidate. Never retry a paid build
+      // under a second key when the first one may already have reached the provider.
+      const previous = Option.getOrUndefined(
+        yield* dispatcher
+          .getEffect(makeEffectKey(input, effectType))
+          .pipe(Effect.mapError(mapStoreError)),
+      );
+      if (previous?.attemptId === input.attemptId && previous.outcome !== "not_sent")
+        return yield* new FactoryPreviewError({
+          reason: "not_accepted",
+          message:
+            "This preview is stale or its Expo inputs changed. Refresh the request, verify the latest revision in a clean workspace and publish that candidate.",
+        });
+    }
+    const cardId = makeCardId(effectKey);
 
     // S1-04: Fail/block cleanly when no real preview transport is configured (never fake ready).
     const registeredSender = yield* senderRegistry.get(effectType);
@@ -554,6 +983,12 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
         createdAtMs: nowMs,
         updatedAtMs: nowMs,
       };
+      // A temporary outage must not overwrite a receipt or mask a missing card on recovery.
+      const existingEffect = yield* dispatcher
+        .getEffect(effectKey)
+        .pipe(Effect.mapError(mapStoreError));
+      if (Option.isSome(existingEffect)) return unconfiguredCard;
+      if (options?.authorize) yield* options.authorize;
       return yield* store.upsertCard(unconfiguredCard).pipe(Effect.mapError(mapStoreError));
     }
 
@@ -564,10 +999,9 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
         input.requestId,
         input.binaryProvenance.runtimeVersion,
       );
-      const baseFingerprint =
-        options?.baseNativeFingerprint !== undefined
-          ? options.baseNativeFingerprint
-          : (baseDeviceCard?.binaryProvenance.nativeFingerprint ?? null);
+      const baseFingerprint = baseDeviceCard
+        ? baseDeviceCard.binaryProvenance.nativeFingerprint
+        : (options?.baseNativeFingerprint ?? null);
 
       const compat = yield* nativeDetector
         .checkCompatibility({
@@ -617,15 +1051,22 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
           createdAtMs: nowMs,
           updatedAtMs: nowMs,
         };
+        if (options?.authorize) yield* options.authorize;
         return yield* store.upsertCard(needsFreshCard).pipe(Effect.mapError(mapStoreError));
       }
     }
 
-    const payloadJson = buildEffectPayload(input, effectType, options);
+    const payloadJson = buildEffectPayload(
+      input,
+      effectType,
+      options,
+      baseDeviceCard?.binaryProvenance.installableBinaryId,
+    );
     const isEasEffect =
       effectType === EAS_SUBMIT_EFFECT_TYPE || effectType === EAS_UPDATE_EFFECT_TYPE;
     const readbackKey = isEasEffect ? computeEasReadbackKey(effectKey) : null;
 
+    if (options?.authorize) yield* options.authorize;
     const claimOutcome = yield* dispatcher
       .claim({
         effectKey,
@@ -675,9 +1116,18 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
       updatedAtMs: nowMs,
     });
 
-    const rebuildMissingCardFromEffect = Effect.fn(
-      "PreviewPublisherService.rebuildMissingCardFromEffect",
-    )(function* () {
+    const viewerActorId = options?.candidateProof?.viewerActorId;
+    const recoverCard = Effect.fn("PreviewPublisherService.recoverCard")(function* (
+      state: SteeringEffectState | null,
+    ) {
+      const existing = yield* store.getCard(cardId).pipe(Effect.mapError(mapStoreError));
+      if (Option.isSome(existing)) {
+        const recoverReceipt =
+          existing.value.state === "submission_ambiguous" &&
+          (state === "confirmed" || state === "reconciled");
+        if (!recoverReceipt)
+          return Option.some(yield* viewCard(existing.value, nowMs, viewerActorId));
+      }
       const effectOpt = yield* dispatcher
         .getEffect(effectKey)
         .pipe(
@@ -689,18 +1139,23 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
         return Option.none<PreviewCard>();
       }
       const effect = effectOpt.value;
+      if (effect.intentRevision !== intentRevision) {
+        return yield* mapDispatcherRefusal("stale_intent");
+      }
       if (
         (effect.state === "confirmed" ||
           (effect.state === "reconciled" && effect.outcome === "sent")) &&
         effect.remoteRef !== null
       ) {
+        if (input.targetKind !== "web_preview") {
+          if (Option.isNone(existing)) {
+            yield* store
+              .upsertCard(makePendingAmbiguousCard(inconclusiveReadback(readbackKey ?? effectKey)))
+              .pipe(Effect.mapError(mapStoreError));
+          }
+          return Option.some((yield* reconcile(cardId)).card);
+        }
         const parsed = parseRemoteRefMetadata(effect.remoteRef);
-        const normalizedProvenance = yield* buildNormalizedProvenance(
-          input.targetKind,
-          input.binaryProvenance,
-          parsed,
-          baseDeviceCard,
-        );
         const rebuilt: PreviewCard = {
           cardId,
           requestId: input.requestId,
@@ -711,7 +1166,7 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
           artifactIdentity: TrimmedNonEmptyString.make(parsed.artifactIdentity ?? input.buildId),
           testedHead: input.testedHead,
           buildId: input.buildId,
-          binaryProvenance: normalizedProvenance,
+          binaryProvenance: input.binaryProvenance,
           effectKey,
           state: "ready",
           remoteRef: TrimmedNonEmptyString.make(parsed.remoteRef),
@@ -723,7 +1178,9 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
           updatedAtMs: nowMs,
         };
         const persisted = yield* store.upsertCard(rebuilt).pipe(Effect.mapError(mapStoreError));
-        return Option.some(applyExpiryView(persisted, nowMs));
+        return Option.some(
+          yield* viewCard(persisted, yield* Clock.currentTimeMillis, viewerActorId),
+        );
       }
       if (effect.state === "reconciled" && effect.outcome === "not_sent") {
         const blockedRebuilt: PreviewCard = {
@@ -755,11 +1212,7 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
       });
     }
     if (claimOutcome._tag === "Duplicate" && claimOutcome.state !== "claimed") {
-      const existing = yield* store.getCard(cardId).pipe(Effect.mapError(mapStoreError));
-      if (Option.isSome(existing)) {
-        return applyExpiryView(existing.value, nowMs);
-      }
-      const rebuilt = yield* rebuildMissingCardFromEffect();
+      const rebuilt = yield* recoverCard(claimOutcome.state);
       if (Option.isSome(rebuilt)) {
         return rebuilt.value;
       }
@@ -814,7 +1267,7 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
           updatedAtMs: nowMs,
         };
         const persisted = yield* store.upsertCard(card).pipe(Effect.mapError(mapStoreError));
-        return applyExpiryView(persisted, nowMs);
+        return yield* viewCard(persisted, yield* Clock.currentTimeMillis, viewerActorId);
       }
 
       case "Ambiguous": {
@@ -856,11 +1309,7 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
       }
 
       case "NotDispatchable": {
-        const existing = yield* store.getCard(cardId).pipe(Effect.mapError(mapStoreError));
-        if (Option.isSome(existing)) {
-          return applyExpiryView(existing.value, nowMs);
-        }
-        const rebuilt = yield* rebuildMissingCardFromEffect();
+        const rebuilt = yield* recoverCard(dispatchOutcome.state);
         if (Option.isSome(rebuilt)) {
           return rebuilt.value;
         }
@@ -872,39 +1321,9 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
     }
   });
 
-  const makeReadbackEffect = (card: PreviewCard): OutboundEffect => {
-    const effectType = effectTypeForTargetKind(card.artifactKind);
-    const payload =
-      effectType === WEB_PREVIEW_EFFECT_TYPE
-        ? JSON.stringify({
-            requestId: card.requestId,
-            runId: card.runId,
-            stepId: card.stepId,
-            testedHead: card.testedHead,
-            buildId: card.buildId,
-          })
-        : JSON.stringify({
-            requestId: card.requestId,
-            runId: card.runId,
-            stepId: card.stepId,
-            testedHead: card.testedHead,
-            buildId: card.buildId,
-            runtimeVersion: card.binaryProvenance.runtimeVersion,
-            nativeFingerprint: card.binaryProvenance.nativeFingerprint,
-            verifiedOnBinaryId: card.binaryProvenance.verifiedOnBinaryId,
-          });
-    return {
-      effectKey: card.effectKey,
-      effectType,
-      requestId: card.requestId,
-      stepId: card.stepId,
-      payload,
-    };
-  };
-
   const reconcile: PreviewPublisherService["Service"]["reconcile"] = Effect.fn(
     "PreviewPublisherService.reconcile",
-  )(function* (cardId) {
+  )(function* (cardId, authorize) {
     const existingOpt = yield* store.getCard(cardId).pipe(Effect.mapError(mapStoreError));
     if (Option.isNone(existingOpt)) {
       return yield* new FactoryPreviewError({
@@ -912,14 +1331,28 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
         message: `Preview card ${cardId} not found.`,
       });
     }
+    const viewerActorId = authorize ? yield* authorize(existingOpt.value.requestId) : undefined;
     const nowMsBefore = yield* Clock.currentTimeMillis;
-    const card = applyExpiryView(existingOpt.value, nowMsBefore);
+    const card = yield* viewCard(existingOpt.value, nowMsBefore, viewerActorId);
     if (card.state !== "submission_ambiguous") {
       return { card, reconciled: false };
     }
 
+    const pending = Option.getOrUndefined(
+      yield* dispatcher.getEffect(card.effectKey).pipe(Effect.mapError(mapStoreError)),
+    );
+    if (!pending || !matchesPreviewEffect(card, pending)) return { card, reconciled: false };
+
+    // Startup recovery can dispatch a reclaimed claim. Recheck proof and access before claiming it.
+    const mayReclaim = authorize
+      ? Effect.gen(function* () {
+          const view = yield* viewCard(card, nowMsBefore, viewerActorId);
+          if (view.state !== "submission_ambiguous") return false;
+          return (yield* authorize(card.requestId)) === viewerActorId;
+        }).pipe(Effect.orElseSucceed(() => false))
+      : undefined;
     const outcome = yield* dispatcher
-      .reconcile(card.effectKey)
+      .reconcile(card.effectKey, mayReclaim)
       .pipe(
         Effect.mapError(
           (error) => new FactoryPreviewError({ reason: "store", message: error.message }),
@@ -928,28 +1361,54 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
     const nowMs = yield* Clock.currentTimeMillis;
 
     switch (outcome._tag) {
+      case "NotAmbiguous":
       case "Reconciled": {
-        if (outcome.outcome === "sent") {
-          const readback = yield* senderRegistry.sender.readback(makeReadbackEffect(card)).pipe(
+        // The dispatcher commits before the card. A retry after interruption only needs readback.
+        const settled = Option.getOrUndefined(
+          yield* dispatcher.getEffect(card.effectKey).pipe(Effect.mapError(mapStoreError)),
+        );
+        if (
+          !settled ||
+          !matchesPreviewEffect(card, settled) ||
+          (settled.state !== "confirmed" && settled.state !== "reconciled")
+        )
+          return { card, reconciled: false };
+        if (settled.state === "confirmed" || settled.outcome === "sent") {
+          const readback = yield* senderRegistry.sender.readback(settled).pipe(
             Effect.catchTags({
               OutboundSendError: () => Effect.succeed({ _tag: "Unknown" } as const),
             }),
           );
           const parsed =
-            readback._tag === "Sent" ? parseRemoteRefMetadata(readback.remoteRef) : null;
-          const nextPreviewUrl =
-            parsed?.previewUrl === undefined || parsed.previewUrl === null
-              ? card.previewUrl
-              : TrimmedNonEmptyString.make(parsed.previewUrl);
+            readback._tag === "Sent"
+              ? parseRemoteRefMetadata(settled.remoteRef ?? readback.remoteRef)
+              : null;
+          const nextPreviewUrl = parsed?.previewUrl
+            ? TrimmedNonEmptyString.make(parsed.previewUrl)
+            : null;
+          const expiresAtMs =
+            card.artifactKind !== "web_preview" &&
+            settled.remoteRef !== null &&
+            readback._tag === "Sent"
+              ? matchingEasExpiry(settled.remoteRef, readback.remoteRef)
+              : parsed?.expiresAtMs;
 
           // S1-18: When readback is Unknown (no previewUrl resolved), keep submission_ambiguous
           // rather than marking ready with a null previewUrl.
-          if (readback._tag !== "Sent" && nextPreviewUrl === null) {
+          if (
+            nextPreviewUrl === null ||
+            expiresAtMs == null ||
+            readback._tag !== "Sent" ||
+            (card.artifactKind === "web_preview" &&
+              (Option.isNone(decodeWebRemoteRef(readback.remoteRef)) ||
+                (settled.remoteRef !== null && settled.remoteRef !== readback.remoteRef)))
+          ) {
             const stillAmbiguous = yield* store
               .markEdgeState({
                 cardId: card.cardId,
                 state: "submission_ambiguous",
-                detail: `Remote readback returned ${readback._tag} without a preview URL for ${card.remoteRef ?? card.effectKey}; retry Reconcile once remote status is available.`,
+                detail: inconclusiveReadback(card.remoteRef ?? card.effectKey),
+                previewUrl: null,
                 updatedAtMs: nowMs,
               })
               .pipe(Effect.mapError(mapStoreError));
@@ -974,15 +1433,19 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
             remoteRef:
               parsed === null ? card.remoteRef : TrimmedNonEmptyString.make(parsed.remoteRef),
             previewUrl: nextPreviewUrl,
-            expiresAtMs: parsed?.expiresAtMs ?? card.expiresAtMs,
+            expiresAtMs,
             edgeDetail: null,
             updatedAtMs: nowMs,
           };
           const persisted = yield* store
             .upsertCard(settledCard)
             .pipe(Effect.mapError(mapStoreError));
-          return { card: applyExpiryView(persisted, nowMs), reconciled: true };
+          return {
+            card: yield* viewCard(persisted, yield* Clock.currentTimeMillis, viewerActorId),
+            reconciled: true,
+          };
         }
+        if (settled.outcome !== "not_sent") return { card, reconciled: false };
         const notSent = yield* store
           .markEdgeState({
             cardId: card.cardId,
@@ -1028,7 +1491,10 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
             updatedAtMs: nowMs,
           };
           const persisted = yield* store.upsertCard(settled).pipe(Effect.mapError(mapStoreError));
-          return { card: applyExpiryView(persisted, nowMs), reconciled: true };
+          return {
+            card: yield* viewCard(persisted, yield* Clock.currentTimeMillis, viewerActorId),
+            reconciled: true,
+          };
         }
         const kept = yield* store
           .markEdgeState({
@@ -1046,11 +1512,11 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
           .markEdgeState({
             cardId: card.cardId,
             state: "submission_ambiguous",
-            detail: `Readback is still inconclusive for ${card.remoteRef ?? card.effectKey}; check EAS dashboard or retry Reconcile later.`,
+            detail: inconclusiveReadback(card.remoteRef ?? card.effectKey),
             updatedAtMs: nowMs,
           })
           .pipe(Effect.mapError(mapStoreError));
-        return { card: updated, reconciled: false };
+        return { card: yield* viewCard(updated, nowMs, viewerActorId), reconciled: false };
       }
 
       case "NeedsPerson": {
@@ -1076,9 +1542,6 @@ const makeWith = Effect.fn("PreviewPublisherService.make")(function* (
           .pipe(Effect.mapError(mapStoreError));
         return { card: updated, reconciled: false };
       }
-
-      case "NotAmbiguous":
-        return { card, reconciled: false };
     }
   });
 

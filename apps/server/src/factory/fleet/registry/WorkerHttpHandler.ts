@@ -446,13 +446,15 @@ const make = Effect.gen(function* () {
           message: `No active lease matches the provided lease token for worker ${workerId}, request ${manifest.requestId}, step ${manifest.stepId}.`,
         });
       }
+      const bundle = yield* checkpoints.readDiffBundle(input.checkpointId);
+      // The lease may have expired or been revoked while loading and hashing the patch.
       const getFenceCheck = yield* leases
         .verifyActiveFence({
           stepId: matchedLease.stepId,
           attemptId: matchedLease.attemptId,
           fenceToken: matchedLease.fenceToken,
           workerId,
-          ...({ requestId: manifest.requestId } as object),
+          requestId: manifest.requestId,
         })
         .pipe(
           Effect.mapError(
@@ -472,7 +474,6 @@ const make = Effect.gen(function* () {
         });
       }
 
-      const bundle = yield* checkpoints.readDiffBundle(input.checkpointId);
       return {
         _tag: "Bytes" as const,
         status: 200,
@@ -531,13 +532,28 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-      const activeLease = activePutLeases.find(
+      const candidates = activePutLeases.filter(
         (lease) =>
           lease.stepId === body.stepId &&
           lease.attemptId === body.attemptId &&
           lease.fenceToken === fenceToken &&
           (body.requestId === undefined || lease.requestId === body.requestId),
       );
+      const [activeLease, ambiguous] =
+        candidates.length < 2
+          ? candidates
+          : candidates.filter(
+              (lease) =>
+                (body.projectId === undefined || lease.projectId === body.projectId) &&
+                (body.runId === undefined || lease.runId === body.runId),
+            );
+      if (ambiguous !== undefined) {
+        return yield* new WorkerAuthHttpError({
+          status: 409,
+          code: "stale_fence",
+          message: "Multiple active leases match this checkpoint. Specify the requestId.",
+        });
+      }
       if (activeLease === undefined) {
         return yield* new WorkerAuthHttpError({
           status: 409,
@@ -585,7 +601,20 @@ const make = Effect.gen(function* () {
 
       let uncommittedDiffBytes: Uint8Array;
       if (body.uncommittedDiffBase64 !== undefined) {
-        uncommittedDiffBytes = new Uint8Array(Buffer.from(body.uncommittedDiffBase64, "base64"));
+        const encoded = body.uncommittedDiffBase64.replace(/\s+/g, "");
+        const decoded = Buffer.from(encoded, "base64");
+        const canonical = decoded.toString("base64");
+        if (
+          body.uncommittedDiffText !== undefined ||
+          (encoded !== canonical && encoded !== canonical.replace(/=+$/, ""))
+        ) {
+          return yield* new WorkerAuthHttpError({
+            status: 400,
+            code: "invalid_body",
+            message: "Supply either a valid base64 checkpoint diff or a text diff.",
+          });
+        }
+        uncommittedDiffBytes = decoded;
       } else if (body.uncommittedDiffText !== undefined) {
         uncommittedDiffBytes = new TextEncoder().encode(body.uncommittedDiffText);
       } else {
@@ -639,6 +668,7 @@ const make = Effect.gen(function* () {
       );
       yield* auth.requireProjectAllowed(worker, body.projectId);
       const lease = yield* leases.acquire({
+        slotPolicy: "scheduled",
         workerId: input.workerId,
         projectId: body.projectId,
         requestId: body.requestId,

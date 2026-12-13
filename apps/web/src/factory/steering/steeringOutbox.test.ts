@@ -169,6 +169,17 @@ describe("steering outbox (B1-9)", () => {
     expect(presentOnly(late).headline).toEqual({ kind: "rejected", reason: "command_id_reused" });
   });
 
+  it("keeps an id conflict final when a stale snapshot matches the local send", () => {
+    const input = { now: 5_000, labelFor: () => "unused" };
+    const conflicted = mergeSteeringRecords(
+      queued(),
+      [{ ...record(), send: { ...send(), content: "Use the old icon." } }],
+      input,
+    );
+    const refreshed = mergeSteeringRecords(conflicted, [{ ...record(), send: send() }], input);
+    expect(refreshed).toEqual(conflicted);
+  });
+
   it("still settles from a record whose author the server set", () => {
     const stamped = { ...send(), author: SteeringAuthorId.make("environment-owner") };
     const merged = mergeSteeringRecords(queued(), [{ ...record(), send: stamped }], {
@@ -836,4 +847,16 @@ describe("presentSteeringCommand", () => {
     expect(isSteeringCommandOpen(replied[0]!)).toBe(true);
     expect(presentOnly(replied).releaseDuplicate).toBe(true);
   });
+});
+
+it("retains the original correction when a reply or snapshot names another request", () => {
+  const { outbox } = claimSteeringResend(queued(), commandId);
+  const wrong = record({ requestId: FactoryRequestId.make("request:other") });
+  const retry = settleSteeringSend(outbox, commandId, { type: "received", record: wrong });
+  expect(unsentSteeringCommands(retry)).toEqual([commandId]);
+  const merged = mergeSteeringRecords(retry, [{ ...wrong, send: send() }], {
+    now: 2,
+    labelFor: () => "other",
+  });
+  expect(claimSteeringResend(merged, commandId).send).toEqual(send());
 });

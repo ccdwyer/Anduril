@@ -1,24 +1,21 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 project scope digest for unambiguous intake secret env prefixes.
 import * as NodeCrypto from "node:crypto";
 
-import {
-  TrimmedNonEmptyString,
-  formatIntakeIdempotencyKey,
-  type IntakeCursorState,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString, type IntakeCursorState, type ProjectId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
 import { IntakePluginRegistryPort } from "../../c2/ports/IntakePluginRegistryPort.ts";
-import { IntakeStorePort, type IntakeBatchItemInput } from "../../c2/ports/IntakeStorePort.ts";
+import { IntakeStorePort } from "../../c2/ports/IntakeStorePort.ts";
 import { PayloadRedactor } from "../redaction/PayloadRedactor.ts";
+import { prepareIntakeBatch } from "./IntakeBatch.ts";
 
 export class IntakePollerError extends Schema.TaggedError<IntakePollerError>()(
   "IntakePollerError",
@@ -155,6 +152,26 @@ export const isProjectScopedIntakeSecretEnvRef = (projectId: string, envRef: str
 const isPermanent4xxPollError = (message: string): boolean =>
   /\bHTTP\s+4(?!29)\d\d\b/i.test(message);
 
+const isPollPage = Schema.is(
+  Schema.Struct({
+    events: Schema.Array(Schema.Unknown),
+    nextCursorToken: Schema.NullOr(Schema.String),
+    hasMore: Schema.Boolean,
+    rateLimit: Schema.optional(Schema.Struct({ retryAfterMs: Schema.Finite })),
+  }),
+);
+
+const hasValidContinuation = (page: unknown, previous: string | null): boolean => {
+  if (!isPollPage(page)) return false;
+  const token = page.nextCursorToken;
+  if (token !== null && (!token.isWellFormed() || token.includes("\0"))) return false;
+  if (!page.hasMore) return true;
+  // A rate-limited adapter can ask to retry the same page without consuming it.
+  if (token === previous)
+    return page.events.length === 0 && (page.rateLimit?.retryAfterMs ?? 0) >= 1;
+  return !!token;
+};
+
 const clearNextUrlFromCursorToken = (cursorToken: string | null): string | null => {
   if (cursorToken === null || cursorToken.trim().length === 0) return null;
   try {
@@ -252,7 +269,7 @@ const make = Effect.fn("IntakePollerScheduler.make")(function* (
     ),
   );
   const resolveSecrets = options.resolveSecrets ?? defaultResolveSecrets;
-  const consecutive4xxByTarget = new Map<string, number>();
+  const consecutive4xxByTarget = new Map<string, { page: string; count: number }>();
 
   const currentTimeMs = (override?: number): Effect.Effect<number> =>
     override !== undefined
@@ -296,32 +313,18 @@ const make = Effect.fn("IntakePollerScheduler.make")(function* (
     const existingCursor = Option.isSome(cursorOpt) ? cursorOpt.value : null;
 
     const pluginHostOpt = yield* resolvePluginHost();
-    let pluginConfig: Readonly<Record<string, unknown>> = {};
-    let secretBindings: Readonly<Record<string, string>> = {};
-    let isPluginEnabled = existingCursor?.enabled ?? true;
-
-    if (Option.isSome(pluginHostOpt)) {
-      isPluginEnabled = yield* pluginHostOpt.value
-        .isEnabled(input.projectId, pluginName)
-        .pipe(
+    const readBinding = Option.isSome(pluginHostOpt)
+      ? pluginHostOpt.value.getBinding(input.projectId, pluginName).pipe(
+          Effect.map(Option.getOrUndefined),
           Effect.mapError(
             (error) => new IntakePollerError({ reason: "store", message: error.message }),
           ),
-        );
-      const bindingOpt = yield* pluginHostOpt.value
-        .getBinding(input.projectId, pluginName)
-        .pipe(
-          Effect.mapError(
-            (error) => new IntakePollerError({ reason: "store", message: error.message }),
-          ),
-        );
-      if (Option.isSome(bindingOpt)) {
-        pluginConfig = bindingOpt.value.config;
-        secretBindings = bindingOpt.value.secretBindings;
-      }
-    }
-
-    if (!isPluginEnabled) {
+        )
+      : Effect.undefined;
+    const binding = yield* readBinding;
+    const pluginConfig = binding?.config ?? {};
+    const secretBindings = binding?.secretBindings ?? {};
+    const paused = Effect.gen(function* () {
       if (input.failIfDisabled === true) {
         return yield* new IntakePollerError({
           reason: "plugin_disabled",
@@ -337,7 +340,21 @@ const make = Effect.fn("IntakePollerScheduler.make")(function* (
         hasMore: false,
         retryAfterMs: 0,
       } satisfies PollPluginOnceResult;
-    }
+    });
+    if (Option.isSome(pluginHostOpt) ? !binding?.enabled : existingCursor?.enabled === false)
+      return yield* paused;
+    const stillEnabled = Effect.gen(function* () {
+      if (!binding) return true;
+      const current = yield* readBinding;
+      if (!current?.enabled) return false;
+      if (!Equal.equals(current, binding)) {
+        return yield* new IntakePollerError({
+          reason: "poll_failed",
+          message: "Intake plugin configuration changed during polling. Retry the poll.",
+        });
+      }
+      return true;
+    });
 
     if (
       input.ignoreRateLimit !== true &&
@@ -392,84 +409,112 @@ const make = Effect.fn("IntakePollerScheduler.make")(function* (
             ...(timedFetch === undefined ? {} : { fetch: timedFetch }),
           }),
         ),
-      catch: (cause) =>
-        new IntakePollerError({
-          reason: "poll_failed",
-          message: cause instanceof Error ? cause.message : String(cause),
-        }),
+      // A vendor exception can contain the raw event. Only its retry classification may escape.
+      catch: (cause) => ({
+        permanent4xx: isPermanent4xxPollError(
+          cause instanceof Error ? cause.message : String(cause),
+        ),
+      }),
     }).pipe(
+      Effect.timeoutOrElse({
+        duration: pollTimeoutMs,
+        orElse: () =>
+          Effect.fail(
+            new IntakePollerError({
+              reason: "poll_failed",
+              message: "Intake plugin did not finish polling before the deadline.",
+            }),
+          ),
+      }),
       Effect.tapError((error) =>
         Effect.gen(function* () {
-          if (isPermanent4xxPollError(error.message)) {
-            const clearedToken = clearNextUrlFromCursorToken(existingCursor?.cursorToken ?? null);
-            if (clearedToken !== null) {
-              const count = (consecutive4xxByTarget.get(targetKey) ?? 0) + 1;
-              if (count >= maxConsecutive4xx) {
-                consecutive4xxByTarget.delete(targetKey);
-                yield* store
-                  .ingestBatchAtomic({
-                    projectId: input.projectId,
-                    pluginName,
-                    items: [],
-                    nextCursorToken: clearedToken,
-                    expectedCursorToken: existingCursor?.cursorToken ?? null,
-                    advanceCursor: true,
-                    enabled: true,
-                    nowMs,
-                  })
-                  .pipe(Effect.ignore);
-              } else {
-                consecutive4xxByTarget.set(targetKey, count);
-              }
-            }
+          const token = existingCursor?.cursorToken;
+          if (
+            !("permanent4xx" in error && error.permanent4xx) ||
+            !token ||
+            !(yield* stillEnabled)
+          ) {
+            consecutive4xxByTarget.delete(targetKey);
+            return;
           }
+          const clearedToken = clearNextUrlFromCursorToken(token);
+          if (clearedToken === null) {
+            consecutive4xxByTarget.delete(targetKey);
+            return;
+          }
+          const page = NodeCrypto.createHash("sha256").update(token).digest("hex");
+          const previous = consecutive4xxByTarget.get(targetKey);
+          const count = previous?.page === page ? previous.count + 1 : 1;
+          if (count < maxConsecutive4xx) {
+            consecutive4xxByTarget.set(targetKey, { page, count });
+            return;
+          }
+          consecutive4xxByTarget.delete(targetKey);
+          yield* store
+            .ingestBatchAtomic({
+              projectId: input.projectId,
+              pluginName,
+              items: [],
+              nextCursorToken: clearedToken,
+              expectedCursor: existingCursor,
+              advanceCursor: true,
+              enabled: true,
+              nowMs,
+            })
+            .pipe(Effect.ignore);
         }),
+      ),
+      Effect.mapError((error) =>
+        "permanent4xx" in error
+          ? new IntakePollerError({
+              reason: "poll_failed",
+              message: "Polling failed. Refresh before retrying.",
+            })
+          : error,
       ),
     );
     consecutive4xxByTarget.delete(targetKey);
-
-    const batchItems: Array<IntakeBatchItemInput> = page.events.map((event) => {
-      const redacted = redactor.redactEvent(event);
-      const idempotencyKey = formatIntakeIdempotencyKey({
-        installationId: TrimmedNonEmptyString.make(installationId),
-        projectId: input.projectId,
-        source: TrimmedNonEmptyString.make(event.source),
-        incidentKey: TrimmedNonEmptyString.make(event.incidentKey),
-        occurrenceKey: TrimmedNonEmptyString.make(event.occurrenceKey),
-        trigger: event.trigger,
+    if (!(yield* stillEnabled)) return yield* paused;
+    if (!hasValidContinuation(page, existingCursor?.cursorToken ?? null)) {
+      return yield* new IntakePollerError({
+        reason: "poll_failed",
+        message: "Polling failed. Refresh before retrying.",
       });
-      return {
-        projectId: input.projectId,
-        source: event.source,
-        incidentKey: event.incidentKey,
-        occurrenceKey: event.occurrenceKey,
-        trigger: event.trigger,
-        idempotencyKey,
-        redactedSummary: redacted.redactedSummary,
-        sourceRecordUrl: redacted.sourceRecordUrl,
-        externalPayloadRef: redacted.externalPayloadRef,
-        severity: event.severity,
-        observedAtMs: event.observedAtMs,
-        ...(event.firstSeenAtMs === undefined ? {} : { firstSeenAtMs: event.firstSeenAtMs }),
-        ...(options.defaultWorkflowName === undefined
-          ? {}
-          : { workflowName: options.defaultWorkflowName }),
-        ...(options.defaultWorkflowVersion === undefined
-          ? {}
-          : { workflowVersion: options.defaultWorkflowVersion }),
-      };
-    });
+    }
 
+    const batchItems = prepareIntakeBatch(
+      page.events,
+      input.projectId,
+      installationId,
+      redactor,
+      options,
+    );
+    if (!batchItems) {
+      return yield* new IntakePollerError({
+        reason: "poll_failed",
+        message: "Intake plugin returned an invalid event.",
+      });
+    }
+
+    const receivedAtMs = yield* currentTimeMs(input.nowMs);
+    const retryAfterMs = Math.max(0, Math.trunc(page.rateLimit?.retryAfterMs ?? 0));
+    if (!Number.isSafeInteger(receivedAtMs + retryAfterMs)) {
+      return yield* new IntakePollerError({
+        reason: "poll_failed",
+        message: "Intake plugin returned an invalid retry delay.",
+      });
+    }
     const ingested = yield* store
       .ingestBatchAtomic({
         projectId: input.projectId,
         pluginName,
         items: batchItems,
         nextCursorToken: page.nextCursorToken,
-        expectedCursorToken: existingCursor?.cursorToken ?? null,
+        ...(retryAfterMs > 0 ? { rateLimitResetAtMs: receivedAtMs + retryAfterMs } : {}),
+        expectedCursor: existingCursor,
         advanceCursor: true,
         enabled: true,
-        nowMs,
+        nowMs: receivedAtMs,
       })
       .pipe(
         Effect.mapError(
@@ -477,27 +522,9 @@ const make = Effect.fn("IntakePollerScheduler.make")(function* (
         ),
       );
 
-    let finalCursor = ingested.cursor;
-    let retryAfterMs = 0;
-    if (page.rateLimit !== undefined && page.rateLimit.retryAfterMs > 0) {
-      retryAfterMs = Math.trunc(page.rateLimit.retryAfterMs);
-      finalCursor = yield* store
-        .recordRateLimitBackoff({
-          projectId: input.projectId,
-          pluginName,
-          resetAtMs: nowMs + retryAfterMs,
-          nowMs,
-        })
-        .pipe(
-          Effect.mapError(
-            (error) => new IntakePollerError({ reason: "store", message: error.message }),
-          ),
-        );
-    }
-
     return {
       status: "polled",
-      cursor: finalCursor,
+      cursor: ingested.cursor,
       ingestedCount: ingested.createdCount,
       deduplicatedCount: ingested.deduplicatedCount,
       hasMore: page.hasMore,
@@ -508,7 +535,6 @@ const make = Effect.fn("IntakePollerScheduler.make")(function* (
   const pollAllEnabled: IntakePollerScheduler["Service"]["pollAllEnabled"] = Effect.fn(
     "IntakePollerScheduler.pollAllEnabled",
   )(function* (pollOptions) {
-    const nowMs = yield* currentTimeMs(pollOptions?.nowMs);
     const adapters = yield* registry
       .listAdapters()
       .pipe(
@@ -563,11 +589,7 @@ const make = Effect.fn("IntakePollerScheduler.make")(function* (
     // S2-20: Isolate per-target failures so one failing plugin/project never stops remaining targets.
     const results: Array<PollPluginOnceResult> = [];
     for (const target of targets) {
-      const outcome = yield* pollOnce({
-        projectId: target.projectId,
-        pluginName: target.pluginName,
-        nowMs,
-      }).pipe(
+      const outcome = yield* pollOnce({ ...pollOptions, ...target }).pipe(
         Effect.map((result) => ({ ok: true as const, result })),
         Effect.catch((error) =>
           Effect.logWarning("factory.intake.poller.target-failed", {

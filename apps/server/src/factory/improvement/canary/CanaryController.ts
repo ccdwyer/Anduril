@@ -6,9 +6,10 @@ import {
   type CanaryRolloutState,
   type CanaryRolloutStatus,
   FactoryImprovementError,
+  type ImprovementProposal,
   ManagedPromptTemplateId,
   ProjectId,
-  type ProposalId,
+  ProposalId,
   type ProposalTargetKind,
   RollbackPointer,
   type Sha256Hex,
@@ -501,75 +502,25 @@ const makeCanaryController = Effect.fn("CanaryController.make")(function* (
     });
   });
 
-  const startCanary: CanaryVersionOverridePort["Service"]["startCanary"] = Effect.fn(
-    "CanaryController.startCanary",
-  )(function* (input: StartCanaryInput) {
-    const startedAtMs = yield* currentTimeMs(input.nowMs);
-
-    if (!Number.isSafeInteger(input.candidateVersion) || input.candidateVersion < 1) {
-      return yield* new FactoryImprovementError({
-        reason: "invalid_input",
-        projectId: input.projectId,
-        message: `candidateVersion must be a positive integer; received ${input.candidateVersion}.`,
-      });
-    }
-    if (!SHA256_RE.test(input.candidateContentSha256)) {
-      return yield* new FactoryImprovementError({
-        reason: "invalid_input",
-        projectId: input.projectId,
-        message: "candidateContentSha256 must be a 64-character lowercase SHA-256 hex digest.",
-      });
-    }
-    if (
-      !Number.isSafeInteger(input.rollbackPointer.previousVersion) ||
-      input.rollbackPointer.previousVersion < 1 ||
-      !SHA256_RE.test(input.rollbackPointer.previousContentSha256)
-    ) {
-      return yield* new FactoryImprovementError({
-        reason: "invalid_input",
-        projectId: input.projectId,
-        message:
-          "rollbackPointer must include a positive previousVersion and valid SHA-256 digest.",
-      });
-    }
-    // R6 (S4-05 residual): Candidate version must strictly advance past previousVersion.
-    if (input.candidateVersion <= input.rollbackPointer.previousVersion) {
-      return yield* new FactoryImprovementError({
-        reason: "invalid_input",
-        projectId: input.projectId,
-        message: `candidateVersion (${input.candidateVersion}) must be strictly greater than rollbackPointer.previousVersion (${input.rollbackPointer.previousVersion}).`,
-      });
-    }
-
+  const assertCurrentApproval = Effect.fn("CanaryController.assertCurrentApproval")(function* (
+    input: Pick<StartCanaryInput, "projectId" | "proposalId" | "canaryProjectId" | "actorId">,
+  ) {
     const proposalOpt = yield* proposalStore.getProposal(input.proposalId);
     if (Option.isNone(proposalOpt) || proposalOpt.value.projectId !== input.projectId) {
       return yield* new FactoryImprovementError({
         reason: "not_found",
         projectId: input.projectId,
-        message: `Proposal ${input.proposalId} not found in project ${input.projectId}.`,
+        message: "Canary proposal not found in this project.",
       });
     }
     const proposal = proposalOpt.value;
-
-    // S4-05: Bind canary target strictly to the approved proposal's targetKind & targetRef.
-    if (
-      input.rollbackPointer.targetKind !== proposal.targetKind ||
-      input.rollbackPointer.targetRef.trim() !== proposal.targetRef.trim()
-    ) {
-      return yield* new FactoryImprovementError({
-        reason: "invalid_input",
-        projectId: input.projectId,
-        message: `Canary rollbackPointer (${input.rollbackPointer.targetKind}:${input.rollbackPointer.targetRef}) does not match proposal target (${proposal.targetKind}:${proposal.targetRef}).`,
-      });
-    }
-
     // F-8: Refuse promotion without an explicit owner approval decision.
     const ownerDecisionOpt = yield* ownerGate.getOwnerDecision(input.proposalId);
     if (Option.isNone(ownerDecisionOpt) || ownerDecisionOpt.value.decision !== "approve") {
       return yield* new FactoryImprovementError({
         reason: "owner_decision_required",
         projectId: input.projectId,
-        message: `Proposal ${input.proposalId} cannot start a canary without an explicit owner approval decision.`,
+        message: `Proposal ${input.proposalId} requires current owner approval for this canary.`,
       });
     }
     const ownerDecision = ownerDecisionOpt.value;
@@ -585,55 +536,48 @@ const makeCanaryController = Effect.fn("CanaryController.make")(function* (
         message: `Owner decision scope is single_project (${proposal.projectId}); cannot start canary on project ${input.canaryProjectId}.`,
       });
     }
-    yield* assertHasOwnerOrOperatorRole(proposal.projectId, input.actorId, "start canary rollout");
+    yield* ownerGate.assertOwnerAuthority(proposal.projectId, input.actorId);
     if (input.canaryProjectId !== proposal.projectId) {
       yield* assertHasOwnerOrOperatorRole(
         input.canaryProjectId,
         input.actorId,
-        "start canary rollout on target project",
+        "authorize this rollout on the canary project",
       );
     }
 
-    // S4-17: Re-verify F-7 offline evaluation passed AND that ownerDecision.evalId is the LATEST eval!
-    const evalReportOpt = yield* offlineEval.getReport(ownerDecision.evalId);
-    if (Option.isNone(evalReportOpt) || evalReportOpt.value.verdict !== "pass") {
-      return yield* new FactoryImprovementError({
-        reason: "eval_not_passed",
-        projectId: input.projectId,
-        message: `Proposal ${input.proposalId} does not have a passing offline evaluation (${ownerDecision.evalId}).`,
-      });
-    }
-    const latestEvalOpt = yield* offlineEval.getLatestReportForProposal(proposal.proposalId);
+    yield* ownerGate.assertOwnerAuthority(proposal.projectId, ownerDecision.ownerId);
+    const latest = yield* offlineEval.getLatestReportForProposal(proposal.proposalId);
     if (
-      Option.isNone(latestEvalOpt) ||
-      latestEvalOpt.value.evalId !== ownerDecision.evalId ||
-      latestEvalOpt.value.verdict !== "pass"
+      Option.isNone(latest) ||
+      latest.value.evalId !== ownerDecision.evalId ||
+      latest.value.splitManifestId !== proposal.splitManifestId ||
+      latest.value.verdict !== "pass"
     ) {
       return yield* new FactoryImprovementError({
         reason: "eval_not_passed",
-        projectId: input.projectId,
-        message: `Approved offline evaluation ${ownerDecision.evalId} is superseded by latest evaluation ${Option.isSome(latestEvalOpt) ? `${latestEvalOpt.value.evalId} (${latestEvalOpt.value.verdict})` : "none"}.`,
+        projectId: proposal.projectId,
+        message:
+          "The approved evaluation is no longer current. Have an owner review the latest passing report.",
       });
     }
+    return proposal;
+  });
 
-    // F-5 / F-9: Canary project MUST belong strictly to `canary_project` in the proposal's split.
-    yield* dataSplit
-      .assertEntityInRole(
-        proposal.splitManifestId,
-        "project",
-        input.canaryProjectId,
-        "canary_project",
-      )
-      .pipe(
-        Effect.mapError(
-          () =>
-            new FactoryImprovementError({
-              reason: "canary_project_not_in_split",
-              projectId: input.projectId,
-              message: `Canary project ${input.canaryProjectId} is not assigned to canary_project in split ${proposal.splitManifestId}.`,
-            }),
-        ),
-      );
+  const assertTargetVersions = Effect.fn("CanaryController.assertTargetVersions")(function* (
+    input: StartCanaryInput,
+    proposal: ImprovementProposal,
+  ) {
+    // S4-05: Bind canary target strictly to the approved proposal's targetKind & targetRef.
+    if (
+      input.rollbackPointer.targetKind !== proposal.targetKind ||
+      input.rollbackPointer.targetRef.trim() !== proposal.targetRef.trim()
+    ) {
+      return yield* new FactoryImprovementError({
+        reason: "invalid_input",
+        projectId: input.projectId,
+        message: `Canary rollbackPointer (${input.rollbackPointer.targetKind}:${input.rollbackPointer.targetRef}) does not match proposal target (${proposal.targetKind}:${proposal.targetRef}).`,
+      });
+    }
 
     // R6 (S4-05 residual): Bind rollbackPointer.previousVersion/previousContentSha256 and
     // candidateVersion/candidateContentSha256 against the authoritative D-store when mounted.
@@ -648,7 +592,7 @@ const makeCanaryController = Effect.fn("CanaryController.make")(function* (
             reason: "unimplemented",
             projectId: input.projectId,
             message:
-              "PromptTemplateStorePort is not mounted; refusing to start prompt_template canary without store verification.",
+              "PromptTemplateStorePort is not mounted; refusing prompt_template canary without store verification.",
           });
         }
       } else {
@@ -797,7 +741,7 @@ const makeCanaryController = Effect.fn("CanaryController.make")(function* (
             reason: "unimplemented",
             projectId: input.projectId,
             message:
-              "WorkflowDefinitionStorePort is not mounted; refusing to start workflow_default canary without store verification.",
+              "WorkflowDefinitionStorePort is not mounted; refusing workflow_default canary without store verification.",
           });
         }
       } else {
@@ -900,6 +844,79 @@ const makeCanaryController = Effect.fn("CanaryController.make")(function* (
         }
       }
     }
+  });
+
+  const startCanary: CanaryVersionOverridePort["Service"]["startCanary"] = Effect.fn(
+    "CanaryController.startCanary",
+  )(function* (input: StartCanaryInput) {
+    const startedAtMs = yield* currentTimeMs(input.nowMs);
+
+    if (!Number.isSafeInteger(input.candidateVersion) || input.candidateVersion < 1) {
+      return yield* new FactoryImprovementError({
+        reason: "invalid_input",
+        projectId: input.projectId,
+        message: `candidateVersion must be a positive integer; received ${input.candidateVersion}.`,
+      });
+    }
+    if (!SHA256_RE.test(input.candidateContentSha256)) {
+      return yield* new FactoryImprovementError({
+        reason: "invalid_input",
+        projectId: input.projectId,
+        message: "candidateContentSha256 must be a 64-character lowercase SHA-256 hex digest.",
+      });
+    }
+    if (
+      !Number.isSafeInteger(input.rollbackPointer.previousVersion) ||
+      input.rollbackPointer.previousVersion < 1 ||
+      !SHA256_RE.test(input.rollbackPointer.previousContentSha256)
+    ) {
+      return yield* new FactoryImprovementError({
+        reason: "invalid_input",
+        projectId: input.projectId,
+        message:
+          "rollbackPointer must include a positive previousVersion and valid SHA-256 digest.",
+      });
+    }
+    // R6 (S4-05 residual): Candidate version must strictly advance past previousVersion.
+    if (input.candidateVersion <= input.rollbackPointer.previousVersion) {
+      return yield* new FactoryImprovementError({
+        reason: "invalid_input",
+        projectId: input.projectId,
+        message: `candidateVersion (${input.candidateVersion}) must be strictly greater than rollbackPointer.previousVersion (${input.rollbackPointer.previousVersion}).`,
+      });
+    }
+
+    const proposalOpt = yield* proposalStore.getProposal(input.proposalId);
+    if (Option.isNone(proposalOpt) || proposalOpt.value.projectId !== input.projectId) {
+      return yield* new FactoryImprovementError({
+        reason: "not_found",
+        projectId: input.projectId,
+        message: `Proposal ${input.proposalId} not found in project ${input.projectId}.`,
+      });
+    }
+    const proposal = proposalOpt.value;
+
+    yield* assertCurrentApproval(input);
+    // F-5 / F-9: Canary project MUST belong strictly to `canary_project` in the proposal's split.
+    yield* dataSplit
+      .assertEntityInRole(
+        proposal.splitManifestId,
+        "project",
+        input.canaryProjectId,
+        "canary_project",
+      )
+      .pipe(
+        Effect.mapError(
+          () =>
+            new FactoryImprovementError({
+              reason: "canary_project_not_in_split",
+              projectId: input.projectId,
+              message: `Canary project ${input.canaryProjectId} is not assigned to canary_project in split ${proposal.splitManifestId}.`,
+            }),
+        ),
+      );
+
+    yield* assertTargetVersions(input, proposal);
 
     const rollbackPointerJson = yield* serializeRollbackPointerOrFail(
       input.rollbackPointer,
@@ -913,7 +930,11 @@ const makeCanaryController = Effect.fn("CanaryController.make")(function* (
       ).slice(0, 16)}`,
     );
 
-    yield* sql`
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* assertCurrentApproval(input);
+          yield* sql`
       INSERT INTO factory_canary_rollouts (
         rollout_id, project_id, proposal_id, canary_project_id, target_kind, target_ref,
         candidate_version, candidate_content_sha256, status, rollback_pointer_json,
@@ -924,7 +945,10 @@ const makeCanaryController = Effect.fn("CanaryController.make")(function* (
         ${input.candidateVersion}, ${input.candidateContentSha256}, 'active',
         ${rollbackPointerJson}, 0, 0, NULL, ${startedAtMs}, NULL
       )
-    `.pipe(Effect.mapError(mapStoreError("Start canary rollout", input.projectId)));
+    `;
+        }),
+      )
+      .pipe(Effect.mapError(mapStoreError("Start canary rollout", input.projectId)));
 
     yield* appendAuditEvent({
       actorId: input.actorId,
@@ -1183,15 +1207,6 @@ const makeCanaryController = Effect.fn("CanaryController.make")(function* (
 
     const canaryProjectId = ProjectId.make(existingRow.canary_project_id);
     const proposalProjectId = ProjectId.make(existingRow.project_id);
-    yield* assertHasOwnerOrOperatorRole(canaryProjectId, input.actorId, "promote canary rollout");
-    if (proposalProjectId !== canaryProjectId) {
-      yield* assertHasOwnerOrOperatorRole(
-        proposalProjectId,
-        input.actorId,
-        "promote canary rollout",
-      );
-    }
-
     const promotedState = yield* sql
       .withTransaction(
         Effect.gen(function* () {
@@ -1218,6 +1233,19 @@ const makeCanaryController = Effect.fn("CanaryController.make")(function* (
               message: `Canary rollout ${input.rolloutId} is already ${currentRow.status}.`,
             });
           }
+          const proposal = yield* assertCurrentApproval({
+            proposalId: ProposalId.make(currentRow.proposal_id),
+            projectId: proposalProjectId,
+            canaryProjectId,
+            actorId: input.actorId,
+          });
+          if (currentRow.run_count === 0) {
+            return yield* new FactoryImprovementError({
+              reason: "eval_not_passed",
+              projectId: canaryProjectId,
+              message: "Record a canary verdict before promoting this rollout.",
+            });
+          }
           if (currentRow.false_pass_count > 0) {
             return yield* new FactoryImprovementError({
               reason: "eval_not_passed",
@@ -1226,6 +1254,12 @@ const makeCanaryController = Effect.fn("CanaryController.make")(function* (
             });
           }
 
+          const currentState = yield* rowToRolloutState(currentRow);
+          yield* assertTargetVersions(
+            { ...currentState, projectId: proposalProjectId, actorId: input.actorId },
+            proposal,
+          );
+
           yield* sql`
             UPDATE factory_canary_rollouts
             SET status = 'promoted',
@@ -1233,7 +1267,6 @@ const makeCanaryController = Effect.fn("CanaryController.make")(function* (
             WHERE rollout_id = ${input.rolloutId}
           `;
 
-          const currentState = yield* rowToRolloutState(currentRow);
           return {
             ...currentState,
             status: "promoted",

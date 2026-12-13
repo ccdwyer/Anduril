@@ -9,7 +9,9 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - The [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) is the sole owner of
   transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
   failures use jittered, capped exponential backoff that resets only after a connection stays up;
-  offline and auth failures wait for an explicit wakeup.
+  offline and auth failures wait for an explicit wakeup. The cap is much lower while the app is
+  visible, and window focus ends an old wait. Focus travels on its own queue because every signal a
+  connected session receives restarts its health checks, and focus fires on each window switch.
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with

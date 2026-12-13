@@ -29,6 +29,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as TxReentrantLock from "effect/TxReentrantLock";
 
 import {
   CheckpointPort,
@@ -65,6 +67,8 @@ export const WorkerHealthSignal = Schema.Literals([
   "healthy",
   "sleep",
   "screen_lock",
+  "chromium_missing",
+  "session_probe_failed",
   "lost_capture_permission",
   "simulator_contention",
 ]);
@@ -103,7 +107,7 @@ export interface WorkerAgentEnrollConfig {
   readonly capabilities: ReadonlyArray<WorkerCapability>;
   readonly interactiveSlotsTotal: number;
   readonly headlessSlotsTotal: number;
-  /** Optional explicit override; otherwise determined empirically via `IsolationProbePort.probeHost`. */
+  /** Operators may require a dedicated host even when the probe supports sharing. */
   readonly isolationMode?: WorkerIsolationMode;
 }
 
@@ -203,7 +207,9 @@ export function normalizeWorkerCapabilities(
     if (!deduped.has("node.build")) deduped.add("node.build");
   }
 
-  if (signal === "lost_capture_permission") {
+  if (signal === "chromium_missing") {
+    deduped.delete("browser.chromium");
+  } else if (signal === "lost_capture_permission") {
     deduped.delete("capture.window");
   } else if (signal === "simulator_contention") {
     deduped.delete("ios.simulator");
@@ -239,6 +245,9 @@ function buildHealthReport(
         blocksInteractive: true,
         blocksHeadless: true,
       };
+    case "session_probe_failed":
+    case "chromium_missing":
+      return { signal, detail, detectedAtMs, blocksInteractive: true, blocksHeadless: false };
     case "screen_lock":
       return {
         signal,
@@ -360,6 +369,8 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
   const leases = yield* LeasePort;
   const checkpoints = yield* CheckpointPort;
   const isolation = yield* IsolationProbePort;
+  // Distinct slots can prepare concurrently, but a wipe must include every in-flight workspace.
+  const identity = yield* TxReentrantLock.make();
 
   const now = options?.now ?? (() => DateTime.toEpochMillis(DateTime.nowUnsafe()));
   const checkInIntervalMs = options?.checkInIntervalMs ?? DEFAULT_WORKER_CHECKIN_INTERVAL_MS;
@@ -369,15 +380,55 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
   let bearerToken: string | null = null;
   let baseCapabilities: ReadonlyArray<WorkerCapability> = [];
   let revoked = false;
+  let checkInSequence = 0;
+  let appliedCheckIn = 0;
   let clockOffsetMs: number | null = null;
   let clockUncertaintyMs: number | null = null;
   let health: WorkerHealthReport = buildHealthReport("healthy", null, now());
   let lastWipe: WorkerWorkspaceWipeRecord | null = null;
 
   const activeLeases = new Map<LeaseId, LeaseRecord>();
-  const trackedWorkspaces = new Map<string, ProjectId>();
+  const trackedWorkspaces = new Map<string, SlotId | null>();
   const activeInteractiveSlots = new Set<SlotId>();
-  const boundaryByLease = new Map<LeaseId, PreparedProjectBoundary>();
+  const leaseResources = new Map<
+    LeaseId,
+    {
+      workspaceDir: string;
+      renewals: Semaphore.Semaphore;
+    }
+  >();
+  const slotLocks = new Map<SlotId, Semaphore.Semaphore>();
+  const forgetLease = (leaseId: LeaseId) => {
+    activeLeases.delete(leaseId);
+    leaseResources.delete(leaseId);
+  };
+  const forgetLostLease = (leaseId: LeaseId) => (error: LeasePortError) =>
+    Effect.sync(() => {
+      if (
+        error.reason === "lease_expired" ||
+        error.reason === "stale_fence" ||
+        error.reason === "not_found" ||
+        error.reason === "worker_revoked"
+      )
+        forgetLease(leaseId);
+    });
+  // Restore, release and preparation must not overlap on the same physical workspace.
+  const withWorkspace =
+    (resolveSlot: () => SlotId | undefined) =>
+    <A>(task: Effect.Effect<A, WorkerAgentError>) =>
+      TxReentrantLock.withReadLock(
+        identity,
+        Effect.suspend(() => {
+          const slotId = resolveSlot();
+          if (slotId === undefined) return task;
+          let lock = slotLocks.get(slotId);
+          if (!lock) {
+            lock = Semaphore.makeUnsafe(1);
+            slotLocks.set(slotId, lock);
+          }
+          return lock.withPermits(1)(task);
+        }),
+      );
 
   const requireEnrolled = (): Effect.Effect<
     { readonly worker: WorkerDescriptor; readonly token: string },
@@ -396,9 +447,18 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
     return Effect.succeed({ worker, token: bearerToken });
   };
 
-  const executeRevocationWipe = Effect.fn("WorkerAgent.executeRevocationWipe")(function* (
-    reason?: string,
+  const staleCheckIn = () =>
+    new WorkerAgentError({
+      reason: "registry_error",
+      message: "Worker enrollment or heartbeat changed while check-in was pending.",
+    });
+  const wipe = Effect.fn("WorkerAgent.executeRevocationWipe")(function* (
+    reason: string | undefined,
+    expectedToken: string | null,
   ) {
+    if (bearerToken !== expectedToken) {
+      return yield* staleCheckIn();
+    }
     if (worker === null) {
       return yield* new WorkerAgentError({
         reason: "not_enrolled",
@@ -413,11 +473,12 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
         Effect.map((report) => report.clean),
         Effect.orElseSucceed(() => false),
       );
-      if (!clean) {
+      if (clean) {
+        activeInteractiveSlots.delete(slotId);
+      } else {
         allClean = false;
       }
     }
-    activeInteractiveSlots.clear();
 
     const defaultWipeWorkspace = (workspaceDir: string): boolean => {
       try {
@@ -429,7 +490,9 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
     };
 
     const wipeWorkspace = options?.onWipeWorkspace ?? defaultWipeWorkspace;
-    for (const workspaceDir of trackedWorkspaces.keys()) {
+    for (const [workspaceDir, slotId] of trackedWorkspaces) {
+      // An unfinished teardown may still need the simulator identity in this directory.
+      if (slotId !== null && activeInteractiveSlots.has(slotId)) continue;
       let wiped = yield* Effect.try({
         try: () => wipeWorkspace(workspaceDir),
         catch: () => false as const,
@@ -438,14 +501,16 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
       if (wiped && options?.onWipeWorkspace === undefined && NodeFS.existsSync(workspaceDir)) {
         wiped = false;
       }
-      if (!wiped) {
+      if (wiped) {
+        trackedWorkspaces.delete(workspaceDir);
+      } else {
         allClean = false;
       }
     }
-    trackedWorkspaces.clear();
 
     activeLeases.clear();
-    boundaryByLease.clear();
+    slotLocks.clear();
+    leaseResources.clear();
     revoked = true;
     bearerToken = null;
     worker = { ...worker, status: "revoked" };
@@ -456,7 +521,9 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
         verifiedClean: allClean,
         note:
           reason ??
-          "Reachable workspace and interactive slot teardown completed following revocation.",
+          (allClean
+            ? "Reachable workspace and interactive slot teardown completed following revocation."
+            : null),
         wipedAtMs: now(),
       })
       .pipe(Effect.mapError(mapRegistryError));
@@ -464,10 +531,20 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
     lastWipe = wipeRecord;
     return wipeRecord;
   });
+  const executeRevocationWipe = (reason: string | undefined, expectedToken: string | null) =>
+    TxReentrantLock.withWriteLock(identity, wipe(reason, expectedToken)).pipe(
+      Effect.uninterruptible,
+    );
 
   return WorkerAgent.of({
     enroll: Effect.fn("WorkerAgent.enroll")((config: WorkerAgentEnrollConfig) =>
       Effect.gen(function* () {
+        if (worker !== null && (!revoked || !lastWipe?.verifiedClean)) {
+          return yield* new WorkerAgentError({
+            reason: "isolation_error",
+            message: `Revoke worker ${worker.workerId} and verify workspace cleanup before enrolling another identity.`,
+          });
+        }
         if (
           config.os === "linux" &&
           config.capabilities.some((cap) => cap === "ios.simulator" || cap === "xcode.build")
@@ -482,14 +559,14 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
         const probe = yield* isolation
           .probeHost(config.os)
           .pipe(Effect.mapError(mapIsolationError));
-        const advertisedCapabilities = normalizeWorkerCapabilities(
-          config.os,
-          config.capabilities,
-          health.signal,
-        );
-        const effectiveIsolationMode = config.isolationMode ?? probe.recommendedMode;
+        // Enrollment pins capabilities. Temporary pool restrictions travel with each heartbeat.
+        const advertisedCapabilities = normalizeWorkerCapabilities(config.os, config.capabilities);
+        const effectiveIsolationMode =
+          config.isolationMode === "one_worker_per_project"
+            ? config.isolationMode
+            : probe.recommendedMode;
 
-        const enrolled = yield* registry
+        return yield* registry
           .enroll({
             ...(config.workerId !== undefined ? { workerId: config.workerId } : {}),
             hostName: config.hostName,
@@ -504,24 +581,28 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
             isolationMode: effectiveIsolationMode,
             enrolledAtMs: now(),
           })
-          .pipe(Effect.mapError(mapRegistryError));
-
-        worker = enrolled.worker;
-        bearerToken = enrolled.enrollmentToken;
-        baseCapabilities = advertisedCapabilities;
-        revoked = false;
-
-        return {
-          worker: enrolled.worker,
-          probe,
-          advertisedCapabilities,
-        };
-      }),
+          .pipe(
+            Effect.mapError(mapRegistryError),
+            Effect.map((enrolled) => {
+              worker = enrolled.worker;
+              bearerToken = enrolled.enrollmentToken;
+              baseCapabilities = advertisedCapabilities;
+              revoked = false;
+              lastWipe = null;
+              clockOffsetMs = null;
+              clockUncertaintyMs = null;
+              return { worker: enrolled.worker, probe, advertisedCapabilities };
+            }),
+            Effect.uninterruptible,
+          );
+      }).pipe((task) => TxReentrantLock.withWriteLock(identity, task)),
     ),
 
     checkIn: Effect.fn("WorkerAgent.checkIn")(() =>
       Effect.gen(function* () {
         const enrolled = yield* requireEnrolled();
+        const sequence = ++checkInSequence;
+        const previousCheckIn = appliedCheckIn;
         const t0 = now();
         const reportedCapabilities = normalizeWorkerCapabilities(
           enrolled.worker.os,
@@ -543,10 +624,14 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
             Effect.catch((error) => Effect.succeed({ _tag: "Err" as const, error })),
           );
 
+        if (bearerToken !== enrolled.token) {
+          return yield* staleCheckIn();
+        }
         if (attempt._tag === "Err") {
           if (attempt.error.reason === "worker_revoked") {
             const wipeExecuted = yield* executeRevocationWipe(
               "Worker check-in returned worker_revoked; executed local workspace wipe.",
+              enrolled.token,
             );
             return {
               checkIn: null,
@@ -561,6 +646,18 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
         }
 
         const result = attempt.value;
+        // Compare only overlapping calls. Sequential heartbeats can span a server clock adjustment.
+        const latest = worker?.lastCheckInAtMs;
+        if (
+          !result.wipePending &&
+          previousCheckIn !== appliedCheckIn &&
+          latest != null &&
+          (result.serverTimeMs < latest ||
+            (result.serverTimeMs === latest && sequence < appliedCheckIn))
+        ) {
+          return yield* staleCheckIn();
+        }
+        appliedCheckIn = sequence;
         const measuredT1 = now();
         const rttMs =
           customMeasureRoundTripMs !== undefined
@@ -580,6 +677,7 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
         if (result.wipePending) {
           wipeExecuted = yield* executeRevocationWipe(
             "Coordinator signaled wipePending during check-in; executed local workspace wipe.",
+            enrolled.token,
           );
         }
 
@@ -595,78 +693,137 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
     ),
 
     acquireLease: Effect.fn("WorkerAgent.acquireLease")((input: WorkerAgentAcquireLeaseInput) =>
-      Effect.gen(function* () {
-        const enrolled = yield* requireEnrolled();
-        if (enrolled.worker.status === "draining") {
-          return yield* new WorkerAgentError({
-            reason: "worker_draining",
-            message: `Worker ${enrolled.worker.workerId} is draining and cannot accept new leases.`,
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const enrolled = yield* requireEnrolled();
+          if (enrolled.worker.status === "draining") {
+            return yield* new WorkerAgentError({
+              reason: "worker_draining",
+              message: `Worker ${enrolled.worker.workerId} is draining and cannot accept new leases.`,
+            });
+          }
+          const blocked = () =>
+            input.poolKind === "interactive" ? health.blocksInteractive : health.blocksHeadless;
+          const degraded = () =>
+            new WorkerAgentError({
+              reason: "host_degraded",
+              message: `Worker ${enrolled.worker.workerId} cannot acquire ${input.poolKind} lease during ${health.signal}: ${health.detail ?? "host degraded"}.`,
+            });
+          if (blocked()) return yield* degraded();
+
+          const lease = yield* leases
+            .acquire({
+              slotPolicy: "exclusive",
+              workerId: enrolled.worker.workerId,
+              projectId: input.projectId,
+              requestId: input.requestId,
+              runId: input.runId,
+              stepId: input.stepId,
+              attemptId: input.attemptId,
+              slotId: input.slotId,
+              poolKind: input.poolKind,
+              emitterId: input.emitterId,
+              emitterEpoch: input.emitterEpoch,
+              ttlMs: input.ttlMs,
+              nowMs: now(),
+            })
+            .pipe(Effect.mapError(mapLeaseError));
+
+          for (const previous of activeLeases.values()) {
+            if (previous.slotId === input.slotId) {
+              forgetLease(previous.leaseId);
+            }
+          }
+
+          const releaseOnFailure = () => leases.release(lease).pipe(Effect.mapError(mapLeaseError));
+          // A failed clean boot can leave simulator data that a revocation wipe must retry.
+          if (input.poolKind === "interactive") activeInteractiveSlots.add(input.slotId);
+          // Preparation removes the previous browser profile, so it requires exclusive ownership.
+          const trackWorkspace = (dir: string) =>
+            trackedWorkspaces.set(dir, input.poolKind === "interactive" ? input.slotId : null);
+          const boundary = yield* isolation
+            .prepareProjectBoundary(input.projectId, input.poolKind, input.slotId)
+            .pipe(
+              Effect.tapError((error) =>
+                Effect.sync(() => {
+                  if (error.pendingWorkspaceDir) trackWorkspace(error.pendingWorkspaceDir);
+                }),
+              ),
+              Effect.mapError(mapIsolationError),
+              Effect.tapCause(releaseOnFailure),
+            );
+          trackWorkspace(boundary.workspaceDir);
+          if (
+            enrolled.worker.isolationMode === "os_user_and_exclusive_slot" &&
+            boundary.isolationMode === "one_worker_per_project"
+          ) {
+            yield* releaseOnFailure();
+            return yield* new WorkerAgentError({
+              reason: "isolation_error",
+              message: "The host no longer supports the enrolled isolation mode.",
+            });
+          }
+
+          // Finish tracking the workspace before honoring cancellation and returning the slot.
+          const fence = yield* restore(leases.verifyActiveFence({ ...lease, nowMs: now() })).pipe(
+            Effect.mapError(mapLeaseError),
+            Effect.tapCause(releaseOnFailure),
+          );
+          if (!fence.valid) {
+            return yield* new WorkerAgentError({
+              reason: "lease_not_held",
+              message: fence.message ?? `Lease ${lease.leaseId} expired during preparation.`,
+            });
+          }
+          if (blocked()) {
+            yield* releaseOnFailure();
+            return yield* degraded();
+          }
+          activeLeases.set(lease.leaseId, lease);
+          leaseResources.set(lease.leaseId, {
+            workspaceDir: boundary.workspaceDir,
+            renewals: Semaphore.makeUnsafe(1),
           });
-        }
-        if (
-          (input.poolKind === "interactive" && health.blocksInteractive) ||
-          (input.poolKind === "headless" && health.blocksHeadless)
-        ) {
-          return yield* new WorkerAgentError({
-            reason: "host_degraded",
-            message: `Worker ${enrolled.worker.workerId} cannot acquire ${input.poolKind} lease during ${health.signal}: ${health.detail ?? "host degraded"}.`,
-          });
-        }
-
-        const boundary = yield* isolation
-          .prepareProjectBoundary(input.projectId, input.poolKind, input.slotId)
-          .pipe(Effect.mapError(mapIsolationError));
-
-        const lease = yield* leases
-          .acquire({
-            workerId: enrolled.worker.workerId,
-            projectId: input.projectId,
-            requestId: input.requestId,
-            runId: input.runId,
-            stepId: input.stepId,
-            attemptId: input.attemptId,
-            slotId: input.slotId,
-            poolKind: input.poolKind,
-            emitterId: input.emitterId,
-            emitterEpoch: input.emitterEpoch,
-            ttlMs: input.ttlMs,
-            nowMs: now(),
-          })
-          .pipe(Effect.mapError(mapLeaseError));
-
-        activeLeases.set(lease.leaseId, lease);
-        boundaryByLease.set(lease.leaseId, boundary);
-        trackedWorkspaces.set(boundary.workspaceDir, input.projectId);
-        if (input.poolKind === "interactive") {
-          activeInteractiveSlots.add(input.slotId);
-        }
-
-        return { lease, boundary };
-      }),
+          return { lease, boundary };
+        }),
+      ).pipe(withWorkspace(() => input.slotId)),
     ),
 
-    renewLease: Effect.fn("WorkerAgent.renewLease")((leaseId: LeaseId, extendTtlMs: number) =>
-      Effect.gen(function* () {
-        const enrolled = yield* requireEnrolled();
-        const existing = activeLeases.get(leaseId);
-        if (existing === undefined) {
-          return yield* new WorkerAgentError({
-            reason: "lease_not_held",
-            message: `Lease ${leaseId} is not held by worker ${enrolled.worker.workerId}.`,
-          });
-        }
-        const renewed = yield* leases
-          .renew({
-            leaseId,
-            workerId: enrolled.worker.workerId,
-            fenceToken: existing.fenceToken,
-            extendTtlMs,
-            nowMs: now(),
-          })
-          .pipe(Effect.mapError(mapLeaseError));
-        activeLeases.set(leaseId, renewed);
-        return renewed;
-      }),
+    renewLease: Effect.fn("WorkerAgent.renewLease")(
+      (leaseId: LeaseId, extendTtlMs: number) =>
+        Effect.gen(function* () {
+          const enrolled = yield* requireEnrolled();
+          const existing = activeLeases.get(leaseId);
+          if (existing === undefined) {
+            return yield* new WorkerAgentError({
+              reason: "lease_not_held",
+              message: `Lease ${leaseId} is not held by worker ${enrolled.worker.workerId}.`,
+            });
+          }
+          const renewed = yield* leases
+            .renew({
+              leaseId,
+              workerId: enrolled.worker.workerId,
+              fenceToken: existing.fenceToken,
+              extendTtlMs,
+              nowMs: now(),
+            })
+            .pipe(Effect.tapError(forgetLostLease(leaseId)), Effect.mapError(mapLeaseError));
+          if (!activeLeases.has(leaseId)) {
+            return yield* new WorkerAgentError({
+              reason: "lease_not_held",
+              message: `Lease ${leaseId} was relinquished during renewal.`,
+            });
+          }
+          activeLeases.set(leaseId, renewed);
+          return renewed;
+        }).pipe(Effect.uninterruptible),
+      // Shorter renewals are valid. Replies must be applied in order even during a restore.
+      (task, leaseId) =>
+        Effect.suspend(() => {
+          const lock = leaseResources.get(leaseId)?.renewals;
+          return lock ? lock.withPermits(1)(task) : task;
+        }),
     ),
 
     releaseLease: Effect.fn("WorkerAgent.releaseLease")((leaseId: LeaseId) =>
@@ -681,25 +838,42 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
         }
 
         if (existing.poolKind === "interactive") {
-          yield* isolation
+          const fence = yield* leases
+            .verifyActiveFence({ ...existing, nowMs: now() })
+            .pipe(Effect.mapError(mapLeaseError));
+          if (!fence.valid || !activeLeases.has(leaseId)) {
+            forgetLease(leaseId);
+            return yield* new WorkerAgentError({
+              reason: "lease_not_held",
+              message: fence.message ?? `Lease ${leaseId} no longer owns the slot.`,
+            });
+          }
+          const teardown = yield* isolation
             .teardownInteractiveSlot(existing.slotId)
             .pipe(Effect.mapError(mapIsolationError));
+          if (!teardown.clean) {
+            return yield* new WorkerAgentError({
+              reason: "isolation_error",
+              message: `Interactive slot ${existing.slotId} cleanup is incomplete. Retry release.`,
+            });
+          }
           activeInteractiveSlots.delete(existing.slotId);
         }
 
-        const released = yield* leases
+        return yield* leases
           .release({
             leaseId,
             workerId: enrolled.worker.workerId,
             fenceToken: existing.fenceToken,
             nowMs: now(),
           })
-          .pipe(Effect.mapError(mapLeaseError));
-
-        activeLeases.delete(leaseId);
-        boundaryByLease.delete(leaseId);
-        return released;
-      }),
+          .pipe(
+            Effect.tapError(forgetLostLease(leaseId)),
+            Effect.mapError(mapLeaseError),
+            Effect.tap(() => Effect.sync(() => forgetLease(leaseId))),
+            Effect.uninterruptible,
+          );
+      }).pipe(withWorkspace(() => activeLeases.get(leaseId)?.slotId)),
     ),
 
     uploadCheckpoint: Effect.fn("WorkerAgent.uploadCheckpoint")(
@@ -756,16 +930,26 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
             });
           }
           const manifest = manifestOpt.value;
-          if (manifest.projectId !== lease.projectId || manifest.stepId !== lease.stepId) {
+          if (
+            manifest.projectId !== lease.projectId ||
+            manifest.requestId !== lease.requestId ||
+            manifest.stepId !== lease.stepId
+          ) {
             return yield* new WorkerAgentError({
               reason: "checkpoint_error",
-              message: `Checkpoint ${input.checkpointId} (project=${manifest.projectId}, step=${manifest.stepId}) does not match lease ${lease.leaseId} (project=${lease.projectId}, step=${lease.stepId}).`,
+              message: `Checkpoint ${input.checkpointId} does not match the project, request and step of lease ${lease.leaseId}.`,
             });
           }
-          const workspacePath =
-            input.targetWorkspacePath ??
-            boundaryByLease.get(input.leaseId)?.workspaceDir ??
-            `/tmp/factory-restore/${lease.projectId}`;
+          const workspacePath = leaseResources.get(input.leaseId)?.workspaceDir;
+          if (
+            workspacePath === undefined ||
+            (input.targetWorkspacePath !== undefined && input.targetWorkspacePath !== workspacePath)
+          ) {
+            return yield* new WorkerAgentError({
+              reason: "isolation_error",
+              message: `Checkpoint restore requires the workspace prepared for lease ${input.leaseId}.`,
+            });
+          }
           return yield* checkpoints
             .restoreToWorkspace({
               checkpointId: input.checkpointId,
@@ -775,12 +959,26 @@ export const makeWorkerAgent = Effect.fn("WorkerAgent.make")(function* (
               restoredAtMs: now(),
             })
             .pipe(Effect.mapError(mapCheckpointError));
-        }),
+        }).pipe(withWorkspace(() => activeLeases.get(input.leaseId)?.slotId)),
     ),
 
-    handleRevocationWipe: Effect.fn("WorkerAgent.handleRevocationWipe")((reason?: string) =>
-      executeRevocationWipe(reason),
-    ),
+    handleRevocationWipe: Effect.fn("WorkerAgent.handleRevocationWipe")(function* (
+      reason?: string,
+    ) {
+      const expectedToken = bearerToken;
+      if (worker !== null && !revoked) {
+        const current = yield* registry
+          .getWorker(worker.workerId)
+          .pipe(Effect.mapError(mapRegistryError));
+        if (Option.isNone(current) || current.value.status !== "revoked") {
+          return yield* new WorkerAgentError({
+            reason: "registry_error",
+            message: "Workspace cleanup requires a confirmed worker revocation.",
+          });
+        }
+      }
+      return yield* executeRevocationWipe(reason, expectedToken);
+    }),
 
     reportHealthSignal: Effect.fn("WorkerAgent.reportHealthSignal")(
       (signal: WorkerHealthSignal, detail?: string) =>

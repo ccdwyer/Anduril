@@ -22,7 +22,11 @@ it.effect(
       assert.isTrue(yield* hasPendingFactoryIdeationMigrations());
 
       const applied = yield* runFactoryIdeationMigrations();
-      assert.deepStrictEqual(applied, [[1, "FactoryIdeationSchema"]]);
+      assert.deepStrictEqual(applied, [
+        [1, "FactoryIdeationSchema"],
+        [2, "FactoryIdeationRounds"],
+        [3, "FactoryIdeationRoundPrompt"],
+      ]);
       assert.isFalse(yield* hasPendingFactoryIdeationMigrations());
 
       yield* sql`PRAGMA query_only = ON`;
@@ -145,5 +149,22 @@ it.effect("enforces CHECK constraints and unique keys across all 5 ideation tabl
       )
     `);
     assert.isTrue(Exit.isFailure(dupSubExit));
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("allows one running round per session and one row per round key", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFactoryIdeationMigrations();
+    const insert = (roundKey: string, status: string) => sql`
+      INSERT INTO factory_ideation_rounds (
+        session_id, round_key, stage, node_id, status, created_at_ms, updated_at_ms
+      ) VALUES ('sess:1', ${roundKey}, 'discuss', 'discuss', ${status}, 1000, 1000)
+    `;
+    yield* insert("r1", "running");
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(insert("r2", "running"))));
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(insert("r1", "recorded"))));
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(insert("r3", "accepted"))));
+    yield* insert("r2", "malformed");
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

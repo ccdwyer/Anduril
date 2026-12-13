@@ -12,7 +12,7 @@ import {
 
 describe("InterpreterMigrations", () => {
   it.effect(
-    "applies 1_InterpreterRuns and 2_InterpreterExecutionState cleanly and stays idempotent under query_only",
+    "applies all interpreter migrations cleanly and stays idempotent under query_only",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -23,6 +23,10 @@ describe("InterpreterMigrations", () => {
         assert.deepStrictEqual(applied, [
           [1, "InterpreterRuns"],
           [2, "InterpreterExecutionState"],
+          [3, "RunCheckpoints"],
+          [4, "WorkflowNotifications"],
+          [5, "NotificationAccessRetry"],
+          [6, "LocalActionReceipts"],
         ]);
         assert.isFalse(yield* hasPendingInterpreterMigrations());
 

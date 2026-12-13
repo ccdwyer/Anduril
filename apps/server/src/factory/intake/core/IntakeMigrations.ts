@@ -189,6 +189,34 @@ const INTAKE_MIGRATIONS = {
   "3_FactoryIntakeOutbox": migration0003,
   "4_FactoryIntakeWebhooks": migration0004,
   "5_FactoryIntakeDedupAndDeliveryReceipts": migration0005,
+  "6_QueuedBuildSettlement": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE factory_intake_settlements (
+      outbox_id TEXT NOT NULL REFERENCES factory_intake_outbox(outbox_id) ON DELETE CASCADE,
+      revision INTEGER NOT NULL CHECK (revision > 0),
+      action TEXT NOT NULL CHECK (action IN ('settle','reopen')),
+      actor_id TEXT NOT NULL,
+      at_ms INTEGER NOT NULL,
+      PRIMARY KEY (outbox_id, revision)
+    ) WITHOUT ROWID`;
+  }),
+  "7_IntakeOutboxStartError": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE factory_intake_outbox ADD COLUMN last_error TEXT`;
+  }),
+  // A retried settle or reopen whose reply was lost is recognized by its mutation.
+  "8_SettlementMutationAndReason": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE factory_intake_settlements ADD COLUMN mutation_id TEXT`;
+    yield* sql`ALTER TABLE factory_intake_settlements ADD COLUMN reason TEXT`;
+    yield* sql`CREATE UNIQUE INDEX factory_intake_settlement_mutation
+      ON factory_intake_settlements(outbox_id, mutation_id) WHERE mutation_id IS NOT NULL`;
+  }),
+  // A settle that ends its request's deferral records which one, on the settle itself.
+  "9_SettlementEndedDeferral": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE factory_intake_settlements ADD COLUMN ended_deferral_json TEXT`;
+  }),
 };
 
 const loader = Migrator.fromRecord(INTAKE_MIGRATIONS);

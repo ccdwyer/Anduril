@@ -1,0 +1,1357 @@
+// Outbound-only trusted checks, reviews and isolated builders. Run under a dedicated OS account on an isolated worker.
+// No bearer, lease token, coordinator-supplied command, arguments or environment reach the check.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
+import * as NodeStreamPromises from "node:stream/promises";
+import * as NodeTimersPromises from "node:timers/promises";
+import * as NodeURL from "node:url";
+
+import { prepareBuilder } from "./builder.mjs";
+import { runCodexReview } from "./codex-review.mjs";
+
+// oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone Node CLI has no Effect runtime.
+const platform = process.platform;
+const windows = platform === "win32";
+const hash = (bytes) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+const validText = (value) =>
+  typeof value === "string" &&
+  value.trim() !== "" &&
+  value === value.trim() &&
+  value.length <= 1024;
+const validId = (value) =>
+  validText(value) && value.length <= 512 && value.isWellFormed() && !/[\p{Cc}\s]/u.test(value);
+function requireValid(test) {
+  if (!test) throw new Error("Invalid worker configuration or response");
+}
+function descriptor({ projectId, actionId, version, contentSha256 }) {
+  requireValid(
+    validId(projectId) &&
+      validId(actionId) &&
+      Number.isSafeInteger(version) &&
+      version > 0 &&
+      typeof contentSha256 === "string" &&
+      /^[a-f0-9]{64}$/.test(contentSha256),
+  );
+  return { projectId, actionId, version, contentSha256 };
+}
+const builderAction = "build.codex";
+const isAgent = (action) => action.actionId === "review.codex" || action.actionId === builderAction;
+function pin(action, model) {
+  const base = descriptor(action);
+  if (!isAgent(base)) {
+    requireValid(model === undefined);
+    return base;
+  }
+  requireValid(
+    !windows &&
+      base.version === 1 &&
+      validText(model) &&
+      /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(model),
+  );
+  return { ...base, model };
+}
+
+function outside(root, file) {
+  const relative = NodePath.relative(root, file);
+  return relative.startsWith(".." + NodePath.sep) || NodePath.isAbsolute(relative);
+}
+
+async function requirePrivateHome(path) {
+  const home = await NodeFSP.lstat(path);
+  requireValid(
+    home.isDirectory() && (home.mode & 0o077) === 0 && (await NodeFSP.realpath(path)) === path,
+  );
+}
+
+// Only locally administered manifests can select a mirror. No URLs from a claim.
+async function sourceFor(value, repository) {
+  if (value === undefined) return { directory: repository };
+  if (value === "coordinator") return { snapshot: true };
+  requireValid(validText(value) && !/[\x00-\x1f\x7f]/.test(value));
+  if (NodePath.isAbsolute(value)) {
+    const directory = await NodeFSP.realpath(value);
+    requireValid((await NodeFSP.stat(directory)).isDirectory());
+    return { directory };
+  }
+  const url = new URL(value);
+  requireValid(
+    url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      !value.includes("\\") &&
+      url.pathname !== "/",
+  );
+  return { https: url.href };
+}
+
+function connection(env) {
+  const { FACTORY_COORDINATOR_URL, FACTORY_WORKER_ID: id, FACTORY_WORKER_TOKEN: token } = env;
+  const url = new URL(FACTORY_COORDINATOR_URL);
+  requireValid(
+    url.pathname === "/" &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      (url.protocol === "https:" ||
+        (url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname))),
+  );
+  requireValid(
+    validId(id) &&
+      !/[\\/]/.test(id) &&
+      id !== "." &&
+      id !== ".." &&
+      // Enrollment tokens include the base64url-encoded UTF-8 worker ID.
+      typeof token === "string" &&
+      /^[!-~]{1,4096}$/.test(token),
+  );
+  return {
+    base: url.origin + "/api/factory/workers/" + encodeURIComponent(id) + "/jobs/",
+    workerId: id,
+    token,
+  };
+}
+
+export async function configuration(env, projectId, signal) {
+  const coordinator = connection(env);
+  const manifest = env.FACTORY_WORKER_MANIFEST;
+  requireValid(NodePath.isAbsolute(manifest));
+  const { actions } = JSON.parse(await NodeFSP.readFile(manifest, "utf8"));
+  requireValid(Array.isArray(actions) && actions.length > 0 && actions.length <= 256);
+  if (projectId !== undefined && !actions.every((action) => action?.projectId === projectId))
+    throw new SetupFailure(
+      "The local manifest must contain only actions for the selected project.",
+    );
+  // A process that can read provider credentials must never execute ordinary checks
+  // or receive prompts for a second project.
+  if (actions.some(isAgent)) {
+    requireValid(actions.length === 1);
+  }
+  const installed = new Map();
+  for (const action of actions) {
+    const name = JSON.stringify(pin(action, action.model));
+    requireValid(
+      !installed.has(name) &&
+        NodePath.isAbsolute(action.repository) &&
+        NodePath.isAbsolute(action.executable),
+    );
+    const repository = await NodeFSP.realpath(action.repository);
+    const executable = await NodeFSP.realpath(action.executable).catch((cause) => {
+      throw new SetupFailure(
+        "The approved executable is missing. Check its path in the worker manifest.",
+        { cause },
+      );
+    });
+    requireValid((await NodeFSP.stat(repository)).isDirectory() && outside(repository, executable));
+    const source = await sourceFor(action.syncFrom, repository);
+    if (source.directory) requireValid(outside(source.directory, executable));
+    const entry = { repository, executable, source, contentSha256: action.contentSha256 };
+    if (isAgent(action)) {
+      requireValid(NodePath.isAbsolute(action.codexHome));
+      const codexHome = await NodeFSP.realpath(action.codexHome);
+      await requirePrivateHome(codexHome);
+      for (const dir of [repository, source.directory]) {
+        if (dir) requireValid(outside(dir, codexHome) && outside(codexHome, dir));
+      }
+      installed.set(name, { ...entry, model: action.model, codexHome });
+    } else {
+      requireValid(action.codexHome === undefined);
+      installed.set(name, entry);
+    }
+  }
+  if (projectId !== undefined) {
+    for (const action of installed.values()) {
+      await stageExecutable(action, null, signal).catch(() => {
+        throw new SetupFailure(
+          "Check the executable permission and SHA-256 of the installed tool against the approved manifest. No jobs were requested.",
+        );
+      });
+    }
+  }
+  return {
+    ...coordinator,
+    actions: actions.map((action) => pin(action, action.model)),
+    installed,
+  };
+}
+
+class Revoked extends Error {}
+class Unavailable extends Error {}
+class TransientDeliveryError extends Unavailable {}
+class SnapshotUnavailable extends Unavailable {}
+const snapshotAdvice = {
+  snapshot_integrity: "The project snapshot failed its integrity check.",
+  snapshot_too_large: "The project snapshot would check out more than 256 MiB.",
+  snapshot_missing: "The coordinator has no snapshot for this job.",
+};
+// A snapshot this worker refused. It is reported to the coordinator and never run.
+class SnapshotRejected extends SnapshotUnavailable {
+  constructor(reason, detail = "") {
+    super(
+      snapshotAdvice[reason] +
+        detail +
+        " Nothing ran. The coordinator marks the job indeterminate for the server owner.",
+    );
+    this.reason = reason;
+  }
+}
+class ResultUndelivered extends Unavailable {}
+const maxPackBytes = 16 * 1024 * 1024;
+// 16x the transfer cap: room for ordinary source compression at the 16 MiB limit,
+// far below what a deflate bomb of that size expands to (about 1000x).
+const maxCheckoutBytes = 256 * 1024 * 1024;
+
+async function post(config, operation, body, signal, headers = {}) {
+  const response = await fetch(config.base + operation, {
+    method: "POST",
+    // Surface redirects as denials, never as retryable network failures.
+    redirect: "manual",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(operation === "snapshot" ? 60000 : 5000)]),
+    headers: {
+      ...headers,
+      authorization: "Bearer " + config.token,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  }).catch(() => {
+    throw new TransientDeliveryError();
+  });
+  if (operation === "pull" && response.status === 204) return null;
+  if (operation === "setup" && response.status === 409)
+    throw new NotReady(
+      await response.json().then(
+        (refusal) => refusal?.reason,
+        () => undefined,
+      ),
+    );
+  if (response.status !== 200) {
+    // A disconnected error body cannot change the status we already received.
+    await response.body?.cancel().catch(() => {});
+    if (operation === "snapshot" && response.status === 404)
+      throw new SnapshotRejected("snapshot_missing");
+    if (response.status === 401 && response.headers.get("x-factory-worker-wipe") === "requested")
+      throw new Revoked();
+    if (response.status === 401) throw new Rejected();
+    if ([502, 503, 504].includes(response.status) && !response.headers.has("retry-after"))
+      throw new TransientDeliveryError();
+    if (response.status === 409 || response.status === 429 || response.status >= 500)
+      throw new Unavailable();
+    throw new Error("Coordinator denied worker operation");
+  }
+  const chunks = [];
+  let size = 0;
+  try {
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      // JSON escaping can expand a 32,000-character prompt sixfold.
+      requireValid(
+        size <=
+          (operation === "snapshot" ? 23 * 1024 * 1024 : operation === "pull" ? 256 * 1024 : 65536),
+      );
+      chunks.push(chunk);
+    }
+  } catch (error) {
+    // A fetch can fail after headers have arrived. Keep size and format
+    // violations fatal even when the coordinator is otherwise reachable.
+    if (error instanceof TypeError || error instanceof DOMException)
+      throw new TransientDeliveryError();
+    throw error;
+  }
+  const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  requireValid(result && typeof result === "object");
+  return result;
+}
+
+// Never replay a pull. Lease-fenced requests replay the same body until the lease
+// would expire, so the coordinator records each outcome at most once.
+async function deliver(config, operation, body, signal, remaining = () => Infinity) {
+  requireValid(["finish", "snapshot", "renew", "abandon"].includes(operation));
+  const patient = remaining() !== Infinity;
+  const delays = patient ? [250, 750, 1500, 3000] : [250, 750];
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    if (remaining() <= 0) throw new Unavailable();
+    try {
+      return await post(config, operation, body, signal);
+    } catch (error) {
+      const delay = patient ? delays[Math.min(attempt, delays.length - 1)] : delays[attempt];
+      if (!(error instanceof TransientDeliveryError) || delay === undefined || remaining() <= delay)
+        throw error;
+      await NodeTimersPromises.setTimeout(delay, undefined, { signal }).catch(() => {
+        throw new Unavailable();
+      });
+    }
+  }
+}
+
+// The pack must be canonical, index with every object hash verified, contain the pinned
+// revision's whole tree, and stay under the checkout cap before anything is written out.
+async function receiveSnapshot(pack, repo, revision, scratch, env, signal) {
+  if (typeof pack !== "string") throw new SnapshotRejected("snapshot_integrity");
+  if (pack.length > 4 * Math.ceil(maxPackBytes / 3))
+    throw new SnapshotRejected("snapshot_too_large");
+  const bytes = Buffer.from(pack, "base64");
+  if (bytes.toString("base64") !== pack || bytes.subarray(0, 4).toString("ascii") !== "PACK")
+    throw new SnapshotRejected("snapshot_integrity");
+  const indexed = await execute(
+    "git",
+    ["-C", repo, "index-pack", "--stdin", "--fsck-objects"],
+    scratch,
+    env,
+    signal,
+    bytes,
+  );
+  if (!indexed.ok) throw new SnapshotRejected("snapshot_integrity");
+  await NodeFSP.writeFile(NodePath.join(repo, ".git", "shallow"), revision + "\n", {
+    flag: "wx",
+  });
+  // On a disk that ignores case, paths differing only in case check out as one file.
+  const fold = await NodeFSP.access(NodePath.join(repo, ".git", "CONFIG")).then(
+    () => true,
+    () => false,
+  );
+  const tree = await checkoutBytes(repo, revision, env, signal, fold);
+  if (tree === null) throw new SnapshotRejected("snapshot_integrity");
+  if (tree.size > maxCheckoutBytes) throw new SnapshotRejected("snapshot_too_large");
+  if (tree.collision)
+    throw new SnapshotRejected(
+      "snapshot_integrity",
+      ` The paths ${tree.collision.map((path) => JSON.stringify(path)).join(" and ")} differ only in letter case, and this worker's disk ignores case.`,
+    );
+}
+
+// Sums the blob sizes a checkout would write, stopping once past the cap. Null if the tree
+// is incomplete or holds anything but files, which the coordinator never packs.
+function checkoutBytes(repo, revision, env, signal, fold) {
+  return new Promise((resolve, reject) => {
+    const child = NodeChildProcess.spawn(
+      "git",
+      ["-C", repo, "ls-tree", "-r", "-l", "-z", revision],
+      {
+        env,
+        signal,
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+        shell: false,
+      },
+    );
+    let total = 0;
+    let invalid = false;
+    let pending = Buffer.alloc(0);
+    let collision;
+    const seen = new Map();
+    child.stdout.on("data", (chunk) => {
+      pending = Buffer.concat([pending, chunk]);
+      for (let end; !invalid && total <= maxCheckoutBytes && (end = pending.indexOf(0)) !== -1;) {
+        const record = pending.subarray(0, end);
+        pending = pending.subarray(end + 1);
+        const tab = record.indexOf(9);
+        const [, type, , size] = record.subarray(0, tab).toString("latin1").split(/ +/);
+        if (type !== "blob" || !/^\d+$/.test(size)) invalid = true;
+        else total += Number(size);
+        if (fold && !invalid && !collision) {
+          const path = record.subarray(tab + 1).toString("utf8");
+          const key = path.normalize("NFC").toLowerCase();
+          const other = seen.get(key);
+          if (other === undefined) seen.set(key, path);
+          else collision = [other, path];
+        }
+      }
+      if (invalid || total > maxCheckoutBytes || pending.length > 65536) child.kill();
+    });
+    child.once("error", reject);
+    child.once("close", (code) => {
+      if (invalid || pending.length > 65536) resolve(null);
+      else if (total > maxCheckoutBytes || code === 0) resolve({ size: total, collision });
+      else resolve(null);
+    });
+  });
+}
+
+// Checks have no write access to the source tree by default. Their scratch area is separate.
+async function readOnlyTree(dir, root, signal) {
+  for (const entry of await NodeFSP.readdir(dir, { withFileTypes: true })) {
+    signal.throwIfAborted();
+    const file = NodePath.join(dir, entry.name);
+    if (entry.isDirectory()) await readOnlyTree(file, root, signal);
+    else if (entry.isSymbolicLink()) {
+      requireValid((await NodeFSP.realpath(file)).startsWith(root + NodePath.sep));
+    } else {
+      requireValid(entry.isFile());
+      await NodeFSP.chmod(file, (await NodeFSP.stat(file)).mode & 0o111 ? 0o500 : 0o400);
+    }
+  }
+  await NodeFSP.chmod(dir, 0o500);
+}
+
+async function restoreDirectories(dir) {
+  await NodeFSP.chmod(dir, 0o700);
+  for (const entry of await NodeFSP.readdir(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) await restoreDirectories(NodePath.join(dir, entry.name));
+  }
+}
+
+function execute(file, args, cwd, env, signal, input) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const child = NodeChildProcess.spawn(file, args, {
+      cwd,
+      env,
+      stdio: [input ? "pipe" : "ignore", "pipe", "pipe"],
+      detached: !windows,
+      windowsHide: true,
+      shell: false,
+    });
+    const digest = NodeCrypto.createHash("sha256");
+    let size = 0;
+    let stopped = false;
+    const stop = () => {
+      if (stopped || !child.pid) return;
+      stopped = true;
+      if (windows) {
+        NodeChildProcess.spawnSync(
+          NodePath.join(env.SystemRoot, "System32", "taskkill.exe"),
+          ["/PID", String(child.pid), "/T", "/F"],
+          { env, stdio: "ignore", timeout: 3000 },
+        );
+        child.kill("SIGKILL");
+      } else {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch (error) {
+          if (error.code !== "ESRCH") child.kill("SIGKILL");
+        }
+      }
+    };
+    signal.addEventListener("abort", stop, { once: true });
+    if (input) {
+      child.stdin.on("error", stop);
+      child.stdin.end(input);
+    }
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.on("data", (bytes) => {
+        size += bytes.length;
+        if (size > 65536) stop();
+        else if (stream === child.stdout) digest.update(bytes);
+      });
+      stream.on("error", stop);
+    }
+    child.once("error", reject);
+    if (!windows)
+      child.once("exit", () => {
+        // Reap any background processes the trusted check forgot to wait for.
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          /* group exited */
+        }
+      });
+    child.once("close", (code) => {
+      signal.removeEventListener("abort", stop);
+      if (stopped || signal.aborted) reject(new Error("Check interrupted"));
+      else resolve({ ok: code === 0, exitCode: code, outputSha256: digest.digest("hex") });
+    });
+  });
+}
+
+function environment(home) {
+  const base = windows
+    ? [
+        NodePath.join(process.env.SystemRoot, "System32"),
+        NodePath.join(process.env.ProgramFiles, "Git", "cmd"),
+      ]
+    : ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin"];
+  return {
+    PATH: [...base, NodePath.dirname(process.execPath)].join(NodePath.delimiter),
+    HOME: home,
+    TMPDIR: home,
+    TMP: home,
+    TEMP: home,
+    ...(windows ? { SystemRoot: process.env.SystemRoot, USERPROFILE: home } : {}),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: NodeOS.devNull,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_ALLOW_PROTOCOL: "file",
+    GIT_OPTIONAL_LOCKS: "0",
+    LANG: "C",
+    CI: "1",
+  };
+}
+
+// Hash exactly the staged bytes. Native Codex distributions can exceed 250 MiB.
+async function stageExecutable(action, file, signal) {
+  const limit = (action.codexHome ? 512 : 16) * 1024 * 1024;
+  const stats = await NodeFSP.lstat(action.executable);
+  requireValid(stats.isFile() && stats.size <= limit);
+  await NodeFSP.access(action.executable, NodeFSP.constants.X_OK);
+  const digest = NodeCrypto.createHash("sha256");
+  let size = 0;
+  await NodeStreamPromises.pipeline(
+    NodeFS.createReadStream(action.executable),
+    async function* (chunks) {
+      for await (const bytes of chunks) {
+        size += bytes.length;
+        requireValid(size <= limit);
+        digest.update(bytes);
+        yield bytes;
+      }
+    },
+    file === null
+      ? NodeFS.createWriteStream(NodeOS.devNull)
+      : NodeFS.createWriteStream(file, { flags: "wx", mode: 0o500 }),
+    { signal },
+  );
+  requireValid(digest.digest("hex") === action.contentSha256);
+}
+
+async function verifyAbsent(path) {
+  requireValid(
+    !(await NodeFSP.lstat(path).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    })),
+  );
+}
+
+async function wipeScratch(scratch) {
+  await restoreDirectories(scratch);
+  await NodeFSP.rm(scratch, { recursive: true, force: true, maxRetries: 2 });
+  await verifyAbsent(scratch);
+}
+
+export async function runCheck(config, job, signal, review, owner, remaining) {
+  if (config.scratchDirectory) {
+    await NodeFSP.mkdir(config.scratchDirectory, { recursive: true, mode: 0o700 });
+    await privatePath(config.scratchDirectory, true);
+  }
+  const scratch = await NodeFSP.mkdtemp(
+    NodePath.join(
+      await NodeFSP.realpath(config.scratchDirectory ?? NodeOS.tmpdir()),
+      "factory-check-",
+    ),
+  );
+  try {
+    if (isAgent(job)) {
+      requireValid(
+        typeof review?.prompt === "string" &&
+          review.prompt.length <= 32_000 &&
+          review.prompt.isWellFormed() &&
+          review.prompt.trim().length > 0,
+      );
+    } else requireValid(review === undefined);
+    const action = config.installed.get(JSON.stringify(pin(job, review?.model)));
+    requireValid(
+      action &&
+        typeof job.revision === "string" &&
+        /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(job.revision),
+    );
+    requireValid(Number.isSafeInteger(job.timeoutMs) && job.timeoutMs > 0);
+    const deadline = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(Math.min(job.timeoutMs, 900000)),
+    ]);
+    const home = NodePath.join(scratch, "home");
+    const repo = NodePath.join(scratch, "checkout");
+    const check = NodePath.join(
+      scratch,
+      action.codexHome ? "codex" : windows ? "check.exe" : "check",
+    );
+    await NodeFSP.mkdir(home, { mode: 0o700 });
+    await stageExecutable(action, check, deadline);
+    const env = environment(home);
+    const git = async (...args) => {
+      const result = await execute(
+        "git",
+        ["-c", "core.hooksPath=" + NodeOS.devNull, "-c", "core.autocrlf=false", ...args],
+        scratch,
+        env,
+        deadline,
+      );
+      requireValid(result.ok);
+      return result.outputSha256;
+    };
+    await git(
+      "init",
+      "-q",
+      "--template=",
+      "--object-format=" + (job.revision.length === 40 ? "sha1" : "sha256"),
+      repo,
+    );
+    const { source } = action;
+    if (source.snapshot) {
+      requireValid(owner?.jobId === job.jobId && validText(owner.leaseToken));
+      // A snapshot that never arrives says nothing about the check, so it must not become a verdict.
+      const { pack } = await deliver(config, "snapshot", owner, deadline, remaining).catch(
+        (error) => {
+          throw error instanceof Revoked || error instanceof SnapshotUnavailable
+            ? error
+            : new SnapshotUnavailable();
+        },
+      );
+      await receiveSnapshot(pack, repo, job.revision, scratch, env, deadline);
+    } else {
+      const fetched = await execute(
+        "git",
+        [
+          "-C",
+          repo,
+          "-c",
+          "core.hooksPath=" + NodeOS.devNull,
+          "-c",
+          "http.followRedirects=false",
+          "-c",
+          "fetch.fsckObjects=true",
+          "-c",
+          "credential.helper=",
+          "fetch",
+          "--quiet",
+          "--no-tags",
+          "--depth=1",
+          "--no-recurse-submodules",
+          "--no-write-fetch-head",
+          source.https ?? NodeURL.pathToFileURL(source.directory).href,
+          job.revision,
+        ],
+        scratch,
+        source.https ? { ...env, GIT_ALLOW_PROTOCOL: "https" } : env,
+        deadline,
+      );
+      requireValid(fetched.ok);
+    }
+    const checkout = async () => {
+      await git("-C", repo, "checkout", "--quiet", "--detach", job.revision);
+      requireValid((await git("-C", repo, "rev-parse", "HEAD")) === hash(job.revision + "\n"));
+    };
+    await (source.snapshot
+      ? checkout().catch((error) => {
+          throw deadline.aborted ? error : new SnapshotRejected("snapshot_integrity");
+        })
+      : checkout());
+    const builder = job.actionId === builderAction;
+    const collect = builder
+      ? await prepareBuilder(repo, scratch, env, job.revision, deadline)
+      : null;
+    if (!builder) await readOnlyTree(repo, repo, deadline);
+    if (action.codexHome) {
+      await requirePrivateHome(action.codexHome);
+      const receipt = await runCodexReview({
+        builder,
+        executable: check,
+        model: action.model,
+        codexHome: action.codexHome,
+        prompt: review.prompt,
+        repo,
+        env,
+        signal: deadline,
+      });
+      if (!receipt.ok || !collect) return receipt;
+      return { ...receipt, review: { ...receipt.review, patch: await collect() } };
+    }
+    return await execute(check, [], repo, env, deadline);
+  } catch (error) {
+    if (error instanceof Revoked || error instanceof SnapshotUnavailable) throw error;
+    return { ok: false, exitCode: null, outputSha256: hash("") };
+  } finally {
+    // A failed wipe must never produce a successful receipt or reuse this worker.
+    await wipeScratch(scratch);
+  }
+}
+
+export async function once(config, signal, onCheckIn) {
+  const started = performance.now();
+  const claim = await post(config, "pull", { actions: config.actions }, signal);
+  onCheckIn?.();
+  if (!claim) return false;
+  const { job, leaseToken } = claim;
+  requireValid(validText(job?.jobId) && validText(leaseToken));
+  const owner = { jobId: job.jobId, leaseToken };
+  const lost = new AbortController();
+  const life = AbortSignal.any([signal, lost.signal]);
+  let remaining = () => Infinity;
+  let expiryTimer;
+  function extend(message, sentAt) {
+    requireValid(Number.isSafeInteger(message.leaseUntilMs));
+    if (remaining() <= 0) throw new Unavailable();
+    // Charge the whole round trip against the database lease, independent of host clock skew.
+    if (message.leaseDurationMs === undefined) {
+      remaining = () => message.leaseUntilMs - Date.now();
+    } else {
+      requireValid(
+        Number.isSafeInteger(message.leaseDurationMs) && message.leaseDurationMs <= 30_000,
+      );
+      const deadline = sentAt + message.leaseDurationMs;
+      remaining = () => deadline - performance.now();
+    }
+    const delay = remaining();
+    if (delay <= 0) throw new Unavailable();
+    clearTimeout(expiryTimer);
+    expiryTimer = setTimeout(() => lost.abort(new Unavailable()), Math.min(delay, 30000));
+  }
+  const done = new AbortController();
+  try {
+    extend(claim, started);
+    const renew = async () => {
+      const sentAt = performance.now();
+      const renewal = await deliver(config, "renew", owner, life, remaining);
+      life.throwIfAborted();
+      extend(renewal, sentAt);
+    };
+    await renew();
+    const heartbeat = (async () => {
+      while (!done.signal.aborted) {
+        await NodeTimersPromises.setTimeout(
+          Math.max(25, Math.min(5000, Math.floor(remaining() / 3))),
+          undefined,
+          { signal: done.signal },
+        ).catch(() => {});
+        if (!done.signal.aborted) await renew();
+      }
+    })().catch((error) => {
+      lost.abort(error);
+    });
+    let receipt;
+    let rejected;
+    try {
+      receipt = await runCheck(config, job, life, claim.review, owner, () => remaining()).catch(
+        (error) => {
+          if (!(error instanceof SnapshotRejected)) throw error;
+          rejected = error;
+        },
+      );
+    } finally {
+      done.abort();
+      await heartbeat;
+    }
+    if (rejected) {
+      const result = await deliver(
+        config,
+        "abandon",
+        { ...owner, reason: rejected.reason },
+        life,
+        remaining,
+      );
+      requireValid(result.accepted === true);
+      console.error(rejected.message);
+      return true;
+    }
+    const result = await deliver(config, "finish", { ...owner, receipt }, life, remaining).catch(
+      (error) => {
+        if (
+          error instanceof TransientDeliveryError ||
+          remaining() <= 0 ||
+          (lost.signal.aborted && !signal.aborted)
+        )
+          throw new ResultUndelivered(
+            "The result of job " +
+              job.jobId +
+              " could not be delivered before its lease expired. The coordinator records the job as indeterminate. It will not run again.",
+          );
+        throw error;
+      },
+    );
+    requireValid(result.accepted === true);
+    return true;
+  } finally {
+    clearTimeout(expiryTimer);
+  }
+}
+
+class SetupFailure extends Error {}
+
+export function requireNode(version = process.versions.node) {
+  if (Number(version.split(".")[0]) < 20)
+    throw new SetupFailure(
+      "Node.js 20 or later is required; this machine has " +
+        version +
+        ". Install a current Node.js LTS, then run the same command again.",
+    );
+}
+
+// Jobs run Git from the fixed PATH in environment(), not the caller's shell PATH.
+export async function requireGit(env = environment(NodeOS.tmpdir())) {
+  const result = await execute(
+    "git",
+    ["--version"],
+    NodeOS.tmpdir(),
+    env,
+    AbortSignal.timeout(15_000),
+  ).catch(() => null);
+  if (result?.ok) return;
+  throw new SetupFailure(
+    (windows
+      ? "Git is not installed. Install Git for Windows in its default location"
+      : platform === "darwin"
+        ? "Git is not ready. Run xcode-select --install, or install Git with Homebrew"
+        : "Git is not installed. Install it with the system package manager") +
+      ", then run the same command again.",
+  );
+}
+const notReady = {
+  no_routes:
+    "This server has no remote check for this project yet. In Connections → Workers, open Prepare coordinator settings, add the entry to T3CODE_FACTORY_REMOTE_CHECKS on the server and restart it.",
+  invalid_routes:
+    "The server’s T3CODE_FACTORY_REMOTE_CHECKS setting is invalid. Correct it and restart the server.",
+  not_registered:
+    "This project’s check is not registered yet. Register it in Connections → Workers.",
+  missing_capability:
+    "This worker has none of the capabilities this project’s checks need. Remove this worker in Connections → Workers and add it again with a capability the checks need.",
+};
+class NotReady extends SetupFailure {
+  constructor(reason) {
+    super(
+      reason === "missing_capability"
+        ? notReady.missing_capability + " Your setup code was not used."
+        : (notReady[reason] ??
+            "This server cannot use this worker yet. Check the project’s remote check in Connections → Workers.") +
+            " Your setup code was not used. Run this same command again before it expires, or get a new one in Connections → Workers.",
+    );
+  }
+}
+class Rejected extends SetupFailure {
+  constructor() {
+    super(
+      "The coordinator no longer accepts this worker's credential. It expires after 30 days without a check-in. Add the worker again in Connections → Workers.",
+    );
+  }
+}
+
+async function privatePath(path, directory) {
+  const info = await NodeFSP.lstat(path);
+  if (
+    !(directory ? info.isDirectory() : info.isFile()) ||
+    (!windows && ((info.mode & 0o077) !== 0 || info.uid !== process.getuid()))
+  ) {
+    throw new SetupFailure(
+      "Keep the worker profile private to this account. Check ~/.anduril-workers permissions.",
+    );
+  }
+}
+
+async function checkOptions(checks, projectId, repository, target, signal) {
+  requireValid(outside(repository, target));
+  const options = [];
+  for (const check of checks) {
+    const action = descriptor(check);
+    requireValid(
+      action.projectId === projectId &&
+        !isAgent(action) &&
+        validText(check.scriptRelPath) &&
+        !NodePath.isAbsolute(check.scriptRelPath),
+    );
+    const source = NodePath.resolve(repository, check.scriptRelPath);
+    requireValid(!outside(repository, source) && source !== repository);
+    if (
+      (await NodeFSP.realpath(source).catch(() => null)) !== source ||
+      !(await NodeFSP.lstat(source).catch(() => null))?.isFile()
+    ) {
+      console.error(
+        "Registered script unavailable. Expected a regular file at",
+        JSON.stringify(source),
+      );
+      continue;
+    }
+    try {
+      await stageExecutable({ ...action, executable: source }, null, signal);
+    } catch {
+      signal.throwIfAborted();
+      console.error("Check the executable bit and registered SHA-256 of", JSON.stringify(source));
+      continue;
+    }
+    options.push({
+      source,
+      action: { ...action, repository, executable: NodePath.join(target, "check") },
+    });
+  }
+  return options;
+}
+
+function workerIdentity(id, hostName) {
+  return validText(hostName) ? id + " (" + JSON.stringify(hostName) + ")" : id;
+}
+
+async function approveManifest(settings, target, signal) {
+  const { projectId } = settings;
+  console.log("Setting up worker " + workerIdentity(settings.FACTORY_WORKER_ID, settings.hostName));
+  const config = connection(settings);
+  const { checks, reason } = await post(config, "manifest", { projectId }, signal);
+  requireValid(Array.isArray(checks) && checks.length <= 256);
+  if (!checks.length) {
+    throw new SetupFailure(
+      reason === "missing_capability"
+        ? notReady.missing_capability
+        : (notReady[reason] ?? notReady.no_routes) +
+            " Then run the saved restart command. If you already have an approved local manifest, set FACTORY_WORKER_MANIFEST to its absolute path and run the restart command.",
+    );
+  }
+  const lines = NodeReadline.createInterface({ input: process.stdin, crlfDelay: Infinity, signal });
+  const input = lines[Symbol.asyncIterator]();
+  // A pending approval must see removal without checking in as ready or pulling a job.
+  const watchRemoval = async (waiting) => {
+    let delay = 2000;
+    while (!waiting.aborted) {
+      await NodeTimersPromises.setTimeout(delay, undefined, { signal: waiting });
+      try {
+        await post(config, "manifest", { projectId }, waiting);
+      } catch (error) {
+        if (error instanceof Revoked) throw error;
+      }
+      delay = 15000;
+    }
+  };
+  const ask = async (question) => {
+    console.log(question);
+    const stop = new AbortController();
+    try {
+      const waiting = AbortSignal.any([signal, stop.signal]);
+      const answer = await Promise.race([input.next(), watchRemoval(waiting)]);
+      return answer?.value?.trim() ?? "";
+    } finally {
+      stop.abort();
+    }
+  };
+  try {
+    let path = settings.repository;
+    let options = [];
+    while (!options.length) {
+      path ??= await ask("Local project checkout on this worker (absolute path):");
+      if (!path)
+        throw new SetupFailure("No checkout selected. Use the saved restart command to try again.");
+      const repository =
+        typeof path === "string" && NodePath.isAbsolute(path)
+          ? await NodeFSP.realpath(path).catch(() => null)
+          : null;
+      if (repository && (await NodeFSP.stat(repository).catch(() => null))?.isDirectory())
+        options = await checkOptions(checks, projectId, repository, target, signal);
+      else console.error("Could not open the checkout.");
+      if (!options.length)
+        console.error(
+          "Enter the path to a checkout with the registered script or press Enter to cancel.",
+        );
+      path = undefined;
+    }
+    for (const [i, option] of options.entries())
+      console.log(i + 1, JSON.stringify(option, null, 2));
+    let selected;
+    if (options.length === 1) {
+      const answer = await ask(
+        "This worker will run the displayed script on project revisions. Approve this executable? [y/N]",
+      );
+      if (/^y(es)?$/i.test(answer)) selected = options[0];
+    } else {
+      while (!selected) {
+        const answer = await ask(
+          "This worker will run one script on project revisions. Enter its number to approve it, or press Enter to cancel.",
+        );
+        if (!answer || /^n(o)?$/i.test(answer)) break;
+        if (/^[1-9][0-9]*$/.test(answer)) selected = options[Number(answer) - 1];
+        if (!selected) console.error("Choose a number from 1 to " + options.length + ".");
+      }
+    }
+    if (!selected) throw new SetupFailure("No executable approved. No jobs will be accepted.");
+    const { source, action } = selected;
+    if ((await NodeFSP.realpath(source)) !== source)
+      throw new SetupFailure("Choose a regular script inside the project checkout.");
+    const staging = await NodeFSP.mkdtemp(target + "-");
+    try {
+      await stageExecutable(
+        { ...action, executable: source },
+        NodePath.join(staging, "check"),
+        signal,
+      ).catch(() => {
+        throw new SetupFailure(
+          "Check the executable bit and registered SHA-256 of the selected script. Nothing was installed.",
+        );
+      });
+      await NodeFSP.writeFile(
+        NodePath.join(staging, "actions.json"),
+        JSON.stringify({ actions: [action] }),
+        { mode: 0o600 },
+      );
+      await NodeFSP.rename(staging, target);
+    } finally {
+      await NodeFSP.rm(staging, { recursive: true, force: true });
+    }
+  } finally {
+    lines.close();
+  }
+}
+
+async function removePrivateDirectory(path, removeContents) {
+  try {
+    await privatePath(path, true);
+    requireValid((await NodeFSP.realpath(path)) === path);
+    await removeContents();
+    await NodeFSP.rmdir(path);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  await verifyAbsent(path);
+}
+
+async function wipeAbandonedCheckouts({ scratchDirectory, profile }) {
+  requireValid(
+    scratchDirectory &&
+      NodePath.basename(scratchDirectory) ===
+        "factory-worker-" + NodePath.basename(profile, ".json"),
+  );
+  await removePrivateDirectory(scratchDirectory, async () => {
+    for (const name of await NodeFSP.readdir(scratchDirectory)) {
+      if (!/^factory-check-[A-Za-z0-9]{6}$/.test(name)) continue;
+      const scratch = NodePath.join(scratchDirectory, name);
+      await privatePath(scratch, true);
+      await wipeScratch(scratch);
+    }
+  });
+}
+
+async function retireWorker(config) {
+  console.error("Worker removed. Access revoked. No further jobs will run.");
+  const base =
+    new URL(config.base).origin +
+    "/api/factory/fleet/workers/" +
+    encodeURIComponent(config.workerId) +
+    "/";
+  const confirm = (verifiedClean) =>
+    post({ ...config, base }, "wipe-confirm", { verifiedClean }, AbortSignal.timeout(5000)).catch(
+      () => null,
+    );
+  if (!config.profile) {
+    // Its credential is in the service settings, which this worker cannot change.
+    await confirm(false);
+    throw new SetupFailure(
+      "Remove FACTORY_WORKER_TOKEN from this worker's service settings and stop the service. Each check deletes its temporary checkout when it ends. If the worker was stopped during a check, delete any factory-check-* folder left in its temporary directory.",
+    );
+  }
+
+  // A killed worker can leave scratch behind before runCheck reaches its finally block.
+  const file = config.profile;
+  const removals = [
+    NodeFSP.rm(file, { force: true }).then(() => verifyAbsent(file)),
+    wipeAbandonedCheckouts(config),
+  ];
+  if (config.generated) {
+    const target = file + ".actions";
+    removals.push(
+      removePrivateDirectory(target, async () => {
+        await NodeFSP.rm(NodePath.join(target, "check"), { force: true });
+        await NodeFSP.rm(NodePath.join(target, "actions.json"), { force: true });
+      }),
+    );
+  }
+  const results = await Promise.allSettled(removals);
+  const verifiedClean = results.every((result) => result.status === "fulfilled");
+
+  const result = await confirm(verifiedClean);
+  if (
+    !verifiedClean ||
+    result?.wipe?.workerId !== config.workerId ||
+    result.wipe.verifiedClean !== true
+  )
+    throw new SetupFailure(
+      "Cleanup could not be confirmed. Check the worker profile and temporary checkout on this machine, then verify removal in Connections → Workers.",
+    );
+  console.log(
+    "Cleanup confirmed. The source repository and operator-provided files are unchanged.",
+  );
+}
+
+async function startProfile(settings, file, signal) {
+  const generated = !settings.FACTORY_WORKER_MANIFEST;
+  const { scratchDirectory } = settings;
+  const target = file + ".actions";
+  const manifest = settings.FACTORY_WORKER_MANIFEST ?? NodePath.join(target, "actions.json");
+  try {
+    if (generated && !NodeFS.existsSync(manifest)) await approveManifest(settings, target, signal);
+    const config = await configuration(
+      { ...settings, FACTORY_WORKER_MANIFEST: manifest },
+      settings.projectId,
+      signal,
+    );
+    return { ...config, profile: file, generated, scratchDirectory, hostName: settings.hostName };
+  } catch (error) {
+    if (!(error instanceof Revoked)) {
+      const missing = error.cause ?? error;
+      if (missing.code !== "ENOENT") throw error;
+      // A stopped worker may lose its checkout before removal. Check for a wipe without pulling work.
+      const revoked = await post(
+        connection(settings),
+        "manifest",
+        { projectId: settings.projectId },
+        signal,
+      ).then(
+        () => false,
+        (failure) => {
+          if (failure instanceof Rejected) throw failure;
+          return failure instanceof Revoked;
+        },
+      );
+      if (!revoked)
+        throw new SetupFailure(
+          "Missing worker file or directory " +
+            JSON.stringify(missing.path) +
+            ". Restore it and run the saved restart command.",
+        );
+    }
+    await retireWorker({ ...connection(settings), profile: file, generated, scratchDirectory });
+    return null;
+  }
+}
+
+function localWorkerCommand(profile) {
+  const script = NodeURL.fileURLToPath(import.meta.url);
+  const launcher =
+    windows || /\p{Cc}/u.test(script)
+      ? "scripts/factory/distributed/worker.mjs"
+      : "'" + script.replaceAll("'", "'\\''") + "'";
+  return "node " + launcher + (profile ? " --start " + profile : " --list");
+}
+
+async function workerProfile(args, env, signal) {
+  if (!args.length) return configuration(env);
+  const [mode, value] = args;
+  requireValid(
+    mode === "--list"
+      ? args.length === 1
+      : args.length === 2 && (mode === "--setup" || mode === "--start"),
+  );
+  const directory = NodePath.join(await NodeFSP.realpath(NodeOS.homedir()), ".anduril-workers");
+  await NodeFSP.mkdir(directory, { recursive: true, mode: 0o700 });
+  await privatePath(directory, true);
+  if (mode === "--list") {
+    let found = false;
+    for (const name of await NodeFSP.readdir(directory)) {
+      if (!/^[a-f0-9]{24}\.json$/.test(name)) continue;
+      const file = NodePath.join(directory, name);
+      try {
+        await privatePath(file, false);
+        const settings = JSON.parse(await NodeFSP.readFile(file, "utf8"));
+        if (!settings.scratchDirectory && !settings.FACTORY_WORKER_MANIFEST) continue;
+        const { workerId, base } = connection(settings);
+        const host = validText(settings.hostName) ? JSON.stringify(settings.hostName) : "";
+        console.log("Saved worker", host, workerId, new URL(base).origin);
+        console.log(localWorkerCommand(NodePath.basename(name, ".json")));
+        found = true;
+      } catch {
+        console.error("Could not read private worker profile", name);
+      }
+    }
+    if (!found) console.log("No saved distributed workers for this account.");
+    return null;
+  }
+  if (mode === "--start") {
+    requireValid(/^[a-f0-9]{24}$/.test(value));
+    await requireGit();
+    const file = NodePath.join(directory, value + ".json");
+    await privatePath(file, false).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+      throw new SetupFailure(
+        "No saved worker profile for this account matches the restart command. If the worker was removed, add it again in Connections → Workers. To find saved workers, run this under the original account:\n" +
+          localWorkerCommand(),
+      );
+    });
+    const settings = JSON.parse(await NodeFSP.readFile(file, "utf8"));
+    if (
+      !settings.FACTORY_WORKER_MANIFEST &&
+      env.FACTORY_WORKER_MANIFEST &&
+      !NodeFS.existsSync(file + ".actions")
+    )
+      settings.FACTORY_WORKER_MANIFEST = env.FACTORY_WORKER_MANIFEST;
+    return startProfile(settings, file, signal);
+  }
+
+  requireValid(/^[A-Za-z0-9_-]{1,8192}$/.test(value));
+  const {
+    origin,
+    workerId,
+    projectId,
+    repository,
+    code,
+    agent = false,
+  } = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
+  requireValid(
+    typeof agent === "boolean" &&
+      validId(projectId) &&
+      typeof code === "string" &&
+      /^fws1_[A-Za-z0-9_-]{43}$/.test(code),
+  );
+  if (!agent) await requireGit();
+  const profile = hash(JSON.stringify([origin, workerId])).slice(0, 24);
+  const file = NodePath.join(directory, profile + ".json");
+  const restart = localWorkerCommand(profile);
+  const defaultManifest = NodePath.join(directory, "actions.json");
+  const manifest =
+    env.FACTORY_WORKER_MANIFEST ??
+    (NodeFS.existsSync(defaultManifest) ? defaultManifest : undefined);
+  const settings = {
+    FACTORY_COORDINATOR_URL: origin,
+    FACTORY_WORKER_ID: workerId,
+    projectId,
+    ...(!agent
+      ? {
+          scratchDirectory: NodePath.join(
+            await NodeFSP.realpath(NodeOS.tmpdir()),
+            "factory-worker-" + profile,
+          ),
+        }
+      : {}),
+    ...(!agent && manifest ? { FACTORY_WORKER_MANIFEST: manifest } : {}),
+    ...(!agent && ["127.0.0.1", "[::1]"].includes(new URL(origin).hostname) ? { repository } : {}),
+  };
+  const setup = { ...settings, FACTORY_WORKER_TOKEN: code };
+  const config = connection(setup);
+  if (!agent && manifest) {
+    await configuration(setup, projectId, signal).catch((error) => {
+      const advice =
+        error instanceof SetupFailure
+          ? error.message
+          : "Check that the worker manifest is readable, contains valid JSON and lists approved actions with absolute paths.";
+      throw new SetupFailure(
+        advice +
+          " No setup code was sent. Correct the problem and run the same command before it expires.",
+      );
+    });
+  }
+
+  // Reserve a private file before spending the single-use code. Never replace another worker.
+  const handle = await NodeFSP.open(file, "wx", 0o600).catch((error) => {
+    if (error.code === "EEXIST" && agent)
+      throw new SetupFailure("Agent credentials already stored in " + file);
+    if (error.code === "EEXIST")
+      throw new SetupFailure("Already configured. Restart with " + restart);
+    throw error;
+  });
+  try {
+    // Without its own manifest the worker needs a suggested check, so the server keeps the code until it has one.
+    const needs = !agent && !manifest ? { "x-factory-worker-setup": "checks" } : {};
+    const { token, hostName } = await post(config, "setup", { projectId }, signal, needs).catch(
+      (error) => {
+        if (error instanceof NotReady) throw error;
+        throw new SetupFailure(
+          "Setup was not confirmed. Check the coordinator address and get a fresh command from Connections → Workers.",
+        );
+      },
+    );
+    requireValid(
+      typeof token === "string" &&
+        /^fwt1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) &&
+        token.length <= 4096,
+    );
+    settings.FACTORY_WORKER_TOKEN = token;
+    if (!agent && validText(hostName)) settings.hostName = hostName;
+    await handle.writeFile(JSON.stringify(settings));
+    await handle.sync();
+    if (agent) {
+      console.log("Start your interactive agent with the private settings in " + file);
+      return null;
+    }
+  } catch (error) {
+    await NodeFSP.unlink(file);
+    throw error;
+  } finally {
+    await handle.close();
+  }
+  console.log("Worker enrolled. Restart with " + restart);
+  return startProfile(settings, file, signal);
+}
+
+// Compares each check's snapshot setting with the server's route before any job is pulled.
+// A server that does not report the setting, or cannot be asked, keeps the earlier behaviour.
+export async function checkRouteSettings(config, signal) {
+  const checks = config.actions.filter((action) => !isAgent(action));
+  if (!checks.length) return;
+  const reply = await post(config, "manifest", { projectId: checks[0].projectId }, signal).catch(
+    (error) => {
+      if (error instanceof Revoked || error instanceof Rejected) throw error;
+      return null;
+    },
+  );
+  const routes = Array.isArray(reply?.checks) ? reply.checks : [];
+  for (const action of checks) {
+    const route = routes.find(
+      (check) =>
+        check?.projectId === action.projectId &&
+        check.actionId === action.actionId &&
+        check.version === action.version &&
+        check.contentSha256 === action.contentSha256,
+    );
+    if (typeof route?.syncFromCoordinator !== "boolean") continue;
+    const snapshot = config.installed.get(JSON.stringify(action))?.source.snapshot === true;
+    if (route.syncFromCoordinator === snapshot) continue;
+    const name = JSON.stringify(action.actionId) + " version " + action.version;
+    if (snapshot)
+      throw new SetupFailure(
+        "Check " +
+          name +
+          ' expects this server’s snapshot (syncFrom is "coordinator" in the worker manifest), but the server’s route for it does not send one, so every job would stop with snapshot_missing. The server owner can turn on Send this server’s snapshot of each revision for this check in Connections → Workers, or remove syncFrom from the worker manifest. No jobs were requested.',
+      );
+    console.error(
+      "The server sends its snapshot of each revision for check " +
+        name +
+        ', but this worker runs it on its own checkout. To use the snapshot, set syncFrom to "coordinator" in the worker manifest. Otherwise the server owner can turn off Send this server’s snapshot of each revision in Connections → Workers.',
+    );
+  }
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const single = args.at(-1) === "--once";
+  if (single) args.pop();
+  requireNode();
+  const controller = new AbortController();
+  for (const event of ["SIGINT", "SIGTERM"]) process.once(event, () => controller.abort());
+  const config = await workerProfile(args, process.env, controller.signal);
+  if (!config) return;
+  let confirmed = false;
+  const onCheckIn = () => {
+    if (confirmed || !config.profile) return;
+    confirmed = true;
+    console.log(
+      "Check-in confirmed for " +
+        workerIdentity(config.workerId, config.hostName) +
+        "." +
+        (single ? "" : " Keep this terminal open. Manage this worker in Connections → Workers."),
+    );
+  };
+  try {
+    await checkRouteSettings(config, controller.signal);
+    let retry = 1000;
+    do {
+      try {
+        const claimed = await once(config, controller.signal, onCheckIn);
+        retry = 1000;
+        if (!single && !claimed)
+          await NodeTimersPromises.setTimeout(2000, undefined, { signal: controller.signal });
+      } catch (error) {
+        if (single || !(error instanceof Unavailable)) throw error;
+        confirmed = false;
+        console.error(
+          error instanceof ResultUndelivered
+            ? error.message
+            : "Factory coordinator unavailable or lease lost. Retrying pull.",
+        );
+        await NodeTimersPromises.setTimeout(retry, undefined, { signal: controller.signal });
+        retry = Math.min(30000, retry * 2);
+      }
+      if (single) break;
+    } while (!controller.signal.aborted);
+  } catch (error) {
+    if (error instanceof Revoked) return retireWorker(config);
+    if (!controller.signal.aborted) throw error;
+  }
+}
+
+if (import.meta.main ?? process.argv[1] === NodeURL.fileURLToPath(import.meta.url))
+  main().catch((error) => {
+    console.error(
+      error instanceof SetupFailure
+        ? error.message
+        : "Factory worker stopped. Check the local manifest, connection and lease status.",
+    );
+    process.exitCode = 1;
+  });

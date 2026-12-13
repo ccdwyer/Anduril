@@ -1,4 +1,6 @@
 import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
+import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import type { McpCapability } from "../../mcp/McpInvocationContext.ts";
@@ -38,6 +40,8 @@ const PUSH_URL_PREFIXES = ["/", "file://", "https://", "http://", "ssh://", "git
 // an scp-style host or another remote's pushurl gets past them. Having no credentials stops a
 // publication push; the builder user is the boundary.
 const BUILDER_GIT_CONFIG: ReadonlyArray<readonly [key: string, value: string]> = [
+  ["user.name", "Factory Builder"],
+  ["user.email", "builder@factory.invalid"],
   ["credential.helper", ""],
   ["core.askPass", ""],
   ["remote.origin.pushurl", ""],
@@ -55,6 +59,106 @@ export const BUILDER_BASH_TIMEOUT_ENV: Readonly<Record<string, string>> = {
   BASH_MAX_TIMEOUT_MS: "1200000",
 };
 
+/**
+ * Claude Code tools that start model work after the builder's metered turn has settled: a timer,
+ * a watcher, a cron job, a cloud trigger or a background workflow wakes the CLI, which calls the
+ * model before T3 can gate it. Background Bash and Agent go through the switches below.
+ */
+export const BUILDER_CLAUDE_DISALLOWED_TOOLS: ReadonlyArray<string> = [
+  "Monitor",
+  "ScheduleWakeup",
+  "CronCreate",
+  "CronDelete",
+  "CronList",
+  "RemoteTrigger",
+  "Workflow",
+];
+
+/**
+ * Claude Code builds whose code was searched for the switch, tool and settings names above (the SDK
+ * bundle and the CLI installed on the build Mac). Behaviour is confirmed only by the manual check.
+ */
+export const BUILDER_CLAUDE_CHECKED_VERSIONS: ReadonlySet<string> = new Set(["2.1.321", "2.1.337"]);
+
+/** The plain warning a builder logs when its CLI is not one of those builds. */
+export const builderClaudeVersionWarning = (version: string | undefined): string | undefined =>
+  version !== undefined && BUILDER_CLAUDE_CHECKED_VERSIONS.has(version)
+    ? undefined
+    : `Factory builder started on Claude Code ${version ?? "(unknown version)"}, whose builder switches (no background tasks, cron, workflows or worktree hooks) were not checked for this version.`;
+
+/**
+ * Claude Code switches for a builder: no background Bash, Agent or MCP task (and no automatic
+ * backgrounding of a long command), no cron, no workflows, no background memory writes.
+ */
+export const BUILDER_CLAUDE_ENV: Readonly<Record<string, string>> = {
+  CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+  CLAUDE_CODE_DISABLE_CRON: "1",
+  CLAUDE_CODE_DISABLE_WORKFLOWS: "1",
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+  CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND: "1",
+};
+
+/**
+ * Codex config a builder runs with whatever the user's config.toml says: no native subagents
+ * (their turns land on child threads no dispatch prices), no background memory model calls, no
+ * hooks, goals, plugins or apps, and no hosted image generation.
+ */
+export const BUILDER_CODEX_CONFIG: Readonly<Record<string, boolean>> = {
+  "features.multi_agent": false,
+  "features.multi_agent_v2": false,
+  // Catalog models declaring multi_agent_version still get agent tools without this.
+  "agents.enabled": false,
+  "features.memories": false,
+  "features.hooks": false,
+  "features.goals": false,
+  "features.plugins": false,
+  "features.apps": false,
+  "features.image_generation": false,
+};
+
+const REPO_INSTRUCTION_FILES = ["CLAUDE.md", ".claude/CLAUDE.md"];
+const MAX_INSTRUCTION_CHARS = 64 * 1024;
+
+/**
+ * A Claude builder loads no settings from its worktree, which it can write for its next turn, and
+ * Claude Code reads CLAUDE.md only with project settings. So T3 passes the repo's CLAUDE.md itself,
+ * with whole-line `@path` imports that resolve inside the worktree; nested and rule files are not.
+ */
+export const readBuilderRepoInstructions = Effect.fn("readBuilderRepoInstructions")(
+  function* (input: {
+    readonly cwd: string | null;
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly path: Path.Path;
+  }) {
+    const { fileSystem, path } = input;
+    if (input.cwd === null) return undefined;
+    const root = yield* fileSystem.realPath(input.cwd).pipe(Effect.orElseSucceed(() => null));
+    if (root === null) return undefined;
+    const readInside = Effect.fnUntraced(function* (relative: string) {
+      const real = yield* fileSystem
+        .realPath(path.resolve(root, relative))
+        .pipe(Effect.orElseSucceed(() => null));
+      if (real === null || !real.startsWith(root + path.sep)) return null;
+      const text = yield* fileSystem.readFileString(real).pipe(Effect.orElseSucceed(() => null));
+      return text === null ? null : text.slice(0, MAX_INSTRUCTION_CHARS);
+    });
+    const sections: Array<string> = [];
+    for (const file of REPO_INSTRUCTION_FILES) {
+      const text = yield* readInside(file);
+      if (text === null) continue;
+      const lines: Array<string> = [];
+      for (const line of text.split("\n")) {
+        const target = /^@([^\s~]\S*)\s*$/.exec(line)?.[1];
+        const imported =
+          target === undefined ? null : yield* readInside(path.join(path.dirname(file), target));
+        lines.push(imported ?? line);
+      }
+      sections.push(`Contents of ${file} in this worktree:\n\n${lines.join("\n")}`);
+    }
+    return sections.length === 0 ? undefined : sections.join("\n\n");
+  },
+);
+
 /** The builder's base environment, before the provider instance's variables. */
 export const builderEnvironment = (host: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
   const environment: NodeJS.ProcessEnv = {};
@@ -62,6 +166,7 @@ export const builderEnvironment = (host: NodeJS.ProcessEnv): NodeJS.ProcessEnv =
     if (value !== undefined && BUILDER_ALLOWED_VARIABLES.has(name)) environment[name] = value;
   }
   environment.GIT_TERMINAL_PROMPT = "0";
+  environment.GIT_CONFIG_GLOBAL = "/dev/null";
   environment.GIT_CONFIG_NOSYSTEM = "1";
   environment.GIT_CONFIG_COUNT = String(BUILDER_GIT_CONFIG.length);
   BUILDER_GIT_CONFIG.forEach(([key, value], index) => {
@@ -89,16 +194,12 @@ const BUILDER_WITHHELD_MCP_CAPABILITIES: ReadonlySet<McpCapability> = new Set([
  * or settings, acts on another thread, or reaches the network from a page (`html_preview`, Sol S2).
  */
 export const BUILDER_MCP_TOOLS: ReadonlySet<string> = new Set([
-  // Its own work and its delegated children, which inherit the builder role.
+  // Its own work. No child threads: their turns have no dispatch, so no cap or price covers them.
   "orchestrator_capabilities",
-  "delegate_task",
   "task_status",
   "task_cancel",
   "t3_background_wait",
   "t3_submit_output",
-  // Top-level threads it starts are builders or do not start (Q7, Fable 18:47 UTC).
-  "create_threads",
-  "t3_thread_launch",
   // Reads.
   "t3_thread_read",
   "t3_thread_list",
@@ -137,11 +238,13 @@ export const builderMcpCapabilities = (
  * read other projects' credential files.
  */
 export const FactoryBuilderConfig = Schema.Struct({
-  runAsUser: Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-z_][a-z0-9_-]{0,31}$/))).pipe(
-    Schema.withDecodingDefault(Effect.succeed(null)),
-  ),
+  runAsUser: Schema.NullOr(
+    Schema.String.check(Schema.isPattern(/^(?!root$)[a-z_][a-z0-9_-]{0,31}$/)),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
 });
 export type FactoryBuilderConfig = typeof FactoryBuilderConfig.Type;
+
+const decodeBuilderConfig = Schema.decodeUnknownSync(FactoryBuilderConfig);
 
 // Set by sudo for the target user, so never carried over from the server's user.
 const TARGET_USER_VARIABLES: ReadonlySet<string> = new Set(["HOME", "USER", "LOGNAME", "SHELL"]);
@@ -162,11 +265,17 @@ export const builderLaunch = (
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv;
 } => {
-  if (config.runAsUser === null) return launch;
-  const carried = Object.keys(launch.env).filter((name) => !TARGET_USER_VARIABLES.has(name));
-  const env = Object.fromEntries(
-    Object.entries(launch.env).filter(([name]) => !TARGET_USER_VARIABLES.has(name)),
+  const { runAsUser } = decodeBuilderConfig(config);
+  // Instance settings are merged after builderEnvironment. Restore Git policy at spawn.
+  const isolated = Object.fromEntries(
+    Object.entries(launch.env).filter(([name]) => !/^(GIT_|SSH_|GH_|GITHUB_)/i.test(name)),
   );
+  Object.assign(isolated, builderEnvironment({}));
+  if (runAsUser === null) return { ...launch, env: isolated };
+  const env = Object.fromEntries(
+    Object.entries(isolated).filter(([name]) => !TARGET_USER_VARIABLES.has(name)),
+  );
+  const carried = Object.keys(env);
   return {
     // By absolute path: the launch environment's PATH must not choose what performs the switch.
     command: "/usr/bin/sudo",
@@ -174,7 +283,7 @@ export const builderLaunch = (
       "-n",
       "-H",
       "-u",
-      config.runAsUser,
+      runAsUser,
       ...(carried.length > 0 ? [`--preserve-env=${carried.toSorted().join(",")}`] : []),
       "--",
       launch.command,

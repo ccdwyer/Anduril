@@ -132,7 +132,7 @@ describe("C2-4 & C2-7 Bugsnag Intake Plugin", () => {
   });
 
   it.effect(
-    "rejects missing, malformed, and invalid Bugsnag-Integrity signatures and accepts valid sha256= and sha1= HMACs",
+    "rejects missing, malformed, and invalid Bugsnag-Integrity signatures and accepts only valid sha256= HMACs",
     () =>
       Effect.gen(function* () {
         const env = makeFakeC2Layer({
@@ -581,8 +581,38 @@ describe("C2-4 & C2-7 Bugsnag Intake Plugin", () => {
       }),
   );
 
+  it("resets pagination and watermarks when the configured project changes", async () => {
+    const requests: string[] = [];
+    const plugin = createBugsnagIntakePlugin({
+      fetch: async (input) => {
+        requests.push(String(input));
+        return jsonResponse([{ id: "123", updated_at: "2026-12-08T10:00:00Z" }], {
+          link: '<https://api.bugsnag.com/projects/old/errors?cursor=older>; rel="next"; results="true"; cursor="older"',
+        });
+      },
+    });
+    const poll = (project: string, cursorToken: string | null) =>
+      plugin.poll!({
+        installationId: "inst",
+        projectId: PROJECT_ID,
+        cursorToken,
+        maxItems: 10,
+        nowMs: BASE_NOW_MS,
+        config: { bugsnagProjectId: project },
+        secrets: { BUGSNAG_AUTH_TOKEN: BUGSNAG_FIXTURE_AUTH_TOKEN },
+      });
+    const first = await poll("old", null);
+    assert.isTrue(first.hasMore);
+    const next = await poll("new", first.nextCursorToken);
+    assert.include(requests[1]!, "/new/");
+    assert.notInclude(requests[1]!, "older");
+    assert.isFalse(next.hasMore);
+  });
+
   it("R2-S2-04, R2-S2-14, R2-S2-15: blocks SSRF hosts, caps 4 MiB body, supports documented Bugsnag webhook fields, and gives monotonic reopen keys", async () => {
     for (const blockedUrl of [
+      "https://vendor.test/api?token=injected",
+      "https://vendor.test/api#fragment",
       "https://localhost",
       "https://127.0.0.1",
       "https://169.254.169.254",

@@ -1,0 +1,126 @@
+# Run trusted workflow checks on a separate worker
+
+One coordinator runs the workflow interpreter and owns the queue. SQLite is the default. See [distributed architecture](distributed-architecture.md) for PostgreSQL cutover, identity, storage and recovery. Each worker initiates its own connections and executes only a locally installed action matching a pinned project, action ID, version and SHA-256. Trusted checks receive a Git revision and action identity. Codex actions also receive the rendered prompt. Operators can explicitly enable transfer of a single committed tree.
+
+## Configure a pilot
+
+1. Choose a side-effect-free trusted action with no arguments or working directory override. Commit it as an executable file in the project checkout and note its SHA-256, for example with `shasum -a 256 checks/verify`. Use a clean leased workspace descended from the request base. Preload the commit or configure snapshot transfer below.
+2. An administrator adds a route for the check to the `T3CODE_FACTORY_REMOTE_CHECKS` JSON array on the coordinator, keeping any existing routes, and restarts it. Use the example below with the real project ID, action, version, lowercase script digest and capability. Keep the coordinator’s state directory across restarts so its generated signing key persists, or use a server-only secret in `FACTORY_WORKER_SIGNING_SECRET`. Use the existing execution controls including `T3CODE_FACTORY_EXECUTION_ENABLED=1`. Then the server owner confirms the repository and base branch on the Board, opens **Connections → Workers**, enters the script’s path in the project checkout and chooses **Register check**. Factory registers only the committed, executable file whose bytes match the route’s SHA-256. A changed script needs a new digest in the route and a new registration. Registered checks apply to every project on the server, so only the server owner can register or remove them. To remove one, open **Registered checks**, choose **Remove…** and confirm. Its queued jobs in every project are cancelled and workers are no longer offered it. Running jobs finish. Known limit: there is one registry for the whole server, not one per project. Factory re-verifies the script in the checkout it was registered from before each run. If the project later points at another checkout, the check is refused until the server owner registers it again. Checks registered before this change have no recorded checkout. Routed runs refuse them with a message to register again and queue nothing, so remove each one marked **Register again** under **Registered checks** and register it again. If the check is already registered, **Connections → Workers → Prepare coordinator settings** builds the route: choose the check, then **Copy check entry** and verify the capability. If copying is blocked, select the displayed JSON and copy it manually.
+3. Give the worker a dedicated OS account or disposable isolated container, a clean private temporary directory, Git, the Node version used by your Factory checkout and a synchronized clock. Keep unrelated credentials and other projects out of the account. The file permission changes in the checkout are **not a sandbox**. Only use trusted tools and code. Worker receipts attest to what the enrolled worker reported.
+4. As a project owner or operator, open **Connections → Workers**. Choose **Add worker and copy command**. If Factory offers a choice of capabilities, select one the worker supports. Use the preconfigured option only with an approved local manifest. Paste the command in a terminal on the worker. The worker needs Node.js 20 or later and Git. If either is missing, the command says what to install before it spends the setup code. When Workers says you can run it from any directory, the command includes the local Factory script path. Otherwise, start in the Factory checkout. If the browser blocks copying, copy the displayed command manually. The command works once, for five minutes, for this project only. If you lose it or it expires before the worker first checks in, choose **Show a new command** on that worker; the old command stops working. A loopback address works on the coordinator machine only. Use a reachable HTTPS address for another machine. **Worker settings** lets you change the OS, capabilities and slots before adding a worker. Leave **Distributed checks only** selected for this queue. Keep one headless slot for the copied command. It runs one check at a time. For parallel checks, add another isolated worker. Changing dispatch requires a new enrollment.
+5. Save the restart command printed by the worker. On the coordinator machine, setup suggests the project checkout. On another machine, or if the suggested checkout lacks a matching executable, enter the absolute path to a local checkout of the same project. The worker offers only executable scripts that match the registered SHA-256. Press Enter with no path to cancel and use the saved restart command later. Review the displayed script, project, version and SHA-256. Approve only the executable you trust to run on project revisions. If several match, enter the number of the script you approve. You can correct an invalid number at the prompt or press Enter to cancel. The worker verifies its bytes, installs a private copy and saves its manifest under `~/.anduril-workers`. If you decline, use the restart command when ready. **Workers** updates automatically and shows **Ready** after the first healthy check-in. Open **Connections → Remote workflow checks** for the latest 100 jobs.
+
+Example coordinator route array
+
+```json
+[
+  {
+    "projectId": "demo",
+    "actionId": "check",
+    "version": 1,
+    "contentSha256": "<64 lowercase hex characters>",
+    "capability": "node.build"
+  }
+]
+```
+
+For a preconfigured worker, install the executable outside the checkout and save a manifest like this in `~/.anduril-workers/actions.json` (private directory, mode 0700), or set `FACTORY_WORKER_MANIFEST` to its absolute path before setup. This uses the local approvals and skips the prompt. If setup already exchanged the code but found no route, set `FACTORY_WORKER_MANIFEST` for the printed restart command and each later restart. This fallback only applies before you install a check. It must match the enrolled project.
+
+```json
+{
+  "actions": [
+    {
+      "projectId": "demo",
+      "actionId": "check",
+      "version": 1,
+      "contentSha256": "<same digest>",
+      "executable": "/opt/factory/checks/check",
+      "repository": "/srv/factory/demo"
+    }
+  ]
+}
+```
+
+Previously enrolled workers can keep using their existing service settings. Inject `FACTORY_WORKER_TOKEN` through the worker service's secret store. Never copy the server signing key to the worker. From the Factory checkout run
+
+```sh
+export FACTORY_COORDINATOR_URL=https://factory.example.org
+export FACTORY_WORKER_ID=demo-worker
+export FACTORY_WORKER_MANIFEST=/etc/factory/actions.json
+node scripts/factory/distributed/worker.mjs
+```
+
+Use an HTTPS origin without a path. Plain HTTP requires a literal loopback IP. Each process executes one job at a time. With `--once` the worker polls once and exits, including when idle. Check the recorded result to verify execution. The executable limit is 16 MiB. Combined stdout and stderr are limited to 64 KiB. Only the exit outcome and SHA-256 of stdout are returned.
+
+## Recovery and rollback
+
+- The workflow budget includes queue time. Supported durations range from 1 to 900 seconds and default to 120 seconds. Leases last up to 30 seconds and renew within the original deadline. Cancellation prevents new receipts. An already running process stops when it observes the lost lease or reaches its local deadline. Cancellation cannot undo earlier effects.
+- The coordinator checks for expiry every 15 seconds and during queue operations. Unclaimed jobs become cancelled. A lost running lease becomes indeterminate. Inspect the worker and reconcile any effects before deliberately starting a new run. Replaying the same run and step reuses its original job. There is no automatic second execution.
+- If a snapshot read or final receipt loses its connection or encounters a 502, 503 or 504 without a Retry-After header, the worker repeats that same request until the lease would lapse. If the lease lapses first, the worker reports the result as undelivered and the job ends indeterminate. The coordinator accepts only an identical result for the same lease. This retry never launches the action again. A worker restart does not retain an unacknowledged receipt.
+- In **Worker administration**, choose **Drain** to stop new assignments while current leases finish. An enrolled worker running continuously keeps polling during maintenance. Choose **Resume** to accept new assignments again, then verify the next check-in and job claim. If the process exited and you lost its restart command, run the command shown in **Workers** under the same worker account. On the coordinator machine an absolute script path works from any directory. Otherwise run `node scripts/factory/distributed/worker.mjs --list` in the Factory checkout. Match the worker name and ID to **Workers**, then run its printed command. Listing local profiles works offline and does not start a worker. A worker's credential lapses after 30 days without a check-in. The worker then reports that the coordinator no longer accepts its credential. Remove it and add it again.
+- Choose **Remove…** and confirm **Remove worker** to revoke access across all projects. The reason is optional. Running jobs stop when they observe the lost lease. Removal cannot be undone. Add a new worker to reconnect the machine.
+- The history row shows **Wipe requested** until the worker reports cleanup. **Wipe confirmed by the worker** is the worker’s report. The distributed script removes its temporary job checkouts, private worker profile and any check it installed. It also checks its private temporary directory for checkouts left by an interrupted run. Older profiles without this directory need manual verification. It keeps the original repository, operator-supplied manifests and separate provider accounts. If the worker was stopped when you removed it, reconnect the machine and use `--list` as above. Run the saved restart command for the removed worker ID. It can finish cleanup and report back without regaining access. If confirmation still fails or takes over a minute, inspect the host for remaining temporary checkouts and worker credentials. A worker started from service settings reports its removal but cannot delete the credential it was given, so its row reads **Wipe could not be confirmed**: remove `FACTORY_WORKER_TOKEN` from the service settings and stop the service. Rotate any exposed secrets.
+- Removing a route affects future runs and does not cancel queued jobs. Resolve existing jobs before removing routes. An already dispatched step cannot silently switch to local execution.
+- Back up the authoritative queue with the coordinator state and any snapshot objects. A worker can reconnect after a short outage, but downtime longer than a lease can leave a result indeterminate. Restarting the coordinator preserves the job record. Resuming the workflow still depends on the interpreter replaying its checkpoint.
+
+## Optional Codex reviews
+
+A project can send new `reviewer` workflow turns to a separate POSIX worker. Builders and ordinary trusted checks keep their own execution paths. **Review returned** means the worker delivered a response. The workflow still validates that response and handles its approval gates.
+
+Use this only for a trusted repository with a dedicated worker identity. A project-level Codex login cannot satisfy per-member provider assignment. When `T3CODE_FACTORY_MEMBER_PROVIDERS` is configured, Factory refuses new remote reviews. It also refuses continuations, including a repair turn that would need to reuse a remote thread. Select a model supported by the installed CLI and by the coordinator's pricing table.
+
+1. Enroll a separate **Distributed checks only** worker with exactly one project grant. Run it under an isolated OS account or disposable VM with no unrelated secrets. Keep a separate authenticated Codex home outside the repository with mode `0700`. Use a native Codex executable, up to 512 MiB, and calculate its SHA-256 with `shasum -a 256 /opt/factory/bin/codex`. Pin the native binary itself. A package manager launcher can depend on files that are absent after staging.
+2. Set the coordinator variable `T3CODE_FACTORY_REMOTE_REVIEWS` to the following JSON array with your actual IDs, digest, model and capability. Restart Factory. Each project and each worker may appear only once. Leave the variable unset to keep local routing. Malformed configuration blocks new reviews.
+
+```json
+[
+  {
+    "projectId": "demo",
+    "workerId": "demo-review",
+    "model": "gpt-5.3-codex",
+    "capability": "node.build",
+    "contentSha256": "<native Codex executable SHA-256>"
+  }
+]
+```
+
+3. Give the worker a manifest containing **only** the following entry. Set the worker ID and token from this enrollment and launch the same worker command as above.
+
+```json
+{
+  "actions": [
+    {
+      "projectId": "demo",
+      "actionId": "review.codex",
+      "version": 1,
+      "model": "gpt-5.3-codex",
+      "contentSha256": "<same native executable SHA-256>",
+      "executable": "/opt/factory/bin/codex",
+      "repository": "/srv/factory/demo",
+      "codexHome": "/srv/factory/reviewer-home"
+    }
+  ]
+}
+```
+
+4. Run a reviewer step with a clean committed workspace, the pinned Codex model and a prompt of at most 32,000 characters. Keep the commit available in the worker's repository. The CLI receives the rendered prompt on stdin and runs in ephemeral read-only mode. Its provider account can incur charges. The agent may read repository contents and send context to the model provider. Review repository access and data handling before enabling this.
+
+The coordinator stores the prompt in the active queue database until the job reaches a terminal state. It then clears the prompt field and retains the input digest. This is logical deletion. Backups and database journals can retain earlier data. A successful review stores up to 16,000 characters of final text and measured token counts for workflow replay and billing. Protect the database and backups accordingly. The project job list exposes neither prompt nor response text.
+
+If the worker disappears after pickup, the coordinator keeps the budget reservation open when it cannot confirm usage. Reconcile the provider charge and workflow state before starting another attempt. Removing the route does not cancel queued work. Previously accepted reviews can still be read back without a second launch or debit.
+
+## Optional Codex builders
+
+Use the reviewer setup above with a separate single-project enrollment, separate private Codex home and unique worker ID. Set `T3CODE_FACTORY_REMOTE_BUILDERS` to the same route format with the builder worker ID. Set the sole worker action to `build.codex`, version 1. Use a dedicated POSIX worker and trusted code. Keep the reviewer separate. Project credentials cannot substitute for member-specific provider assignments.
+
+The native CLI gets workspace write access to its disposable checkout. The coordinator accepts a bounded UTF-8 Git patch up to 256 KiB. Binary changes, unsafe paths and unsupported file types require manual review. Factory rechecks the leased linked worktree and base before creating a candidate on a private Factory branch. A returned patch does not approve, merge or publish the candidate. If interrupted during application, inspect the lease, worktree, lock and candidate commit before reconciling. Do not force a retry or remove an active lock.
+
+## Transfer the pinned revision
+
+Set `"syncFromCoordinator": true` on the coordinator route and `"syncFrom": "coordinator"` on the corresponding worker action. Keep the worker's repository path configured. The snapshot includes the commit and its full tracked tree, including any committed secrets. It excludes parent history, other refs, local settings and untracked files. Submodules, packs larger than 16 MiB and trees that check out to more than 256 MiB require a separately provisioned repository. A worker that receives a snapshot it cannot verify, one over these limits or none at all runs nothing. The job ends indeterminate and names the reason. A worker can also use a trusted local mirror or HTTPS Git source in `syncFrom`. Avoid credentials in URLs. Snapshot delivery requires a current matching worker lease even when object storage is configured.
+
+A refused snapshot is not a failed check, and retrying the step rereads the same job. Fix the cause, then start a new run:
+
+- **Integrity check failed.** On the coordinator, run `git -C <project checkout> fsck --full` and `git -C <project checkout> cat-file -e <revision>^{commit}`. Compare `git --version` on the coordinator and the worker after either was upgraded, and check free disk space in the worker's temporary directory. Check that nothing between them rewrites response bodies.
+- **More than 256 MiB.** A new run fails the same way. Point the worker action's `syncFrom` at a provisioned local mirror or HTTPS source, or remove large files from the tree.
+- **No snapshot for this job.** The coordinator staged none because its route lacks `"syncFromCoordinator": true` while the worker action uses `"syncFrom": "coordinator"`. Make the two match, then start a new run. Until then every run fails this way.

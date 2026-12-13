@@ -27,7 +27,9 @@ import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import type { AuthenticatedSession } from "../../../auth/EnvironmentAuth.ts";
 
-export type LiveViewingRpcSession = Pick<AuthenticatedSession, "scopes" | "subject">;
+// Paired browsers share a credential class but have distinct per-session principal bindings.
+export type LiveViewingRpcSession = Pick<AuthenticatedSession, "scopes" | "subject"> &
+  Partial<Pick<AuthenticatedSession, "sessionId">>;
 
 /**
  * Single WS RPC gateway for all 8 Optional Release · Live Viewing methods (`factory.liveViewing.*`),

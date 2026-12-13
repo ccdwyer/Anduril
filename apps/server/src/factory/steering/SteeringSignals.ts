@@ -24,7 +24,7 @@ interface SteerUpdate {
 }
 
 /**
- * The provider event ingestor reports each steer update here. Stock (no factory) does nothing; a
+ * The ingestor reports native receipts after validating the committed steer and its recipient. Stock (no factory) does nothing; a
  * failure here never fails ingestion.
  */
 export class FactorySteerSignals extends Context.Reference<{
@@ -104,7 +104,20 @@ const record = Effect.fn("SteeringSignals.record")(function* (
   observation: SteerObservation,
 ) {
   const observedAtMs = yield* Clock.currentTimeMillis;
-  yield* Ref.update(receipts.pending, (pending) => [...pending, { ...observation, observedAtMs }]);
+  // Replays wake a failed hand-off without moving its first observed time or queuing a second copy.
+  yield* Ref.update(receipts.pending, (pending) =>
+    observation.kind === "receipt" &&
+    pending.some(
+      (entry) =>
+        entry.kind === "receipt" &&
+        entry.level === observation.level &&
+        entry.providerTurnId === observation.providerTurnId &&
+        entry.deliveryId === observation.deliveryId &&
+        entry.commandId === observation.commandId,
+    )
+      ? pending
+      : [...pending, { ...observation, observedAtMs }],
+  );
   yield* Queue.offer(receipts.wake, undefined);
 });
 

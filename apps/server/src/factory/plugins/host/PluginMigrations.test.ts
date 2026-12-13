@@ -17,7 +17,11 @@ it.effect(
       assert.isTrue(yield* hasPendingFactoryPluginMigrations());
 
       const applied = yield* runFactoryPluginMigrations();
-      assert.deepStrictEqual(applied, [[1, "FactoryPlugins"]]);
+      assert.deepStrictEqual(applied, [
+        [1, "FactoryPlugins"],
+        [2, "PluginBindingReview"],
+        [3, "CandidateVerifierPresets"],
+      ]);
       assert.isFalse(yield* hasPendingFactoryPluginMigrations());
 
       const badKind = yield* Effect.exit(sql`

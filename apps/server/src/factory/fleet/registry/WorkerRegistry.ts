@@ -28,6 +28,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import {
   WorkerRegistryError,
   WorkerRegistryPort,
+  effectiveWorkerProjects,
+  workerPoolHealth,
   type IssuedWorkerCredential,
   type WorkerWorkspaceWipeRecord,
 } from "../../c1/ports/WorkerRegistryPort.ts";
@@ -41,6 +43,8 @@ export const WORKER_REVOCATION_AUDIT_NOTE =
   "Worker revoked immediately: future check-ins, leases, credential minting, and artifact/checkpoint reads are denied. Bytes already downloaded to the host prior to revocation cannot be cryptographically recalled; workspace teardown/wipe directive has been recorded.";
 
 const DEFAULT_SHORT_LIVED_TTL_MS = 300_000;
+const SETUP_TTL_MS = 5 * 60_000;
+const newSetupCode = () => "fws1_" + NodeCrypto.randomBytes(32).toString("base64url");
 const DEFAULT_ENROLLMENT_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
 const TOKEN_VERSION_PREFIX = "fwt1";
 
@@ -69,6 +73,10 @@ type SignedTokenPayload = typeof SignedTokenPayload.Type;
 
 const decodeSignedTokenPayload = Schema.decodeUnknownSync(SignedTokenPayload);
 const isWorkerRegistryError = Schema.is(WorkerRegistryError);
+// Distributed workers send their queue identity as a single URL path segment.
+const decodeDistributedWorkerId = Schema.decodeUnknownEffect(
+  WorkerId.check(Schema.isMaxLength(512), Schema.isPattern(/^(?!\.{1,2}$)[^\p{Cc}\s\\/]+$/u)),
+);
 
 export interface WorkerRegistryOptions {
   /** Optional HMAC-SHA256 signing secret for enrollment & short-lived worker tokens. */
@@ -105,13 +113,39 @@ export interface ConfirmWorkspaceWipeInput {
 export class WorkerRegistryAdmin extends Context.Service<
   WorkerRegistryAdmin,
   {
+    readonly exchangeSetupCode: (
+      workerId: WorkerId,
+      projectId: ProjectId,
+      code: string,
+    ) => Effect.Effect<RotatedWorkerCredential, WorkerRegistryError>;
+    /** Validates a setup code without spending it. */
+    readonly checkSetupCode: (
+      workerId: WorkerId,
+      projectId: ProjectId,
+      code: string,
+    ) => Effect.Effect<WorkerDescriptor, WorkerRegistryError>;
+    /** Replaces an unspent setup code, so a lost command needs no new worker. */
+    readonly reissueSetupCode: (workerId: WorkerId) => Effect.Effect<
+      {
+        readonly worker: WorkerDescriptor;
+        readonly enrollmentToken: string;
+        readonly credentialId: WorkerCredentialId;
+        readonly setupExpiresAtMs: number;
+      },
+      WorkerRegistryError
+    >;
     readonly reactivateWorker: (
       workerId: WorkerId,
+      options?: { readonly onlyDraining: boolean },
     ) => Effect.Effect<WorkerDescriptor, WorkerRegistryError>;
     readonly rotateWorkerCredential: (
       workerId: WorkerId,
-      options?: { readonly nowMs?: number; readonly ttlMs?: number },
+      options?: { readonly nowMs?: number; readonly ttlMs?: number; readonly sliding?: boolean },
     ) => Effect.Effect<RotatedWorkerCredential, WorkerRegistryError>;
+    readonly authorizeWorkspaceWipe: (
+      workerId: WorkerId,
+      bearerToken: string,
+    ) => Effect.Effect<void, WorkerRegistryError>;
     readonly confirmWorkspaceWipe: (
       input: ConfirmWorkspaceWipeInput,
     ) => Effect.Effect<WorkerWorkspaceWipeRecord, WorkerRegistryError>;
@@ -168,6 +202,13 @@ interface WorkerRow {
   readonly last_check_in_at_ms: number | null;
   readonly clock_offset_ms: number | null;
   readonly clock_uncertainty_ms: number | null;
+  readonly health_note: string | null;
+  readonly setup_expires_at_ms?: number | null;
+  readonly setup_used_at_ms?: number | null;
+  readonly wipe_requested_at_ms?: number | null;
+  readonly wipe_confirmed_at_ms?: number | null;
+  readonly wipe_verified_clean?: number | null;
+  readonly last_lease_at_ms?: number | null;
 }
 
 interface CredentialRow {
@@ -256,10 +297,12 @@ const descriptorOfRow = (row: WorkerRow): WorkerDescriptor => ({
   hostName: TrimmedNonEmptyString.make(row.host_name),
   os: row.os,
   labels: decodeLabelsJson(row.labels_json),
-  allowedProjectIds:
+  allowedProjectIds: effectiveWorkerProjects(
+    row.isolation_mode,
     row.allowed_project_ids_json === null
       ? null
       : decodeAllowedProjectsJson(row.allowed_project_ids_json),
+  ),
   capabilities: decodeCapabilitiesJson(row.capabilities_json),
   interactiveSlotsTotal: row.interactive_slots_total,
   headlessSlotsTotal: row.headless_slots_total,
@@ -267,9 +310,37 @@ const descriptorOfRow = (row: WorkerRow): WorkerDescriptor => ({
   isolationMode: row.isolation_mode,
   enrolledAtMs: row.enrolled_at_ms,
   lastCheckInAtMs: row.last_check_in_at_ms,
+  ...(row.last_lease_at_ms == null ? {} : { lastLeaseAtMs: row.last_lease_at_ms }),
   clockOffsetMs: row.clock_offset_ms,
   clockUncertaintyMs: row.clock_uncertainty_ms,
+  ...workerPoolHealth(row.health_note),
+  ...(row.status !== "revoked" && row.setup_expires_at_ms != null
+    ? { setup: { expiresAtMs: row.setup_expires_at_ms, used: row.setup_used_at_ms != null } }
+    : {}),
+  ...(row.status === "revoked" && row.wipe_requested_at_ms != null
+    ? {
+        workspaceWipe: {
+          requestedAtMs: row.wipe_requested_at_ms,
+          verifiedClean: row.wipe_confirmed_at_ms == null ? null : row.wipe_verified_clean === 1,
+          ...(row.setup_expires_at_ms != null ? { setupCancelled: true } : {}),
+        },
+      }
+    : {}),
 });
+
+function validCapabilities(os: WorkerOs, tags: readonly string[]) {
+  return (
+    tags.length <= 64 &&
+    new Set(tags).size === tags.length &&
+    tags.every(
+      (tag) =>
+        /^[a-zA-Z0-9][a-zA-Z0-9._:+-]{0,95}$/.test(tag) &&
+        (!tag.startsWith("os.") || tag === `os.${os}`) &&
+        (os === "macos" || (tag !== "ios.simulator" && tag !== "xcode.build")) &&
+        (os !== "windows" || ["os.windows", "node.build", "browser.chromium"].includes(tag)),
+    )
+  );
+}
 
 const sanitizeLabels = (
   labels: Readonly<Record<string, string>> | undefined,
@@ -282,11 +353,18 @@ const sanitizeLabels = (
       for (const [key, value] of Object.entries(labels)) {
         const trimmedKey = key.trim();
         const trimmedValue = value.trim();
-        if (trimmedKey.length === 0 || trimmedValue.length === 0) {
+        if (
+          trimmedKey.length === 0 ||
+          trimmedValue.length === 0 ||
+          Object.hasOwn(sanitized, trimmedKey) ||
+          Object.hasOwn(Object.prototype, trimmedKey) ||
+          /[,=]/.test(trimmedKey) ||
+          trimmedValue.includes(",")
+        ) {
           throw new WorkerRegistryError({
             reason: "invalid_input",
             workerId,
-            message: `Worker label key and value must be non-empty (got "${key}"="${value}").`,
+            message: "Use unique, nonempty key=value labels without commas.",
           });
         }
         sanitized[trimmedKey] = TrimmedNonEmptyString.make(trimmedValue);
@@ -349,7 +427,7 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
         SELECT
           worker_id, host_name, os, labels_json, allowed_project_ids_json, capabilities_json,
           interactive_slots_total, headless_slots_total, status, isolation_mode,
-          enrolled_at_ms, last_check_in_at_ms, clock_offset_ms, clock_uncertainty_ms
+          enrolled_at_ms, last_check_in_at_ms, clock_offset_ms, clock_uncertainty_ms, health_note
         FROM factory_fleet_workers
         WHERE worker_id = ${workerId}
       `.pipe(Effect.map((rows) => rows[0]));
@@ -357,7 +435,6 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
   const verifyCredentialInDb = Effect.fn("WorkerRegistry.verifyCredentialInDb")(function* (
     workerId: WorkerId,
     bearerToken: string,
-    atMs: number,
     scope?: {
       readonly requiredKind?: "enrollment" | "short_lived";
       readonly projectId?: ProjectId;
@@ -413,13 +490,6 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
         message: `Invalid bearer token signature for worker ${workerId}.`,
       });
     }
-    if (parsed.payload.exp !== undefined && parsed.payload.exp <= atMs) {
-      return yield* new WorkerRegistryError({
-        reason: "invalid_token",
-        workerId,
-        message: `Bearer token for worker ${workerId} has expired.`,
-      });
-    }
     const tokenHash = sha256Hex(trimmedToken);
     const creds = yield* sql<CredentialRow>`
           SELECT
@@ -430,7 +500,13 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
             AND credential_id = ${parsed.payload.cid}
         `.pipe(Effect.mapError(mapStoreError("Lookup worker credential", workerId)));
     const cred = creds[0];
-    const credRevokedAllowed = scope?.allowRevoked === true && row.status === "revoked";
+    const credRevokedAllowed =
+      scope?.allowRevoked === true &&
+      row.status === "revoked" &&
+      (yield* sql`SELECT 1 FROM factory_fleet_wipe_credentials
+        WHERE worker_id = ${workerId} AND credential_id = ${parsed.payload.cid}`.pipe(
+        Effect.mapError(mapStoreError("Lookup wipe credential", workerId)),
+      )).length === 1;
     if (
       cred === undefined ||
       (cred.revoked_at_ms !== null && !credRevokedAllowed) ||
@@ -456,7 +532,11 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
         message: `Credential project scope mismatch for worker ${workerId}.`,
       });
     }
-    if (cred.expires_at_ms !== null && cred.expires_at_ms <= atMs) {
+    const atMs = yield* serverTimeMs();
+    if (
+      (parsed.payload.exp !== undefined && parsed.payload.exp <= atMs) ||
+      (cred.expires_at_ms !== null && cred.expires_at_ms <= atMs)
+    ) {
       return yield* new WorkerRegistryError({
         reason: "invalid_token",
         workerId,
@@ -512,6 +592,9 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
       const hostName = input.hostName.trim();
       if (
         hostName.length === 0 ||
+        hostName.length > 253 ||
+        input.interactiveSlotsTotal + input.headlessSlotsTotal > 1024 ||
+        input.interactiveSlotsTotal + input.headlessSlotsTotal === 0 ||
         !Number.isInteger(input.interactiveSlotsTotal) ||
         input.interactiveSlotsTotal < 0 ||
         !Number.isInteger(input.headlessSlotsTotal) ||
@@ -520,33 +603,78 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
         return yield* new WorkerRegistryError({
           reason: "invalid_input",
           ...(input.workerId === undefined ? {} : { workerId: input.workerId }),
-          message:
-            "Worker hostName must be non-empty and slot totals must be non-negative integers.",
+          message: "Use a host name up to 253 characters and 1–1024 total slots in whole numbers.",
         });
       }
       const workerId = input.workerId ?? WorkerId.make(`worker:${NodeCrypto.randomUUID()}`);
       const labels = yield* sanitizeLabels(input.labels, workerId);
-      const enrolledAtMs = yield* currentTimeMs(input.enrolledAtMs);
+      if (labels.dispatch === "distributed") {
+        yield* decodeDistributedWorkerId(workerId).pipe(
+          Effect.mapError(
+            (error) =>
+              new WorkerRegistryError({
+                reason: "invalid_input",
+                workerId,
+                message: error.message,
+              }),
+          ),
+        );
+      }
+      if (labels.dispatch === "distributed" && input.headlessSlotsTotal < 1) {
+        return yield* new WorkerRegistryError({
+          reason: "invalid_input",
+          workerId,
+          message: "Distributed checks require at least one headless slot.",
+        });
+      }
+      if (input.oneTimeSetup && input.allowedProjectIds?.length !== 1) {
+        return yield* new WorkerRegistryError({
+          reason: "invalid_input",
+          workerId,
+          message: "Worker setup requires one project.",
+        });
+      }
+      const enrolledAtMs = yield* currentTimeMs(
+        input.oneTimeSetup ? undefined : input.enrolledAtMs,
+      );
       const isolationMode: WorkerIsolationMode =
         input.isolationMode ?? "os_user_and_exclusive_slot";
       const allowedProjectIds =
         input.allowedProjectIds === undefined ? null : input.allowedProjectIds;
+      if (isolationMode === "one_worker_per_project" && allowedProjectIds?.length !== 1) {
+        return yield* new WorkerRegistryError({
+          reason: "invalid_input",
+          workerId,
+          message: "One worker per project",
+        });
+      }
+      if (!validCapabilities(input.os, input.capabilities)) {
+        return yield* new WorkerRegistryError({
+          reason: "invalid_input",
+          workerId,
+          message: "Invalid or incompatible worker capabilities.",
+        });
+      }
       const capabilities = [...input.capabilities];
 
       const credentialId = WorkerCredentialId.make(`wcred:${NodeCrypto.randomUUID()}`);
-      const enrollmentExpiresAtMs = enrolledAtMs + enrollmentTtlMs;
-      const enrollmentToken = signWorkerToken(
-        {
-          wid: workerId,
-          cid: credentialId,
-          kind: "enrollment",
-          kid: keyId,
-          iat: enrolledAtMs,
-          exp: enrollmentExpiresAtMs,
-          nonce: TrimmedNonEmptyString.make(NodeCrypto.randomBytes(16).toString("hex")),
-        },
-        signingSecret,
-      );
+      const enrollmentExpiresAtMs =
+        enrolledAtMs + (input.oneTimeSetup ? SETUP_TTL_MS : enrollmentTtlMs);
+      // Setup codes are opaque and cannot pass the signed credential check on worker routes.
+      const enrollmentToken = input.oneTimeSetup
+        ? newSetupCode()
+        : signWorkerToken(
+            {
+              wid: workerId,
+              cid: credentialId,
+              kind: "enrollment",
+              kid: keyId,
+              iat: enrolledAtMs,
+              exp: enrollmentExpiresAtMs,
+              nonce: TrimmedNonEmptyString.make(NodeCrypto.randomBytes(16).toString("hex")),
+            },
+            signingSecret,
+          );
       const tokenHash = sha256Hex(enrollmentToken);
 
       return yield* sql
@@ -583,7 +711,7 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
                   credential_id, worker_id, kind, project_id, token_sha256,
                   issued_at_ms, expires_at_ms, revoked_at_ms
                 ) VALUES (
-                  ${credentialId}, ${workerId}, ${"enrollment"}, ${null}, ${tokenHash},
+                  ${credentialId}, ${workerId}, ${"enrollment"}, ${input.oneTimeSetup ? (allowedProjectIds?.[0] ?? null) : null}, ${tokenHash},
                   ${enrolledAtMs}, ${enrollmentExpiresAtMs}, ${null}
                 )
               `;
@@ -604,7 +732,12 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
               clockOffsetMs: null,
               clockUncertaintyMs: null,
             };
-            return { worker, enrollmentToken, credentialId };
+            return {
+              worker,
+              enrollmentToken,
+              credentialId,
+              ...(input.oneTimeSetup ? { setupExpiresAtMs: enrollmentExpiresAtMs } : {}),
+            };
           }),
         )
         .pipe(Effect.mapError(mapStoreError("Enroll worker", workerId)));
@@ -614,17 +747,20 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
   const checkIn: WorkerRegistryPort["Service"]["checkIn"] = Effect.fn("WorkerRegistry.checkIn")(
     function* (input) {
       // Always use server clock for check-in timestamps and serverTimeMs (never trust worker clock).
-      const checkedInAtMs = yield* serverTimeMs();
-      const authenticated = yield* verifyCredentialInDb(
-        input.workerId,
-        input.bearerToken,
-        checkedInAtMs,
-        { requiredKind: "enrollment" },
-      );
-
       return yield* sql
         .withTransaction(
           Effect.gen(function* () {
+            const authenticated = yield* verifyCredentialInDb(input.workerId, input.bearerToken, {
+              requiredKind: "enrollment",
+            });
+            const checkedInAtMs = yield* serverTimeMs();
+            const token = parseSignedWorkerToken(input.bearerToken.trim());
+            if (token !== null && token.payload.exp === undefined) {
+              yield* sql`UPDATE factory_fleet_worker_credentials
+                SET expires_at_ms = ${checkedInAtMs + enrollmentTtlMs}
+                WHERE credential_id = ${token.payload.cid} AND expires_at_ms IS NOT NULL`;
+            }
+
             // Operator-set capabilities are authoritative; worker check-ins cannot overwrite them.
             const nextClockOffset =
               input.clockOffsetMs !== undefined ? input.clockOffsetMs : authenticated.clockOffsetMs;
@@ -639,7 +775,7 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
                   last_check_in_at_ms = ${checkedInAtMs},
                   clock_offset_ms = ${nextClockOffset},
                   clock_uncertainty_ms = ${nextClockUncertainty},
-                  health_note = ${input.healthNote ?? null}
+                  health_note = ${input.healthNote === undefined ? sql`health_note` : sql`${input.healthNote}`}
                 WHERE worker_id = ${input.workerId}
               `;
 
@@ -697,6 +833,43 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
               message: `Cannot update labels on revoked worker ${input.workerId}.`,
             });
           }
+          // A live lease in either scheduler must never become capacity in the other.
+          if (
+            (decodeLabelsJson(existing.labels_json).dispatch === "distributed") !==
+            (sanitizedLabels.dispatch === "distributed")
+          ) {
+            return yield* new WorkerRegistryError({
+              reason: "invalid_input",
+              workerId: input.workerId,
+              message: "Changing distributed dispatch requires a new worker enrollment.",
+            });
+          }
+          if (
+            input.capabilities !== undefined &&
+            !validCapabilities(existing.os, input.capabilities)
+          ) {
+            return yield* new WorkerRegistryError({
+              reason: "invalid_input",
+              workerId: input.workerId,
+              message: "Invalid or incompatible worker capabilities.",
+            });
+          }
+          if (
+            existing.isolation_mode === "one_worker_per_project" &&
+            input.allowedProjectIds !== undefined
+          ) {
+            const pinned = descriptorOfRow(existing).allowedProjectIds;
+            if (
+              input.allowedProjectIds?.length !== 1 ||
+              input.allowedProjectIds[0] !== pinned?.[0]
+            ) {
+              return yield* new WorkerRegistryError({
+                reason: "invalid_input",
+                workerId: input.workerId,
+                message: "One worker per project",
+              });
+            }
+          }
           const nextAllowedJson =
             input.allowedProjectIds === undefined
               ? existing.allowed_project_ids_json
@@ -717,6 +890,29 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
               WHERE worker_id = ${input.workerId}
             `;
 
+          // A later grant must not restore a lease that lost its project access.
+          if (nextAllowedJson !== null && nextAllowedJson !== existing.allowed_project_ids_json) {
+            const revokedAtMs = yield* serverTimeMs();
+            yield* sql`
+              UPDATE factory_fleet_leases SET active = 0, revoked_at_ms = ${revokedAtMs}
+              WHERE worker_id = ${input.workerId} AND active = 1
+                AND project_id NOT IN (SELECT value FROM json_each(${nextAllowedJson}))
+            `;
+            // A placement can lose its scope before a lease is attached, leaving no lease to reap.
+            const [slots] = yield* sql`
+              SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'factory_scheduler_slots'
+            `;
+            if (slots) {
+              yield* sql`
+                UPDATE factory_scheduler_slots
+                SET occupied_by_request_id = NULL, occupied_by_run_id = NULL,
+                    occupied_by_step_id = NULL, occupied_by_project_id = NULL,
+                    occupied_lease_id = NULL, assigned_at_ms = NULL
+                WHERE worker_id = ${input.workerId} AND occupied_by_request_id IS NOT NULL
+                  AND occupied_by_project_id NOT IN (SELECT value FROM json_each(${nextAllowedJson}))
+              `;
+            }
+          }
           const updated = yield* selectWorkerRow(input.workerId);
           return descriptorOfRow(updated ?? existing);
         }),
@@ -742,6 +938,13 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
                 reason: "worker_revoked",
                 workerId,
                 message: `Revoked worker ${workerId} cannot be drained.`,
+              });
+            }
+            if (existing.status === "offline") {
+              return yield* new WorkerRegistryError({
+                reason: "invalid_input",
+                workerId,
+                message: "An offline worker cannot be drained.",
               });
             }
             yield* sql`
@@ -781,6 +984,16 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
               });
             }
 
+            if (existing.status === "revoked") {
+              return yield* new WorkerRegistryError({
+                reason: "worker_revoked",
+                workerId,
+                message: "Worker already revoked.",
+              });
+            }
+            yield* sql`INSERT INTO factory_fleet_wipe_credentials (worker_id, credential_id)
+              SELECT worker_id, credential_id FROM factory_fleet_worker_credentials
+              WHERE worker_id = ${workerId} AND kind = 'enrollment' AND revoked_at_ms IS NULL`;
             yield* sql`
                 UPDATE factory_fleet_workers
                 SET status = ${"revoked"}
@@ -799,10 +1012,6 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
                 ) VALUES (
                   ${workerId}, ${trimmedReason}, ${WORKER_REVOCATION_AUDIT_NOTE}, ${atMs}, ${atMs}
                 )
-                ON CONFLICT(worker_id) DO UPDATE SET
-                  reason = excluded.reason,
-                  audit_note = excluded.audit_note,
-                  wipe_requested_at_ms = excluded.wipe_requested_at_ms
               `;
 
             const updated = yield* selectWorkerRow(workerId);
@@ -876,11 +1085,23 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
   )(function* (filter) {
     const rows = yield* sql<WorkerRow>`
         SELECT
-          worker_id, host_name, os, labels_json, allowed_project_ids_json, capabilities_json,
+          factory_fleet_workers.worker_id, host_name, os, labels_json, allowed_project_ids_json, capabilities_json,
           interactive_slots_total, headless_slots_total, status, isolation_mode,
-          enrolled_at_ms, last_check_in_at_ms, clock_offset_ms, clock_uncertainty_ms
-        FROM factory_fleet_workers
-        ORDER BY enrolled_at_ms ASC, worker_id ASC
+          enrolled_at_ms, last_check_in_at_ms, clock_offset_ms, clock_uncertainty_ms, health_note,
+          wipe_requested_at_ms, wipe_confirmed_at_ms, wipe_verified_clean,
+          setup.expires_at_ms AS setup_expires_at_ms, setup.revoked_at_ms AS setup_used_at_ms,
+          (SELECT MAX(acquired_at_ms) FROM factory_fleet_leases lease
+            WHERE lease.worker_id = factory_fleet_workers.worker_id) AS last_lease_at_ms
+        FROM factory_fleet_workers LEFT JOIN factory_fleet_revocations USING (worker_id)
+        LEFT JOIN factory_fleet_worker_credentials setup
+          ON setup.worker_id = factory_fleet_workers.worker_id
+          AND last_check_in_at_ms IS NULL
+          AND setup.kind = 'enrollment' AND setup.project_id IS NOT NULL
+          AND (status <> 'revoked' OR NOT EXISTS (
+            SELECT 1 FROM factory_fleet_worker_credentials issued
+            WHERE issued.worker_id = setup.worker_id AND issued.credential_id <> setup.credential_id
+          ))
+        ORDER BY enrolled_at_ms ASC, factory_fleet_workers.worker_id ASC
       `.pipe(Effect.mapError(mapStoreError("List workers")));
 
     return rows.map(descriptorOfRow).filter((worker) => {
@@ -982,13 +1203,12 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
 
   const authenticateWorkerToken: WorkerRegistryPort["Service"]["authenticateWorkerToken"] =
     Effect.fn("WorkerRegistry.authenticateWorkerToken")(function* (workerId, bearerToken, scope) {
-      const atMs = yield* serverTimeMs();
-      return yield* verifyCredentialInDb(workerId, bearerToken, atMs, scope);
+      return yield* verifyCredentialInDb(workerId, bearerToken, scope);
     });
 
   const reactivateWorker: WorkerRegistryAdmin["Service"]["reactivateWorker"] = Effect.fn(
     "WorkerRegistry.reactivateWorker",
-  )(function* (workerId) {
+  )(function* (workerId, options) {
     return yield* sql
       .withTransaction(
         Effect.gen(function* () {
@@ -1005,6 +1225,13 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
               reason: "worker_revoked",
               workerId,
               message: `Revoked worker ${workerId} cannot be reactivated.`,
+            });
+          }
+          if (options?.onlyDraining && existing.status !== "draining") {
+            return yield* new WorkerRegistryError({
+              reason: "invalid_input",
+              workerId,
+              message: "Only a paused worker can resume.",
             });
           }
           yield* sql`
@@ -1067,7 +1294,8 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
                 kind: "enrollment",
                 kid: keyId,
                 iat: issuedAtMs,
-                exp: expiresAtMs,
+                // A sliding credential's expiry lives only in SQLite so check-ins can extend it.
+                ...(rotateOptions?.sliding ? {} : { exp: expiresAtMs }),
                 nonce: TrimmedNonEmptyString.make(NodeCrypto.randomBytes(16).toString("hex")),
               },
               signingSecret,
@@ -1094,85 +1322,126 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
         .pipe(Effect.mapError(mapStoreError("Rotate worker credential", workerId)));
     });
 
-  // R2-S2-01 item 5: Allow a revoked worker to authenticate with its validly signed (now-revoked)
-  // enrollment token solely to report workspace wipe completion so `wipePending` can clear.
+  const exchangeSetupCode: WorkerRegistryAdmin["Service"]["exchangeSetupCode"] = Effect.fn(
+    "WorkerRegistry.exchangeSetupCode",
+  )(function* (workerId, projectId, code) {
+    const invalid = new WorkerRegistryError({
+      reason: "invalid_token",
+      workerId,
+      message: "Worker setup is no longer valid.",
+    });
+    if (!/^fws1_[A-Za-z0-9_-]{43}$/.test(code)) return yield* invalid;
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          // Claim the digest before issuing a bearer. A failed exchange rolls both writes back.
+          const claimed = yield* sql<{ readonly expires_at_ms: number }>`
+          UPDATE factory_fleet_worker_credentials SET revoked_at_ms = ${yield* serverTimeMs()}
+          WHERE worker_id = ${workerId} AND project_id = ${projectId}
+            AND kind = 'enrollment' AND token_sha256 = ${sha256Hex(code)}
+            AND revoked_at_ms IS NULL AND expires_at_ms IS NOT NULL
+          RETURNING expires_at_ms
+        `;
+          if (!claimed[0] || claimed[0].expires_at_ms <= (yield* serverTimeMs()))
+            return yield* invalid;
+          const row = yield* selectWorkerRow(workerId);
+          if (!row || row.status === "revoked") return yield* invalid;
+          const worker = descriptorOfRow(row);
+          if (worker.allowedProjectIds?.length !== 1 || worker.allowedProjectIds[0] !== projectId)
+            return yield* invalid;
+          return yield* rotateWorkerCredential(workerId, { sliding: true });
+        }),
+      )
+      .pipe(Effect.mapError(mapStoreError("Exchange worker setup code", workerId)));
+  });
+
+  const checkSetupCode: WorkerRegistryAdmin["Service"]["checkSetupCode"] = Effect.fn(
+    "WorkerRegistry.checkSetupCode",
+  )(function* (workerId, projectId, code) {
+    const invalid = new WorkerRegistryError({
+      reason: "invalid_token",
+      workerId,
+      message: "Worker setup is no longer valid.",
+    });
+    if (!/^fws1_[A-Za-z0-9_-]{43}$/.test(code)) return yield* invalid;
+    const now = yield* serverTimeMs();
+    const [unspent] = yield* sql<{ readonly worker_id: string }>`
+      SELECT worker_id FROM factory_fleet_worker_credentials
+      WHERE worker_id = ${workerId} AND project_id = ${projectId}
+        AND kind = 'enrollment' AND token_sha256 = ${sha256Hex(code)}
+        AND revoked_at_ms IS NULL AND expires_at_ms IS NOT NULL AND expires_at_ms > ${now}
+    `.pipe(Effect.mapError(mapStoreError("Check worker setup code", workerId)));
+    const row = unspent
+      ? yield* selectWorkerRow(workerId).pipe(
+          Effect.mapError(mapStoreError("Check worker setup code", workerId)),
+        )
+      : undefined;
+    if (!row || row.status === "revoked") return yield* invalid;
+    return descriptorOfRow(row);
+  });
+
+  const reissueSetupCode: WorkerRegistryAdmin["Service"]["reissueSetupCode"] = Effect.fn(
+    "WorkerRegistry.reissueSetupCode",
+  )(function* (workerId) {
+    const enrollmentToken = newSetupCode();
+    const issuedAtMs = yield* serverTimeMs();
+    const setupExpiresAtMs = issuedAtMs + SETUP_TTL_MS;
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          // Rewriting the one setup row keeps the worker listed once and makes the old code miss.
+          const [updated] = yield* sql<{ readonly credential_id: string }>`
+          UPDATE factory_fleet_worker_credentials
+          SET token_sha256 = ${sha256Hex(enrollmentToken)}, issued_at_ms = ${issuedAtMs},
+            expires_at_ms = ${setupExpiresAtMs}
+          WHERE worker_id = ${workerId} AND kind = 'enrollment' AND project_id IS NOT NULL
+            AND revoked_at_ms IS NULL
+            AND EXISTS (
+              SELECT 1 FROM factory_fleet_workers
+              WHERE worker_id = ${workerId} AND status <> 'revoked' AND last_check_in_at_ms IS NULL
+            )
+          RETURNING credential_id
+        `;
+          const row = updated ? yield* selectWorkerRow(workerId) : undefined;
+          if (!updated || !row)
+            return yield* new WorkerRegistryError({
+              reason: "invalid_input",
+              workerId,
+              message:
+                "Only a worker that has not used its setup command can get a new one. Remove it and add it again.",
+            });
+          const credentialId = WorkerCredentialId.make(updated.credential_id);
+          return { worker: descriptorOfRow(row), enrollmentToken, credentialId, setupExpiresAtMs };
+        }),
+      )
+      .pipe(Effect.mapError(mapStoreError("Reissue worker setup code", workerId)));
+  });
+
+  // Only the enrollment credential held at removal can receive or acknowledge a wipe.
+  const authorizeWorkspaceWipe: WorkerRegistryAdmin["Service"]["authorizeWorkspaceWipe"] =
+    Effect.fn("WorkerRegistry.authorizeWorkspaceWipe")(function* (workerId, bearerToken) {
+      const worker = yield* verifyCredentialInDb(workerId, bearerToken, {
+        requiredKind: "enrollment",
+        allowRevoked: true,
+      });
+      if (worker.status !== "revoked") {
+        return yield* new WorkerRegistryError({
+          reason: "invalid_input",
+          workerId,
+          message: "No wipe requested.",
+        });
+      }
+    });
+
   const confirmWorkspaceWipe: WorkerRegistryAdmin["Service"]["confirmWorkspaceWipe"] = Effect.fn(
     "WorkerRegistry.confirmWorkspaceWipe",
   )(function* (input) {
-    const atMs = yield* currentTimeMs(input.wipedAtMs);
-    const trimmedToken = input.bearerToken.trim();
-    const row = yield* selectWorkerRow(input.workerId).pipe(
-      Effect.mapError(mapStoreError("Lookup worker", input.workerId)),
-    );
-    if (row === undefined) {
-      return yield* new WorkerRegistryError({
-        reason: "not_found",
-        workerId: input.workerId,
-        message: `Worker ${input.workerId} not found.`,
-      });
-    }
-    if (trimmedToken.length === 0) {
-      return yield* new WorkerRegistryError({
-        reason: "invalid_token",
-        workerId: input.workerId,
-        message: `Missing bearer token for worker ${input.workerId}.`,
-      });
-    }
-    const parsed = parseSignedWorkerToken(trimmedToken);
-    if (
-      parsed === null ||
-      parsed.payload.wid !== input.workerId ||
-      parsed.payload.kind !== "enrollment" ||
-      parsed.payload.kid !== keyId
-    ) {
-      return yield* new WorkerRegistryError({
-        reason: "invalid_token",
-        workerId: input.workerId,
-        message: `Malformed or mismatched enrollment token for worker ${input.workerId}.`,
-      });
-    }
-    const expectedSig = hmacBase64Url(signingSecret, parsed.signingInput);
-    if (!timingSafeEqualString(parsed.signature, expectedSig)) {
-      return yield* new WorkerRegistryError({
-        reason: "invalid_token",
-        workerId: input.workerId,
-        message: `Invalid bearer token signature for worker ${input.workerId}.`,
-      });
-    }
-    if (parsed.payload.exp !== undefined && parsed.payload.exp <= atMs) {
-      return yield* new WorkerRegistryError({
-        reason: "invalid_token",
-        workerId: input.workerId,
-        message: `Bearer token for worker ${input.workerId} has expired.`,
-      });
-    }
-    const tokenHash = sha256Hex(trimmedToken);
-    const creds = yield* sql<CredentialRow>`
-        SELECT
-          credential_id, worker_id, kind, project_id, token_sha256,
-          issued_at_ms, expires_at_ms, revoked_at_ms
-        FROM factory_fleet_worker_credentials
-        WHERE worker_id = ${input.workerId}
-          AND credential_id = ${parsed.payload.cid}
-      `.pipe(Effect.mapError(mapStoreError("Lookup worker credential", input.workerId)));
-    const cred = creds[0];
-    if (
-      cred === undefined ||
-      cred.kind !== "enrollment" ||
-      !timingSafeEqualString(cred.token_sha256, tokenHash)
-    ) {
-      return yield* new WorkerRegistryError({
-        reason: "invalid_token",
-        workerId: input.workerId,
-        message: `Invalid enrollment credential for worker ${input.workerId}.`,
-      });
-    }
-
+    yield* authorizeWorkspaceWipe(input.workerId, input.bearerToken);
     return yield* recordWorkspaceWipe({
       workerId: input.workerId,
       verifiedClean: input.verifiedClean,
       ...(input.note === undefined ? {} : { note: input.note }),
-      wipedAtMs: atMs,
+      wipedAtMs: yield* serverTimeMs(),
     });
   });
 
@@ -1190,8 +1459,12 @@ const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistry
   });
 
   const adminService = WorkerRegistryAdmin.of({
+    exchangeSetupCode,
+    checkSetupCode,
+    reissueSetupCode,
     reactivateWorker,
     rotateWorkerCredential,
+    authorizeWorkspaceWipe,
     confirmWorkspaceWipe,
   });
 

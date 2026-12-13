@@ -16,6 +16,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -23,6 +24,7 @@ import * as Result from "effect/Result";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import { OrchestratorDispatchError } from "../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -31,6 +33,9 @@ import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistr
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 
 import { FactoryTurnHooks } from "../FactoryTurnHooks.ts";
+import { sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { continuationText } from "./SteeringDeliveredText.ts";
 import { SteeringDeliveryAdapter } from "./SteeringDeliveryAdapter.ts";
 import * as SteeringCoordinatorAdapter from "./SteeringCoordinatorAdapter.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
@@ -50,6 +55,8 @@ import * as SteeringRuntime from "./SteeringRuntime.ts";
 import * as FakeSteeringCoordinator from "./testing/FakeSteeringCoordinator.ts";
 import * as SteeringSignals from "./SteeringSignals.ts";
 import * as SteeringUpstreamDelivery from "./SteeringUpstreamDelivery.ts";
+import * as SteeringUpstreamTurnControl from "./SteeringUpstreamTurnControl.ts";
+import { SteeringTurnControl } from "./SteeringTurnControl.ts";
 
 const target = { threadId: ThreadId.make("thread:child"), runId: RunId.make("run:1") };
 const base = {
@@ -84,6 +91,7 @@ const fakeRouting = (calls: Array<unknown>, onAcknowledge: Effect.Effect<void> =
       attemptRegistered: () => Effect.void,
       settleEndedContinuations: () => Effect.succeed(0),
       carryReleased: () => Effect.succeed(0),
+      endDeadSessionTies: () => Effect.succeed(0),
     }),
   );
 };
@@ -308,20 +316,48 @@ it.effect("acknowledges only a native receipt, at the level each harness proves"
   }),
 );
 
+const seedCorrection = Effect.gen(function* () {
+  yield* runFactorySteeringMigrations();
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO factory_steering_commands
+    (command_id,payload_json,request_id,author,kind,step_id,seen_attempt_id,
+     expected_intent_revision,received_at,delivery_state,target_attempt_id)
+    VALUES ('command:a','{}',${base.requestId},'pm','steer',${base.stepId},${base.attemptId},
+      0,'now','routed',${base.attemptId})`;
+});
+
 it.effect("dispatches into the named turn on the run's own selection", () =>
   Effect.gen(function* () {
     const dispatched: Array<unknown> = [];
+    const projectId = ProjectId.make("project:original");
+    let threadProject = ProjectId.make("project:moved");
+    let archiveDuringLookup = false;
+    let archivedAt: DateTime.Utc | null = null;
+    let bound = true;
+    const roles = Layer.mock(ProjectRolePort, {
+      getProjectForRequest: () => (bound ? Effect.succeedSome(projectId) : Effect.succeedNone),
+      canAccessRequest: (actor, request, action) =>
+        Effect.succeed(actor === "pm" && request === base.requestId && action === "steer"),
+    });
     const runSelection = { instanceId: ProviderInstanceId.make("codex"), model: "run-model" };
     const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadShell: () => Effect.succeed({ projectId: threadProject } as never),
+      interruptThread: (input) =>
+        Effect.sync(() => void dispatched.push(input)).pipe(Effect.as({} as never)),
       getThreadRecords: () =>
         Effect.succeed({
+          thread: { projectId: threadProject, archivedAt },
           runs: [{ id: target.runId, providerInstanceId: "codex", modelSelection: runSelection }],
         } as never),
       dispatch: (command) =>
         Effect.sync(() => void dispatched.push(command)).pipe(Effect.as({} as never)),
     });
     const instances = Layer.mock(ProviderInstanceRegistry)({
-      getInstance: () => Effect.succeed({ driverKind: "codex" } as never),
+      getInstance: () =>
+        Effect.sync(() => {
+          if (archiveDuringLookup) archivedAt = DateTime.makeUnsafe(1);
+          return { driverKind: "codex" } as never;
+        }),
     });
     yield* Effect.gen(function* () {
       const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
@@ -335,13 +371,46 @@ it.effect("dispatches into the named turn on the run's own selection", () =>
         label: "Child",
       });
       const epoch = yield* coordinator.beginTurn(base.attemptId, "provider-turn:live");
+      yield* seedCorrection;
+      const turns = yield* SteeringTurnControl;
+      const interrupted = yield* turns.interrupt({ ...base, turnEpoch: epoch });
+      const moved = yield* delivery.deliver(deliver(epoch));
+      assert.isEmpty(dispatched, "a moved thread cannot receive a Stop or a correction");
+      assert.strictEqual(interrupted, "not_wanted");
+      assert.deepEqual(moved, { _tag: "Refused" });
+      threadProject = projectId;
+      bound = false;
+      assert.deepEqual(yield* delivery.deliver(deliver(epoch)), { _tag: "Refused" });
+      assert.strictEqual(yield* turns.interrupt({ ...base, turnEpoch: epoch }), "not_wanted");
+      assert.isEmpty(dispatched);
+      bound = true;
+      archiveDuringLookup = true;
+      assert.deepEqual(yield* delivery.deliver(deliver(epoch)), { _tag: "Refused" });
+      assert.isEmpty(dispatched);
+      archiveDuringLookup = false;
+      archivedAt = null;
+      assert.deepEqual(
+        yield* delivery.deliver({ ...deliver(epoch), requestId: FactoryRequestId.make("other") }),
+        { _tag: "Refused" },
+      );
+      assert.deepEqual(
+        yield* delivery.deliver({ ...deliver(epoch), stepId: FactoryStepId.make("step:other") }),
+        { _tag: "Refused" },
+      );
       assert.deepEqual(yield* delivery.deliver(deliver(epoch)), { _tag: "Pending" });
+      yield* coordinator.endTurn({
+        attemptId: base.attemptId,
+        turnEpoch: epoch,
+        reason: "completed",
+      });
+      yield* coordinator.beginTurn(base.attemptId, "provider-turn:new");
+      assert.deepEqual(yield* delivery.deliver(deliver(epoch)), { _tag: "Refused" });
     }).pipe(
       Effect.provide(
-        SteeringUpstreamDelivery.layer.pipe(
+        Layer.merge(SteeringUpstreamDelivery.layer, SteeringUpstreamTurnControl.layer).pipe(
           Layer.provideMerge(FactoryCoordinator.layer),
           Layer.provideMerge(Sqlite.layerMemory),
-          Layer.provide(Layer.merge(threads, instances)),
+          Layer.provide(Layer.mergeAll(threads, instances, roles)),
         ),
       ),
     );
@@ -362,7 +431,12 @@ it.effect("dispatches into the named turn on the run's own selection", () =>
 it.effect("a steer's dispatch error reads steered when upstream accepted it", () =>
   Effect.gen(function* () {
     const runSelection = { instanceId: ProviderInstanceId.make("codex"), model: "run-model" };
-    const deliverWith = (status: "accepted" | "rejected" | null) =>
+    const deliverWith = (
+      status: "accepted" | "rejected" | "replay" | null,
+      threadId = target.threadId,
+      runId = target.runId,
+      text = deliver(1).content,
+    ) =>
       Effect.gen(function* () {
         const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
         const delivery = yield* SteeringDeliveryAdapter;
@@ -384,8 +458,19 @@ it.effect("a steer's dispatch error reads steered when upstream accepted it", ()
             Layer.provide(
               Layer.mergeAll(
                 Layer.mock(ThreadManagement.ThreadManagementService)({
-                  getThreadRecords: () =>
+                  getThreadRecords: (_threadId, _fields, filter) =>
                     Effect.succeed({
+                      messages: [
+                        {
+                          id: filter?.messageIds?.[0],
+                          runId,
+                          threadId,
+                          text,
+                          role: "user",
+                          createdBy: "user",
+                          creationSource: "server",
+                        },
+                      ],
                       runs: [
                         {
                           id: target.runId,
@@ -395,23 +480,30 @@ it.effect("a steer's dispatch error reads steered when upstream accepted it", ()
                       ],
                     } as never),
                   dispatch: (command) =>
-                    Effect.fail(
-                      new OrchestratorDispatchError({
-                        commandId: command.commandId,
-                        commandType: command.type,
-                        cause: "completion delivery offer failed after commit",
-                      }),
-                    ),
+                    status === "replay"
+                      ? Effect.succeed({ replayed: true as const, sequence: 1, storedEvents: [] })
+                      : Effect.fail(
+                          new OrchestratorDispatchError({
+                            commandId: command.commandId,
+                            commandType: command.type,
+                            cause: "completion delivery offer failed after commit",
+                          }),
+                        ),
                 }),
                 Layer.mock(ProviderInstanceRegistry)({
                   getInstance: () => Effect.succeed({ driverKind: "codex" } as never),
                 }),
                 Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({
-                  getByCommandId: () =>
+                  getByCommandId: (commandId) =>
                     Effect.succeed(
                       status === null
                         ? Option.none()
-                        : Option.some({ status, threadId: target.threadId } as never),
+                        : Option.some({
+                            status: status === "replay" ? "accepted" : status,
+                            commandId,
+                            threadId,
+                            commandType: "message.dispatch",
+                          } as never),
                     ),
                 }),
               ),
@@ -419,23 +511,141 @@ it.effect("a steer's dispatch error reads steered when upstream accepted it", ()
           ),
         ),
       );
+    for (const unknown of [
+      deliverWith("accepted", ThreadId.make("wrong")),
+      deliverWith("accepted", target.threadId, RunId.make("wrong")),
+      deliverWith("accepted", target.threadId, target.runId, "A different instruction"),
+      deliverWith("replay", target.threadId, target.runId, "A different instruction"),
+      deliverWith(null),
+    ]) {
+      assert.strictEqual((yield* Effect.flip(unknown))._tag, "SteeringDeliveryError");
+    }
     const accepted = yield* deliverWith("accepted");
     assert.notStrictEqual(accepted._tag, "Refused");
+    assert.deepStrictEqual(yield* deliverWith("replay"), accepted);
     assert.deepEqual(yield* deliverWith("rejected"), { _tag: "Refused" });
-    assert.deepEqual(yield* deliverWith(null), { _tag: "Refused" });
   }),
+);
+
+it.effect("keeps a correction pending until its continuation and any restart have ended", () => {
+  const projectId = ProjectId.make("project:1");
+  const runId = RunId.make("run:continuation");
+  const continuation = { attemptId: base.attemptId, runId };
+  let state: "absent" | "restarting" | "ended" = "absent";
+  const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
+    getThreadRecords: () =>
+      Effect.succeed({
+        thread: { projectId },
+        runs: state === "absent" ? [] : [{ id: runId, status: "cancelled" }],
+      } as never),
+    waitForThread: (input) => {
+      assert.strictEqual(input.projectId, projectId);
+      assert.strictEqual(input.threadId, target.threadId);
+      assert.strictEqual(input.runId, runId);
+      return Effect.succeed({
+        threadId: target.threadId,
+        timedOut: state === "restarting",
+        run: state === "absent" ? null : { id: runId, status: "cancelled" },
+      } as never);
+    },
+  });
+  return Effect.gen(function* () {
+    const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+    const delivery = yield* SteeringDeliveryAdapter;
+    const ended = delivery.continuationEnded(continuation);
+    const unregistered = yield* ended;
+    yield* coordinator.registerAttempt({
+      ...base,
+      runId: FactoryRunId.make(target.runId),
+      parentStepId: null,
+      label: "Child",
+    });
+    const missing = yield* ended;
+    state = "restarting";
+    const restarting = yield* ended;
+    state = "ended";
+    assert.deepStrictEqual(
+      [unregistered, missing, restarting, yield* ended],
+      [false, false, false, true],
+    );
+  }).pipe(
+    Effect.provide(
+      SteeringUpstreamDelivery.layer.pipe(
+        Layer.provideMerge(FactoryCoordinator.layer),
+        Layer.provideMerge(Sqlite.layerMemory),
+        Layer.provide(Layer.merge(threads, Layer.mock(ProviderInstanceRegistry)({}))),
+      ),
+    ),
+  );
+});
+
+// RUN-04: what routing reads when a crash lost a Codex receipt kept only in memory.
+it.effect("reads a steer as recorded only from its completed message in that turn", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const delivery = yield* SteeringDeliveryAdapter;
+    const item = (deliveryId: string, status: string) => {
+      const messageId = factorySteerMessageId({ providerTurnId: "provider-turn:7", deliveryId });
+      return sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+        VALUES (${derive.userTurnItem({ messageId })}, 'thread:1', 1, 'user_message', ${status},
+          '2026-12-12T00:00:00.000Z', '{}')`;
+    };
+    yield* sql`INSERT INTO factory_turns (attempt_id, native_turn_ref, turn_epoch)
+      VALUES (${base.attemptId}, 'provider-turn:7', 7)`;
+    yield* item("command:a#1", "completed");
+    yield* item("command:a#2", "pending");
+    const recorded = (deliveryId: string, turnEpoch = 7) =>
+      delivery.steerRecorded!({ attemptId: base.attemptId, turnEpoch, deliveryId });
+    assert.deepStrictEqual(
+      [
+        yield* recorded("command:a#1"),
+        yield* recorded("command:a#2"),
+        yield* recorded("command:a#3"),
+        yield* recorded("command:a#1", 8),
+      ],
+      [true, false, false, false],
+    );
+  }).pipe(
+    Effect.provide(
+      SteeringUpstreamDelivery.layer.pipe(
+        Layer.provideMerge(FactoryCoordinator.layer),
+        Layer.provideMerge(Sqlite.layerMemory),
+        Layer.provide(
+          Layer.merge(
+            Layer.mock(ThreadManagement.ThreadManagementService)({}),
+            Layer.mock(ProviderInstanceRegistry)({}),
+          ),
+        ),
+      ),
+    ),
+  ),
 );
 
 it.effect("continues as a queued system run on the run's own selection, naming runs ahead", () =>
   Effect.gen(function* () {
     const sent: Array<unknown> = [];
+    let mismatched = false;
+    let replayedText: string | undefined;
     const runSelection = { instanceId: ProviderInstanceId.make("codex"), model: "run-model" };
     const projectId = ProjectId.make("project:1");
+    let movedDuringLookup = true;
+    let deleteDuringLookup = false;
+    let permitted = true;
+    let deletedAt: DateTime.Utc | null = null;
+    let threadProject = projectId;
+    const roles = Layer.mock(ProjectRolePort, {
+      getProjectForRequest: () => Effect.succeedSome(projectId),
+      canAccessRequest: (actor, request, action) =>
+        Effect.succeed(
+          permitted && actor === "pm" && request === base.requestId && action === "steer",
+        ),
+    });
     const runOf = (id: string, ordinal: number, status: string) => ({ id, ordinal, status });
     const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
       getThreadRecords: () =>
         Effect.succeed({
-          thread: { projectId },
+          thread: { projectId: threadProject, deletedAt },
           runs: [
             {
               ...runOf(target.runId, 1, "completed"),
@@ -450,14 +660,30 @@ it.effect("continues as a queued system run on the run's own selection, naming r
       sendToThread: (input) =>
         Effect.sync(() => {
           sent.push(input);
+          const run = {
+            ...runOf("run:continuation", 4, "queued"),
+            threadId: input.threadId,
+            userMessageId: mismatched ? "another-message" : input.messageId,
+          };
           return {
-            run: runOf("run:continuation", 4, "queued"),
+            run,
             projection: {
+              messages: [
+                {
+                  id: input.messageId,
+                  runId: run.id,
+                  threadId: input.threadId,
+                  role: "user",
+                  createdBy: input.createdBy,
+                  creationSource: input.creationSource,
+                  text: replayedText ?? input.text,
+                },
+              ],
               runs: [
                 runOf(target.runId, 1, "completed"),
                 runOf("run:waiting", 2, "queued"),
                 runOf("run:running", 3, "running"),
-                runOf("run:continuation", 4, "queued"),
+                run,
                 runOf("run:after", 5, "queued"),
               ],
             },
@@ -465,7 +691,12 @@ it.effect("continues as a queued system run on the run's own selection, naming r
         }),
     });
     const instances = Layer.mock(ProviderInstanceRegistry)({
-      getInstance: () => Effect.succeed({ driverKind: "codex" } as never),
+      getInstance: () =>
+        Effect.sync(() => {
+          if (movedDuringLookup) threadProject = ProjectId.make("project:moved");
+          if (deleteDuringLookup) deletedAt = DateTime.makeUnsafe(1);
+          return { driverKind: "codex" } as never;
+        }),
     });
     const result = yield* Effect.gen(function* () {
       const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
@@ -478,19 +709,64 @@ it.effect("continues as a queued system run on the run's own selection, naming r
         attemptId: base.attemptId,
         label: "Child",
       });
-      return yield* delivery.continueTurn({
+      yield* seedCorrection;
+      const send = delivery.continueTurn({
         ...base,
         fromTurnEpoch: 1,
         deliveries: [
           { commandId: CommandId.make("command:a"), deliveryId: "command:a#2", content: "Go." },
         ],
       });
+      assert.deepEqual(yield* send, { _tag: "Refused" });
+      assert.isEmpty(sent);
+      movedDuringLookup = false;
+      threadProject = projectId;
+      deleteDuringLookup = true;
+      assert.deepEqual(yield* send, { _tag: "Refused" });
+      assert.isEmpty(sent);
+      deleteDuringLookup = false;
+      deletedAt = null;
+      permitted = false;
+      assert.deepEqual(yield* send, { _tag: "Refused" });
+      assert.isEmpty(sent, "a queued correction must still have steering access");
+      permitted = true;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO factory_attempts
+        (attempt_id,request_id,run_id,step_id,lease_fence,active,label,updated_at)
+        VALUES ('earlier',${base.requestId},${target.runId},${base.stepId},1,0,'Earlier',1)`;
+      yield* sql`UPDATE factory_steering_commands SET target_attempt_id='earlier'`;
+      assert.deepEqual(yield* send, { _tag: "Refused" });
+      assert.isEmpty(sent, "another attempt on this run does not authorize the correction");
+      yield* sql`UPDATE factory_steering_commands SET target_attempt_id=${base.attemptId},
+        author='revoked',confirmed_by='pm'`;
+      yield* sql`INSERT INTO factory_steering_commands
+        (command_id,payload_json,request_id,author,kind,step_id,seen_attempt_id,
+         expected_intent_revision,received_at,delivery_state,target_attempt_id)
+        VALUES ('command:b','{}',${base.requestId},'revoked','queue',${base.stepId},${base.attemptId},
+          0,'now','routed',${base.attemptId})`;
+      const group = yield* delivery.continueTurn({
+        ...base,
+        fromTurnEpoch: 1,
+        deliveries: [
+          { commandId: CommandId.make("command:a"), deliveryId: "command:a#2", content: "Go." },
+          { commandId: CommandId.make("command:b"), deliveryId: "command:b#2", content: "Also." },
+        ],
+      });
+      assert.deepEqual(group, { _tag: "Refused" });
+      assert.isEmpty(sent);
+      const queued = yield* send;
+      replayedText = continuationText(["Previous correction."]);
+      assert.isTrue(yield* Effect.isFailure(send));
+      replayedText = undefined;
+      mismatched = true;
+      assert.isTrue(yield* Effect.isFailure(send));
+      return queued;
     }).pipe(
       Effect.provide(
         SteeringUpstreamDelivery.layer.pipe(
           Layer.provideMerge(FactoryCoordinator.layer),
           Layer.provideMerge(Sqlite.layerMemory),
-          Layer.provide(Layer.merge(threads, instances)),
+          Layer.provide(Layer.mergeAll(threads, instances, roles)),
         ),
       ),
     );
@@ -529,8 +805,24 @@ it.effect(
           Effect.succeed(
             (fields as ReadonlyArray<string>).includes("messages")
               ? {
-                  messages: [{ id: messageId, runId: "run:continuation" }],
-                  runs: [runOf("run:continuation", 4, "cancelled")],
+                  messages: [
+                    {
+                      id: messageId,
+                      runId: "run:continuation",
+                      text: continuationText(["Go."]),
+                      threadId: target.threadId,
+                      role: "user",
+                      createdBy: "system",
+                      creationSource: "server",
+                    },
+                  ],
+                  runs: [
+                    {
+                      ...runOf("run:continuation", 4, "cancelled"),
+                      threadId: target.threadId,
+                      userMessageId: messageId,
+                    },
+                  ],
                 }
               : {
                   thread: { projectId: ProjectId.make("project:1") },
@@ -723,6 +1015,7 @@ it.effect("applies the turn's receipt seen just before it ends ahead of that tur
       ({ receipt, endTurn }) =>
         Effect.gen(function* () {
           yield* receipt("provider-turn:live", "command:a#1");
+          yield* receipt("provider-turn:live", "command:a#1");
           return yield* endTurn("provider-turn:live");
         }),
       false,
@@ -774,6 +1067,7 @@ it.effect("leaves another turn's failing receipt to the worker, never this turn'
         attemptRegistered: () => Effect.void,
         settleEndedContinuations: () => Effect.succeed(0),
         carryReleased: () => Effect.succeed(0),
+        endDeadSessionTies: () => Effect.succeed(0),
       }),
     );
     const epoch = yield* withTurnHook(routing, ({ receipt, endTurn }) =>
@@ -826,6 +1120,7 @@ it.effect("keeps a receipt whose write failed, so its turn end applies it", () =
         attemptRegistered: () => Effect.void,
         settleEndedContinuations: () => Effect.succeed(0),
         carryReleased: () => Effect.succeed(0),
+        endDeadSessionTies: () => Effect.succeed(0),
       }),
     );
     const epoch = yield* withTurnHook(
@@ -943,25 +1238,50 @@ it.effect("asks upstream's command receipts what it holds of a continuation", ()
             return Effect.succeed(
               status === undefined
                 ? Option.none()
-                : Option.some({ status, threadId: target.threadId } as never),
+                : Option.some({
+                    status,
+                    commandId,
+                    commandType: "message.dispatch",
+                    threadId:
+                      commandId === CommandId.make(messageOf(5))
+                        ? ThreadId.make("other")
+                        : target.threadId,
+                  } as never),
             );
           }),
       });
     const runOf = (id: string, ordinal: number, status: string) => ({ id, ordinal, status });
     const upstream = Layer.merge(
       Layer.mock(ThreadManagement.ThreadManagementService)({
-        getThreadRecords: (_threadId, _fields, filter) =>
-          Effect.succeed({
-            messages:
-              filter?.messageIds?.[0] === messageOf(1)
-                ? [{ id: messageOf(1), runId: "run:continuation" }]
-                : [],
-            runs: [
-              runOf("run:done", 1, "completed"),
-              runOf("run:waiting", 2, "queued"),
-              runOf("run:continuation", 3, "queued"),
-              runOf("run:after", 4, "queued"),
-            ],
+        getThreadRecords: (threadId, _fields, filter) =>
+          Effect.sync(() => {
+            assert.strictEqual(threadId, target.threadId);
+            return {
+              messages:
+                filter?.messageIds?.[0] === messageOf(1) || filter?.messageIds?.[0] === messageOf(6)
+                  ? [
+                      {
+                        id: filter.messageIds[0],
+                        runId: "run:continuation",
+                        text: continuationText(["Go."]),
+                        threadId,
+                        role: "user",
+                        createdBy: "system",
+                        creationSource: "server",
+                      },
+                    ]
+                  : [],
+              runs: [
+                runOf("run:done", 1, "completed"),
+                runOf("run:waiting", 2, "queued"),
+                {
+                  ...runOf("run:continuation", 3, "queued"),
+                  threadId,
+                  userMessageId: messageOf(1),
+                },
+                runOf("run:after", 4, "queued"),
+              ],
+            };
           }) as never,
         sendToThread: () => Effect.die("never sends"),
       }),
@@ -970,13 +1290,27 @@ it.effect("asks upstream's command receipts what it holds of a continuation", ()
     const sentOn = (
       layer: Layer.Layer<CommandReceiptStore.CommandReceiptStoreV2> | Layer.Layer<never>,
       fromTurnEpoch: number,
+      content?: string,
     ) =>
-      Effect.flatMap(SteeringDeliveryAdapter, (delivery) =>
-        delivery.continuationSent({ attemptId: base.attemptId, fromTurnEpoch }),
-      ).pipe(
+      Effect.gen(function* () {
+        const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+        yield* coordinator.registerAttempt({
+          ...base,
+          runId: FactoryRunId.make(target.runId),
+          parentStepId: null,
+          label: "Child",
+        });
+        const delivery = yield* SteeringDeliveryAdapter;
+        return yield* delivery.continuationSent({
+          attemptId: base.attemptId,
+          fromTurnEpoch,
+          ...(content ? { textSha256: sha256Hex(continuationText([content])) } : {}),
+        });
+      }).pipe(
         Effect.result,
         Effect.provide(
           SteeringUpstreamDelivery.layer.pipe(
+            Layer.provideMerge(FactoryCoordinator.layer),
             Layer.provideMerge(Sqlite.layerMemory),
             Layer.provide(Layer.merge(upstream, layer)),
           ),
@@ -987,6 +1321,9 @@ it.effect("asks upstream's command receipts what it holds of a continuation", ()
       yield* sentOn(receipts("read"), 2),
       yield* sentOn(receipts("read"), 3),
       yield* sentOn(receipts("read"), 4),
+      yield* sentOn(receipts("read"), 5),
+      // A matching message points to a run started by another continuation.
+      yield* sentOn(receipts("read"), 6),
       yield* sentOn(receipts("error"), 1),
       // No receipt store: it cannot say, so it never guesses.
       yield* sentOn(Layer.empty, 1),
@@ -1004,9 +1341,13 @@ it.effect("asks upstream's command receipts what it holds of a continuation", ()
         "cannot answer",
         "cannot answer",
         "cannot answer",
+        "cannot answer",
+        "cannot answer",
       ],
     );
-    assert.deepStrictEqual(asked, [1, 2, 3, 4, 1].map(messageOf));
+    assert.deepStrictEqual(yield* sentOn(receipts("read"), 1, "Go."), answers[0]);
+    assert.isTrue(Result.isFailure(yield* sentOn(receipts("read"), 1, "Previous correction.")));
+    assert.deepStrictEqual(asked, [1, 2, 3, 4, 5, 6, 1, 1, 1].map(messageOf));
   }),
 );
 

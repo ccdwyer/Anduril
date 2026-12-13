@@ -133,3 +133,29 @@ export const UserId = Context.Reference<number | undefined>("@t3tools/shared/Hos
 });
 
 export const isWindows = Effect.map(Platform, (platform) => platform === "win32");
+
+// Compare case-insensitively even on Unix so overlays cannot reintroduce a
+// differently spelled credential when the eventual spawn happens on Windows.
+export function isFactoryServerOnlyKey(name: string): boolean {
+  const key = name.toUpperCase();
+  return (
+    /^(?:FACTORY_(?:LIVE_SFU_|SECRET_|INTAKE_)|T3_FACTORY_TENANT_SECRET_)/.test(key) ||
+    /^(?:FACTORY_WORKER_(?:SIGNING_SECRET|TOKEN)|T3_FACTORY_(?:VAULT_MASTER_KEY_HEX|AUDIT_HMAC_KEY|CREDENTIAL_FINGERPRINT_KEY))$/.test(
+      key,
+    ) ||
+    (key.startsWith("T3CODE_FACTORY_") &&
+      /_(?:TOKEN|SECRET|PASSWORD|KEY|OIDC|VAULT_KV_V2|SNAPSHOT_S3|NOTIFICATION_TARGETS_JSON|QUEUE_POSTGRES_URL|REDIS_URL|NATS_URL|LIVE_VIEWING_RELAY_URL)$/.test(
+        key,
+      ))
+  );
+}
+
+export function withoutFactorySecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  let safe = env;
+  for (const key of Object.keys(env)) {
+    if (!isFactoryServerOnlyKey(key)) continue;
+    if (safe === env) safe = { ...env };
+    delete safe[key];
+  }
+  return safe;
+}

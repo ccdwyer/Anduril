@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+
 export type IdeationStage =
   | "discuss"
   | "feasibility"
@@ -41,13 +43,13 @@ export interface IdeationDraftItem {
 }
 
 export const STAGE_LABELS: Readonly<Record<IdeationStage, string>> = {
-  discuss: "Understanding",
-  feasibility: "Feasibility report",
-  plan: "Plan",
-  draft: "Draft tickets",
-  spec_review: "Spec review",
-  revise: "Revised spec",
-  ready_for_build: "Ready for build",
+  discuss: msg("Understanding"),
+  feasibility: msg("Feasibility report"),
+  plan: msg("Plan"),
+  draft: msg("Draft tickets"),
+  spec_review: msg("Spec review"),
+  revise: msg("Revised spec"),
+  ready_for_build: msg("Ready for build"),
 };
 
 export const MODE_PROVENANCE_LABELS: Readonly<Record<AnsweredByMode, string>> = {

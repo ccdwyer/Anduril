@@ -27,6 +27,7 @@ import {
   type IntakePluginDefinition,
 } from "@t3tools/factory-intake-sdk";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
@@ -147,6 +148,20 @@ export const makeFakeIntakeStore = (options?: {
         });
       }
 
+      const cKey = cursorMapKey(input.projectId, pluginName);
+      const existingCursor = state.cursors.get(cKey);
+      if (
+        input.advanceCursor &&
+        ((input.expectedCursor !== undefined &&
+          !Equal.equals(existingCursor ?? null, input.expectedCursor)) ||
+          (input.expectedCursorToken !== undefined &&
+            (existingCursor?.cursorToken ?? null) !== input.expectedCursorToken))
+      ) {
+        return yield* new IntakeStoreError({
+          reason: "conflict",
+          message: "Intake cursor changed concurrently.",
+        });
+      }
       // Validate the full batch before mutating state so failures stay atomic.
       for (const item of input.items) {
         if (item.projectId !== input.projectId) {
@@ -259,8 +274,8 @@ export const makeFakeIntakeStore = (options?: {
         }
       }
 
-      const cKey = cursorMapKey(input.projectId, pluginName);
-      const existingCursor = state.cursors.get(cKey);
+      const expired =
+        input.advanceCursor && (existingCursor?.rateLimitResetAtMs ?? Infinity) <= nowMs;
       const cursor: IntakeCursorState = {
         projectId: input.projectId,
         pluginName: TrimmedNonEmptyString.make(pluginName),
@@ -270,11 +285,25 @@ export const makeFakeIntakeStore = (options?: {
             : (existingCursor?.cursorToken ?? null),
         lastPolledAtMs:
           input.advanceCursor === true ? nowMs : (existingCursor?.lastPolledAtMs ?? null),
-        rateLimitResetAtMs: existingCursor?.rateLimitResetAtMs ?? null,
-        backoffAttempt: existingCursor?.backoffAttempt ?? 0,
+        rateLimitResetAtMs:
+          input.rateLimitResetAtMs ??
+          (expired ? null : (existingCursor?.rateLimitResetAtMs ?? null)),
+        backoffAttempt:
+          (expired ? 0 : (existingCursor?.backoffAttempt ?? 0)) +
+          (input.rateLimitResetAtMs === undefined ? 0 : 1),
         enabled: input.enabled ?? existingCursor?.enabled ?? true,
       };
       state.cursors.set(cKey, cursor);
+      if (input.webhookReceipt) {
+        yield* service.recordWebhookReceipt({
+          ...input.webhookReceipt,
+          projectId: input.projectId,
+          pluginName,
+          verified: true,
+          workItemIds: workItems.map((item) => item.workItemId),
+          receivedAtMs: nowMs,
+        });
+      }
 
       return {
         workItems,
@@ -342,6 +371,8 @@ export const makeFakeIntakeStore = (options?: {
     listCursors: Effect.fn("FakeIntakeStore.listCursors")(function* (filter) {
       const result: Array<IntakeCursorState> = [];
       for (const cursor of state.cursors.values()) {
+        if (filter?.allowedProjectIds && !filter.allowedProjectIds.includes(cursor.projectId))
+          continue;
         if (filter?.projectId !== undefined && cursor.projectId !== filter.projectId) continue;
         if (filter?.pluginName !== undefined && cursor.pluginName !== filter.pluginName) continue;
         result.push(cursor);
@@ -368,6 +399,10 @@ export const makeFakeIntakeStore = (options?: {
 
     listWorkItems: Effect.fn("FakeIntakeStore.listWorkItems")(function* (filter) {
       let items = [...state.workItemsById.values()];
+      if (filter?.allowedProjectIds) {
+        const allowed = new Set(filter.allowedProjectIds);
+        items = items.filter((item) => allowed.has(item.projectId));
+      }
       if (filter?.projectId !== undefined) {
         items = items.filter((item) => item.projectId === filter.projectId);
       }
@@ -376,6 +411,11 @@ export const makeFakeIntakeStore = (options?: {
       }
       if (filter?.severity !== undefined) {
         items = items.filter((item) => item.severity === filter.severity);
+      }
+      if (filter?.oldestFirst) {
+        items.sort(
+          (a, b) => a.createdAtMs - b.createdAtMs || a.workItemId.localeCompare(b.workItemId),
+        );
       }
       if (filter?.limit !== undefined) {
         items = items.slice(0, filter.limit);
@@ -1183,6 +1223,14 @@ export const makeFakeC2RpcGateway = (options: {
         .pipe(Effect.mapError(mapStoreError));
       return { cursors };
     }),
+
+    restartWorkItem: () =>
+      Effect.fail(
+        new FactoryIntakeError({
+          reason: "unimplemented",
+          message: "The fake gateway does not restart work items.",
+        }),
+      ),
 
     triggerPollNow: Effect.fn("FakeC2RpcGateway.triggerPollNow")(function* (input) {
       const adapterOpt = yield* options.registry

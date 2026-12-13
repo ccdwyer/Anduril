@@ -33,6 +33,7 @@ export const composerSnapshot = (state: SteeringComposerState): FactoryComposerS
     targets.push({ ...target, attemptId: target.attemptId, harness: target.harness ?? "" });
   }
   const snapshot: FactoryComposerSnapshot = {
+    canStop: state.canStop ?? state.author !== null,
     active: state.active,
     intentRevision: state.intentRevision,
     controlMode: state.controlMode,

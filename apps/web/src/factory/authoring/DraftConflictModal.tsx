@@ -3,6 +3,8 @@ import type {
   WorkflowStructuralDiffEntry,
   WorkflowStructuralDiffKind,
 } from "@t3tools/contracts";
+import { useState } from "react";
+import { Button } from "../../components/ui/button";
 import { useGT } from "gt-react";
 
 type Translate = ReturnType<typeof useGT>;
@@ -77,6 +79,7 @@ function formatDiffSnippet(value: WorkflowStructuralDiffEntry["before"]): string
  */
 export function DraftConflictModal(props: DraftConflictModalProps) {
   const gt = useGT();
+  const [confirming, setConfirming] = useState<WorkflowDraftConflict | null>(null);
   const { conflict, onReloadLatest, onDismiss } = props;
 
   if (conflict === null) {
@@ -85,16 +88,15 @@ export function DraftConflictModal(props: DraftConflictModalProps) {
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
+      role="region"
       aria-label={gt`Draft version conflict`}
       data-testid="draft-conflict-modal"
-      className="space-y-3 rounded-lg border border-destructive/50 bg-background p-3 text-xs shadow-lg"
+      className="wrap-anywhere space-y-3 rounded-lg border border-destructive/50 bg-background p-3 text-xs shadow-lg"
     >
       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border pb-2">
         <div className="space-y-0.5">
           <h3 className="font-semibold text-destructive">
-            {gt`Concurrent edit conflict: save rejected`}
+            {gt`The workflow changed. Your request was blocked.`}
           </h3>
           <p
             data-testid="draft-conflict-versions"
@@ -102,7 +104,7 @@ export function DraftConflictModal(props: DraftConflictModalProps) {
           >
             {conflict.expectedDraftRevision !== undefined &&
             conflict.currentDraftRevision !== undefined
-              ? gt`Draft ${conflict.draftId}: expected base v${conflict.expectedBaseVersion}, latest is v${conflict.currentLatestVersion} (rev ${conflict.expectedDraftRevision} -> ${conflict.currentDraftRevision})`
+              ? gt`${conflict.draftId} · r${conflict.expectedDraftRevision} → r${conflict.currentDraftRevision} · Base v${conflict.expectedBaseVersion} · Latest v${conflict.currentLatestVersion}`
               : gt`Draft ${conflict.draftId}: expected base v${conflict.expectedBaseVersion}, latest is v${conflict.currentLatestVersion}`}
           </p>
         </div>
@@ -110,13 +112,17 @@ export function DraftConflictModal(props: DraftConflictModalProps) {
         <button
           type="button"
           data-testid="draft-conflict-dismiss"
-          onClick={onDismiss}
+          onClick={() => {
+            setConfirming(null);
+            onDismiss();
+          }}
           className="rounded border border-border bg-muted/40 px-2 py-0.5 text-3xs text-muted-foreground hover:bg-muted"
         >
-          {gt`Dismiss`}
+          {gt`Keep editing`}
         </button>
       </div>
 
+      <p role="alert">{gt`Your local work is still here. Export JSON before reloading if you want to keep a copy.`}</p>
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-2xs">
           <span className="font-medium text-foreground">{gt`Structural diff`}</span>
@@ -124,7 +130,9 @@ export function DraftConflictModal(props: DraftConflictModalProps) {
             data-testid="draft-conflict-entry-count"
             className="rounded bg-muted px-1.5 py-0.5 font-mono text-3xs text-muted-foreground"
           >
-            {gt`${conflict.diffEntries.length} changes`}
+            {conflict.diffEntries.length === 1
+              ? gt`1 change`
+              : gt`${conflict.diffEntries.length} changes`}
           </span>
         </div>
 
@@ -185,16 +193,30 @@ export function DraftConflictModal(props: DraftConflictModalProps) {
 
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-2">
         {onReloadLatest ? (
-          <button
-            type="button"
-            data-testid="draft-conflict-reload"
-            onClick={() => {
-              void onReloadLatest();
-            }}
-            className="rounded border border-info/40 bg-info/15 px-2.5 py-1 text-2xs font-medium text-info hover:bg-info/25"
-          >
-            {gt`Reload latest version`}
-          </button>
+          confirming === conflict ? (
+            <>
+              <Button
+                size="compact"
+                variant="outline"
+                onClick={() => setConfirming(null)}
+              >{gt`Cancel`}</Button>
+              <Button
+                size="compact"
+                variant="destructive"
+                onClick={() => {
+                  setConfirming(null);
+                  void onReloadLatest();
+                }}
+              >{gt`Discard local edits and reload`}</Button>
+            </>
+          ) : (
+            <Button
+              size="compact"
+              variant="outline"
+              data-testid="draft-conflict-reload"
+              onClick={() => setConfirming(conflict)}
+            >{gt`Reload latest version`}</Button>
+          )
         ) : null}
       </div>
     </div>

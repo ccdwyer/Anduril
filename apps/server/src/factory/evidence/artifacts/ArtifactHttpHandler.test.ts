@@ -12,6 +12,7 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+  ProjectId,
   SteeringAuthorId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
@@ -19,10 +20,15 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../../config.ts";
 import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
+import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { makeFakeBlobStorageBackendPort } from "../../e/fakes/FakeEPorts.ts";
+import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { runFactoryEvidenceMigrations } from "../EvidenceMigrations.ts";
 import * as ArtifactHttpHandler from "./ArtifactHttpHandler.ts";
@@ -103,6 +109,38 @@ it.effect(
       assert.strictEqual(ok.headers["X-Content-Type-Options"], "nosniff");
       assert.strictEqual(ok.headers["Content-Type"], "image/png");
       assert.deepStrictEqual(ok.body, bytes);
+
+      const unscoped = yield* handler.handleHttpRequest(ownerArtifact.artifactId, {
+        ...ownerSession,
+        scopes: [],
+      });
+      assert.strictEqual(unscoped.status, 403);
+      const roles = makeFakeProjectRoleStore();
+      roles.registerPrincipal({
+        subject: ownerSession.subject,
+        actorId: OWNER,
+        displayName: "Owner",
+      });
+      const projectId = ProjectId.make("proj:proof");
+      yield* roles.service.bindRequestProject(ownerArtifact.requestId, projectId);
+      const read = handler
+        .handleHttpRequest(ownerArtifact.artifactId, ownerSession)
+        .pipe(Effect.provideService(ProjectRolePort, roles.service));
+      assert.strictEqual((yield* read).status, 403);
+      yield* roles.service.setRole({ projectId, actorId: OWNER, role: "owner" });
+      assert.strictEqual((yield* read).status, 200);
+      const revoked = yield* read.pipe(
+        Effect.provideService(BlobStorageBackendPort, {
+          ...makeFakeBlobStorageBackendPort().service,
+          getBlob: () =>
+            roles.service
+              .revokeRole({ projectId, actorId: OWNER })
+              .pipe(Effect.orDie, Effect.as(Option.some(bytes))),
+        }),
+      );
+      assert.strictEqual(revoked.status, 403);
+      assert.isString(revoked.body);
+      assert.strictEqual((yield* read).status, 403);
 
       // Owner not in artifact viewers -> 403.
       const notInViewers = yield* handler.handleHttpRequest(

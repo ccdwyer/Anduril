@@ -214,6 +214,29 @@ interface Applied {
 // The model's answer is checked again here: whatever produced it, an invalid verdict holds.
 const decodeVerdict = Schema.decodeEffect(SteeringClassifierVerdict);
 
+// A textual cue can require human review, but can never authorize a revision or release.
+const correctionCue =
+  /(?:^|[.!?;\n])\s*(?:please\s+)?(?:correction\b|actually\b|instead\b|scratch that\b|ignore (?:my |the )?(?:last|previous)\b|do not\b|don['’]t\b|never\b|only\s+(?:change|use|touch|edit|update)\b|leave\b[^.!?;\n]*\b(?:alone|unchanged)\b)/i;
+
+const reviewModelVerdict = (command: CommandRow, judged: Judged): Judged => {
+  const { verdict } = judged;
+  if (judged.cause !== "model" || verdict.classification === "ambiguous") return judged;
+  const ambiguous = { ...AMBIGUOUS, confidence: verdict.confidence };
+  if (verdict.confidence < MIN_CONFIDENCE) {
+    return { ...judged, verdict: ambiguous, cause: "low_confidence" };
+  }
+  if (verdict.classification === "material") return judged;
+  const conflicting = verdict.affectedStepIds.length > 0 || verdict.constraints.length > 0;
+  if (!conflicting && !correctionCue.test(decodeSendJson(command.payload_json).content))
+    return judged;
+  return {
+    ...judged,
+    verdict: ambiguous,
+    cause: "error",
+    refusal: conflicting ? "conflicting_scope" : "possible_correction",
+  };
+};
+
 const NOTHING: Applied = { outcome: undefined, reopened: [] };
 
 const makeWith = Effect.fn("SteeringClassification.make")(function* (
@@ -233,6 +256,23 @@ const makeWith = Effect.fn("SteeringClassification.make")(function* (
   const storeError = (commandId: CommandId) => (cause: SqlError.SqlError) =>
     new SteeringClassificationStoreError({ commandId, cause });
 
+  const changesSinceSeen = Effect.fn("SteeringClassification.changesSinceSeen")(function* (
+    command: CommandRow,
+    intentRevision: number,
+  ) {
+    if (intentRevision === command.expected_intent_revision) return [];
+    const changes = yield* sql<{ readonly intent_revision: number; readonly payload_json: string }>`
+      SELECT r.intent_revision, c.payload_json
+      FROM factory_steering_revisions r
+      JOIN factory_steering_commands c ON c.command_id = r.command_id AND c.request_id = r.request_id
+      WHERE r.request_id = ${command.request_id}
+        AND r.intent_revision > ${command.expected_intent_revision}
+        AND r.intent_revision <= ${intentRevision}
+      ORDER BY r.intent_revision
+    `;
+    return changes.length === intentRevision - command.expected_intent_revision ? changes : null;
+  });
+
   const judge = Effect.fn("SteeringClassification.judge")(function* (
     command: CommandRow,
     intentRevision: number,
@@ -250,19 +290,14 @@ const makeWith = Effect.fn("SteeringClassification.make")(function* (
         cause: "scope_change",
       } satisfies Judged;
     }
-    const changes = yield* sql<{ readonly intent_revision: number; readonly payload_json: string }>`
-      SELECT r.intent_revision, c.payload_json
-      FROM factory_steering_revisions r
-      JOIN factory_steering_commands c ON c.command_id = r.command_id
-      WHERE r.request_id = ${command.request_id}
-        AND r.intent_revision > ${command.expected_intent_revision}
-        AND r.intent_revision <= ${intentRevision}
-      ORDER BY r.intent_revision
-    `;
+    const changes = yield* changesSinceSeen(command, intentRevision);
     const fallback = (cause: SteeringClassificationCause): Judged => ({
       verdict: AMBIGUOUS,
       cause,
     });
+    if (changes === null) {
+      return { ...fallback("error"), refusal: "incomplete_revision_history" };
+    }
     return yield* Effect.suspend(() =>
       model.classify({
         requestId: FactoryRequestId.make(command.request_id),
@@ -290,14 +325,7 @@ const makeWith = Effect.fn("SteeringClassification.make")(function* (
             now,
           )
             ? { ...fallback("error"), refusal: "refusal" in now ? now.refusal : "unattested" }
-            : verdict.classification !== "ambiguous" && verdict.confidence < MIN_CONFIDENCE
-              ? {
-                  // Fable 14:27 UTC § 4: preserve raw model confidence for observability without
-                  // changing the hold/ambiguous decision.
-                  verdict: { ...AMBIGUOUS, confidence: verdict.confidence },
-                  cause: "low_confidence",
-                }
-              : { verdict, cause: "model" }),
+            : { verdict, cause: "model" }),
           runtimeVersion: answer.runtimeVersion ?? null,
           answeredModel: answer.answeredModel ?? null,
         })),
@@ -384,7 +412,7 @@ const makeWith = Effect.fn("SteeringClassification.make")(function* (
         }
         yield* record(
           command,
-          yield* judge(command, intentRevision, now),
+          reviewModelVerdict(command, yield* judge(command, intentRevision, now)),
           intentRevision,
           latest?.attempt ?? 0,
         );
@@ -684,6 +712,28 @@ const makeWith = Effect.fn("SteeringClassification.make")(function* (
           affectedStepIds: decodeStepIdsJson(latest.affected_step_ids_json),
           constraints: decodeStringsJson(latest.constraints_json),
         };
+        // A pending verdict may predate the current policy, including after a freeze or restart.
+        const saved: Judged = {
+          verdict,
+          cause: latest.cause,
+          runtimeVersion: latest.runtime_version,
+          answeredModel: latest.answered_model,
+        };
+        const reviewed: Judged =
+          latest.cause === "model" &&
+          latest.classification === "immaterial" &&
+          (yield* changesSinceSeen(command, latest.evaluated_revision)) === null
+            ? {
+                ...saved,
+                verdict: AMBIGUOUS,
+                cause: "error",
+                refusal: "incomplete_revision_history",
+              }
+            : reviewModelVerdict(command, saved);
+        if (reviewed.cause !== latest.cause) {
+          yield* record(command, reviewed, latest.evaluated_revision, latest.attempt);
+          return yield* applyVerdict(command, reviewed.verdict);
+        }
         if (verdict.classification === "material") {
           const [earlier] = yield* sql<{ readonly command_id: string }>`
             SELECT c.command_id FROM factory_steering_commands c
@@ -793,10 +843,24 @@ const makeWith = Effect.fn("SteeringClassification.make")(function* (
         SELECT DISTINCT command_id FROM factory_steering_holds
         WHERE state = 'held' AND classification = 'pending'
       `.pipe(Effect.catchTags({ SqlError: storeError(CommandId.make("pending")) }));
-      yield* Effect.forEach(rows, (row) => classify(CommandId.make(row.command_id)), {
-        discard: true,
-      });
-      return rows.length;
+      // One that fails stays pending, its publication held, and the next pass tries it again; it
+      // must not keep the rest unclassified, nor stop startup recovery from routing.
+      let classified = 0;
+      for (const row of rows) {
+        const commandId = CommandId.make(row.command_id);
+        classified += yield* classify(commandId).pipe(
+          Effect.as(1),
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("factory.steering.classification-failed", {
+                commandId,
+                cause,
+              }).pipe(Effect.as(0)),
+          ),
+        );
+      }
+      return classified;
     },
   ).pipe(Effect.withSpan("SteeringClassification.classifyPending"));
 

@@ -31,6 +31,8 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
+import type { Statement } from "effect/sql/Statement";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import { OrgRolePolicyPort } from "../e/ports/OrgRolePolicyPort.ts";
@@ -38,6 +40,7 @@ import * as CheckpointMigrations from "../fleet/checkpoints/CheckpointMigrations
 import * as CheckpointRpc from "../fleet/checkpoints/CheckpointRpc.ts";
 import * as CheckpointStore from "../fleet/checkpoints/CheckpointStore.ts";
 import {
+  createNodeIsolationSystemAdapter,
   formatProjectOsUser,
   makeIsolationProbe,
   sanitizeProjectSlug,
@@ -57,12 +60,16 @@ import * as SlotPoolManager from "../fleet/scheduler/SlotPoolManager.ts";
 import { makeWorkerAgent } from "../fleet/worker/WorkerAgent.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
 import * as RolesMigrations from "../roles/RolesMigrations.ts";
-import { makeFakeC1Layer } from "./fakes/FakeC1Ports.ts";
+import {
+  makeFakeC1Layer,
+  makeFakeCheckpointStore,
+  makeFakeIsolationProbe,
+} from "./fakes/FakeC1Ports.ts";
 import { C1WorkerHttpGateway } from "./ports/C1Gateways.ts";
 import { CheckpointPort } from "./ports/CheckpointPort.ts";
 import { IsolationProbePort } from "./ports/IsolationProbePort.ts";
 import { LeaseFenceVerifierPort } from "./ports/LeaseFenceVerifierPort.ts";
-import { LeasePort } from "./ports/LeasePort.ts";
+import { LeasePort, LeasePortError } from "./ports/LeasePort.ts";
 import { SchedulerPort } from "./ports/SchedulerPort.ts";
 import { WorkerRegistryPort } from "./ports/WorkerRegistryPort.ts";
 
@@ -147,6 +154,236 @@ const makeFullC1SqliteLayer = (options?: {
 };
 
 describe("Fable Slice 2 Remediation — Milestone C1 (S2-01..S2-07, S2-16..S2-19)", () => {
+  it.effect("keeps checkpoint restores scoped to a request when step and fence match", () =>
+    Effect.gen(function* () {
+      yield* FleetMigrations.runFleetMigrations();
+      const agent = yield* makeWorkerAgent().pipe(
+        Effect.provideService(IsolationProbePort, makeFakeIsolationProbe().service),
+        Effect.provideService(CheckpointPort, makeFakeCheckpointStore().service),
+      );
+      yield* agent.enroll({
+        workerId: WorkerId.make("restore"),
+        hostName: "restore.local",
+        os: "linux",
+        capabilities: ["os.linux"],
+        interactiveSlotsTotal: 0,
+        headlessSlotsTotal: 2,
+      });
+      const input = {
+        projectId: PROJECT_A,
+        requestId: REQ_1,
+        runId: RUN_1,
+        stepId: STEP_1,
+        attemptId: ATT_1,
+        slotId: SlotId.make("restore:headless:1"),
+        poolKind: "headless",
+        emitterId: EMITTER_1,
+        emitterEpoch: EPOCH_1,
+        ttlMs: 30000,
+      } as const;
+      const { lease: first } = yield* agent.acquireLease(input);
+      const { lease: other } = yield* agent.acquireLease({
+        ...input,
+        requestId: REQ_2,
+        attemptId: ATT_2,
+        slotId: SlotId.make("restore:headless:2"),
+      });
+      assert.strictEqual(first.fenceToken, other.fenceToken);
+      const { checkpointId } = yield* agent.uploadCheckpoint({
+        leaseId: first.leaseId,
+        sourceCommit: "abc123def456",
+        dependencyLockHash: LOCK_HASH,
+        uncommittedDiffBytes: new Uint8Array(),
+        intentRevision: REV_1,
+        turnSummary: "First request",
+        openWaits: [],
+      });
+      const rejected = yield* agent
+        .restoreCheckpoint({ checkpointId, leaseId: other.leaseId })
+        .pipe(Effect.flip);
+      assert.strictEqual(rejected.reason, "checkpoint_error");
+      yield* agent.restoreCheckpoint({ checkpointId, leaseId: first.leaseId });
+    }).pipe(Effect.provide(makeFullC1SqliteLayer())),
+  );
+
+  it.effect.each(["renew", "release"] as const)(
+    "drops expired headless ownership after a rejected %s but keeps the wipe target",
+    (operation) =>
+      Effect.gen(function* () {
+        yield* FleetMigrations.runFleetMigrations();
+        const agent = yield* makeWorkerAgent().pipe(
+          Effect.provideService(IsolationProbePort, makeFakeIsolationProbe().service),
+        );
+        yield* agent.enroll({
+          workerId: WorkerId.make("expiry"),
+          hostName: "expiry.local",
+          os: "linux",
+          capabilities: ["os.linux"],
+          interactiveSlotsTotal: 0,
+          headlessSlotsTotal: 1,
+        });
+        const { lease, boundary } = yield* agent.acquireLease({
+          projectId: PROJECT_A,
+          requestId: REQ_1,
+          runId: RUN_1,
+          stepId: STEP_1,
+          attemptId: ATT_1,
+          slotId: SlotId.make("expiry:headless:1"),
+          poolKind: "headless",
+          emitterId: EMITTER_1,
+          emitterEpoch: EPOCH_1,
+          ttlMs: 30_000,
+        });
+        yield* agent.renewLease(lease.leaseId, 0).pipe(Effect.flip);
+        assert.deepStrictEqual((yield* agent.getState()).activeLeases, [lease]);
+        yield* TestClock.adjust(30_000);
+        const attempt =
+          operation === "renew"
+            ? agent.renewLease(lease.leaseId, 30_000)
+            : agent.releaseLease(lease.leaseId);
+        assert.strictEqual((yield* attempt.pipe(Effect.flip)).reason, "lease_error");
+        const state = yield* agent.getState();
+        assert.deepStrictEqual(state.activeLeases, []);
+        assert.deepStrictEqual(state.trackedWorkspaces, [boundary.workspaceDir]);
+        assert.strictEqual((yield* attempt.pipe(Effect.flip)).reason, "lease_not_held");
+      }).pipe(Effect.provide(makeFullC1SqliteLayer())),
+  );
+
+  it.effect("does not clean an interactive workspace until its lease is held", () =>
+    Effect.gen(function* () {
+      yield* FleetMigrations.runFleetMigrations();
+      const leases = yield* LeasePort;
+      const rootDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-slot-owner-"));
+      try {
+        let clipboardClean = true;
+        const probe = makeIsolationProbe({
+          rootDir,
+          hostOs: "linux",
+          adapter: {
+            ...createNodeIsolationSystemAdapter(),
+            platform: () => "linux",
+            runCommand: () => ({ exitCode: 0, stdout: "0", stderr: "" }),
+            clearClipboard: () => clipboardClean,
+            getProcessEnv: () => ({}),
+          },
+        });
+        let preparationMs = 0;
+        let fenceUnavailable = false;
+        const agent = yield* makeWorkerAgent().pipe(
+          Effect.provideService(LeasePort, {
+            ...leases,
+            verifyActiveFence: (input) =>
+              fenceUnavailable
+                ? Effect.fail(
+                    new LeasePortError({ reason: "store", message: "Fence lookup failed" }),
+                  )
+                : leases.verifyActiveFence(input),
+          }),
+          Effect.provideService(IsolationProbePort, {
+            ...probe,
+            prepareProjectBoundary: (...args) =>
+              probe
+                .prepareProjectBoundary(...args)
+                .pipe(Effect.tap(() => TestClock.adjust(preparationMs))),
+          }),
+        );
+        const workerId = WorkerId.make("slot-holder");
+        yield* agent.enroll({
+          workerId,
+          hostName: "slot-holder.local",
+          os: "linux",
+          capabilities: ["os.linux", "browser.chromium"],
+          allowedProjectIds: [PROJECT_A],
+          interactiveSlotsTotal: 1,
+          headlessSlotsTotal: 0,
+        });
+        const input = {
+          projectId: PROJECT_A,
+          requestId: REQ_1,
+          runId: RUN_1,
+          stepId: STEP_1,
+          attemptId: ATT_1,
+          slotId: SlotId.make("slot-holder:interactive:1"),
+          poolKind: "interactive",
+          emitterId: EMITTER_1,
+          emitterEpoch: EPOCH_1,
+          ttlMs: 60_000,
+        } as const;
+        const owner = yield* agent.acquireLease(input);
+        const profile = NodePath.join(owner.boundary.workspaceDir, "browser-profile");
+        NodeFS.mkdirSync(profile);
+        const session = NodePath.join(profile, "session");
+        NodeFS.writeFileSync(session, "active");
+        const sibling = yield* agent
+          .acquireLease({ ...input, stepId: STEP_2, attemptId: ATT_2 })
+          .pipe(Effect.flip);
+        assert.strictEqual(sibling.reason, "lease_error");
+        assert.isTrue(NodeFS.existsSync(session));
+        for (const poolKind of ["interactive", "headless"] as const) {
+          const extra = yield* agent
+            .acquireLease({
+              ...input,
+              stepId: STEP_2,
+              attemptId: ATT_2,
+              poolKind,
+              slotId: SlotId.make("slot-holder:" + poolKind + ":2"),
+            })
+            .pipe(Effect.result);
+          assert.strictEqual(extra._tag, "Failure");
+          assert.deepStrictEqual(yield* leases.listLeases({ workerId, activeOnly: true }), [
+            owner.lease,
+          ]);
+        }
+        const duplicate = yield* agent.acquireLease(input).pipe(Effect.flip);
+        assert.strictEqual(duplicate.reason, "lease_error");
+        assert.isTrue(NodeFS.existsSync(session), "rejected retry removed the active session");
+        yield* agent.releaseLease(owner.lease.leaseId);
+        clipboardClean = false;
+        assert.strictEqual(
+          (yield* agent.acquireLease(input).pipe(Effect.flip)).reason,
+          "isolation_error",
+        );
+        assert.deepStrictEqual(yield* leases.listLeases({ workerId, activeOnly: true }), []);
+        clipboardClean = true;
+        fenceUnavailable = true;
+        assert.strictEqual(
+          (yield* agent.acquireLease(input).pipe(Effect.flip)).reason,
+          "lease_error",
+        );
+        assert.deepStrictEqual(yield* leases.listLeases({ workerId, activeOnly: true }), []);
+        fenceUnavailable = false;
+        const retry = yield* agent.acquireLease(input);
+        yield* TestClock.adjust(input.ttlMs);
+        const successor = yield* agent.acquireLease({ ...input, stepId: STEP_2, attemptId: ATT_2 });
+        NodeFS.mkdirSync(profile);
+        NodeFS.writeFileSync(session, "successor");
+        yield* agent.releaseLease(retry.lease.leaseId).pipe(Effect.flip);
+        assert.isTrue(NodeFS.existsSync(session), "late release removed the successor's session");
+        assert.deepStrictEqual((yield* agent.getState()).activeLeases, [successor.lease]);
+        yield* agent.releaseLease(successor.lease.leaseId);
+        assert.isFalse(NodeFS.existsSync(session));
+        const expired = yield* agent.acquireLease(input);
+        yield* TestClock.adjust(input.ttlMs);
+        const remote = yield* leases.acquire({ ...input, workerId, slotPolicy: "exclusive" });
+        NodeFS.mkdirSync(profile);
+        NodeFS.writeFileSync(session, "new session outside this agent");
+        yield* agent.releaseLease(expired.lease.leaseId).pipe(Effect.flip);
+        assert.isTrue(NodeFS.existsSync(session));
+        assert.deepStrictEqual((yield* agent.getState()).activeLeases, []);
+        yield* leases.release(remote);
+        preparationMs = input.ttlMs;
+        const late = yield* agent.acquireLease(input).pipe(Effect.flip);
+        assert.strictEqual(late.reason, "lease_not_held");
+        assert.deepStrictEqual((yield* agent.getState()).activeLeases, []);
+        preparationMs = 0;
+        const ready = yield* agent.acquireLease(input);
+        yield* agent.releaseLease(ready.lease.leaseId);
+      } finally {
+        NodeFS.rmSync(rootDir, { recursive: true, force: true });
+      }
+    }).pipe(Effect.provide(makeFullC1SqliteLayer())),
+  );
+
   it.effect(
     "S2-01 & S2-16: ignores worker-supplied nowMs/checkedInAtMs/createdAtMs, clamps TTL, verifies HMAC/kid/scope/expiry, and prevents capability overwrite",
     () => {
@@ -355,14 +592,47 @@ describe("Fable Slice 2 Remediation — Milestone C1 (S2-01..S2-07, S2-16..S2-19
           INSERT INTO factory_attempts (attempt_id, request_id, step_id, lease_fence, emitter_id, active)
           VALUES ('att:local', ${REQ_1}, ${localStep}, 1, ${EMITTER_1}, 1)
         `;
-        const localCheck = yield* verifier.verifyLeaseForEffect({
+        const localInput = {
           requestId: REQ_1,
           stepId: localStep,
           attemptId: FactoryAttemptId.make("att:local"),
           leaseFence: FactoryLeaseFence.make(1),
           emitterId: EMITTER_1,
+        };
+        assert.isTrue((yield* verifier.verifyLeaseForEffect(localInput)).valid);
+
+        // A handoff can issue and release the first fleet lease before the attempt read.
+        let handedOff = false;
+        const handoff = Effect.gen(function* () {
+          const lease = yield* leases.acquire({
+            workerId: w1.worker.workerId,
+            projectId: PROJECT_A,
+            requestId: REQ_1,
+            runId: RUN_1,
+            stepId: localStep,
+            attemptId: ATT_1,
+            slotId: SlotId.make("w-fence-1:headless:1"),
+            poolKind: "headless",
+            emitterId: EMITTER_2,
+            emitterEpoch: EPOCH_1,
+            ttlMs: 10_000,
+          });
+          yield* leases.release(lease);
+          handedOff = true;
         });
-        assert.isTrue(localCheck.valid);
+        const racingSql = new Proxy(sql, {
+          apply(target, receiver, args) {
+            const query = Reflect.apply(target, receiver, args) as Statement<unknown>;
+            return Array.isArray(args[0]) && args[0].join("").includes("FROM factory_attempts")
+              ? handoff.pipe(Effect.andThen(query))
+              : query;
+          },
+        });
+        const afterHandoff = yield* verifier
+          .verifyLeaseForEffect(localInput)
+          .pipe(Effect.provideService(SqlClient.SqlClient, racingSql));
+        assert.isTrue(handedOff);
+        assert.isFalse(afterHandoff.valid);
 
         // S2-02: C1 acquire -> expire -> re-acquire by w2 increments fence; w1 is rejected, w2 accepted.
         const lease1 = yield* leases.acquire({
@@ -554,7 +824,7 @@ describe("Fable Slice 2 Remediation — Milestone C1 (S2-01..S2-07, S2-16..S2-19
         assert.strictEqual(unregEnrollErr.reason, "operator_required");
 
         // Global owner enrolls a project-B worker and a shared (A+B) worker; op-A enrolls a project-A worker.
-        const workerA = yield* fleetRpc.enrollWorker(
+        const enrollA = fleetRpc.enrollWorker(
           {
             hostName: "worker-a.local",
             os: "linux",
@@ -565,6 +835,14 @@ describe("Fable Slice 2 Remediation — Milestone C1 (S2-01..S2-07, S2-16..S2-19
           },
           opASession,
         );
+        assert.strictEqual((yield* Effect.flip(enrollA)).reason, "operator_required");
+        policyOverrideAllow = true;
+        const workerA = yield* enrollA;
+        const registry = yield* WorkerRegistryPort;
+        yield* registry.checkIn({
+          workerId: workerA.worker.workerId,
+          bearerToken: workerA.enrollmentToken,
+        });
         const workerB = yield* fleetRpc.enrollWorker(
           {
             hostName: "worker-b.local",
@@ -610,6 +888,19 @@ describe("Fable Slice 2 Remediation — Milestone C1 (S2-01..S2-07, S2-16..S2-19
         const visibleIds = visibleToOpA.workers.map((w) => w.workerId);
         assert.include(visibleIds, workerA.worker.workerId);
         assert.notInclude(visibleIds, workerB.worker.workerId);
+
+        const targetA = { workerId: workerA.worker.workerId };
+        yield* fleetRpc.drainWorker(targetA, opASession);
+        policyOverrideAllow = false;
+        assert.strictEqual(
+          (yield* Effect.flip(fleetRpc.resumeWorker(targetA, opASession))).reason,
+          "operator_required",
+        );
+        policyOverrideAllow = true;
+        assert.strictEqual(
+          (yield* fleetRpc.resumeWorker(targetA, opASession)).worker.status,
+          "active",
+        );
 
         // S2-18: atomic revokeWorker frees occupied scheduler slots for workerA.
         const assigned = yield* scheduler.requestSlot({
@@ -740,14 +1031,19 @@ describe("Fable Slice 2 Remediation — Milestone C1 (S2-01..S2-07, S2-16..S2-19
         assert.deepStrictEqual(scrubbed.sanitizedEnv, { PATH: "/usr/bin" });
 
         // S2-05: FleetScheduler enforces requiredIsolationMode.
-        yield* registry.enroll({
+        const fallback = yield* registry.enroll({
           workerId: WorkerId.make("w-isolated-fallback"),
+          allowedProjectIds: [PROJECT_A],
           hostName: "fallback.local",
           os: "linux",
           capabilities: ["os.linux", "node.build"],
           isolationMode: "one_worker_per_project",
           interactiveSlotsTotal: 0,
           headlessSlotsTotal: 1,
+        });
+        yield* registry.checkIn({
+          workerId: fallback.worker.workerId,
+          bearerToken: fallback.enrollmentToken,
         });
         const placement = yield* scheduler.requestSlot({
           requestId: REQ_1,
@@ -921,7 +1217,8 @@ describe("Fable Slice 2 Remediation — Milestone C1 (S2-01..S2-07, S2-16..S2-19
 
         // S2-18: idempotent requestSlot per (requestId, runId, stepId) holds strictly 1 slot,
         // and CAS releaseSlot rejects wrong expectedRunId without freeing the slot.
-        const first = yield* scheduler.requestSlot({
+        yield* registry.checkIn({ workerId: wA.worker.workerId, bearerToken: wA.enrollmentToken });
+        const request = scheduler.requestSlot({
           requestId: REQ_1,
           runId: RUN_1,
           stepId: STEP_1,
@@ -929,14 +1226,10 @@ describe("Fable Slice 2 Remediation — Milestone C1 (S2-01..S2-07, S2-16..S2-19
           requiredPool: "headless",
           requiredCapabilities: ["os.linux"],
         });
-        const duplicate = yield* scheduler.requestSlot({
-          requestId: REQ_1,
-          runId: RUN_1,
-          stepId: STEP_1,
-          projectId: PROJECT_A,
-          requiredPool: "headless",
-          requiredCapabilities: ["os.linux"],
-        });
+        assert.strictEqual((yield* request.pipe(Effect.flip)).reason, "slot_unavailable");
+        yield* leases.release(leaseA);
+        const first = yield* request;
+        const duplicate = yield* request;
         assert.strictEqual(first._tag, "Assigned");
         assert.strictEqual(duplicate._tag, "Assigned");
         if (first._tag === "Assigned" && duplicate._tag === "Assigned") {

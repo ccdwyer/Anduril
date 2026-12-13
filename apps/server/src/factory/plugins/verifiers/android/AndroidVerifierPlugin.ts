@@ -4,8 +4,6 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Reads built .apk binary to verify deterministic build identity.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Joins relative paths inside the target repo portably.
-import * as NodePath from "node:path";
 
 import {
   TrimmedNonEmptyString,
@@ -27,11 +25,36 @@ import * as Schema from "effect/Schema";
 
 import { ArtifactStorePort, type ArtifactStoreError } from "../../../b2/ports/ArtifactStorePort.ts";
 import { VerdictPort, type VerdictPortError } from "../../../b2/ports/VerdictPort.ts";
+import { completePng } from "../../../evidence/artifacts/ReadableProof.ts";
 import { B2_TEMPLATE_REFS } from "../../../verification/templates/b2Templates.ts";
+import {
+  checkVisibleText,
+  containsExcludedText,
+  evaluateReviewNote,
+  framesOverlap,
+  missingScreenshot,
+  noCheck,
+  parseVisibleAssertion,
+  RecordedScreenText,
+  reviewFailure,
+  validAssertionCount,
+  validReviewTargets,
+  type MarkRegion,
+  type ScreenText,
+} from "../VerifierAssertions.ts";
+import {
+  bindsToManifest,
+  MobileBuildRecipe,
+  STALE_FRESH_BUILD,
+  UNBUILT_BINARY,
+  type FreshMobileBuild,
+} from "../MobileBuild.ts";
+import { readApkPackageName } from "./ApkManifest.ts";
 import {
   AndroidEmulatorDriver,
   type AndroidBackNavigationMode,
   type AndroidEmulatorObservation,
+  type AndroidUiNode,
   validateAndroidLaunchUrl,
 } from "./AndroidEmulatorDriver.ts";
 import {
@@ -55,6 +78,8 @@ export interface AndroidApkTargetIdentity {
   readonly packageName: string;
   readonly binaryKind: "android_emulator_apk";
   readonly platform: "android";
+  /** Why no build can be checked, such as no fresh build at this head. */
+  readonly refusal?: string;
 }
 
 /**
@@ -66,6 +91,7 @@ export class AndroidApkTargetInspector extends Context.Service<
     readonly inspectTarget: (input: {
       readonly repoPath: string;
       readonly preset: AndroidVerifierPresetConfig;
+      readonly freshBuild?: FreshMobileBuild | undefined;
     }) => Effect.Effect<AndroidApkTargetIdentity, AndroidVerifierError>;
   }
 >()("t3/factory/plugins/verifiers/android/AndroidVerifierPlugin/AndroidApkTargetInspector") {}
@@ -89,6 +115,7 @@ const AndroidHierarchyArtifactPayload = Schema.Struct({
   resumedActivity: Schema.String,
   activityStack: Schema.Array(Schema.String),
   launchUrl: Schema.NullOr(Schema.String),
+  assertionsExecuted: Schema.optional(Schema.Number),
   visibleTexts: Schema.Array(Schema.String),
   backNavigation: Schema.NullOr(
     Schema.Struct({
@@ -109,7 +136,30 @@ const AndroidHierarchyArtifactPayload = Schema.Struct({
       clickable: Schema.Boolean,
       enabled: Schema.Boolean,
       visible: Schema.Boolean,
+      frame: Schema.optional(
+        Schema.Struct({
+          x: Schema.Number,
+          y: Schema.Number,
+          width: Schema.Number,
+          height: Schema.Number,
+        }),
+      ),
     }),
+  ),
+  /** Screen text of the screenshot, so a later revision can compare a review mark with it. */
+  screenText: Schema.optional(RecordedScreenText),
+  /** The build command and the head's blob of each build file it may run. */
+  buildRecipe: Schema.optional(MobileBuildRecipe),
+  markDispositions: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        markId: Schema.String,
+        reviewId: Schema.optional(Schema.String),
+        criterionId: Schema.optional(Schema.String),
+        status: Schema.Literals(["changed", "unchanged", "unchecked"]),
+        reason: Schema.String,
+      }),
+    ),
   ),
 });
 const encodeAndroidHierarchyJson = Schema.encodeSync(
@@ -121,9 +171,9 @@ const AndroidCrashArtifactPayload = Schema.Struct({
   binaryKind: Schema.Literal("android_emulator_apk"),
   emulatorSerial: Schema.String,
   packageName: Schema.String,
-  crashReports: Schema.Array(Schema.String),
-  logcatErrors: Schema.Array(Schema.String),
-  layoutIssues: Schema.Array(Schema.String),
+  crashReports: Schema.NullOr(Schema.Array(Schema.String)),
+  logcatErrors: Schema.NullOr(Schema.Array(Schema.String)),
+  layoutIssues: Schema.NullOr(Schema.Array(Schema.String)),
 });
 const encodeAndroidCrashJson = Schema.encodeSync(
   Schema.fromJsonString(AndroidCrashArtifactPayload),
@@ -146,33 +196,34 @@ const execGitHead = (repoPath: string): Promise<string> =>
   });
 
 /**
- * Computes a deterministic `android-apk-build:<24-hex>` digest from a local `.apk` artifact.
+ * Computes a deterministic `android-apk-build:<24-hex>` digest from a local `.apk` artifact, and
+ * reads the package it declares. A package that cannot be read is null, never the preset's.
  */
 export const computeAndroidApkBuildIdentity = (
   apkPath: string,
-  packageName: string,
 ): {
   readonly buildId: string;
-  readonly packageName: string;
+  readonly packageName: string | null;
 } => {
   if (!NodeFS.existsSync(apkPath)) {
     throw new Error(`Missing Android APK at ${apkPath}.`);
   }
   const bytes = NodeFS.readFileSync(apkPath);
-  const hash = NodeCrypto.createHash("sha256");
-  hash.update(packageName);
-  hash.update(bytes);
   return {
-    buildId: `android-apk-build:${hash.digest("hex").slice(0, 24)}`,
-    packageName,
+    buildId: `android-apk-build:${NodeCrypto.createHash("sha256").update(bytes).digest("hex").slice(0, 24)}`,
+    packageName: readApkPackageName(bytes),
   };
 };
+
+export const UNREADABLE_APK_PACKAGE =
+  "The built APK's package could not be read, so which app it installs is unknown and nothing was checked.";
 
 export const layerLiveAndroidApkTargetInspector: Layer.Layer<AndroidApkTargetInspector> =
   Layer.succeed(AndroidApkTargetInspector, {
     inspectTarget: Effect.fn("AndroidApkTargetInspector.live.inspectTarget")(function* ({
       repoPath,
       preset,
+      freshBuild,
     }) {
       const headRevision = yield* Effect.tryPromise({
         try: () => execGitHead(repoPath),
@@ -182,14 +233,22 @@ export const layerLiveAndroidApkTargetInspector: Layer.Layer<AndroidApkTargetIns
             message: `Failed to read git HEAD in ${repoPath}: ${String(cause)}`,
           }),
       });
-      const resolvedApkPath =
-        preset.apkPath !== undefined
-          ? NodePath.isAbsolute(preset.apkPath)
-            ? preset.apkPath
-            : NodePath.join(repoPath, preset.apkPath)
-          : NodePath.join(repoPath, "android/app/build/outputs/apk/release/app-release.apk");
+      const identity = {
+        headRevision,
+        packageName: preset.packageName,
+        binaryKind: "android_emulator_apk" as const,
+        platform: "android" as const,
+      };
+      // Whatever APK sits in a working tree may come from any earlier head.
+      if (!freshBuild || freshBuild.headRevision !== headRevision)
+        return {
+          ...identity,
+          buildId: "",
+          apkPath: "",
+          refusal: freshBuild ? STALE_FRESH_BUILD : UNBUILT_BINARY,
+        };
       const computed = yield* Effect.try({
-        try: () => computeAndroidApkBuildIdentity(resolvedApkPath, preset.packageName),
+        try: () => computeAndroidApkBuildIdentity(freshBuild.artifactPath),
         catch: (cause) =>
           new AndroidVerifierError({
             reason: "target_inspection_failed",
@@ -197,12 +256,11 @@ export const layerLiveAndroidApkTargetInspector: Layer.Layer<AndroidApkTargetIns
           }),
       });
       return {
-        headRevision,
+        ...identity,
         buildId: computed.buildId,
-        apkPath: resolvedApkPath,
-        packageName: computed.packageName,
-        binaryKind: "android_emulator_apk" as const,
-        platform: "android" as const,
+        apkPath: freshBuild.artifactPath,
+        packageName: computed.packageName ?? "",
+        ...(computed.packageName === null ? { refusal: UNREADABLE_APK_PACKAGE } : {}),
       };
     }),
   });
@@ -211,6 +269,7 @@ export const layerFakeAndroidApkTargetInspector = (
   inspect: (input: {
     readonly repoPath: string;
     readonly preset: AndroidVerifierPresetConfig;
+    readonly freshBuild?: FreshMobileBuild | undefined;
   }) => AndroidApkTargetIdentity | Effect.Effect<AndroidApkTargetIdentity, AndroidVerifierError>,
 ): Layer.Layer<AndroidApkTargetInspector> =>
   Layer.succeed(AndroidApkTargetInspector, {
@@ -226,6 +285,7 @@ export const layerFakeAndroidApkTargetInspector = (
 export interface AndroidCriterionEvaluationResult {
   readonly verdict: "pass" | "fail" | "blocked";
   readonly executed: boolean;
+  readonly assertionsExecuted?: number;
   readonly expectedSummary: string;
   readonly observedSummary: string;
   readonly blockedCause: BlockedCause | null;
@@ -236,99 +296,246 @@ export type AndroidCriterionEvaluator = (
   observation: AndroidEmulatorObservation,
 ) => AndroidCriterionEvaluationResult;
 
-const extractQuotedTokens = (text: string): ReadonlyArray<string> => {
-  const matches = [...text.matchAll(/'([^']+)'|"([^"]+)"/g)];
-  return matches.map((m) => (m[1] ?? m[2] ?? "").trim()).filter((token) => token.length > 0);
-};
+function matchesActivity(activity: string, expected: string) {
+  const name = activity.split(/[./]/).at(-1)?.toLowerCase();
+  return (
+    activity === expected ||
+    name === expected.toLowerCase() ||
+    name === expected.toLowerCase() + "activity"
+  );
+}
+
+function parseBackAssertion(text: string) {
+  const match =
+    /^(?:Android )?(hardware|gesture) back navigation (?:pops ([\w.]+) and (?:shows|displays) (?:"([^"]+)"|'([^']+)')(?: on (?:"([^"]+)"|'([^']+)'))?|returns to (?:"([^"]+)"|'([^']+)'))\.?$/i.exec(
+      text.trim(),
+    );
+  if (!match) return null;
+  const present = (match[3] ?? match[4])?.trim();
+  const to = (match[5] ?? match[6] ?? match[7] ?? match[8])?.trim();
+  if (present === "" || to === "") return null;
+  return {
+    mode: match[1]?.toLowerCase() === "gesture" ? ("gesture" as const) : ("hardware_key" as const),
+    from: match[2],
+    present,
+    to,
+  };
+}
 
 /** Detects whether a criterion requires an Android-only hardware or gesture Back navigation check. */
 export const detectAndroidBackNavigationRequirement = (
   criterion: CriterionSpec,
 ): { readonly required: boolean; readonly mode: AndroidBackNavigationMode } => {
-  const text = `${criterion.title} ${criterion.expectationText}`.toLowerCase();
-  const required =
-    text.includes("back navigation") ||
-    text.includes("hardware back") ||
-    text.includes("gesture back") ||
-    text.includes("android back") ||
-    text.includes("keycode_back");
-  const mode: AndroidBackNavigationMode = text.includes("gesture") ? "gesture" : "hardware_key";
-  return { required, mode };
+  const back = parseBackAssertion(criterion.expectationText);
+  return { required: back !== null, mode: back?.mode ?? "hardware_key" };
 };
+
+const nodeLabel = (node: AndroidUiNode) => `${node.text} ${node.contentDesc ?? ""}`.trim();
+
+// The system names the app in the title of its "not responding" and crash windows.
+const SYSTEM_REPORT = /^(?:Application Not Responding|Application Error): (\S+)$/;
+const SYSTEM_DIALOG_TEXT = /\b(?:isn't responding|is not responding|keeps stopping|has stopped)\b/i;
 
 /**
  * Deterministic evaluator for an Android Emulator criterion against observed UI hierarchy,
  * activity stack, Android-only Back navigation outcome, crash reports, and logcat errors.
  */
+// The app must hold focus for the whole read: a system dialog over a hung app changes neither
+// its resumed activity nor, when beside its text, what the dump shows of it.
+const screenNotTheApp = (observation: AndroidEmulatorObservation) => {
+  const { before = null, after = null } = observation.focus ?? {};
+  if (before === null || after === null)
+    return "Which window had focus could not be read, so the screen was not checked.";
+  if (before !== after)
+    return `Focus moved from ${before} to ${after} while the screen was read, so it was not checked.`;
+  if (!after.startsWith(`${observation.packageName}/`))
+    return `${after} had focus instead of ${observation.packageName}, so the screen was not checked.`;
+  const dialog = observation.uiHierarchy.find(
+    (node) => node.foreign && SYSTEM_DIALOG_TEXT.test(nodeLabel(node)),
+  );
+  return dialog
+    ? `The system shows "${nodeLabel(dialog)}" on this screen, so it was not checked.`
+    : undefined;
+};
+
+// Absences need the whole screen in the dump: one window, and nothing it cannot read.
+const unreadAbsence = (observation: AndroidEmulatorObservation, absent: string) => {
+  const windows = observation.uiHierarchy.filter(
+    (node) => node.topLevel && (node.visible || node.foreign),
+  ).length;
+  if (windows > 1)
+    return `The screen has ${windows} windows, so the absence of "${absent}" was not checked.`;
+  const surface = observation.uiHierarchy.find((node) => node.visible && node.unreadable);
+  return surface
+    ? `The screen has a ${surface.className.split(".").at(-1)} the verifier cannot read, so the absence of "${absent}" was not checked.`
+    : undefined;
+};
+
+// Another package's text never proves an absence either way: a system dialog may say it, or sit
+// over the app's own text, so the screen may not be the app's.
+const foreignAbsence = (observation: AndroidEmulatorObservation, absent: string) => {
+  const nodes = observation.uiHierarchy;
+  const foreign = nodes.filter((node) => node.foreign && nodeLabel(node));
+  if (foreign.length === 0) return undefined;
+  if (containsExcludedText(absent, foreign.map(nodeLabel).join(" ")))
+    return `"${absent}" is shown by another app or the system on this screen, so whether the app shows it was not checked.`;
+  // The dump lists views in drawing order: only a later one is drawn over the app's text.
+  const over = foreign.filter((node) =>
+    nodes.some(
+      (mine, at) =>
+        at < nodes.indexOf(node) &&
+        mine.visible &&
+        mine.frame &&
+        node.frame &&
+        nodeLabel(mine) &&
+        framesOverlap(node.frame, mine.frame),
+    ),
+  );
+  return over.length > 0
+    ? `${over.length} ${over.length === 1 ? "item" : "items"} from another app or the system ${over.length === 1 ? "is" : "are"} drawn over the app's own text, so the absence of "${absent}" was not checked.`
+    : undefined;
+};
+
 export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
   criterion,
   observation,
 ) => {
-  const assertionsExecuted = observation.assertionsExecuted ?? 0;
-  if (assertionsExecuted <= 0) {
-    return {
-      verdict: "blocked",
-      executed: false,
-      expectedSummary: criterion.expectationText,
-      observedSummary: "Zero Android Emulator assertions were executed for this criterion.",
-      blockedCause: "no_check_executed",
-    };
+  if (!validAssertionCount(observation.assertionsExecuted ?? 0)) {
+    return noCheck(criterion, "No check completed. Review the verifier setup and retry.");
   }
 
   const failures: Array<string> = [];
-  if (observation.crashReports.length > 0) {
-    failures.push(`crash reports: ${observation.crashReports.join("; ")}`);
+  const unread: Array<string> = [];
+  for (const [label, found] of [
+    ["crash reports", observation.crashReports],
+    ["logcat errors", observation.logcatErrors],
+    ["layout issues", observation.layoutIssues],
+  ] as const) {
+    if (found === null) unread.push(label);
+    else if (found.length > 0) failures.push(`${label}: ${found.join("; ")}`);
   }
-  if (observation.logcatErrors.length > 0) {
-    failures.push(`logcat errors: ${observation.logcatErrors.join("; ")}`);
-  }
-  if (observation.layoutIssues.length > 0) {
-    failures.push(`layout issues: ${observation.layoutIssues.join("; ")}`);
+  if (observation.appProcessAlive === false)
+    failures.push("the app's process was not running when checked, so it exited after launch");
+  else if (observation.appProcessAlive == null) unread.push("whether the app was running");
+  const report = SYSTEM_REPORT.exec(observation.focus?.after ?? "");
+  if (report?.[1] === observation.packageName)
+    failures.push(`the system showed "${report[0]}" in front of the app`);
+  // A crash or a dead process fails the run whatever the screen shows, even another app in front.
+  if (failures.length > 0) {
+    return {
+      verdict: "fail",
+      executed: true,
+      assertionsExecuted: 1,
+      expectedSummary: criterion.expectationText,
+      observedSummary: `Observed Android Emulator failure on ${observation.packageName} (${observation.emulatorSerial}): ${failures.join(" | ")}.`,
+      blockedCause: null,
+    };
   }
 
-  const backRequirement = detectAndroidBackNavigationRequirement(criterion);
-  if (backRequirement.required) {
-    if (observation.backNavigation === null) {
-      failures.push("required Android Back navigation action was not executed");
-    } else if (!observation.backNavigation.poppedActivity) {
-      failures.push(
-        `Android ${observation.backNavigation.mode} Back navigation did not pop activity "${observation.backNavigation.fromActivity}"`,
+  const notTheApp = screenNotTheApp(observation);
+  if (notTheApp) return noCheck(criterion, notTheApp);
+
+  const differentApp = (activity: string) =>
+    activity.includes("/") && !activity.startsWith(observation.packageName + "/");
+  if (
+    differentApp(observation.resumedActivity) ||
+    (observation.backNavigation && differentApp(observation.backNavigation.fromActivity))
+  ) {
+    return noCheck(
+      criterion,
+      "The Android observation does not match the launched app and emulator.",
+    );
+  }
+
+  const back = parseBackAssertion(criterion.expectationText);
+  const assertion = parseVisibleAssertion(criterion.expectationText);
+  if (!back && !observation.resumedActivity)
+    return noCheck(
+      criterion,
+      "Which app was in front could not be read, so the screen was not checked.",
+    );
+  // Text a later view may cover counts only as unjudged.
+  const labelsOf = (judged: boolean) =>
+    observation.uiHierarchy
+      .filter((node) => node.visible && !(judged && node.underLayer))
+      .map((node) => `${node.text} ${node.contentDesc ?? ""}`)
+      .join(" ")
+      .trim();
+  const visible = labelsOf(true);
+  const unjudged = labelsOf(false);
+  if (back) {
+    const nav = observation.backNavigation;
+    if (nav && (nav.fromActivity === "" || nav.toActivity === "" || !observation.resumedActivity)) {
+      return noCheck(
+        criterion,
+        "The Android activity stack could not be read, so Back navigation was not checked.",
       );
     }
-  }
-
-  const visibleUiTexts = observation.uiHierarchy
-    .filter((node) => node.visible)
-    .map((node) => `${node.text}${node.contentDesc ? ` ${node.contentDesc}` : ""}`);
-  const combinedObserved = [
-    observation.resumedActivity,
-    ...observation.activityStack,
-    ...observation.visibleTexts,
-    ...visibleUiTexts,
-  ].join(" ");
-
-  const lowerExpectation = criterion.expectationText.toLowerCase();
-  const quotedTokens = extractQuotedTokens(criterion.expectationText);
-  const forbidsQuoted =
-    lowerExpectation.includes("must not contain") ||
-    lowerExpectation.includes("does not show") ||
-    lowerExpectation.includes("no longer displays");
-
-  for (const token of quotedTokens) {
-    const present = combinedObserved.includes(token);
-    if (forbidsQuoted && present) {
-      failures.push(`forbidden label/text "${token}" was still visible`);
-    } else if (!forbidsQuoted && !present) {
-      failures.push(
-        `expected label/text "${token}" not found on activity "${observation.resumedActivity}"`,
-      );
+    if (
+      !nav ||
+      nav.mode !== back.mode ||
+      !Number.isSafeInteger(nav.stackDepthBefore) ||
+      nav.stackDepthBefore < 1 ||
+      nav.stackDepthAfter !== observation.activityStack.length ||
+      observation.activityStack[0] !== observation.resumedActivity ||
+      nav.toActivity !== observation.resumedActivity ||
+      (nav.poppedActivity &&
+        nav.fromActivity === nav.toActivity &&
+        nav.stackDepthBefore <= nav.stackDepthAfter)
+    ) {
+      return noCheck(criterion, "required Android Back navigation action was not executed");
     }
+    if (!nav.poppedActivity) {
+      failures.push(
+        `Android ${nav.mode} Back navigation did not pop activity "${nav.fromActivity}"`,
+      );
+    } else {
+      if (back.from && !matchesActivity(nav.fromActivity, back.from)) {
+        failures.push(`unexpected source activity "${nav.fromActivity}"`);
+      }
+      if (!back.present && !back.to)
+        return noCheck(criterion, "Missing expected Back navigation result.");
+      if (back.to && !matchesActivity(nav.toActivity, back.to)) {
+        failures.push(`unexpected target activity "${observation.resumedActivity}"`);
+      }
+    }
+  } else if (!assertion || assertion.health) {
+    return noCheck(
+      criterion,
+      "Unsupported Android assertion. Supply a visible label or explicit Back navigation target.",
+    );
+  }
+  let assertionsExecuted = back || failures.length > 0 ? 1 : 0;
+  if (failures.length === 0) {
+    if (!unjudged)
+      return noCheck(criterion, "Android returned no visible UI hierarchy for this assertion.");
+    const undecided = assertion
+      ? checkVisibleText(assertion, visible, failures, observation.visibleTexts, {
+          unjudged,
+          screen: true,
+        })
+      : back?.present
+        ? checkVisibleText({ present: back.present }, visible, failures, [], {
+            unjudged,
+            screen: true,
+          })
+        : [];
+    if (failures.length === 0 && undecided.length > 0)
+      return noCheck(criterion, undecided.join(" "));
+    const foreignUnchecked =
+      assertion?.absent &&
+      (foreignAbsence(observation, assertion.absent) ??
+        unreadAbsence(observation, assertion.absent));
+    if (failures.length === 0 && foreignUnchecked) return noCheck(criterion, foreignUnchecked);
+    if (assertion) assertionsExecuted += 1 + Number(!!assertion.absent);
+    else if (back?.present) assertionsExecuted++;
   }
 
   if (failures.length > 0) {
     return {
       verdict: "fail",
       executed: true,
+      assertionsExecuted,
       expectedSummary: criterion.expectationText,
       observedSummary: `Observed Android Emulator failure on ${observation.packageName} (${observation.emulatorSerial}): ${failures.join(" | ")}.`,
       blockedCause: null,
@@ -342,14 +549,125 @@ export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
   return {
     verdict: "pass",
     executed: true,
+    assertionsExecuted,
     expectedSummary: criterion.expectationText,
-    observedSummary: `Verified on android_emulator_apk ${observation.packageName} (${observation.emulatorSerial}, activity="${observation.resumedActivity}"${backNote}, 0 crashes/logcat/layout issues).`,
+    observedSummary: `Verified on android_emulator_apk ${observation.packageName} (${observation.emulatorSerial}, activity="${observation.resumedActivity}"${backNote}, observed activity and UI checks).${unread.length > 0 ? ` Not read on this run, so not checked: ${unread.join(", ")}.` : ""}`,
     blockedCause: null,
   };
 };
 
+export interface AndroidAnnotationMark {
+  readonly markId: string;
+  readonly note: string;
+  /** Fractions of the annotated screenshot. */
+  readonly region?: MarkRegion;
+  /** Screen text recorded with the annotated screenshot, or why it could not be read. */
+  readonly annotatedScreen?: ScreenText | string;
+  readonly criterionId?: string;
+  readonly reviewId?: string;
+}
+
+export interface AndroidMarkDisposition {
+  readonly markId: string;
+  readonly reviewId?: string;
+  readonly criterionId?: string;
+  readonly status: "changed" | "unchanged" | "unchecked";
+  readonly reason: string;
+}
+
+// Until an emulator session replays a real dump, a changed mark says what it rests on.
+export const ANDROID_MARK_CHECK_PROVEN_ON =
+  "Android mark checks are proven against contract-shaped uiautomator fixtures only, not a live emulator capture.";
+
+const markBase = (mark: AndroidAnnotationMark, criterionId?: string) => {
+  const owner = mark.criterionId ?? criterionId;
+  return {
+    markId: mark.markId,
+    ...(mark.reviewId !== undefined ? { reviewId: mark.reviewId } : {}),
+    ...(owner !== undefined ? { criterionId: owner } : {}),
+  };
+};
+
+/** One disposition per review mark, comparing the marked place with the reviewed screenshot. */
+export const evaluateAndroidMarkDispositions = (
+  marks: ReadonlyArray<AndroidAnnotationMark>,
+  observation: AndroidEmulatorObservation,
+  criterion: CriterionSpec,
+): ReadonlyArray<AndroidMarkDisposition> => {
+  const visible = observation.uiHierarchy
+    .filter((node) => node.visible)
+    .map((node) => `${node.text} ${node.contentDesc ?? ""}`)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const buttonLabels = observation.screenText && [
+    ...new Set(observation.screenText.boxes.flatMap((box) => box.button ?? [])),
+  ];
+  // Covered text could fake either an added or a removed label.
+  const layered = observation.uiHierarchy.some((node) => node.visible && node.underLayer);
+  // A failed run still reaches marks; they need the app's own window in focus.
+  const notTheApp = screenNotTheApp(observation);
+  return marks.map((mark): AndroidMarkDisposition => {
+    const base = markBase(mark, criterion.criterionId);
+    if (notTheApp)
+      return {
+        ...base,
+        status: "unchecked",
+        reason: notTheApp.replace("the screen was", "this mark was"),
+      };
+    if (layered)
+      return {
+        ...base,
+        status: "unchecked",
+        reason:
+          "Part of this screen may be under another view the verifier cannot see through, so this mark was not checked.",
+      };
+    if (!visible)
+      return {
+        ...base,
+        status: "unchecked",
+        reason: `Android returned no visible UI hierarchy to evaluate mark ${mark.markId}.`,
+      };
+    const annotated =
+      mark.annotatedScreen ?? "The reviewed screenshot's screen text was not loaded.";
+    const place =
+      typeof annotated === "string"
+        ? annotated
+        : !mark.region
+          ? "The mark has no place on the reviewed screenshot."
+          : !observation.screenText
+            ? "The uiautomator dump reported no screen positions for this revision."
+            : { region: mark.region, annotated, current: observation.screenText };
+    const result = evaluateReviewNote(
+      mark.note,
+      visible,
+      buttonLabels,
+      observation.visibleTexts,
+      place,
+      marks.filter((other) => other !== mark && other.reviewId === mark.reviewId),
+    );
+    return {
+      ...base,
+      ...result,
+      // Without a place, a mark can at most be unchecked; the missing place is the reason.
+      ...(result.status === "unchecked" && typeof place === "string" ? { reason: place } : {}),
+      ...(result.status === "changed"
+        ? { reason: `${result.reason} ${ANDROID_MARK_CHECK_PROVEN_ON}` }
+        : {}),
+    };
+  });
+};
+
 export interface VerifyAndroidRunInput extends VerifierRunInput {
   readonly evaluator?: AndroidCriterionEvaluator;
+  /** The APK the runner built at this head; without it no in-tree binary is checked. */
+  readonly freshBuild?: FreshMobileBuild;
+  /** Review marks to re-check on this revision. */
+  readonly marks?: ReadonlyArray<AndroidAnnotationMark>;
+}
+
+export interface VerifyAndroidRunOutput extends VerifierRunOutput {
+  readonly markDispositions?: ReadonlyArray<AndroidMarkDisposition>;
 }
 
 /**
@@ -363,7 +681,7 @@ export class AndroidVerifierPlugin extends Context.Service<
     readonly manifest: PluginManifest;
     readonly verify: (
       input: VerifyAndroidRunInput,
-    ) => Effect.Effect<VerifierRunOutput, AndroidVerifierError>;
+    ) => Effect.Effect<VerifyAndroidRunOutput, AndroidVerifierError>;
   }
 >()("t3/factory/plugins/verifiers/android/AndroidVerifierPlugin") {}
 
@@ -425,7 +743,16 @@ const make = Effect.gen(function* () {
       templateRef: TrimmedNonEmptyString.make(B2_TEMPLATE_REFS.verifier),
       observations,
       recordedAtMs,
-    } satisfies VerifierRunOutput;
+      ...(input.marks?.length
+        ? {
+            markDispositions: input.marks.map((mark) => ({
+              ...markBase(mark),
+              status: "unchecked" as const,
+              reason: observedSummary,
+            })),
+          }
+        : {}),
+    } satisfies VerifyAndroidRunOutput;
   });
 
   const verify = Effect.fn("AndroidVerifierPlugin.verify")(function* (
@@ -440,6 +767,15 @@ const make = Effect.gen(function* () {
     const preset = input.preset;
     const androidCriteria = input.criteria.filter((criterion) => criterion.platform === "android");
     const recordedAtMs = yield* Clock.currentTimeMillis;
+    if (!validReviewTargets(input.marks, androidCriteria)) {
+      return yield* submitBlockedForAll(
+        input,
+        androidCriteria,
+        "no_check_executed",
+        "Review marks must each identify a single matching criterion and have unique ids.",
+        recordedAtMs,
+      );
+    }
 
     // 1. Validate optional deep-link launchUrl against configured appLinkSchemes.
     const launchUrlExit = yield* Effect.result(
@@ -460,7 +796,17 @@ const make = Effect.gen(function* () {
     const actualTarget = yield* targetInspector.inspectTarget({
       repoPath: input.repoPath,
       preset,
+      freshBuild: input.freshBuild,
     });
+    if (actualTarget.refusal !== undefined) {
+      return yield* submitBlockedForAll(
+        input,
+        androidCriteria,
+        "missing_artifact",
+        actualTarget.refusal,
+        recordedAtMs,
+      );
+    }
     if (actualTarget.headRevision !== input.headRevision) {
       return yield* submitBlockedForAll(
         input,
@@ -470,17 +816,28 @@ const make = Effect.gen(function* () {
         recordedAtMs,
       );
     }
-    if (actualTarget.buildId !== input.buildId) {
+    const bound =
+      actualTarget.buildId === input.buildId ||
+      (input.freshBuild !== undefined && bindsToManifest(input.buildId, actualTarget.headRevision));
+    if (!bound || actualTarget.packageName !== preset.packageName) {
       return yield* submitBlockedForAll(
         input,
         androidCriteria,
         "build_mismatch",
-        `Target Android .apk buildId mismatch: expected ${input.buildId}, observed ${actualTarget.buildId}.`,
+        `Target Android app mismatch: expected ${preset.packageName} at ${input.buildId}, observed ${actualTarget.packageName} at ${actualTarget.buildId}.`,
         recordedAtMs,
       );
     }
 
     // 3. Open Android emulator session, reset/install .apk, and launch.
+    if (preset.emulatorSerial === undefined && preset.deviceId === undefined)
+      return yield* submitBlockedForAll(
+        input,
+        androidCriteria,
+        "driver_unavailable",
+        "No device configured: the preset names no emulatorSerial, so no emulator was touched.",
+        recordedAtMs,
+      );
     const sessionExit = yield* Effect.result(
       emulatorDriver.openSession({
         preset,
@@ -499,6 +856,19 @@ const make = Effect.gen(function* () {
     const session = sessionExit.success;
 
     return yield* Effect.gen(function* () {
+      const selectedDevice = preset.emulatorSerial ?? preset.deviceId;
+      if (
+        (selectedDevice !== undefined && session.emulatorSerial !== selectedDevice) ||
+        (preset.emulatorDriver !== undefined && session.driverKind !== preset.emulatorDriver)
+      ) {
+        return yield* submitBlockedForAll(
+          input,
+          androidCriteria,
+          "build_mismatch",
+          "The opened emulator or driver does not match the verification preset.",
+          recordedAtMs,
+        );
+      }
       const resetExit = yield* Effect.result(
         session.resetAndInstall({
           apkPath: actualTarget.apkPath,
@@ -534,9 +904,13 @@ const make = Effect.gen(function* () {
 
       const evaluator = input.evaluator ?? evaluateAndroidCriterionObservation;
       const observations: Array<VerifierCriterionObservation> = [];
+      const resolvedMarks = new Map<string, AndroidMarkDisposition>();
       let callIndex = 0;
 
       for (const criterion of androidCriteria) {
+        const applicableMarks = (input.marks ?? []).filter(
+          (mark) => mark.criterionId === undefined || mark.criterionId === criterion.criterionId,
+        );
         const backReq = detectAndroidBackNavigationRequirement(criterion);
         const inspectExit = yield* Effect.result(
           session.inspect({
@@ -550,6 +924,13 @@ const make = Effect.gen(function* () {
         );
         if (inspectExit._tag === "Failure") {
           const observed = `Android Emulator inspection failed: ${inspectExit.failure.message}`;
+          for (const mark of applicableMarks) {
+            resolvedMarks.set(mark.markId, {
+              ...markBase(mark, criterion.criterionId),
+              status: "unchecked",
+              reason: observed,
+            });
+          }
           yield* verdictPort
             .submit({
               criterionId: criterion.criterionId,
@@ -581,7 +962,30 @@ const make = Effect.gen(function* () {
         }
 
         const emuObs = inspectExit.success;
-        const evaluation = evaluator(criterion, emuObs);
+        const evaluation: AndroidCriterionEvaluationResult =
+          emuObs.packageName === preset.packageName &&
+          emuObs.emulatorSerial === session.emulatorSerial &&
+          emuObs.driverKind === session.driverKind &&
+          emuObs.launchUrl === validatedLaunchUrl
+            ? (yield* completePng(emuObs.screenshotPng))
+              ? evaluator(criterion, emuObs)
+              : missingScreenshot(criterion)
+            : {
+                ...noCheck(
+                  criterion,
+                  "The Android observation does not match the launched app and emulator.",
+                ),
+                blockedCause: "build_mismatch",
+              };
+        const markDispositions = evaluation.executed
+          ? evaluateAndroidMarkDispositions(applicableMarks, emuObs, criterion)
+          : applicableMarks.map((mark): AndroidMarkDisposition => ({
+              ...markBase(mark, criterion.criterionId),
+              status: "unchecked",
+              reason: `Criterion ${criterion.criterionId} was not executed (${evaluation.blockedCause ?? "no_check_executed"}).`,
+            }));
+        for (const disposition of markDispositions)
+          resolvedMarks.set(disposition.markId, disposition);
         const artifactIds: Array<ArtifactId> = [];
 
         const recordProof = Effect.fn("AndroidVerifierPlugin.recordProof")(function* (
@@ -620,17 +1024,20 @@ const make = Effect.gen(function* () {
 
         if (evaluation.executed) {
           yield* recordProof("screenshot", "image/png", emuObs.screenshotPng);
+          const screenshotId = artifactIds.at(-1);
           const hierarchyJson = encodeAndroidHierarchyJson({
             platform: "android",
             binaryKind: "android_emulator_apk",
             buildId: actualTarget.buildId,
             headRevision: actualTarget.headRevision,
+            ...(input.freshBuild?.recipe ? { buildRecipe: input.freshBuild.recipe } : {}),
             packageName: emuObs.packageName,
             emulatorSerial: emuObs.emulatorSerial,
             driverKind: emuObs.driverKind,
             resumedActivity: emuObs.resumedActivity,
             activityStack: [...emuObs.activityStack],
             launchUrl: emuObs.launchUrl,
+            assertionsExecuted: evaluation.assertionsExecuted ?? emuObs.assertionsExecuted,
             visibleTexts: [...emuObs.visibleTexts],
             backNavigation: emuObs.backNavigation,
             nodes: emuObs.uiHierarchy.map((node) => ({
@@ -641,7 +1048,12 @@ const make = Effect.gen(function* () {
               clickable: node.clickable,
               enabled: node.enabled,
               visible: node.visible,
+              ...(node.frame !== undefined ? { frame: node.frame } : {}),
             })),
+            ...(emuObs.screenText && screenshotId
+              ? { screenText: { ...emuObs.screenText, screenshotId } }
+              : {}),
+            ...(markDispositions.length > 0 ? { markDispositions: [...markDispositions] } : {}),
           });
           yield* recordProof("accessibility_tree", "application/json", textBytes(hierarchyJson));
           const crashJson = encodeAndroidCrashJson({
@@ -649,22 +1061,28 @@ const make = Effect.gen(function* () {
             binaryKind: "android_emulator_apk",
             emulatorSerial: emuObs.emulatorSerial,
             packageName: emuObs.packageName,
-            crashReports: [...emuObs.crashReports],
-            logcatErrors: [...emuObs.logcatErrors],
-            layoutIssues: [...emuObs.layoutIssues],
+            crashReports: emuObs.crashReports && [...emuObs.crashReports],
+            logcatErrors: emuObs.logcatErrors && [...emuObs.logcatErrors],
+            layoutIssues: emuObs.layoutIssues && [...emuObs.layoutIssues],
           });
           yield* recordProof("crash_log", "application/json", textBytes(crashJson));
         }
 
+        const unresolved = reviewFailure(applicableMarks, markDispositions);
+        const observedSummary = unresolved
+          ? `${evaluation.observedSummary} ${unresolved.message}`
+          : evaluation.observedSummary;
         const finalVerdict = !evaluation.executed
           ? ("blocked" as const)
-          : evaluation.verdict === "pass" && artifactIds.length === 0
-            ? ("blocked" as const)
-            : evaluation.verdict;
+          : evaluation.verdict === "pass" && unresolved
+            ? unresolved.verdict
+            : evaluation.verdict === "pass" && artifactIds.length === 0
+              ? ("blocked" as const)
+              : evaluation.verdict;
         const finalBlockedCause: BlockedCause | null =
           finalVerdict === "blocked"
             ? (evaluation.blockedCause ??
-              (!evaluation.executed ? "no_check_executed" : "missing_artifact"))
+              (!evaluation.executed || unresolved ? "no_check_executed" : "missing_artifact"))
             : null;
 
         yield* verdictPort
@@ -679,7 +1097,7 @@ const make = Effect.gen(function* () {
             verdict: finalVerdict,
             executed: evaluation.executed,
             expectedSummary: evaluation.expectedSummary,
-            observedSummary: evaluation.observedSummary,
+            observedSummary,
             blockedCause: finalBlockedCause,
             artifactIds,
             recordedAtMs,
@@ -689,7 +1107,7 @@ const make = Effect.gen(function* () {
         observations.push({
           criterionId: criterion.criterionId,
           expected: evaluation.expectedSummary,
-          observed: evaluation.observedSummary,
+          observed: observedSummary,
           verdict: finalVerdict,
           executed: evaluation.executed,
           blockedCause: finalBlockedCause,
@@ -706,7 +1124,19 @@ const make = Effect.gen(function* () {
         templateRef: TrimmedNonEmptyString.make(B2_TEMPLATE_REFS.verifier),
         observations,
         recordedAtMs,
-      } satisfies VerifierRunOutput;
+        ...(input.marks?.length
+          ? {
+              markDispositions: input.marks.map(
+                (mark): AndroidMarkDisposition =>
+                  resolvedMarks.get(mark.markId) ?? {
+                    ...markBase(mark),
+                    status: "unchecked",
+                    reason: "No executed Android criterion matched this mark.",
+                  },
+              ),
+            }
+          : {}),
+      } satisfies VerifyAndroidRunOutput;
     }).pipe(Effect.ensuring(session.close()));
   });
 

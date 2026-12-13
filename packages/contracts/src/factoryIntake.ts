@@ -2,7 +2,12 @@ import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { FactoryRequestId, FactoryRunId } from "./factory.ts";
+import { SteeringAuthorId } from "./factorySteering.ts";
+import { FactoryVerifierHold } from "./factoryRoles.ts";
+import { WorkflowDefId } from "./factoryAuthoring.ts";
 import { Sha256Hex } from "./factoryEvidence.ts";
+import { FactoryNeedsYou } from "./factoryInbox.ts";
+import { FactoryCandidateReverifyReason } from "./factoryExecution.ts";
 
 /**
  * C2-1 / C2-2 / C2-3 / C2-6 / C2-8: Intake plugin work items, N11 idempotency keys,
@@ -79,6 +84,7 @@ export const FactoryWorkItem = Schema.Struct({
   occurrenceCount: PositiveInt,
   workflowRunId: Schema.NullOr(FactoryRunId),
   requestId: Schema.NullOr(FactoryRequestId),
+  pmActorId: Schema.optionalKey(SteeringAuthorId),
   createdAtMs: NonNegativeInt,
   updatedAtMs: NonNegativeInt,
 });
@@ -96,8 +102,16 @@ export const IntakeCursorState = Schema.Struct({
 });
 export type IntakeCursorState = typeof IntakeCursorState.Type;
 
+export const MANUAL_PM_PUSH_PLUGIN_NAME = "factory.intake.manual" as const;
+export const MANUAL_PM_PUSH_OCCURRENCE_KEY = "v1" as const;
+export const MAX_INTAKE_IDENTIFIER_LENGTH = 256;
+
 /** PM manual push submission producing the unified `FactoryWorkItem` contract (C2-2). */
 export const ManualPmPushInput = Schema.Struct({
+  workflow: Schema.optional(
+    Schema.Struct({ workflowId: WorkflowDefId, version: PositiveInt, canonicalSha256: Sha256Hex }),
+  ),
+  requestId: Schema.optional(FactoryRequestId),
   projectId: ProjectId,
   title: TrimmedNonEmptyString,
   summary: Schema.String.check(Schema.isMaxLength(2_048)),
@@ -113,9 +127,94 @@ export const FACTORY_INTAKE_WS_METHODS = {
   submitManualPush: "factory.intake.submitManualPush",
   listCursors: "factory.intake.listCursors",
   triggerPollNow: "factory.intake.triggerPollNow",
+  restartWorkItem: "factory.intake.restartWorkItem",
 } as const;
 
+/** Project board projection. It never carries raw payload, provider output, or error text. */
+export const FactoryWorkItemOperation = Schema.Struct({
+  workItemId: WorkItemId,
+  projectId: ProjectId,
+  requestId: Schema.NullOr(FactoryRequestId),
+  chatId: Schema.NullOr(FactoryRequestId),
+  workflow: Schema.NullOr(Schema.String),
+  runId: Schema.NullOr(FactoryRunId),
+  currentNode: Schema.NullOr(Schema.String),
+  intake: Schema.NullOr(Schema.String),
+  controlHold: Schema.optionalKey(Schema.NullOr(Schema.Literals(["drain", "freeze"]))),
+  /** This server's worker is paused, so the build waits without spending attempts. */
+  workerPaused: Schema.optionalKey(Schema.Literal(true)),
+  settlementRevision: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  /** Settled past its PR, open or merged, with workflow steps that reopen will not run again. */
+  stepsLeftAfterPr: Schema.optionalKey(Schema.Literals(["review", "merged"])),
+  /** A queued build held by its request's deferral; `untilMs` null waits for someone to resume. */
+  deferral: Schema.optionalKey(Schema.Struct({ untilMs: Schema.NullOr(NonNegativeInt) })),
+  attempts: NonNegativeInt,
+  /** Why the latest start failed. Sent to project owners only. */
+  startError: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /**
+   * For owners: start this build again as the same submission or a new run of the request.
+   * `pull_request` means its run failed but the request has a pull request to continue from.
+   */
+  restartable: Schema.optionalKey(Schema.NullOr(Schema.Literals(["start", "run", "pull_request"]))),
+  /** Why the latest run failed. Sent to project owners only. */
+  runError: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  run: Schema.NullOr(Schema.String),
+  execution: Schema.NullOr(Schema.String),
+  verification: Schema.NullOr(Schema.String),
+  /** Why a verified build must be verified again, from the review's read-time checks. */
+  reverify: Schema.optionalKey(FactoryCandidateReverifyReason),
+  repositoryHold: Schema.optionalKey(Schema.Boolean),
+  webVerifierHold: Schema.optionalKey(FactoryVerifierHold),
+  mobileVerifierPlatform: Schema.optionalKey(Schema.Literals(["ios", "android"])),
+  mobileVerifierHold: Schema.optionalKey(FactoryVerifierHold),
+  pendingApprovals: NonNegativeInt,
+  approvalOpenedAtMs: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  reviewedAtMs: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  approvalResumeFailedAtMs: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  dispatchHold: Schema.optionalKey(
+    Schema.NullOr(Schema.Literals(["outcome_unknown", "debit_pending"])),
+  ),
+  approver: Schema.NullOr(Schema.String),
+  assignee: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  holdSinceMs: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  ownerEscalationDueAtMs: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  blockedEscalationAtMs: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  stopEscalationAtMs: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  requester: Schema.NullOr(Schema.String),
+  head: Schema.NullOr(Schema.String),
+  prNumber: Schema.NullOr(PositiveInt),
+  prUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  prCorrections: Schema.optionalKey(NonNegativeInt),
+  rollback: Schema.NullOr(Schema.String),
+  revertPrNumber: Schema.optionalKey(Schema.NullOr(PositiveInt)),
+  revertPrUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** An owner published this rollback without its build check. */
+  rollbackCheck: Schema.optionalKey(Schema.NullOr(Schema.Literal("skipped"))),
+  /** The owner who published this rollback without its build check. */
+  checkSkippedBy: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  spendUsd: Schema.NullOr(Schema.Number),
+  pendingCharges: Schema.optionalKey(NonNegativeInt),
+  estimatedCharges: Schema.optionalKey(NonNegativeInt),
+  capUsd: Schema.NullOr(Schema.Number),
+  budgetHold: Schema.NullOr(Schema.String),
+  budgetHoldRunId: Schema.optionalKey(Schema.NullOr(FactoryRunId)),
+  budgetHoldScope: Schema.optionalKey(
+    Schema.NullOr(Schema.Literals(["request", "project", "member"])),
+  ),
+  updatedAtMs: NonNegativeInt,
+  /**
+   * M5-1: who the request waits on, since when, and its SLA; null when nobody has to act. Absent
+   * from servers that do not derive it, where the board falls back to its own rules.
+   */
+  needsYou: Schema.optionalKey(Schema.NullOr(FactoryNeedsYou)),
+});
+export type FactoryWorkItemOperation = typeof FactoryWorkItemOperation.Type;
+
 export const FactoryIntakeListWorkItemsInput = Schema.Struct({
+  includeOperations: Schema.optional(Schema.Boolean),
+  controlsFor: Schema.optional(SteeringAuthorId),
+  /** Opt into the oldest-first inbox across this actor's readable projects. */
+  inboxActorId: Schema.optional(SteeringAuthorId),
   projectId: Schema.optional(ProjectId),
   source: Schema.optional(TrimmedNonEmptyString),
   severity: Schema.optional(IntakeSeverity),
@@ -124,6 +223,15 @@ export const FactoryIntakeListWorkItemsInput = Schema.Struct({
 export type FactoryIntakeListWorkItemsInput = typeof FactoryIntakeListWorkItemsInput.Type;
 
 export const FactoryIntakeListWorkItemsResult = Schema.Struct({
+  controls: Schema.optionalKey(
+    Schema.Struct({
+      actorId: SteeringAuthorId,
+      projectId: ProjectId,
+      canPoll: Schema.Boolean,
+      canSteer: Schema.Boolean,
+    }),
+  ),
+  operations: Schema.optional(Schema.Array(FactoryWorkItemOperation)),
   workItems: Schema.Array(FactoryWorkItem),
 });
 export type FactoryIntakeListWorkItemsResult = typeof FactoryIntakeListWorkItemsResult.Type;
@@ -171,6 +279,20 @@ export const FactoryIntakeTriggerPollNowResult = Schema.Struct({
 });
 export type FactoryIntakeTriggerPollNowResult = typeof FactoryIntakeTriggerPollNowResult.Type;
 
+/** An owner puts a build that failed to start, or whose run failed, back in the queue. */
+export const FactoryIntakeRestartWorkItemInput = Schema.Struct({
+  projectId: ProjectId,
+  workItemId: WorkItemId,
+});
+export type FactoryIntakeRestartWorkItemInput = typeof FactoryIntakeRestartWorkItemInput.Type;
+
+export const FactoryIntakeRestartWorkItemResult = Schema.Struct({
+  workItemId: WorkItemId,
+  /** What was restarted: the same submission, or a new run of the same approved request. */
+  restarted: Schema.Literals(["start", "run"]),
+});
+export type FactoryIntakeRestartWorkItemResult = typeof FactoryIntakeRestartWorkItemResult.Type;
+
 export class FactoryIntakeError extends Schema.TaggedError<FactoryIntakeError>()(
   "FactoryIntakeError",
   {
@@ -179,6 +301,7 @@ export class FactoryIntakeError extends Schema.TaggedError<FactoryIntakeError>()
       "not_permitted",
       "plugin_not_found",
       "plugin_disabled",
+      "repository_required",
       "invalid_signature",
       "rate_limited",
       "invalid_input",
@@ -186,5 +309,11 @@ export class FactoryIntakeError extends Schema.TaggedError<FactoryIntakeError>()
       "unimplemented",
     ]),
     message: Schema.String,
+    webVerifierHold: FactoryWorkItemOperation.fields.webVerifierHold,
+    mobileVerifierPlatform: FactoryWorkItemOperation.fields.mobileVerifierPlatform,
+    mobileVerifierHold: FactoryWorkItemOperation.fields.mobileVerifierHold,
+    requiredWorkflowId: Schema.optionalKey(WorkflowDefId),
+    requiredWorkflowVersion: Schema.optionalKey(PositiveInt),
+    excludedChat: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {}

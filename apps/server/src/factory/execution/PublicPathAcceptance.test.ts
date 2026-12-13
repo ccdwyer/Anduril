@@ -1,0 +1,5224 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Launch the real CLI against disposable storage and a local Git repository.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeWS from "@effect/platform-node/NodeWS";
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  createIntakeWorkflow,
+  DryRunId,
+  encodeVisibleAnswer,
+  type FactoryExecutionGetCandidateManifestResult,
+  type FactoryExecutionGetRunTraceResult,
+  FactoryIntakeError,
+  FACTORY_REPOSITORY_PLUGIN,
+  FactoryRequestId,
+  FactoryRunId,
+  MANUAL_PM_PUSH_OCCURRENCE_KEY,
+  ORCHESTRATION_PROTOCOL_VERSION,
+  PositiveInt,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  SteeringAuthorId,
+  Sha256Hex,
+  TrimmedNonEmptyString,
+  TrustedActionId,
+  type WorkflowDefinitionV1,
+  WorkflowDefId,
+  WorkflowDraftId,
+  WorkflowNodeId,
+  WsRpcGroup,
+} from "@t3tools/contracts";
+import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import * as Net from "@t3tools/shared/Net";
+import {
+  parseSetupProposals,
+  prepareIntakeStarter,
+} from "@t3tools/shared/factoryWorkflowProposals";
+import {
+  canonicalDefinitionSha256,
+  canonicalizeJsonValue,
+  sha256Hex,
+} from "../authoring/registry/CanonicalSerializer.ts";
+import { LOST_PROOF_DETAIL } from "../evidence/checkCandidateProof.ts";
+import { binaryManifest, zipArchive } from "../plugins/verifiers/android/apkFixture.ts";
+import { MINIMAL_PNG_BYTES } from "../plugins/verifiers/web/WebBrowserDriver.ts";
+import { formatProjectIntakeSecretEnvPrefix } from "../intake/core/IntakePollerScheduler.ts";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { RpcClient, RpcSerialization } from "effect/rpc";
+import { Socket } from "effect/socket";
+import { chromium } from "playwright-core";
+
+const isIntakeError = Schema.is(FactoryIntakeError);
+const decodeDrafts = Schema.decodeUnknownEffect(
+  Schema.Struct({ drafts: Schema.Array(Schema.Struct({ id: Schema.String })) }),
+);
+const decodeProviderReceipt = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      nodeId: Schema.String,
+      criterionId: Schema.String,
+      threadId: Schema.String,
+      turnId: Schema.String,
+      model: Schema.String,
+      promptSha256: Sha256Hex,
+    }),
+  ),
+);
+const projectId = ProjectId.make("checkout");
+const owner = "checkout-owner";
+const actorId = SteeringAuthorId.make("checkout-pm");
+const coOwner = SteeringAuthorId.make("checkout-co-owner");
+const outsider = SteeringAuthorId.make("checkout-outsider");
+const cli = NodePath.resolve(import.meta.dirname, "../../bin.ts");
+
+type Scenario =
+  | "disabled"
+  | "same-title"
+  | "restart"
+  | "starter"
+  | "default"
+  | "owner-selected"
+  | "findings"
+  | "broken-build"
+  | "missing-browser"
+  | "missing-runner"
+  | "remote-check"
+  | "renamed-gate"
+  | "webhook"
+  | "no-click"
+  | "android"
+  | "android-crash"
+  | "android-offline"
+  | "android-stale"
+  | "android-touch"
+  | "android-overlay"
+  | "android-late"
+  | "android-anr"
+  | "android-headsup"
+  | "ios"
+  | "ios-crash"
+  | "ios-offline"
+  | "ios-stale"
+  | "ios-foreign"
+  | "android-nodevice"
+  | "ios-nowda";
+const checkAction = "checkout.check";
+const checkScript = "#!/bin/sh\necho checkout ok\n";
+const sentrySigningEnv = `${formatProjectIntakeSecretEnvPrefix(projectId)}SENTRY_CLIENT_SECRET`;
+const sentrySigningValue = "fixture-sentry-signing";
+const iosApp = "apps/mobile/ios/build/Build/Products/Release-iphonesimulator/Checkout.app";
+const simulatorUdid = "6F1C2A3B-5D4E-4F60-8A71-92B3C4D5E6F7";
+const checkoutPlist = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.checkout</string><key>CFBundleExecutable</key><string>Checkout</string><key>CFBundleShortVersionString</key><string>1.0</string></dict></plist>`;
+// WebDriverAgent on loopback over the scripted simulator's state. `foreign`: it is attached to
+// another simulator running the same app, so it reports that launch's process.
+const startWebDriverAgent = (simulator: string, foreign: boolean) =>
+  new Promise<NodeHttp.Server>((resolve) => {
+    const read = (name: string) => {
+      const path = NodePath.join(simulator, name);
+      return NodeFS.existsSync(path) ? NodeFS.readFileSync(path, "utf8") : null;
+    };
+    const server = NodeHttp.createServer((request, response) => {
+      NodeFS.mkdirSync(simulator, { recursive: true });
+      NodeFS.appendFileSync(
+        NodePath.join(simulator, "wda.log"),
+        `${request.method} ${request.url}\n`,
+      );
+      const pid = read("pid");
+      const running = pid !== null && read("crashed") === null;
+      const heading = /<h1>([^<]*)<\/h1>/.exec(read("installed-page.html") ?? "")?.[1] ?? "";
+      const value =
+        request.url === "/wda/activeAppInfo"
+          ? running
+            ? {
+                bundleId: "com.example.checkout",
+                pid: foreign ? 777 : Number(pid),
+                name: "Checkout",
+              }
+            : { bundleId: "com.apple.springboard", pid: 60, name: "SpringBoard" }
+          : request.url === "/source?format=json"
+            ? {
+                type: "XCUIElementTypeApplication",
+                name: running ? "Checkout" : "SpringBoard",
+                isVisible: "1",
+                rect: { x: 0, y: 0, width: 390, height: 844 },
+                children: [
+                  {
+                    type: "XCUIElementTypeStaticText",
+                    label: running ? heading : "Home",
+                    isVisible: "1",
+                    rect: { x: 24, y: 120, width: 342, height: 40 },
+                  },
+                ],
+              }
+            : request.url === "/screenshot"
+              ? Buffer.from(MINIMAL_PNG_BYTES).toString("base64")
+              : null;
+      response.writeHead(value === null ? 404 : 200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ value: value ?? { error: "unknown command" } }));
+    });
+    server.listen(0, "127.0.0.1", () => resolve(server));
+  });
+
+const start = Effect.fn("PublicPath.start")(function* (enabled: boolean, scenario: Scenario) {
+  const home = yield* Effect.acquireRelease(
+    Effect.sync(() => NodeFS.mkdtempSync("/tmp/factory-public-")),
+    (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+  );
+  const repoPath = NodePath.join(home, "web");
+  const directory = NodePath.join(home, "bin");
+  const receipts = NodePath.join(home, "provider-receipts.jsonl");
+  const binaryPath = writeFakeCli({
+    directory,
+    name: "codex",
+    env: {
+      FIXTURE_WORKTREES: NodePath.join(home, "worktrees"),
+      FIXTURE_RECEIPTS: receipts,
+      FIXTURE_TURN_HOLD: NodePath.join(home, "hold-turn"),
+      FIXTURE_TURN_STALL: NodePath.join(home, "stall-turn"),
+      FIXTURE_ACTION: scenario === "no-click" ? "timer" : "click",
+      FIXTURE_TOUCH_MOBILE: scenario === "android-touch" || scenario === "android-late" ? "1" : "0",
+    },
+    source: NodeFS.readFileSync(new URL("./PublicPathCodex.fixture.mjs", import.meta.url), "utf8"),
+  });
+  const bareOrigin = NodePath.join(home, "origin.git");
+  const fixtureGitHub = writeFakeCli({
+    directory,
+    name: "gh",
+    env: {
+      FIXTURE_ORIGIN: bareOrigin,
+      FIXTURE_LOST_MERGE_REPLY: scenario === "restart" ? "1" : "0",
+    },
+    source: NodeFS.readFileSync(new URL("./PublicPathGitHub.fixture.mjs", import.meta.url), "utf8"),
+  });
+  const android = scenario.startsWith("android");
+  if (android)
+    writeFakeCli({
+      directory,
+      name: "adb",
+      env: {
+        FIXTURE_ADB:
+          scenario === "android-crash"
+            ? "crash"
+            : scenario === "android-offline"
+              ? "offline"
+              : scenario === "android-overlay"
+                ? "overlay"
+                : scenario === "android-anr"
+                  ? "anr"
+                  : scenario === "android-headsup"
+                    ? "headsup"
+                    : "device",
+        FIXTURE_DEVICE: NodePath.join(home, "device"),
+      },
+      source: NodeFS.readFileSync(new URL("./PublicPathAdb.fixture.mjs", import.meta.url), "utf8"),
+    });
+  const ios = scenario.startsWith("ios");
+  const simulator = NodePath.join(home, "simulator");
+  const crashReports = NodePath.join(home, "Library/Logs/DiagnosticReports");
+  if (ios) {
+    NodeFS.mkdirSync(crashReports, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(home, "fixture.png"), MINIMAL_PNG_BYTES);
+    writeFakeCli({
+      directory,
+      name: "xcrun",
+      env: {
+        FIXTURE_SIM:
+          scenario === "ios-crash" ? "crash" : scenario === "ios-offline" ? "offline" : "device",
+        FIXTURE_DEVICE: simulator,
+        FIXTURE_SIM_UDID: simulatorUdid,
+        FIXTURE_CRASH_DIR: crashReports,
+        FIXTURE_PNG: NodePath.join(home, "fixture.png"),
+      },
+      source: NodeFS.readFileSync(
+        new URL("./PublicPathXcrun.fixture.mjs", import.meta.url),
+        "utf8",
+      ),
+    });
+  }
+  // ios-nowda: the preset names a free port that nothing listens on.
+  const wda =
+    ios && scenario !== "ios-nowda"
+      ? yield* Effect.acquireRelease(
+          Effect.promise(() => startWebDriverAgent(simulator, scenario === "ios-foreign")),
+          (server) =>
+            Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
+        )
+      : null;
+  const wdaAddress = wda?.address();
+  const wdaPort =
+    typeof wdaAddress === "object" && wdaAddress !== null
+      ? wdaAddress.port
+      : scenario === "ios-nowda"
+        ? yield* Effect.promise(
+            () =>
+              new Promise<number>((resolve) => {
+                const probe = NodeHttp.createServer();
+                probe.listen(0, "127.0.0.1", () => {
+                  const address = probe.address();
+                  probe.close(() =>
+                    resolve(typeof address === "object" && address !== null ? address.port : 0),
+                  );
+                });
+              }),
+          )
+        : 0;
+  // A login shell can prepend host tools before the fixture binaries during startup.
+  const shell = NodePath.join(directory, "sh");
+  NodeFS.writeFileSync(
+    shell,
+    '#!/bin/sh\nif [ "$1" = "-ilc" ]; then exec /bin/sh -c "$2"; fi\nexec /bin/sh "$@"\n',
+    { mode: 0o755 },
+  );
+  const ssh = NodePath.join(directory, "local-git");
+  NodeFS.writeFileSync(
+    ssh,
+    `#!/bin/sh
+case "$*" in
+  *git-receive-pack*) exec git receive-pack "$HOME/origin.git" ;;
+  *git-upload-pack*) exec git upload-pack "$HOME/origin.git" ;;
+  *) exit 1 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  NodeFS.symlinkSync(process.execPath, NodePath.join(directory, "node"));
+  NodeFS.mkdirSync(repoPath);
+  NodeFS.mkdirSync(NodePath.join(home, "userdata"));
+  NodeFS.writeFileSync(
+    NodePath.join(home, "userdata/settings.json"),
+    JSON.stringify({
+      providerInstances: Object.fromEntries(
+        ["codex", "claudeAgent", "cursor", "muse", "pi", "opencode", "antigravity"].map(
+          (driver) => [
+            driver,
+            driver === "codex"
+              ? { driver, enabled, config: { binaryPath } }
+              : { driver, enabled: false },
+          ],
+        ),
+      ),
+    }),
+  );
+  const env = {
+    HOME: home,
+    SHELL: shell,
+    // Keep the installed browser accessible while isolating every provider's home.
+    PLAYWRIGHT_BROWSERS_PATH:
+      scenario === "missing-browser" || scenario === "renamed-gate"
+        ? NodePath.join(home, "unavailable-browser")
+        : chromium.executablePath().replace(/[/\\]chromium-\d+[/\\].*$/, ""),
+    PATH: [directory, "/usr/bin", "/bin"].join(NodePath.delimiter),
+    T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
+    T3CODE_TELEMETRY_ENABLED: "false",
+    T3CODE_FACTORY: "1",
+    GH_HOST: "fixture.invalid",
+    GIT_ALLOW_PROTOCOL: "file:ssh",
+    GIT_SSH: ssh,
+    GIT_SSH_VARIANT: "ssh",
+    T3CODE_FACTORY_GITHUB_PR_ENABLED: "1",
+    T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",
+    T3CODE_FACTORY_DEFAULT_MODEL: "gpt-5.4",
+    T3CODE_FACTORY_VERIFIERS_ENABLED: "1",
+    ...(android
+      ? { T3CODE_FACTORY_ANDROID_VERIFIER: "1", ANDROID_HOME: NodePath.join(home, "android-sdk") }
+      : {}),
+    ...(ios ? { T3CODE_FACTORY_IOS_VERIFIER: "1" } : {}),
+    T3CODE_FACTORY_WEB_VERIFIER:
+      scenario === "missing-runner" || scenario === "findings" ? "0" : "1",
+    T3CODE_FACTORY_WEB_PREVIEW_DIR: NodePath.join(home, "previews"),
+    T3CODE_FACTORY_INITIAL_OWNER_SUBJECT: owner,
+    T3CODE_FACTORY_EXECUTION_ENABLED: "1",
+    ...(scenario === "webhook" ? { [sentrySigningEnv]: sentrySigningValue } : {}),
+    ...(scenario === "remote-check"
+      ? {
+          T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify([
+            {
+              projectId,
+              actionId: checkAction,
+              version: 1,
+              contentSha256: sha256Hex(checkScript),
+              capability: checkAction,
+              syncFromCoordinator: true,
+            },
+          ]),
+        }
+      : {}),
+    ...(scenario === "starter"
+      ? { T3CODE_FACTORY_IOS_VERIFIER: "0", T3CODE_FACTORY_ANDROID_VERIFIER: "0" }
+      : {
+          T3CODE_FACTORY_WORKTREE_ROOT: NodePath.join(home, "worktrees"),
+          T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({
+            [projectId]: {
+              repo: "fixture/checkout",
+              repoPath,
+              baseBranch: "main",
+              worktreeRoot: NodePath.join(home, "worktrees"),
+            },
+          }),
+        }),
+  };
+  const git = (...args: string[]) =>
+    NodeChildProcess.execFileSync("git", args, { cwd: repoPath, env, encoding: "utf8" }).trim();
+  git("init", "-b", "main");
+  git("config", "user.name", "Checkout");
+  git("config", "user.email", "checkout@example.invalid");
+  NodeFS.writeFileSync(
+    NodePath.join(repoPath, "index.html"),
+    "<!doctype html><title>Checkout</title>",
+  );
+  NodeFS.writeFileSync(
+    NodePath.join(repoPath, "build.mjs"),
+    scenario === "broken-build"
+      ? 'import fs from "node:fs";fs.mkdirSync("dist");fs.writeFileSync("dist/index.html","<!doctype html><h1>Old checkout</h1>");'
+      : 'import fs from "node:fs";fs.mkdirSync("dist");fs.copyFileSync("index.html","dist/index.html");',
+  );
+  if (scenario === "remote-check")
+    NodeFS.writeFileSync(NodePath.join(repoPath, "check.sh"), checkScript, { mode: 0o755 });
+  if (android) {
+    NodeFS.mkdirSync(NodePath.join(home, "android-sdk"));
+    // The app's committed source, so its folder exists at every head the way a real project's does.
+    const values = NodePath.join(repoPath, "apps/mobile/android/app/src/main/res/values");
+    NodeFS.mkdirSync(values, { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(values, "strings.xml"),
+      '<resources><string name="title">Checkout</string></resources>',
+    );
+    // A stored zip APK: the app's binary manifest plus the committed page, which the scripted
+    // emulator shows, so a verdict reads what was built.
+    const manifest = binaryManifest("com.example.checkout").toString("base64");
+    NodeFS.writeFileSync(
+      NodePath.join(repoPath, "build-android.mjs"),
+      `import fs from "node:fs";import zlib from "node:zlib";
+const u16=(n)=>{const b=Buffer.alloc(2);b.writeUInt16LE(n);return b};
+const u32=(n)=>{const b=Buffer.alloc(4);b.writeUInt32LE(n>>>0);return b};
+const entries=[["AndroidManifest.xml",Buffer.from("${manifest}","base64")],["assets/index.html",fs.readFileSync("index.html")]];
+const locals=[],central=[];let offset=0;
+for(const [name,data] of entries){const fields=Buffer.concat([u16(20),u16(0),u16(0),u32(0),u32(zlib.crc32(data)),u32(data.length),u32(data.length),u16(Buffer.byteLength(name)),u16(0)]);const local=Buffer.concat([u32(0x04034b50),fields,Buffer.from(name),data]);central.push(Buffer.concat([u32(0x02014b50),u16(20),fields,u16(0),u16(0),u16(0),u32(0),u32(offset),Buffer.from(name)]));locals.push(local);offset+=local.length}
+const directory=Buffer.concat(central);
+const out="apps/mobile/android/app/build/outputs/apk/release";fs.mkdirSync(out,{recursive:true});
+fs.writeFileSync(out+"/app-release.apk",Buffer.concat([...locals,directory,u32(0x06054b50),u16(0),u16(0),u16(entries.length),u16(entries.length),u32(directory.length),u32(offset),u16(0)]));
+`,
+    );
+  }
+  if (ios) {
+    // The app's committed source, and a build that copies the head's page into a simulator .app.
+    const source = NodePath.join(repoPath, "apps/mobile/ios/Checkout");
+    NodeFS.mkdirSync(source, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(source, "AppDelegate.swift"), "import UIKit\n");
+    NodeFS.writeFileSync(
+      NodePath.join(repoPath, "build-ios.mjs"),
+      `import fs from "node:fs";const app=${JSON.stringify(iosApp)};fs.mkdirSync(app,{recursive:true});fs.writeFileSync(app+"/Info.plist",${JSON.stringify(checkoutPlist)});fs.writeFileSync(app+"/Checkout","fixture executable\\n");fs.copyFileSync("index.html",app+"/index.html");`,
+    );
+  }
+  if (scenario === "ios-stale") {
+    // A .app from an older head that already shows the text the request will ask for.
+    const app = NodePath.join(repoPath, iosApp);
+    NodeFS.mkdirSync(app, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(app, "Info.plist"), checkoutPlist);
+    NodeFS.writeFileSync(NodePath.join(app, "Checkout"), "fixture executable\n");
+    NodeFS.writeFileSync(NodePath.join(app, "index.html"), "<h1>Secure checkout</h1>");
+  }
+  if (scenario === "android-stale") {
+    // An APK from an older head that already shows the text the request will ask for.
+    const out = NodePath.join(repoPath, "apps/mobile/android/app/build/outputs/apk/release");
+    NodeFS.mkdirSync(out, { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(out, "app-release.apk"),
+      zipArchive(
+        [
+          { name: "AndroidManifest.xml", data: binaryManifest("com.example.checkout") },
+          { name: "assets/index.html", data: Buffer.from("<h1>Secure checkout</h1>") },
+        ],
+        false,
+      ),
+    );
+  }
+  git("add", ".");
+  git("commit", "-m", "Create checkout");
+  git("clone", "--quiet", "--bare", repoPath, bareOrigin);
+  git("remote", "add", "origin", bareOrigin);
+  git("remote", "set-url", "--push", "origin", "git@fixture.invalid:fixture/checkout.git");
+  const issue = (subject: string) =>
+    NodeChildProcess.execFileSync(
+      process.execPath,
+      [cli, "auth", "session", "issue", "--subject", subject, "--token-only", "--base-dir", home],
+      { cwd: repoPath, env, encoding: "utf8" },
+    ).trim();
+  const sessions = new Map([
+    [owner, issue(owner)],
+    [actorId, issue(actorId)],
+    [coOwner, issue(coOwner)],
+    [outsider, issue(outsider)],
+  ]);
+  const sessionFor = (subject: string) => {
+    const session = sessions.get(subject);
+    assert.isDefined(session);
+    return session;
+  };
+  const launch = Effect.fn("PublicPath.launch")(function* () {
+    const port = yield* (yield* Net.NetService).reserveLoopbackPort();
+    const origin = "http://127.0.0.1:" + port;
+    const ready = yield* Deferred.make<void>();
+    const admissionFailed = yield* Deferred.make<void>();
+    const retryFailed = yield* Deferred.make<void>();
+    const server = yield* (yield* ChildProcessSpawner.ChildProcessSpawner).spawn(
+      ChildProcess.make(
+        process.execPath,
+        [
+          cli,
+          "serve",
+          "--no-browser",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          String(port),
+          "--base-dir",
+          home,
+        ],
+        {
+          cwd: repoPath,
+          env,
+          extendEnv: false,
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "inherit",
+          forceKillAfter: "5 seconds",
+        },
+      ),
+    );
+    const errors: string[] = [];
+    yield* server.stdout.pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.runForEach((line) => {
+        if (line.includes("factory.c2.outbox-dispatch-failed"))
+          return Deferred.succeed(admissionFailed, undefined).pipe(
+            Effect.flatMap((first) =>
+              first ? Effect.void : Deferred.succeed(retryFailed, undefined),
+            ),
+          );
+        if (
+          /error|failed|failure|exception/i.test(line) &&
+          !/token|secret|password|credential|pairing/i.test(line)
+        )
+          errors.push(line.slice(0, 500));
+        return /^Token:\s*\S+/.test(line) ? Deferred.succeed(ready, undefined) : Effect.void;
+      }),
+      Effect.forkScoped,
+    );
+    yield* Effect.raceFirst(
+      Deferred.await(ready),
+      server.exitCode.pipe(
+        Effect.flatMap((code) =>
+          Effect.die(new Error("Server exited during startup: " + code + " " + errors.join("\n"))),
+        ),
+      ),
+    );
+    return { origin, errors, admissionFailed, retryFailed, server };
+  });
+  let active = yield* launch();
+  const restart = Effect.fn("PublicPath.restart")(function* (
+    overrides: Readonly<Record<string, string>> = {},
+  ) {
+    Object.assign(env, overrides);
+    yield* active.server.kill({ killSignal: "SIGKILL" });
+    yield* active.server.exitStatus;
+    active = yield* launch();
+    return { sessionFor, origin: active.origin };
+  });
+  return {
+    home,
+    sessionFor,
+    repoPath,
+    restart,
+    wdaPort,
+    ...active,
+    providerReceipts: () =>
+      !NodeFS.existsSync(receipts)
+        ? []
+        : NodeFS.readFileSync(receipts, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => decodeProviderReceipt(line)),
+    baseSha: git("rev-parse", "HEAD"),
+    baseTree: git("rev-parse", "HEAD^{tree}"),
+    remoteTree: () => git("-C", bareOrigin, "rev-parse", "refs/heads/main^{tree}"),
+    remoteParents: () =>
+      git("-C", bareOrigin, "show", "-s", "--format=%P", "refs/heads/main").split(" "),
+    treeAt: (sha: string) => git("-C", bareOrigin, "rev-parse", sha + "^{tree}"),
+    indexAt: (sha: string) =>
+      NodeChildProcess.execFileSync("git", ["show", sha + ":index.html"], { cwd: repoPath, env }),
+    changedSince: (sha: string) =>
+      git("-C", bareOrigin, "diff", "--name-only", sha, "refs/heads/main"),
+    addReleaseNote: () => {
+      const peer = NodePath.join(home, "release");
+      git("clone", "--quiet", bareOrigin, peer);
+      NodeFS.writeFileSync(NodePath.join(peer, "release.txt"), "Keep this independent release.\n");
+      git("-C", peer, "add", "release.txt");
+      git(
+        "-C",
+        peer,
+        "-c",
+        "user.name=Release",
+        "-c",
+        "user.email=release@example.invalid",
+        "commit",
+        "-m",
+        "Record release",
+      );
+      git("-C", peer, "push", "--quiet", "origin", "HEAD:main");
+      return git("-C", peer, "rev-parse", "HEAD");
+    },
+    setPrHold: (
+      hold:
+        | "ci"
+        | "protected"
+        | "moved"
+        | "list"
+        | "stale-list"
+        | "stale-base"
+        | "thread-change"
+        | "withdrawn"
+        | "lost-correction"
+        | "view"
+        | "closed"
+        | "merge"
+        | "none",
+    ) => NodeFS.writeFileSync(NodePath.join(bareOrigin, "fixture-hold"), hold),
+    setReviewRules: (requiredApprovals: number, approvers: number) => {
+      NodeFS.writeFileSync(
+        NodePath.join(bareOrigin, "fixture-required-reviews"),
+        String(requiredApprovals),
+      );
+      NodeFS.writeFileSync(NodePath.join(bareOrigin, "fixture-approvers"), String(approvers));
+    },
+    hasPr: () => NodeFS.existsSync(NodePath.join(bareOrigin, "pr.json")),
+    mergeOutsideFactory: (head: string, squash: boolean) =>
+      NodeChildProcess.execFileSync(
+        fixtureGitHub,
+        [
+          "pr",
+          "merge",
+          "1",
+          "--repo",
+          "fixture/checkout",
+          squash ? "--squash" : "--merge",
+          "--match-head-commit",
+          head,
+        ],
+        { cwd: home, env },
+      ),
+    amendBranch: (branch: string, head: string) => {
+      const amended = git(
+        "-C",
+        bareOrigin,
+        "-c",
+        "user.name=Reviewer",
+        "-c",
+        "user.email=reviewer@example.invalid",
+        "commit-tree",
+        head + "^{tree}",
+        "-p",
+        head + "^",
+        "-m",
+        "Amend checkout summary",
+      );
+      git("-C", bareOrigin, "update-ref", "refs/heads/" + branch, amended, head);
+      return amended;
+    },
+    putBranchBack: (branch: string, head: string, expected = git("rev-parse", "HEAD")) =>
+      git("-C", bareOrigin, "update-ref", "refs/heads/" + branch, head, expected),
+    mergedHead: () => git("-C", bareOrigin, "rev-parse", "refs/heads/main"),
+    ownerCheckout: () => ({
+      branch: git("symbolic-ref", "--short", "HEAD"),
+      head: git("rev-parse", "HEAD"),
+      status: git("status", "--porcelain", "--untracked-files=all"),
+    }),
+  };
+});
+
+const connect = Effect.fn("PublicPath.connect")(function* (
+  server: Pick<Effect.Success<ReturnType<typeof start>>, "sessionFor" | "origin">,
+  subject: string,
+) {
+  const token = server.sessionFor(subject);
+  const { ticket } = yield* HttpClient.execute(
+    HttpClientRequest.post(server.origin + "/api/auth/websocket-ticket").pipe(
+      HttpClientRequest.bearerToken(token),
+    ),
+  ).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ ticket: Schema.String }))),
+    Effect.provide(FetchHttpClient.layer),
+  );
+  const protocol = yield* Layer.build(
+    RpcClient.layerProtocolSocket().pipe(
+      Layer.provide(
+        Socket.layerWebSocket(
+          server.origin.replace(/^http/, "ws") +
+            "/ws?orchestrationProtocol=" +
+            ORCHESTRATION_PROTOCOL_VERSION +
+            "&wsTicket=" +
+            encodeURIComponent(ticket),
+        ),
+      ),
+      Layer.provide(RpcSerialization.layerJson),
+      Layer.provide(NodeWS.layerWebSocketConstructor),
+    ),
+  );
+  const client = yield* RpcClient.make(WsRpcGroup).pipe(Effect.provideContext(protocol));
+  const readProof = (path: string) =>
+    HttpClient.execute(
+      HttpClientRequest.get(server.origin + path).pipe(HttpClientRequest.bearerToken(token)),
+    ).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap((response) => response.arrayBuffer),
+      Effect.provide(FetchHttpClient.layer),
+    );
+  return { client, readProof };
+});
+
+// The production drainer exposes no acknowledgement stream. Watch only for its commit
+// in the disposable WAL and assert all outcomes through the authenticated client.
+const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
+  home: string,
+  milestone:
+    | "intake"
+    | "verification"
+    | "approval"
+    | "review"
+    | "landing"
+    | "merged"
+    | "opened"
+    | "corrected",
+  id: string,
+) {
+  const path = NodePath.join(home, "userdata", "statev2.sqlite");
+  const db = yield* Effect.acquireRelease(
+    Effect.sync(() => new NodeSqlite.DatabaseSync(path, { readOnly: true })),
+    (db) => Effect.sync(() => db.close()),
+  );
+  const status = db.prepare(
+    {
+      intake:
+        "SELECT 1 FROM factory_intake_outbox WHERE work_item_id=? AND status IN ('dispatched','failed')",
+      verification:
+        "SELECT 1 FROM factory_candidate_jobs WHERE candidate_id=? AND status NOT IN ('pending','running')",
+      approval:
+        "SELECT 1 FROM factory_approval_wakeups WHERE decision_id=? AND status IN ('completed','failed')",
+      review:
+        "SELECT 1 FROM factory_execution_correlations WHERE correlation_id=? AND repair_reason='changes_requested'",
+      landing:
+        "SELECT 1 FROM factory_execution_correlations WHERE correlation_id=? AND status IN ('merged','remote_unknown_parked')",
+      merged:
+        "SELECT 1 FROM factory_execution_correlations WHERE correlation_id=? AND status='merged'",
+      opened:
+        "SELECT 1 FROM factory_execution_correlations WHERE correlation_id=? AND pr_number IS NOT NULL",
+      corrected:
+        "SELECT 1 FROM factory_execution_correlations WHERE correlation_id=? AND status='pr_blocked' AND pr_head_sha<>repair_head_sha",
+    }[milestone],
+  );
+  const acknowledged = yield* Deferred.make<void>();
+  const check = () => {
+    if (status.get(id)) Deferred.doneUnsafe(acknowledged, Effect.void);
+  };
+  yield* Effect.acquireRelease(
+    Effect.sync(() => NodeFS.watch(path + "-wal", check)),
+    (watcher) => Effect.sync(() => watcher.close()),
+  );
+  // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The CLI has no commit stream and WAL notifications can arrive early or be lost.
+  yield* Effect.forkScoped(Effect.repeat(Effect.sync(check), Schedule.spaced("250 millis")), {
+    startImmediately: true,
+  });
+  yield* Deferred.await(acknowledged);
+}, Effect.scoped);
+
+type PublicClient = Effect.Success<ReturnType<typeof connect>>["client"];
+
+const publishStarter = Effect.fn("PublicPath.publishStarter")(function* (
+  admin: PublicClient,
+  server: Effect.Success<ReturnType<typeof start>>,
+  actions: string[],
+) {
+  const { readiness } = yield* admin["factory.roles.listProjectMembers"]({
+    projectId,
+    readinessFor: SteeringAuthorId.make(owner),
+  });
+  assert.strictEqual(readiness?.webBuild, "configured");
+  assert.isTrue(readiness?.webVerifier);
+  const review = yield* prepareIntakeStarter({
+    projectId,
+    actorId: owner,
+    digest: canonicalDefinitionSha256,
+    validate: (input) => {
+      actions.push("prepare");
+      return admin["factory.authoring.validateDefinition"](input).pipe(
+        Effect.map(({ result }) => result),
+      );
+    },
+    save: (input) =>
+      admin["factory.authoring.saveDraft"](input).pipe(Effect.map(({ draft }) => draft)),
+    dryRun: (input) =>
+      admin["factory.authoring.runDryRun"](input).pipe(Effect.map(({ report }) => report)),
+  });
+  if (review.status !== "review") return assert.fail(review.status);
+  assert.isEmpty((yield* admin["factory.authoring.listDefinitions"]({ projectId })).definitions);
+  assert.lengthOf((yield* admin["factory.authoring.listDrafts"]({ projectId })).drafts, 1);
+  assert.isEmpty(server.providerReceipts());
+  actions.push("publish");
+  const { published } = yield* admin["factory.authoring.publishDraft"](review.publish);
+  assert.strictEqual(published.reviewedDryRunId, review.publish.reviewedDryRunId);
+  assert.strictEqual(published.canonicalSha256, review.publish.expectedCanonicalSha256);
+  assert.deepStrictEqual(published.definition, review.draft.definition);
+  assert.isTrue(published.isActive);
+  assert.isEmpty(server.providerReceipts());
+  return published;
+});
+
+const publishFromCanvas = Effect.fn("PublicPath.publishFromCanvas")(function* (
+  admin: PublicClient,
+  definition: WorkflowDefinitionV1,
+  selected: boolean,
+) {
+  const validationInput = { projectId, definition, baseVersion: 0 };
+  if (selected) {
+    const invalid = yield* admin["factory.authoring.validateDefinition"]({
+      ...validationInput,
+      definition: { ...definition, entryNodeId: WorkflowNodeId.make("missing") },
+    });
+    assert.isFalse(invalid.result.valid);
+    assert.isTrue(invalid.result.issues.some((issue) => issue.code === "missing_entry_node"));
+  }
+  const validation = yield* admin["factory.authoring.validateDefinition"](validationInput);
+  assert.isTrue(validation.result.valid, JSON.stringify(validation.result.issues));
+  const createDraft = {
+    projectId,
+    draftId: WorkflowDraftId.make("canvas-" + NodeCrypto.randomUUID()),
+    definition,
+    expectedBaseVersion: 0,
+    expectedDraftRevision: 0,
+  };
+  const { draft } = yield* admin["factory.authoring.saveDraft"](createDraft);
+  assert.deepStrictEqual((yield* admin["factory.authoring.saveDraft"](createDraft)).draft, draft);
+  assert.deepStrictEqual((yield* admin["factory.authoring.listDrafts"]({ projectId })).drafts, [
+    draft,
+  ]);
+  const target = {
+    projectId,
+    workflowId: definition.workflowId,
+    draftId: draft.draftId,
+    expectedDraftRevision: draft.draftRevision,
+  };
+  const unreviewed = yield* Effect.result(
+    admin["factory.authoring.publishDraft"]({
+      ...target,
+      expectedBaseVersion: 0,
+      reviewedDryRunId: DryRunId.make("nonexistent"),
+      expectedCanonicalSha256: canonicalDefinitionSha256(draft.definition),
+    }),
+  );
+  assert.strictEqual(
+    unreviewed._tag,
+    "Failure",
+    "A locally computed digest bypassed the sandbox review",
+  );
+  const { report } = yield* admin["factory.authoring.runDryRun"](target);
+  assert.strictEqual(report.status, "passed");
+  assert.isTrue(report.sandboxIsolationVerified);
+  assert.deepStrictEqual(report.draftOrVersion, {
+    kind: "draft",
+    draftId: draft.draftId,
+    draftRevision: draft.draftRevision,
+  });
+  assert.isDefined(report.canonicalSha256);
+  const wrongReview = {
+    ...target,
+    expectedBaseVersion: 0,
+    reviewedDryRunId: report.dryRunId,
+    expectedCanonicalSha256: Sha256Hex.make("0".repeat(64)),
+  };
+  const refused = yield* Effect.result(admin["factory.authoring.publishDraft"](wrongReview));
+  assert.strictEqual(
+    refused._tag,
+    "Failure",
+    "Publication accepted a different digest than the reviewed draft",
+  );
+  if (refused._tag === "Failure") assert.strictEqual(refused.failure._tag, "FactoryAuthoringError");
+  const resaved = yield* admin["factory.authoring.saveDraft"]({
+    projectId,
+    draftId: draft.draftId,
+    definition: draft.definition,
+    expectedDraftRevision: draft.draftRevision,
+    expectedBaseVersion: 0,
+  });
+  assert.strictEqual(resaved.draft.draftRevision, draft.draftRevision + 1);
+  const current = { ...target, expectedDraftRevision: resaved.draft.draftRevision };
+  const stale = yield* Effect.flip(
+    admin["factory.authoring.publishDraft"]({
+      ...current,
+      expectedBaseVersion: 0,
+      reviewedDryRunId: report.dryRunId,
+      expectedCanonicalSha256: report.canonicalSha256,
+    }),
+  );
+  assert.strictEqual(stale._tag, "FactoryAuthoringError");
+  if (stale._tag === "FactoryAuthoringError") assert.strictEqual(stale.reason, "draft_conflict");
+  const refreshed = yield* admin["factory.authoring.runDryRun"](current);
+  assert.strictEqual(refreshed.report.canonicalSha256, report.canonicalSha256);
+  const publishRequest = {
+    ...current,
+    expectedBaseVersion: 0,
+    reviewedDryRunId: refreshed.report.dryRunId,
+    expectedCanonicalSha256: report.canonicalSha256,
+  };
+  const { published } = yield* admin["factory.authoring.publishDraft"](publishRequest);
+  assert.strictEqual(published.reviewedDryRunId, refreshed.report.dryRunId);
+  assert.deepStrictEqual(
+    (yield* admin["factory.authoring.publishDraft"](publishRequest)).published,
+    published,
+  );
+  assert.isTrue(published.isActive);
+  assert.strictEqual(published.canonicalSha256, report.canonicalSha256);
+  const revision = yield* admin["factory.authoring.saveDraft"]({
+    projectId,
+    definition: { ...published.definition, name: "Revised checkout" },
+    expectedBaseVersion: 1,
+    expectedDraftRevision: 0,
+  });
+  const nextTarget = {
+    projectId,
+    workflowId: definition.workflowId,
+    draftId: revision.draft.draftId,
+    expectedDraftRevision: revision.draft.draftRevision,
+  };
+  const review = yield* admin["factory.authoring.runDryRun"](nextTarget);
+  assert.strictEqual(review.report.status, "passed");
+  assert.isDefined(review.report.canonicalSha256);
+  const second = yield* admin["factory.authoring.publishDraft"]({
+    ...nextTarget,
+    expectedBaseVersion: 1,
+    reviewedDryRunId: review.report.dryRunId,
+    expectedCanonicalSha256: review.report.canonicalSha256,
+  });
+  assert.strictEqual(second.published.definition.version, 2);
+  assert.strictEqual(second.published.canonicalSha256, review.report.canonicalSha256);
+  const restored = yield* admin["factory.authoring.rollbackVersion"]({
+    projectId,
+    workflowId: definition.workflowId,
+    expectedActiveVersion: 2,
+    targetVersion: 1,
+    reason: "Keep the original checkout workflow",
+  });
+  assert.strictEqual(restored.active.canonicalSha256, published.canonicalSha256);
+  const retained = yield* admin["factory.authoring.getDefinition"]({
+    projectId,
+    workflowId: definition.workflowId,
+    version: 2,
+  });
+  assert.strictEqual(retained.record.canonicalSha256, second.published.canonicalSha256);
+  assert.isFalse(retained.record.isActive);
+  return published;
+});
+
+const invitePm = Effect.fn("PublicPath.invitePm")(function* (
+  server: Effect.Success<ReturnType<typeof start>>,
+) {
+  const send = (subject: string, command: unknown) =>
+    HttpClient.execute(
+      HttpClientRequest.post(server.origin + "/api/factory/invitations").pipe(
+        HttpClientRequest.bearerToken(server.sessionFor(subject)),
+        HttpClientRequest.bodyJsonUnsafe(command),
+      ),
+    ).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.provide(FetchHttpClient.layer),
+    );
+  const { recipient } = yield* send(actorId, { action: "identity" }).pipe(
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ recipient: Schema.String }))),
+  );
+  const { token } = yield* send(owner, {
+    action: "create",
+    projectId,
+    recipient,
+    role: "pm",
+    duration: "day",
+    submitWork: true,
+  }).pipe(
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ token: Schema.String }))),
+  );
+  const { invitation } = yield* send(actorId, { action: "inspect", token }).pipe(
+    Effect.flatMap(
+      HttpClientResponse.schemaBodyJson(
+        Schema.Struct({
+          invitation: Schema.Struct({
+            projectId: ProjectId,
+            role: Schema.String,
+            submitWork: Schema.Boolean,
+            guestDurationMs: Schema.Number,
+          }),
+        }),
+      ),
+    ),
+  );
+  assert.deepStrictEqual(invitation, {
+    projectId,
+    role: "pm",
+    submitWork: true,
+    guestDurationMs: 86_400_000,
+  });
+  const accepted = yield* send(actorId, {
+    action: "accept",
+    token,
+    displayName: "Checkout PM",
+  }).pipe(
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ actorId: SteeringAuthorId }))),
+  );
+  return accepted.actorId;
+});
+
+// A PM chat must keep review:release, so the gate not named release sits between build and review.
+const withShipGate = (workflow: WorkflowDefinitionV1): WorkflowDefinitionV1 => {
+  const [build, review] = workflow.nodes;
+  const signoff = WorkflowNodeId.make("signoff");
+  return {
+    ...workflow,
+    nodes: [
+      build!,
+      {
+        nodeId: signoff,
+        kind: "approval_gate",
+        label: "Sign off build",
+        approvalGate: {
+          gateId: "ship",
+          requiredRole: "owner",
+          promptTitle: "Sign off this build?",
+          removableOnlyWithPermission: "remove_approval_gate",
+        },
+      },
+      review!,
+    ],
+    edges: [
+      { edgeId: "build-signoff", fromNodeId: build!.nodeId, toNodeId: signoff },
+      { edgeId: "signoff-review", fromNodeId: signoff, toNodeId: review!.nodeId },
+    ],
+    layout: { ...workflow.layout, [signoff]: { x: 220, y: 200 } },
+  };
+};
+
+const withRemoteCheck = (workflow: WorkflowDefinitionV1): WorkflowDefinitionV1 => {
+  const check = WorkflowNodeId.make("check");
+  const [build, review] = workflow.nodes;
+  return {
+    ...workflow,
+    nodes: [
+      ...workflow.nodes,
+      {
+        nodeId: check,
+        kind: "trusted_action",
+        label: "Check checkout",
+        trustedAction: {
+          actionId: TrustedActionId.make(checkAction),
+          version: 1,
+          contentSha256: Sha256Hex.make(sha256Hex(checkScript)),
+          displayLabel: "Check checkout",
+          editable: false,
+        },
+      },
+    ],
+    edges: [
+      { edgeId: "build-check", fromNodeId: build!.nodeId, toNodeId: check },
+      { edgeId: "check-review", fromNodeId: check, toNodeId: review!.nodeId },
+    ],
+    layout: { ...workflow.layout, [check]: { x: 220, y: 200 } },
+  };
+};
+
+const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta: object) {
+  const enabled = scenario !== "disabled" && scenario !== "same-title";
+  const findings = scenario === "findings";
+  const selected = scenario === "owner-selected" || findings;
+  const server = yield* start(enabled, scenario);
+  const { client: admin } = yield* connect(server, owner);
+  if (enabled) {
+    const { providers } = yield* admin["server.refreshProviders"]({
+      instanceId: ProviderInstanceId.make("codex"),
+      fresh: true,
+      refreshModels: true,
+    });
+    const builder = providers.find((p) => p.instanceId === "codex");
+    assert.isDefined(builder);
+    assert.isTrue(builder.installed, builder.message);
+    assert.isTrue(
+      builder.models.some((m) => m.slug === "gpt-5.4"),
+      builder.message,
+    );
+  }
+  const { principal } = yield* admin["factory.roles.whoami"]({});
+  assert.strictEqual(principal.actorId, owner);
+  assert.isTrue(principal.globalOperator);
+  yield* admin["projects.mutate"]({
+    type: "project.create",
+    commandId: CommandId.make("create-project"),
+    projectId,
+    title: "Checkout",
+    workspaceRoot: server.repoPath,
+  });
+  const starter = scenario === "starter";
+  if (starter) {
+    const offer = yield* admin["factory.roles.listProjectMembers"]({
+      projectId,
+      readinessFor: principal.actorId,
+    });
+    assert.isTrue(offer.canBecomeOwner);
+    assert.isEmpty(offer.members);
+  }
+  const { member } = yield* admin["factory.roles.setProjectRole"]({
+    projectId,
+    actorId: principal.actorId,
+    role: "owner",
+    ...(starter ? { becomeOwner: true } : {}),
+  });
+  if (starter) {
+    assert.include(member.roles, "owner");
+    const list = { projectId, kind: "harness" } as const;
+    const { repositorySetup } = yield* admin["factory.plugins.list"](list);
+    assert.strictEqual(repositorySetup?.status, "unbound");
+    if (repositorySetup?.status !== "unbound") return assert.fail("Expected a detected checkout");
+    const { repoPath, repo, baseBranch, worktreeRoot, expectedUpdatedAtMs } = repositorySetup;
+    assert.strictEqual(repoPath, server.repoPath);
+    assert.strictEqual(repo, "fixture/checkout");
+    assert.strictEqual(baseBranch, "main");
+    assert.isNull(expectedUpdatedAtMs);
+    const saved = yield* admin["factory.plugins.bindProject"]({
+      projectId,
+      pluginName: FACTORY_REPOSITORY_PLUGIN,
+      expectedUpdatedAtMs,
+      config: { repoPath, repo, baseBranch, worktreeRoot },
+    });
+    assert.isTrue(saved.binding.enabled);
+    assert.strictEqual(
+      (yield* admin["factory.plugins.list"](list)).repositorySetup?.status,
+      "configured",
+    );
+    assert.isEmpty(server.providerReceipts());
+  }
+  const { readiness } = yield* admin["factory.roles.listProjectMembers"]({
+    projectId,
+    readinessFor: principal.actorId,
+  });
+  assert.deepStrictEqual(readiness, {
+    projectId,
+    actorId: principal.actorId,
+    workflowVersion: null,
+    webBuild: "missing",
+    ...(scenario === "missing-runner" || findings
+      ? { webVerifierDisabledBy: "web" }
+      : { webBuildCommand: "node build.mjs" }),
+    localWorker: "on_demand",
+    proofStorage: "protected",
+    pullRequestTarget: true,
+    actions: {
+      queueBuild: "allowed",
+      publishPreview: "allowed",
+      openPr: "allowed",
+      deliverPr: "allowed",
+      revertRun: "allowed",
+    },
+    previewHost: "local",
+    defaultProvider: enabled ? "configured" : "unsupported",
+    defaultPricing: { inputUsdPer1M: 1.5, outputUsdPer1M: 10, cachedInputUsdPer1M: 0.25 },
+    execution: true,
+    repository: true,
+    ...(starter ? {} : { repositoryManaged: true }),
+    worktree: true,
+    webVerifier: scenario !== "missing-runner" && !findings,
+    webPreview: true,
+    pullRequests: true,
+  });
+  assert.isEmpty((yield* admin["factory.authoring.listDefinitions"]({ projectId })).definitions);
+  assert.isEmpty((yield* admin["factory.authoring.listDrafts"]({ projectId })).drafts);
+  if (starter) assert.isDefined(readiness?.webBuildCommand);
+  const { binding } = yield* admin["factory.plugins.bindProject"]({
+    projectId,
+    pluginName: "factory.verifier.web",
+    enabled: true,
+    expectedUpdatedAtMs: null,
+    config: {
+      schemaVersion: 1,
+      presetId: starter ? "web" : "checkout-web",
+      platform: "web",
+      buildCommand: starter ? readiness?.webBuildCommand : "node build.mjs",
+      previewCommand: starter
+        ? "vite preview --host 127.0.0.1 --port 4173 --strictPort"
+        : "node preview.mjs",
+      targetUrl: "http://127.0.0.1:4173/",
+      accountProvider: { mode: "none" },
+      login: { mode: "none" },
+    },
+    secretBindings: {},
+  });
+  assert.isTrue(binding.enabled);
+  const bindAndroid = Effect.fn("PublicPath.bindAndroid")(function* () {
+    const { binding: android } = yield* admin["factory.plugins.bindProject"]({
+      projectId,
+      pluginName: "factory.verifier.android",
+      enabled: true,
+      expectedUpdatedAtMs: null,
+      config: {
+        schemaVersion: 1,
+        presetId: "checkout-android",
+        platform: "android",
+        buildCommand: "node build-android.mjs",
+        apkPath: "apps/mobile/android/app/build/outputs/apk/release/app-release.apk",
+        packageName: "com.example.checkout",
+        appLinkSchemes: ["checkout"],
+        launchUrl: "checkout://home",
+        ...(scenario === "android-nodevice" ? {} : { emulatorSerial: "emulator-5554" }),
+        accountProvider: { mode: "none" },
+        login: { mode: "none" },
+      },
+      secretBindings: {},
+    });
+    assert.isTrue(android.enabled);
+  });
+  if (scenario.startsWith("android") && scenario !== "android-late") yield* bindAndroid();
+  if (scenario.startsWith("ios")) {
+    const { binding: ios } = yield* admin["factory.plugins.bindProject"]({
+      projectId,
+      pluginName: "factory.verifier.ios",
+      enabled: true,
+      expectedUpdatedAtMs: null,
+      config: {
+        schemaVersion: 1,
+        presetId: "checkout-ios",
+        platform: "ios",
+        buildCommand: "node build-ios.mjs",
+        bundleId: "com.example.checkout",
+        appLinkSchemes: ["checkout"],
+        launchUrl: "checkout://home",
+        appPath: iosApp,
+        simulatorUdid,
+        wdaPort: server.wdaPort,
+        accountProvider: { mode: "none" },
+        login: { mode: "none" },
+      },
+      secretBindings: {},
+    });
+    assert.isTrue(ios.enabled);
+  }
+  const proposed = selected
+    ? parseSetupProposals(
+        projectId,
+        [
+          "```factory-workflows",
+          JSON.stringify([
+            {
+              id: findings ? "checkout-findings" : "checkout-custom",
+              name: "Checkout",
+              rationale: "Check scope before changing checkout.",
+              steps: [
+                { role: "refiner", label: "Check scope", prompt: "Confirm checkout scope." },
+                ...(findings
+                  ? []
+                  : [
+                      {
+                        role: "builder",
+                        label: "Build checkout",
+                        prompt: "Add the approved banner.",
+                      },
+                    ]),
+                {
+                  role: "reviewer",
+                  label: "Review checkout",
+                  prompt: findings ? "Review the proposed scope." : "Check the committed banner.",
+                },
+              ],
+            },
+          ]),
+          "```",
+        ].join("\n"),
+      )[0]!.definition
+    : scenario === "remote-check"
+      ? withRemoteCheck(createIntakeWorkflow(projectId))
+      : scenario === "renamed-gate"
+        ? withShipGate(createIntakeWorkflow(projectId))
+        : createIntakeWorkflow(projectId);
+  if (scenario === "remote-check")
+    yield* admin["factory.fleet.registerCheck"]({
+      projectId,
+      actionId: checkAction,
+      version: 1,
+      scriptRelPath: "check.sh",
+      contentSha256: sha256Hex(checkScript),
+    });
+  const templateInput = {
+    projectId,
+    templateId: "refiner",
+    expectedBaseVersion: 1,
+    body: "Reviewed scope for {{requestId}} at {{stepId}} revision {{intentRevision}}.",
+    note: "Checkout scope",
+  } as const;
+  const prompt = selected
+    ? (yield* admin["factory.templates.createTemplateVersion"](templateInput)).template
+    : undefined;
+  if (prompt) {
+    assert.strictEqual(prompt.version, 2);
+    assert.strictEqual(prompt.contentSha256, sha256Hex(prompt.body));
+    assert.deepStrictEqual(
+      (yield* admin["factory.templates.createTemplateVersion"](templateInput)).template,
+      prompt,
+    );
+  }
+  const definition = prompt
+    ? {
+        ...proposed,
+        nodes: proposed.nodes.map((node) =>
+          node.kind === "step" && node.role === "refiner"
+            ? { ...node, templateId: prompt.templateId }
+            : node,
+        ),
+        pinnedTemplates: { ...proposed.pinnedTemplates, refiner: prompt.version },
+      }
+    : proposed;
+  const workflowActions: string[] = [];
+  const published =
+    scenario === "starter"
+      ? yield* publishStarter(admin, server, workflowActions)
+      : yield* publishFromCanvas(admin, definition, selected);
+  const afterPublication = yield* admin["factory.roles.listProjectMembers"]({
+    projectId,
+    readinessFor: principal.actorId,
+  });
+  assert.strictEqual(afterPublication.readiness?.workflowVersion, selected ? null : 1);
+  assert.strictEqual(afterPublication.readiness?.webBuild, "configured");
+  if (prompt) {
+    const later = yield* admin["factory.templates.createTemplateVersion"]({
+      projectId,
+      templateId: prompt.templateId,
+      expectedBaseVersion: prompt.version,
+      body: "Unreviewed replacement",
+    });
+    assert.strictEqual(later.template.version, 3);
+    const staleTemplate = yield* Effect.flip(
+      admin["factory.templates.createTemplateVersion"](templateInput),
+    );
+    assert.strictEqual(staleTemplate._tag, "FactoryTemplateError");
+    if (staleTemplate._tag === "FactoryTemplateError")
+      assert.strictEqual(staleTemplate.reason, "version_conflict");
+    const pinned = yield* admin["factory.templates.getTemplateVersion"]({
+      projectId,
+      templateId: prompt.templateId,
+      version: prompt.version,
+    });
+    assert.deepStrictEqual(pinned.template, prompt);
+  }
+  let pmActorId = actorId;
+  if (starter) {
+    pmActorId = yield* invitePm(server);
+  } else {
+    yield* admin["factory.roles.setProjectRole"]({ projectId, actorId, role: "pm" });
+    yield* admin["factory.org.setProjectPolicy"]({
+      projectId,
+      role: "pm",
+      allowedActions: [
+        "read_request",
+        "read_snapshot",
+        "read_artifact",
+        "steer",
+        "approve",
+        "manage_intake",
+        "publish_preview",
+      ],
+    });
+  }
+  const { client: pm, readProof } = yield* connect(server, actorId);
+  const identity = yield* pm["factory.roles.whoami"]({});
+  assert.strictEqual(identity.principal.actorId, pmActorId);
+  assert.isFalse(identity.principal.globalOperator);
+  const requester = selected ? admin : pm;
+  const openChat = Effect.fn("PublicPath.openChat")(function* (threadId: ThreadId) {
+    yield* requester["orchestration.dispatchCommand"]({
+      type: "thread.create",
+      commandId: CommandId.make("create-" + threadId),
+      threadId,
+      projectId,
+      title: starter ? "New request" : "Checkout banner",
+      modelSelection: starter
+        ? { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" }
+        : { instanceId: ProviderInstanceId.make("devReplay"), model: "showcase" },
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    return FactoryRequestId.make(threadId);
+  });
+  const threadId = ThreadId.make("checkout-chat");
+  const firstRequest = yield* openChat(threadId);
+  // Keep a portable comparison record in the JSON test report after deleting the workspace.
+  const revisions: Array<Record<string, unknown>> = [];
+  Object.assign(meta, {
+    factory: {
+      scenario,
+      baseSha: server.baseSha,
+      baseTree: server.baseTree,
+      readiness,
+      ...(prompt ? { refinerSha256: prompt.contentSha256, refinerVersion: prompt.version } : {}),
+      ...(scenario === "starter" ? { workflowActions } : {}),
+      workflowSha256: published.canonicalSha256,
+      verifierConfigSha256: sha256Hex(JSON.stringify(canonicalizeJsonValue(binding.config))),
+      revisions,
+    },
+  });
+  const submit = Effect.fn("PublicPath.submit")(function* (
+    text: string,
+    reviseFrom?: string,
+    requestId = firstRequest,
+    platform: "web" | "ios" | "android" = "web",
+  ) {
+    const brief = reviseFrom ? "Correct the checkout banner" : "Add a checkout banner";
+    const { session } = yield* requester["factory.ideation.startSession"]({
+      ...(reviseFrom ? { reviseFrom } : {}),
+      requestId,
+      projectId,
+      brief,
+      platform,
+    });
+    assert.strictEqual(session.ownerActorId, selected ? owner : pmActorId);
+    assert.strictEqual(session.requestId, requestId);
+    const question = session.questions.find((q) => q.status === "open");
+    assert.isDefined(question);
+    const { sessionId } = session;
+    const input = {
+      requestId,
+      projectId,
+      title: brief,
+      summary: brief,
+      severity: starter ? ("medium" as const) : ("high" as const),
+      targetPlatforms: [platform],
+      clientSubmissionId: starter ? `approved:${sessionId}` : NodeCrypto.randomUUID(),
+      ...(selected
+        ? {
+            workflow: {
+              workflowId: definition.workflowId,
+              version: published.definition.version,
+              canonicalSha256: published.canonicalSha256,
+            },
+          }
+        : {}),
+    };
+    const premature = yield* Effect.flip(requester["factory.intake.submitManualPush"](input));
+    assert.match(premature.message, /Approve the current specification/);
+    const answer = {
+      sessionId,
+      answers: [{ questionId: question.questionId, answerText: text }],
+    };
+    const discussed = yield* requester["factory.ideation.submitAnswers"](answer);
+    assert.deepStrictEqual(yield* requester["factory.ideation.submitAnswers"](answer), discussed);
+    const acceptance = {
+      sessionId,
+      stage: "discuss" as const,
+      versionNumber: discussed.session.currentVersion,
+    };
+    const plan = yield* requester["factory.ideation.acceptVersion"](acceptance);
+    const replay = yield* requester["factory.ideation.acceptVersion"](acceptance);
+    assert.deepStrictEqual(replay.session, plan.session);
+    const proposed = plan.session.versions.find(
+      (v) => v.stage === "draft" && v.versionNumber === plan.session.currentVersion,
+    );
+    const { drafts } = yield* decodeDrafts(proposed?.content);
+    assert.isNotEmpty(drafts);
+    const approval = {
+      sessionId,
+      versionNumber: plan.session.currentVersion,
+      selectedDraftIds: drafts.map((d) => d.id),
+    };
+    const ready = yield* requester["factory.ideation.approveDrafts"](approval);
+    assert.strictEqual(ready.session.stage, "ready_for_build");
+    assert.match(ready.session.frozenCriteriaSha256 ?? "", /^[a-f0-9]{64}$/);
+    const { session: approved } = yield* requester["factory.ideation.getSession"]({ requestId });
+    assert.strictEqual(approved.sessionId, sessionId);
+    assert.strictEqual(approved.intentRevision, session.intentRevision);
+    assert.strictEqual(approved.frozenCriteriaSha256, ready.session.frozenCriteriaSha256);
+    const digest = approved.frozenCriteriaSha256;
+    assert.isNotNull(digest);
+    const criteria = approved.frozenCriteria;
+    assert.isNotNull(criteria);
+    assert.isNotEmpty(criteria);
+    const submission = {
+      ...input,
+      title: criteria[0]!.title,
+      summary: criteria.map((c) => c.expectedObservations.join(" · ") || c.title).join("\n"),
+      targetPlatforms: [...new Set(criteria.map((c) => c.platform ?? "web"))],
+      clientSubmissionId: `brief-v1:${approved.intentRevision}:${digest}:${input.clientSubmissionId}`,
+    };
+    const staleBrief = yield* Effect.flip(
+      requester["factory.intake.submitManualPush"]({
+        ...submission,
+        clientSubmissionId: `brief-v1:${approved.intentRevision}:${"0".repeat(64)}:${input.clientSubmissionId}`,
+      }),
+    );
+    assert.match(staleBrief.message, /approved brief changed/);
+    if (submission.workflow) {
+      if (!reviseFrom) {
+        const { workflow: _selection, ...defaultRoute } = submission;
+        const missing = yield* Effect.flip(admin["factory.intake.submitManualPush"](defaultRoute));
+        assert.match(
+          missing.message,
+          /project owner to publish factory[.]intake[.]triage in Designer/,
+        );
+        const empty = yield* admin["factory.intake.listWorkItems"]({
+          projectId,
+          includeOperations: true,
+        });
+        assert.isEmpty(empty.workItems);
+        assert.isEmpty(empty.operations ?? []);
+      }
+      const stale = yield* Effect.flip(
+        admin["factory.intake.submitManualPush"]({
+          ...submission,
+          workflow: { ...submission.workflow, canonicalSha256: Sha256Hex.make("0".repeat(64)) },
+        }),
+      );
+      assert.strictEqual(stale._tag, "FactoryIntakeError", stale.message);
+      if (stale._tag === "FactoryIntakeError") assert.strictEqual(stale.reason, "invalid_input");
+      const denied = yield* Effect.flip(pm["factory.intake.submitManualPush"](submission));
+      assert.strictEqual(denied._tag, "FactoryIntakeError", denied.message);
+      if (denied._tag === "FactoryIntakeError") assert.strictEqual(denied.reason, "not_permitted");
+    }
+    const revision = {
+      requestId,
+      brief,
+      text,
+      intentRevision: ready.session.intentRevision,
+      criteriaSha256: digest,
+    };
+    revisions.push(revision);
+    const accepted = yield* requester["factory.intake.submitManualPush"](submission).pipe(
+      Effect.tapError((error) =>
+        Effect.sync(() => {
+          Object.assign(revision, {
+            intake: isIntakeError(error) ? error.reason : error._tag,
+            launches: server.providerReceipts().length,
+          });
+        }),
+      ),
+    );
+    assert.isFalse(accepted.deduplicated);
+    const { client: reconnected } = yield* connect(server, selected ? owner : actorId);
+    if (starter) {
+      const { session: reopened } = yield* reconnected["factory.ideation.getSession"]({
+        requestId,
+      });
+      const { workItems } = yield* reconnected["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      });
+      const receipt = `brief-v1:${reopened.intentRevision}:${reopened.frozenCriteriaSha256}:approved:${reopened.sessionId}`;
+      assert.deepStrictEqual(
+        workItems
+          .filter((item) => item.requestId === requestId && item.incidentKey === receipt)
+          .map((item) => item.workItemId),
+        [accepted.workItem.workItemId],
+        "A PM reopening the approved request must recover the same Queue this work receipt",
+      );
+    }
+    const repeated = yield* reconnected["factory.ideation.approveDrafts"](approval);
+    assert.strictEqual(repeated.session.frozenCriteriaSha256, digest);
+    assert.strictEqual(repeated.session.updatedAtMs, ready.session.updatedAtMs);
+    const retried = yield* reconnected["factory.intake.submitManualPush"](submission);
+    assert.isTrue(retried.deduplicated);
+    for (const { workItem } of [accepted, retried]) {
+      assert.strictEqual(workItem.workItemId, accepted.workItem.workItemId);
+      assert.strictEqual(workItem.requestId, requestId);
+      assert.strictEqual(workItem.projectId, projectId);
+      assert.strictEqual(workItem.pmActorId, approved.ownerActorId);
+      assert.strictEqual(workItem.source, "manual");
+      assert.strictEqual(workItem.trigger, "manual");
+      assert.strictEqual(workItem.occurrenceKey, MANUAL_PM_PUSH_OCCURRENCE_KEY);
+      assert.strictEqual(workItem.incidentKey, submission.clientSubmissionId);
+    }
+    const record = (
+      { manifest, verification }: FactoryExecutionGetCandidateManifestResult,
+      trace: FactoryExecutionGetRunTraceResult,
+    ) => {
+      const receipts = server
+        .providerReceipts()
+        .filter((row) => row.criterionId === criteria[0]!.criterionId);
+      assert.lengthOf(receipts, trace.dispatches.length);
+      const dispatches = trace.dispatches.map(
+        ({ nodeId, provider, model, attemptId, status, costUsd, pricingSource }) => {
+          const receipt = receipts.find((row) => row.nodeId === nodeId);
+          assert.isDefined(receipt);
+          assert.strictEqual(receipt.model, model);
+          return {
+            nodeId,
+            provider,
+            model,
+            attemptId,
+            status,
+            costUsd,
+            pricingSource,
+            turnId: receipt.turnId,
+            threadId: receipt.threadId,
+            promptSha256: receipt.promptSha256,
+          };
+        },
+      );
+      Object.assign(revision, {
+        dispatches,
+        headSha: manifest.headSha,
+        buildDigest: manifest.buildDigest,
+        verification: verification?.status ?? null,
+      });
+    };
+    return { accepted, digest, record, revision, submission, sessionId };
+  });
+  return {
+    server,
+    pm,
+    pmActorId,
+    readProof,
+    admin,
+    submit,
+    openChat,
+    workflowActions,
+    revisions,
+    binding,
+    bindAndroid,
+    requestId: firstRequest,
+    published,
+    threadId,
+  };
+});
+
+it.live(
+  "publishes the recommended workflow in two owner actions and accepts the first PM request",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { server, admin, pm, pmActorId, requestId, submit, workflowActions, published } =
+        yield* setup("starter", task.meta);
+      assert.deepStrictEqual(workflowActions, ["prepare", "publish"]);
+      const { overrides } = yield* admin["factory.org.getRolePolicies"]({ projectId });
+      assert.isEmpty(overrides, "The starter must not grant intake administration to every PM");
+      const { readiness, members } = yield* pm["factory.roles.listProjectMembers"]({
+        projectId,
+        readinessFor: pmActorId,
+      });
+      const invited = members.find((member) => member.actorId === pmActorId);
+      assert.isDefined(invited);
+      assert.isTrue(invited.submitWork);
+      assert.deepStrictEqual(invited.roles, ["pm"]);
+      assert.isDefined(
+        invited.expiresAtMsByRole?.pm,
+        "Missing the Team invitation's 24-hour limit",
+      );
+      assert.strictEqual(invited.expiresAtMsByRole.pm - invited.updatedAtMs, 86_400_000);
+      assert.strictEqual(readiness?.actions?.queueBuild, "allowed");
+      assert.strictEqual(readiness?.actions?.publishPreview, "role_required");
+      assert.strictEqual(readiness?.workflowVersion, 1);
+      assert.isEmpty(server.providerReceipts());
+      const { accepted, record } = yield* submit("Secure checkout");
+      yield* Effect.raceFirst(
+        Deferred.await(server.admissionFailed),
+        waitForCommit(server.home, "intake", accepted.workItem.workItemId),
+      );
+      const { correlation } = yield* pm["factory.execution.getCorrelation"]({ requestId });
+      assert.strictEqual(correlation.workflowDigest, published.canonicalSha256);
+      assert.strictEqual(correlation.pmActorId, pmActorId);
+      const { manifest } = yield* pm["factory.execution.getCandidateManifest"]({
+        correlationId: correlation.correlationId,
+      });
+      yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      const verified = yield* pm["factory.execution.getCandidateManifest"]({
+        candidateId: manifest.candidateId,
+      });
+      assert.strictEqual(verified.verification?.status, "verified");
+      assert.lengthOf(server.providerReceipts(), 1);
+      record(verified, yield* pm["factory.execution.getRunTrace"]({ projectId, requestId }));
+      const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+      const gate = decisions.find((decision) => decision.state === "open");
+      assert.isDefined(gate);
+      const denial = yield* Effect.flip(
+        pm["factory.decisions.decide"]({
+          decisionId: gate.decisionId,
+          commandId: CommandId.make("no-self-approval"),
+          action: "approve",
+          seenBinding: {
+            intentRevision: gate.intentRevision,
+            headRevision: gate.headRevision,
+            build: gate.build,
+          },
+          rationale: "Check PM approval permissions",
+          alternativesConsidered: ["Hold"],
+        }),
+      );
+      assert.strictEqual(denial._tag, "FactoryDecisionError");
+      if (denial._tag === "FactoryDecisionError")
+        assert.strictEqual(denial.reason, "not_permitted");
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "stops a request whose builder is unavailable before any turn and offers only the owner a restart",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { server, pm, admin, submit, requestId, published, threadId } = yield* setup(
+        "disabled",
+        task.meta,
+      );
+      const { accepted, revision } = yield* submit("Secure checkout");
+      yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+      const { correlation } = yield* pm["factory.execution.getCorrelation"]({ requestId });
+      assert.strictEqual(correlation.workflowDigest, published.canonicalSha256);
+      assert.strictEqual(correlation.pmActorId, actorId);
+      assert.strictEqual(correlation.pmThreadId, threadId);
+      // An unavailable builder is a permanent refusal: the step fails instead of retrying.
+      const failed = yield* admin["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      }).pipe(
+        Effect.map(({ operations }) => operations?.[0]),
+        Effect.repeat({
+          until: (operation) => operation?.run === "failed",
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream for the run ending.
+          schedule: Schedule.spaced("250 millis"),
+          times: 120,
+        }),
+      );
+      const shown = JSON.stringify(failed);
+      assert.strictEqual(failed?.chatId, threadId);
+      assert.strictEqual(failed?.run, "failed", shown);
+      assert.strictEqual(failed?.execution, "failed", shown);
+      assert.isNull(failed?.head ?? null, "An unavailable builder produced a build");
+      assert.strictEqual(failed?.pendingApprovals, 0);
+      assert.match(failed?.runError ?? "", /No turn was sent, so nothing was charged/, shown);
+      assert.match(
+        failed?.runError ?? "",
+        /is turned off on this server\. Turn it on in Settings → Providers, then start again\./,
+        shown,
+      );
+      assert.strictEqual(failed?.restartable, "run", "The owner cannot start the request again");
+      const trace = yield* pm["factory.execution.getRunTrace"]({ projectId, requestId });
+      assert.strictEqual(trace.runId, correlation.interpretedRunId);
+      assert.isEmpty(trace.dispatches);
+      assert.isEmpty(server.providerReceipts(), "An unavailable builder launched a provider");
+      const { correlation: stopped } = yield* pm["factory.execution.getCorrelation"]({ requestId });
+      assert.strictEqual(stopped.status, "failed");
+      const pmView = (yield* pm["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      })).operations?.[0];
+      assert.isNotOk(pmView?.restartable, "A PM was offered Try starting again");
+      assert.isNotOk(pmView?.runError, "A PM saw the owner-only failure reason");
+      Object.assign(revision, { run: failed?.run ?? null, dispatches: trace.dispatches.length });
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("keeps fresh chats with the same title distinct across a delayed retry", ({ task }) =>
+  Effect.gen(function* () {
+    const { pm, submit, openChat, requestId, admin, binding, server } = yield* setup(
+      "same-title",
+      task.meta,
+    );
+    const first = yield* submit("Secure checkout");
+    const other = yield* openChat(ThreadId.make("another-checkout-chat"));
+    const second = yield* submit("Secure checkout", undefined, other);
+    assert.strictEqual(first.submission.title, second.submission.title);
+    assert.strictEqual(first.submission.summary, second.submission.summary);
+    assert.notStrictEqual(first.sessionId, second.sessionId);
+    assert.notStrictEqual(first.accepted.workItem.workItemId, second.accepted.workItem.workItemId);
+    const mismatch = yield* Effect.flip(
+      pm["factory.intake.submitManualPush"]({
+        ...first.submission,
+        requestId: other,
+      }),
+    );
+    assert.match(mismatch.message, /approved brief changed/);
+    const replay = yield* pm["factory.intake.submitManualPush"](first.submission);
+    assert.isTrue(replay.deduplicated);
+    assert.strictEqual(replay.workItem.workItemId, first.accepted.workItem.workItemId);
+    const board = yield* pm["factory.intake.listWorkItems"]({ projectId, includeOperations: true });
+    assert.lengthOf(board.workItems, 2);
+    for (const [id, receipt] of [
+      [requestId, first],
+      [other, second],
+    ] as const) {
+      const item = board.workItems.find((w) => w.requestId === id);
+      assert.strictEqual(item?.workItemId, receipt.accepted.workItem.workItemId);
+      const status = board.operations?.find((op) => op.workItemId === item?.workItemId);
+      assert.strictEqual(status?.chatId, id);
+      assert.strictEqual(status?.pendingApprovals, 0);
+      Object.assign(receipt.revision, {
+        intake: status?.intake ?? null,
+        workItemId: item?.workItemId,
+      });
+    }
+    const disabled = yield* admin["factory.plugins.bindProject"]({
+      projectId,
+      pluginName: binding.pluginName,
+      enabled: false,
+      expectedUpdatedAtMs: binding.updatedAtMs,
+      config: binding.config,
+    });
+    assert.isFalse(disabled.binding.enabled);
+    // A tab that retries later reaches a restarted server, not the process that took the first receipt.
+    const { client: reconnected } = yield* connect(yield* server.restart(), actorId);
+    const newAttempt = yield* Effect.flip(
+      reconnected["factory.intake.submitManualPush"]({
+        ...first.submission,
+        clientSubmissionId: `brief-v1:${first.revision.intentRevision}:${first.digest}:${NodeCrypto.randomUUID()}`,
+      }),
+    );
+    assert.match(newAttempt.message, /enable factory\.verifier\.web/i);
+    const recovered = yield* reconnected["factory.intake.submitManualPush"](first.submission);
+    assert.isTrue(recovered.deduplicated);
+    assert.strictEqual(recovered.workItem.workItemId, first.accepted.workItem.workItemId);
+    const after = yield* reconnected["factory.intake.listWorkItems"]({ projectId });
+    assert.sameMembers(
+      after.workItems.map((item) => item.workItemId),
+      board.workItems.map((item) => item.workItemId),
+    );
+    assert.isEmpty(server.providerReceipts());
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "restores the verified web preview after a server restart without republishing",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { server, pm, submit, requestId } = yield* setup("default", task.meta);
+      const { accepted, record, revision } = yield* submit("Secure checkout");
+      yield* Effect.raceFirst(
+        Deferred.await(server.admissionFailed),
+        waitForCommit(server.home, "intake", accepted.workItem.workItemId),
+      );
+      const { correlation } = yield* pm["factory.execution.getCorrelation"]({ requestId });
+      const { manifest } = yield* pm["factory.execution.getCandidateManifest"]({
+        correlationId: correlation.correlationId,
+      });
+      yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      const previewInput = { requestId, verifiedCandidateId: manifest.candidateId };
+      const { card } = yield* pm["factory.preview.publish"](previewInput);
+      assert.strictEqual(card.state, "ready", card.edgeDetail ?? "");
+      assert.isNotNull(card.previewUrl);
+      assert.match(card.previewUrl, /^http:\/\/127\.0\.0\.1:\d+\//);
+      const fetchPage = HttpClient.get(card.previewUrl, { headers: { connection: "close" } }).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap((response) => response.arrayBuffer),
+        Effect.map((bytes) => server.indexAt(manifest.headSha).equals(new Uint8Array(bytes))),
+        Effect.provide(FetchHttpClient.layer),
+      );
+      assert.isTrue(yield* fetchPage);
+      const { client: restored } = yield* connect(yield* server.restart(), actorId);
+      const verified = yield* restored["factory.execution.getCandidateManifest"]({
+        candidateId: manifest.candidateId,
+      });
+      assert.strictEqual(verified.verification?.status, "verified");
+      record(verified, yield* restored["factory.execution.getRunTrace"]({ projectId, requestId }));
+      const { cards } = yield* restored["factory.preview.listByRequest"]({ requestId });
+      assert.lengthOf(cards, 1);
+      const [visible] = cards;
+      assert.isDefined(visible);
+      const reachable = yield* fetchPage.pipe(Effect.orElseSucceed(() => false));
+      Object.assign(revision, { previewAfterRestart: visible.state, reachable });
+      assert.strictEqual(visible.cardId, card.cardId);
+      assert.strictEqual(visible.state, "ready", visible.edgeDetail ?? "");
+      assert.strictEqual(visible.previewUrl, card.previewUrl);
+      assert.isTrue(reachable);
+      const retry = yield* restored["factory.preview.publish"](previewInput);
+      assert.strictEqual(retry.card.cardId, card.cardId);
+      assert.strictEqual(retry.card.expiresAtMs, card.expiresAtMs);
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live.each(["merge", "squash"] as const)(
+  "checks a lost %s reply after a server restart without rerunning the builder",
+  (mergeMethod, { task }) =>
+    Effect.gen(function* () {
+      const { server, pm, submit, requestId } = yield* setup("restart", task.meta);
+      const { accepted, submission, record, revision } = yield* submit("Secure checkout");
+      yield* Effect.raceFirst(
+        Deferred.await(server.admissionFailed),
+        waitForCommit(server.home, "intake", accepted.workItem.workItemId),
+      );
+      const { correlation } = yield* pm["factory.execution.getCorrelation"]({ requestId });
+      const { manifest } = yield* pm["factory.execution.getCandidateManifest"]({
+        correlationId: correlation.correlationId,
+      });
+      yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      const before = yield* pm["factory.decisions.listForRequest"]({ requestId });
+      const gate = before.decisions.find((decision) => decision.state === "open");
+      assert.isDefined(gate);
+      assert.strictEqual(gate.headRevision, manifest.headSha);
+      const next = yield* server.restart();
+      const { client: restored } = yield* connect(next, actorId);
+      let { client: ownerClient } = yield* connect(next, owner);
+      const [access] = yield* ownerClient
+        .subscribeAuthAccess({})
+        .pipe(Stream.take(1), Stream.runCollect);
+      assert.isDefined(access);
+      assert.strictEqual(access.type, "snapshot");
+      if (access.type === "snapshot") {
+        assert.sameMembers(
+          access.payload.clientSessions.map((session) => session.subject),
+          [owner, actorId, coOwner, outsider],
+          "Reconnecting must preserve every original client session",
+        );
+      }
+      const replay = yield* restored["factory.intake.submitManualPush"](submission);
+      assert.isTrue(replay.deduplicated);
+      assert.strictEqual(replay.workItem.workItemId, accepted.workItem.workItemId);
+      const trace = yield* restored["factory.execution.getRunTrace"]({ projectId, requestId });
+      assert.strictEqual(trace.runId, manifest.runId);
+      assert.lengthOf(trace.dispatches, 1);
+      assert.strictEqual(trace.dispatches[0]?.attemptId, manifest.attemptId);
+      const verified = yield* restored["factory.execution.getCandidateManifest"]({
+        candidateId: manifest.candidateId,
+      });
+      assert.strictEqual(verified.verification?.status, "verified");
+      record(verified, trace);
+      const after = yield* ownerClient["factory.decisions.listForRequest"]({ requestId });
+      assert.deepStrictEqual(
+        after.decisions.filter((d) => d.state === "open").map((d) => d.decisionId),
+        [gate.decisionId],
+      );
+      const command = {
+        decisionId: gate.decisionId,
+        commandId: CommandId.make("approve-after-restart"),
+        action: "approve" as const,
+        seenBinding: {
+          intentRevision: gate.intentRevision,
+          headRevision: gate.headRevision,
+          build: gate.build,
+        },
+        rationale: "Reviewed the recovered checkout build.",
+        alternativesConsidered: ["Request a correction"],
+      };
+      const approval = yield* ownerClient["factory.decisions.decide"](command);
+      assert.strictEqual(approval.decision.state, "closed");
+      assert.isTrue((yield* ownerClient["factory.decisions.decide"](command)).duplicate);
+      const input = {
+        correlationId: correlation.correlationId,
+        title: "Add a checkout banner",
+        summary: "Show Secure checkout",
+        decisionId: gate.decisionId,
+        expectedHeadSha: manifest.headSha,
+        expectedBuildId: manifest.buildId,
+        expectedIntentRevision: gate.intentRevision,
+        mergeMethod,
+      };
+      server.setPrHold("view");
+      const lostCreate = yield* Effect.flip(ownerClient["factory.execution.openPr"](input));
+      assert.deepInclude(lostCreate, {
+        _tag: "FactoryExecutionError",
+        reason: "remote_unknown_parked",
+        message:
+          "GitHub did not confirm whether the pull request was opened. Check the pull request before opening it again.",
+      });
+      assert.isTrue(server.hasPr());
+      const missing = yield* ownerClient["factory.execution.getCorrelation"]({ requestId });
+      assert.isNull(missing.correlation.prNumber);
+      assert.strictEqual(missing.correlation.pendingDelivery, "create");
+      if (mergeMethod === "merge") {
+        ownerClient = (yield* connect(yield* server.restart(), owner)).client;
+        yield* waitForCommit(server.home, "opened", correlation.correlationId).pipe(
+          Effect.timeout("15 seconds"),
+        );
+      } else {
+        yield* ownerClient["factory.execution.checkPr"]({ ...input, expectedPrNumber: null });
+      }
+      const adopted = yield* ownerClient["factory.execution.getCorrelation"]({ requestId });
+      assert.strictEqual(adopted.correlation.prNumber, 1);
+      assert.strictEqual(adopted.correlation.prHeadSha, manifest.headSha);
+      assert.strictEqual(server.mergedHead(), server.baseSha);
+      server.setPrHold("none");
+      const opened = yield* ownerClient["factory.execution.openPr"](input);
+      assert.strictEqual(opened.correlation.prNumber, 1);
+      server.setPrHold(mergeMethod === "merge" ? "ci" : "protected");
+      const refusal = yield* Effect.flip(ownerClient["factory.execution.deliverMergedPr"](input));
+      assert.match(refusal.message, mergeMethod === "merge" ? /CI failed/ : /branch rules/);
+      const held = (yield* ownerClient["factory.execution.getCorrelation"]({ requestId }))
+        .correlation;
+      assert.strictEqual(held.prNumber, 1);
+      assert.strictEqual(held.status, mergeMethod === "merge" ? "pr_opened" : "pr_blocked");
+      assert.strictEqual(held.repairReason, mergeMethod === "merge" ? "ci_failed" : null);
+      assert.strictEqual(server.mergedHead(), server.baseSha);
+      server.setPrHold(mergeMethod === "merge" ? "list" : "view");
+      const outage = yield* Effect.flip(
+        ownerClient["factory.execution.checkPr"]({ ...input, expectedPrNumber: 1 }),
+      );
+      assert.strictEqual(outage._tag, "FactoryExecutionError");
+      const offline = yield* ownerClient["factory.execution.getCorrelation"]({ requestId });
+      assert.strictEqual(offline.correlation.status, "pr_blocked");
+      assert.strictEqual(offline.correlation.prNumber, 1);
+      assert.strictEqual(server.mergedHead(), server.baseSha);
+      server.setPrHold(mergeMethod === "merge" ? "none" : "withdrawn");
+      const { client: reviewer } = yield* connect(yield* server.restart(), owner);
+      yield* waitForCommit(server.home, "review", correlation.correlationId).pipe(
+        Effect.timeout("15 seconds"),
+      );
+      const reviewed = yield* reviewer["factory.execution.getCorrelation"]({ requestId });
+      assert.strictEqual(reviewed.correlation.repairReason, "changes_requested");
+      assert.strictEqual(reviewed.correlation.prHeadSha, manifest.headSha);
+      assert.strictEqual(reviewed.correlation.prNumber, 1);
+      assert.strictEqual(server.mergedHead(), server.baseSha);
+      server.setPrHold(mergeMethod === "merge" ? "thread-change" : "stale-base");
+      const blocked = yield* Effect.flip(reviewer["factory.execution.deliverMergedPr"](input));
+      assert.strictEqual(blocked._tag, "FactoryExecutionError", blocked.message);
+      const moved = yield* reviewer["factory.execution.getCorrelation"]({ requestId });
+      assert.strictEqual(moved.correlation.status, "pr_blocked");
+      assert.isNull(moved.correlation.repairReason);
+      assert.strictEqual(moved.correlation.prNumber, 1);
+      assert.strictEqual(server.mergedHead(), server.baseSha);
+      server.setPrHold("none");
+      const lost = yield* Effect.flip(reviewer["factory.execution.deliverMergedPr"](input));
+      assert.deepInclude(lost, {
+        _tag: "FactoryExecutionError",
+        reason: "remote_unknown_parked",
+        message:
+          "GitHub did not confirm whether the pull request merged. Check the pull request before retrying delivery.",
+      });
+      const landed = server.mergedHead();
+      assert.deepStrictEqual(
+        server.remoteParents(),
+        mergeMethod === "merge" ? [server.baseSha, manifest.headSha] : [server.baseSha],
+      );
+      assert.strictEqual(server.remoteTree(), server.treeAt(manifest.headSha));
+      const pending = yield* reviewer["factory.execution.getCorrelation"]({ requestId });
+      assert.strictEqual(pending.correlation.status, "remote_unknown_parked");
+      assert.isNull(pending.correlation.mergeCommitSha);
+      const { client: recovered } = yield* connect(yield* server.restart(), owner);
+      const reconcile = () => recovered["factory.execution.deliverMergedPr"](input);
+      yield* waitForCommit(server.home, "merged", correlation.correlationId).pipe(
+        Effect.timeout("15 seconds"),
+      );
+      const automatic = yield* recovered["factory.execution.getCorrelation"]({ requestId });
+      assert.strictEqual(automatic.correlation.mergeCommitSha, landed);
+      const { delivery } = yield* reconcile();
+      assert.isTrue(delivery.adoptedExistingPr);
+      assert.isTrue(delivery.alreadyMerged);
+      assert.strictEqual(delivery.prNumber, 1);
+      assert.strictEqual(delivery.mergeCommitSha, landed);
+      assert.strictEqual(server.mergedHead(), landed);
+      const receipt = yield* recovered["factory.execution.getCorrelation"]({ requestId });
+      assert.strictEqual(receipt.correlation.status, "merged");
+      assert.strictEqual(receipt.correlation.mergeMethod, mergeMethod);
+      assert.strictEqual(receipt.correlation.mergeCommitSha, landed);
+      assert.lengthOf(server.providerReceipts(), 1);
+      if (mergeMethod === "squash") {
+        // The recovered receipt is as good as a confirmed one: it can be undone exactly once.
+        const laterHead = server.addReleaseNote();
+        const revert = () =>
+          recovered["factory.execution.revertRun"]({
+            sourceCorrelationId: correlation.correlationId,
+            expectedMergeCommitSha: landed,
+            expectedPrUrl: delivery.prUrl,
+            reason: "Restore the recovered checkout",
+          });
+        // This scenario's host also loses the revert PR's merge reply; a retry must confirm it.
+        const unconfirmed = yield* revert();
+        assert.strictEqual(unconfirmed.revert.operation.status, "pr_opened");
+        const rollback = yield* revert();
+        assert.strictEqual(
+          rollback.revert.operation.revertId,
+          unconfirmed.revert.operation.revertId,
+        );
+        assert.strictEqual(
+          rollback.revert.operation.status,
+          "verified_restored",
+          rollback.revert.operation.errorMessage ?? "",
+        );
+        assert.strictEqual(rollback.revert.operation.sourceMergeMethod, "squash");
+        assert.deepStrictEqual(server.remoteParents(), [laterHead]);
+        assert.strictEqual(server.changedSince(laterHead), "index.html");
+        assert.strictEqual(server.changedSince(server.baseSha), "release.txt");
+        const restoredHead = server.mergedHead();
+        const repeated = yield* revert();
+        assert.strictEqual(repeated.revert.operation.revertId, rollback.revert.operation.revertId);
+        assert.strictEqual(server.mergedHead(), restoredHead);
+      }
+      Object.assign(revision, {
+        recoveredDecision: approval.decision.state,
+        mergeMethod,
+        remoteHeadSha: landed,
+        recoveredMergeSha: receipt.correlation.mergeCommitSha,
+        deliveryStatus: receipt.correlation.status,
+      });
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("runs the approved request in a leased Git worktree with a local builder", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, pm, readProof, admin, submit, requestId } = yield* setup("default", task.meta);
+    // Evidence viewers are fixed when the verifier records them, so the co-owner joins first.
+    yield* admin["factory.roles.setProjectRole"]({ projectId, actorId: coOwner, role: "owner" });
+    const review = Effect.fn("PublicPath.review")(function* (text: string, reviseFrom?: string) {
+      const { accepted, digest, record, revision } = yield* submit(text, reviseFrom);
+      yield* Effect.raceFirst(
+        Deferred.await(server.admissionFailed),
+        waitForCommit(server.home, "intake", accepted.workItem.workItemId),
+      );
+      const trace = yield* pm["factory.execution.getRunTrace"]({ projectId, requestId });
+      assert.lengthOf(trace.dispatches, 1, server.errors.join("\n"));
+      assert.strictEqual(trace.dispatches[0]?.status, "completed", server.errors.join("\n"));
+      const { correlation } = yield* pm["factory.execution.getCorrelation"]({ requestId });
+      const { manifest } = yield* pm["factory.execution.getCandidateManifest"]({
+        correlationId: correlation.correlationId,
+      });
+      assert.strictEqual(manifest.baseSha, server.baseSha);
+      assert.notStrictEqual(manifest.headSha, server.baseSha);
+      assert.strictEqual(manifest.runId, trace.runId);
+      assert.strictEqual(manifest.attemptId, trace.dispatches[0]?.attemptId);
+      assert.deepStrictEqual(manifest.changedPaths, ["index.html"]);
+      assert.strictEqual(trace.checkpoints.at(-1)?.status, "waiting_approval");
+      yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      const verified = yield* pm["factory.execution.getCandidateManifest"]({
+        candidateId: manifest.candidateId,
+      });
+      record(verified, trace);
+      assert.strictEqual(
+        verified.verification?.status,
+        "verified",
+        verified.verification?.detail ?? server.errors.join("\n"),
+      );
+      assert.deepStrictEqual(
+        server.ownerCheckout(),
+        { branch: "main", head: server.baseSha, status: "" },
+        "The builder or verifier changed the owner's own checkout",
+      );
+      const query = { projectId, includeOperations: true };
+      const requesterBoard = yield* pm["factory.intake.listWorkItems"](query);
+      const requesterItem = requesterBoard.operations?.find(
+        (op) => op.workItemId === accepted.workItem.workItemId,
+      );
+      assert.strictEqual(requesterItem?.pendingApprovals, 0);
+      assert.strictEqual(requesterItem?.verification, "verified");
+      const board = yield* admin["factory.intake.listWorkItems"](query);
+      const active = board.operations?.find((op) => op.workItemId === accepted.workItem.workItemId);
+      assert.strictEqual(active?.runId, manifest.runId);
+      assert.strictEqual(active?.pendingApprovals, 1);
+      assert.strictEqual(active?.verification, "verified");
+      if (reviseFrom) {
+        const prior = board.operations?.find(
+          (op) => op.workItemId !== accepted.workItem.workItemId,
+        );
+        assert.strictEqual(prior?.execution, "superseded");
+        assert.strictEqual(prior?.pendingApprovals, 0);
+      }
+      const preview = yield* pm["factory.preview.publish"]({
+        requestId,
+        verifiedCandidateId: manifest.candidateId,
+      });
+      assert.strictEqual(preview.card.state, "ready", preview.card.edgeDetail ?? "");
+      assert.strictEqual(preview.card.runId, manifest.runId);
+      assert.strictEqual(preview.card.testedHead, manifest.headSha);
+      assert.strictEqual(preview.card.buildId, manifest.buildId);
+      assert.isNotNull(preview.card.previewUrl);
+      assert.match(preview.card.previewUrl, /^http:\/\/127\.0\.0\.1:\d+\//);
+      const { content, servedDigest } = yield* HttpClient.get(preview.card.previewUrl, {
+        headers: { connection: "close" },
+      }).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap((response) =>
+          Effect.map(response.arrayBuffer, (content) => ({
+            content: new Uint8Array(content),
+            servedDigest: response.headers["x-candidate-digest"],
+          })),
+        ),
+        Effect.provide(FetchHttpClient.layer),
+      );
+      // The fixture builds only index.html. Reconstruct its manifest from the receiving client.
+      const pageHash = NodeCrypto.createHash("sha256").update(content).digest("hex");
+      const previewDigest = sha256Hex(`index.html\0${pageHash}\0${content.byteLength}\n`);
+      Object.assign(revision, { previewDigest, servedDigest });
+      assert.strictEqual(previewDigest, servedDigest);
+      assert.strictEqual(preview.card.artifactIdentity, "web-" + previewDigest.slice(0, 16));
+      assert.isTrue(server.indexAt(manifest.headSha).equals(content));
+      const page = new TextDecoder().decode(content);
+      assert.include(page, "<h1>" + text + "</h1>");
+      assert.lengthOf(page.match(/<h1>/g) ?? [], 1);
+      const scope = { requestId, runId: FactoryRunId.make(manifest.runId) };
+      const report = yield* pm["factory.evidence.getRunReport"](scope);
+      assert.isTrue(report.acceptance.accepted, report.acceptance.blockingReasons.join(", "));
+      assert.strictEqual(report.accounting.passed, 1);
+      const { artifacts } = yield* pm["factory.evidence.listArtifacts"](scope);
+      const screenshot = artifacts.find(
+        (artifact) => artifact.kind === "screenshot" && artifact.valid,
+      );
+      assert.isDefined(screenshot);
+      assert.strictEqual(screenshot.binding.headRevision, manifest.headSha);
+      assert.strictEqual(screenshot.binding.buildId, manifest.buildId);
+      const { contentPath } = yield* pm["factory.evidence.getArtifact"]({
+        artifactId: screenshot.artifactId,
+      });
+      const bytes = yield* readProof(contentPath);
+      const screenshotSha256 = NodeCrypto.createHash("sha256")
+        .update(new Uint8Array(bytes))
+        .digest("hex");
+      Object.assign(revision, { screenshotSha256 });
+      assert.strictEqual(screenshotSha256, screenshot.binding.contentSha256);
+      const { decisions } = yield* pm["factory.decisions.listForRequest"]({ requestId });
+      const gate = decisions.find((d) => d.state === "open" && d.headRevision === manifest.headSha);
+      assert.isDefined(gate);
+      assert.strictEqual(gate.sourceThreadId, requestId);
+      assert.strictEqual(gate.build, manifest.buildId);
+      const approval = {
+        decisionId: gate.decisionId,
+        commandId: CommandId.make("release-banner"),
+        action: "approve" as const,
+        seenBinding: {
+          intentRevision: gate.intentRevision,
+          headRevision: gate.headRevision,
+          build: gate.build,
+        },
+        rationale: "Checked the banner on the verified checkout page.",
+        alternativesConsidered: ["Hold for changes"],
+      };
+      assert.strictEqual(correlation.criteriaHash, digest);
+      return { gate, approval, manifest, correlation, digest, revision };
+    });
+    const first = yield* review("Checkout banner");
+    const { gate, approval, manifest, correlation, revision } = yield* review(
+      "Secure checkout",
+      first.digest,
+    );
+    assert.notStrictEqual(manifest.headSha, first.manifest.headSha);
+    assert.notStrictEqual(manifest.runId, first.manifest.runId);
+    assert.strictEqual(gate.intentRevision, first.gate.intentRevision + 1);
+    assert.isTrue(
+      yield* Effect.isFailure(
+        pm["factory.preview.publish"]({
+          requestId,
+          verifiedCandidateId: first.manifest.candidateId,
+        }),
+      ),
+    );
+    assert.isTrue(
+      yield* Effect.isFailure(
+        admin["factory.decisions.decide"]({
+          ...first.approval,
+          commandId: CommandId.make("stale-approval"),
+        }),
+      ),
+    );
+    const denial = yield* Effect.flip(
+      pm["factory.decisions.decide"]({ ...approval, commandId: CommandId.make("self-approve") }),
+    );
+    assert.strictEqual(denial._tag, "FactoryDecisionError");
+    if (denial._tag === "FactoryDecisionError") assert.strictEqual(denial.reason, "not_permitted");
+    const approved = yield* admin["factory.decisions.decide"](approval);
+    assert.strictEqual(approved.decision.state, "closed");
+    assert.isTrue((yield* admin["factory.decisions.decide"](approval)).duplicate);
+    const deliveryInput = {
+      correlationId: correlation.correlationId,
+      title: "Add a checkout banner",
+      expectedPrHost: "fixture.invalid",
+      summary: "Show Secure checkout",
+      decisionId: gate.decisionId,
+      expectedHeadSha: manifest.headSha,
+      expectedBuildId: manifest.buildId,
+      expectedIntentRevision: gate.intentRevision,
+    };
+    const forbidden = yield* Effect.flip(pm["factory.execution.openPr"](deliveryInput));
+    assert.strictEqual(forbidden._tag, "FactoryExecutionError");
+    if (forbidden._tag === "FactoryExecutionError")
+      assert.strictEqual(forbidden.reason, "not_permitted");
+    const staleHost = { ...deliveryInput, expectedPrHost: "github.com" };
+    const wrongHost = yield* Effect.flip(admin["factory.execution.openPr"](staleHost));
+    assert.strictEqual(wrongHost._tag, "FactoryExecutionError");
+    if (wrongHost._tag === "FactoryExecutionError")
+      assert.strictEqual(wrongHost.reason, "not_permitted");
+    const open = () => admin["factory.execution.openPr"](deliveryInput);
+    server.setPrHold("moved");
+    const moved = yield* Effect.flip(open());
+    assert.isFalse(server.hasPr(), "The branch moved during lookup. Do not create a PR for it.");
+    assert.match(moved.message, /published branch/);
+    server.setPrHold("none");
+    server.putBranchBack(manifest.branchName, manifest.headSha);
+    const { correlation: opened } = yield* open();
+    assert.strictEqual(opened.status, "pr_opened");
+    assert.strictEqual(opened.prHost, "fixture.invalid");
+    assert.strictEqual(opened.prHeadSha, manifest.headSha);
+    assert.strictEqual(opened.prDecisionId, gate.decisionId);
+    assert.strictEqual(opened.prNumber, 1);
+    assert.strictEqual((yield* open()).correlation.prNumber, opened.prNumber);
+    const visible = yield* pm["factory.execution.getCorrelation"]({ requestId });
+    assert.strictEqual(visible.correlation.prHost, "fixture.invalid");
+    assert.strictEqual(visible.correlation.prDecisionId, gate.decisionId);
+    assert.strictEqual(visible.correlation.prHeadSha, manifest.headSha);
+    assert.strictEqual(server.mergedHead(), server.baseSha);
+    const checkInput = { ...deliveryInput, expectedPrNumber: 1 };
+    const deliver = () => admin["factory.execution.deliverMergedPr"](checkInput);
+    const check = () => pm["factory.execution.checkPr"](checkInput);
+    const pending = yield* Effect.flip(check());
+    assert.match(pending.message, /Resolve outstanding review conversations/);
+    const held = (yield* pm["factory.execution.getCorrelation"]({ requestId })).correlation;
+    assert.strictEqual(held.repairReason, "changes_requested");
+    assert.strictEqual(held.prHeadSha, manifest.headSha);
+    const amended = server.amendBranch(manifest.branchName, manifest.headSha);
+    assert.notStrictEqual(amended, manifest.headSha);
+    assert.strictEqual(server.treeAt(amended), server.treeAt(manifest.headSha));
+    for (const refused of [
+      yield* Effect.flip(deliver()),
+      yield* Effect.flip(
+        admin["factory.execution.deliverMergedPr"]({ ...checkInput, expectedHeadSha: amended }),
+      ),
+    ]) {
+      assert.strictEqual(refused._tag, "FactoryExecutionError", refused.message);
+      if (refused._tag === "FactoryExecutionError")
+        assert.notStrictEqual(refused.reason, "not_permitted", refused.message);
+    }
+    const drift = (yield* pm["factory.execution.getCorrelation"]({ requestId })).correlation;
+    assert.strictEqual(drift.status, "remote_unknown_parked");
+    assert.strictEqual(drift.prNumber, 1);
+    assert.strictEqual(drift.prHeadSha, manifest.headSha);
+    assert.strictEqual(drift.prDecisionId, gate.decisionId);
+    assert.strictEqual(server.mergedHead(), server.baseSha);
+    server.putBranchBack(manifest.branchName, manifest.headSha, amended);
+    const recovered = (yield* open()).correlation;
+    assert.strictEqual(recovered.prNumber, 1);
+    assert.isNull(recovered.repairReason);
+    const ready = (yield* check()).correlation;
+    assert.strictEqual(ready.prHost, "fixture.invalid");
+    assert.strictEqual(ready.prNumber, 1);
+    assert.strictEqual(ready.status, "pr_opened");
+    assert.isNull(ready.repairReason);
+    const differentPr = { ...deliveryInput, expectedPrNumber: 2 };
+    const mismatch = yield* admin["factory.execution.deliverMergedPr"](differentPr).pipe(
+      Effect.result,
+    );
+    assert.strictEqual(server.mergedHead(), server.baseSha);
+    assert.strictEqual(mismatch._tag, "Failure");
+    const refuseDelivery = Effect.fn("PublicPath.refuseDelivery")(function* (
+      client: typeof pm,
+      who: string,
+    ) {
+      const refusals = {
+        openPr: yield* Effect.flip(client["factory.execution.openPr"](deliveryInput)),
+        checkPr: yield* Effect.flip(client["factory.execution.checkPr"](checkInput)),
+        deliverMergedPr: yield* Effect.flip(
+          client["factory.execution.deliverMergedPr"](checkInput),
+        ),
+      };
+      for (const [method, refused] of Object.entries(refusals)) {
+        const context = `${who} reached ${method}: ${refused.message}`;
+        assert.strictEqual(refused._tag, "FactoryExecutionError", context);
+        if (refused._tag === "FactoryExecutionError")
+          assert.strictEqual(refused.reason, "not_permitted", context);
+      }
+      assert.strictEqual(server.mergedHead(), server.baseSha, `${who} merged the PR`);
+    });
+    yield* refuseDelivery((yield* connect(server, outsider)).client, "A non-member");
+    const { client: member } = yield* connect(server, coOwner);
+    const memberCheck = (yield* member["factory.execution.checkPr"](checkInput)).correlation;
+    assert.strictEqual(memberCheck.status, "pr_opened");
+    const removed = yield* admin["factory.roles.revokeProjectRole"]({
+      projectId,
+      actorId: coOwner,
+      role: "owner",
+    });
+    assert.isTrue(removed.revoked);
+    yield* refuseDelivery(member, "A revoked owner's open connection");
+    yield* refuseDelivery((yield* connect(server, coOwner)).client, "A reconnected revoked owner");
+    const { delivery } = yield* deliver();
+    assert.isTrue(delivery.adoptedExistingPr);
+    assert.strictEqual(delivery.mergeMethod, "squash");
+    assert.strictEqual(delivery.headSha, manifest.headSha);
+    assert.strictEqual(delivery.mergeCommitSha, server.mergedHead());
+    assert.deepStrictEqual(server.remoteParents(), [server.baseSha]);
+    assert.strictEqual(server.remoteTree(), server.treeAt(manifest.headSha));
+    assert.strictEqual(delivery.prNumber, 1);
+    Object.assign(revision, {
+      mergeMethod: delivery.mergeMethod,
+      mergeCommitSha: delivery.mergeCommitSha,
+      mergedTreeSha: server.remoteTree(),
+    });
+    assert.strictEqual((yield* deliver()).delivery.mergeCommitSha, delivery.mergeCommitSha);
+    const delivered = yield* pm["factory.execution.getCorrelation"]({ requestId });
+    assert.strictEqual(delivered.correlation.mergeCommitSha, delivery.mergeCommitSha);
+    assert.strictEqual(delivered.correlation.pmThreadId, requestId);
+    assert.notStrictEqual(server.remoteTree(), server.baseTree);
+    const laterHead = server.addReleaseNote();
+    assert.strictEqual(server.changedSince(delivery.mergeCommitSha), "release.txt");
+    const revert = (expectedPrUrl = delivery.prUrl) =>
+      admin["factory.execution.revertRun"]({
+        sourceCorrelationId: correlation.correlationId,
+        expectedMergeCommitSha: delivery.mergeCommitSha,
+        expectedPrUrl,
+        reason: "Restore the checkout after a trial release",
+      });
+    const staleRevert = yield* Effect.flip(
+      revert("https://previous.invalid/fixture/checkout/pull/1"),
+    );
+    assert.strictEqual(staleRevert._tag, "FactoryExecutionError");
+    if (staleRevert._tag === "FactoryExecutionError")
+      assert.strictEqual(staleRevert.reason, "not_permitted");
+    assert.strictEqual(server.mergedHead(), laterHead);
+    const rollback = yield* revert();
+    assert.strictEqual(
+      rollback.revert.operation.status,
+      "verified_restored",
+      rollback.revert.operation.errorMessage ?? "",
+    );
+    assert.strictEqual(rollback.revert.operation.revertPrNumber, 2);
+    assert.strictEqual(rollback.revert.operation.sourceMergeMethod, "squash");
+    assert.deepStrictEqual(server.remoteParents(), [laterHead]);
+    assert.strictEqual(rollback.revert.operation.postRevertTreeSha, server.remoteTree());
+    assert.isFalse(rollback.revert.exactTreeMatch);
+    assert.strictEqual(server.changedSince(laterHead), "index.html");
+    assert.strictEqual(server.changedSince(server.baseSha), "release.txt");
+    const restoredHead = server.mergedHead();
+    Object.assign(revision, {
+      laterHead,
+      remoteHeadSha: restoredHead,
+      remoteTreeSha: server.remoteTree(),
+    });
+    const repeated = yield* revert();
+    assert.strictEqual(repeated.revert.operation.revertId, rollback.revert.operation.revertId);
+    assert.strictEqual(server.mergedHead(), restoredHead);
+    assert.deepStrictEqual(server.ownerCheckout(), {
+      branch: "main",
+      head: server.baseSha,
+      status: "",
+    });
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("stops at the project turn limit before a builder can launch", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, admin, submit, requestId } = yield* setup("owner-selected", task.meta);
+    const { usage } = yield* admin["factory.org.setBudgetCap"]({
+      projectId,
+      scopeKind: "project",
+      scopeId: TrimmedNonEmptyString.make(projectId),
+      cap: { maxCostUsd: 10, maxTurns: PositiveInt.make(1) },
+    });
+    assert.strictEqual(usage.spentTurns, 0);
+    const { accepted, revision } = yield* submit("Secure checkout");
+    yield* Effect.raceFirst(
+      Deferred.await(server.admissionFailed),
+      waitForCommit(server.home, "intake", accepted.workItem.workItemId),
+    );
+    const { projectBudget } = yield* admin["factory.org.getBudgetUsage"]({ projectId });
+    const trace = yield* admin["factory.execution.getRunTrace"]({ projectId, requestId });
+    const { operations } = yield* admin["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    });
+    const [status] = operations ?? [];
+    Object.assign(revision, {
+      turns: projectBudget?.spentTurns,
+      spent: projectBudget?.spentCostUsd,
+      exceeded: projectBudget?.exceededReason,
+      intake: status?.intake,
+      execution: status?.execution,
+      run: status?.run,
+      hold: status?.budgetHold,
+      dispatches: trace.dispatches.map((d) => [d.nodeId, d.status, d.costUsd]),
+      completed: trace.completed,
+      launches: server.providerReceipts().map((d) => d.nodeId),
+    });
+    assert.deepStrictEqual(
+      server.providerReceipts().map((d) => d.nodeId),
+      ["refiner-1"],
+      JSON.stringify(revision),
+    );
+    assert.lengthOf(trace.dispatches, 1);
+
+    assert.strictEqual(projectBudget?.spentCostUsd, trace.dispatches[0]?.costUsd);
+    assert.strictEqual(projectBudget?.exceededReason, "max_turns");
+    assert.strictEqual(status?.pendingApprovals, 0);
+    assert.isNull(status?.head);
+    assert.deepStrictEqual(
+      {
+        spentTurns: projectBudget?.spentTurns,
+        onHold: status?.budgetHold === "max_turns" || status?.run === "budget_exceeded",
+      },
+      { spentTurns: 1, onHold: true },
+      "Each provider turn counts once and the board must explain a project budget stop",
+    );
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("lets the owner accept findings without creating a build or release approval", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, admin, pm, submit, requestId, published } = yield* setup("findings", task.meta);
+    const { accepted, revision } = yield* submit("Secure checkout");
+    yield* Effect.raceFirst(
+      Deferred.await(server.admissionFailed),
+      waitForCommit(server.home, "intake", accepted.workItem.workItemId),
+    );
+    const trace = yield* admin["factory.execution.getRunTrace"]({ projectId, requestId });
+    const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId });
+    assert.strictEqual(correlation.workflowDigest, published.canonicalSha256);
+    assert.deepStrictEqual(trace.completed, ["refiner-1", "reviewer-2"], server.errors.join("\n"));
+    const dispatches = server.providerReceipts();
+    Object.assign(revision, { dispatches });
+    assert.deepStrictEqual(
+      dispatches.map((d) => d.nodeId),
+      trace.completed,
+    );
+    const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+    const open = decisions.filter((decision) => decision.state === "open");
+    assert.lengthOf(open, 1);
+    const gate = open[0]!;
+    assert.strictEqual(gate.title, "Accept these findings?");
+    assert.isNull(gate.build);
+    assert.isNull(gate.headRevision);
+    const board = () =>
+      admin["factory.intake.listWorkItems"]({ projectId, includeOperations: true });
+    const before = (yield* board()).operations?.[0];
+    const requesterBoard = yield* pm["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    });
+    assert.strictEqual(requesterBoard.operations?.[0]?.pendingApprovals, 0);
+    const command = {
+      decisionId: gate.decisionId,
+      commandId: CommandId.make("accept-findings"),
+      action: "approve" as const,
+      seenBinding: {
+        intentRevision: gate.intentRevision,
+        headRevision: gate.headRevision,
+        build: gate.build,
+      },
+      rationale: "Reviewed the proposed checkout scope.",
+      alternativesConsidered: ["Ask for a revised scope"],
+    };
+    const denial = yield* Effect.flip(
+      pm["factory.decisions.decide"]({ ...command, commandId: CommandId.make("pm-findings") }),
+    );
+    assert.strictEqual(denial._tag, "FactoryDecisionError");
+    if (denial._tag === "FactoryDecisionError") assert.strictEqual(denial.reason, "not_permitted");
+    const approval = yield* admin["factory.decisions.decide"](command);
+    assert.strictEqual(approval.decision.state, "closed");
+    assert.isTrue((yield* admin["factory.decisions.decide"](command)).duplicate);
+    yield* waitForCommit(server.home, "approval", gate.decisionId);
+    const after = (yield* board()).operations?.[0];
+    const final = yield* admin["factory.execution.getCorrelation"]({ requestId });
+    assert.strictEqual(final.correlation.status, "completed");
+    assert.isNull(final.correlation.prNumber);
+    assert.strictEqual(server.remoteTree(), server.baseTree);
+    const absent = yield* Effect.flip(
+      admin["factory.execution.getCandidateManifest"]({
+        correlationId: correlation.correlationId,
+      }),
+    );
+    assert.match(absent.message, /Candidate manifest not found/);
+    assert.strictEqual(after?.pendingApprovals, 0);
+    assert.strictEqual(before?.pendingApprovals, 1, "Board omitted the open findings decision");
+    assert.strictEqual(before?.approver, gate.owner);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+// The heading "Secure checkout" spans x 8-230 px, y 21-58 px of the 1280x800 page.
+const pinCases = [
+  { target: "the heading", x: 0.09, y: 0.05, credited: true },
+  { target: "empty space", x: 0.2, y: 0.3, credited: false },
+] as const;
+it.live.each(pinCases)(
+  "passes the owner-selected scope to the builder and its committed page to the reviewer (pin on $target)",
+  ({ x, y, credited }, { task }) =>
+    Effect.gen(function* () {
+      const { server, admin, submit, requestId, published } = yield* setup(
+        "owner-selected",
+        task.meta,
+      );
+      const verify = Effect.fn("PublicPath.verifySelected")(function* (
+        text: string,
+        reviseFrom?: string,
+        expected: "verified" | "blocked" = "verified",
+      ) {
+        const { accepted, record } = yield* submit(text, reviseFrom);
+        yield* Effect.raceFirst(
+          Deferred.await(server.admissionFailed),
+          waitForCommit(server.home, "intake", accepted.workItem.workItemId),
+        );
+        const trace = yield* admin["factory.execution.getRunTrace"]({ projectId, requestId });
+        assert.deepStrictEqual(
+          trace.completed,
+          ["refiner-1", "build", "reviewer-3"],
+          server.errors.join("\n"),
+        );
+        assert.deepStrictEqual(
+          trace.dispatches.map((d) => d.status),
+          ["completed", "completed", "completed"],
+        );
+        assert.strictEqual(trace.checkpoints.at(-1)?.status, "waiting_approval");
+        const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId });
+        assert.strictEqual(correlation.workflowDigest, published.canonicalSha256);
+        assert.strictEqual(correlation.workflowId, published.definition.workflowId);
+        assert.strictEqual(correlation.pmActorId, owner);
+        const { manifest } = yield* admin["factory.execution.getCandidateManifest"]({
+          correlationId: correlation.correlationId,
+        });
+        assert.strictEqual(
+          manifest.attemptId,
+          trace.dispatches.find((d) => d.nodeId === "build")?.attemptId,
+        );
+        assert.deepStrictEqual(manifest.changedPaths, ["index.html"]);
+        yield* waitForCommit(server.home, "verification", manifest.candidateId);
+        const verified = yield* admin["factory.execution.getCandidateManifest"]({
+          candidateId: manifest.candidateId,
+        });
+        record(verified, trace);
+        if (expected === "blocked") {
+          // A mark that could not be checked blocks the criterion; only a checked, unchanged mark fails it.
+          assert.strictEqual(verified.verification?.status, "blocked", JSON.stringify(verified));
+          assert.match(
+            verified.verification?.detail ?? "",
+            /^Verification needs fresh evidence for every criterion\. Check the verifier details and rerun\. Criterion visible:ideation:[0-9a-f-]+:1 blocked \(no_check_executed\)\.$/,
+          );
+          const report = yield* admin["factory.evidence.getRunReport"]({
+            requestId,
+            runId: FactoryRunId.make(manifest.runId),
+          });
+          assert.lengthOf(report.verdicts, 1, JSON.stringify(report.verdicts));
+          assert.isTrue(
+            report.verdicts[0]!.observedSummary.endsWith(
+              `Review marks ${reviseFrom}:1 could not be checked: "Secure checkout" was not shown at the marked place in the reviewed screenshot. Review them again on a screenshot of the current build.`,
+            ),
+            report.verdicts[0]!.observedSummary,
+          );
+        } else if (verified.verification?.status !== "verified") {
+          const { annotations } = yield* admin["factory.ideation.listScreenshotAnnotations"]({
+            projectId,
+            requestId,
+            includeHistorical: true,
+          });
+          assert.fail(
+            JSON.stringify({
+              job: verified.verification,
+              marks: annotations.map((a) => a.dispositions),
+            }),
+          );
+        }
+        return manifest;
+      });
+      const manifest = yield* verify("Secure checkout");
+      const { artifacts } = yield* admin["factory.evidence.listArtifacts"]({
+        requestId,
+        runId: FactoryRunId.make(manifest.runId),
+      });
+      const screenshot = artifacts.find((a) => a.kind === "screenshot" && a.valid);
+      assert.isDefined(screenshot);
+      const feedback = {
+        projectId,
+        requestId,
+        artifactId: screenshot.artifactId,
+        artifactSha256: screenshot.binding.contentSha256,
+        headSha: screenshot.binding.headRevision,
+        buildId: screenshot.binding.buildId,
+        criterionId: screenshot.binding.criterionId,
+        intentRevision: screenshot.binding.intentRevision,
+        submissionId: "checkout-banner-pin",
+        marks: [
+          {
+            n: 1,
+            kind: "pin" as const,
+            x,
+            y,
+            comment: 'Change "Secure checkout" to "Protected checkout"',
+          },
+        ],
+      };
+      for (const mismatch of [
+        { artifactSha256: "0".repeat(64) },
+        { artifactId: "missing" },
+        { headSha: "1".repeat(40) },
+        { buildId: "another-build" },
+        { criterionId: "another-criterion" },
+      ]) {
+        const wrong = yield* Effect.result(
+          admin["factory.ideation.submitScreenshotAnnotations"]({
+            ...feedback,
+            ...mismatch,
+          }),
+        );
+        assert.strictEqual(
+          wrong._tag,
+          "Failure",
+          "Accepted an unrelated screenshot binding: " + JSON.stringify(mismatch),
+        );
+      }
+      const before = yield* admin["factory.ideation.getSession"]({ requestId });
+      assert.strictEqual(before.session.stage, "ready_for_build");
+      assert.isEmpty(before.session.annotations);
+      const mark = yield* admin["factory.ideation.submitScreenshotAnnotations"](feedback);
+      const retry = yield* admin["factory.ideation.submitScreenshotAnnotations"](feedback);
+      assert.strictEqual(retry.annotation.annotationId, mark.annotation.annotationId);
+      const after = yield* admin["factory.ideation.getSession"]({ requestId });
+      assert.strictEqual(after.session.stage, "revise");
+      assert.strictEqual(after.session.intentRevision, before.session.intentRevision + 1);
+      assert.lengthOf(after.session.annotations, 1);
+      const corrected = yield* verify(
+        "Protected checkout",
+        mark.annotation.annotationId,
+        credited ? "verified" : "blocked",
+      );
+      assert.notStrictEqual(corrected.headSha, manifest.headSha);
+      assert.notStrictEqual(corrected.runId, manifest.runId);
+      const { annotations } = yield* admin["factory.ideation.listScreenshotAnnotations"]({
+        projectId,
+        requestId,
+        includeHistorical: true,
+      });
+      assert.lengthOf(annotations, 1);
+      assert.strictEqual(annotations[0]?.annotationId, mark.annotation.annotationId);
+      assert.deepStrictEqual(
+        annotations[0]?.dispositions.map(({ markNumber, result, reason }) =>
+          credited ? [markNumber, result] : [markNumber, result, reason],
+        ),
+        credited
+          ? [[1, "changed"]]
+          : [
+              [
+                1,
+                "unchecked",
+                '"Secure checkout" was not shown at the marked place in the reviewed screenshot.',
+              ],
+            ],
+      );
+      if (credited) return;
+      const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+      const gate = decisions.find(
+        (decision) => decision.state === "open" && decision.build === corrected.buildId,
+      );
+      assert.isDefined(gate, JSON.stringify(decisions));
+      if (!gate) return;
+      const refused = yield* Effect.flip(
+        admin["factory.decisions.decide"]({
+          decisionId: gate.decisionId,
+          commandId: CommandId.make("approve-unmarked-change"),
+          action: "approve",
+          seenBinding: {
+            intentRevision: gate.intentRevision,
+            headRevision: gate.headRevision,
+            build: gate.build,
+          },
+          rationale: "Approve a change the mark did not confirm.",
+          alternativesConsidered: ["Mark the heading again"],
+        }).pipe(
+          Effect.andThen(
+            Effect.die("The owner approved a build whose marked change was unchecked"),
+          ),
+        ),
+      );
+      assert.deepInclude(refused, {
+        _tag: "FactoryDecisionError",
+        reason: "stale_binding",
+        message: "This build has not been verified, so it cannot be approved. Verify it first.",
+      });
+      assert.strictEqual(server.mergedHead(), server.baseSha);
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live.each(["ios", "android"] as const)(
+  "holds an approved %s request before provider spend on a web-only starter",
+  (platform, { task }) =>
+    Effect.gen(function* () {
+      const { server, pm, submit, requestId } = yield* setup("starter", task.meta);
+      const result = yield* Effect.result(
+        submit("Secure checkout", undefined, requestId, platform),
+      );
+      if (result._tag === "Success") {
+        const { accepted, submission } = result.success;
+        assert.deepStrictEqual(submission.targetPlatforms, [platform]);
+        yield* Effect.raceFirst(
+          Deferred.await(server.admissionFailed),
+          waitForCommit(server.home, "intake", accepted.workItem.workItemId),
+        );
+        assert.strictEqual(server.providerReceipts().length, 0, `${platform} verifier is disabled`);
+        return assert.fail(`Accepted a build without a ${platform} verifier`);
+      }
+      if (!isIntakeError(result.failure)) return yield* Effect.fail(result.failure);
+      assert.include(result.failure.message.toLowerCase(), platform);
+      const board = yield* pm["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      });
+      assert.isEmpty(board.workItems);
+      assert.isEmpty(board.operations ?? []);
+      assert.isEmpty(server.providerReceipts());
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+// Submits "Secure checkout" from a PM chat in an Android project and waits for its verification.
+const verifyMobile = Effect.fn("PublicPath.verifyMobile")(function* (
+  scenario: Extract<Scenario, `android${string}` | `ios${string}`>,
+  meta: object,
+  platform: "web" | "android" | "ios" = scenario.startsWith("ios") ? "ios" : "android",
+) {
+  const context = yield* setup(scenario, meta);
+  const { server, pm, submit, requestId } = context;
+  const { accepted, submission } = yield* submit("Secure checkout", undefined, requestId, platform);
+  assert.deepStrictEqual(submission.targetPlatforms, [platform]);
+  yield* Effect.raceFirst(
+    Deferred.await(server.admissionFailed),
+    waitForCommit(server.home, "intake", accepted.workItem.workItemId),
+  );
+  const { correlation } = yield* pm["factory.execution.getCorrelation"]({ requestId });
+  const { manifest } = yield* pm["factory.execution.getCandidateManifest"]({
+    correlationId: correlation.correlationId,
+  });
+  yield* waitForCommit(server.home, "verification", manifest.candidateId);
+  const verified = yield* pm["factory.execution.getCandidateManifest"]({
+    candidateId: manifest.candidateId,
+  });
+  const device = NodePath.join(server.home, "device");
+  const lines = (path: string) =>
+    NodeFS.existsSync(path) ? NodeFS.readFileSync(path, "utf8").trim().split("\n") : [];
+  const adbCalls = () => lines(NodePath.join(device, "adb.log"));
+  const simulator = NodePath.join(server.home, "simulator");
+  const xcrunCalls = () => lines(NodePath.join(simulator, "xcrun.log"));
+  const wdaCalls = () => lines(NodePath.join(simulator, "wda.log"));
+  const scope = { requestId, runId: FactoryRunId.make(manifest.runId) };
+  const report = yield* pm["factory.evidence.getRunReport"](scope);
+  const shown = JSON.stringify({
+    verification: verified.verification,
+    report,
+    adb: adbCalls(),
+    xcrun: xcrunCalls(),
+    wda: wdaCalls(),
+    receipts: server.providerReceipts().map((receipt) => receipt.nodeId),
+    errors: server.errors,
+  });
+  // An unverified build's open gate must refuse approval with the plain unverified message.
+  const refuseApproval = Effect.fn("PublicPath.refuseMobileApproval")(function* () {
+    const { decisions } = yield* context.admin["factory.decisions.listForRequest"]({ requestId });
+    const gate = decisions.find((decision) => decision.state === "open");
+    assert.isDefined(gate, shown);
+    if (!gate) return;
+    const refused = yield* Effect.flip(
+      context.admin["factory.decisions.decide"]({
+        decisionId: gate.decisionId,
+        commandId: CommandId.make("approve-unverified-mobile"),
+        action: "approve",
+        seenBinding: {
+          intentRevision: gate.intentRevision,
+          headRevision: gate.headRevision,
+          build: gate.build,
+        },
+        rationale: "Approve a mobile build that was not verified.",
+        alternativesConsidered: ["Hold"],
+      }).pipe(
+        Effect.andThen(Effect.die(`The owner approved an unverified mobile build: ${shown}`)),
+      ),
+    );
+    assert.deepInclude(refused, {
+      _tag: "FactoryDecisionError",
+      reason: "stale_binding",
+      message: "This build has not been verified, so it cannot be approved. Verify it first.",
+    });
+    assert.strictEqual(server.mergedHead(), server.baseSha);
+  });
+  return {
+    ...context,
+    manifest,
+    verified,
+    device,
+    simulator,
+    adbCalls,
+    xcrunCalls,
+    wdaCalls,
+    scope,
+    report,
+    shown,
+    refuseApproval,
+  };
+});
+
+it.live(
+  "verifies an admitted Android request on the emulator from a build made at its head",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const {
+        server,
+        pm,
+        admin,
+        readProof,
+        requestId,
+        manifest,
+        verified,
+        device,
+        scope,
+        report,
+        shown,
+      } = yield* verifyMobile("android", task.meta);
+      assert.strictEqual(verified.verification?.status, "verified", shown);
+      // The emulator ran the APK built from the reviewed head, not one already in the tree.
+      const installed = {
+        page: NodeFS.readFileSync(NodePath.join(device, "installed-page.html"), "utf8"),
+      };
+      assert.strictEqual(installed.page, server.indexAt(manifest.headSha).toString("utf8"), shown);
+      assert.include(installed.page, "<h1>Secure checkout</h1>", shown);
+      assert.isTrue(report.acceptance.accepted, report.acceptance.blockingReasons.join(", "));
+      assert.strictEqual(report.accounting.passed, 1, shown);
+      const { artifacts } = yield* pm["factory.evidence.listArtifacts"](scope);
+      for (const kind of ["screenshot", "accessibility_tree"] as const) {
+        const artifact = artifacts.find((item) => item.kind === kind && item.valid);
+        assert.isDefined(artifact, `No ${kind} proof: ${shown}`);
+        assert.strictEqual(artifact.binding.headRevision, manifest.headSha);
+        const { contentPath } = yield* pm["factory.evidence.getArtifact"]({
+          artifactId: artifact.artifactId,
+        });
+        const bytes = new Uint8Array(yield* readProof(contentPath));
+        assert.strictEqual(
+          NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+          artifact.binding.contentSha256,
+        );
+        if (kind === "accessibility_tree")
+          assert.include(new TextDecoder().decode(bytes), "Secure checkout");
+      }
+      const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+      const gate = decisions.find((decision) => decision.state === "open");
+      assert.isDefined(gate, shown);
+      const approved = yield* admin["factory.decisions.decide"]({
+        decisionId: gate.decisionId,
+        commandId: CommandId.make("approve-android"),
+        action: "approve",
+        seenBinding: {
+          intentRevision: gate.intentRevision,
+          headRevision: gate.headRevision,
+          build: gate.build,
+        },
+        rationale: "The Android build showed the approved checkout text",
+        alternativesConsidered: ["Hold"],
+      });
+      assert.strictEqual(approved.decision.state, "closed");
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("fails an Android request whose app crashes after it starts on the emulator", ({ task }) =>
+  Effect.gen(function* () {
+    const { verified, report, shown, adbCalls, refuseApproval } = yield* verifyMobile(
+      "android-crash",
+      task.meta,
+    );
+    assert.strictEqual(verified.verification?.status, "failed", shown);
+    assert.match(
+      verified.verification?.detail ?? "",
+      /^A check failed\. Review the recorded observations, correct the candidate and rebuild\. Criterion visible:ideation:[0-9a-f-]+:0 failed\.$/,
+      shown,
+    );
+    assert.isFalse(report.acceptance.accepted, shown);
+    // It reached the device and started the app before the crash was read.
+    assert.isTrue(
+      adbCalls().some((call) => /am|monkey/.test(call) && call.includes("com.example.checkout")),
+      shown,
+    );
+    assert.include(shown, "Checkout failed to start");
+    yield* refuseApproval();
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("does not check an Android request when the emulator cannot be reached", ({ task }) =>
+  Effect.gen(function* () {
+    const { verified, report, shown, adbCalls, refuseApproval } = yield* verifyMobile(
+      "android-offline",
+      task.meta,
+    );
+    assert.strictEqual(verified.verification?.status, "blocked", shown);
+    assert.isFalse(report.acceptance.accepted, shown);
+    // Nothing past the connection attempt ran on a device.
+    assert.isFalse(
+      adbCalls().some((call) => /install|uninstall|"pm"|"am"/.test(call)),
+      shown,
+    );
+    assert.include(shown, "emulator-5554");
+    yield* refuseApproval();
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("does not credit Android text that only another app's window shows", ({ task }) =>
+  Effect.gen(function* () {
+    const { verified, shown, refuseApproval } = yield* verifyMobile("android-overlay", task.meta);
+    assert.strictEqual(verified.verification?.status, "failed", shown);
+    yield* refuseApproval();
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+const summaries = (report: {
+  readonly verdicts: ReadonlyArray<{ verdict: string; observedSummary: string }>;
+}) => report.verdicts.map(({ verdict, observedSummary }) => ({ verdict, observedSummary }));
+
+// The app's own node shows the heading in both, so only the window drawn over it stops the pass.
+const coveredHeading =
+  '"Secure checkout" is on the screen but under another view the verifier cannot see through, so whether a person can read it was not checked.';
+
+it.live("fails an Android request while the system's not-responding dialog has focus", ({ task }) =>
+  Effect.gen(function* () {
+    const { verified, report, shown, refuseApproval } = yield* verifyMobile(
+      "android-anr",
+      task.meta,
+    );
+    assert.strictEqual(verified.verification?.status, "failed", shown);
+    assert.isFalse(report.acceptance.accepted, shown);
+    const failed = summaries(report).find((item) => item.verdict === "fail");
+    assert.include(
+      failed?.observedSummary ?? "",
+      'the system showed "Application Not Responding: com.example.checkout" in front of the app',
+      shown,
+    );
+    yield* refuseApproval();
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("does not credit Android text that a notification is drawn over", ({ task }) =>
+  Effect.gen(function* () {
+    const { verified, report, shown, refuseApproval } = yield* verifyMobile(
+      "android-headsup",
+      task.meta,
+    );
+    assert.strictEqual(verified.verification?.status, "blocked", shown);
+    assert.isFalse(report.acceptance.accepted, shown);
+    assert.deepInclude(
+      report.verdicts.map(({ verdict, observedSummary }) => ({ verdict, observedSummary })),
+      { verdict: "blocked", observedSummary: coveredHeading },
+      shown,
+    );
+    yield* refuseApproval();
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "verifies an admitted iOS request on the simulator from a build made at its head",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const {
+        server,
+        admin,
+        requestId,
+        manifest,
+        verified,
+        simulator,
+        report,
+        shown,
+        xcrunCalls,
+        wdaCalls,
+      } = yield* verifyMobile("ios", task.meta);
+      assert.strictEqual(verified.verification?.status, "verified", shown);
+      // The simulator ran the .app built from the reviewed head, not one already in the tree.
+      const page = NodeFS.readFileSync(NodePath.join(simulator, "installed-page.html"), "utf8");
+      assert.strictEqual(page, server.indexAt(manifest.headSha).toString("utf8"), shown);
+      assert.include(page, "<h1>Secure checkout</h1>", shown);
+      const install = xcrunCalls()
+        .map((line) => JSON.parse(line) as ReadonlyArray<string>)
+        .find((args) => args[1] === "install");
+      assert.isDefined(install, shown);
+      assert.strictEqual(install[2], simulatorUdid, shown);
+      assert.isFalse(install[3]?.startsWith(server.repoPath), shown);
+      // WebDriverAgent's screen was tied to this simulator's launch of the app.
+      assert.includeMembers(
+        wdaCalls(),
+        ["GET /wda/activeAppInfo", "GET /source?format=json"],
+        shown,
+      );
+      assert.isTrue(
+        xcrunCalls().includes(
+          JSON.stringify(["simctl", "spawn", simulatorUdid, "launchctl", "list"]),
+        ),
+        shown,
+      );
+      assert.isTrue(report.acceptance.accepted, report.acceptance.blockingReasons.join(", "));
+      assert.strictEqual(report.accounting.passed, 1, shown);
+      const passed = summaries(report).find((item) => item.verdict === "pass");
+      assert.include(
+        passed?.observedSummary ?? "",
+        "no crash report from launch until 2 s after the screen was read",
+        shown,
+      );
+      const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+      const gate = decisions.find((decision) => decision.state === "open");
+      assert.isDefined(gate, shown);
+      const approved = yield* admin["factory.decisions.decide"]({
+        decisionId: gate.decisionId,
+        commandId: CommandId.make("approve-ios"),
+        action: "approve",
+        seenBinding: {
+          intentRevision: gate.intentRevision,
+          headRevision: gate.headRevision,
+          build: gate.build,
+        },
+        rationale: "The simulator showed the approved checkout text",
+        alternativesConsidered: ["Hold"],
+      });
+      assert.strictEqual(approved.decision.state, "closed");
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("fails an iOS request whose app crashes after it launches on the simulator", ({ task }) =>
+  Effect.gen(function* () {
+    const { verified, report, shown, refuseApproval } = yield* verifyMobile("ios-crash", task.meta);
+    assert.strictEqual(verified.verification?.status, "failed", shown);
+    assert.isFalse(report.acceptance.accepted, shown);
+    const failed = summaries(report).find((item) => item.verdict === "fail");
+    assert.isDefined(failed, shown);
+    assert.include(failed.observedSummary, "EXC_CRASH (SIGABRT)", shown);
+    assert.include(
+      failed.observedSummary,
+      "the app's process was not running when checked, so it exited after launch",
+      shown,
+    );
+    yield* refuseApproval();
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("does not check an iOS request when the simulator cannot be booted", ({ task }) =>
+  Effect.gen(function* () {
+    const { verified, report, shown, xcrunCalls, wdaCalls, refuseApproval } = yield* verifyMobile(
+      "ios-offline",
+      task.meta,
+    );
+    assert.strictEqual(verified.verification?.status, "blocked", shown);
+    assert.isFalse(report.acceptance.accepted, shown);
+    assert.include(shown, simulatorUdid);
+    const touched = xcrunCalls()
+      .map((line) => (JSON.parse(line) as ReadonlyArray<string>)[1])
+      .filter((command) => ["uninstall", "install", "launch", "erase"].includes(command ?? ""));
+    assert.isEmpty(touched, shown);
+    assert.isEmpty(wdaCalls(), shown);
+    yield* refuseApproval();
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "does not accept a simulator app committed at the build path for an iOS request",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { verified, report, shown, xcrunCalls, refuseApproval } = yield* verifyMobile(
+        "ios-stale",
+        task.meta,
+      );
+      assert.strictEqual(verified.verification?.status, "blocked", shown);
+      assert.isFalse(report.acceptance.accepted, shown);
+      assert.include(
+        shown,
+        `The build did not run: ${iosApp} is committed, so a build cannot be told apart from it.`,
+      );
+      assert.isFalse(
+        xcrunCalls().some((line) => (JSON.parse(line) as ReadonlyArray<string>)[1] === "install"),
+        shown,
+      );
+      yield* refuseApproval();
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "does not credit WebDriverAgent's screen when it is attached to another simulator",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { verified, report, shown, refuseApproval } = yield* verifyMobile(
+        "ios-foreign",
+        task.meta,
+      );
+      assert.strictEqual(verified.verification?.status, "blocked", shown);
+      assert.isFalse(report.acceptance.accepted, shown);
+      assert.deepInclude(
+        summaries(report),
+        {
+          verdict: "blocked",
+          observedSummary: `WebDriverAgent showed process 777, but the app on simulator ${simulatorUdid} is process 4321, so the screen came from another simulator or another launch and was not checked.`,
+        },
+        shown,
+      );
+      yield* refuseApproval();
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("does not build an iOS request when WebDriverAgent is not running first", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, verified, report, shown, xcrunCalls, refuseApproval } = yield* verifyMobile(
+      "ios-nowda",
+      task.meta,
+    );
+    assert.strictEqual(verified.verification?.status, "blocked", shown);
+    assert.isFalse(report.acceptance.accepted, shown);
+    assert.include(
+      shown,
+      `The build did not run: no one process listens on WebDriverAgent's port ${server.wdaPort}. Start WebDriverAgent before verification, so the screen cannot come from something the build started.`,
+    );
+    assert.isEmpty(xcrunCalls(), shown);
+    yield* refuseApproval();
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("does not check an Android request whose preset names no emulator", ({ task }) =>
+  Effect.gen(function* () {
+    const { verified, report, shown, adbCalls, refuseApproval } = yield* verifyMobile(
+      "android-nodevice",
+      task.meta,
+    );
+    assert.strictEqual(verified.verification?.status, "blocked", shown);
+    assert.isFalse(report.acceptance.accepted, shown);
+    assert.include(
+      shown,
+      "No device configured: the preset names no emulatorSerial, so no emulator was touched.",
+    );
+    // No emulator was picked for it: adb never ran, so nothing was uninstalled, cleared or launched.
+    assert.isEmpty(adbCalls(), shown);
+    yield* refuseApproval();
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("does not accept an APK committed at the build path for an Android request", ({ task }) =>
+  Effect.gen(function* () {
+    const { verified, report, shown, adbCalls, refuseApproval } = yield* verifyMobile(
+      "android-stale",
+      task.meta,
+    );
+    assert.notStrictEqual(verified.verification?.status, "verified", shown);
+    assert.strictEqual(verified.verification?.status, "blocked", shown);
+    assert.isFalse(report.acceptance.accepted, shown);
+    assert.include(
+      shown,
+      "The build did not run: apps/mobile/android/app/build/outputs/apk/release/app-release.apk is committed, so a build cannot be told apart from it.",
+    );
+    assert.isFalse(
+      adbCalls().some((call) => call.includes("install")),
+      shown,
+    );
+    yield* refuseApproval();
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "holds an approved web request before provider spend when the verifier is disabled",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { server, pm, submit, revisions } = yield* setup("missing-runner", task.meta);
+      const failure = yield* Effect.flip(submit("Secure checkout"));
+      if (!isIntakeError(failure)) return yield* Effect.fail(failure);
+      assert.strictEqual(failure.reason, "plugin_disabled");
+      assert.match(failure.message, /server administrator.*enable.*verifier.*retry/i);
+      const board = yield* pm["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      });
+      assert.isEmpty(board.workItems);
+      assert.isEmpty(board.operations ?? []);
+      assert.isEmpty(server.providerReceipts());
+      assert.strictEqual(server.mergedHead(), server.baseSha);
+      assert.lengthOf(revisions, 1, "Missing approved input from the disabled-verifier trace");
+      assert.include(revisions[0], {
+        text: "Secure checkout",
+        intake: "plugin_disabled",
+        launches: 0,
+      });
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live.each([
+  { scenario: "broken-build", reason: "the build drops the approved banner", expected: "failed" },
+  {
+    scenario: "missing-browser",
+    reason: "the browser is unavailable at verification",
+    expected: "blocked",
+  },
+] as const)("blocks approval and preview when $reason", ({ scenario, expected }, { task }) =>
+  Effect.gen(function* () {
+    const { server, pm, admin, submit, requestId } = yield* setup(scenario, task.meta);
+    const { accepted, record } = yield* submit("Secure checkout");
+    yield* Effect.raceFirst(
+      Deferred.await(server.admissionFailed),
+      waitForCommit(server.home, "intake", accepted.workItem.workItemId),
+    );
+    const { correlation } = yield* pm["factory.execution.getCorrelation"]({ requestId });
+    const { manifest } = yield* pm["factory.execution.getCandidateManifest"]({
+      correlationId: correlation.correlationId,
+    });
+    assert.deepStrictEqual(manifest.changedPaths, ["index.html"]);
+    yield* waitForCommit(server.home, "verification", manifest.candidateId);
+    const checked = yield* pm["factory.execution.getCandidateManifest"]({
+      candidateId: manifest.candidateId,
+    });
+    record(checked, yield* pm["factory.execution.getRunTrace"]({ projectId, requestId }));
+    const board = yield* pm["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    });
+    assert.strictEqual(board.operations?.[0]?.pendingApprovals, 0);
+    const report = yield* pm["factory.evidence.getRunReport"]({
+      requestId,
+      runId: FactoryRunId.make(manifest.runId),
+    });
+    assert.isFalse(report.acceptance.accepted);
+    assert.strictEqual(report.accounting[expected], 1);
+    if (scenario === "missing-browser")
+      assert.deepStrictEqual(
+        report.verdicts
+          .filter(({ valid }) => valid)
+          .map(({ verdict, executed, blockedCause }) => ({ verdict, executed, blockedCause })),
+        [{ verdict: "blocked", executed: false, blockedCause: "driver_unavailable" }],
+      );
+    assert.isTrue(
+      yield* Effect.isFailure(
+        pm["factory.preview.publish"]({ requestId, verifiedCandidateId: manifest.candidateId }),
+      ),
+    );
+    const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+    for (const gate of decisions.filter((decision) => decision.state === "open")) {
+      assert.isTrue(
+        yield* Effect.isFailure(
+          admin["factory.decisions.decide"]({
+            decisionId: gate.decisionId,
+            commandId: CommandId.make("approve-failed-build"),
+            action: "approve",
+            seenBinding: {
+              intentRevision: gate.intentRevision,
+              headRevision: gate.headRevision,
+              build: gate.build,
+            },
+            rationale: "Approve without passing evidence.",
+            alternativesConsidered: ["Hold for changes"],
+          }),
+        ),
+        "The owner approved an unverified candidate",
+      );
+    }
+    assert.strictEqual(server.mergedHead(), server.baseSha);
+    assert.strictEqual(
+      checked.verification?.status,
+      expected,
+      checked.verification?.detail ?? server.errors.join("\n"),
+    );
+    assert.strictEqual(board.operations?.[0]?.verification, expected);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("refuses to approve a blocked build at a build-bound gate not named release", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, pm, admin, submit, requestId } = yield* setup("renamed-gate", task.meta);
+    const { accepted } = yield* submit("Secure checkout");
+    yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+    const { correlation } = yield* pm["factory.execution.getCorrelation"]({ requestId });
+    const { manifest } = yield* pm["factory.execution.getCandidateManifest"]({
+      correlationId: correlation.correlationId,
+    });
+    yield* waitForCommit(server.home, "verification", manifest.candidateId);
+    const checked = yield* pm["factory.execution.getCandidateManifest"]({
+      candidateId: manifest.candidateId,
+    });
+    assert.strictEqual(checked.verification?.status, "blocked", server.errors.join("\n"));
+    const gate = yield* admin["factory.decisions.listForRequest"]({ requestId }).pipe(
+      Effect.map(({ decisions }) =>
+        decisions.find(
+          (decision) => decision.state === "open" && decision.decisionId.endsWith(":signoff:ship"),
+        ),
+      ),
+      Effect.repeat({
+        until: (open) => open !== undefined,
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- Decisions have no change stream here.
+        schedule: Schedule.spaced("250 millis"),
+        times: 120,
+      }),
+    );
+    assert.isDefined(gate, "The build sign-off gate never opened");
+    if (!gate) return;
+    assert.strictEqual(gate.headRevision, manifest.headSha);
+    assert.strictEqual(gate.build, manifest.buildId);
+    const refused = yield* Effect.flip(
+      admin["factory.decisions.decide"]({
+        decisionId: gate.decisionId,
+        commandId: CommandId.make("approve-blocked-ship"),
+        action: "approve",
+        seenBinding: {
+          intentRevision: gate.intentRevision,
+          headRevision: gate.headRevision,
+          build: gate.build,
+        },
+        rationale: "Approve without passing evidence.",
+        alternativesConsidered: ["Hold for changes"],
+      }).pipe(
+        Effect.andThen(
+          Effect.die("The owner approved a blocked build at a gate not named release"),
+        ),
+      ),
+    );
+    assert.deepInclude(refused, {
+      _tag: "FactoryDecisionError",
+      reason: "stale_binding",
+      message: "This build has not been verified, so it cannot be approved. Verify it first.",
+    });
+    const after = yield* admin["factory.decisions.listForRequest"]({ requestId });
+    assert.strictEqual(
+      after.decisions.find((decision) => decision.decisionId === gate.decisionId)?.state,
+      "open",
+    );
+    assert.strictEqual(server.mergedHead(), server.baseSha);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("refuses to approve an unverified build started by a signed webhook", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, admin } = yield* setup("webhook", task.meta);
+    yield* admin["factory.plugins.bindProject"]({
+      projectId,
+      pluginName: "factory.intake.sentry",
+      enabled: true,
+      config: {},
+      secretBindings: { SENTRY_CLIENT_SECRET: sentrySigningEnv },
+    });
+    const body = JSON.stringify({
+      action: "created",
+      data: {
+        issue: {
+          id: "4242",
+          title: "Checkout crash",
+          status: "unresolved",
+          firstSeen: "2026-12-01T00:00:00Z",
+        },
+      },
+    });
+    const delivered = yield* HttpClient.execute(
+      HttpClientRequest.post(
+        `${server.origin}/api/factory/intake/webhooks/factory.intake.sentry/${projectId}`,
+      ).pipe(
+        HttpClientRequest.setHeader(
+          "sentry-hook-signature",
+          NodeCrypto.createHmac("sha256", sentrySigningValue).update(body).digest("hex"),
+        ),
+        HttpClientRequest.bodyText(body, "application/json"),
+      ),
+    ).pipe(
+      Effect.flatMap((response) =>
+        response.text.pipe(Effect.map((text) => ({ status: response.status, text }))),
+      ),
+      Effect.provide(FetchHttpClient.layer),
+    );
+    assert.strictEqual(delivered.status, 202, delivered.text);
+    const { workItemIds } = JSON.parse(delivered.text) as { workItemIds: string[] };
+    assert.lengthOf(workItemIds, 1);
+    const operation = yield* admin["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    }).pipe(
+      Effect.map(({ operations }) =>
+        operations?.find((candidate) => candidate.workItemId === workItemIds[0]),
+      ),
+      Effect.repeat({
+        until: (current) =>
+          current?.requestId != null && (current.pendingApprovals > 0 || current.run === "failed"),
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream for the gate opening.
+        schedule: Schedule.spaced("250 millis"),
+        times: 240,
+      }),
+    );
+    const requestId = operation?.requestId;
+    assert.isTrue(
+      requestId != null && operation?.pendingApprovals === 1,
+      JSON.stringify({ operation, errors: server.errors }),
+    );
+    if (requestId == null) return;
+    const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId });
+    assert.isNull(correlation.pmThreadId);
+    const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+    const gate = decisions.find(
+      (decision) => decision.state === "open" && decision.decisionId.endsWith(":review:release"),
+    );
+    assert.isDefined(gate, JSON.stringify(decisions));
+    if (!gate) return;
+    const { manifest } = yield* admin["factory.execution.getCandidateManifest"]({
+      correlationId: correlation.correlationId,
+    });
+    assert.strictEqual(gate.build, manifest.buildId);
+    const checked = yield* admin["factory.execution.getCandidateManifest"]({
+      candidateId: manifest.candidateId,
+    });
+    assert.notStrictEqual(checked.verification?.status, "verified");
+    const refused = yield* Effect.flip(
+      admin["factory.decisions.decide"]({
+        decisionId: gate.decisionId,
+        commandId: CommandId.make("approve-webhook-build"),
+        action: "approve",
+        seenBinding: {
+          intentRevision: gate.intentRevision,
+          headRevision: gate.headRevision,
+          build: gate.build,
+        },
+        rationale: "Approve without passing evidence.",
+        alternativesConsidered: ["Hold for changes"],
+      }).pipe(
+        Effect.andThen(Effect.die("The owner approved an unverified build from webhook intake")),
+      ),
+    );
+    assert.deepInclude(
+      refused,
+      {
+        _tag: "FactoryDecisionError",
+        reason: "stale_binding",
+        message: "This build has not been verified, so it cannot be approved. Verify it first.",
+      },
+      JSON.stringify({ message: refused.message, verification: checked.verification }),
+    );
+    const after = yield* admin["factory.decisions.listForRequest"]({ requestId });
+    assert.strictEqual(
+      after.decisions.find((decision) => decision.decisionId === gate.decisionId)?.state,
+      "open",
+    );
+    assert.strictEqual(server.mergedHead(), server.baseSha);
+    // A run without frozen criteria cannot be verified; the job must settle instead of staying queued.
+    yield* waitForCommit(server.home, "verification", manifest.candidateId);
+    const settled = yield* admin["factory.execution.getCandidateManifest"]({
+      candidateId: manifest.candidateId,
+    });
+    assert.strictEqual(settled.verification?.status, "blocked");
+    const board = yield* admin["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    });
+    assert.strictEqual(board.operations?.[0]?.verification, "blocked");
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live.each(["missing", "changed"] as const)(
+  "refuses approval, a pull request and a merge while the verified build's proof is %s",
+  (damage, { task }) =>
+    Effect.gen(function* () {
+      const { server, admin, submit, requestId } = yield* setup("default", task.meta);
+      const { accepted } = yield* submit("Secure checkout");
+      yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+      const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId });
+      const { manifest } = yield* admin["factory.execution.getCandidateManifest"]({
+        correlationId: correlation.correlationId,
+      });
+      yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      const readVerification = () =>
+        admin["factory.execution.getCandidateManifest"]({ candidateId: manifest.candidateId }).pipe(
+          Effect.map(({ verification }) => verification),
+        );
+      assert.strictEqual((yield* readVerification())?.status, "verified");
+      const evidenceDir = NodePath.join(server.home, "userdata", "factory", "evidence");
+      const blobs = NodeFS.readdirSync(evidenceDir, { recursive: true, encoding: "utf8" })
+        .map((name) => NodePath.join(evidenceDir, name))
+        .filter((path) => NodeFS.statSync(path).isFile())
+        .map((path) => ({ path, bytes: NodeFS.readFileSync(path) }));
+      assert.isNotEmpty(blobs);
+      const lose = () =>
+        blobs.forEach(({ path, bytes }) =>
+          damage === "missing"
+            ? NodeFS.rmSync(path)
+            : NodeFS.writeFileSync(path, Buffer.concat([bytes, Buffer.from("tampered")])),
+        );
+      const restore = () => blobs.forEach(({ path, bytes }) => NodeFS.writeFileSync(path, bytes));
+      const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+      const gate = decisions.find((d) => d.state === "open" && d.headRevision === manifest.headSha);
+      assert.isDefined(gate);
+      const approve = (commandId: string) =>
+        admin["factory.decisions.decide"]({
+          decisionId: gate.decisionId,
+          commandId: CommandId.make(commandId),
+          action: "approve",
+          seenBinding: {
+            intentRevision: gate.intentRevision,
+            headRevision: gate.headRevision,
+            build: gate.build,
+          },
+          rationale: "Checked the banner on the verified checkout page.",
+          alternativesConsidered: ["Hold"],
+        });
+
+      lose();
+      assert.strictEqual((yield* readVerification())?.reverify, "proof_lost");
+      const unapproved = yield* Effect.flip(
+        approve("approve-without-proof").pipe(
+          Effect.andThen(Effect.die(`The owner approved a build whose proof is ${damage}`)),
+        ),
+      );
+      assert.deepInclude(unapproved, {
+        _tag: "FactoryDecisionError",
+        reason: "stale_binding",
+        message: LOST_PROOF_DETAIL,
+      });
+      restore();
+      yield* approve("approve-with-proof");
+
+      const input = {
+        correlationId: correlation.correlationId,
+        title: "Add a checkout banner",
+        summary: "Show Secure checkout",
+        decisionId: gate.decisionId,
+        expectedHeadSha: manifest.headSha,
+        expectedBuildId: manifest.buildId,
+        expectedIntentRevision: gate.intentRevision,
+      };
+      lose();
+      const unopened = yield* Effect.flip(
+        admin["factory.execution.openPr"](input).pipe(
+          Effect.andThen(Effect.die(`A pull request opened while proof is ${damage}`)),
+        ),
+      );
+      assert.deepInclude(unopened, { _tag: "FactoryExecutionError", message: LOST_PROOF_DETAIL });
+      assert.isFalse(server.hasPr());
+      restore();
+      const { correlation: opened } = yield* admin["factory.execution.openPr"](input);
+      assert.isNotNull(opened.prNumber);
+      const checkInput = { ...input, expectedPrNumber: opened.prNumber ?? 0 };
+      const check = () => admin["factory.execution.checkPr"](checkInput);
+      // The fixture's first PR carries one review conversation that the first check resolves.
+      const ready = yield* check().pipe(Effect.catch(check));
+      assert.strictEqual(ready.correlation.status, "pr_opened");
+
+      lose();
+      const unmerged = yield* Effect.flip(
+        admin["factory.execution.deliverMergedPr"](checkInput).pipe(
+          Effect.andThen(Effect.die(`The pull request merged while proof is ${damage}`)),
+        ),
+      );
+      assert.deepInclude(unmerged, { _tag: "FactoryExecutionError", message: LOST_PROOF_DETAIL });
+      assert.strictEqual(server.mergedHead(), server.baseSha);
+      restore();
+      const { delivery } = yield* admin["factory.execution.deliverMergedPr"](checkInput);
+      assert.strictEqual(delivery.mergeCommitSha, server.mergedHead());
+      assert.strictEqual(server.remoteTree(), server.treeAt(manifest.headSha));
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("blocks a build verified again after the web verifier becomes unavailable", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, admin, binding, submit, requestId } = yield* setup("default", task.meta);
+    const { accepted } = yield* submit("Secure checkout");
+    yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+    const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId });
+    const { manifest } = yield* admin["factory.execution.getCandidateManifest"]({
+      correlationId: correlation.correlationId,
+    });
+    const { candidateId } = manifest;
+    yield* waitForCommit(server.home, "verification", candidateId);
+    const { client: withoutRunner } = yield* connect(
+      yield* server.restart({ T3CODE_FACTORY_WEB_VERIFIER: "0" }),
+      owner,
+    );
+    const readVerification = () =>
+      withoutRunner["factory.execution.getCandidateManifest"]({ candidateId }).pipe(
+        Effect.map(({ verification }) => verification),
+      );
+    assert.strictEqual((yield* readVerification())?.status, "verified");
+    yield* withoutRunner["factory.plugins.bindProject"]({
+      projectId,
+      pluginName: "factory.verifier.web",
+      enabled: true,
+      expectedUpdatedAtMs: binding.updatedAtMs,
+      config: { ...binding.config, buildOutputDir: "dist" },
+      secretBindings: {},
+    });
+    assert.strictEqual((yield* readVerification())?.reverify, "settings_changed");
+    assert.deepStrictEqual(
+      yield* withoutRunner["factory.execution.rerunCandidateVerification"]({
+        candidateId,
+        commandId: CommandId.make("rerun-without-runner"),
+      }),
+      { status: "pending", replayed: false },
+    );
+    const settled = yield* readVerification().pipe(
+      Effect.repeat({
+        until: (current) => current?.status !== "pending" && current?.status !== "running",
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- Verification has no change stream here.
+        schedule: Schedule.spaced("250 millis"),
+        times: 240,
+      }),
+    );
+    const report = yield* withoutRunner["factory.evidence.getRunReport"]({
+      requestId,
+      runId: FactoryRunId.make(manifest.runId),
+    });
+    assert.strictEqual(settled?.status, "blocked");
+    assert.match(settled?.detail ?? "", /blocked \(driver_unavailable\)/);
+    assert.deepStrictEqual(
+      report.verdicts
+        .filter(({ valid }) => valid)
+        .map(({ verdict, executed, blockedCause }) => ({ verdict, executed, blockedCause })),
+      [{ verdict: "blocked", executed: false, blockedCause: "driver_unavailable" }],
+    );
+    assert.isFalse(report.acceptance.accepted);
+    const { decisions } = yield* withoutRunner["factory.decisions.listForRequest"]({ requestId });
+    const gate = decisions.find((d) => d.state === "open" && d.headRevision === manifest.headSha);
+    assert.isDefined(gate);
+    const refused = yield* Effect.flip(
+      withoutRunner["factory.decisions.decide"]({
+        decisionId: gate.decisionId,
+        commandId: CommandId.make("approve-without-runner"),
+        action: "approve",
+        seenBinding: {
+          intentRevision: gate.intentRevision,
+          headRevision: gate.headRevision,
+          build: gate.build,
+        },
+        rationale: "Approve without passing evidence.",
+        alternativesConsidered: ["Hold for changes"],
+      }).pipe(
+        Effect.andThen(Effect.die("The owner approved a build its verifier could not check")),
+      ),
+    );
+    assert.deepInclude(refused, {
+      _tag: "FactoryDecisionError",
+      reason: "stale_binding",
+      message: "This build has not been verified, so it cannot be approved. Verify it first.",
+    });
+    assert.isTrue(
+      yield* Effect.isFailure(
+        withoutRunner["factory.preview.publish"]({ requestId, verifiedCandidateId: candidateId }),
+      ),
+    );
+    assert.strictEqual(server.mergedHead(), server.baseSha);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "fails a turn the provider never started when the server restarts, at no charge",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { server, submit } = yield* setup("default", task.meta);
+      const hold = NodePath.join(server.home, "hold-turn");
+      NodeFS.writeFileSync(hold, "");
+      yield* submit("Secure checkout");
+      yield* Effect.sync(() => NodeFS.existsSync(hold + ".seen")).pipe(
+        Effect.repeat({
+          until: (seen) => seen,
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The fake provider signals only through a file.
+          schedule: Schedule.spaced("250 millis"),
+          times: 240,
+        }),
+      );
+      assert.isTrue(
+        NodeFS.existsSync(hold + ".seen"),
+        "The builder turn never reached the provider",
+      );
+      NodeFS.rmSync(hold);
+      const { client: afterRestart } = yield* connect(yield* server.restart(), owner);
+      const failed = yield* afterRestart["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      }).pipe(
+        Effect.map(({ operations }) => operations?.[0]),
+        Effect.repeat({
+          until: (operation) => operation?.run === "failed" || operation?.head != null,
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream for the run ending.
+          schedule: Schedule.spaced("1 second"),
+          times: 300,
+        }),
+      );
+      const shown = JSON.stringify({ failed, errors: server.errors });
+      assert.strictEqual(failed?.run, "failed", shown);
+      assert.strictEqual(failed?.execution, "failed", shown);
+      assert.isNull(failed?.head ?? null, shown);
+      assert.strictEqual(
+        failed?.runError,
+        'Step "build" stopped: The turn was stopped before the provider started it, for example by a server restart. No turn was sent, so nothing was charged. Try starting again. (code interrupted)',
+        shown,
+      );
+      assert.strictEqual(failed?.restartable, "run", shown);
+      assert.isNull(failed?.spendUsd ?? null, shown);
+      assert.strictEqual(failed?.pendingCharges, 0, shown);
+      assert.strictEqual(failed?.estimatedCharges, 0, shown);
+      assert.isEmpty(server.providerReceipts(), "A held turn reached the provider's work");
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "does not continue a started turn after a restart once the project reached its dollar cap",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { server, admin, submit, requestId } = yield* setup("owner-selected", task.meta);
+      const capTo = (maxCostUsd: number) =>
+        admin["factory.org.setBudgetCap"]({
+          projectId,
+          scopeKind: "project",
+          scopeId: TrimmedNonEmptyString.make(projectId),
+          cap: { maxCostUsd },
+        });
+      yield* capTo(10);
+      const stall = NodePath.join(server.home, "stall-turn");
+      NodeFS.writeFileSync(stall, "");
+      yield* submit("Secure checkout");
+      yield* Effect.sync(() => NodeFS.existsSync(stall + ".seen")).pipe(
+        Effect.repeat({
+          until: (seen) => seen,
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The fake provider signals only through a file.
+          schedule: Schedule.spaced("250 millis"),
+          times: 240,
+        }),
+      );
+      assert.isTrue(NodeFS.existsSync(stall + ".seen"), "The builder turn never started");
+      const before = (yield* admin["factory.org.getBudgetUsage"]({ projectId })).projectBudget;
+      const spent = before?.spentCostUsd ?? -1;
+      assert.isAtLeast(spent, 0, JSON.stringify(before));
+      const { usage } = yield* capTo(spent);
+      assert.isTrue(usage.spentCostUsd >= usage.cap.maxCostUsd, JSON.stringify(usage));
+      const starts = () =>
+        NodeFS.readFileSync(stall + ".starts", "utf8")
+          .split("\n")
+          .filter(Boolean);
+      const startsBefore = starts();
+      const { client: afterRestart } = yield* connect(yield* server.restart(), owner);
+      const ended = yield* afterRestart["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      }).pipe(
+        Effect.map(({ operations }) => operations?.[0]),
+        Effect.repeat({
+          until: (operation) =>
+            (operation?.run !== "running" && operation?.run !== "starting") ||
+            starts().length > startsBefore.length,
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream for the run ending.
+          schedule: Schedule.spaced("1 second"),
+          times: 300,
+        }),
+      );
+      const after = (yield* afterRestart["factory.org.getBudgetUsage"]({ projectId }))
+        .projectBudget;
+      const trace = yield* afterRestart["factory.execution.getRunTrace"]({ projectId, requestId });
+      const shown = JSON.stringify({
+        ended,
+        before,
+        after,
+        startsBefore,
+        starts: starts(),
+        receipts: server.providerReceipts().map((receipt) => receipt.nodeId),
+        dispatches: trace.dispatches.map((d) => [d.nodeId, d.status, d.costUsd]),
+        errors: server.errors,
+      });
+      assert.deepStrictEqual(starts(), startsBefore, `A turn was sent after the restart: ${shown}`);
+      // The started build turn settles at its estimate; nothing is charged beyond the two turns.
+      assert.deepStrictEqual(
+        trace.dispatches.map((d) => [d.nodeId, d.status]),
+        [
+          ["refiner-1", "completed"],
+          ["build", "interrupted"],
+        ],
+        shown,
+      );
+      assert.strictEqual(
+        after?.spentCostUsd,
+        trace.dispatches.reduce((sum, d) => sum + (d.costUsd ?? 0), 0),
+        shown,
+      );
+      assert.strictEqual(after?.spentTurns, 2, shown);
+      assert.strictEqual(
+        ended?.runError,
+        'Step "build" stopped: The provider turn was stopped before it finished. Its recorded usage is kept. Start again when you are ready. (code interrupted)',
+        shown,
+      );
+      assert.deepStrictEqual(
+        server.providerReceipts().map((receipt) => receipt.nodeId),
+        ["refiner-1"],
+        shown,
+      );
+      assert.isNull(ended?.head ?? null, shown);
+      assert.notStrictEqual(ended?.run, "running", shown);
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+const publishVersion = Effect.fn("PublicPath.publishVersion")(function* (
+  admin: PublicClient,
+  definition: WorkflowDefinitionV1,
+  baseVersion: number,
+) {
+  const validation = yield* admin["factory.authoring.validateDefinition"]({
+    projectId,
+    definition,
+    baseVersion,
+  });
+  assert.isTrue(validation.result.valid, JSON.stringify(validation.result.issues));
+  const { draft } = yield* admin["factory.authoring.saveDraft"]({
+    projectId,
+    definition,
+    expectedBaseVersion: baseVersion,
+    expectedDraftRevision: 0,
+  });
+  const target = {
+    projectId,
+    workflowId: definition.workflowId,
+    draftId: draft.draftId,
+    expectedDraftRevision: draft.draftRevision,
+  };
+  const { report } = yield* admin["factory.authoring.runDryRun"](target);
+  assert.strictEqual(report.status, "passed", JSON.stringify(report));
+  assert.isDefined(report.canonicalSha256);
+  const { published } = yield* admin["factory.authoring.publishDraft"]({
+    ...target,
+    expectedBaseVersion: baseVersion,
+    reviewedDryRunId: report.dryRunId,
+    expectedCanonicalSha256: report.canonicalSha256!,
+  });
+  return published;
+});
+
+// One fixture turn costs more than $0.000001 and takes longer than 1 ms, so step "a" uses each limit up.
+const sentTaskLimits = [
+  { limit: "turn", taskBudget: { maxTurns: PositiveInt.make(1) }, stopped: "failed" },
+  { limit: "spending", taskBudget: { maxCostUsd: 0.000001 }, stopped: "failed" },
+  { limit: "time", taskBudget: { maxDurationMs: PositiveInt.make(1) }, stopped: "timed_out" },
+] as const;
+it.live.each(sentTaskLimits)(
+  "stops a sent task at its $limit limit",
+  ({ limit, taskBudget, stopped }, { task }) =>
+    Effect.gen(function* () {
+      const { server, admin } = yield* setup("webhook", task.meta);
+      const [first, second] = [WorkflowNodeId.make("a"), WorkflowNodeId.make("b")];
+      yield* publishVersion(
+        admin,
+        {
+          schemaVersion: 1,
+          workflowId: WorkflowDefId.make("checkout.followup"),
+          name: "Follow up on checkout",
+          projectId,
+          version: 1,
+          pinnedTemplates: {},
+          entryNodeId: first,
+          nodes: [
+            { nodeId: first, kind: "step", label: "First follow-up" },
+            { nodeId: second, kind: "step", label: "Second follow-up" },
+          ],
+          edges: [{ edgeId: "a-b", fromNodeId: first, toNodeId: second }],
+          layout: { [first]: { x: 80, y: 80 }, [second]: { x: 360, y: 80 } },
+        },
+        0,
+      );
+      const intake = createIntakeWorkflow(projectId);
+      const [build, review, followup] = [
+        WorkflowNodeId.make("build"),
+        WorkflowNodeId.make("review"),
+        WorkflowNodeId.make("followup"),
+      ];
+      yield* publishVersion(
+        admin,
+        {
+          ...intake,
+          nodes: [
+            ...intake.nodes,
+            {
+              nodeId: followup,
+              kind: "send_task",
+              label: "Send the follow-up",
+              taskTarget: { workflowName: "checkout.followup", version: PositiveInt.make(1) },
+              cancellationPolicy: "independent",
+              taskBudget,
+            },
+          ],
+          edges: [
+            { edgeId: "build-followup", fromNodeId: build, toNodeId: followup },
+            { edgeId: "followup-review", fromNodeId: followup, toNodeId: review },
+          ],
+          layout: { ...intake.layout, [followup]: { x: 220, y: 200 } },
+        },
+        2,
+      );
+      yield* admin["factory.plugins.bindProject"]({
+        projectId,
+        pluginName: "factory.intake.sentry",
+        enabled: true,
+        config: {},
+        secretBindings: { SENTRY_CLIENT_SECRET: sentrySigningEnv },
+      });
+      const body = JSON.stringify({
+        action: "created",
+        data: {
+          issue: {
+            id: "4343",
+            title: "Checkout follow-up",
+            status: "unresolved",
+            firstSeen: "2026-12-01T00:00:00Z",
+          },
+        },
+      });
+      const delivered = yield* HttpClient.execute(
+        HttpClientRequest.post(
+          `${server.origin}/api/factory/intake/webhooks/factory.intake.sentry/${projectId}`,
+        ).pipe(
+          HttpClientRequest.setHeader(
+            "sentry-hook-signature",
+            NodeCrypto.createHmac("sha256", sentrySigningValue).update(body).digest("hex"),
+          ),
+          HttpClientRequest.bodyText(body, "application/json"),
+        ),
+      ).pipe(
+        Effect.flatMap((response) =>
+          response.text.pipe(Effect.map((text) => ({ status: response.status, text }))),
+        ),
+        Effect.provide(FetchHttpClient.layer),
+      );
+      assert.strictEqual(delivered.status, 202, delivered.text);
+      const operation = yield* admin["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      }).pipe(
+        Effect.map(({ operations }) => operations?.[0]),
+        Effect.repeat({
+          until: (current) =>
+            current?.requestId != null &&
+            (current.pendingApprovals > 0 ||
+              current.run === "failed" ||
+              current.run === "budget_exceeded"),
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream for the run settling.
+          schedule: Schedule.spaced("250 millis"),
+          times: 360,
+        }),
+      );
+      const tree =
+        operation?.runId == null
+          ? null
+          : yield* admin["factory.workflows.getCompositionTree"]({
+              rootRunId: FactoryRunId.make(operation.runId),
+            }).pipe(Effect.orElseSucceed(() => null));
+      const shown = JSON.stringify({
+        operation,
+        tree,
+        receipts: server.providerReceipts().map((receipt) => receipt.nodeId),
+        errors: server.errors,
+      });
+      assert.isTrue(
+        server.providerReceipts().some((receipt) => receipt.nodeId === "a"),
+        shown,
+      );
+      assert.deepStrictEqual(
+        server
+          .providerReceipts()
+          .filter((receipt) => receipt.nodeId === "a" || receipt.nodeId === "b")
+          .map((receipt) => receipt.nodeId),
+        ["a"],
+        `A task past its ${limit} limit ran another turn: ${shown}`,
+      );
+      assert.isTrue(
+        operation?.requestId != null &&
+          (operation.pendingApprovals > 0 ||
+            operation.run === "failed" ||
+            operation.run === "budget_exceeded"),
+        `The parent run never settled: ${shown}`,
+      );
+      // The child stops because its limit refused step "b", not because it never got there.
+      assert.deepStrictEqual(
+        tree?.nodes
+          .filter((node) => node.edgeKind === "send_task")
+          .map((node) => [node.workflowName, node.status]),
+        [["checkout.followup", stopped]],
+        shown,
+      );
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+const actionCases = [
+  { scenario: "default", reload: false },
+  { scenario: "default", reload: true },
+  { scenario: "no-click", reload: false },
+  { scenario: "no-click", reload: true },
+] as const;
+it.live.each(actionCases)(
+  "checks a Save click on the built page ($scenario, reload: $reload)",
+  ({ scenario, reload }, { task }) =>
+    Effect.gen(function* () {
+      const { server, admin, submit, requestId } = yield* setup(scenario, task.meta);
+      const { accepted } = yield* submit(
+        encodeVisibleAnswer({ text: "Saved", action: { button: "Save", reload } }),
+      );
+      yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+      const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId });
+      const { manifest } = yield* admin["factory.execution.getCandidateManifest"]({
+        correlationId: correlation.correlationId,
+      });
+      yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      const { verification } = yield* admin["factory.execution.getCandidateManifest"]({
+        candidateId: manifest.candidateId,
+      });
+      const report = yield* admin["factory.evidence.getRunReport"]({
+        requestId,
+        runId: FactoryRunId.make(manifest.runId),
+      });
+      const shown = JSON.stringify({ verification, verdicts: report.verdicts });
+      assert.deepStrictEqual(
+        report.criteria.map(({ expectationText }) => expectationText),
+        [
+          `After clicking "Save", the page shows "Saved"${reload ? " and still shows it after reload" : ""}.`,
+        ],
+        shown,
+      );
+      const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+      const gate = decisions.find((d) => d.state === "open" && d.headRevision === manifest.headSha);
+      assert.isDefined(gate, shown);
+      const approve = admin["factory.decisions.decide"]({
+        decisionId: gate.decisionId,
+        commandId: CommandId.make("approve-save-click"),
+        action: "approve",
+        seenBinding: {
+          intentRevision: gate.intentRevision,
+          headRevision: gate.headRevision,
+          build: gate.build,
+        },
+        rationale: "Checked the Save click on the verified checkout page.",
+        alternativesConsidered: ["Hold"],
+      });
+      const valid = report.verdicts.filter((verdict) => verdict.valid);
+      if (scenario === "default") {
+        assert.strictEqual(verification?.status, "verified", shown);
+        assert.deepStrictEqual(
+          valid.map(({ verdict, executed }) => ({ verdict, executed })),
+          [{ verdict: "pass", executed: true }],
+          shown,
+        );
+        yield* approve;
+        return;
+      }
+      assert.strictEqual(verification?.status, "blocked", shown);
+      assert.deepStrictEqual(
+        valid.map(({ verdict, executed, blockedCause, observedSummary }) => ({
+          verdict,
+          executed,
+          blockedCause,
+          observedSummary,
+        })),
+        [
+          {
+            verdict: "blocked",
+            executed: false,
+            blockedCause: "no_check_executed",
+            observedSummary:
+              '"Saved" appeared without clicking "Save", so the click cannot be credited with it.',
+          },
+        ],
+        shown,
+      );
+      const refused = yield* Effect.flip(
+        approve.pipe(
+          Effect.andThen(Effect.die("The owner approved a Save click the page never needed")),
+        ),
+      );
+      assert.deepInclude(refused, {
+        _tag: "FactoryDecisionError",
+        reason: "stale_binding",
+        message: "This build has not been verified, so it cannot be approved. Verify it first.",
+      });
+      assert.isTrue(
+        yield* Effect.isFailure(
+          admin["factory.preview.publish"]({
+            requestId,
+            verifiedCandidateId: manifest.candidateId,
+          }),
+        ),
+      );
+      assert.strictEqual(server.mergedHead(), server.baseSha);
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+const correctionCases = ["Factory", "merge", "squash", "reopened", "lost readback"] as const;
+it.live.each(correctionCases)("updates the original PR via %s", (via, { task }) =>
+  Effect.gen(function* () {
+    const { server, pm, admin, submit, requestId } = yield* setup("default", task.meta);
+    const build = Effect.fn("PublicPath.correction")(function* (text: string, reviseFrom?: string) {
+      const { accepted, digest, record } = yield* submit(text, reviseFrom);
+      yield* Effect.raceFirst(
+        Deferred.await(server.admissionFailed),
+        waitForCommit(server.home, "intake", accepted.workItem.workItemId),
+      );
+      const { correlation } = yield* pm["factory.execution.getCorrelation"]({ requestId });
+      const { manifest } = yield* pm["factory.execution.getCandidateManifest"]({
+        correlationId: correlation.correlationId,
+      });
+      yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      const checked = yield* pm["factory.execution.getCandidateManifest"]({
+        candidateId: manifest.candidateId,
+      });
+      assert.strictEqual(checked.verification?.status, "verified");
+      record(checked, yield* pm["factory.execution.getRunTrace"]({ projectId, requestId }));
+      const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+      const gate = decisions.find(
+        (item) => item.state === "open" && item.headRevision === manifest.headSha,
+      );
+      assert.isDefined(gate);
+      const input = {
+        correlationId: correlation.correlationId,
+        title: text,
+        summary: text,
+        decisionId: gate.decisionId,
+        expectedHeadSha: manifest.headSha,
+        expectedBuildId: manifest.buildId,
+        expectedIntentRevision: gate.intentRevision,
+      };
+      const approve = () =>
+        admin["factory.decisions.decide"]({
+          commandId: CommandId.make("accept-" + gate.intentRevision),
+          decisionId: gate.decisionId,
+          action: "approve",
+          seenBinding: {
+            intentRevision: gate.intentRevision,
+            headRevision: gate.headRevision,
+            build: gate.build,
+          },
+          rationale: "Checked the updated banner.",
+          alternativesConsidered: ["Hold"],
+        });
+      return {
+        digest,
+        approve,
+        input,
+        deliver: () => admin["factory.execution.deliverMergedPr"](input),
+      };
+    });
+    const original = yield* build("Checkout banner");
+    yield* original.approve();
+    assert.match(
+      (yield* Effect.flip(original.deliver())).message,
+      /Resolve outstanding review conversations/,
+    );
+    const repaired = yield* build("Secure checkout", original.digest);
+    assert.notStrictEqual(repaired.input.expectedHeadSha, original.input.expectedHeadSha);
+    assert.notStrictEqual(repaired.input.decisionId, original.input.decisionId);
+    assert.isTrue(yield* Effect.isFailure(repaired.deliver()));
+    yield* repaired.approve();
+    assert.isTrue(yield* Effect.isFailure(original.deliver()));
+    assert.strictEqual(server.mergedHead(), server.baseSha);
+    if (via === "lost readback") {
+      server.setPrHold("lost-correction");
+      const lost = yield* Effect.flip(admin["factory.execution.openPr"](repaired.input));
+      assert.deepInclude(lost, {
+        _tag: "FactoryExecutionError",
+        reason: "remote_unknown_parked",
+        message:
+          "GitHub did not confirm which pull requests are open for this branch. Check the pull request before retrying delivery.",
+      });
+      const held = (yield* admin["factory.execution.getCorrelation"]({ requestId })).correlation;
+      assert.strictEqual(held.prNumber, 1);
+      assert.strictEqual(held.prHeadSha, original.input.expectedHeadSha);
+      assert.strictEqual(held.prDecisionId, original.input.decisionId);
+      // The lookup sees the new head on restart, but its checks are temporarily unavailable.
+      server.setPrHold("view");
+      const { client } = yield* connect(yield* server.restart(), owner);
+      yield* waitForCommit(server.home, "corrected", held.correlationId).pipe(
+        Effect.timeout("15 seconds"),
+      );
+      const recovered = (yield* client["factory.execution.getCorrelation"]({ requestId }))
+        .correlation;
+      assert.strictEqual(recovered.prNumber, 1);
+      assert.strictEqual(recovered.prDecisionId, repaired.input.decisionId);
+      assert.strictEqual(recovered.prHeadSha, repaired.input.expectedHeadSha);
+      assert.strictEqual(recovered.repairHeadSha, original.input.expectedHeadSha);
+      assert.isNull(recovered.repairReason);
+      assert.strictEqual(recovered.status, "pr_blocked");
+      assert.strictEqual(server.mergedHead(), server.baseSha);
+      server.setPrHold("none");
+      const checked = yield* client["factory.execution.checkPr"]({
+        ...repaired.input,
+        expectedPrNumber: 1,
+      });
+      assert.strictEqual(checked.correlation.status, "pr_opened");
+      const { delivery } = yield* client["factory.execution.deliverMergedPr"](repaired.input);
+      assert.strictEqual(delivery.prNumber, 1);
+      assert.strictEqual(delivery.mergeCommitSha, server.mergedHead());
+      return;
+    }
+    if (via !== "Factory") {
+      const squash = via === "squash";
+      const { correlation } = yield* admin["factory.execution.openPr"](repaired.input);
+      assert.strictEqual(correlation.prNumber, 1);
+      if (via === "reopened") {
+        server.setPrHold("closed");
+        yield* Effect.flip(
+          admin["factory.execution.checkPr"]({ ...repaired.input, expectedPrNumber: 1 }),
+        );
+        const held = yield* admin["factory.execution.getCorrelation"]({ requestId });
+        assert.strictEqual(held.correlation.status, "pr_closed");
+        assert.strictEqual(server.mergedHead(), server.baseSha);
+        server.setPrHold("none");
+      }
+      server.mergeOutsideFactory(repaired.input.expectedHeadSha, squash);
+      const landed = server.mergedHead();
+      if (via === "merge") {
+        server.setPrHold("stale-list");
+        yield* Effect.flip(
+          admin["factory.execution.checkPr"]({ ...repaired.input, expectedPrNumber: 1 }),
+        );
+        server.setPrHold("none");
+      }
+      const { client } = yield* connect(yield* server.restart(), owner);
+      yield* waitForCommit(server.home, "landing", correlation.correlationId).pipe(
+        Effect.timeout("15 seconds"),
+      );
+      const receipt = yield* client["factory.execution.getCorrelation"]({ requestId });
+      assert.strictEqual(receipt.correlation.status, squash ? "remote_unknown_parked" : "merged");
+      assert.strictEqual(receipt.correlation.prNumber, 1);
+      assert.strictEqual(receipt.correlation.mergeCommitSha, squash ? null : landed);
+      assert.strictEqual(receipt.correlation.mergeMethod, squash ? null : "merge");
+      assert.deepStrictEqual(
+        server.remoteParents(),
+        squash ? [server.baseSha] : [server.baseSha, repaired.input.expectedHeadSha],
+      );
+      assert.strictEqual(server.remoteTree(), server.treeAt(repaired.input.expectedHeadSha));
+      assert.strictEqual(server.mergedHead(), landed);
+      return;
+    }
+    const { delivery } = yield* repaired.deliver();
+    assert.strictEqual(delivery.prNumber, 1);
+    assert.isTrue(delivery.adoptedExistingPr);
+    assert.strictEqual(delivery.headSha, repaired.input.expectedHeadSha);
+    assert.strictEqual(server.remoteTree(), server.treeAt(repaired.input.expectedHeadSha));
+    assert.strictEqual((yield* repaired.deliver()).delivery.mergeCommitSha, server.mergedHead());
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+const prepareRevision = Effect.fn("PublicPath.prepareRevision")(function* (
+  client: PublicClient,
+  definition: WorkflowDefinitionV1,
+  baseVersion: number,
+  name: string,
+) {
+  const { draft } = yield* client["factory.authoring.saveDraft"]({
+    projectId,
+    definition: { ...definition, name },
+    expectedBaseVersion: baseVersion,
+    expectedDraftRevision: 0,
+  });
+  const target = {
+    projectId,
+    workflowId: definition.workflowId,
+    draftId: draft.draftId,
+    expectedDraftRevision: draft.draftRevision,
+  };
+  const { report } = yield* client["factory.authoring.runDryRun"](target);
+  assert.strictEqual(report.status, "passed");
+  assert.isDefined(report.canonicalSha256);
+  return {
+    draft,
+    report,
+    publish: {
+      ...target,
+      expectedBaseVersion: baseVersion,
+      reviewedDryRunId: report.dryRunId,
+      expectedCanonicalSha256: report.canonicalSha256,
+    },
+  };
+});
+
+it.live("publishes only the reviewed revision when two owners or two tabs race", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, admin, published } = yield* setup("starter", task.meta);
+    const { definition } = published;
+    yield* admin["factory.roles.setProjectRole"]({ projectId, actorId: coOwner, role: "owner" });
+    const { client: other } = yield* connect(server, coOwner);
+    const names = ["Owner checkout", "Co-owner checkout"] as const;
+    const reviews = yield* Effect.all([
+      prepareRevision(admin, definition, 1, names[0]),
+      prepareRevision(other, definition, 1, names[1]),
+    ]);
+    const outcomes = yield* Effect.all(
+      [
+        Effect.result(admin["factory.authoring.publishDraft"](reviews[0].publish)),
+        Effect.result(other["factory.authoring.publishDraft"](reviews[1].publish)),
+      ],
+      { concurrency: "unbounded" },
+    );
+    const winner = outcomes.findIndex((outcome) => outcome._tag === "Success");
+    const won = outcomes[winner];
+    const lost = outcomes[1 - winner];
+    if (won?._tag !== "Success" || lost?._tag !== "Failure")
+      return assert.fail("Exactly one owner must publish: " + JSON.stringify(outcomes));
+    assert.strictEqual(lost.failure._tag, "FactoryAuthoringError", lost.failure.message);
+    if (lost.failure._tag === "FactoryAuthoringError")
+      assert.strictEqual(lost.failure.reason, "draft_conflict");
+    const first = won.success.published;
+    assert.strictEqual(first.definition.version, 2);
+    assert.strictEqual(first.definition.name, names[winner]);
+    assert.strictEqual(first.canonicalSha256, reviews[winner]!.report.canonicalSha256);
+    const active = () =>
+      other["factory.authoring.getDefinition"]({ projectId, workflowId: definition.workflowId });
+    assert.deepStrictEqual((yield* active()).record, first);
+
+    const { client: secondTab } = yield* connect(server, owner);
+    const reviewed = yield* prepareRevision(admin, first.definition, 2, "Reviewed in one tab");
+    const { draft: changed } = yield* secondTab["factory.authoring.saveDraft"]({
+      projectId,
+      draftId: reviewed.draft.draftId,
+      definition: { ...reviewed.draft.definition, name: "Changed in another tab" },
+      expectedBaseVersion: 2,
+      expectedDraftRevision: reviewed.draft.draftRevision,
+    });
+    assert.strictEqual(changed.draftRevision, reviewed.draft.draftRevision + 1);
+    for (const attempt of [
+      reviewed.publish,
+      { ...reviewed.publish, expectedDraftRevision: changed.draftRevision },
+    ]) {
+      const refused = yield* Effect.flip(admin["factory.authoring.publishDraft"](attempt));
+      assert.strictEqual(refused._tag, "FactoryAuthoringError", refused.message);
+      if (refused._tag === "FactoryAuthoringError")
+        assert.strictEqual(refused.reason, "draft_conflict", refused.message);
+    }
+    assert.deepStrictEqual((yield* active()).record, first);
+    const current = { ...reviewed.publish, expectedDraftRevision: changed.draftRevision };
+    const { report } = yield* secondTab["factory.authoring.runDryRun"](current);
+    assert.strictEqual(report.status, "passed");
+    assert.isDefined(report.canonicalSha256);
+    const { published: second } = yield* secondTab["factory.authoring.publishDraft"]({
+      ...current,
+      reviewedDryRunId: report.dryRunId,
+      expectedCanonicalSha256: report.canonicalSha256,
+    });
+    assert.strictEqual(second.definition.version, 3);
+    assert.strictEqual(second.definition.name, "Changed in another tab");
+    assert.strictEqual(second.canonicalSha256, report.canonicalSha256);
+    assert.deepStrictEqual((yield* active()).record, second);
+    assert.isEmpty(server.providerReceipts());
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("keeps an invited PM out of workflow authoring and drops them on revocation", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, admin, pm, pmActorId, requestId, published } = yield* setup(
+      "starter",
+      task.meta,
+    );
+    const { definition } = published;
+    const owned = yield* prepareRevision(admin, definition, 1, "Owner draft");
+    for (const refused of [
+      yield* Effect.flip(
+        pm["factory.authoring.saveDraft"]({
+          projectId,
+          definition: { ...definition, name: "PM draft" },
+          expectedBaseVersion: 1,
+          expectedDraftRevision: 0,
+        }),
+      ),
+      yield* Effect.flip(
+        pm["factory.authoring.runDryRun"]({
+          projectId,
+          workflowId: definition.workflowId,
+          draftId: owned.draft.draftId,
+          expectedDraftRevision: owned.draft.draftRevision,
+        }),
+      ),
+      yield* Effect.flip(pm["factory.authoring.publishDraft"](owned.publish)),
+      yield* Effect.flip(
+        pm["factory.authoring.rollbackVersion"]({
+          projectId,
+          workflowId: definition.workflowId,
+          expectedActiveVersion: 1,
+          targetVersion: 1,
+          reason: "PM rollback",
+        }),
+      ),
+    ]) {
+      assert.strictEqual(refused._tag, "FactoryAuthoringError", refused.message);
+      if (refused._tag === "FactoryAuthoringError")
+        assert.strictEqual(refused.reason, "authoring_forbidden", refused.message);
+    }
+    const template = yield* Effect.flip(
+      pm["factory.templates.createTemplateVersion"]({
+        projectId,
+        templateId: "refiner",
+        expectedBaseVersion: 1,
+        body: "PM replacement prompt",
+      }),
+    );
+    assert.strictEqual(template._tag, "FactoryTemplateError", template.message);
+    if (template._tag === "FactoryTemplateError")
+      assert.include(["authoring_forbidden", "not_permitted"], template.reason, template.message);
+    const active = yield* admin["factory.authoring.getDefinition"]({
+      projectId,
+      workflowId: definition.workflowId,
+    });
+    assert.strictEqual(active.record.canonicalSha256, published.canonicalSha256);
+    const { published: revised } = yield* admin["factory.authoring.publishDraft"](owned.publish);
+    assert.strictEqual(revised.definition.version, 2);
+
+    const revoked = yield* admin["factory.roles.revokeProjectRole"]({
+      projectId,
+      actorId: pmActorId,
+      role: "pm",
+    });
+    assert.isTrue(revoked.revoked);
+    assert.isEmpty(revoked.remainingRoles);
+    const start = {
+      requestId,
+      projectId,
+      brief: "Add a checkout banner",
+      platform: "web",
+    } as const;
+    const open = yield* Effect.result(pm["factory.ideation.startSession"](start));
+    assert.strictEqual(open._tag, "Failure", "A revoked PM's open connection kept intake access");
+    const { client: later } = yield* connect(server, actorId);
+    const fresh = yield* Effect.result(later["factory.ideation.startSession"](start));
+    assert.strictEqual(fresh._tag, "Failure", "A revoked PM reconnected with intake access");
+    const { workItems } = yield* admin["factory.intake.listWorkItems"]({ projectId });
+    assert.isEmpty(workItems);
+    assert.isEmpty(server.providerReceipts());
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "keeps an admitted request on its workflow version after the owner publishes another",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { server, pm, admin, submit, openChat, requestId, published } = yield* setup(
+        "default",
+        task.meta,
+      );
+      const { accepted } = yield* submit("Secure checkout");
+      yield* Effect.raceFirst(
+        Deferred.await(server.admissionFailed),
+        waitForCommit(server.home, "intake", accepted.workItem.workItemId),
+      );
+      const { correlation } = yield* pm["factory.execution.getCorrelation"]({ requestId });
+      assert.strictEqual(correlation.workflowDigest, published.canonicalSha256);
+      const { manifest } = yield* pm["factory.execution.getCandidateManifest"]({
+        correlationId: correlation.correlationId,
+      });
+      yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      // The canvas path leaves version 2 published and version 1 active after its rollback.
+      const next = yield* prepareRevision(
+        admin,
+        published.definition,
+        2,
+        "Revised after admission",
+      );
+      const { published: revised } = yield* admin["factory.authoring.publishDraft"](next.publish);
+      assert.strictEqual(revised.definition.version, 3);
+      assert.notStrictEqual(revised.canonicalSha256, published.canonicalSha256);
+      const pinned = (yield* pm["factory.execution.getCorrelation"]({ requestId })).correlation;
+      assert.strictEqual(pinned.correlationId, correlation.correlationId);
+      assert.strictEqual(pinned.workflowDigest, published.canonicalSha256);
+      const verified = yield* pm["factory.execution.getCandidateManifest"]({
+        candidateId: manifest.candidateId,
+      });
+      assert.strictEqual(verified.verification?.status, "verified");
+      const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+      const gate = decisions.find((d) => d.state === "open" && d.headRevision === manifest.headSha);
+      assert.isDefined(gate, "Publishing a new version dropped the admitted request's approval");
+      const approved = yield* admin["factory.decisions.decide"]({
+        decisionId: gate.decisionId,
+        commandId: CommandId.make("approve-pinned"),
+        action: "approve",
+        seenBinding: {
+          intentRevision: gate.intentRevision,
+          headRevision: gate.headRevision,
+          build: gate.build,
+        },
+        rationale: "Checked the build made under the admitted workflow.",
+        alternativesConsidered: ["Hold"],
+      });
+      assert.strictEqual(approved.decision.state, "closed");
+      const other = yield* openChat(ThreadId.make("revised-checkout-chat"));
+      const fresh = yield* submit("Protected checkout", undefined, other);
+      yield* Effect.raceFirst(
+        Deferred.await(server.admissionFailed),
+        waitForCommit(server.home, "intake", fresh.accepted.workItem.workItemId),
+      );
+      const later = (yield* pm["factory.execution.getCorrelation"]({ requestId: other }))
+        .correlation;
+      assert.notStrictEqual(later.correlationId, correlation.correlationId);
+      assert.strictEqual(later.workflowDigest, revised.canonicalSha256);
+      const unchanged = (yield* pm["factory.execution.getCorrelation"]({ requestId })).correlation;
+      assert.strictEqual(unchanged.workflowDigest, published.canonicalSha256);
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("keeps an unrelated push on the base parked when the PR merge does not land", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, pm, admin, submit, requestId } = yield* setup("default", task.meta);
+    const { accepted, revision } = yield* submit("Secure checkout");
+    yield* Effect.raceFirst(
+      Deferred.await(server.admissionFailed),
+      waitForCommit(server.home, "intake", accepted.workItem.workItemId),
+    );
+    const { correlation } = yield* pm["factory.execution.getCorrelation"]({ requestId });
+    const { manifest } = yield* pm["factory.execution.getCandidateManifest"]({
+      correlationId: correlation.correlationId,
+    });
+    yield* waitForCommit(server.home, "verification", manifest.candidateId);
+    const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+    const gate = decisions.find((d) => d.state === "open" && d.headRevision === manifest.headSha);
+    assert.isDefined(gate);
+    yield* admin["factory.decisions.decide"]({
+      decisionId: gate.decisionId,
+      commandId: CommandId.make("approve-unlanded"),
+      action: "approve",
+      seenBinding: {
+        intentRevision: gate.intentRevision,
+        headRevision: gate.headRevision,
+        build: gate.build,
+      },
+      rationale: "Checked the banner.",
+      alternativesConsidered: ["Hold"],
+    });
+    const input = {
+      correlationId: correlation.correlationId,
+      title: "Add a checkout banner",
+      summary: "Show Secure checkout",
+      decisionId: gate.decisionId,
+      expectedHeadSha: manifest.headSha,
+      expectedBuildId: manifest.buildId,
+      expectedIntentRevision: gate.intentRevision,
+    };
+    yield* admin["factory.execution.openPr"](input);
+    const conversations = yield* Effect.flip(
+      admin["factory.execution.checkPr"]({ ...input, expectedPrNumber: 1 }),
+    );
+    assert.match(conversations.message, /Resolve outstanding review conversations/);
+    const ready = yield* admin["factory.execution.checkPr"]({ ...input, expectedPrNumber: 1 });
+    assert.strictEqual(ready.correlation.status, "pr_opened");
+    assert.isNull(ready.correlation.repairReason);
+    // The host's merge call fails without merging, and someone else pushes one commit to main.
+    server.setPrHold("merge");
+    const failed = yield* Effect.flip(admin["factory.execution.deliverMergedPr"](input));
+    const laterHead = server.addReleaseNote();
+    assert.deepStrictEqual(server.remoteParents(), [server.baseSha]);
+    const { client: recovered } = yield* connect(yield* server.restart(), owner);
+    const again = yield* Effect.flip(recovered["factory.execution.deliverMergedPr"](input));
+    const parked = (yield* recovered["factory.execution.getCorrelation"]({ requestId }))
+      .correlation;
+    Object.assign(revision, {
+      firstFailure: failed.message,
+      secondFailure: again.message,
+      status: parked.status,
+      laterHead,
+    });
+    assert.notStrictEqual(parked.status, "merged", JSON.stringify(revision));
+    // GitHub shows nothing landing the PR, so the retry merges again instead of parking.
+    assert.notMatch(again.message, /is unconfirmed/, JSON.stringify(revision));
+    assert.isNull(parked.mergeCommitSha, "Adopted an unrelated push as the PR's landing");
+    assert.strictEqual(parked.prNumber, 1);
+    assert.strictEqual(server.mergedHead(), laterHead);
+    const revert = yield* Effect.result(
+      recovered["factory.execution.revertRun"]({
+        sourceCorrelationId: correlation.correlationId,
+        expectedMergeCommitSha: laterHead,
+        reason: "Undo the unrelated release",
+      }),
+    );
+    assert.strictEqual(revert._tag, "Failure", "Reverted a commit the PR never landed");
+    assert.strictEqual(server.mergedHead(), laterHead);
+    assert.strictEqual(server.changedSince(server.baseSha), "release.txt");
+    assert.lengthOf(server.providerReceipts(), 1);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("keeps verified evidence with the project's current owners only", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, pm, admin, submit, requestId } = yield* setup("default", task.meta);
+    yield* admin["factory.roles.setProjectRole"]({ projectId, actorId: coOwner, role: "owner" });
+    const { accepted } = yield* submit("Secure checkout");
+    yield* Effect.raceFirst(
+      Deferred.await(server.admissionFailed),
+      waitForCommit(server.home, "intake", accepted.workItem.workItemId),
+    );
+    const { correlation } = yield* pm["factory.execution.getCorrelation"]({ requestId });
+    const { manifest } = yield* pm["factory.execution.getCandidateManifest"]({
+      correlationId: correlation.correlationId,
+    });
+    yield* waitForCommit(server.home, "verification", manifest.candidateId);
+    const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+    const gate = decisions.find((d) => d.state === "open" && d.headRevision === manifest.headSha);
+    assert.isDefined(gate);
+    yield* admin["factory.decisions.decide"]({
+      decisionId: gate.decisionId,
+      commandId: CommandId.make("approve-evidence-access"),
+      action: "approve",
+      seenBinding: {
+        intentRevision: gate.intentRevision,
+        headRevision: gate.headRevision,
+        build: gate.build,
+      },
+      rationale: "Checked the banner.",
+      alternativesConsidered: ["Hold"],
+    });
+    const input = {
+      correlationId: correlation.correlationId,
+      title: "Add a checkout banner",
+      summary: "Show Secure checkout",
+      decisionId: gate.decisionId,
+      expectedHeadSha: manifest.headSha,
+      expectedBuildId: manifest.buildId,
+      expectedIntentRevision: gate.intentRevision,
+    };
+    yield* admin["factory.execution.openPr"](input);
+    const checkInput = { ...input, expectedPrNumber: 1 };
+    yield* Effect.flip(admin["factory.execution.checkPr"](checkInput));
+    const ready = yield* admin["factory.execution.checkPr"](checkInput);
+    assert.strictEqual(ready.correlation.status, "pr_opened");
+
+    const scope = { requestId, runId: FactoryRunId.make(manifest.runId) };
+    const { artifacts } = yield* admin["factory.evidence.listArtifacts"](scope);
+    const screenshot = artifacts.find((a) => a.kind === "screenshot" && a.valid);
+    assert.isDefined(screenshot);
+    const viewer = yield* connect(server, coOwner);
+    const { contentPath } = yield* viewer.client["factory.evidence.getArtifact"]({
+      artifactId: screenshot.artifactId,
+    });
+    yield* viewer.readProof(contentPath);
+    const viewerCheck = yield* viewer.client["factory.execution.checkPr"](checkInput);
+    assert.strictEqual(viewerCheck.correlation.status, "pr_opened");
+    const removed = yield* admin["factory.roles.revokeProjectRole"]({
+      projectId,
+      actorId: coOwner,
+      role: "owner",
+    });
+    assert.isTrue(removed.revoked);
+    for (const [who, revoked] of [
+      ["open connection", viewer],
+      ["reconnected", yield* connect(server, coOwner)],
+    ] as const) {
+      const listed = yield* Effect.result(revoked.client["factory.evidence.listArtifacts"](scope));
+      assert.strictEqual(listed._tag, "Failure", `A revoked owner's ${who} listed the evidence`);
+      const opened = yield* Effect.result(
+        revoked.client["factory.evidence.getArtifact"]({ artifactId: screenshot.artifactId }),
+      );
+      assert.strictEqual(opened._tag, "Failure", `A revoked owner's ${who} opened the evidence`);
+      const bytes = yield* Effect.result(revoked.readProof(contentPath));
+      assert.strictEqual(bytes._tag, "Failure", `A revoked owner's ${who} downloaded the evidence`);
+      const checked = yield* Effect.flip(revoked.client["factory.execution.checkPr"](checkInput));
+      assert.strictEqual(checked._tag, "FactoryExecutionError", checked.message);
+      if (checked._tag === "FactoryExecutionError")
+        assert.strictEqual(checked.reason, "not_permitted", `${who}: ${checked.message}`);
+    }
+    assert.strictEqual(server.mergedHead(), server.baseSha);
+
+    // An owner who joins after verification inherits the project's evidence and can ship it.
+    yield* admin["factory.roles.setProjectRole"]({ projectId, actorId: outsider, role: "owner" });
+    const late = yield* connect(server, outsider);
+    const lateView = yield* Effect.result(
+      late.client["factory.evidence.getArtifact"]({ artifactId: screenshot.artifactId }),
+    );
+    assert.strictEqual(
+      lateView._tag,
+      "Success",
+      lateView._tag === "Failure"
+        ? `An owner added after verification cannot open the project's evidence: ${lateView.failure.message}`
+        : "",
+    );
+    yield* late.readProof(contentPath);
+    const lateCheck = yield* late.client["factory.execution.checkPr"](checkInput);
+    assert.strictEqual(lateCheck.correlation.status, "pr_opened");
+    const { delivery } = yield* late.client["factory.execution.deliverMergedPr"](checkInput);
+    assert.strictEqual(delivery.mergeCommitSha, server.mergedHead());
+    assert.strictEqual(server.remoteTree(), server.treeAt(manifest.headSha));
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+const approveRelease = Effect.fn("PublicPath.approveRelease")(function* (
+  { server, pm, admin, submit }: Effect.Success<ReturnType<typeof setup>>,
+  text: string,
+  requestId: ThreadId,
+  platform: "web" | "android" = "web",
+) {
+  const { accepted } = yield* submit(text, undefined, requestId, platform);
+  yield* Effect.raceFirst(
+    Deferred.await(server.admissionFailed),
+    waitForCommit(server.home, "intake", accepted.workItem.workItemId),
+  );
+  const { correlation } = yield* pm["factory.execution.getCorrelation"]({ requestId });
+  const { manifest } = yield* pm["factory.execution.getCandidateManifest"]({
+    correlationId: correlation.correlationId,
+  });
+  yield* waitForCommit(server.home, "verification", manifest.candidateId);
+  const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+  const gate = decisions.find((d) => d.state === "open" && d.headRevision === manifest.headSha);
+  assert.isDefined(gate, `No open release gate for ${text}`);
+  yield* admin["factory.decisions.decide"]({
+    decisionId: gate.decisionId,
+    commandId: CommandId.make("approve-" + requestId),
+    action: "approve",
+    seenBinding: {
+      intentRevision: gate.intentRevision,
+      headRevision: gate.headRevision,
+      build: gate.build,
+    },
+    rationale: `Checked ${text} on the verified checkout page.`,
+    alternativesConsidered: ["Hold"],
+  });
+  const input = {
+    correlationId: correlation.correlationId,
+    title: "Add a checkout banner",
+    summary: `Show ${text}`,
+    decisionId: gate.decisionId,
+    expectedHeadSha: manifest.headSha,
+    expectedBuildId: manifest.buildId,
+    expectedIntentRevision: gate.intentRevision,
+  };
+  return { manifest, input };
+});
+
+const approveAndOpenPr = Effect.fn("PublicPath.approveAndOpenPr")(function* (
+  context: Effect.Success<ReturnType<typeof setup>>,
+  text: string,
+  requestId: ThreadId,
+  platform: "web" | "android" = "web",
+) {
+  const { manifest, input } = yield* approveRelease(context, text, requestId, platform);
+  const { correlation: opened } = yield* context.admin["factory.execution.openPr"](input);
+  assert.isNotNull(opened.prNumber);
+  const checkInput = { ...input, expectedPrNumber: opened.prNumber ?? 0 };
+  const check = () => context.admin["factory.execution.checkPr"](checkInput);
+  // The fixture's first PR carries one review conversation that the first check resolves.
+  const ready = yield* check().pipe(Effect.catch(check));
+  assert.strictEqual(ready.correlation.status, "pr_opened");
+  return { manifest, checkInput };
+});
+
+it.live("merges the pull request of a verified Android build at its head", ({ task }) =>
+  Effect.gen(function* () {
+    const context = yield* setup("android", task.meta);
+    const { server, admin, requestId } = context;
+    const { manifest, checkInput } = yield* approveAndOpenPr(
+      context,
+      "Secure checkout",
+      requestId,
+      "android",
+    );
+    const verified = yield* context.pm["factory.execution.getCandidateManifest"]({
+      candidateId: manifest.candidateId,
+    });
+    assert.strictEqual(
+      verified.verification?.status,
+      "verified",
+      verified.verification?.detail ?? undefined,
+    );
+    const { delivery } = yield* admin["factory.execution.deliverMergedPr"](checkInput);
+    assert.strictEqual(delivery.mergeCommitSha, server.mergedHead());
+    assert.strictEqual(server.remoteTree(), server.treeAt(manifest.headSha));
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "verifies a web-only change with web criteria in a project with an Android binding",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { server, admin, requestId, manifest, verified, shown, adbCalls } = yield* verifyMobile(
+        "android",
+        task.meta,
+        "web",
+      );
+      assert.deepStrictEqual(manifest.changedPaths, ["index.html"], shown);
+      assert.strictEqual(verified.verification?.status, "verified", shown);
+      assert.strictEqual(
+        verified.verification?.detail,
+        "Android was not checked: no changed file is under apps/mobile/. Shared code outside it is not covered.",
+        shown,
+      );
+      // The Android binding has no criterion to check, so the emulator is never touched.
+      assert.isEmpty(adbCalls(), shown);
+      const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+      const gate = decisions.find((decision) => decision.state === "open");
+      assert.isDefined(gate, shown);
+      const approved = yield* admin["factory.decisions.decide"]({
+        decisionId: gate.decisionId,
+        commandId: CommandId.make("approve-web-in-android-project"),
+        action: "approve",
+        seenBinding: {
+          intentRevision: gate.intentRevision,
+          headRevision: gate.headRevision,
+          build: gate.build,
+        },
+        rationale: "The web change showed the approved checkout text",
+        alternativesConsidered: ["Hold"],
+      });
+      assert.strictEqual(approved.decision.state, "closed");
+      assert.strictEqual(server.mergedHead(), server.baseSha);
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("does not verify a change to the Android app that has only web criteria", ({ task }) =>
+  Effect.gen(function* () {
+    const { manifest, verified, shown, adbCalls, refuseApproval } = yield* verifyMobile(
+      "android-touch",
+      task.meta,
+      "web",
+    );
+    assert.deepStrictEqual(
+      [...manifest.changedPaths].sort(),
+      ["apps/mobile/android/app/src/main/res/values/strings.xml", "index.html"],
+      shown,
+    );
+    assert.strictEqual(verified.verification?.status, "blocked", shown);
+    assert.strictEqual(
+      verified.verification?.detail,
+      "Android was not checked: this change touches the Android app in apps/mobile/, but the request has no Android checks. Add an Android acceptance criterion, then verify again.",
+      shown,
+    );
+    assert.isEmpty(adbCalls(), shown);
+    yield* refuseApproval();
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "does not open a pull request for an approved change to the Android app once Android is bound",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const context = yield* setup("android-late", task.meta);
+      const { server, admin, requestId } = context;
+      const { manifest, input } = yield* approveRelease(context, "Secure checkout", requestId);
+      assert.include(
+        manifest.changedPaths,
+        "apps/mobile/android/app/src/main/res/values/strings.xml",
+      );
+      // Bound after the web approval: the change touches the app and nothing checked it.
+      yield* context.bindAndroid();
+      const refusal = yield* Effect.flip(admin["factory.execution.openPr"](input));
+      assert.strictEqual(refusal._tag, "FactoryExecutionError", refusal.message);
+      if (refusal._tag === "FactoryExecutionError")
+        assert.strictEqual(refusal.reason, "eligibility_failed", refusal.message);
+      assert.include(refusal.message, "mobile_not_checked:android");
+      assert.include(
+        refusal.message,
+        "Android was not checked: this change touches the Android app in apps/mobile/, but the request has no Android checks. Add an Android acceptance criterion, then verify again.",
+      );
+      const pulls = NodePath.join(server.home, "origin.git", "pr.json");
+      assert.isFalse(NodeFS.existsSync(pulls), "A pull request was opened");
+      assert.strictEqual(server.mergedHead(), server.baseSha);
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("refuses a PM who calls deliverMergedPr (pending owner decision)", ({ task }) =>
+  Effect.gen(function* () {
+    const context = yield* setup("default", task.meta);
+    const { server, pm, admin, requestId } = context;
+    const { manifest, checkInput } = yield* approveAndOpenPr(context, "Secure checkout", requestId);
+    const merge = yield* pm["factory.execution.deliverMergedPr"](checkInput).pipe(Effect.result);
+    assert.strictEqual(server.mergedHead(), server.baseSha, "The requesting PM merged the PR");
+    assert.strictEqual(merge._tag, "Failure", "The requesting PM reached deliverMergedPr");
+    if (merge._tag === "Failure" && merge.failure._tag === "FactoryExecutionError")
+      assert.strictEqual(merge.failure.reason, "not_permitted", merge.failure.message);
+    const { delivery } = yield* admin["factory.execution.deliverMergedPr"](checkInput);
+    assert.strictEqual(server.remoteTree(), server.treeAt(manifest.headSha));
+    assert.strictEqual(delivery.mergeCommitSha, server.mergedHead());
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("builds the next request on the merged head of the one before it", ({ task }) =>
+  Effect.gen(function* () {
+    const context = yield* setup("default", task.meta);
+    const { server, admin, openChat, requestId } = context;
+    const first = yield* approveAndOpenPr(context, "Secure checkout", requestId);
+    const { delivery } = yield* admin["factory.execution.deliverMergedPr"](first.checkInput);
+    assert.strictEqual(delivery.mergeCommitSha, server.mergedHead());
+    const other = yield* openChat(ThreadId.make("next-checkout-chat"));
+    const next = yield* approveAndOpenPr(context, "Protected checkout", other);
+    assert.strictEqual(
+      next.manifest.baseSha,
+      delivery.mergeCommitSha,
+      "The next request was built on the base from before the previous merge",
+    );
+    const { delivery: second } = yield* admin["factory.execution.deliverMergedPr"](next.checkInput);
+    assert.strictEqual(second.mergeCommitSha, server.mergedHead());
+    assert.deepStrictEqual(server.remoteParents(), [delivery.mergeCommitSha]);
+    assert.strictEqual(server.remoteTree(), server.treeAt(next.manifest.headSha));
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "holds a merge while the branch requires fewer approvals than when its PR opened",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const context = yield* setup("default", task.meta);
+      const { server, admin, pm, requestId } = context;
+      server.setReviewRules(2, 2);
+      const { manifest, checkInput } = yield* approveAndOpenPr(
+        context,
+        "Secure checkout",
+        requestId,
+      );
+      server.setReviewRules(1, 2);
+      const loosened = yield* Effect.flip(admin["factory.execution.deliverMergedPr"](checkInput));
+      assert.strictEqual(server.mergedHead(), server.baseSha, "Merged after the rule was loosened");
+      assert.strictEqual(loosened._tag, "FactoryExecutionError", loosened.message);
+      if (loosened._tag === "FactoryExecutionError") {
+        assert.strictEqual(loosened.reason, "eligibility_failed", loosened.message);
+        assert.deepStrictEqual(loosened.reviewRequirement, { required: 2, live: 1 });
+      }
+      const blocked = (yield* pm["factory.execution.getCorrelation"]({ requestId })).correlation;
+      assert.strictEqual(blocked.status, "pr_blocked");
+      server.setReviewRules(2, 2);
+      const { delivery } = yield* admin["factory.execution.deliverMergedPr"](checkInput);
+      assert.strictEqual(delivery.mergeCommitSha, server.mergedHead());
+      assert.strictEqual(server.remoteTree(), server.treeAt(manifest.headSha));
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "refuses to merge after the base branch was rewritten behind the verified base",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const context = yield* setup("default", task.meta);
+      const { server, admin, pm, openChat, requestId } = context;
+      const first = yield* approveAndOpenPr(context, "Secure checkout", requestId);
+      const { delivery } = yield* admin["factory.execution.deliverMergedPr"](first.checkInput);
+      const verifiedBase = delivery.mergeCommitSha ?? "";
+      const other = yield* openChat(ThreadId.make("rewritten-checkout-chat"));
+      const next = yield* approveAndOpenPr(context, "Protected checkout", other);
+      assert.strictEqual(next.manifest.baseSha, verifiedBase);
+      // Force-push main back to before the first merge. The host would still merge the PR here.
+      server.putBranchBack("main", server.baseSha, verifiedBase);
+      const rewritten = yield* Effect.flip(
+        admin["factory.execution.deliverMergedPr"](next.checkInput),
+      );
+      assert.strictEqual(server.mergedHead(), server.baseSha, "Merged onto a rewritten base");
+      assert.strictEqual(
+        rewritten.message,
+        `main was rewritten since this build was verified on ${verifiedBase.slice(0, 7)}, so it no longer contains the commit this build was made from. Restore main on GitHub and retry delivery, or start a new request to build this change on the current main.`,
+      );
+      const blocked = (yield* pm["factory.execution.getCorrelation"]({ requestId: other }))
+        .correlation;
+      assert.strictEqual(blocked.status, "pr_blocked");
+      server.putBranchBack("main", verifiedBase, server.baseSha);
+      const { delivery: second } = yield* admin["factory.execution.deliverMergedPr"](
+        next.checkInput,
+      );
+      assert.strictEqual(second.mergeCommitSha, server.mergedHead());
+      assert.deepStrictEqual(server.remoteParents(), [verifiedBase]);
+      assert.strictEqual(server.remoteTree(), server.treeAt(next.manifest.headSha));
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("starts a request that failed to start again exactly once, for an owner only", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, admin, pmActorId, submit, requestId } = yield* setup("default", task.meta);
+    // Freeze holds the queued start; revoking the PM meanwhile makes the held start fail for good.
+    yield* admin["factory.steering.setControl"]({ mode: "freeze", reason: "Hold new builds" });
+    const { accepted } = yield* submit("Secure checkout");
+    const { workItemId } = accepted.workItem;
+    yield* admin["factory.roles.revokeProjectRole"]({ projectId, actorId: pmActorId, role: "pm" });
+    yield* admin["factory.steering.setControl"]({ mode: "open", reason: "Resume builds" });
+    yield* waitForCommit(server.home, "intake", workItemId);
+    const row = (client: PublicClient) =>
+      client["factory.intake.listWorkItems"]({ projectId, includeOperations: true }).pipe(
+        Effect.map(({ operations }) => operations?.find((op) => op.workItemId === workItemId)),
+      );
+    const failed = yield* row(admin);
+    assert.strictEqual(failed?.intake, "failed", JSON.stringify(failed));
+    assert.strictEqual(failed?.restartable, "start");
+    assert.isEmpty(server.providerReceipts(), "A start that failed launched a builder");
+    yield* admin["factory.roles.setProjectRole"]({ projectId, actorId: pmActorId, role: "pm" });
+    const { client: pm } = yield* connect(server, actorId);
+    const pmView = yield* row(pm);
+    assert.isNotOk(pmView?.restartable, "A PM was offered Try starting again");
+    const denied = yield* Effect.flip(
+      pm["factory.intake.restartWorkItem"]({ projectId, workItemId }),
+    );
+    assert.strictEqual(denied._tag, "FactoryIntakeError", denied.message);
+    if (denied._tag === "FactoryIntakeError") assert.strictEqual(denied.reason, "not_permitted");
+    const restarted = yield* admin["factory.intake.restartWorkItem"]({ projectId, workItemId });
+    assert.strictEqual(restarted.restarted, "start");
+    const twice = yield* Effect.flip(
+      admin["factory.intake.restartWorkItem"]({ projectId, workItemId }),
+    );
+    assert.strictEqual(twice._tag, "FactoryIntakeError", twice.message);
+    if (twice._tag === "FactoryIntakeError") assert.strictEqual(twice.reason, "invalid_input");
+    yield* waitForCommit(server.home, "intake", workItemId);
+    const started = yield* row(admin);
+    assert.strictEqual(started?.intake, "dispatched", JSON.stringify(started));
+    const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId });
+    const { manifest } = yield* admin["factory.execution.getCandidateManifest"]({
+      correlationId: correlation.correlationId,
+    });
+    yield* waitForCommit(server.home, "verification", manifest.candidateId);
+    const trace = yield* admin["factory.execution.getRunTrace"]({ projectId, requestId });
+    assert.lengthOf(trace.dispatches, 1, JSON.stringify(trace.dispatches));
+    assert.lengthOf(server.providerReceipts(), 1, "Starting again launched more than one build");
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "refuses to approve a verified build after its verifier settings change until it is verified again",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { server, admin, binding, submit, requestId } = yield* setup("default", task.meta);
+      const { accepted } = yield* submit("Secure checkout");
+      yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+      const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId });
+      const { manifest } = yield* admin["factory.execution.getCandidateManifest"]({
+        correlationId: correlation.correlationId,
+      });
+      const { candidateId } = manifest;
+      yield* waitForCommit(server.home, "verification", candidateId);
+      const readVerification = () =>
+        admin["factory.execution.getCandidateManifest"]({ candidateId }).pipe(
+          Effect.map(({ verification }) => verification),
+        );
+      assert.strictEqual((yield* readVerification())?.status, "verified");
+      const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+      const gate = decisions.find((d) => d.state === "open" && d.headRevision === manifest.headSha);
+      assert.isDefined(gate);
+      const approve = (commandId: string) =>
+        admin["factory.decisions.decide"]({
+          decisionId: gate.decisionId,
+          commandId: CommandId.make(commandId),
+          action: "approve",
+          seenBinding: {
+            intentRevision: gate.intentRevision,
+            headRevision: gate.headRevision,
+            build: gate.build,
+          },
+          rationale: "Checked the banner on the verified checkout page.",
+          alternativesConsidered: ["Hold"],
+        });
+      let updatedAtMs = binding.updatedAtMs;
+      const bind = (enabled: boolean, config: typeof binding.config) =>
+        admin["factory.plugins.bindProject"]({
+          projectId,
+          pluginName: "factory.verifier.web",
+          enabled,
+          expectedUpdatedAtMs: updatedAtMs,
+          config,
+          secretBindings: {},
+        }).pipe(
+          Effect.tap((saved) => Effect.sync(() => (updatedAtMs = saved.binding.updatedAtMs))),
+        );
+      const edited = { ...binding.config, buildOutputDir: "dist" };
+      yield* bind(true, edited);
+      assert.strictEqual((yield* readVerification())?.reverify, "settings_changed");
+      const changed = yield* Effect.flip(approve("approve-after-edit"));
+      assert.strictEqual(changed._tag, "FactoryDecisionError", changed.message);
+      if (changed._tag === "FactoryDecisionError") {
+        assert.strictEqual(changed.reason, "stale_binding");
+        assert.strictEqual(
+          changed.message,
+          "Verifier settings changed since this build was verified. Verify the build again before approving.",
+        );
+      }
+      const stillOpen = yield* admin["factory.decisions.listForRequest"]({ requestId });
+      assert.strictEqual(
+        stillOpen.decisions.find((d) => d.decisionId === gate.decisionId)?.state,
+        "open",
+      );
+      const again = { candidateId, commandId: "verify-again-after-edit" };
+      const rerun = yield* admin["factory.execution.rerunCandidateVerification"](again);
+      assert.isFalse(rerun.replayed);
+      assert.isTrue((yield* admin["factory.execution.rerunCandidateVerification"](again)).replayed);
+      yield* waitForCommit(server.home, "verification", candidateId);
+      const reverified = yield* readVerification();
+      assert.strictEqual(reverified?.status, "verified");
+      assert.isUndefined(reverified?.reverify);
+
+      yield* bind(false, edited);
+      assert.strictEqual((yield* readVerification())?.reverify, "verifier_off");
+      const off = yield* Effect.flip(approve("approve-while-off"));
+      assert.strictEqual(off._tag, "FactoryDecisionError", off.message);
+      const noRerun = yield* Effect.flip(
+        admin["factory.execution.rerunCandidateVerification"]({
+          candidateId,
+          commandId: "verify-again-while-off",
+        }),
+      );
+      assert.match(noRerun.message, /Web verification is turned off/);
+      yield* bind(true, edited);
+      assert.isUndefined((yield* readVerification())?.reverify);
+      const { decision } = yield* approve("approve-after-verify-again");
+      assert.strictEqual(decision.state, "closed");
+      assert.lengthOf(server.providerReceipts(), 1, "Verifying again rebuilt the change");
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+const postJson = (url: string, token: string, body: unknown) =>
+  HttpClient.execute(
+    HttpClientRequest.post(url).pipe(
+      HttpClientRequest.bearerToken(token),
+      HttpClientRequest.bodyJsonUnsafe(body),
+    ),
+  ).pipe(
+    Effect.flatMap((response) =>
+      response.text.pipe(
+        Effect.map((text) => ({
+          status: response.status,
+          body: (text ? JSON.parse(text) : null) as Record<string, unknown> | null,
+        })),
+      ),
+    ),
+    Effect.provide(FetchHttpClient.layer),
+  );
+
+it.live("shows that nothing ran when a worker refuses a remote check's snapshot", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, admin, submit, requestId } = yield* setup("remote-check", task.meta);
+    const { worker, enrollmentToken } = yield* admin["factory.fleet.enrollWorker"]({
+      hostName: "checkout-runner",
+      os: "linux",
+      labels: { dispatch: "distributed" },
+      allowedProjectIds: [projectId],
+      capabilities: [checkAction],
+      interactiveSlotsTotal: 0,
+      headlessSlotsTotal: 1,
+      isolationMode: "one_worker_per_project",
+    });
+    const jobs = (operation: string, body: unknown) =>
+      postJson(
+        `${server.origin}/api/factory/workers/${encodeURIComponent(worker.workerId)}/jobs/${operation}`,
+        enrollmentToken,
+        body,
+      );
+    const pin = {
+      projectId,
+      actionId: checkAction,
+      version: 1,
+      contentSha256: sha256Hex(checkScript),
+    };
+    yield* submit("Secure checkout");
+    const claim = yield* jobs("pull", { actions: [pin] }).pipe(
+      Effect.repeat({
+        until: (reply) => reply.status !== 204,
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The worker protocol is pull-only; a real worker polls the same way.
+        schedule: Schedule.spaced("250 millis"),
+      }),
+      Effect.timeout("90 seconds"),
+    );
+    assert.strictEqual(claim.status, 200, JSON.stringify(claim.body));
+    const claimed = claim.body as { job: { jobId: string; revision: string }; leaseToken: string };
+    const lease = { jobId: claimed.job.jobId, leaseToken: claimed.leaseToken };
+    const snapshot = yield* jobs("snapshot", lease);
+    assert.strictEqual(snapshot.status, 200, "The coordinator sent no project snapshot");
+    // The worker finds the snapshot does not match its revision and refuses to run anything.
+    const refused = yield* jobs("abandon", { ...lease, reason: "snapshot_integrity" });
+    assert.deepStrictEqual(refused, { status: 200, body: { accepted: true } });
+    const repeated = yield* jobs("abandon", { ...lease, reason: "snapshot_integrity" });
+    assert.strictEqual(repeated.status, 409);
+    const listed = yield* postJson(
+      server.origin + "/api/factory/remote-checks",
+      server.sessionFor(owner),
+      { projectId, action: "list" },
+    );
+    assert.strictEqual(listed.status, 200, JSON.stringify(listed.body));
+    const [job] = (listed.body?.jobs ?? []) as ReadonlyArray<Record<string, unknown>>;
+    assert.strictEqual(job?.state, "indeterminate", JSON.stringify(listed.body));
+    assert.strictEqual(job?.indeterminateReason, "snapshot_integrity");
+    assert.isNull(job?.receipt ?? null, "A refused snapshot recorded a check result");
+    const board = yield* admin["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    }).pipe(
+      Effect.map(({ operations }) => operations?.find((op) => op.requestId === requestId)),
+      Effect.repeat({
+        until: (operation) => Boolean(operation?.restartable) || operation?.run === "failed",
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream; the run polls the job every 500 ms.
+        schedule: Schedule.spaced("250 millis"),
+        times: 120,
+      }),
+    );
+    const shown = JSON.stringify(board);
+    assert.match(
+      board?.runError ?? board?.startError ?? "",
+      /did not run: the project snapshot failed its integrity check/,
+      shown,
+    );
+    // The message says retrying will not help and to start a new run, so the board must agree.
+    assert.notStrictEqual(board?.intake, "retry_pending", "Retried a check that never ran");
+    assert.isOk(board?.restartable, `The owner was told to start a new run but cannot: ${shown}`);
+    const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+    assert.isUndefined(
+      decisions.find((decision) => decision.state === "open"),
+      "A check that never ran reached the release gate",
+    );
+    assert.lengthOf(server.providerReceipts(), 1);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);

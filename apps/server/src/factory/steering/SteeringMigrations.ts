@@ -899,6 +899,14 @@ const migration0039 = Effect.gen(function* () {
   `;
 });
 
+const migration0040 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Startup routing failures per Send, so one that keeps failing shows Blocked routing_failed.
+  yield* sql`
+    ALTER TABLE factory_steering_commands ADD COLUMN route_failures INTEGER NOT NULL DEFAULT 0
+  `;
+});
+
 const STEERING_MIGRATIONS = {
   "1_SteeringReceiptsAndHolds": migration0001,
   "2_SteeringClassification": migration0002,
@@ -939,6 +947,7 @@ const STEERING_MIGRATIONS = {
   "37_SteeringDeliveryPath": migration0037,
   "38_SteeringEffectReadbackKey": migration0038,
   "39_SteeringDecisionRequestIndex": migration0039,
+  "40_SteeringRouteFailures": migration0040,
 };
 
 const loader = Migrator.fromRecord(STEERING_MIGRATIONS);

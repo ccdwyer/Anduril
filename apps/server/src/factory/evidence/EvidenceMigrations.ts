@@ -232,11 +232,31 @@ const migration0004 = Effect.gen(function* () {
   `;
 });
 
+// Only rows a verifier plugin recorded carry the project member snapshot; any other list was chosen.
+const migration0005 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const existingArtifacts = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_evidence_artifacts'
+  `;
+  if (existingArtifacts.length === 0) return;
+  yield* sql`ALTER TABLE factory_evidence_artifacts ADD COLUMN restricted_viewers_json TEXT`;
+  const hex16 = "[0-9a-f]".repeat(16);
+  yield* sql`
+    UPDATE factory_evidence_artifacts SET restricted_viewers_json = viewers_json
+    WHERE NOT (
+      tool_call_id GLOB ${`web-verifier:${hex16}`}
+      OR tool_call_id GLOB ${`ios-verifier:${hex16}`}
+      OR tool_call_id GLOB ${`android-verifier:${hex16}`}
+    )
+  `;
+});
+
 const EVIDENCE_MIGRATIONS = {
   "1_FactoryEvidenceArtifacts": migration0001,
   "2_FactoryEvidenceVerdicts": migration0002,
   "3_AndroidCriteriaPlatform": migration0003,
   "4_VerdictBuildHeadBinding": migration0004,
+  "5_ArtifactRestrictedViewers": migration0005,
 };
 
 const loader = Migrator.fromRecord(EVIDENCE_MIGRATIONS);

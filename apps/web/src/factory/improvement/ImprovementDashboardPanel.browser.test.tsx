@@ -1,3 +1,4 @@
+import "../../index.css";
 import {
   CanaryRolloutId,
   type CanaryRolloutState,
@@ -131,8 +132,18 @@ const OUTCOME_REPORT: PromotionOutcomeReport = {
 
 describe("ImprovementDashboardPanel (F-4..F-10)", () => {
   it("renders all 5 governance sections and submits owner approval with scope plus manual canary rollback", async () => {
-    const onRecordOwnerDecision = vi.fn().mockResolvedValue(undefined);
-    const onRollbackCanary = vi.fn().mockResolvedValue(undefined);
+    const onRecordOwnerDecision = vi.fn().mockResolvedValue({
+      proposalId: PROPOSAL_ID,
+      evalId: EVAL_ID,
+      decision: "approve",
+      allowedScope: "single_project",
+      rationale: "Verified 0 false passes on held-out eval",
+      ownerId: "independent-owner",
+      decidedAtMs: 7000,
+    });
+    const onRollbackCanary = vi
+      .fn()
+      .mockResolvedValue({ ...ACTIVE_ROLLOUT, status: "manual_rolled_back", endedAtMs: 9000 });
 
     await using screen = await render(
       <ImprovementDashboardPanel
@@ -163,7 +174,12 @@ describe("ImprovementDashboardPanel (F-4..F-10)", () => {
     await expect.element(screen.getByTestId("outcome-promoted-run-count")).toHaveTextContent("3");
 
     // Submit typed owner approval with explicit scope.
-    await userEvent.selectOptions(screen.getByTestId("improvement-scope-select"), "single_project");
+    await expect
+      .element(screen.getByTestId("improvement-scope-select"))
+      .toHaveValue("single_project");
+    await expect.element(screen.getByText("Use explicit locator wait strategy")).toBeVisible();
+    await userEvent.click(screen.getByText("Inspect patch and source runs"));
+    await expect.element(screen.getByText(/explicit_locator/)).toBeVisible();
     await userEvent.fill(
       screen.getByTestId("improvement-decision-rationale"),
       "Verified 0 false passes on held-out eval",
@@ -195,6 +211,75 @@ describe("ImprovementDashboardPanel (F-4..F-10)", () => {
       reason: "Reverting after latency anomaly",
     });
     await expect.element(screen.getByTestId("improvement-rollback-status")).toBeVisible();
+  });
+
+  it("hides mismatched evidence and never treats missing receipts as success", async () => {
+    const props = {
+      projectId: PROJECT_MAIN,
+      clusters: CLUSTERS,
+      proposal: PROPOSAL,
+      rollout: ACTIVE_ROLLOUT,
+      canApprove: true,
+      canRollback: true,
+      onRecordOwnerDecision: vi.fn(),
+      onRollbackCanary: vi.fn(),
+    };
+    await using screen = await render(
+      <ImprovementDashboardPanel
+        {...props}
+        evalReport={{ ...PASS_EVAL, splitManifestId: SplitManifestId.make("old-split") }}
+        outcomeReport={{ ...OUTCOME_REPORT, promotedRunCount: 0 }}
+      />,
+    );
+    await expect.element(screen.getByRole("alert")).toBeVisible();
+    expect(screen.getByTestId("improvement-approve-button").query()).toBeNull();
+    expect(screen.getByTestId("improvement-outcome-table").query()).toBeNull();
+    await screen.rerender(<ImprovementDashboardPanel {...props} evalReport={PASS_EVAL} />);
+    await userEvent.fill(screen.getByTestId("improvement-decision-rationale"), "Checked report");
+    await userEvent.click(screen.getByTestId("improvement-approve-button"));
+    await expect
+      .element(screen.getByTestId("improvement-decision-error"))
+      .toHaveTextContent(
+        "Decision unconfirmed. Refresh and check the owner record before retrying.",
+      );
+    await userEvent.fill(screen.getByTestId("improvement-rollback-reason-input"), "Latency");
+    await userEvent.click(screen.getByTestId("improvement-rollback-button"));
+    await expect
+      .element(screen.getByTestId("improvement-rollback-error"))
+      .toHaveTextContent(
+        "Rollback unconfirmed. Refresh and check the canary version before retrying.",
+      );
+    await screen.rerender(
+      <ImprovementDashboardPanel
+        {...props}
+        evalReport={{ ...PASS_EVAL, evalId: OfflineEvalId.make("new-eval") }}
+      />,
+    );
+    await expect.element(screen.getByTestId("improvement-decision-rationale")).toHaveValue("");
+    await expect.element(screen.getByTestId("improvement-approve-button")).toBeDisabled();
+  });
+
+  it("shows reviewable cluster runs and hides foreign records after switching projects", async () => {
+    await using screen = await render(
+      <ImprovementDashboardPanel projectId={PROJECT_MAIN} clusters={CLUSTERS} />,
+    );
+    await userEvent.click(screen.getByText(CLUSTERS[0]!.signature));
+    await expect.element(screen.getByText("run-4")).toBeVisible();
+    await screen.rerender(
+      <ImprovementDashboardPanel
+        projectId={ProjectId.make("another-project")}
+        clusters={CLUSTERS}
+        proposal={PROPOSAL}
+        evalReport={PASS_EVAL}
+        rollout={ACTIVE_ROLLOUT}
+        canRollback
+        onRollbackCanary={vi.fn()}
+      />,
+    );
+    await expect.element(screen.getByRole("alert")).toBeVisible();
+    expect(screen.getByTestId("improvement-canary-status-badge").query()).toBeNull();
+    expect(screen.getByTestId("improvement-rollback-button").query()).toBeNull();
+    expect(screen.getByText("run-4").query()).toBeNull();
   });
 
   it("blocks owner approval and displays advisory-only warning for inconclusive and fail_false_pass_increase verdicts", async () => {

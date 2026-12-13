@@ -1,0 +1,140 @@
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  FACTORY_EXECUTION_WS_METHODS,
+  FactoryRequestId,
+  type EnvironmentId,
+  type FactoryExecutionCheckPrInput,
+  type FactoryExecutionDeliverMergedPrInput,
+  type FactoryExecutionOpenPrInput,
+  type FactoryExecutionRerunCandidateVerificationInput,
+  type FactoryExecutionRevertRunInput,
+  type FactoryExecutionSettleUnresolvedDispatchInput,
+} from "@t3tools/contracts";
+import type { AtomRegistry } from "effect/reactivity";
+
+import { connectionAtomRuntime } from "../../connection/runtime";
+import { factoryActivityEnvironment } from "../activity/state";
+
+export const factoryExecutionEnvironment = {
+  getCorrelation: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:factory:execution-correlation",
+    tag: FACTORY_EXECUTION_WS_METHODS.getCorrelation,
+    refreshTrigger: ({ environmentId, input }) =>
+      input.requestId
+        ? factoryActivityEnvironment.activity({
+            environmentId,
+            input: { requestId: FactoryRequestId.make(input.requestId) },
+          })
+        : undefined,
+  }),
+  getCandidateManifest: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:factory:execution-manifest",
+    tag: FACTORY_EXECUTION_WS_METHODS.getCandidateManifest,
+    refreshIntervalMs: 5000,
+    isFinal: ({ verification }) =>
+      verification?.status === "verified" ||
+      verification?.status === "superseded" ||
+      verification?.status === "failed" ||
+      verification?.status === "blocked",
+  }),
+  revertRun: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:factory:execution-revert",
+    tag: FACTORY_EXECUTION_WS_METHODS.revertRun,
+  }),
+  openPr: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:factory:execution-open-pr",
+    tag: FACTORY_EXECUTION_WS_METHODS.openPr,
+  }),
+  checkPr: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:factory:execution-check-pr",
+    tag: FACTORY_EXECUTION_WS_METHODS.checkPr,
+  }),
+  deliverMergedPr: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:factory:execution-deliver",
+    tag: FACTORY_EXECUTION_WS_METHODS.deliverMergedPr,
+  }),
+  rerunCandidateVerification: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:factory:execution-rerun-verification",
+    tag: FACTORY_EXECUTION_WS_METHODS.rerunCandidateVerification,
+  }),
+  settleUnresolvedDispatch: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:factory:execution-settle-unresolved",
+    tag: FACTORY_EXECUTION_WS_METHODS.settleUnresolvedDispatch,
+  }),
+};
+
+export const openFactoryPr = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryExecutionOpenPrInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryExecutionEnvironment.openPr,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+
+export const checkFactoryPr = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryExecutionCheckPrInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryExecutionEnvironment.checkPr,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+
+export const deliverFactoryPr = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryExecutionDeliverMergedPrInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryExecutionEnvironment.deliverMergedPr,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+
+export const revertFactoryRun = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryExecutionRevertRunInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryExecutionEnvironment.revertRun,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+
+export const rerunFactoryCandidateVerification = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryExecutionRerunCandidateVerificationInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryExecutionEnvironment.rerunCandidateVerification,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+
+export const settleFactoryUnresolvedDispatch = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryExecutionSettleUnresolvedDispatchInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryExecutionEnvironment.settleUnresolvedDispatch,
+    { environmentId, input },
+    { reportFailure: false },
+  );

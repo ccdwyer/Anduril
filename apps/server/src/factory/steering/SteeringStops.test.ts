@@ -282,3 +282,47 @@ it.effect("a resend while the Stop's try is in progress shares its outcome (Sol 
     );
   }),
 );
+
+it.effect("a failed Stop cannot be retried after the PM loses authority", () => {
+  const state: FakeSteeringCoordinator.FakeCoordinatorState = {
+    step: { _tag: "Active", currentAttemptId: attempt1 },
+    pm,
+    owner,
+  };
+  let attempts = 0;
+  return Effect.gen(function* () {
+    const stops = yield* SteeringStops.SteeringStops;
+    assert.equal((yield* stops.stop(stopCommand())).state, "failed");
+    state.pm = null;
+    assert.equal(reasonOf(yield* Effect.flip(stops.stop(stopCommand()))), "not_permitted");
+    assert.equal(attempts, 1);
+  }).pipe(
+    Effect.provide(
+      testLayer(
+        () =>
+          Effect.suspend(() => {
+            attempts++;
+            return Effect.fail(new SteeringTurnControl.SteeringTurnControlError({}));
+          }),
+        state.step,
+        7,
+        state,
+      ),
+    ),
+  );
+});
+
+it.effect("replaying a successful release reports the newer hold and leaves it in place", () =>
+  Effect.gen(function* () {
+    const stops = yield* SteeringStops.SteeringStops;
+    const first = stopCommand();
+    const second = stopCommand({ commandId: CommandId.make("stop:new") });
+    yield* stops.stop(first);
+    const release = stops.release({ stopCommandId: first.commandId, actor: pm });
+    assert.equal((yield* release).outcome, "released");
+    yield* stops.stop(second);
+    assert.deepEqual(yield* release, { outcome: "stale", heldBy: second.commandId });
+    assert.deepEqual(yield* release, { outcome: "stale", heldBy: second.commandId });
+    assert.equal((yield* eventTypes).filter((type) => type === "stop.released").length, 1);
+  }).pipe(Effect.provide(testLayer(() => Effect.void))),
+);
