@@ -62,7 +62,10 @@ import {
   type MemoryPurgeDecisionInput,
 } from "../../memory/MemoryDeletionSubscriberPort.ts";
 import { type EvaluateProposalInput, OfflineEvalPort } from "../evaluation/OfflineEvalPort.ts";
-import { type GenerateOutcomeReportInput, OutcomeReportPort } from "../outcomes/OutcomeReportPort.ts";
+import {
+  type GenerateOutcomeReportInput,
+  OutcomeReportPort,
+} from "../outcomes/OutcomeReportPort.ts";
 import { type CreateProposalInput, ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 
 const sha256Hex = (input: string): Sha256Hex =>
