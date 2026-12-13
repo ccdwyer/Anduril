@@ -24,19 +24,19 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.ts";
-import { WorkflowDefinitionStorePort } from "../../d/ports/WorkflowDefinitionStorePort.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
-import { OrgRolePolicyPort } from "../../e/ports/OrgRolePolicyPort.ts";
+import { PromptTemplateStorePort } from "../../authoring/templates/PromptTemplateStorePort.ts";
+import { WorkflowDefinitionStorePort } from "../../authoring/registry/WorkflowDefinitionStorePort.ts";
+import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
+import { OrgRolePolicyPort } from "../../org/policies/OrgRolePolicyPort.ts";
 import {
   type CanaryOverrideResolution,
   CanaryVersionOverridePort,
   type RecordCanaryVerdictInput,
   type StartCanaryInput,
-} from "../../f/ports/CanaryVersionOverridePort.ts";
-import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
-import { OfflineEvalPort } from "../../f/ports/OfflineEvalPort.ts";
-import { ProposalStorePort } from "../../f/ports/ProposalStorePort.ts";
+} from "./CanaryVersionOverridePort.ts";
+import { DataSplitPort } from "../splits/DataSplitPort.ts";
+import { OfflineEvalPort } from "../evaluation/OfflineEvalPort.ts";
+import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 import { contentHash, getRegisteredTemplate } from "../../steering/templates/promptTemplates.ts";
 import { registerB2PromptTemplates } from "../../verification/templates/b2Templates.ts";
 import { makeOwnerReviewGateService } from "./OwnerReviewGate.ts";

@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { canSubmitWork } from "../roles/ProjectAccessGuard.ts";
 import type { SourceSender } from "./SourceEvents.ts";
 

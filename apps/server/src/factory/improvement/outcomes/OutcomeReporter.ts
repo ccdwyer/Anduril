@@ -15,14 +15,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
-import { FailureMiningPort } from "../../f/ports/FailureMiningPort.ts";
-import { OfflineEvalPort } from "../../f/ports/OfflineEvalPort.ts";
-import {
-  type GenerateOutcomeReportInput,
-  OutcomeReportPort,
-} from "../../f/ports/OutcomeReportPort.ts";
-import { ProposalStorePort } from "../../f/ports/ProposalStorePort.ts";
+import { CanaryVersionOverridePort } from "../canary/CanaryVersionOverridePort.ts";
+import { FailureMiningPort } from "../mining/FailureMiningPort.ts";
+import { OfflineEvalPort } from "../evaluation/OfflineEvalPort.ts";
+import { type GenerateOutcomeReportInput, OutcomeReportPort } from "./OutcomeReportPort.ts";
+import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 import { normalizeFailureSignature } from "../mining/FailureSignatureClusterer.ts";
 
 const isFactoryImprovementError = Schema.is(FactoryImprovementError);

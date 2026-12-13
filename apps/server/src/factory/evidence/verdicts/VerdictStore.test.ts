@@ -25,14 +25,14 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../../../config.ts";
-import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
+import { ArtifactStorePort } from "../artifacts/ArtifactStorePort.ts";
 import { MINIMAL_PNG_BYTES } from "../../plugins/verifiers/web/WebBrowserDriver.ts";
-import { VerdictPort } from "../../b2/ports/VerdictPort.ts";
+import { VerdictPort } from "./VerdictPort.ts";
 import * as SteeringDecisions from "../../steering/SteeringDecisions.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { runFactorySteeringMigrations } from "../../steering/SteeringMigrations.ts";
 import * as FakeSteeringCoordinator from "../../steering/testing/FakeSteeringCoordinator.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import * as ArtifactStore from "../artifacts/ArtifactStore.ts";
 import { checkCandidateProof } from "../checkCandidateProof.ts";
 import { isReadableProof } from "../artifacts/ReadableProof.ts";

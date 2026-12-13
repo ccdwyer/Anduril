@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import {
   OutboundSenderRegistryPort,
   type RegisteredOutboundEffectHandler,
-} from "../b2/ports/OutboundSenderRegistryPort.ts";
+} from "../steering/OutboundSenderRegistryPort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import { type OutboundEffect, OutboundSendError } from "../steering/OutboundEffectSender.ts";
 

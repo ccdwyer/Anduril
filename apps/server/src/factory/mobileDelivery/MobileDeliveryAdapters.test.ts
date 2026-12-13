@@ -5,8 +5,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { SessionStore } from "../../auth/SessionStore.ts";
-import { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
-import { VerdictPort } from "../b2/ports/VerdictPort.ts";
+import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
+import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
 import { ExecutionLedgerError, ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import { layerSessionDirectory, layerVerifierProof } from "./MobileDeliveryAdapters.ts";
 import type { MobileArtifactRecord } from "./MobileArtifactStore.ts";

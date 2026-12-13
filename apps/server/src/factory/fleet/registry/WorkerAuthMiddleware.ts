@@ -13,8 +13,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { LeasePort } from "../../c1/ports/LeasePort.ts";
-import { WorkerRegistryPort, type WorkerRegistryError } from "../../c1/ports/WorkerRegistryPort.ts";
+import { LeasePort } from "../leases/LeasePort.ts";
+import { WorkerRegistryPort, type WorkerRegistryError } from "./WorkerRegistryPort.ts";
 
 export class WorkerAuthHttpError extends Schema.TaggedError<WorkerAuthHttpError>()(
   "WorkerAuthHttpError",

@@ -2,9 +2,9 @@ import type { FactoryAuthoringError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { AuthoringAclPort } from "../../d/ports/AuthoringAclPort.ts";
-import { DHttpGateway, type DHttpExportResult } from "../../d/ports/DGateways.ts";
-import { WorkflowDefinitionStorePort } from "../../d/ports/WorkflowDefinitionStorePort.ts";
+import { AuthoringAclPort } from "../acl/AuthoringAclPort.ts";
+import { DHttpGateway, type DHttpExportResult } from "../AuthoringGateways.ts";
+import { WorkflowDefinitionStorePort } from "../registry/WorkflowDefinitionStorePort.ts";
 import { exportWorkflowCanonical } from "./exportCommand.ts";
 
 const mapExportErrorToHttp = (error: FactoryAuthoringError): DHttpExportResult => {

@@ -4,9 +4,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
-import type { B2MediaResult, B2RpcSession } from "../../b2/ports/B2Gateways.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { ArtifactStorePort } from "./ArtifactStorePort.ts";
+import type { B2MediaResult, B2RpcSession } from "../../verification/VerificationGateways.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { factoryMediaResponseHeaders } from "../snapshots/SnapshotHttpHandler.ts";
 import { isAmbientSnapshotId } from "./ArtifactStore.ts";

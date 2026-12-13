@@ -26,7 +26,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import {
   DEFAULT_WORKFLOW_NAME,
   IntakeStoreError,
@@ -35,7 +35,7 @@ import {
   type IntakeOutboxRow,
   type IntakeOutboxStatus,
   type WebhookReceiptRecord,
-} from "../../c2/ports/IntakeStorePort.ts";
+} from "./IntakeStorePort.ts";
 import { readWebBuild, webVerifierEnabled } from "../../roles/ProjectReadiness.ts";
 import { queuedBriefChanged } from "../../roles/RequestRoot.ts";
 import { deferredBuildHeld } from "../../collaboration/RequestSettled.ts";

@@ -7,9 +7,9 @@ import * as Schedule from "effect/Schedule";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
-import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
-import { OrgRolePolicyPort } from "../e/ports/OrgRolePolicyPort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
+import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
+import { OrgRolePolicyPort } from "../org/policies/OrgRolePolicyPort.ts";
 import * as LiveViewingPolicyService from "./auth/LiveViewingPolicyService.ts";
 import type { LiveViewingHttpGateway, LiveViewingRpcGateway } from "./ports/LiveViewingGateways.ts";
 import type { LiveViewingPolicyPort } from "./ports/LiveViewingPolicyPort.ts";

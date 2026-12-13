@@ -18,9 +18,9 @@ import * as Layer from "effect/Layer";
 
 import * as FactoryCoordinator from "../../FactoryCoordinator.ts";
 import { runFactoryMigrations } from "../../FactoryMigrations.ts";
-import { LeaseFenceVerifierPort } from "../../c1/ports/LeaseFenceVerifierPort.ts";
-import { LeasePort } from "../../c1/ports/LeasePort.ts";
-import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
+import { LeaseFenceVerifierPort } from "./LeaseFenceVerifierPort.ts";
+import { LeasePort } from "./LeasePort.ts";
+import { WorkerRegistryPort } from "../registry/WorkerRegistryPort.ts";
 import { runFleetMigrations } from "../registry/FleetMigrations.ts";
 import * as WorkerRegistry from "../registry/WorkerRegistry.ts";
 import * as LeaseFenceVerifier from "./LeaseFenceVerifier.ts";

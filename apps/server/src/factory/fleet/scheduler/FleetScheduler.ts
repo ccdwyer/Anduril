@@ -36,14 +36,11 @@ import {
   SchedulerPortError,
   type RequestSlotResult,
   type SlotRecord,
-} from "../../c1/ports/SchedulerPort.ts";
-import {
-  WorkerRegistryPort,
-  workerMatchesRequirements,
-} from "../../c1/ports/WorkerRegistryPort.ts";
+} from "./SchedulerPort.ts";
+import { WorkerRegistryPort, workerMatchesRequirements } from "../registry/WorkerRegistryPort.ts";
 import { activeClaimsByWorker } from "../../distributed/JobStore.ts";
 import { queueClient } from "../../distributed/QueueClient.ts";
-import { HarnessCapabilityPolicyPort } from "../../e/ports/HarnessCapabilityPolicyPort.ts";
+import { HarnessCapabilityPolicyPort } from "../../providers/HarnessCapabilityPolicyPort.ts";
 import * as AffinityPolicy from "./AffinityPolicy.ts";
 import * as SlotPoolManager from "./SlotPoolManager.ts";
 

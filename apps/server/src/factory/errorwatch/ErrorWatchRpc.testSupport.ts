@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as ExecutionLedgerStore from "../execution/ExecutionLedgerStore.ts";
 import { ExecutionRpc } from "../execution/ExecutionRpc.ts";
 import { runFactoryErrorWatchMigrations } from "./ErrorWatchMigrations.ts";

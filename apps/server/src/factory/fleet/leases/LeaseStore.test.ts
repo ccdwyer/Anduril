@@ -19,8 +19,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { LeasePort } from "../../c1/ports/LeasePort.ts";
-import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
+import { LeasePort } from "./LeasePort.ts";
+import { WorkerRegistryPort } from "../registry/WorkerRegistryPort.ts";
 import { runFleetMigrations } from "../registry/FleetMigrations.ts";
 import * as WorkerRegistry from "../registry/WorkerRegistry.ts";
 import * as LeaseStore from "./LeaseStore.ts";

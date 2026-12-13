@@ -17,9 +17,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { isReadableProof } from "../../evidence/artifacts/ReadableProof.ts";
-import { ArtifactStoreError, ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
-import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
-import { VerdictPort, VerdictPortError } from "../../b2/ports/VerdictPort.ts";
+import {
+  ArtifactStoreError,
+  ArtifactStorePort,
+} from "../../evidence/artifacts/ArtifactStorePort.ts";
+import { PluginHostPort } from "./PluginHostPort.ts";
+import { VerdictPort, VerdictPortError } from "../../evidence/verdicts/VerdictPort.ts";
 import {
   getRegisteredTemplate,
   templateRef,

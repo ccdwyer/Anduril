@@ -38,9 +38,9 @@ import {
 import { canonicalDefinitionSha256 } from "../authoring/registry/CanonicalSerializer.ts";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
-import { verifyNextCandidate } from "../b2/CandidateVerification.ts";
-import { C2RpcGateway } from "../c2/ports/C2Gateways.ts";
-import { DRpcGateway } from "../d/ports/DGateways.ts";
+import { verifyNextCandidate } from "../verification/CandidateVerification.ts";
+import { C2RpcGateway } from "../intake/IntakeGateways.ts";
+import { DRpcGateway } from "../authoring/AuthoringGateways.ts";
 import { IntakeOutboxWorker } from "../intake/core/IntakeOutboxWorker.ts";
 import * as Deferred from "effect/Deferred";
 import * as Clock from "effect/Clock";
@@ -54,30 +54,30 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../../config.ts";
 import { hasPendingMigrations, runMigrations } from "../../persistence/Migrations.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
-import { B2RpcGateway } from "../b2/ports/B2Gateways.ts";
-import * as B2Runtime from "../b2/B2Runtime.ts";
-import { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
-import { PluginHostPort } from "../b2/ports/PluginHostPort.ts";
-import { VerdictPort } from "../b2/ports/VerdictPort.ts";
-import * as C1Runtime from "../c1/C1Runtime.ts";
-import { LeasePort } from "../c1/ports/LeasePort.ts";
+import { B2RpcGateway } from "../verification/VerificationGateways.ts";
+import * as B2Runtime from "../verification/VerificationRuntime.ts";
+import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
+import { PluginHostPort } from "../plugins/host/PluginHostPort.ts";
+import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
+import * as C1Runtime from "../fleet/FleetRuntime.ts";
+import { LeasePort } from "../fleet/leases/LeasePort.ts";
 import { MAX_LEASE_TTL_MS } from "../fleet/leases/LeaseStore.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
-import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
-import * as C2Runtime from "../c2/C2Runtime.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
+import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
+import * as C2Runtime from "../intake/IntakeRuntime.ts";
 import {
   WorkflowStarterPort,
   makeWorkflowExecutionBridgeLayer,
-} from "../c2/ports/WorkflowStarterPort.ts";
-import * as DRuntime from "../d/DRuntime.ts";
+} from "../workflows/WorkflowStarterPort.ts";
+import * as DRuntime from "../authoring/AuthoringRuntime.ts";
 import {
   WorkflowInterpreterPort,
   type InterpretedRunRecord,
-} from "../d/ports/WorkflowInterpreterPort.ts";
-import { ERpcGateway } from "../e/ports/EGateways.ts";
-import * as ERuntime from "../e/ERuntime.ts";
-import { ReadOnlyRecoveryGuardPort } from "../e/ports/ReadOnlyRecoveryGuardPort.ts";
-import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+} from "../interpreter/WorkflowInterpreterPort.ts";
+import { ERpcGateway } from "../ops/OpsGateways.ts";
+import * as ERuntime from "../ops/OpsRuntime.ts";
+import { ReadOnlyRecoveryGuardPort } from "../ops/backup/ReadOnlyRecoveryGuardPort.ts";
+import { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 import * as DecisionRpc from "../evidence/decisions/DecisionRpc.ts";
 import * as EvidenceInvalidation from "../evidence/verdicts/EvidenceInvalidation.ts";
 import * as IdeationEngine from "../ideation/IdeationEngine.ts";

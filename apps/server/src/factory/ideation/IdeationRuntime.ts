@@ -27,7 +27,7 @@ import * as Layer from "effect/Layer";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
-import type { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import type { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as DeclarativeFixtureService from "./DeclarativeFixtureService.ts";
 import * as IdeationEngine from "./IdeationEngine.ts";
 import * as IdeationRpc from "./IdeationRpc.ts";

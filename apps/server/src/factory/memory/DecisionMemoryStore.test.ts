@@ -16,8 +16,8 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import { makeFakeAuditLogPort, makeFakeOrgRolePolicyPort } from "../e/fakes/FakeEPorts.ts";
-import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
+import { makeFakeAuditLogPort, makeFakeOrgRolePolicyPort } from "../ops/fakes/FakeOpsPorts.ts";
+import { DecisionRetrievalPort } from "./DecisionRetrievalPort.ts";
 import { runOrgPolicyMigrations } from "../org/policies/OrgPolicyMigrations.ts";
 import * as OrgRolePolicyEngine from "../org/policies/OrgRolePolicyEngine.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";

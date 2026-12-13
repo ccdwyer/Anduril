@@ -3,7 +3,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import type { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
+import type { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
 
 export { LOCAL_COORDINATOR_WORKER_ID };
 

@@ -10,8 +10,8 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { AuditLogPort } from "./AuditLogPort.ts";
 import {
   EHttpGateway,
   type EHttpAuditExportInput,
@@ -19,9 +19,9 @@ import {
   type EHttpRecoveryHealthInput,
   type EHttpRecoveryHealthResult,
   type ERpcSession,
-} from "../../e/ports/EGateways.ts";
-import { OrgRolePolicyPort } from "../../e/ports/OrgRolePolicyPort.ts";
-import { ReadOnlyRecoveryGuardPort } from "../../e/ports/ReadOnlyRecoveryGuardPort.ts";
+} from "../OpsGateways.ts";
+import { OrgRolePolicyPort } from "../../org/policies/OrgRolePolicyPort.ts";
+import { ReadOnlyRecoveryGuardPort } from "../backup/ReadOnlyRecoveryGuardPort.ts";
 import { exportAuditLog } from "./AuditLogStore.ts";
 
 /**

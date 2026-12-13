@@ -6,7 +6,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
 import { runRolesMigrations } from "../roles/RolesMigrations.ts";
 import { runFactoryIdeationMigrations } from "./IdeationMigrations.ts";

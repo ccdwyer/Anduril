@@ -16,12 +16,12 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { makeFakeCheckpointStore } from "../../c1/fakes/FakeC1Ports.ts";
-import { C1WorkerHttpGateway } from "../../c1/ports/C1Gateways.ts";
-import { CheckpointPort } from "../../c1/ports/CheckpointPort.ts";
-import { SchedulerPort } from "../../c1/ports/SchedulerPort.ts";
-import { LeasePort } from "../../c1/ports/LeasePort.ts";
-import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
+import { makeFakeCheckpointStore } from "../fakes/FakeFleetPorts.ts";
+import { C1WorkerHttpGateway } from "../FleetGateways.ts";
+import { CheckpointPort } from "../checkpoints/CheckpointPort.ts";
+import { SchedulerPort } from "../scheduler/SchedulerPort.ts";
+import { LeasePort } from "../leases/LeasePort.ts";
+import { WorkerRegistryPort } from "./WorkerRegistryPort.ts";
 import * as LeaseStore from "../leases/LeaseStore.ts";
 import * as FleetScheduler from "../scheduler/FleetScheduler.ts";
 import { runSchedulerMigrations } from "../scheduler/SchedulerMigrations.ts";

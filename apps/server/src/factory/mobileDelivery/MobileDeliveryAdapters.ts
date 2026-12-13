@@ -4,8 +4,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { SessionStore } from "../../auth/SessionStore.ts";
-import { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
-import { VerdictPort } from "../b2/ports/VerdictPort.ts";
+import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
+import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
 import { checkCandidateProof } from "../evidence/checkCandidateProof.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import { currentVerifiedPreview } from "../preview/CandidatePreviewTurn.ts";

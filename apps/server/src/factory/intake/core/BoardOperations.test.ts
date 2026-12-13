@@ -5,7 +5,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { runFactoryMigrations } from "../../FactoryMigrations.ts";
-import { IntakeStorePort } from "../../c2/ports/IntakeStorePort.ts";
+import { IntakeStorePort } from "./IntakeStorePort.ts";
 import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
 import { LOCAL_COORDINATOR_PAUSED } from "../../execution/LocalCoordinatorWorker.ts";
 import { runInterpreterMigrations } from "../../interpreter/InterpreterMigrations.ts";

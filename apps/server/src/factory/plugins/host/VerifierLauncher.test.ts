@@ -26,9 +26,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../../../config.ts";
-import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
-import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
-import { VerdictPort } from "../../b2/ports/VerdictPort.ts";
+import { ArtifactStorePort } from "../../evidence/artifacts/ArtifactStorePort.ts";
+import { PluginHostPort } from "./PluginHostPort.ts";
+import { VerdictPort } from "../../evidence/verdicts/VerdictPort.ts";
 import * as ArtifactStore from "../../evidence/artifacts/ArtifactStore.ts";
 import { runFactoryEvidenceMigrations } from "../../evidence/EvidenceMigrations.ts";
 import * as VerdictStore from "../../evidence/verdicts/VerdictStore.ts";

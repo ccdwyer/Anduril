@@ -16,13 +16,13 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
-import { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
+import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import {
   ProjectRolePort,
   type ProjectRoleError,
   type ProjectRoleSession,
-} from "../c1/ports/ProjectRolePort.ts";
+} from "../roles/ProjectRolePort.ts";
 import { clientSession, readableAnnotations } from "./IdeationClientSession.ts";
 import {
   IdeationEngine,

@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
-import { WorkflowStarterPort } from "../c2/ports/WorkflowStarterPort.ts";
+import { WorkflowStarterPort } from "../workflows/WorkflowStarterPort.ts";
 import { isProjectRoot, queuedBriefChanged } from "../roles/RequestRoot.ts";
 import { readControlMode } from "../steering/FactoryDrainControl.ts";
 import { endDeferralOnceSettled } from "./RequestSettled.ts";

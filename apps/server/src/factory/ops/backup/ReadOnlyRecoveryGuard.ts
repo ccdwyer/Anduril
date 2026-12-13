@@ -16,13 +16,13 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
+import { AuditLogPort } from "../audit/AuditLogPort.ts";
 import {
   type EnterReadOnlyRecoveryInput,
   ReadOnlyRecoveryGuardPort,
   ReadOnlyRecoveryGuardPortError,
   type ReconcileRequestManualInput,
-} from "../../e/ports/ReadOnlyRecoveryGuardPort.ts";
+} from "./ReadOnlyRecoveryGuardPort.ts";
 
 const SYSTEM_RECOVERY_ACTOR = SteeringAuthorId.make("system:restore-recovery");
 

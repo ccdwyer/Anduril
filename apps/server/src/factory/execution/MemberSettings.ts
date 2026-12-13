@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 
 const selection = Schema.NullOr(
   Schema.Struct({

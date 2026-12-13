@@ -15,12 +15,18 @@ import {
   hasPendingFactorySteeringMigrations,
   runFactorySteeringMigrations,
 } from "../factory/steering/SteeringMigrations.ts";
-import { hasPendingB2Migrations, runB2Migrations } from "../factory/b2/B2Migrations.ts";
-import { hasPendingC1Migrations, runC1Migrations } from "../factory/c1/C1Migrations.ts";
-import { hasPendingC2Migrations, runC2Migrations } from "../factory/c2/C2Migrations.ts";
-import { hasPendingDMigrations, runDMigrations } from "../factory/d/DMigrations.ts";
-import { hasPendingEMigrations, runEMigrations } from "../factory/e/EMigrations.ts";
-import { hasPendingFMigrations, runFMigrations } from "../factory/f/FMigrations.ts";
+import {
+  hasPendingB2Migrations,
+  runB2Migrations,
+} from "../factory/verification/VerificationMigrations.ts";
+import { hasPendingC1Migrations, runC1Migrations } from "../factory/fleet/FleetMigrations.ts";
+import { hasPendingC2Migrations, runC2Migrations } from "../factory/intake/IntakeMigrations.ts";
+import { hasPendingDMigrations, runDMigrations } from "../factory/authoring/AuthoringMigrations.ts";
+import { hasPendingEMigrations, runEMigrations } from "../factory/ops/OpsMigrations.ts";
+import {
+  hasPendingFMigrations,
+  runFMigrations,
+} from "../factory/improvement/ImprovementMigrations.ts";
 import {
   hasPendingLiveViewingMigrations,
   runLiveViewingMigrations,

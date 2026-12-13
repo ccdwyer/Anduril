@@ -26,18 +26,18 @@ import {
   makeFakeLeaseStore,
   makeFakeScheduler,
   makeFakeWorkerRegistry,
-} from "../c1/fakes/FakeC1Ports.ts";
-import { LeasePort, LeasePortError } from "../c1/ports/LeasePort.ts";
-import { SchedulerPort } from "../c1/ports/SchedulerPort.ts";
-import { makeFakeWorkflowStarter } from "../c2/fakes/FakeC2Ports.ts";
-import { makeInProcessWorkflowStarterLayer } from "../c2/C2Runtime.ts";
+} from "../fleet/fakes/FakeFleetPorts.ts";
+import { LeasePort, LeasePortError } from "../fleet/leases/LeasePort.ts";
+import { SchedulerPort } from "../fleet/scheduler/SchedulerPort.ts";
+import { makeFakeWorkflowStarter } from "../intake/fakes/FakeIntakePorts.ts";
+import { makeInProcessWorkflowStarterLayer } from "../intake/IntakeRuntime.ts";
 import {
   makeWorkflowExecutionBridgeLayer,
   WorkflowExecutionBridge,
   WorkflowStarterError,
   WorkflowStarterPort,
-} from "../c2/ports/WorkflowStarterPort.ts";
-import { makeFakeWorkflowDefinitionStore } from "../d/fakes/FakeDPorts.ts";
+} from "./WorkflowStarterPort.ts";
+import { makeFakeWorkflowDefinitionStore } from "../authoring/fakes/FakeAuthoringPorts.ts";
 import { checkDetachedBudget, recordDetachedTurn } from "./DetachedTaskBudget.ts";
 import { runWorkflowCompositionMigrations } from "./WorkflowCompositionMigrations.ts";
 import * as WorkflowResourceManager from "./WorkflowResourceManager.ts";

@@ -13,9 +13,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../../../config.ts";
-import { SnapshotStorePort } from "../../b2/ports/SnapshotStorePort.ts";
-import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { SnapshotStorePort } from "./SnapshotStorePort.ts";
+import { makeFakeProjectRoleStore } from "../../fleet/fakes/FakeFleetPorts.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import * as SnapshotHttpHandler from "./SnapshotHttpHandler.ts";
 import { runFactorySnapshotMigrations } from "./SnapshotMigrations.ts";
 import * as SnapshotStore from "./SnapshotStore.ts";

@@ -27,14 +27,14 @@ import {
   makeFakeProjectRoleStore,
   makeFakeScheduler,
   makeFakeWorkerRegistry,
-} from "../c1/fakes/FakeC1Ports.ts";
-import { LeasePort, LeasePortError } from "../c1/ports/LeasePort.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
-import { SchedulerPort } from "../c1/ports/SchedulerPort.ts";
-import { makeFakeWorkflowStarter } from "../c2/fakes/FakeC2Ports.ts";
-import type { C2RpcSession } from "../c2/ports/C2Gateways.ts";
-import { WorkflowCompositionPort } from "../c2/ports/WorkflowCompositionPort.ts";
-import { WorkflowStarterError, WorkflowStarterPort } from "../c2/ports/WorkflowStarterPort.ts";
+} from "../fleet/fakes/FakeFleetPorts.ts";
+import { LeasePort, LeasePortError } from "../fleet/leases/LeasePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
+import { SchedulerPort } from "../fleet/scheduler/SchedulerPort.ts";
+import { makeFakeWorkflowStarter } from "../intake/fakes/FakeIntakePorts.ts";
+import type { C2RpcSession } from "../intake/IntakeGateways.ts";
+import { WorkflowCompositionPort } from "./WorkflowCompositionPort.ts";
+import { WorkflowStarterError, WorkflowStarterPort } from "./WorkflowStarterPort.ts";
 import { runInterpreterMigrations } from "../interpreter/InterpreterMigrations.ts";
 import {
   PILOT_WORKFLOW_DEFINITIONS,

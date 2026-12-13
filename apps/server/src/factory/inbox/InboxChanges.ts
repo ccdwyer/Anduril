@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import { ProjectRolePort, type ProjectRoleSession } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort, type ProjectRoleSession } from "../roles/ProjectRolePort.ts";
 
 /** One tick per burst of commits, so a busy factory cannot make every client re-read per event. */
 export const INBOX_TICK_WINDOW = "500 millis";

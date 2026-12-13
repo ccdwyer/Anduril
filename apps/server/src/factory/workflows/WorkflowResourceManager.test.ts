@@ -23,9 +23,9 @@ import {
   makeFakeLeaseStore,
   makeFakeScheduler,
   makeFakeWorkerRegistry,
-} from "../c1/fakes/FakeC1Ports.ts";
-import { LeasePort, LeasePortError } from "../c1/ports/LeasePort.ts";
-import { SchedulerPort, SchedulerPortError } from "../c1/ports/SchedulerPort.ts";
+} from "../fleet/fakes/FakeFleetPorts.ts";
+import { LeasePort, LeasePortError } from "../fleet/leases/LeasePort.ts";
+import { SchedulerPort, SchedulerPortError } from "../fleet/scheduler/SchedulerPort.ts";
 import { runWorkflowCompositionMigrations } from "./WorkflowCompositionMigrations.ts";
 import * as WorkflowResourceManager from "./WorkflowResourceManager.ts";
 

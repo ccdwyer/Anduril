@@ -16,7 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import { MCP_CLIENT_SUBJECT, ServerAuthSessionsListError } from "../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "./ProjectRolePort.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import * as AuditLogStore from "../ops/audit/AuditLogStore.ts";
 import { runComplianceMigrations } from "../ops/audit/ComplianceMigrations.ts";

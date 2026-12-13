@@ -11,9 +11,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
-import { IntakePluginRegistryPort } from "../../c2/ports/IntakePluginRegistryPort.ts";
-import { IntakeStorePort } from "../../c2/ports/IntakeStorePort.ts";
+import { PluginHostPort } from "../../plugins/host/PluginHostPort.ts";
+import { IntakePluginRegistryPort } from "./IntakePluginRegistryPort.ts";
+import { IntakeStorePort } from "./IntakeStorePort.ts";
 import { PayloadRedactor } from "../redaction/PayloadRedactor.ts";
 import { prepareIntakeBatch } from "./IntakeBatch.ts";
 

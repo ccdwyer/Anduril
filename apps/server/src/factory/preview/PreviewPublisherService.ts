@@ -25,10 +25,10 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
-import { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
-import { OutboundSenderRegistryPort } from "../b2/ports/OutboundSenderRegistryPort.ts";
-import { PreviewStorePort } from "../b2/ports/PreviewStorePort.ts";
-import { VerdictPort } from "../b2/ports/VerdictPort.ts";
+import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
+import { OutboundSenderRegistryPort } from "../steering/OutboundSenderRegistryPort.ts";
+import { PreviewStorePort } from "./PreviewStorePort.ts";
+import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
 import { checkCandidateProof } from "../evidence/checkCandidateProof.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import * as OutboundDispatcher from "../steering/OutboundDispatcher.ts";

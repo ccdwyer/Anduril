@@ -43,20 +43,20 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import type { C1RpcSession } from "../../c1/ports/C1Gateways.ts";
-import { LeasePort, type LeasePortError } from "../../c1/ports/LeasePort.ts";
+import type { C1RpcSession } from "../FleetGateways.ts";
+import { LeasePort, type LeasePortError } from "../leases/LeasePort.ts";
 import { checkSetup, settingRoutes } from "../../distributed/RemoteCheck.ts";
 import * as JobStore from "../../distributed/JobStore.ts";
 import { QueueClient } from "../../distributed/QueueClient.ts";
 import { registerTrustedCheck, removeTrustedCheck, routeCheck } from "../checks/TrustedChecks.ts";
 import { removeRoutesForCheck } from "../checks/CheckRoutes.ts";
 import { sha256Hex } from "../../authoring/registry/CanonicalSerializer.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
+import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
 import { resolveServerProjectWorkspaceBinding } from "../../execution/ProjectWorkspaceBinding.ts";
 import { permittedMemberProjects } from "../../roles/ProjectAccessGuard.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { SchedulerPort } from "../../c1/ports/SchedulerPort.ts";
-import { WorkerRegistryPort, type WorkerRegistryError } from "../../c1/ports/WorkerRegistryPort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { SchedulerPort } from "../scheduler/SchedulerPort.ts";
+import { WorkerRegistryPort, type WorkerRegistryError } from "./WorkerRegistryPort.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 
 /**

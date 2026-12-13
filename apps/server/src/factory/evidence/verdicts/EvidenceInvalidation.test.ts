@@ -21,8 +21,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as ServerConfig from "../../../config.ts";
-import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
-import { VerdictPort } from "../../b2/ports/VerdictPort.ts";
+import { ArtifactStorePort } from "../artifacts/ArtifactStorePort.ts";
+import { VerdictPort } from "./VerdictPort.ts";
 import * as FactoryDrainControl from "../../steering/FactoryDrainControl.ts";
 import * as SteeringClassification from "../../steering/SteeringClassification.ts";
 import * as SteeringClassifierModel from "../../steering/SteeringClassifierModel.ts";

@@ -15,9 +15,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.ts";
-import { TrustedActionRegistryPort } from "../../d/ports/TrustedActionRegistryPort.ts";
-import { WorkflowValidatorPort } from "../../d/ports/WorkflowValidatorPort.ts";
+import { PromptTemplateStorePort } from "../templates/PromptTemplateStorePort.ts";
+import { TrustedActionRegistryPort } from "../registry/TrustedActionRegistryPort.ts";
+import { WorkflowValidatorPort } from "./WorkflowValidatorPort.ts";
 
 export const isSupportedInstruction = Schema.is(WorkflowNodeKind);
 

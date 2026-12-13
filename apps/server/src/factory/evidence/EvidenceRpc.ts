@@ -32,11 +32,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
-import { ArtifactStorePort, type ArtifactStoreError } from "../b2/ports/ArtifactStorePort.ts";
+import { ArtifactStorePort, type ArtifactStoreError } from "./artifacts/ArtifactStorePort.ts";
 import { isReadableProof } from "./artifacts/ReadableProof.ts";
-import type { B2RpcSession } from "../b2/ports/B2Gateways.ts";
-import { VerdictPort, type VerdictPortError } from "../b2/ports/VerdictPort.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import type { B2RpcSession } from "../verification/VerificationGateways.ts";
+import { VerdictPort, type VerdictPortError } from "./verdicts/VerdictPort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import { hasGateRole } from "../roles/GatePolicy.ts";
 import { currentVerifiedPreview } from "../preview/CandidatePreviewTurn.ts";

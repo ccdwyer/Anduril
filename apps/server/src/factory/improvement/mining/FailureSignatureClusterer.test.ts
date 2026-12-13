@@ -16,7 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { FailureMiningPort } from "../../f/ports/FailureMiningPort.ts";
+import { FailureMiningPort } from "./FailureMiningPort.ts";
 import {
   RunOutcomeLedger,
   layer as runOutcomeLedgerLayer,

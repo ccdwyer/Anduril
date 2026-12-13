@@ -8,10 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import {
-  BlobStorageBackendPort,
-  BlobStorageBackendPortError,
-} from "../../e/ports/BlobStorageBackendPort.ts";
+import { BlobStorageBackendPort, BlobStorageBackendPortError } from "./BlobStorageBackendPort.ts";
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const EMPTY_PAYLOAD_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";

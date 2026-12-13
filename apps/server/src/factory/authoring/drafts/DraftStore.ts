@@ -17,7 +17,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { SaveDraftCasInput } from "../../d/ports/WorkflowDefinitionStorePort.ts";
+import type { SaveDraftCasInput } from "../registry/WorkflowDefinitionStorePort.ts";
 import { canonicalizeJsonValue, canonicalSerializeJson } from "../registry/CanonicalSerializer.ts";
 
 const isAuthoringError = Schema.is(FactoryAuthoringError);

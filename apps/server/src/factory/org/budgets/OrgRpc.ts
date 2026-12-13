@@ -11,17 +11,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort, type ProjectRoleError } from "../../c1/ports/ProjectRolePort.ts";
-import {
-  BudgetEnforcementPort,
-  type BudgetEnforcementPortError,
-} from "../../e/ports/BudgetEnforcementPort.ts";
+import { ProjectRolePort, type ProjectRoleError } from "../../roles/ProjectRolePort.ts";
+import { BudgetEnforcementPort, type BudgetEnforcementPortError } from "./BudgetEnforcementPort.ts";
 import {
   CredentialStatusPort,
   type CredentialStatusPortError,
-} from "../../e/ports/CredentialStatusPort.ts";
-import type { ERpcGateway, ERpcSession } from "../../e/ports/EGateways.ts";
-import { OrgRolePolicyPort, type OrgRolePolicyPortError } from "../../e/ports/OrgRolePolicyPort.ts";
+} from "../credentials/CredentialStatusPort.ts";
+import type { ERpcGateway, ERpcSession } from "../../ops/OpsGateways.ts";
+import { OrgRolePolicyPort, type OrgRolePolicyPortError } from "../policies/OrgRolePolicyPort.ts";
 import {
   CredentialVaultManager,
   resolveSecretMaterialRef,

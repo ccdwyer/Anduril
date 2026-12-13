@@ -14,8 +14,8 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
-import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
-import type { FRpcSession } from "../f/ports/FGateways.ts";
+import { DecisionRetrievalPort } from "./DecisionRetrievalPort.ts";
+import type { FRpcSession } from "../improvement/ImprovementGateways.ts";
 import { runOrgPolicyMigrations } from "../org/policies/OrgPolicyMigrations.ts";
 import * as OrgRolePolicyEngine from "../org/policies/OrgRolePolicyEngine.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";

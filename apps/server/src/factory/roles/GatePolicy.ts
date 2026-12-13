@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import type { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import type { ProjectRolePort } from "./ProjectRolePort.ts";
 
 export { meetsGateRole, STRICT_ROLE_STRENGTH } from "@t3tools/contracts";
 

@@ -17,17 +17,20 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort, type ProjectRoleError } from "../../c1/ports/ProjectRolePort.ts";
-import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.ts";
-import { WorkflowDefinitionStorePort } from "../../d/ports/WorkflowDefinitionStorePort.ts";
-import { OrgRolePolicyPort, type OrgRolePolicyPortError } from "../../e/ports/OrgRolePolicyPort.ts";
-import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
-import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
-import type { FRpcGateway, FRpcSession } from "../../f/ports/FGateways.ts";
-import { FailureMiningPort } from "../../f/ports/FailureMiningPort.ts";
-import { OfflineEvalPort } from "../../f/ports/OfflineEvalPort.ts";
-import { OutcomeReportPort } from "../../f/ports/OutcomeReportPort.ts";
-import { ProposalStorePort } from "../../f/ports/ProposalStorePort.ts";
+import { ProjectRolePort, type ProjectRoleError } from "../../roles/ProjectRolePort.ts";
+import { PromptTemplateStorePort } from "../../authoring/templates/PromptTemplateStorePort.ts";
+import { WorkflowDefinitionStorePort } from "../../authoring/registry/WorkflowDefinitionStorePort.ts";
+import {
+  OrgRolePolicyPort,
+  type OrgRolePolicyPortError,
+} from "../../org/policies/OrgRolePolicyPort.ts";
+import { CanaryVersionOverridePort } from "../canary/CanaryVersionOverridePort.ts";
+import { DataSplitPort } from "../splits/DataSplitPort.ts";
+import type { FRpcGateway, FRpcSession } from "../ImprovementGateways.ts";
+import { FailureMiningPort } from "../mining/FailureMiningPort.ts";
+import { OfflineEvalPort } from "../evaluation/OfflineEvalPort.ts";
+import { OutcomeReportPort } from "./OutcomeReportPort.ts";
+import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 import { DEFAULT_MIN_REQUIRED_CASES } from "../evaluation/OfflineEvaluator.ts";
 
 export type ImprovementRpcShape = Pick<

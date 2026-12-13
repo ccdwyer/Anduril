@@ -14,10 +14,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import type { C1RpcSession } from "../../c1/ports/C1Gateways.ts";
-import { CheckpointPort, type CheckpointPortError } from "../../c1/ports/CheckpointPort.ts";
+import type { C1RpcSession } from "../FleetGateways.ts";
+import { CheckpointPort, type CheckpointPortError } from "./CheckpointPort.ts";
 import { readableRequestBinding } from "../../roles/ProjectAccessGuard.ts";
-import { ProjectRolePort, type ProjectRoleError } from "../../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort, type ProjectRoleError } from "../../roles/ProjectRolePort.ts";
 
 /** C1-4 WS RPC handler implementing `FACTORY_CHECKPOINT_WS_METHODS` (`listForRequest`, `getCheckpoint`). */
 export class CheckpointRpc extends Context.Service<

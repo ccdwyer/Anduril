@@ -22,9 +22,9 @@ import * as Layer from "effect/Layer";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../../config.ts";
-import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
-import { CheckpointPort } from "../../c1/ports/CheckpointPort.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { makeFakeProjectRoleStore } from "../fakes/FakeFleetPorts.ts";
+import { CheckpointPort } from "./CheckpointPort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import { runCheckpointMigrations } from "./CheckpointMigrations.ts";
 import * as CheckpointRpc from "./CheckpointRpc.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";

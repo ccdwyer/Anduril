@@ -21,14 +21,14 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
+import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
 import * as AuditLogStore from "../../ops/audit/AuditLogStore.ts";
 import { runComplianceMigrations } from "../../ops/audit/ComplianceMigrations.ts";
-import type { C1RpcSession } from "../../c1/ports/C1Gateways.ts";
+import type { C1RpcSession } from "../FleetGateways.ts";
 import { runAuthoringMigrations } from "../../authoring/registry/AuthoringMigrations.ts";
 import * as TrustedActionRegistry from "../../authoring/registry/TrustedActionRegistry.ts";
-import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
-import { TrustedActionRegistryPort } from "../../d/ports/TrustedActionRegistryPort.ts";
+import { WorkerRegistryPort } from "../registry/WorkerRegistryPort.ts";
+import { TrustedActionRegistryPort } from "../../authoring/registry/TrustedActionRegistryPort.ts";
 import * as JobStore from "../../distributed/JobStore.ts";
 import { distributedMigration } from "../../distributed/Migration.ts";
 import { reviewMigration } from "../../distributed/ReviewMigration.ts";

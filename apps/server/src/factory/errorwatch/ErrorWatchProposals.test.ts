@@ -7,7 +7,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { ProjectRoleSession } from "../c1/ports/ProjectRolePort.ts";
+import type { ProjectRoleSession } from "../roles/ProjectRolePort.ts";
 import { runFactoryMigrations } from "../FactoryMigrations.ts";
 import { ErrorWatchDrafts, type ErrorWatchDraftRequest } from "./ErrorWatchDrafts.ts";
 import { ErrorWatchProposals, layer } from "./ErrorWatchProposals.ts";

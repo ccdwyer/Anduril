@@ -1,7 +1,7 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Opaque Redis project and client keys.
 import * as NodeCrypto from "node:crypto";
 import * as NodeRedis from "@effect/platform-node/NodeRedis";
-import type { ProjectRoleError } from "../c1/ports/ProjectRolePort.ts";
+import type { ProjectRoleError } from "../roles/ProjectRolePort.ts";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

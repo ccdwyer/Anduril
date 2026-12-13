@@ -14,9 +14,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import type { B2RpcSession } from "../../b2/ports/B2Gateways.ts";
-import { SnapshotStorePort, type SnapshotStoreError } from "../../b2/ports/SnapshotStorePort.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import type { B2RpcSession } from "../../verification/VerificationGateways.ts";
+import { SnapshotStorePort, type SnapshotStoreError } from "./SnapshotStorePort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import { ExecutionLedgerStore } from "../../execution/ExecutionLedgerStore.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 

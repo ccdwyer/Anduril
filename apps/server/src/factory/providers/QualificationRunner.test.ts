@@ -3,7 +3,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { HarnessCapabilityPolicyPort } from "../e/ports/HarnessCapabilityPolicyPort.ts";
+import { HarnessCapabilityPolicyPort } from "./HarnessCapabilityPolicyPort.ts";
 import * as HarnessCapabilityPolicy from "./HarnessCapabilityPolicy.ts";
 import { makeDefaultProviderAdapters, makeMetaMuseCodeAdapter } from "./ProviderAdapters.ts";
 import { runProviderQualMigrations } from "./ProviderQualMigrations.ts";

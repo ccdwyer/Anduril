@@ -19,8 +19,8 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { runFactoryMigrations } from "../FactoryMigrations.ts";
-import { makeFakeProjectRoleStore } from "../c1/fakes/FakeC1Ports.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as ExecutionLedgerStore from "../execution/ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import * as SteeringDecisions from "../steering/SteeringDecisions.ts";

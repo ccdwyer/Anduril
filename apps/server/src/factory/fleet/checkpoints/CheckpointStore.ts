@@ -28,9 +28,9 @@ import {
   CheckpointPort,
   CheckpointPortError,
   type RestoreCheckpointResult,
-} from "../../c1/ports/CheckpointPort.ts";
-import { LeasePort } from "../../c1/ports/LeasePort.ts";
-import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
+} from "./CheckpointPort.ts";
+import { LeasePort } from "../leases/LeasePort.ts";
+import { WorkerRegistryPort } from "../registry/WorkerRegistryPort.ts";
 import * as CheckpointRestorer from "./CheckpointRestorer.ts";
 import * as CheckpointSecretScanner from "./CheckpointSecretScanner.ts";
 

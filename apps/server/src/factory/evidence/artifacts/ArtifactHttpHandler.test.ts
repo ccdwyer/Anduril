@@ -24,11 +24,11 @@ import * as Option from "effect/Option";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../../config.ts";
-import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
-import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { makeFakeBlobStorageBackendPort } from "../../e/fakes/FakeEPorts.ts";
-import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts";
+import { ArtifactStorePort } from "./ArtifactStorePort.ts";
+import { makeFakeProjectRoleStore } from "../../fleet/fakes/FakeFleetPorts.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { makeFakeBlobStorageBackendPort } from "../../ops/fakes/FakeOpsPorts.ts";
+import { BlobStorageBackendPort } from "../../ops/storage/BlobStorageBackendPort.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { runFactoryEvidenceMigrations } from "../EvidenceMigrations.ts";
 import * as ArtifactHttpHandler from "./ArtifactHttpHandler.ts";

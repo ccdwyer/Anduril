@@ -27,10 +27,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
 import { sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
-import { makeFakeArtifactStore } from "../b2/fakes/FakeB2Ports.ts";
-import { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
-import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+import { makeFakeArtifactStore } from "../verification/fakes/FakeVerificationPorts.ts";
+import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
+import { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 import * as ExecutionLedgerStore from "../execution/ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import * as ProviderMeteredDispatcher from "../execution/ProviderMeteredDispatcher.ts";

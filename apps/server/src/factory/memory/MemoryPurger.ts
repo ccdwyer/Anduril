@@ -13,13 +13,13 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
+import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
 import {
   MemoryDeletionSubscriberPort,
   type MemoryPurgeArtifactInput,
   type MemoryPurgeDecisionInput,
   type MemoryPurgeResult,
-} from "../f/ports/MemoryDeletionSubscriberPort.ts";
+} from "./MemoryDeletionSubscriberPort.ts";
 import { DecisionMemoryStore } from "./DecisionMemoryStore.ts";
 
 const isFactoryMemoryError = Schema.is(FactoryMemoryError);

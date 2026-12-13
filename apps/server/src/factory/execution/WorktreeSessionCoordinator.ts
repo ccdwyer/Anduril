@@ -18,7 +18,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { LeasePort } from "../c1/ports/LeasePort.ts";
+import { LeasePort } from "../fleet/leases/LeasePort.ts";
 import { YoloYeetModeService } from "../ideation/YoloYeetModeService.ts";
 import { computeDirectoryBuildId } from "../plugins/verifiers/web/WebVerifierPlugin.ts";
 import {
