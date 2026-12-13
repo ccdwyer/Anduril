@@ -47,6 +47,8 @@
         "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",
+        // Started with `node scripts/factory/lv/relay/receiver.mjs` on the relay host.
+        "factory/lv/relay/receiver.mjs",
       ],
       "ignoreDependencies": ["esbuild"],
       // The `t3` npm package's files: copied into the package, never imported.
@@ -65,9 +67,51 @@
         "src/provider/testFixtures/*.mjs",
         // graphqlgen reads its config.
         "graphql.config.ts",
+        // Executed by path as a fake Codex app-server. It never ships.
+        "src/factory/execution/testkit/FakeCodexTurn.fixture.mjs",
       ],
       // The generated operations export every selection's class.
-      "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
+      "ignoreIssues": {
+        "**/*.graphql.ts": ["exports", "types", "namespaceMembers"],
+        // Implemented factory surfaces that are exported for a later mount. The
+        // code stays; only the unused-export report is suppressed.
+        "src/factory/features/FeatureDriver.ts": ["exports"], // layer
+        "src/factory/features/FeatureChildProof.ts": ["exports"], // buildRunOfChild, FeatureApprovalGateLive
+        "src/factory/features/FeatureMigrations.ts": ["exports"], // FACTORY_FEATURE_MIGRATIONS_TABLE
+        "src/factory/features/FeatureScheduler.ts": ["exports"], // runIdOf
+        "src/factory/sources/SourceIntake.ts": ["exports"], // SOURCES_OBSERVER_NAME, liveLayer
+        "src/factory/sources/SourcesMigrations.ts": ["exports"], // FACTORY_SOURCE_MIGRATIONS_TABLE
+        "src/factory/sources/fixtures/sourceFixtures.ts": ["exports"], // GITHUB_FIXTURE_KEY, SLACK_FIXTURE_KEY, signGitHub, signSlack
+        "src/factory/builder/BuilderIsolation.ts": ["exports"], // BUILDER_CLAUDE_CHECKED_VERSIONS
+        "src/factory/concurrency/ConcurrencyGate.ts": ["exports"], // OVERLAP_ADMISSION_WIRED
+        "src/factory/concurrency/ConcurrencyMigrations.ts": ["exports"], // FACTORY_CONCURRENCY_MIGRATIONS_TABLE
+        "src/factory/concurrency/ThreadCleanup.ts": ["exports"], // layerOrchestrationArchiver
+        "src/factory/distributed/ReviewRouting.ts": ["exports"], // builderRoutes
+        "src/factory/errorwatch/ErrorWatchAccess.ts": ["exports"], // NOT_PROJECT_OWNER
+        "src/factory/errorwatch/ErrorWatchDraftBoard.ts": ["exports"], // FIX_NEEDS_SPEC, revertReason
+        "src/factory/errorwatch/ErrorWatchDrafts.ts": ["exports"], // NOTE_RULE
+        "src/factory/errorwatch/ErrorWatchMigrations.ts": ["exports"], // FACTORY_ERROR_WATCH_MIGRATIONS_TABLE
+        "src/factory/execution/ExecutionRpc.ts": ["exports"], // layer
+        "src/factory/execution/WorktreeSessionCoordinator.ts": ["exports"], // WorktreeBaseRemote, layerLiveBaseRemote
+        "src/factory/ideation/IdeationPlatforms.ts": ["exports"], // choosesPlatform
+        "src/factory/ideation/IdeationRoundRunner.testSupport.ts": ["exports"], // FIXTURE, runFixtureTurn, makeFixtureTransport, PROJ_A, PROJ_B, REQUEST, ALICE
+        "src/factory/ideation/IdeationScratchWorkspaces.ts": ["exports"], // SWEEP_INTERVAL
+        "src/factory/inbox/InboxChanges.ts": ["exports"], // INBOX_TICK_WINDOW
+        "src/factory/inbox/NeedsYouInbox.ts": ["exports"], // currentDeciders
+        "src/factory/intake/core/IntakePollerScheduler.ts": ["exports"], // ALLOWED_INTAKE_SECRET_ENV_PREFIX
+        "src/factory/intake/manual/ManualPmPushPlugin.ts": ["exports"], // requiresWebVerification
+        "src/factory/liveViewing/LiveViewingRuntime.ts": ["exports"], // relayOptionsFromEnvironment
+        "src/factory/mobileDelivery/MobileArtifactStore.ts": ["exports"], // checkEasBuildEntry
+        "src/factory/mobileDelivery/MobileDeliveryMigrations.ts": ["exports"], // FACTORY_MOBILE_DELIVERY_MIGRATIONS_TABLE
+        "src/factory/mobileDelivery/MobileInstallLinks.ts": ["exports"], // MAX_INSTALL_LINK_TTL_MS
+        "src/factory/plugins/verifiers/android/AndroidEmulatorDriver.ts": ["exports"], // parseLogcatErrors, parseFocusedWindow
+        "src/factory/plugins/verifiers/android/AndroidVerifierPlugin.ts": ["exports"], // UNREADABLE_APK_PACKAGE, evaluateAndroidMarkDispositions
+        "src/factory/plugins/verifiers/ios/IosSimulatorDriver.ts": ["exports"], // parseLaunchctlAppAlive, parseLaunchctlAppPid
+        "src/factory/plugins/verifiers/ios/IosVerifierPlugin.ts": ["exports"], // UNREADABLE_APP_BUNDLE_ID, IOS_MARK_CHECK_PROVEN_ON
+        "src/factory/plugins/verifiers/web/WebVerifierPlugin.ts": ["exports"], // WEB_TEXT_CHECK_LIMITS
+        "src/factory/preview/NativeChangeDetector.ts": ["exports"], // DEFAULT_NATIVE_SCAN_LIMITS
+        "src/factory/steering/FactoryStockSendGate.ts": ["exports"], // STOCK_SEND_SETTLED, STOCK_SEND_DEFERRED
+      },
       // Keep the transitive Effect runtime pinned for standalone npm installs.
       // The Vite+ web build prerequisite.
       // Native and disk-loaded provider packages stay external to the bundle; the
@@ -110,11 +154,20 @@
         "src/r17WalkthroughMain.tsx!",
         "scripts/warm-dep-cache.ts",
         "test/fixtures/**/*.mjs",
+        // factory-oidc-callback.html loads this script by URL.
+        "public/factory-oidc-callback.js",
       ],
-      // UI component modules are copied and adapted as cohesive sets. Keep their
-      // named subcomponents even before they have callers; the file audit still
-      // reports an entire component module when nothing imports it.
-      "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
+      "ignoreIssues": {
+        // UI component modules are copied and adapted as cohesive sets. Keep their
+        // named subcomponents even before they have callers; the file audit still
+        // reports an entire component module when nothing imports it.
+        "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"],
+        // Exported for the queue panel's next reconciliation mount.
+        "src/factory/intake/WorkItemQueuePanel.tsx": ["exports"], // needsReconciliation
+        "src/factory/authoring/workflowFiles.ts": ["exports"], // MAX_WORKFLOW_BYTES
+        // Composer helpers exported for the steering controls that call them next.
+        "src/factory/steering/FactorySteeringComposer.tsx": ["exports"], // newCommandId, sendStop, reportStopOutcome
+      },
     },
     "apps/docs": {
       // The blume CLI loads its config by file name.
@@ -174,6 +227,22 @@
     "packages/*": {
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
+    },
+    "packages/contracts": {
+      "includeEntryExports": true,
+      "ignoreIssues": {
+        // Gate and delivery constants exported for the clients that enforce them next.
+        "src/factoryProjectRole.ts": ["exports"], // RELEASE_GATE_MIN_ROLE, CHAT_RELEASE_NODE_ID, CHAT_RELEASE_GATE_ID
+        "src/factoryRoles.ts": ["exports"], // CHAT_RELEASE_GATE_ID, CHAT_RELEASE_NODE_ID, RELEASE_GATE_MIN_ROLE
+        "src/factoryMobileDelivery.ts": ["exports"], // FACTORY_DELIVERY_LINK_SCHEMES
+      },
+    },
+    "packages/shared": {
+      "includeEntryExports": true,
+      "ignoreIssues": {
+        // Board status helper exported for the queue view that shows it next.
+        "src/factoryBoardStatus.ts": ["exports"], // needsReconciliation
+      },
     },
     "packages/effect-acp": {
       "includeEntryExports": true,
