@@ -186,7 +186,8 @@ const make = Effect.gen(function* () {
           message: `Empty ${entityKind} identifier in ${role}.`,
         });
       }
-      const key = `${entityKind}:${trimmed}`;
+      // Evaluation outcomes identify cases by ID alone, regardless of run or fixture kind.
+      const key = `${entityKind === "project" ? "project" : "case"}:${trimmed}`;
       const existingRole = seenRoleByEntity.get(key);
       if (existingRole !== undefined) {
         return yield* new FactoryImprovementError({
@@ -226,13 +227,13 @@ const make = Effect.gen(function* () {
           `;
           const priorRoleByEntity = new Map<string, DataSplitRole>();
           for (const row of existingAssignments) {
-            priorRoleByEntity.set(`${row.entity_kind}:${row.entity_id}`, row.role);
+            priorRoleByEntity.set(row.entity_id, row.role);
           }
 
           for (const member of members) {
             if (member.entityKind === "project") continue;
             const entityKey = `${member.entityKind}:${member.entityId}`;
-            const priorRole = priorRoleByEntity.get(entityKey);
+            const priorRole = priorRoleByEntity.get(member.entityId);
             if (priorRole !== undefined && priorRole !== member.role) {
               return yield* new FactoryImprovementError({
                 reason: "split_overlap_rejected",

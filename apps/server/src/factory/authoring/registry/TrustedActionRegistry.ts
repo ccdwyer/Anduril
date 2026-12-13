@@ -219,6 +219,7 @@ interface TrustedActionRow {
   readonly display_label: string;
   readonly description: string;
   readonly registered_at_ms: number;
+  readonly workspace_dir?: string | null;
 }
 
 const rowToDescriptor = (row: TrustedActionRow): TrustedActionDescriptor => ({
@@ -287,13 +288,9 @@ const make = Effect.fn("TrustedActionRegistry.make")(function* (
     }
 
     // S3-12: When workspaceDir is configured, hash the file on disk and refuse any caller SHA-256 mismatch.
-    if (options.workspaceDir !== undefined) {
-      yield* verifyScriptBytesOnDisk(
-        options.workspaceDir,
-        scriptRelPath,
-        input.contentSha256,
-        actionId,
-      );
+    const workspaceDir = input.workspaceDir ?? options.workspaceDir;
+    if (workspaceDir !== undefined) {
+      yield* verifyScriptBytesOnDisk(workspaceDir, scriptRelPath, input.contentSha256, actionId);
     }
 
     const registeredAtMs = yield* currentTimeMs(input.nowMs);
@@ -302,13 +299,17 @@ const make = Effect.fn("TrustedActionRegistry.make")(function* (
       .withTransaction(
         Effect.gen(function* () {
           const existingByHash = yield* sql<TrustedActionRow>`
-            SELECT action_id, content_sha256, version, script_rel_path, display_label, description, registered_at_ms
+            SELECT action_id, content_sha256, version, script_rel_path, display_label, description, registered_at_ms, workspace_dir
             FROM factory_trusted_actions
             WHERE action_id = ${actionId} AND content_sha256 = ${input.contentSha256}
           `;
           if (existingByHash[0] !== undefined) {
             const existing = existingByHash[0];
-            if (existing.version !== input.version || existing.script_rel_path !== scriptRelPath) {
+            if (
+              existing.version !== input.version ||
+              existing.script_rel_path !== scriptRelPath ||
+              (existing.workspace_dir ?? undefined) !== input.workspaceDir
+            ) {
               return yield* new FactoryAuthoringError({
                 reason: "trusted_action_mismatch",
                 message: `Trusted action ${actionId} with SHA-256 ${input.contentSha256} is already registered at version ${existing.version} (${existing.script_rel_path}).`,
@@ -331,9 +332,9 @@ const make = Effect.fn("TrustedActionRegistry.make")(function* (
 
           yield* sql`
             INSERT INTO factory_trusted_actions (
-              action_id, content_sha256, version, script_rel_path, display_label, description, registered_at_ms
+              action_id, content_sha256, version, script_rel_path, display_label, description, registered_at_ms, workspace_dir
             ) VALUES (
-              ${actionId}, ${input.contentSha256}, ${input.version}, ${scriptRelPath}, ${displayLabel}, ${description}, ${registeredAtMs}
+              ${actionId}, ${input.contentSha256}, ${input.version}, ${scriptRelPath}, ${displayLabel}, ${description}, ${registeredAtMs}, ${input.workspaceDir ?? null}
             )
           `;
 
@@ -362,7 +363,7 @@ const make = Effect.fn("TrustedActionRegistry.make")(function* (
     }
 
     const exactRows = yield* sql<TrustedActionRow>`
-      SELECT action_id, content_sha256, version, script_rel_path, display_label, description, registered_at_ms
+      SELECT action_id, content_sha256, version, script_rel_path, display_label, description, registered_at_ms, workspace_dir
       FROM factory_trusted_actions
       WHERE action_id = ${actionId} AND content_sha256 = ${contentSha256}
       LIMIT 1
@@ -370,9 +371,10 @@ const make = Effect.fn("TrustedActionRegistry.make")(function* (
 
     if (exactRows[0] !== undefined) {
       // S3-12: Re-verify on-disk script bytes before execution to detect post-registration tampering.
-      if (options.workspaceDir !== undefined) {
+      const workspaceDir = exactRows[0].workspace_dir ?? options.workspaceDir;
+      if (workspaceDir !== undefined) {
         yield* verifyScriptBytesOnDisk(
-          options.workspaceDir,
+          workspaceDir,
           exactRows[0].script_rel_path,
           exactRows[0].content_sha256,
           actionId,

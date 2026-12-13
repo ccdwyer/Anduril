@@ -128,6 +128,7 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
 );
 
 const layerWakeups = Wakeups.layer({
+  isApplicationVisible: Effect.sync(() => document.visibilityState === "visible"),
   changes: Stream.mergeAll(
     [
       Stream.callback<"application-active">((queue) =>

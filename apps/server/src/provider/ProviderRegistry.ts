@@ -63,6 +63,8 @@ export class ProviderRegistry extends Context.Service<
   ProviderRegistry,
   {
     readonly getProviders: Effect.Effect<ReadonlyArray<ServerProvider>>;
+    /** Instances whose first check has not published; their entry is a placeholder or a cached status. */
+    readonly awaitingFirstCheck?: Effect.Effect<ReadonlyArray<ProviderInstanceId>>;
 
     readonly refresh: (
       provider?: ProviderDriverKind,
@@ -1562,6 +1564,16 @@ export const layer = Layer.effect(
 
     return {
       getProviders: Ref.get(providersRef),
+      awaitingFirstCheck: instanceRegistry.listInstances.pipe(
+        Effect.flatMap((instances) =>
+          Effect.forEach(instances, (instance) =>
+            (instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)).pipe(
+              Effect.map((awaiting) => (awaiting ? [instance.instanceId] : [])),
+            ),
+          ),
+        ),
+        Effect.map((ids) => ids.flat()),
+      ),
       refresh: (provider?: ProviderDriverKind) =>
         refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshInstance: (instanceId: ProviderInstanceId) =>

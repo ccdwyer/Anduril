@@ -2,15 +2,20 @@
 import * as NodeCrypto from "node:crypto";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { isLocalLoopbackHost, isWildcardHost } from "@t3tools/shared/hostClassification";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
   OutboundSenderRegistryPort,
   type RegisteredOutboundEffectHandler,
 } from "../b2/ports/OutboundSenderRegistryPort.ts";
+import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import { type OutboundEffect, OutboundSendError } from "../steering/OutboundEffectSender.ts";
+
+import { currentVerifiedPreview } from "./CandidatePreviewTurn.ts";
 
 export const WEB_PREVIEW_EFFECT_TYPE = "preview.web" as const;
 export const DEFAULT_WEB_PREVIEW_TTL_MS = 24 * 60 * 60 * 1_000;
@@ -25,26 +30,28 @@ export function computeWebPreviewReadbackKey(effectKey: string): string {
 }
 
 /**
- * Strictly validates that a web preview URL uses `http:` or `https:` and strips any embedded
+ * Requires HTTPS outside loopback and strips embedded
  * username/password credentials before persisting or returning it.
  */
 export function sanitizeWebPreviewUrl(rawUrl: string): Effect.Effect<string, OutboundSendError> {
   return Effect.try({
     try: () => {
       const parsed = new URL(rawUrl.trim());
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        throw new Error(
-          `Preview URL "${rawUrl}" must use http: or https: (received "${parsed.protocol}").`,
-        );
+      if (
+        isWildcardHost(parsed.hostname) ||
+        (parsed.protocol !== "https:" &&
+          !(parsed.protocol === "http:" && isLocalLoopbackHost(parsed.hostname)))
+      ) {
+        throw new Error("Invalid web preview URL.");
       }
       parsed.username = "";
       parsed.password = "";
       return parsed.toString();
     },
-    catch: (cause) =>
+    catch: () =>
       new OutboundSendError({
         operation: "preview.web.invalid_url",
-        cause,
+        cause: new Error("Invalid web preview URL."),
       }),
   });
 }
@@ -60,6 +67,52 @@ export const WebPreviewEffectPayload = Schema.Struct({
   ttlMs: Schema.optional(NonNegativeInt),
 });
 export type WebPreviewEffectPayload = typeof WebPreviewEffectPayload.Type;
+
+export function computeWebPreviewEffectKey(
+  input: WebPreviewEffectPayload,
+  candidateId?: string,
+): string {
+  const identity: string[] = [
+    input.requestId,
+    input.runId,
+    input.stepId,
+    input.testedHead,
+    input.buildId,
+  ];
+  // Candidate turns already carry the candidate ID in the step. Worker steps can span rebuilds.
+  if (candidateId && !input.stepId.startsWith("preview:")) identity.push(candidateId);
+  const digest = NodeCrypto.createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+  return `${WEB_PREVIEW_EFFECT_TYPE}:${digest}`;
+}
+
+export const matchesCandidate = (
+  preview: WebPreviewEffectPayload & ({ attemptId: string } | { effectKey: string }),
+  current: Effect.Success<ReturnType<typeof currentVerifiedPreview>>,
+  revision = current?.revision,
+) => {
+  const candidateStep = preview.stepId.startsWith("preview:");
+  // Losing the execution record cannot turn a candidate-bound receipt into a legacy one.
+  if (current === null)
+    return (
+      !candidateStep &&
+      ("attemptId" in preview ||
+        preview.effectKey.split(":renew:", 1)[0] === computeWebPreviewEffectKey(preview))
+    );
+  return (
+    current !== undefined &&
+    preview.stepId ===
+      (candidateStep ? `preview:${current.manifest.candidateId}` : current.manifest.stepId) &&
+    (candidateStep ||
+      ("attemptId" in preview
+        ? preview.attemptId === current.manifest.attemptId
+        : preview.effectKey.split(":renew:", 1)[0] ===
+          computeWebPreviewEffectKey(preview, current.manifest.candidateId))) &&
+    revision === current.revision &&
+    preview.runId === current.manifest.runId &&
+    preview.testedHead === current.manifest.headSha &&
+    preview.buildId === current.manifest.buildId
+  );
+};
 
 export const WebPreviewRemoteRefPayload = Schema.Struct({
   kind: Schema.Literal("web_preview"),
@@ -183,7 +236,13 @@ function parseEffectPayload(
   effect: OutboundEffect,
 ): Effect.Effect<WebPreviewEffectPayload, OutboundSendError> {
   return Effect.try({
-    try: () => decodeWebPayload(effect.payload),
+    try: () => {
+      const payload = decodeWebPayload(effect.payload);
+      if (payload.requestId !== effect.requestId || payload.stepId !== effect.stepId) {
+        throw new Error("Preview payload does not belong to this request and step.");
+      }
+      return payload;
+    },
     catch: (cause) =>
       new OutboundSendError({
         operation: "preview.web.decode_payload",
@@ -210,12 +269,24 @@ const serializeDeploymentRef = Effect.fn("WebPreviewSender.serializeDeploymentRe
  */
 export function makeWebPreviewHandler(
   transport: WebPreviewTransport,
+  ledger?: ExecutionLedgerStore["Service"],
 ): RegisteredOutboundEffectHandler {
   return {
     effectType: WEB_PREVIEW_EFFECT_TYPE,
     capabilities: { idempotent: true, readback: true },
     send: Effect.fn("WebPreviewSender.send")(function* (effect) {
       const payload = yield* parseEffectPayload(effect);
+      if (ledger || effect.stepId.startsWith("preview:")) {
+        const current = ledger
+          ? yield* currentVerifiedPreview(ledger, effect.requestId, payload.runId).pipe(
+              Effect.mapError(
+                (cause) => new OutboundSendError({ operation: "preview.web.verify", cause }),
+              ),
+            )
+          : undefined;
+        if (!matchesCandidate({ ...payload, effectKey: effect.effectKey }, current))
+          return { _tag: "Rejected" } as const;
+      }
       const result = yield* transport.deploy({ effectKey: effect.effectKey, payload });
       if (result._tag === "Rejected") return { _tag: "Rejected" } as const;
       return {
@@ -253,7 +324,8 @@ export const registerWebPreviewSender = Effect.fn("WebPreviewSender.register")(f
   transport: WebPreviewTransport,
 ) {
   const registry = yield* OutboundSenderRegistryPort;
-  const handler = makeWebPreviewHandler(transport);
+  const ledger = Option.getOrUndefined(yield* Effect.serviceOption(ExecutionLedgerStore));
+  const handler = makeWebPreviewHandler(transport, ledger);
   yield* registry.register(handler);
   return handler;
 });

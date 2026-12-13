@@ -174,33 +174,47 @@ const findSnapshotFramePath = (
   return null;
 };
 
-const discoverReferencedBlobsAndPins = (
+export const discoverReferencedBlobsAndPins = (
   snapshotDbPath: string,
   extraBlobSha256s: ReadonlyArray<Sha256Hex>,
   extraVersionPins: ReadonlyArray<BackupVersionPin>,
 ): {
   readonly blobSources: ReadonlyMap<Sha256Hex, BackupBlobEntry["source"]>;
-  readonly snapshotRelPaths: ReadonlyMap<Sha256Hex, string>;
+  readonly snapshotRelPaths: ReadonlyMap<Sha256Hex, ReadonlyArray<string>>;
   readonly versionPins: ReadonlyArray<BackupVersionPin>;
 } => {
   const blobSources = new Map<Sha256Hex, BackupBlobEntry["source"]>();
-  const snapshotRelPaths = new Map<Sha256Hex, string>();
+  const snapshotRelPaths = new Map<Sha256Hex, Array<string>>();
   const versionPins: Array<BackupVersionPin> = [...extraVersionPins];
 
-  const db = new NodeSqlite.DatabaseSync(snapshotDbPath);
+  const db = new NodeSqlite.DatabaseSync(snapshotDbPath, { readOnly: true });
   try {
     const hasTable = (name: string): boolean =>
       db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
       undefined;
+
+    // A portable backup cannot rely on the source machine's upgrade journal or checkpoint.
+    if (
+      hasTable("factory_upgrade_journal") &&
+      db
+        .prepare(
+          "SELECT 1 FROM factory_upgrade_journal WHERE state IN ('started', 'migrating') LIMIT 1",
+        )
+        .get()
+    ) {
+      throw new Error(
+        "The database has an incomplete upgrade. Recover it before taking a new backup.",
+      );
+    }
 
     if (hasTable("factory_evidence_artifacts")) {
       const rows = db
         .prepare("SELECT DISTINCT content_sha256 FROM factory_evidence_artifacts")
         .all() as unknown as ReadonlyArray<{ readonly content_sha256: string }>;
       for (const row of rows) {
-        if (SHA256_RE.test(row.content_sha256)) {
-          blobSources.set(row.content_sha256, "artifact");
-        }
+        if (!SHA256_RE.test(row.content_sha256))
+          throw new Error("Invalid artifact digest in the database.");
+        blobSources.set(row.content_sha256, "artifact");
       }
     }
 
@@ -225,18 +239,15 @@ const discoverReferencedBlobsAndPins = (
             readonly rel_path?: string | null;
           }>);
       for (const row of rows) {
-        if (SHA256_RE.test(row.frame_sha256)) {
-          if (!blobSources.has(row.frame_sha256)) {
-            blobSources.set(row.frame_sha256, "snapshot");
-          }
-          if (
-            typeof row.rel_path === "string" &&
-            row.rel_path.trim().length > 0 &&
-            !snapshotRelPaths.has(row.frame_sha256)
-          ) {
-            snapshotRelPaths.set(row.frame_sha256, row.rel_path.trim());
-          }
+        if (!SHA256_RE.test(row.frame_sha256))
+          throw new Error("Invalid snapshot digest in the database.");
+        if (!blobSources.has(row.frame_sha256)) {
+          blobSources.set(row.frame_sha256, "snapshot");
         }
+        const paths = snapshotRelPaths.get(row.frame_sha256) ?? [];
+        if (typeof row.rel_path === "string" && row.rel_path.trim())
+          paths.push(row.rel_path.trim());
+        snapshotRelPaths.set(row.frame_sha256, paths);
       }
     }
 
@@ -285,7 +296,8 @@ const discoverReferencedBlobsAndPins = (
   }
 
   for (const sha of extraBlobSha256s) {
-    if (SHA256_RE.test(sha) && !blobSources.has(sha)) {
+    if (!SHA256_RE.test(sha)) throw new Error("Invalid extra backup digest.");
+    if (!blobSources.has(sha)) {
       blobSources.set(sha, "checkpoint");
     }
   }
@@ -330,8 +342,13 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
 
     yield* Effect.try({
       try: () => {
-        NodeFS.mkdirSync(blobsOutDir, { recursive: true });
-        NodeFS.rmSync(dbOutPath, { force: true });
+        if (!NodeFS.statSync(input.dbPath, { throwIfNoEntry: false })?.isFile())
+          throw new Error("Select an existing source database.");
+        NodeFS.mkdirSync(bundleDir, { recursive: true, mode: 0o700 });
+        if (!NodeFS.lstatSync(bundleDir).isDirectory() || NodeFS.readdirSync(bundleDir).length > 0)
+          throw new Error("Choose an empty, non-symlink directory to preserve prior backups.");
+        NodeFS.mkdirSync(blobsOutDir, { mode: 0o700 });
+        NodeFS.closeSync(NodeFS.openSync(dbOutPath, "wx", 0o600));
       },
       catch: (cause) =>
         new BackupBundleError({
@@ -343,7 +360,7 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
     // Step 1: Consistent SQLite snapshot via VACUUM INTO
     yield* Effect.try({
       try: () => {
-        const srcDb = new NodeSqlite.DatabaseSync(input.dbPath);
+        const srcDb = new NodeSqlite.DatabaseSync(input.dbPath, { readOnly: true });
         try {
           srcDb.exec("PRAGMA busy_timeout = 5000;");
           srcDb.exec(`VACUUM INTO ${sqlStringLiteral(dbOutPath)}`);
@@ -394,7 +411,8 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
     for (const sha of sortedShas) {
       const source = blobSources.get(sha)!;
       let bytes: Uint8Array | null = null;
-      let resolvedRelPath: string | undefined = snapshotRelPaths.get(sha);
+      const framePaths = snapshotRelPaths.get(sha);
+      let resolvedRelPath = framePaths?.[0];
 
       if (Option.isSome(blobBackend)) {
         const opt = yield* blobBackend.value.getBlob(sha).pipe(
@@ -423,7 +441,7 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
           bytes = NodeFS.readFileSync(evidencePath);
         }
       }
-      if (bytes === null && snapshotsDir !== undefined && source === "snapshot") {
+      if (bytes === null && snapshotsDir !== undefined && framePaths !== undefined) {
         const foundSnap = findSnapshotFramePath(snapshotsDir, sha, resolvedRelPath);
         if (foundSnap !== null) {
           bytes = NodeFS.readFileSync(foundSnap.fullPath);
@@ -458,9 +476,7 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
         sha256: sha,
         bytes: bytes.byteLength,
         source,
-        ...(source === "snapshot" && resolvedRelPath !== undefined
-          ? { relPath: resolvedRelPath }
-          : {}),
+        ...(resolvedRelPath !== undefined ? { relPath: resolvedRelPath } : {}),
       });
     }
 
@@ -478,7 +494,7 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
       vaultSha256 = sha256Bytes(vaultBytes);
       yield* Effect.try({
         try: () => {
-          const fd = NodeFS.openSync(vaultOutPath, "w", 0o600);
+          const fd = NodeFS.openSync(vaultOutPath, "wx", 0o600);
           try {
             NodeFS.writeFileSync(fd, vaultBytes);
             NodeFS.fsyncSync(fd);
@@ -518,7 +534,7 @@ const make = Effect.fn("BackupBundleCreator.make")(function* (
 
     yield* Effect.try({
       try: () => {
-        NodeFS.writeFileSync(configOutPath, configJson, "utf8");
+        NodeFS.writeFileSync(configOutPath, configJson, { flag: "wx", mode: 0o600 });
         const tmpManifest = `${manifestPath}.tmp.${process.pid}`;
         NodeFS.writeFileSync(tmpManifest, manifestJson, "utf8");
         NodeFS.renameSync(tmpManifest, manifestPath);

@@ -1,0 +1,98 @@
+import { RegistryContext } from "@effect/atom-react";
+import {
+  FactoryIntakeError,
+  type EnvironmentId,
+  type FactoryWorkItemOperation,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
+import * as Schema from "effect/Schema";
+import { useGT } from "gt-react";
+import { useContext, useState } from "react";
+
+import { Button } from "../../components/ui/button";
+import { restartIntakeWorkItem } from "./intakeRpc";
+
+const isFactoryIntakeError = Schema.is(FactoryIntakeError);
+const PULL_REQUEST_REFUSAL = "This request already has a pull request";
+const SIGN_IN_REFUSAL = "Sign in with the configured identity provider";
+
+/** The server offers this to owners only, for a build that failed to start or whose run failed. */
+export function RestartBuild({
+  environmentId,
+  operation,
+  refresh,
+  size = "compact",
+}: {
+  environmentId: EnvironmentId;
+  operation: FactoryWorkItemOperation | null | undefined;
+  refresh: () => void;
+  size?: "compact" | "sm";
+}) {
+  const gt = useGT();
+  const registry = useContext(RegistryContext);
+  const [pending, setPending] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const restartable = operation?.restartable;
+  if (!operation || !restartable) return null;
+  if (restartable === "pull_request")
+    return (
+      <p className="w-full text-xs">
+        {gt`This request already has a pull request; continue from the build review.`}
+      </p>
+    );
+  function refusal(result: AsyncResult.AsyncResult<unknown, unknown> | undefined) {
+    const error =
+      result && AsyncResult.isFailure(result)
+        ? Option.getOrNull(Cause.findErrorOption(result.cause))
+        : null;
+    if (!isFactoryIntakeError(error))
+      return gt`Check the build's latest state before trying again.`;
+    switch (error.reason) {
+      case "not_permitted":
+        return error.message.startsWith(SIGN_IN_REFUSAL)
+          ? gt`Sign in with SSO to check your project access.`
+          : gt`Only a project owner can start this build again.`;
+      case "store":
+        return gt`Intake storage or the audit log is unavailable. Nothing was restarted.`;
+      case "not_found":
+        return gt`This build no longer exists.`;
+      case "invalid_input":
+        return error.message.startsWith(PULL_REQUEST_REFUSAL)
+          ? gt`This request already has a pull request; continue from the build review.`
+          : gt`This build is no longer failed, so it was not started again. Someone may already have started it.`;
+      default:
+        return gt`Check the build's latest state before trying again.`;
+    }
+  }
+  async function restart() {
+    if (!operation) return;
+    setPending(true);
+    setRefused(null);
+    const result = await restartIntakeWorkItem(registry, environmentId, {
+      projectId: operation.projectId,
+      workItemId: operation.workItemId,
+    }).catch(() => undefined);
+    setPending(false);
+    if (!result || !AsyncResult.isSuccess(result)) setRefused(refusal(result));
+    refresh();
+  }
+  return (
+    <>
+      <Button type="button" size={size} disabled={pending} onClick={() => void restart()}>
+        {gt`Try starting again`}
+      </Button>
+      {restartable === "run" && (
+        <p className="w-full text-xs">
+          {gt`Starts a new run of the same approved request. This may incur charges.`}
+        </p>
+      )}
+      {refused && (
+        <p className="w-full text-xs" role="alert">
+          {refused}
+        </p>
+      )}
+    </>
+  );
+}

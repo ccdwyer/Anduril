@@ -7,14 +7,23 @@ import type {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
+import {
+  AlertDialog,
+  AlertDialogPopup,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogClose,
+} from "../../components/ui/alert-dialog";
 import { Button } from "../../components/ui/button";
 import { toastManager } from "../../components/ui/toast";
 import { currentStopHold, holdingStops } from "./factoryComposerModel";
 import type { FactoryComposerConnection } from "./FactoryComposerSlot";
 import { stoppedText, WithdrawUnconfirmedText } from "./FactorySteeringComposerView";
-import { newCommandId, refusalText, reportStopOutcome, sendStop } from "./FactorySteeringComposer";
+import { refusalText, useStopCommand } from "./FactorySteeringComposer";
 import { SteeringRefusal } from "./steeringConnection";
 import { dispatchSteeringSend } from "./steeringDispatch";
 import { presentSteeringCommand, type SteeringOutboxEntry } from "./steeringCommandView";
@@ -54,7 +63,10 @@ export function FactoryStopHolds(props: {
 }) {
   const gt = useGT();
   const { connection } = props;
-  const { stopHolds, failedStops } = connection.snapshot;
+  const canStop = connection.author !== null && connection.snapshot.canStop !== false;
+  const stop = useStopCommand(props.environmentId, props.requestId, connection);
+  const { stopHolds, failedStops, controlMode, controlReason, controlSetAtMs, liftIncomplete } =
+    connection.snapshot;
   const key = steeringOutboxKey(props.environmentId, props.requestId);
   const outbox = useSteeringOutboxStore(selectSteeringOutbox(key));
   const updateOutbox = useSteeringOutboxStore((store) => store.update);
@@ -88,12 +100,21 @@ export function FactoryStopHolds(props: {
   }, [active, key, records]);
   // Fable 04:47 UTC: parked corrections (S9), and under the stock composer corrections blocked on
   // the stopped step (S1), are listed here so they keep their actions with either composer.
-  const parked = outbox.filter((entry) => entry.transport === "parked");
+  const parked = outbox.filter(
+    (entry) => entry.transport === "parked" && entry.send.author === connection.author,
+  );
   const blocked = active
     ? []
     : outbox.filter((entry) => {
         const headline = presentSteeringCommand(entry).headline;
         return headline.kind === "blocked" && headline.reason === "step_stopped";
+      });
+  // Only the server can settle a tool wait. A local clock passing its deadline is not proof.
+  const expired = active
+    ? []
+    : outbox.filter((entry) => {
+        const headline = presentSteeringCommand(entry).headline;
+        return headline.kind === "blocked" && headline.reason === "tool_wait_deadline";
       });
   // Fable 05:48 UTC (observation b): under the stock composer, corrections a Stop caught on their
   // way to the agent are listed with their step's Stop, so the stock notice is not all the PM sees.
@@ -109,7 +130,9 @@ export function FactoryStopHolds(props: {
     stopHolds.length === 0 &&
     failedStops.length === 0 &&
     parked.length === 0 &&
-    blocked.length === 0
+    blocked.length === 0 &&
+    expired.length === 0 &&
+    (active || (controlMode === "open" && liftIncomplete === null))
   ) {
     return null;
   }
@@ -124,28 +147,6 @@ export function FactoryStopHolds(props: {
           ? error.message
           : String(error),
     });
-
-  const release = (stopCommandId: CommandId) =>
-    void connection.transport.releaseStop(stopCommandId).then((outcome) => {
-      // Released, now or already: the hold's new state arrives with the composer state.
-      if (outcome === "released" || outcome === "already_released") return;
-      toastManager.add({
-        type: "error",
-        title: gt`Nothing was released`,
-        description:
-          outcome === "stale"
-            ? gt`A newer Stop holds this step now. Release that one instead.`
-            : gt`The factory has no Stop to release here.`,
-      });
-    }, failed);
-
-  // A failed Stop is listed under its own id, so Stop again is always a new Stop (Steering H4).
-  const stopAgain = (failedStop: SteeringFailedStopView) =>
-    void sendStop(connection.transport, {
-      commandId: newCommandId(),
-      requestId: props.requestId,
-      stepId: failedStop.stepId,
-    }).then((result) => reportStopOutcome(result, gt), failed);
 
   const discard = (commandId: CommandId) =>
     updateOutbox(key, (current) => discardSteeringSend(current, commandId));
@@ -192,12 +193,36 @@ export function FactoryStopHolds(props: {
     );
   };
 
+  const hasStops = stopHolds.length + failedStops.length + parked.length + blocked.length > 0;
+  const heading = hasStops
+    ? gt`Stopped steps`
+    : expired.length > 0
+      ? gt`Blocked corrections`
+      : gt`Factory controls`;
+  const restriction =
+    controlMode === "freeze"
+      ? gt`Factory frozen. Open turns can finish. New turns wait until a global operator lifts the freeze, or the environment owner where project roles are off.`
+      : controlMode === "drain"
+        ? gt`Factory draining. Existing requests can continue. New requests cannot start.`
+        : null;
+
   return (
     <section
-      aria-label={gt`Stopped steps`}
+      aria-label={heading}
       className="mb-2 space-y-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs wrap-anywhere"
     >
-      <p className="font-medium">{gt`Stopped steps`}</p>
+      <p className="font-medium">{heading}</p>
+      {!active && restriction !== null ? (
+        <div role="status" className="border-l-2 border-warning pl-2">
+          <p className="font-medium">{restriction}</p>
+          {controlReason !== null && controlSetAtMs !== null ? (
+            <p className="text-muted-foreground">{gt`Since ${{ time: connection.formatServerDateTime(controlSetAtMs) }}: ${{ reason: controlReason }}`}</p>
+          ) : null}
+        </div>
+      ) : null}
+      {!active && liftIncomplete !== null && controlMode !== "freeze" ? (
+        <p role="status">{gt`Recovery is still in progress. Corrections waiting: ${{ sends: liftIncomplete.sends }}. Continuations waiting: ${{ count: liftIncomplete.continuations }}. The factory will retry automatically.`}</p>
+      ) : null}
       {failedStops.length === 0 ? null : (
         <ul aria-label={gt`Stops that did not take`} className="space-y-2">
           {failedStops.map((failedStop) => (
@@ -208,12 +233,12 @@ export function FactoryStopHolds(props: {
             >
               <p className="font-medium">{failedStop.label}</p>
               <FailedStopText failedStop={failedStop} format={connection.formatServerDateTime} />
-              {connection.author === null ? null : (
+              {!canStop ? null : (
                 <Button
                   className="mt-1"
                   size="xs"
                   variant="outline"
-                  onClick={() => stopAgain(failedStop)}
+                  onClick={() => void stop(failedStop.stepId).catch(failed)}
                 >
                   {gt`Stop again`}
                 </Button>
@@ -229,14 +254,30 @@ export function FactoryStopHolds(props: {
             <StopHoldText
               hold={hold}
               author={connection.author}
+              frozen={controlMode === "freeze"}
               format={connection.formatServerDateTime}
             />
-            {connection.author === null || hold.state === "released" ? null : (
+            {connection.author === null ||
+            hold.state === "released" ||
+            (!canStop && !hold.canEscalate) ? null : (
               <div className="mt-1 flex flex-wrap gap-1.5">
-                <Button size="xs" variant="outline" onClick={() => release(hold.commandId)}>
-                  {gt`Let this step run again`}
-                </Button>
-                {hold.state === "not_holding" && hold.escalation === null ? (
+                {canStop ? (
+                  <ReleaseStop
+                    key={JSON.stringify([
+                      key,
+                      connection.author,
+                      controlMode,
+                      hold.state,
+                      hold.runLive,
+                    ])}
+                    hold={hold}
+                    connection={connection}
+                    restriction={restriction}
+                  />
+                ) : null}
+                {hold.state === "not_holding" &&
+                hold.escalation === null &&
+                (hold.canEscalate ?? canStop) ? (
                   <Button
                     size="xs"
                     variant="outline"
@@ -260,8 +301,14 @@ export function FactoryStopHolds(props: {
           </li>
         ))}
       </ul>
-      {parked.length + blocked.length === 0 ? null : (
+      {parked.length + blocked.length + expired.length === 0 ? null : (
         <ul aria-label={gt`Corrections not sent`} className="space-y-2">
+          {expired.map(({ send, targetLabel }) => (
+            <li key={send.commandId} data-command-id={send.commandId}>
+              <p className="truncate">{gt`To ${{ label: targetLabel }}: ${{ content: send.content }}`}</p>
+              <p role="status">{gt`Not sent. The wait for a running tool expired. Review the step before sending this correction again.`}</p>
+            </li>
+          ))}
           {blocked.map((entry) => {
             const { commandId } = entry.send;
             const label = entry.targetLabel;
@@ -269,7 +316,11 @@ export function FactoryStopHolds(props: {
             return (
               <li key={commandId} data-command-id={commandId} data-testid="factory-blocked-send">
                 <p className="truncate">{gt`To ${{ label }}: ${{ content }}`}</p>
-                <p className="font-medium">{gt`Blocked, not sent: the step is stopped`}</p>
+                <p className="font-medium">
+                  {currentStopHold(stopHolds, entry.send.target.stepId) === null
+                    ? gt`The step was stopped. This correction was blocked and will not be sent automatically.`
+                    : gt`Blocked, not sent: the step is stopped`}
+                </p>
                 {entry.withdrawUnconfirmed ? <WithdrawUnconfirmedText /> : null}
                 {connection.author === null ? null : (
                   <Button
@@ -296,23 +347,25 @@ export function FactoryStopHolds(props: {
                 {entry.withdrawUnconfirmed ? <WithdrawUnconfirmedText /> : null}
                 {connection.author === null ? null : (
                   <div className="mt-1 flex flex-wrap gap-1.5">
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      // A withdrawal under way settles the row first (Sol S2).
-                      disabled={entry.withdrawing !== undefined}
-                      onClick={() => {
-                        // The same command id, naming the Stop holding the step now, if any.
-                        updateOutbox(key, (current) =>
-                          sendParkedSteering(current, commandId, hold?.commandId ?? null),
-                        );
-                        dispatchSteeringSend(key, commandId, connection.transport.send);
-                      }}
-                    >
-                      {hold === null
-                        ? gt`Send it anyway`
-                        : gt`Send it anyway and let the step run again`}
-                    </Button>
+                    {hold !== null && !canStop ? null : (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        // A withdrawal under way settles the row first (Sol S2).
+                        disabled={entry.withdrawing !== undefined}
+                        onClick={() => {
+                          // The same command id, naming the Stop holding the step now, if any.
+                          updateOutbox(key, (current) =>
+                            sendParkedSteering(current, commandId, hold?.commandId ?? null),
+                          );
+                          dispatchSteeringSend(key, commandId, connection.transport.send);
+                        }}
+                      >
+                        {hold === null
+                          ? gt`Send it anyway`
+                          : gt`Send it anyway and let the step run again`}
+                      </Button>
+                    )}
                     <Button
                       size="xs"
                       variant="outline"
@@ -402,6 +455,7 @@ function FailedStopText(props: {
 function StopHoldText(props: {
   readonly hold: SteeringStopHoldView;
   readonly author: string | null;
+  readonly frozen: boolean;
   readonly format: (serverMs: number) => string;
 }) {
   const gt = useGT();
@@ -468,7 +522,7 @@ function StopHoldText(props: {
     });
   }
   return (
-    <div className="text-muted-foreground" data-testid="factory-stop-hold">
+    <div role="status" className="text-muted-foreground" data-testid="factory-stop-hold">
       {lines.map((line) => (
         <p key={line.key}>{line.text}</p>
       ))}
@@ -478,10 +532,23 @@ function StopHoldText(props: {
 
 function releasedText(
   released: NonNullable<SteeringStopHoldView["released"]>,
-  props: { readonly author: string | null; readonly format: (serverMs: number) => string },
+  props: {
+    readonly author: string | null;
+    readonly frozen: boolean;
+    readonly format: (serverMs: number) => string;
+  },
   gt: Translate,
 ): string {
   const time = props.format(released.atMs);
+  if (props.frozen) {
+    const who =
+      released.by === props.author
+        ? gt`you`
+        : released.by === ENVIRONMENT_OWNER
+          ? gt`the project owner`
+          : released.by;
+    return gt`Released by ${{ who }} at ${{ time }}. New turns still wait for the freeze to lift.`;
+  }
   if (released.by === props.author) {
     return gt`Released by you at ${{ time }}; the step can run again`;
   }
@@ -490,4 +557,81 @@ function releasedText(
   }
   const who = released.by;
   return gt`Released by ${{ who }} at ${{ time }}; the step can run again`;
+}
+
+function ReleaseStop({
+  hold,
+  connection,
+  restriction,
+}: {
+  readonly hold: SteeringStopHoldView;
+  readonly connection: FactoryComposerConnection;
+  readonly restriction: string | null;
+}) {
+  const gt = useGT();
+  const [review, setReview] = useState(false);
+  const [state, setState] = useState<"ready" | "pending" | "waiting" | "stale" | "unknown">(
+    "ready",
+  );
+  const release = async () => {
+    setReview(false);
+    setState("pending");
+    try {
+      const result = await connection.transport.releaseStop(hold.commandId);
+      setState(result === "released" || result === "already_released" ? "waiting" : "stale");
+    } catch (error) {
+      setState("unknown");
+      if (isSteeringRefusal(error))
+        toastManager.add({
+          type: "error",
+          title: gt`Release not confirmed`,
+          description: refusalText(error.reason, gt),
+        });
+    }
+  };
+  return (
+    <>
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={state !== "ready" && state !== "unknown"}
+        onClick={() => setReview(true)}
+      >
+        {connection.snapshot.controlMode === "freeze"
+          ? gt`Review step release`
+          : gt`Let this step run again`}
+      </Button>
+      {state === "ready" ? null : (
+        <p role="status" className="basis-full text-muted-foreground">
+          {state === "pending"
+            ? gt`Requesting release…`
+            : state === "waiting"
+              ? gt`Release accepted. Waiting for the latest step status.`
+              : state === "stale"
+                ? gt`This Stop is no longer current. Refresh and review the latest Stop before releasing it.`
+                : gt`Release not confirmed. Check the latest step status before retrying.`}
+        </p>
+      )}
+      <AlertDialog open={review} onOpenChange={setReview}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{gt`Release the Stop on ${{ label: hold.label }}?`}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {gt`This removes the block on future work. It starts no run and sends no parked correction.`}
+              {hold.runLive ? (
+                <> {gt`A stop request already in flight can still interrupt the current run.`}</>
+              ) : null}
+              {restriction !== null ? <> {restriction}</> : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose
+              render={<Button variant="outline" type="button" />}
+            >{gt`Keep Stop`}</AlertDialogClose>
+            <Button type="button" onClick={() => void release()}>{gt`Release Stop`}</Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+    </>
+  );
 }

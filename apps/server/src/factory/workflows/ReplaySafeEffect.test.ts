@@ -12,9 +12,12 @@ import {
   SteeringAuthorId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as FactoryDrainControl from "../steering/FactoryDrainControl.ts";
 import * as OutboundDispatcher from "../steering/OutboundDispatcher.ts";
@@ -36,7 +39,7 @@ const defaultFence: OutboundDispatcher.OutboundFence = {
   turnEpoch: FactoryTurnEpoch.make(1),
 };
 
-const makeEnv = () => {
+const makeEnv = (beforeSend: Effect.Effect<void> = Effect.void) => {
   let sendCount = 0;
   const sentKeys: Array<string> = [];
 
@@ -45,7 +48,8 @@ const makeEnv = () => {
     OutboundEffectSender.OutboundEffectSender.of({
       capabilities: () => ({ readback: false, idempotent: true }),
       send: (effect) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
+          yield* beforeSend;
           sendCount += 1;
           sentKeys.push(effect.effectKey);
           return { _tag: "Confirmed" as const, remoteRef: `remote:${sendCount}` };
@@ -79,6 +83,46 @@ const makeEnv = () => {
 };
 
 describe("ReplaySafeEffect (C2-12)", () => {
+  it.effect(
+    "reports an in-flight send as a duplicate when recovery loses the dispatch race",
+    () => {
+      const started = Deferred.makeUnsafe<void>();
+      const release = Deferred.makeUnsafe<void>();
+      const env = makeEnv(
+        Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      );
+      const input = {
+        runId: FactoryRunId.make("run:concurrent"),
+        requestId,
+        stepId,
+        attemptId,
+        attemptIntentRevision: intentRevision,
+        logicalEffectName: "preview_publish",
+        effectType: "web_preview_publish",
+        fence: defaultFence,
+        payload: { build: 1 },
+      };
+
+      return Effect.gen(function* () {
+        const replay = yield* ReplaySafeEffect.ReplaySafeEffect;
+        const first = yield* replay.executeEffect(input).pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        const duplicate = yield* replay.executeEffect(input);
+        yield* Deferred.succeed(release, undefined);
+        const original = yield* Fiber.join(first);
+        assert.strictEqual(original._tag, "Dispatched");
+        assert.deepStrictEqual(duplicate, {
+          _tag: "ReplayedDuplicate",
+          effectKey: original.effectKey,
+          newClaimsCreated: 0,
+          existingState: "claimed",
+          remoteRef: null,
+        });
+        assert.strictEqual(env.getSendCount(), 1);
+      }).pipe(Effect.provide(env.layer));
+    },
+  );
+
   it.effect(
     "builds exact composite effect keys and proves full replay across parent, child Call, and detached Send Task creates 0 second claims",
     () => {
@@ -168,43 +212,73 @@ describe("ReplaySafeEffect (C2-12)", () => {
     },
   );
 
-  it.effect(
-    "detects key conflicts when replaying the same composite key with mutated payload",
-    () => {
-      const env = makeEnv();
-      const runId = FactoryRunId.make("run:conflict-1");
+  it.effect("rejects changed payloads and revision drift even after lifting a freeze", () => {
+    const env = makeEnv();
+    const runId = FactoryRunId.make("run:conflict-1");
 
-      return Effect.gen(function* () {
-        const replay = yield* ReplaySafeEffect.ReplaySafeEffect;
+    return Effect.gen(function* () {
+      const replay = yield* ReplaySafeEffect.ReplaySafeEffect;
 
-        const first = yield* replay.executeEffect({
-          runId,
-          requestId,
-          stepId,
-          attemptId,
-          attemptIntentRevision: intentRevision,
-          logicalEffectName: "preview_publish",
-          effectType: "web_preview_publish",
-          fence: defaultFence,
-          payload: { build: 1 },
-        });
-        assert.strictEqual(first._tag, "Dispatched");
+      const input = {
+        runId,
+        requestId,
+        stepId,
+        attemptId,
+        attemptIntentRevision: intentRevision,
+        logicalEffectName: "preview_publish",
+        effectType: "web_preview_publish",
+        fence: defaultFence,
+        payload: { build: 1 },
+      };
+      const invalid = yield* Effect.flip(
+        replay.executeEffect({ ...input, payload: { build: NaN } }),
+      );
+      assert.strictEqual(invalid.reason, "invalid_input");
+      const badName = yield* Effect.flip(
+        replay.executeEffect({ ...input, logicalEffectName: "publish-\ud800" }),
+      );
+      assert.strictEqual(badName.reason, "invalid_input");
+      const badRun = yield* Effect.flip(replay.inspectRunClaims([FactoryRunId.make("run:\ud800")]));
+      assert.strictEqual(badRun.reason, "invalid_input");
+      assert.strictEqual(env.getSendCount(), 0);
+      assert.strictEqual((yield* replay.inspectRunClaims([runId])).totalRows, 0);
+      const first = yield* replay.executeEffect(input);
+      assert.strictEqual(first._tag, "Dispatched");
 
-        const conflict = yield* Effect.exit(
-          replay.executeEffect({
-            runId,
-            requestId,
-            stepId,
-            attemptId,
-            attemptIntentRevision: intentRevision,
-            logicalEffectName: "preview_publish",
-            effectType: "web_preview_publish",
-            fence: defaultFence,
-            payload: { build: 2 },
-          }),
-        );
-        assert.isTrue(Exit.isFailure(conflict));
-      }).pipe(Effect.provide(env.layer));
-    },
-  );
+      const conflict = yield* Effect.exit(
+        replay.executeEffect({ ...input, payload: { build: 2 } }),
+      );
+      assert.isTrue(Exit.isFailure(conflict));
+      const changedRevision = {
+        ...input,
+        attemptIntentRevision: FactoryIntentRevision.make(1),
+      };
+      const control = yield* FactoryDrainControl.FactoryDrainControl;
+      const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+      yield* control.set({ mode: "freeze", setBy: pm, role: "owner", reason: "drill" });
+      const held = yield* replay.executeEffect(changedRevision);
+      yield* control.set({ mode: "open", setBy: pm, role: "owner", reason: "drill" });
+      assert.deepStrictEqual(yield* dispatcher.releaseFrozen(), [
+        { effectKey: held.effectKey, outcome: { _tag: "Refused", reason: "stale_intent" } },
+      ]);
+
+      const mismatched = yield* replay.executeEffect(changedRevision);
+      assert.strictEqual(env.getSendCount(), 1);
+      assert.strictEqual(mismatched._tag, "Refused");
+      if (mismatched._tag === "Refused") assert.strictEqual(mismatched.reason, "stale_intent");
+      assert.strictEqual((yield* replay.inspectRunClaims([runId])).totalClaims, 1);
+
+      yield* control.set({ mode: "freeze", setBy: pm, role: "owner", reason: "drill" });
+      const next = {
+        ...input,
+        logicalEffectName: "review_publish",
+        readbackKey: "review-42",
+      };
+      const frozen = yield* replay.executeEffect(next);
+      yield* control.set({ mode: "open", setBy: pm, role: "owner", reason: "drill" });
+      yield* dispatcher.releaseFrozen();
+      const released = Option.getOrThrow(yield* dispatcher.getEffect(frozen.effectKey));
+      assert.strictEqual(released.readbackKey, next.readbackKey);
+    }).pipe(Effect.provide(env.layer));
+  });
 });

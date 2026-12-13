@@ -169,6 +169,43 @@ describe("WorkflowValidator (D-5)", () => {
     }),
   );
 
+  it.effect.each(["ideation:review", "ideation-review"])(
+    "reserves the ideation: prefix for ideation leases (%s)",
+    (raw) =>
+      Effect.gen(function* () {
+        const { registry, layer } = makeValidatorLayer();
+        yield* registry.service.register({
+          actionId: SIGN_ACTION,
+          version: 1,
+          scriptRelPath: "scripts/trusted/sign.ts",
+          contentSha256: GOOD_SHA,
+          displayLabel: "Sign Release Script",
+        });
+        const definition = JSON.parse(
+          JSON.stringify(makeValidWorkflow()).replaceAll('"n-step"', JSON.stringify(raw)),
+        ) as WorkflowDefinitionV1;
+        const result = yield* WorkflowValidatorPort.pipe(
+          Effect.flatMap((v) =>
+            v.validate({ definition, actorPermissions: ["author_workflow", "publish_workflow"] }),
+          ),
+          Effect.provide(layer),
+        );
+        assert.deepStrictEqual(
+          result.issues,
+          raw.startsWith("ideation:")
+            ? [
+                {
+                  severity: "error",
+                  code: "invalid_node_config",
+                  nodeId: nodeId(raw),
+                  message: 'Step ids cannot start with "ideation:". That prefix is reserved.',
+                },
+              ]
+            : [],
+        );
+      }),
+  );
+
   it.effect("rejects unbounded fanout (maxBranches > 32, maxConcurrency > 16, missing join)", () =>
     Effect.gen(function* () {
       const { registry, layer } = makeValidatorLayer();
@@ -306,7 +343,9 @@ describe("WorkflowValidator (D-5)", () => {
         const codes = new Set(result.issues.map((i) => i.code));
         assert.isTrue(codes.has("duplicate_node_id"));
         assert.isTrue(codes.has("unreachable_node"));
-        assert.isTrue(codes.has("cycle_detected"));
+        assert.isTrue(
+          result.issues.some((i) => i.code === "cycle_detected" && i.edgeId === cycleEdge.edgeId),
+        );
         assert.isTrue(codes.has("dangling_edge_ref"));
 
         // Missing entryNodeId
@@ -589,7 +628,10 @@ describe("WorkflowValidator (D-5)", () => {
         };
         const cycleRes = yield* validate(defaultTargetCycle);
         assert.isFalse(cycleRes.valid);
-        assert.isTrue(cycleRes.issues.some((i) => i.code === "cycle_detected"));
+        const defaultCycle = cycleRes.issues.find((i) => i.code === "cycle_detected");
+        assert.isDefined(defaultCycle);
+        assert.isUndefined(defaultCycle.edgeId);
+        assert.include(defaultCycle.message, "defaultEdgeTarget");
 
         // 2. S3-10: defaultEdgeTarget skipping a mandatory approval_gate fails with approval_gate_removal_forbidden
         const gatedBase: WorkflowDefinitionV1 = {
@@ -625,6 +667,23 @@ describe("WorkflowValidator (D-5)", () => {
           ],
           layout: {},
         };
+        const invalidRoutes = yield* validate({
+          ...gatedBase,
+          edges: [
+            { ...gatedBase.edges[0]!, condition: "true" },
+            { ...gatedBase.edges[0]!, edgeId: "duplicate", condition: "true" },
+            { ...gatedBase.edges[0]!, edgeId: "malformed", condition: "input.ok ===" },
+            { ...gatedBase.edges[1]!, condition: "false" },
+          ],
+        });
+        assert.isFalse(invalidRoutes.valid);
+        for (const id of ["duplicate", "malformed", "e-2"]) {
+          assert.isTrue(
+            invalidRoutes.issues.some(
+              (issue) => issue.edgeId === id && issue.code === "invalid_node_config",
+            ),
+          );
+        }
         const defaultBypassCand: WorkflowDefinitionV1 = {
           ...gatedBase,
           nodes: gatedBase.nodes.map((n) =>

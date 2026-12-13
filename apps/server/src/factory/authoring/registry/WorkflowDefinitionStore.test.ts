@@ -82,6 +82,113 @@ const makeTestLayer = () => {
 };
 
 describe("WorkflowDefinitionStore (D-1 / D-9)", () => {
+  it.effect("never rewrites the identity or version of a reviewed draft when publishing", () =>
+    Effect.gen(function* () {
+      yield* runAuthoringMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* WorkflowDefinitionStore;
+      const draft = yield* store.saveDraftCas({
+        projectId: PROJECT_A,
+        draftId: WorkflowDraftId.make("reviewed"),
+        expectedBaseVersion: 0,
+        definition: makeWorkflow(),
+        authorId: OWNER,
+      });
+      // Simulate a legacy version or damaged draft row before review.
+      for (const definition of [
+        makeWorkflow({ version: 2 }),
+        makeWorkflow({ projectId: ProjectId.make("another-project") }),
+        makeWorkflow({ workflowId: WorkflowDefId.make("another-workflow") }),
+      ]) {
+        yield* sql`UPDATE factory_workflow_drafts
+          SET definition_json = ${canonicalSerializeJson(definition)}
+          WHERE project_id = ${PROJECT_A} AND draft_id = ${draft.draftId}`;
+        const result = yield* Effect.result(
+          store.publishDraft({
+            projectId: PROJECT_A,
+            draftId: draft.draftId,
+            expectedBaseVersion: 0,
+            expectedDraftRevision: draft.draftRevision,
+            expectedCanonicalSha256: canonicalDefinitionSha256(definition),
+            authorId: OWNER,
+          }),
+        );
+        assert.strictEqual(result._tag, "Failure", "Published a different digest than reviewed");
+        if (definition.version === 1) {
+          assert.strictEqual(
+            (yield* Effect.flip(store.getDraft(PROJECT_A, draft.draftId))).reason,
+            "store",
+          );
+          assert.strictEqual((yield* Effect.flip(store.listDrafts(PROJECT_A))).reason, "store");
+        }
+      }
+      assert.isEmpty(yield* store.listVersions(PROJECT_A));
+      assert.isEmpty(yield* store.listPointerAudit(PROJECT_A, WF_RELEASE));
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect(
+    "refuses to activate inconsistent stored versions and retains the previous pointer",
+    () =>
+      Effect.gen(function* () {
+        yield* runAuthoringMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* WorkflowDefinitionStore;
+        const draft = yield* store.saveDraftCas({
+          projectId: PROJECT_A,
+          draftId: WorkflowDraftId.make("active"),
+          expectedBaseVersion: 0,
+          definition: makeWorkflow(),
+          authorId: OWNER,
+        });
+        const active = yield* store.publishDraft({
+          projectId: PROJECT_A,
+          draftId: draft.draftId,
+          expectedBaseVersion: 0,
+          authorId: OWNER,
+        });
+        // Simulate damaged storage. The public writer always derives these columns together.
+        for (const [version, definition] of [
+          [2, makeWorkflow({ version: 2 })],
+          [3, makeWorkflow({ version: 3, projectId: ProjectId.make("another-project") })],
+          [4, makeWorkflow({ version: 4, workflowId: WorkflowDefId.make("another-workflow") })],
+          [5, makeWorkflow({ version: 6 })],
+        ] as const) {
+          const digest =
+            version === 2 ? active.canonicalSha256 : canonicalDefinitionSha256(definition);
+          yield* sql`
+          INSERT INTO factory_workflow_definitions (
+            project_id, workflow_id, version, name, canonical_json, canonical_sha256,
+            node_ids_json, published_by, published_at_ms
+          ) VALUES (
+            ${PROJECT_A}, ${WF_RELEASE}, ${version}, 'Release Pipeline', ${canonicalSerializeJson(definition)}, ${digest},
+            '["n-refine","n-build"]', ${OWNER}, 1000
+          )
+        `;
+          const result = yield* Effect.result(
+            store.rollbackPointer({
+              projectId: PROJECT_A,
+              workflowId: WF_RELEASE,
+              expectedActiveVersion: 1,
+              targetVersion: version,
+              reason: "Review restored version",
+              authorId: OWNER,
+            }),
+          );
+          assert.strictEqual(result._tag, "Failure", "An inconsistent stored graph became active");
+          assert.strictEqual(
+            (yield* Effect.flip(store.getVersion(PROJECT_A, WF_RELEASE, version))).reason,
+            "store",
+          );
+          assert.deepStrictEqual(
+            Option.getOrNull(yield* store.getPublished(PROJECT_A, WF_RELEASE)),
+            active,
+          );
+        }
+        assert.lengthOf(yield* store.listPointerAudit(PROJECT_A, WF_RELEASE), 1);
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
+
   it.effect(
     "enforces immutable published versions, atomic v2 publish, rollback pointers leaving v1 intact, and lossless export",
     () =>
@@ -159,13 +266,17 @@ describe("WorkflowDefinitionStore (D-1 / D-9)", () => {
         }
 
         // Rollback pointer to v1; v2 row stays intact and audit log records both publish & rollback
-        const rollback = yield* port.rollbackPointer({
+        const reviewedRollback = {
           projectId: PROJECT_A,
           workflowId: WF_RELEASE,
+          expectedActiveVersion: 2,
           targetVersion: 1,
           reason: "v2 regression in canary",
           authorId: OWNER,
-        });
+        };
+        const rollback = yield* port.rollbackPointer(reviewedRollback);
+        const stale = yield* Effect.flip(port.rollbackPointer(reviewedRollback));
+        assert.strictEqual(stale.reason, "active_version_conflict");
         assert.strictEqual(rollback.previousVersion, 2);
         assert.strictEqual(rollback.active.definition.version, 1);
         assert.isTrue(rollback.active.isActive);

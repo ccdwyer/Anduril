@@ -43,6 +43,7 @@ vi.mock(import("../fleet/fleetRpc"), async (original) => ({
   ...(await original()),
   factoryRolesEnvironment: {
     whoami: () => ({ __kind: "whoami" }) as never,
+    listProjectMembers: () => ({ __kind: "members" }) as never,
   } as never,
 }));
 
@@ -50,7 +51,7 @@ const ENV_ID = EnvironmentId.make("env:e-slot");
 const PROJECT_ID = ProjectId.make("project-alpha");
 
 describe("FactoryESlot (Wave 2 integration)", () => {
-  it("returns null with zero org/provider RPC queries when explicit actorRoles are non-operator", async () => {
+  it("offers only lazy member settings with zero org/provider RPC queries for non-operators", async () => {
     const nonOperatorCases: ReadonlyArray<ReadonlyArray<FactoryProjectRole>> = [
       [],
       ["pm"],
@@ -76,6 +77,7 @@ describe("FactoryESlot (Wave 2 integration)", () => {
         screen.container.querySelector('[data-testid="compatibility-matrix-panel"]'),
       ).toBeNull();
       expect(queryTracker.calls).toBe(0);
+      expect(!!screen.getByText("My setup agent and usage").query()).toBe(actorRoles.length > 0);
     }
   });
 
@@ -119,6 +121,9 @@ describe("FactoryESlot (Wave 2 integration)", () => {
 
       await expect.element(screen.getByTestId("factory-e-slot")).toBeVisible();
       await expect.element(screen.getByTestId("factory-org-operator-panels")).toBeVisible();
+      // The wide matrix stays closed in the request chat until the operator opens it.
+      expect(screen.getByTestId("compatibility-matrix-panel").query()).toBeNull();
+      await userEvent.click(screen.getByTestId("factory-compat-toggle"));
       await expect.element(screen.getByTestId("compatibility-matrix-panel")).toBeVisible();
       expect(queryTracker.calls).toBeGreaterThan(0);
 

@@ -4,56 +4,37 @@ import * as NodeCrypto from "node:crypto";
 import { NonNegativeInt, TrimmedNonEmptyString } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
   OutboundSenderRegistryPort,
   type RegisteredOutboundEffectHandler,
 } from "../b2/ports/OutboundSenderRegistryPort.ts";
+import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
+import { currentVerifiedPreview } from "./CandidatePreviewTurn.ts";
 import { type OutboundEffect, OutboundSendError } from "../steering/OutboundEffectSender.ts";
 
 export const EAS_UPDATE_EFFECT_TYPE = "preview.eas_update" as const;
 export const EAS_SUBMIT_EFFECT_TYPE = "build.eas_submit" as const;
 export const DEFAULT_EAS_PREVIEW_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
 
-const SENSITIVE_QUERY_KEYS = new Set([
-  "password",
-  "passwd",
-  "pass",
-  "pwd",
-  "token",
-  "access_token",
-  "secret",
-  "api_key",
-  "apikey",
-]);
-
-/**
- * Strictly validates that an EAS preview/install URL uses `http:` or `https:`, strips any
- * embedded URL credentials (`user:pass@`), and rejects cleartext password/token query parameters.
- */
+/** Persist only Expo dashboard links and the internal-install hint. */
 export function sanitizeEasPreviewUrl(rawUrl: string): Effect.Effect<string, OutboundSendError> {
   return Effect.try({
     try: () => {
       const parsed = new URL(rawUrl.trim());
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        throw new Error(
-          `EAS preview URL "${rawUrl}" must use http: or https: (received "${parsed.protocol}").`,
-        );
-      }
+      if (parsed.origin !== "https://expo.dev") throw new Error("Invalid Expo origin");
       parsed.username = "";
       parsed.password = "";
-      for (const key of Array.from(parsed.searchParams.keys())) {
-        if (SENSITIVE_QUERY_KEYS.has(key.toLowerCase())) {
-          parsed.searchParams.delete(key);
-        }
-      }
+      parsed.hash = "";
+      parsed.search = parsed.searchParams.get("install") === "internal" ? "?install=internal" : "";
       return parsed.toString();
     },
-    catch: (cause) =>
+    catch: () =>
       new OutboundSendError({
         operation: "preview.eas.invalid_url",
-        cause,
+        cause: new Error("Use an HTTPS Expo dashboard link."),
       }),
   });
 }
@@ -86,6 +67,47 @@ export const EasEffectPayload = Schema.Struct({
   ttlMs: Schema.optional(NonNegativeInt),
 });
 export type EasEffectPayload = typeof EasEffectPayload.Type;
+
+type DeviceBuild = Pick<
+  EasEffectPayload,
+  "requestId" | "runId" | "stepId" | "testedHead" | "buildId"
+>;
+
+export function computeEasEffectKey(effectType: string, input: DeviceBuild, candidateId?: string) {
+  if (!candidateId)
+    return `${effectType}:${input.requestId}:${input.stepId}:${input.testedHead}:${input.buildId}`;
+  const identity = [
+    input.requestId,
+    input.runId,
+    input.stepId,
+    input.testedHead,
+    input.buildId,
+    candidateId,
+  ];
+  const digest = NodeCrypto.createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+  return `${effectType}:candidate:${digest}`;
+}
+
+export function matchesDeviceCandidate(
+  input: DeviceBuild & ({ attemptId: string } | { effectKey: string }),
+  current: Effect.Success<ReturnType<typeof currentVerifiedPreview>>,
+  revision = current?.revision,
+  effectType?: string,
+) {
+  if (current === null)
+    return "attemptId" in input || !/:candidate:[a-f0-9]{64}$/.test(input.effectKey);
+  return (
+    current !== undefined &&
+    current.revision === revision &&
+    current.manifest.runId === input.runId &&
+    current.manifest.headSha === input.testedHead &&
+    current.manifest.buildId === input.buildId &&
+    ("attemptId" in input
+      ? input.attemptId === current.manifest.attemptId
+      : effectType !== undefined &&
+        input.effectKey === computeEasEffectKey(effectType, input, current.manifest.candidateId))
+  );
+}
 
 export const EasPreviewProvenance = Schema.Literals([
   "ios_simulator_build",
@@ -147,6 +169,7 @@ export interface EasTransport {
   >;
   readonly lookupByReadbackKey: (input: {
     readonly readbackKey: string;
+    readonly payload: EasEffectPayload;
     readonly effectType: typeof EAS_SUBMIT_EFFECT_TYPE | typeof EAS_UPDATE_EFFECT_TYPE;
   }) => Effect.Effect<
     | { readonly _tag: "Found"; readonly record: EasSubmissionRecord }
@@ -228,7 +251,11 @@ export function makeLoopbackEasTransport(options?: {
       provenance: kind === "ios_device_build" ? "eas_device_build" : "eas_ota_update",
       deviceInstallVerified: false,
       ...(payload.runtimeVersion !== null ? { runtimeVersion: payload.runtimeVersion } : {}),
-      ...(kind === "ios_device_build" ? { installableBinaryId: easId } : {}),
+      ...(kind === "ios_device_build"
+        ? { installableBinaryId: easId }
+        : payload.approvedBinaryId
+          ? { installableBinaryId: payload.approvedBinaryId }
+          : {}),
     };
   };
 
@@ -293,7 +320,13 @@ function parseEasEffectPayload(
   effect: OutboundEffect,
 ): Effect.Effect<EasEffectPayload, OutboundSendError> {
   return Effect.try({
-    try: () => decodeEasPayload(effect.payload),
+    try: () => {
+      const payload = decodeEasPayload(effect.payload);
+      if (payload.requestId !== effect.requestId || payload.stepId !== effect.stepId) {
+        throw new Error("Preview payload does not belong to this request and step.");
+      }
+      return payload;
+    },
     catch: (cause) =>
       new OutboundSendError({
         operation: `${effect.effectType}.decode_payload`,
@@ -316,7 +349,7 @@ const serializeEasRemoteRef = Effect.fn("EasPreviewSender.serializeEasRemoteRef"
       ? {}
       : { installableBinaryId: TrimmedNonEmptyString.make(record.installableBinaryId) }),
     ...(record.provenance === undefined ? {} : { provenance: record.provenance }),
-    deviceInstallVerified: record.deviceInstallVerified ?? false,
+    deviceInstallVerified: false,
     ...(record.runtimeVersion === undefined
       ? {}
       : { runtimeVersion: TrimmedNonEmptyString.make(record.runtimeVersion) }),
@@ -326,22 +359,69 @@ const serializeEasRemoteRef = Effect.fn("EasPreviewSender.serializeEasRemoteRef"
   });
 });
 
+export function matchesEasReceipt(
+  record: EasSubmissionRecord | EasRemoteRefPayload,
+  payload: EasEffectPayload,
+) {
+  const build = record.kind === "ios_device_build";
+  const url = URL.parse(record.previewUrl);
+  return (
+    (!build || record.installableBinaryId === record.easId) &&
+    url?.origin === "https://expo.dev" &&
+    url.pathname.endsWith(
+      build
+        ? `/builds/${encodeURIComponent(record.easId)}`
+        : `/updates/${encodeURIComponent(record.updateGroupId ?? record.easId)}`,
+    ) &&
+    (record.provenance === undefined ||
+      record.provenance === (build ? "eas_device_build" : "eas_ota_update")) &&
+    (payload.runtimeVersion === null || record.runtimeVersion === payload.runtimeVersion) &&
+    (payload.approvedBinaryId === undefined ||
+      record.installableBinaryId === payload.approvedBinaryId) &&
+    record.installableBinaryId !== payload.verifiedOnBinaryId
+  );
+}
+
 function makeEasHandler(
   effectType: typeof EAS_SUBMIT_EFFECT_TYPE | typeof EAS_UPDATE_EFFECT_TYPE,
   transport: EasTransport,
+  ledger?: ExecutionLedgerStore["Service"],
 ): RegisteredOutboundEffectHandler {
+  const build = effectType === EAS_SUBMIT_EFFECT_TYPE;
+  const matches = (record: EasSubmissionRecord, readbackKey: string, payload: EasEffectPayload) =>
+    record.readbackKey === readbackKey &&
+    record.kind === (build ? "ios_device_build" : "eas_compatible_update") &&
+    matchesEasReceipt(record, payload);
+
   return {
     effectType,
     // Non-idempotent: NEVER blind-retry on timeout; always settle via embedded readbackKey!
     capabilities: { idempotent: false, readback: true },
     send: Effect.fn("EasPreviewSender.send")(function* (effect) {
       const payload = yield* parseEasEffectPayload(effect);
+      const current = ledger
+        ? yield* currentVerifiedPreview(ledger, effect.requestId, payload.runId).pipe(
+            Effect.mapError(
+              (cause) => new OutboundSendError({ operation: "preview.eas.verify", cause }),
+            ),
+          )
+        : null;
+      if (
+        !matchesDeviceCandidate(
+          { ...payload, effectKey: effect.effectKey },
+          current,
+          current?.revision,
+          effectType,
+        )
+      )
+        return { _tag: "Rejected" } as const;
       const readbackKey = computeEasReadbackKey(effect.effectKey);
-      const result =
-        effectType === EAS_SUBMIT_EFFECT_TYPE
-          ? yield* transport.submitBuild({ effectKey: effect.effectKey, readbackKey, payload })
-          : yield* transport.publishUpdate({ effectKey: effect.effectKey, readbackKey, payload });
+      const result = build
+        ? yield* transport.submitBuild({ effectKey: effect.effectKey, readbackKey, payload })
+        : yield* transport.publishUpdate({ effectKey: effect.effectKey, readbackKey, payload });
       if (result._tag === "Rejected") return { _tag: "Rejected" } as const;
+      if (!matches(result.record, readbackKey, payload))
+        return yield* new OutboundSendError({ operation: "preview.eas.receipt_mismatch" });
       return {
         _tag: "Confirmed",
         remoteRef: yield* serializeEasRemoteRef(result.record),
@@ -349,9 +429,11 @@ function makeEasHandler(
     }),
     readback: Effect.fn("EasPreviewSender.readback")(function* (effect) {
       const readbackKey = computeEasReadbackKey(effect.effectKey);
-      const result = yield* transport.lookupByReadbackKey({ readbackKey, effectType });
+      const payload = yield* parseEasEffectPayload(effect);
+      const result = yield* transport.lookupByReadbackKey({ readbackKey, effectType, payload });
       switch (result._tag) {
         case "Found":
+          if (!matches(result.record, readbackKey, payload)) return { _tag: "Unknown" } as const;
           return {
             _tag: "Sent",
             remoteRef: yield* serializeEasRemoteRef(result.record),
@@ -373,8 +455,9 @@ export const registerEasPreviewSenders = Effect.fn("EasPreviewSender.register")(
   transport: EasTransport,
 ) {
   const registry = yield* OutboundSenderRegistryPort;
-  const submitHandler = makeEasHandler(EAS_SUBMIT_EFFECT_TYPE, transport);
-  const updateHandler = makeEasHandler(EAS_UPDATE_EFFECT_TYPE, transport);
+  const ledger = Option.getOrUndefined(yield* Effect.serviceOption(ExecutionLedgerStore));
+  const submitHandler = makeEasHandler(EAS_SUBMIT_EFFECT_TYPE, transport, ledger);
+  const updateHandler = makeEasHandler(EAS_UPDATE_EFFECT_TYPE, transport, ledger);
   yield* registry.register(submitHandler);
   yield* registry.register(updateHandler);
   return { submitHandler, updateHandler };

@@ -93,15 +93,22 @@ it("scans .ips and .crash files under DiagnosticReports filtered by bundleId and
       bundleId: BUNDLE_ID,
       sinceMs: 1_700_000_050_000,
     });
-    assert.strictEqual(recent.length, 1);
-    assert.include(recent[0] ?? "", "FactoryApp-2026.ips");
-    assert.include(recent[0] ?? "", "EXC_CRASH (SIGABRT)");
+    assert.strictEqual(recent?.length, 1);
+    assert.include(recent?.[0] ?? "", "FactoryApp-2026.ips");
+    assert.include(recent?.[0] ?? "", "EXC_CRASH (SIGABRT)");
 
     const all = scanIosCrashReports({
       diagnosticReportsDir: tmpDir,
       bundleId: BUNDLE_ID,
     });
-    assert.strictEqual(all.length, 2);
+    assert.strictEqual(all?.length, 2);
+    // A folder that cannot be read is not a folder with no crashes.
+    assert.isNull(
+      scanIosCrashReports({
+        diagnosticReportsDir: NodePath.join(tmpDir, "missing"),
+        bundleId: BUNDLE_ID,
+      }),
+    );
   } finally {
     NodeFS.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -112,7 +119,7 @@ it.effect(
   () => {
     const calls: Array<{ readonly binary: string; readonly args: ReadonlyArray<string> }> = [];
     const tmpReportsDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ios-sim-reports-"));
-    const pngBase64 = Buffer.from(MINIMAL_PNG_BYTES).toString("base64");
+    let pngBase64 = Buffer.from(MINIMAL_PNG_BYTES).toString("base64");
 
     const execCommand: IosCommandExecutor = async (binary, args) => {
       calls.push({ binary, args });
@@ -145,6 +152,7 @@ it.effect(
 
     const driver = makeSimctlIosSimulatorDriver({
       execCommand,
+      crashSettleMs: 0,
       diagnosticReportsDir: tmpReportsDir,
       axBridge: { kind: "agent_device", binary: "agent-device" },
       nowMs: () => 1_700_000_000_000,
@@ -172,20 +180,25 @@ it.effect(
         })}\n`,
       );
 
-      const obs = yield* session.inspect({
+      const inspect = session.inspect({
         criterion: makeCriterion(),
         bundleId: BUNDLE_ID,
         launchUrl: "factoryapp://home",
         login: { mode: "none" },
       });
 
+      const obs = yield* inspect;
       assert.strictEqual(obs.activeScreen, "HomeScreen");
       assert.deepStrictEqual([...obs.visibleTexts], ["Ready"]);
       assert.strictEqual(obs.accessibilityTree.length, 1);
       assert.strictEqual(obs.accessibilityTree[0]?.testId, "home-status");
-      assert.strictEqual(obs.crashReports.length, 1);
-      assert.include(obs.crashReports[0] ?? "", "EXC_BREAKPOINT");
+      assert.strictEqual(obs.crashReports?.length, 1);
+      assert.include(obs.crashReports?.[0] ?? "", "EXC_BREAKPOINT");
       assert.isAbove(obs.screenshotPng.byteLength, 0);
+
+      pngBase64 = "";
+      // The fallback command reports success without producing an image file.
+      assert.strictEqual((yield* Effect.result(inspect))._tag, "Failure");
 
       // Verify DC clean_app sequence ran before install.
       const simctlSubcommands = calls
@@ -225,6 +238,7 @@ it.effect(
     return Effect.gen(function* () {
       const noBridgeDriver = makeSimctlIosSimulatorDriver({
         execCommand,
+        crashSettleMs: 0,
         scanCrashReports: () => [],
       });
       const sessionA = yield* noBridgeDriver.openSession({
@@ -244,6 +258,7 @@ it.effect(
 
       const missingBinaryDriver = makeSimctlIosSimulatorDriver({
         execCommand,
+        crashSettleMs: 0,
         axBridge: { kind: "ax_cli", binary: "missing-ax" },
         scanCrashReports: () => [],
       });
@@ -269,9 +284,11 @@ it.effect(
   "escalates to eraseSimulator on clean reset failure when configured and supports WDA bridge",
   () => {
     const simctlOps: Array<string> = [];
+    let captureAvailable = true;
     const execCommand: IosCommandExecutor = async (_binary, args) => {
       const sub = args[1] ?? "";
       simctlOps.push(sub);
+      if (sub === "io") return { exitCode: 1, stdout: "", stderr: "No screenshot" };
       if (sub === "keychain") {
         return { exitCode: 1, stdout: "", stderr: "keychain reset error" };
       }
@@ -280,11 +297,13 @@ it.effect(
 
     const wdaDriver = makeSimctlIosSimulatorDriver({
       execCommand,
+      crashSettleMs: 0,
       fallbackToEraseOnCleanFailure: true,
       axBridge: { kind: "wda", wdaUrl: "http://127.0.0.1:8100" },
       scanCrashReports: () => [],
       fetchHttp: async (url) => {
         if (url.endsWith("/screenshot")) {
+          if (!captureAvailable) return { status: 503, body: "" };
           return {
             status: 200,
             body: JSON.stringify({ value: Buffer.from(MINIMAL_PNG_BYTES).toString("base64") }),
@@ -320,15 +339,19 @@ it.effect(
       assert.include(simctlOps, "erase");
       assert.include(simctlOps, "install");
 
-      const obs = yield* session.inspect({
+      const inspect = session.inspect({
         criterion: makeCriterion(),
         bundleId: BUNDLE_ID,
         launchUrl: null,
         login: { mode: "none" },
       });
+      const obs = yield* inspect;
       assert.strictEqual(obs.activeScreen, "Checkout");
       assert.include(obs.visibleTexts, "Ready");
       assert.isAbove(obs.screenshotPng.byteLength, 0);
+
+      captureAvailable = false;
+      assert.strictEqual((yield* Effect.result(inspect))._tag, "Failure");
 
       // Direct parser unit checks.
       const parsedAx = parseAxSnapshotJson(
@@ -337,7 +360,11 @@ it.effect(
           tree: {
             role: "button",
             label: "Save",
-            children: [{ role: "staticText", label: "Done" }],
+            children: [
+              { role: "staticText", label: "Done" },
+              { role: "staticText", label: "Saved", visible: "false" },
+              { visible: false, children: [{ role: "staticText", label: "Paid" }] },
+            ],
           },
         }),
       );
@@ -345,9 +372,444 @@ it.effect(
       assert.deepStrictEqual([...parsedAx.visibleTexts], ["Save", "Done"]);
 
       const parsedWda = parseWdaSourceTree(
-        JSON.stringify({ value: { type: "XCUIElementTypeWindow", name: "Main", children: [] } }),
+        JSON.stringify({
+          value: {
+            type: "XCUIElementTypeWindow",
+            name: "Main",
+            children: [
+              { type: "XCUIElementTypeStaticText", label: "Saved", visible: 0 },
+              { type: "XCUIElementTypeStaticText", label: "Welcome", visible: "true" },
+            ],
+          },
+        }),
       );
       assert.strictEqual(parsedWda.activeScreen, "Main");
+      // The window's `name` is an identifier, not displayed text.
+      assert.deepStrictEqual(parsedWda.visibleTexts, ["Welcome"]);
     });
   },
 );
+
+// Production builds the driver with no bridge option, so the preset alone must reach WebDriverAgent.
+it.effect("reaches WebDriverAgent from the preset's wdaPort, on this host only", () =>
+  Effect.gen(function* () {
+    const fetched: Array<string> = [];
+    const listeners: Array<string> = [];
+    const driver = makeSimctlIosSimulatorDriver({
+      execCommand: async (_binary, args) => ({
+        exitCode: 0,
+        stdout: args.includes("-sTCP:LISTEN") ? (listeners.shift() ?? "") : "",
+        stderr: "",
+      }),
+      crashSettleMs: 0,
+      scanCrashReports: () => [],
+      fetchHttp: async (url) => {
+        fetched.push(url);
+        if (url.endsWith("/wda/activeAppInfo"))
+          return { status: 200, body: JSON.stringify({ value: { bundleId: BUNDLE_ID } }) };
+        if (url.endsWith("/screenshot"))
+          return {
+            status: 200,
+            body: JSON.stringify({ value: Buffer.from(MINIMAL_PNG_BYTES).toString("base64") }),
+          };
+        return {
+          status: 200,
+          body: JSON.stringify({ value: { type: "XCUIElementTypeStaticText", label: "Ready" } }),
+        };
+      },
+    });
+    const inspectWith = (preset: IosVerifierPresetConfig, wdaListenerPid?: number) =>
+      Effect.gen(function* () {
+        const session = yield* driver.openSession({ preset, timeoutMs: 5_000, wdaListenerPid });
+        return yield* session.inspect({
+          criterion: makeCriterion(),
+          bundleId: BUNDLE_ID,
+          launchUrl: null,
+          login: { mode: "none" },
+        });
+      });
+
+    const obs = yield* inspectWith(makePreset({ wdaPort: 8100 as never }));
+    // Which app is in front is read on both sides of the screen read.
+    assert.deepStrictEqual(fetched, [
+      "http://127.0.0.1:8100/wda/activeAppInfo",
+      "http://127.0.0.1:8100/source?format=json",
+      "http://127.0.0.1:8100/screenshot",
+      "http://127.0.0.1:8100/wda/activeAppInfo",
+    ]);
+    assert.strictEqual(obs.foregroundBundleId, BUNDLE_ID);
+    assert.include(obs.visibleTexts, "Ready");
+
+    for (const port of [80, 65536, 1.5]) {
+      const refused = yield* Effect.flip(inspectWith(makePreset({ wdaPort: port as never })));
+      assert.strictEqual(refused.reason, "driver_unavailable", String(port));
+      assert.include(refused.message, "wdaPort");
+    }
+    const none = yield* Effect.flip(inspectWith(makePreset()));
+    assert.strictEqual(none.reason, "driver_unavailable");
+    assert.strictEqual(fetched.length, 4);
+
+    // The screen is read only from the process that held the port before the build (G2, G3).
+    assert.include(
+      obs.unboundScreen,
+      "WebDriverAgent was not running on port 8100 before the build",
+    );
+    for (const [seen, said] of [
+      [["900", "900"], undefined],
+      [["900", "901\n"], "process 900 held port 8100 before it, 901 when the screen was read"],
+      [
+        ["", "900"],
+        "process 900 held port 8100 before it, none or several when the screen was read",
+      ],
+      [["900\n902", "900"], "process 900 held port 8100 before it, none or several"],
+    ] as const) {
+      listeners.splice(0, listeners.length, ...seen);
+      const read = yield* inspectWith(makePreset({ wdaPort: 8100 as never }), 900);
+      if (said === undefined)
+        assert.notInclude(read.unboundScreen ?? "", "WebDriverAgent's listener");
+      else
+        assert.include(
+          read.unboundScreen,
+          `WebDriverAgent's listener changed during the build: ${said}`,
+        );
+    }
+  }),
+);
+
+// Contract-shaped: WDA `/wda/activeAppInfo` and `launchctl list` as simctl spawn prints it.
+it.effect(
+  "reads the app in front, its process, and crashes after the screen from the device (MB-4, MB-5)",
+  () =>
+    Effect.gen(function* () {
+      const order: Array<string> = [];
+      let front: { status: number; body: string } = {
+        status: 200,
+        body: JSON.stringify({ value: { bundleId: "com.apple.springboard", pid: 99, name: "" } }),
+      };
+      let launchctl: { exitCode: number; stdout: string } = {
+        exitCode: 0,
+        stdout: `PID\tStatus\tLabel\n4321\t0\tUIKitApplication:${BUNDLE_ID}[a1b2][rb-legacy]\n-\t0\tcom.apple.other\n`,
+      };
+      let scans: Array<ReadonlyArray<string> | null> = [[], ["App-crash.ips: EXC_CRASH (SIGABRT)"]];
+      const driver = makeSimctlIosSimulatorDriver({
+        execCommand: async (_binary, args) => {
+          if (args.includes("launchctl")) {
+            order.push(`launchctl ${args.slice(1, 3).join(" ")}`);
+            return { ...launchctl, stderr: "" };
+          }
+          return { exitCode: 0, stdout: "", stderr: "" };
+        },
+        axBridge: { kind: "wda", wdaUrl: "http://127.0.0.1:8100" },
+        crashSettleMs: 0,
+        scanCrashReports: () => {
+          order.push("crashes");
+          return scans.length > 0 ? scans.shift()! : [];
+        },
+        fetchHttp: async (url) => {
+          order.push(url.replace("http://127.0.0.1:8100", ""));
+          if (url.endsWith("/wda/activeAppInfo")) return front;
+          if (url.endsWith("/screenshot"))
+            return {
+              status: 200,
+              body: JSON.stringify({ value: Buffer.from(MINIMAL_PNG_BYTES).toString("base64") }),
+            };
+          return {
+            status: 200,
+            body: JSON.stringify({ value: { type: "XCUIElementTypeStaticText", label: "Ready" } }),
+          };
+        },
+      });
+      const session = yield* driver.openSession({ preset: makePreset(), timeoutMs: 5_000 });
+      const inspect = session.inspect({
+        criterion: makeCriterion(),
+        bundleId: BUNDLE_ID,
+        launchUrl: null,
+        login: { mode: "none" },
+      });
+
+      const springboard = yield* inspect;
+      assert.strictEqual(springboard.foregroundBundleId, "com.apple.springboard");
+      assert.isTrue(springboard.appProcessAlive);
+      assert.deepStrictEqual(springboard.crashReports, ["App-crash.ips: EXC_CRASH (SIGABRT)"]);
+      assert.isNull(springboard.consoleErrors);
+      assert.isNull(springboard.layoutIssues);
+      // The crash scan after the screen read catches a crash written while the screen was read.
+      assert.strictEqual(order.at(-1), "crashes");
+      assert.isBelow(order.indexOf("/source?format=json"), order.lastIndexOf("crashes"));
+      assert.include(order, `launchctl spawn ${SIM_UDID}`);
+
+      front = { status: 404, body: "" };
+      launchctl = { exitCode: 0, stdout: "PID\tStatus\tLabel\n-\t0\tcom.apple.other\n" };
+      scans = [null, null];
+      const unread = yield* inspect;
+      assert.isNull(unread.foregroundBundleId);
+      assert.isFalse(unread.appProcessAlive);
+      assert.isNull(unread.crashReports);
+
+      launchctl = { exitCode: 1, stdout: "" };
+      assert.isNull((yield* inspect).appProcessAlive);
+      launchctl = { exitCode: 0, stdout: "unexpected output" };
+      assert.isNull((yield* inspect).appProcessAlive);
+    }),
+);
+
+// MB-9: no default simulator, and a configured name that must match before anything is erased.
+it.effect("refuses a simulator the preset does not name, or another device behind its UDID", () =>
+  Effect.gen(function* () {
+    const calls: Array<string> = [];
+    let listing = JSON.stringify({
+      devices: {
+        "com.apple.CoreSimulator.SimRuntime.iOS-26-0": [
+          { udid: SIM_UDID, name: "iPhone 17 Pro", state: "Booted" },
+        ],
+      },
+    });
+    const driver = makeSimctlIosSimulatorDriver({
+      execCommand: async (_binary, args) => {
+        calls.push(args.join(" "));
+        return args.includes("list")
+          ? { exitCode: 0, stdout: listing, stderr: "" }
+          : { exitCode: 0, stdout: "", stderr: "" };
+      },
+      crashSettleMs: 0,
+      scanCrashReports: () => [],
+    });
+    const open = (preset: IosVerifierPresetConfig) =>
+      Effect.flip(driver.openSession({ preset, timeoutMs: 5_000 }));
+
+    const none = yield* open(makePreset({ simulatorUdid: undefined }));
+    assert.include(none.message, "No device configured");
+
+    const named = (name: string) =>
+      makePreset({ simulatorDeviceName: TrimmedNonEmptyString.make(name) });
+    const other = yield* open(named("iPhone 16e"));
+    assert.include(
+      other.message,
+      `Simulator ${SIM_UDID} is iPhone 17 Pro, not the preset's iPhone 16e`,
+    );
+    listing = JSON.stringify({ devices: {} });
+    const missing = yield* open(named("iPhone 17 Pro"));
+    assert.include(missing.message, `Simulator ${SIM_UDID} was not found`);
+    assert.isTrue(
+      calls.every((call) => call === "simctl list devices -j"),
+      calls.join(" | "),
+    );
+
+    listing = JSON.stringify({
+      devices: { "iOS-26-0": [{ udid: SIM_UDID, name: "iPhone 17 Pro", state: "Booted" }] },
+    });
+    yield* driver.openSession({ preset: named("iPhone 17 Pro"), timeoutMs: 5_000 });
+  }),
+);
+
+// WDA on a shared port may be attached to any simulator; only the app's pid ties it to this one.
+it.effect("ties WebDriverAgent's screen to the preset's simulator by the app's process", () =>
+  Effect.gen(function* () {
+    let wdaPid: unknown = 4321;
+    let pidAfterScreen: unknown;
+    let reads = 0;
+    let launchctl = {
+      exitCode: 0,
+      stdout: `PID\tStatus\tLabel\n4321\t0\tUIKitApplication:${BUNDLE_ID}[a1b2][rb-legacy]\n`,
+    };
+    const driver = makeSimctlIosSimulatorDriver({
+      execCommand: async (_binary, args) =>
+        args.includes("launchctl")
+          ? { ...launchctl, stderr: "" }
+          : { exitCode: 0, stdout: "", stderr: "" },
+      axBridge: { kind: "wda", wdaUrl: "http://127.0.0.1:8100" },
+      crashSettleMs: 0,
+      scanCrashReports: () => [],
+      fetchHttp: async (url) => {
+        if (url.endsWith("/wda/activeAppInfo")) {
+          const pid = reads++ % 2 === 1 && pidAfterScreen !== undefined ? pidAfterScreen : wdaPid;
+          return {
+            status: 200,
+            body: JSON.stringify({ value: { bundleId: BUNDLE_ID, pid, name: "App" } }),
+          };
+        }
+        if (url.endsWith("/screenshot"))
+          return {
+            status: 200,
+            body: JSON.stringify({ value: Buffer.from(MINIMAL_PNG_BYTES).toString("base64") }),
+          };
+        return {
+          status: 200,
+          body: JSON.stringify({ value: { type: "XCUIElementTypeStaticText", label: "Ready" } }),
+        };
+      },
+    });
+    const session = yield* driver.openSession({ preset: makePreset(), timeoutMs: 5_000 });
+    const inspect = session.inspect({
+      criterion: makeCriterion(),
+      bundleId: BUNDLE_ID,
+      launchUrl: null,
+      login: { mode: "none" },
+    });
+
+    const bound = yield* inspect;
+    assert.isUndefined(bound.unboundScreen);
+    assert.strictEqual(bound.foregroundBundleId, BUNDLE_ID);
+
+    // A developer's own WDA on the same port, attached to another simulator running the same app.
+    wdaPid = 777;
+    assert.include(
+      (yield* inspect).unboundScreen ?? "",
+      `WebDriverAgent showed process 777, but the app on simulator ${SIM_UDID} is process 4321`,
+    );
+    for (const missing of [undefined, "4321", 0]) {
+      wdaPid = missing;
+      assert.include(
+        (yield* inspect).unboundScreen ?? "",
+        "WebDriverAgent did not report the process of the app in front",
+        String(missing),
+      );
+    }
+    wdaPid = 4321;
+    // The app relaunched, or another took over, while the screen was read.
+    pidAfterScreen = 4400;
+    assert.include(
+      (yield* inspect).unboundScreen ?? "",
+      "The app in front changed while WebDriverAgent read the screen (process 4321, then 4400)",
+    );
+    pidAfterScreen = undefined;
+
+    // An old launch's "-" row before the live one is not this launch (W7).
+    const row = (pid: string, tag: string) =>
+      `${pid}\t0\tUIKitApplication:${BUNDLE_ID}[${tag}][rb-legacy]`;
+    launchctl = {
+      exitCode: 0,
+      stdout: `PID\tStatus\tLabel\n${row("-", "0001")}\n${row("4321", "a1b2")}\n`,
+    };
+    const stale = yield* inspect;
+    assert.isUndefined(stale.unboundScreen);
+    assert.isTrue(stale.appProcessAlive);
+    // Two live launches of the app: which one WebDriverAgent read is unknown.
+    launchctl = {
+      exitCode: 0,
+      stdout: `PID\tStatus\tLabel\n${row("4300", "0001")}\n${row("4321", "a1b2")}\n`,
+    };
+    const twice = yield* inspect;
+    assert.include(
+      twice.unboundScreen ?? "",
+      `The app's process on simulator ${SIM_UDID} could not be read`,
+    );
+    assert.isNull(twice.appProcessAlive);
+
+    launchctl = { exitCode: 1, stdout: "" };
+    assert.include(
+      (yield* inspect).unboundScreen ?? "",
+      `The app's process on simulator ${SIM_UDID} could not be read`,
+    );
+  }),
+);
+
+// Contract-shaped, not live captures: agent-device 0.21 `snapshot --json` (flat nodes naming a
+// parentIndex, rects and viewport in points) and WebDriverAgent `/source?format=json` (nested,
+// "1"/"0" flags). A device session should replace these with a replayed real capture.
+it("places each visible text on screen from both accessibility bridges", () => {
+  const agentDevice = parseAxSnapshotJson(
+    JSON.stringify({
+      viewport: { width: 402, height: 874 },
+      nodes: [
+        {
+          index: 0,
+          type: "Application",
+          label: "Shop",
+          rect: { x: 0, y: 0, width: 402, height: 874 },
+        },
+        {
+          index: 1,
+          parentIndex: 0,
+          type: "Other",
+          label: "Payment failed Retry",
+          rect: { x: 0, y: 100, width: 402, height: 200 },
+        },
+        {
+          index: 2,
+          parentIndex: 1,
+          type: "StaticText",
+          label: "Payment failed",
+          rect: { x: 16, y: 110, width: 200, height: 22 },
+        },
+        {
+          index: 3,
+          parentIndex: 1,
+          type: "Button",
+          label: "Retry",
+          rect: { x: 16, y: 150, width: 80, height: 44 },
+          enabled: false,
+        },
+        {
+          index: 4,
+          parentIndex: 0,
+          type: "StaticText",
+          label: "Terms",
+          rect: { x: 16, y: 1400, width: 60, height: 20 },
+        },
+      ],
+    }),
+  );
+  assert.deepStrictEqual(agentDevice.screenText, {
+    width: 402,
+    height: 874,
+    boxes: [
+      { text: "Payment failed", x: 16, y: 110, width: 200, height: 22 },
+      { text: "Retry", x: 16, y: 150, width: 80, height: 44, button: "Retry" },
+    ],
+  });
+  assert.notInclude(agentDevice.visibleTexts, "Terms");
+
+  const wda = parseWdaSourceTree(
+    JSON.stringify({
+      value: {
+        type: "XCUIElementTypeApplication",
+        name: "Shop",
+        isVisible: "1",
+        rect: { x: 0, y: 0, width: 390, height: 844 },
+        children: [
+          {
+            type: "XCUIElementTypeStaticText",
+            label: "Order confirmed",
+            isVisible: "1",
+            isEnabled: "1",
+            frame: "{{20, 300}, {180, 24}}",
+          },
+          {
+            type: "XCUIElementTypeStaticText",
+            label: "Saving",
+            isVisible: "0",
+            rect: { x: 20, y: 340, width: 100, height: 24 },
+          },
+          {
+            type: "XCUIElementTypeButton",
+            label: "Pay",
+            isVisible: "1",
+            isEnabled: "0",
+            rect: { x: 20, y: 400, width: 120, height: 44 },
+          },
+        ],
+      },
+    }),
+  );
+  // The application's `name` is not displayed text.
+  assert.deepStrictEqual(wda.visibleTexts, ["Order confirmed", "Pay"]);
+  assert.isFalse(wda.accessibilityTree.find((node) => node.label === "Pay")?.enabled);
+  assert.deepStrictEqual(wda.screenText, {
+    width: 390,
+    height: 844,
+    boxes: [
+      { text: "Order confirmed", x: 20, y: 300, width: 180, height: 24 },
+      { text: "Pay", x: 20, y: 400, width: 120, height: 44, button: "Pay" },
+    ],
+  });
+
+  // Without a screen size a mark has nothing to be placed on.
+  assert.isUndefined(
+    parseAxSnapshotJson(
+      JSON.stringify({
+        nodes: [{ type: "StaticText", label: "Hi", rect: { x: 0, y: 0, width: 9, height: 9 } }],
+      }),
+    ).screenText,
+  );
+});

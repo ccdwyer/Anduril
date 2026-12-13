@@ -17,7 +17,9 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -1495,3 +1497,110 @@ it.effect("leaves delegated tasks to their own child threads after process loss"
     assert.deepEqual(noted, [`subagent ${nativeSubagentId}`]);
   }).pipe(Effect.provide(layer));
 });
+
+// B7-2: a builder's question that lost its provider must not become answerable by message: the
+// answer would start a turn no factory dispatch priced. Its run ends, and the factory re-drives it.
+it.effect.each([true, false])(
+  "recovers a lost question as answerable by message only off a builder (builder %s)",
+  (builder) => {
+    const threadId = ThreadId.make(`thread_question_${builder}`);
+    const runId = RunId.make(`run_question_${builder}`);
+    const attemptId = RunAttemptId.make(`attempt_question_${builder}`);
+    const nodeId = NodeId.make(`node_question_${builder}`);
+    const requestId = RuntimeRequestId.make(`request_question_${builder}`);
+    const providerInstanceId = ProviderInstanceId.make("claude");
+    let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
+      null;
+    const projection = {
+      thread: { id: threadId, lineage: { relationshipToParent: null } },
+      runtimeRequests: [
+        {
+          id: requestId,
+          nodeId,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: { type: "live" },
+        },
+      ],
+      providerSessions: [],
+      providerThreads: [],
+      providerTurns: [],
+      runs: [{ id: runId, status: "waiting", activeAttemptId: attemptId, providerInstanceId }],
+      attempts: [{ id: attemptId, runId, rootNodeId: nodeId, status: "waiting" }],
+      nodes: [{ id: nodeId, runId, status: "waiting" }],
+      subagents: [],
+      messages: [],
+      turnItems: [
+        {
+          id: TurnItemId.make(`turn_item_question_${builder}`),
+          runId,
+          nodeId,
+          type: "user_input_request",
+          requestId,
+          status: "waiting",
+          questions: [{ id: "q1", header: "Pick", question: "Which approach?", options: [] }],
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const roles = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        if (builder)
+          yield* sql`INSERT INTO factory_thread_roles (thread_id, role, request_key, root_thread_id, creation_path, written_by, written_at)
+          VALUES (${threadId}, 'builder', 'request', ${threadId}, 'execution', 'server', 0)`;
+      }),
+    ).pipe(Layer.provideMerge(Sqlite.layerMemory));
+    const layer = ProviderRuntimeRecovery.layer.pipe(
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(
+        Layer.mergeAll(
+          roles,
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getRecoveryThreadIds: () => Effect.succeed([threadId]),
+            getRuntimeRecoveryProjection: () => Effect.succeed(projection),
+          }),
+          Layer.mock(EventSink.EventSinkV2)({
+            commitCommand: (input) => {
+              committedInput = input;
+              return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
+            },
+          }),
+          IdAllocator.layer,
+          Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
+            runRecoveryOnce: Effect.succeed(false),
+          }),
+          Layer.mock(EffectOutbox.EffectOutboxV2)({
+            listByCommandId: () => Effect.succeed([]),
+            reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
+          }),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
+      const events = committedInput?.events ?? [];
+      const request = events.find(
+        (event) => event.type === "runtime-request.updated" && event.payload.id === requestId,
+      );
+      const capability =
+        request?.type === "runtime-request.updated" ? request.payload.responseCapability : null;
+      assert.strictEqual(capability?.type, builder ? "not_resumable" : "message");
+      // The person asked sees why the question went away, and that a new start retries the step.
+      if (builder)
+        assert.strictEqual(
+          capability?.type === "not_resumable" ? capability.reason : null,
+          ProviderRuntimeRecovery.BUILDER_QUESTION_LOST,
+        );
+      if (builder)
+        assert.isTrue(
+          events.some(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === runId &&
+              event.payload.status === "cancelled",
+          ),
+        );
+    }).pipe(Effect.provide(layer));
+  },
+);

@@ -9,11 +9,14 @@ import {
   WorkflowDraftId,
   WorkflowNodeId,
 } from "@t3tools/contracts";
+import { canonicalDefinitionSha256 } from "./CanonicalSerializer.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { makeFakeAuditLogPort } from "../../e/fakes/FakeEPorts.ts";
+import { AuditLogPort, AuditLogPortError } from "../../e/ports/AuditLogPort.ts";
 import { makeFakeAuthoringAcl, makeFakeWorkflowValidator } from "../../d/fakes/FakeDPorts.ts";
 import { TrustedActionRegistryPort } from "../../d/ports/TrustedActionRegistryPort.ts";
 import { WorkflowDefinitionStorePort } from "../../d/ports/WorkflowDefinitionStorePort.ts";
@@ -125,6 +128,37 @@ const makeTestLayer = () => {
 };
 
 describe("PublishController", () => {
+  it.effect("returns a lost draft receipt only for the same author, revision and graph", () =>
+    Effect.gen(function* () {
+      yield* runAuthoringMigrations();
+      const controller = yield* PublishController;
+      const audit = makeFakeAuditLogPort().service;
+      const create = {
+        projectId: PROJECT_A,
+        draftId: WorkflowDraftId.make("canvas-retry"),
+        expectedBaseVersion: 0,
+        expectedDraftRevision: 0,
+        definition: makeBaseDef(),
+      };
+      const save = (input: typeof create, session = ADMIN_SESSION) =>
+        controller.saveDraft(input, session).pipe(Effect.provideService(AuditLogPort, audit));
+      const initial = yield* save(create);
+      assert.deepStrictEqual(yield* save(create), initial);
+      assert.strictEqual(
+        (yield* Effect.flip(save(create, OWNER_SESSION))).reason,
+        "draft_conflict",
+      );
+      const edited = { ...create, definition: makeBaseDef({ layout: {} }) };
+      assert.strictEqual((yield* Effect.flip(save(edited))).reason, "draft_conflict");
+      const update = { ...edited, expectedDraftRevision: initial.draftRevision };
+      const revised = yield* save(update);
+      assert.strictEqual(revised.draftRevision, 2);
+      assert.deepStrictEqual(yield* save(update), revised);
+      assert.strictEqual((yield* Effect.flip(save(edited))).reason, "draft_conflict");
+      assert.lengthOf(yield* audit.query({ entityId: create.draftId }), 2);
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
+
   it.effect(
     "coordinates ACL, trusted-action verification, validator checks, approval-gate removal guard, publish, and rollback",
     () =>
@@ -165,10 +199,32 @@ describe("PublishController", () => {
           },
           ADMIN_SESSION,
         );
+        const failedAudit = {
+          ...makeFakeAuditLogPort().service,
+          append: () =>
+            Effect.fail(new AuditLogPortError({ reason: "store", message: "Audit unavailable" })),
+        };
+        const failedPublish = yield* Effect.flip(
+          controller
+            .publishDraft(
+              {
+                projectId: PROJECT_A,
+                draftId: d1.draftId,
+                expectedCanonicalSha256: canonicalDefinitionSha256(d1.definition),
+                expectedBaseVersion: 0,
+              },
+              ADMIN_SESSION,
+            )
+            .pipe(Effect.provideService(AuditLogPort, failedAudit)),
+        );
+        assert.strictEqual(failedPublish.reason, "store");
+        const store = yield* WorkflowDefinitionStorePort;
+        assert.lengthOf(yield* store.listVersions(PROJECT_A, WF_ID), 0);
         const v1 = yield* controller.publishDraft(
           {
             projectId: PROJECT_A,
             draftId: d1.draftId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(d1.definition),
             expectedBaseVersion: 0,
           },
           ADMIN_SESSION,
@@ -221,6 +277,7 @@ describe("PublishController", () => {
             {
               projectId: PROJECT_A,
               draftId: dBadHash.draftId,
+              expectedCanonicalSha256: canonicalDefinitionSha256(dBadHash.definition),
               expectedBaseVersion: 1,
             },
             ADMIN_SESSION,
@@ -253,6 +310,7 @@ describe("PublishController", () => {
             {
               projectId: PROJECT_A,
               draftId: dOrphan.draftId,
+              expectedCanonicalSha256: canonicalDefinitionSha256(dOrphan.definition),
               expectedBaseVersion: 1,
             },
             ADMIN_SESSION,
@@ -277,16 +335,47 @@ describe("PublishController", () => {
           {
             projectId: PROJECT_A,
             draftId: dOwner.draftId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(dOwner.definition),
             expectedBaseVersion: 1,
           },
           OWNER_SESSION,
         );
         assert.strictEqual(v2.definition.version, 2);
 
+        const staleRollback = yield* Effect.flip(
+          controller.rollbackVersion(
+            {
+              projectId: PROJECT_A,
+              workflowId: WF_ID,
+              expectedActiveVersion: 3,
+              targetVersion: 1,
+              reason: "Wrong active version",
+            },
+            OWNER_SESSION,
+          ),
+        );
+        assert.strictEqual(staleRollback.reason, "active_version_conflict");
+
+        const failedRollback = yield* Effect.flip(
+          controller
+            .rollbackVersion(
+              {
+                projectId: PROJECT_A,
+                workflowId: WF_ID,
+                expectedActiveVersion: 2,
+                targetVersion: 1,
+                reason: "Restore gate",
+              },
+              ADMIN_SESSION,
+            )
+            .pipe(Effect.provideService(AuditLogPort, failedAudit)),
+        );
+        assert.strictEqual(failedRollback.reason, "store");
         const rb = yield* controller.rollbackVersion(
           {
             projectId: PROJECT_A,
             workflowId: WF_ID,
+            expectedActiveVersion: 2,
             targetVersion: 1,
             reason: "Restore gate v1",
           },
@@ -301,6 +390,7 @@ describe("PublishController", () => {
             {
               projectId: PROJECT_A,
               workflowId: WF_ID,
+              expectedActiveVersion: 1,
               targetVersion: 2,
               reason: "Attempt to bypass gate via rollback",
             },
@@ -313,6 +403,7 @@ describe("PublishController", () => {
           {
             projectId: PROJECT_A,
             workflowId: WF_ID,
+            expectedActiveVersion: 1,
             targetVersion: 2,
             reason: "Owner approved rollback to ungated v2",
           },
@@ -342,6 +433,19 @@ describe("PublishController", () => {
           },
           OWNER_SESSION,
         );
+        const blindPublish = yield* Effect.flip(
+          controller.publishDraft(
+            {
+              projectId: PROJECT_A,
+              draftId: dToctou.draftId,
+              expectedCanonicalSha256: canonicalDefinitionSha256(dToctou.definition),
+              expectedBaseVersion: 2,
+            },
+            OWNER_SESSION,
+          ),
+        );
+        assert.strictEqual(blindPublish.reason, "draft_conflict");
+        assert.strictEqual(blindPublish.conflict?.currentDraftRevision, 2);
         const toctouErr = yield* Effect.flip(
           defStore.publishDraft({
             projectId: PROJECT_A,
@@ -396,7 +500,12 @@ describe("PublishController", () => {
           OWNER_SESSION,
         );
         yield* controller.publishDraft(
-          { projectId: PROJECT_A, draftId: d1.draftId, expectedBaseVersion: 0 },
+          {
+            projectId: PROJECT_A,
+            draftId: d1.draftId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(d1.definition),
+            expectedBaseVersion: 0,
+          },
           OWNER_SESSION,
         );
 
@@ -421,7 +530,12 @@ describe("PublishController", () => {
           OWNER_SESSION,
         );
         yield* controller.publishDraft(
-          { projectId: PROJECT_A, draftId: d2.draftId, expectedBaseVersion: 1 },
+          {
+            projectId: PROJECT_A,
+            draftId: d2.draftId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(d2.definition),
+            expectedBaseVersion: 1,
+          },
           OWNER_SESSION,
         );
 
@@ -430,6 +544,7 @@ describe("PublishController", () => {
           {
             projectId: PROJECT_A,
             workflowId: WF_ID,
+            expectedActiveVersion: 2,
             targetVersion: 1,
             reason: "Re-enable prod approval gate",
           },
@@ -455,7 +570,7 @@ describe("PublishController", () => {
           projectId: PROJECT_A,
           draftId: WorkflowDraftId.make("draft-r2s306-preexisting"),
           expectedBaseVersion: 2,
-          definition: withoutGate,
+          definition: { ...withoutGate, version: 3 },
           authorId: SteeringAuthorId.make("owner-1"),
         });
         const publishErr = yield* Effect.flip(
@@ -463,6 +578,7 @@ describe("PublishController", () => {
             {
               projectId: PROJECT_A,
               draftId: preExistingDraft.draftId,
+              expectedCanonicalSha256: canonicalDefinitionSha256(preExistingDraft.definition),
               expectedBaseVersion: 2,
             },
             ADMIN_SESSION,
@@ -475,11 +591,16 @@ describe("PublishController", () => {
           {
             projectId: PROJECT_A,
             draftId: preExistingDraft.draftId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(preExistingDraft.definition),
             expectedBaseVersion: 2,
           },
           OWNER_SESSION,
         );
         assert.strictEqual(v3.definition.version, 3);
+        assert.strictEqual(
+          v3.canonicalSha256,
+          canonicalDefinitionSha256(preExistingDraft.definition),
+        );
       }).pipe(Effect.provide(makeTestLayer())),
   );
 });

@@ -1,0 +1,28 @@
+# Factory improvements · December 11, 2026
+
+This pass builds on the [integration hardening](integration-hardening-2026-12-11.md) in the shared, uncommitted Anduril checkout. The 54 assignments ran in groups of up to six. Several covered the same behavior from different layers or added regression coverage for existing behavior.
+
+## Changes by task
+
+| Area                                    | Assignments                    | User-visible outcome                                                                                                                                                                                                                                                    |
+| --------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Board and trace                         | 01, 02, 53                     | Search across ticket fields, jump from activity to a step inspector, and see recovery guidance for unavailable status or superseded builds.                                                                                                                             |
+| Setup conversation and workflow library | 03, 26, 49, 50                 | Retire old proposals while a reply is pending, isolate pending sends across navigation, and identify duplicate node IDs on import. Regression coverage checks duplicate workflows and unsupported proposal fields.                                                      |
+| Workflow editing                        | 04, 07, 08, 41, 51, 52         | Identify the edge closing a cycle, preserve sparse layouts, undo a discarded template, catch malformed conditions, choose a destination with the keyboard, and compare directly with the active version before rollback.                                                |
+| Workflow execution                      | 10, 12, 19, 31, 35, 38, 47     | Verify short-circuit semantics, pinpoint invalid output fields, recognize a concurrent replay, simulate fanout failures accurately, reject corrupt templates and keep invalid inputs out of the call cache.                                                             |
+| Intake and notifications                | 05, 09, 15, 25, 44, 48         | Reject missing submission IDs, retry acknowledgement once on store errors, and lock stale notification drafts. HTTP 429 permits one retry with the same idempotency key after at least one minute or the longer requested delay. Ambiguous results remain unknown.      |
+| Fleet and providers                     | 06, 16, 23, 34, 40             | Prefer eligible workers with fewer capabilities after explicit and sticky preferences. Validate the selected harness independently. Reject expired lease releases, reset forms after re-enrollment and hide stale placement details.                                    |
+| PM controls                             | 11, 13, 14, 18, 24, 29, 37, 46 | Preserve activity focus on reconnect, follow decision replacements by keyboard, inspect affected child runs before cancellation, show automated clearance, clear canceled revert reasons, keep per-question edits, preserve outbox rejection and explain blocked sends. |
+| Evidence and previews                   | 22, 28, 30, 33, 36, 39, 43     | Preserve shared snapshot blobs during cleanup, retry verified image previews, recheck expiry at activation, undo a deleted mark, detect additional Expo configuration changes and clear stale viewer details.                                                           |
+| Costs                                   | 17, 21, 32                     | Display explicit zero limits and keep positive metered charges visible. The dispatcher rounds to six USD decimals with a one-microdollar minimum for a positive charge. True zero remains zero. Direct ledger inputs must fit the supported precision.                  |
+| Memory and evaluation                   | 20, 27, 42, 45, 54             | Rank text matches before limiting results, search conflict groups, reject incomplete evaluation pairs and outcome reports, and recheck canary baselines on promotion.                                                                                                   |
+
+The integration pass also aligned cost formatting across the board and run explorer. Connections checks the returning project and plugin, verifies the saved state and revision, and disables polling until the cooldown expires.
+
+## Boundaries
+
+The [local acceptance journey](../../apps/server/src/factory/execution/ExecutionAcceptanceT1toT6.test.ts) exercises disposable Git repositories, SQLite and Chromium with simulated chargeable providers and GitHub. Web component tests use controlled RPC responses. The live Claude classifier remains opt-in. A paired client walkthrough, device builds, live external delivery and separate-user credential qualification remain outstanding. Catalog generation seeds new messages in English. The Expo configuration check does not detect replacing an asset at an unchanged path.
+
+## Combined verification
+
+The server Factory, authorization and provider ingestion suite passed 1,477 tests and skipped one live classifier test. The web Factory and workflows suite passed 395 tests. Contracts, shared, client runtime and the intake SDK passed 81 tests. The total was 1,953 passed and zero failed. Six package typechecks, lint and formatting for 456 changed TypeScript files, whitespace checks and the web catalog freshness check passed.

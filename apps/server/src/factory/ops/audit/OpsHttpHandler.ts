@@ -1,4 +1,9 @@
-import { type FactoryRequestId, ProjectId, SteeringAuthorId } from "@t3tools/contracts";
+import {
+  type FactoryRequestId,
+  ProjectId,
+  type ProjectPrincipal,
+  SteeringAuthorId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -13,6 +18,7 @@ import {
   type EHttpAuditExportResult,
   type EHttpRecoveryHealthInput,
   type EHttpRecoveryHealthResult,
+  type ERpcSession,
 } from "../../e/ports/EGateways.ts";
 import { OrgRolePolicyPort } from "../../e/ports/OrgRolePolicyPort.ts";
 import { ReadOnlyRecoveryGuardPort } from "../../e/ports/ReadOnlyRecoveryGuardPort.ts";
@@ -30,6 +36,43 @@ const make = Effect.gen(function* () {
   const constructedPolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const constructedSql = yield* Effect.serviceOption(SqlClient.SqlClient);
+
+  // The whole session goes to resolveActor, as on the WebSocket path: its sessionId carries the
+  // identity-provider proof and the session binding. With a role store mounted, a refusal or a
+  // missing principal never falls back to the subject, which could name anyone's actor.
+  const resolveSessionPrincipal = Effect.fn("OpsHttpHandler.resolveSessionPrincipal")(function* (
+    projectRolesOpt: Option.Option<ProjectRolePort["Service"]>,
+    session: ERpcSession,
+  ) {
+    if (Option.isNone(projectRolesOpt)) {
+      return { ok: true as const, principal: Option.none<ProjectPrincipal>() };
+    }
+    return yield* projectRolesOpt.value.resolveActor(session).pipe(
+      Effect.match({
+        onSuccess: (principal) =>
+          Option.isSome(principal)
+            ? { ok: true as const, principal }
+            : {
+                ok: false as const,
+                error: {
+                  _tag: "Error" as const,
+                  status: 403,
+                  code: "not_permitted",
+                  message: "Authenticated session is not mapped to a registered project principal.",
+                },
+              },
+        onFailure: (err) => ({
+          ok: false as const,
+          error: {
+            _tag: "Error" as const,
+            status: err.reason === "not_permitted" ? 403 : 500,
+            code: err.reason === "not_permitted" ? "not_permitted" : "store",
+            message: err.message,
+          },
+        }),
+      }),
+    );
+  });
 
   const handleExportAuditLog: EHttpGateway["Service"]["exportAuditLog"] = Effect.fn(
     "OpsHttpHandler.exportAuditLog",
@@ -60,14 +103,9 @@ const make = Effect.gen(function* () {
       yield* Effect.serviceOption(ProjectRolePort),
       () => constructedProjectRoles,
     );
-    const principalOpt = Option.isSome(projectRolesOpt)
-      ? yield* projectRolesOpt.value
-          .resolveActor({
-            subject: input.session.subject,
-            scopes: input.session.scopes,
-          })
-          .pipe(Effect.orElseSucceed(() => Option.none()))
-      : Option.none();
+    const resolved = yield* resolveSessionPrincipal(projectRolesOpt, input.session);
+    if (!resolved.ok) return resolved.error;
+    const principalOpt = resolved.principal;
 
     const subject = input.session.subject.trim();
     const actorId = Option.isSome(principalOpt)
@@ -259,14 +297,9 @@ const make = Effect.gen(function* () {
       yield* Effect.serviceOption(ProjectRolePort),
       () => constructedProjectRoles,
     );
-    const principalOpt = Option.isSome(projectRolesOpt)
-      ? yield* projectRolesOpt.value
-          .resolveActor({
-            subject: input.session.subject,
-            scopes: input.session.scopes,
-          })
-          .pipe(Effect.orElseSucceed(() => Option.none()))
-      : Option.none();
+    const resolved = yield* resolveSessionPrincipal(projectRolesOpt, input.session);
+    if (!resolved.ok) return resolved.error;
+    const principalOpt = resolved.principal;
 
     if (Option.isSome(principalOpt) && principalOpt.value.globalOperator) {
       return { _tag: "Ok" as const, recovery };

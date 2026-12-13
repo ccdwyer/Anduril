@@ -1,8 +1,9 @@
-import type {
-  FactoryRequestId,
-  ProjectAccessAction,
+import {
+  type FactoryRequestId,
+  type ProjectAccessAction,
   ProjectId,
-  ProjectPrincipal,
+  type ProjectPrincipal,
+  type SteeringAuthorId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -15,6 +16,60 @@ import {
   ProjectRolePort,
   type ProjectRoleSession,
 } from "../c1/ports/ProjectRolePort.ts";
+
+// A PM's individual grant covers submission only. Polling and settlement still require manage_intake.
+export const canSubmitWork = Effect.fn("ProjectAccessGuard.canSubmitWork")(function* (
+  port: ProjectRolePort["Service"],
+  actorId: SteeringAuthorId,
+  projectId: ProjectId,
+) {
+  if (yield* port.canAccessProject({ actorId, projectId, action: "manage_intake" })) return true;
+  if (!port.hasSubmissionGrant || !(yield* port.hasSubmissionGrant(actorId, projectId)))
+    return false;
+  return yield* port.canAccessProject({ actorId, projectId, action: "read_request" });
+});
+
+// A project policy can remove an action without revoking membership. List
+// endpoints check each candidate once, independently of the number of rows.
+export const permittedMemberProjects = Effect.fn("ProjectAccessGuard.permittedMemberProjects")(
+  function* (
+    port: ProjectRolePort["Service"],
+    principal: ProjectPrincipal,
+    action: ProjectAccessAction,
+    candidates: Iterable<string> = Object.keys(principal.rolesByProject),
+  ) {
+    const allowed = new Set<ProjectId>();
+    for (const key of new Set(candidates)) {
+      const projectId = ProjectId.make(key);
+      if (!principal.rolesByProject[projectId]?.length) continue;
+      if (yield* port.canAccessProject({ actorId: principal.actorId, projectId, action }))
+        allowed.add(projectId);
+    }
+    return allowed;
+  },
+);
+
+// Older fleet records may predate the request map. Callers must still check
+// each record's project, and a bound request cannot be authorized by a stale row.
+export const readableRequestBinding = Effect.fn("ProjectAccessGuard.readableRequestBinding")(
+  function* (
+    port: ProjectRolePort["Service"],
+    actorId: SteeringAuthorId,
+    requestId: FactoryRequestId,
+  ) {
+    const bound = yield* port.getProjectForRequest(requestId);
+    if (
+      Option.isSome(bound) &&
+      !(yield* port.canAccessRequest(actorId, requestId, "read_request"))
+    ) {
+      return yield* new ProjectRoleError({
+        reason: "not_permitted",
+        message: "Request is not accessible.",
+      });
+    }
+    return bound;
+  },
+);
 
 export interface ScopedResourceAccessInput {
   readonly requestId: FactoryRequestId;

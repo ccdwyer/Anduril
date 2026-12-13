@@ -997,6 +997,7 @@ export function makeFakeScheduler(options: {
         syncSlotsFromRegistry();
         const atMs = input.nowMs ?? now();
         requestProject.set(input.requestId, input.projectId);
+        const queueKey = `${input.requestId.length}:${input.requestId}${input.stepId}`;
         const allWorkers = options.workerRegistry.snapshot();
         const workersById = new Map(allWorkers.map((w) => [w.workerId, w]));
         const matchingWorkers = allWorkers.filter((w) =>
@@ -1039,6 +1040,8 @@ export function makeFakeScheduler(options: {
           const occupiedCount = matchingSlots.filter((s) => s.occupiedByRequestId !== null).length;
           const queueState: SchedulerQueueState = {
             requestId: input.requestId,
+            runId: input.runId,
+            stepId: input.stepId,
             projectId: input.projectId,
             requiredPool: input.requiredPool,
             requiredCapabilities: [...input.requiredCapabilities],
@@ -1050,9 +1053,9 @@ export function makeFakeScheduler(options: {
             ),
             occupiedCount,
             totalMatchingSlots: matchingSlots.length,
-            enqueuedAtMs: atMs,
+            enqueuedAtMs: queue.get(queueKey)?.enqueuedAtMs ?? atMs,
           };
-          queue.set(input.requestId, queueState);
+          queue.set(queueKey, queueState);
           return { _tag: "Queued", queueState };
         }
 
@@ -1065,7 +1068,7 @@ export function makeFakeScheduler(options: {
           assignedAtMs: atMs,
         };
         slots.set(assigned.slotId, assigned);
-        queue.delete(input.requestId);
+        queue.delete(queueKey);
         affinity.set(input.requestId, assigned.workerId);
         const history = placementHistory.get(input.requestId) ?? [];
         history.push({
@@ -1190,6 +1193,23 @@ export function makeFakeScheduler(options: {
         ),
       ),
 
+    getPoolOccupancy: (filter) =>
+      Effect.sync(() => {
+        syncSlotsFromRegistry();
+        const counts = {
+          interactiveOccupied: 0,
+          interactiveTotal: 0,
+          headlessOccupied: 0,
+          headlessTotal: 0,
+        };
+        for (const slot of slots.values()) {
+          if (filter?.workerIds && !filter.workerIds.includes(slot.workerId)) continue;
+          counts[`${slot.poolKind}Total`]++;
+          if (slot.occupiedByRequestId !== null) counts[`${slot.poolKind}Occupied`]++;
+        }
+        return counts;
+      }),
+
     listSlots: (filter) =>
       Effect.sync(() => {
         syncSlotsFromRegistry();
@@ -1236,7 +1256,7 @@ export function makeFakeScheduler(options: {
           activePoolKind: activeSlot?.poolKind ?? null,
           lastReassignmentReason: lastMove?.reassignmentReason ?? null,
           lastReassignmentMessage: lastMove?.reasonText ?? null,
-          queueWait: queue.get(requestId) ?? null,
+          queueWait: [...queue.values()].find((item) => item.requestId === requestId) ?? null,
           history,
         };
         return Option.some(view);
@@ -1498,6 +1518,7 @@ const roleAllowsAction = (
     case "read_snapshot":
       return true;
     case "steer":
+    case "open_pr":
     case "publish_preview":
       return roles.includes("pm") || roles.includes("developer") || roles.includes("owner");
     case "approve":
@@ -1574,6 +1595,10 @@ export function makeFakeProjectRoleStore(options?: {
   };
 
   const service: ProjectRolePort["Service"] = {
+    principalByActorId: (actor) =>
+      Effect.sync(() =>
+        principalsByActor.has(actor) ? Option.some(buildPrincipal(actor)) : Option.none(),
+      ),
     resolveActor: (session) =>
       Effect.sync(() => {
         if (session.subject === MCP_CLIENT_SUBJECT) return Option.none();

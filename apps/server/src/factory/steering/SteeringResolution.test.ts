@@ -471,3 +471,27 @@ it.effect("withdrawing an earlier pending Send lets a queued material Send apply
     );
   }),
 );
+
+it.effect("requires confirmation before an immaterial clarification can release a stale send", () =>
+  Effect.gen(function* () {
+    yield* receiveAndClassify(makeSend({ kind: "scope_change" }));
+    const commandId = CommandId.make("command:b");
+    yield* receiveAndClassify(makeSend({ commandId }));
+    const resolution = yield* SteeringResolution.SteeringResolution;
+    const clarify = resolution.clarify({ commandId, actor: alice, classification: "immaterial" });
+    const refused = yield* Effect.flip(clarify);
+    assert.strictEqual(
+      refused._tag === "SteeringResolutionRefused" && refused.reason,
+      "revision_moved",
+    );
+    assert.deepStrictEqual(yield* holdStates(commandId), [["held", "ambiguous"]]);
+    yield* resolution.confirm({
+      commandId,
+      actor: alice,
+      seenIntentRevision: FactoryIntentRevision.make(1),
+    });
+    yield* clarify;
+    yield* (yield* SteeringClassification.SteeringClassification).classify(commandId);
+    assert.deepStrictEqual(yield* holdStates(commandId), [["released", "immaterial"]]);
+  }).pipe(Effect.provide(testLayer("ambiguous"))),
+);

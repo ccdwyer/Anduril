@@ -205,13 +205,13 @@ export function createNodeIsolationSystemAdapter(): IsolationSystemAdapter {
       const udidFile = NodePath.join(slotDir, "simulator.udid");
       if (NodeFS.existsSync(udidFile)) {
         const udid = NodeFS.readFileSync(udidFile, "utf8").trim();
-        NodeFS.rmSync(udidFile, { force: true });
         if (udid.length > 0) {
           const erase = defaultRunCommand("xcrun", ["simctl", "erase", udid]);
           if (erase.exitCode !== 0) {
             return false;
           }
         }
+        NodeFS.rmSync(udidFile, { force: true });
       }
       return !NodeFS.existsSync(simDataDir);
     },
@@ -314,6 +314,75 @@ export function makeIsolationProbe(options?: IsolationProbeOptions): IsolationPr
     return cachedProbeByOs.get(os) ?? probeHostSync(os);
   };
 
+  const teardownInteractiveSlot = (slotId: SlotId) => {
+    if (slotId.trim().length === 0) {
+      throw new IsolationProbeError({
+        reason: "invalid_input",
+        message: "slotId must be a non-empty string.",
+      });
+    }
+    const probe = resolveActiveProbe();
+    // R2-S2-13: Scope interactive teardown strictly to the target slot directory (and any
+    // interactive dir explicitly bound to this slotId); NEVER glob-delete other projects' dirs!
+    const slotDir = NodePath.join(rootDir, "slots", sanitizeSlotSlug(slotId));
+    const targetDirs = new Set<string>([slotDir]);
+    const boundInteractiveDir = interactiveDirBySlotId.get(slotId);
+    if (boundInteractiveDir !== undefined) {
+      targetDirs.add(boundInteractiveDir);
+    }
+
+    let wipedBrowserProfile = true;
+    let wipedSimulatorData = true;
+    let wipedTempDir = true;
+
+    for (const dir of targetDirs) {
+      const browserProfileDir = NodePath.join(dir, "browser-profile");
+      const tempDir = NodePath.join(dir, "tmp");
+
+      adapter.removePath(browserProfileDir);
+      if (adapter.pathExists(browserProfileDir)) {
+        wipedBrowserProfile = false;
+      }
+
+      if (!adapter.eraseSimulatorData(probe.os, dir)) {
+        wipedSimulatorData = false;
+      }
+
+      adapter.removePath(tempDir);
+      if (adapter.pathExists(tempDir)) {
+        wipedTempDir = false;
+      }
+
+      // Keep the simulator identity and binding until a retry confirms erasure.
+      if (dir !== slotDir && wipedSimulatorData) {
+        adapter.removePath(dir);
+        if (adapter.pathExists(dir)) {
+          wipedTempDir = false;
+        }
+      }
+    }
+    const wipedClipboard = adapter.clearClipboard(probe.os);
+    const clean = wipedBrowserProfile && wipedSimulatorData && wipedClipboard && wipedTempDir;
+
+    if (!clean) {
+      throw new IsolationProbeError({
+        reason: "teardown_failed",
+        message: `Interactive slot ${slotId} teardown incomplete (browser=${wipedBrowserProfile}, simulator=${wipedSimulatorData}, clipboard=${wipedClipboard}, tmp=${wipedTempDir}).`,
+      });
+    }
+
+    interactiveDirBySlotId.delete(slotId);
+    return {
+      slotId,
+      wipedBrowserProfile,
+      wipedSimulatorData,
+      wipedClipboard,
+      wipedTempDir,
+      clean,
+      completedAtMs: now(),
+    } satisfies InteractiveSlotTeardownReport;
+  };
+
   return IsolationProbePort.of({
     probeHost: Effect.fn("IsolationProbe.probeHost")((os: WorkerOs) =>
       Effect.try({
@@ -328,136 +397,116 @@ export function makeIsolationProbe(options?: IsolationProbeOptions): IsolationPr
       }),
     ),
 
-    prepareProjectBoundary: Effect.fn("IsolationProbe.prepareProjectBoundary")(
-      (projectId: ProjectId, poolKind: SlotPoolKind, slotId?: SlotId) =>
-        Effect.try({
-          try: () => {
-            if (projectId.trim().length === 0) {
-              throw new IsolationProbeError({
-                reason: "invalid_input",
-                message: "projectId must be a non-empty string.",
-              });
-            }
-            const probe = resolveActiveProbe();
-            const slug = sanitizeProjectSlug(projectId);
-            const workspaceDir = NodePath.join(rootDir, "projects", slug, poolKind);
-
-            // Interactive slots perform a pre-lease clean boot wiping any stale profile/temp state.
-            if (poolKind === "interactive") {
-              adapter.removePath(NodePath.join(workspaceDir, "browser-profile"));
-              adapter.removePath(NodePath.join(workspaceDir, "tmp"));
-              adapter.eraseSimulatorData(probe.os, workspaceDir);
-              adapter.clearClipboard(probe.os);
-              if (slotId !== undefined && slotId.trim().length > 0) {
-                interactiveDirBySlotId.set(slotId, workspaceDir);
-              }
-            }
-
-            adapter.ensureDir0700(workspaceDir);
-            const mode = adapter.readMode(workspaceDir);
-            if (mode !== PRIVATE_DIR_MODE) {
-              throw new IsolationProbeError({
-                reason: "boundary_prepare_failed",
-                message: `Workspace directory ${workspaceDir} permissions expected 0700 but observed ${mode === null ? "missing" : mode.toString(8)}.`,
-              });
-            }
-
-            const { scrubbedKeys } = scrubEnvironment(adapter.getProcessEnv());
-            const osUser =
-              probe.recommendedMode === "os_user_and_exclusive_slot" && poolKind === "headless"
-                ? formatProjectOsUser(projectId)
-                : null;
-
-            return {
-              projectId,
-              poolKind,
-              isolationMode: probe.recommendedMode,
-              osUser,
-              workspaceDir,
-              scrubbedEnvKeys: scrubbedKeys,
-              preparedAtMs: now(),
-            } satisfies PreparedProjectBoundary;
-          },
-          catch: (cause) =>
-            isIsolationProbeError(cause)
-              ? cause
-              : new IsolationProbeError({
-                  reason: "boundary_prepare_failed",
-                  message: `Failed to prepare ${poolKind} boundary for ${projectId}: ${String(cause)}`,
-                }),
-        }),
-    ),
-
-    teardownInteractiveSlot: Effect.fn("IsolationProbe.teardownInteractiveSlot")((slotId: SlotId) =>
-      Effect.try({
+    prepareProjectBoundary: Effect.fn("IsolationProbe.prepareProjectBoundary")(function* (
+      projectId: ProjectId,
+      poolKind: SlotPoolKind,
+      slotId?: SlotId,
+    ) {
+      let pendingWorkspaceDir: string | undefined;
+      return yield* Effect.try({
         try: () => {
-          if (slotId.trim().length === 0) {
+          if (projectId.trim().length === 0) {
             throw new IsolationProbeError({
               reason: "invalid_input",
-              message: "slotId must be a non-empty string.",
+              message: "projectId must be a non-empty string.",
             });
           }
           const probe = resolveActiveProbe();
-          // R2-S2-13: Scope interactive teardown strictly to the target slot directory (and any
-          // interactive dir explicitly bound to this slotId); NEVER glob-delete other projects' dirs!
-          const slotDir = NodePath.join(rootDir, "slots", sanitizeSlotSlug(slotId));
-          const targetDirs = new Set<string>([slotDir]);
-          const boundInteractiveDir = interactiveDirBySlotId.get(slotId);
-          if (boundInteractiveDir !== undefined) {
-            targetDirs.add(boundInteractiveDir);
-          }
+          const slug = sanitizeProjectSlug(projectId);
+          const poolDir = NodePath.join(rootDir, "projects", slug, poolKind);
+          const workspaceDir =
+            slotId === undefined
+              ? poolDir
+              : NodePath.join(
+                  poolDir,
+                  NodeCrypto.createHash("sha256").update(slotId).digest("hex"),
+                );
 
-          let wipedBrowserProfile = true;
-          let wipedSimulatorData = true;
-          let wipedTempDir = true;
-
-          for (const dir of targetDirs) {
-            const browserProfileDir = NodePath.join(dir, "browser-profile");
-            const tempDir = NodePath.join(dir, "tmp");
-
-            adapter.removePath(browserProfileDir);
-            if (adapter.pathExists(browserProfileDir)) {
-              wipedBrowserProfile = false;
+          // Interactive slots perform a pre-lease clean boot wiping any stale profile/temp state.
+          if (poolKind === "interactive") {
+            if (slotId !== undefined && interactiveDirBySlotId.has(slotId)) {
+              teardownInteractiveSlot(slotId);
             }
-
-            if (!adapter.eraseSimulatorData(probe.os, dir)) {
-              wipedSimulatorData = false;
-            }
-
-            adapter.removePath(tempDir);
-            if (adapter.pathExists(tempDir)) {
-              wipedTempDir = false;
-            }
-
-            if (dir !== slotDir) {
-              adapter.removePath(dir);
-              if (adapter.pathExists(dir)) {
-                wipedTempDir = false;
-              }
+            if (slotId !== undefined) interactiveDirBySlotId.set(slotId, workspaceDir);
+            const browser = NodePath.join(workspaceDir, "browser-profile");
+            const temp = NodePath.join(workspaceDir, "tmp");
+            adapter.removePath(browser);
+            adapter.removePath(temp);
+            const simulatorClean = adapter.eraseSimulatorData(probe.os, workspaceDir);
+            const clipboardClean = adapter.clearClipboard(probe.os);
+            if (
+              !simulatorClean ||
+              !clipboardClean ||
+              adapter.pathExists(browser) ||
+              adapter.pathExists(temp)
+            ) {
+              throw new IsolationProbeError({
+                reason: "boundary_prepare_failed",
+                message: "Interactive workspace cleanup was not confirmed.",
+              });
             }
           }
-          interactiveDirBySlotId.delete(slotId);
 
-          const wipedClipboard = adapter.clearClipboard(probe.os);
-          const clean = wipedBrowserProfile && wipedSimulatorData && wipedClipboard && wipedTempDir;
-
-          if (!clean) {
+          // A restarted agent has no in-memory binding for the previous checkout.
+          // Only a leased slot owns this directory. Without a slot it is the shared pool root.
+          if (slotId !== undefined) pendingWorkspaceDir = workspaceDir;
+          if (slotId !== undefined && adapter.pathExists(workspaceDir)) {
+            try {
+              adapter.removePath(workspaceDir);
+              if (adapter.pathExists(workspaceDir)) throw new Error("Workspace remains");
+            } catch {
+              throw new IsolationProbeError({
+                reason: "boundary_prepare_failed",
+                message: "The previous slot workspace could not be removed.",
+              });
+            }
+          }
+          adapter.ensureDir0700(workspaceDir);
+          const mode = adapter.readMode(workspaceDir);
+          if (mode !== PRIVATE_DIR_MODE) {
             throw new IsolationProbeError({
-              reason: "teardown_failed",
-              message: `Interactive slot ${slotId} teardown incomplete (browser=${wipedBrowserProfile}, simulator=${wipedSimulatorData}, clipboard=${wipedClipboard}, tmp=${wipedTempDir}).`,
+              reason: "boundary_prepare_failed",
+              message: `Workspace directory ${workspaceDir} permissions expected 0700 but observed ${mode === null ? "missing" : mode.toString(8)}.`,
             });
           }
 
+          const { scrubbedKeys } = scrubEnvironment(adapter.getProcessEnv());
+          const osUser =
+            probe.recommendedMode === "os_user_and_exclusive_slot" && poolKind === "headless"
+              ? formatProjectOsUser(projectId)
+              : null;
+
           return {
-            slotId,
-            wipedBrowserProfile,
-            wipedSimulatorData,
-            wipedClipboard,
-            wipedTempDir,
-            clean,
-            completedAtMs: now(),
-          } satisfies InteractiveSlotTeardownReport;
+            projectId,
+            poolKind,
+            isolationMode: probe.recommendedMode,
+            osUser,
+            workspaceDir,
+            scrubbedEnvKeys: scrubbedKeys,
+            preparedAtMs: now(),
+          } satisfies PreparedProjectBoundary;
         },
+        catch: (cause) => {
+          const error = isIsolationProbeError(cause)
+            ? cause
+            : new IsolationProbeError({
+                reason: "boundary_prepare_failed",
+                message: `Failed to prepare ${poolKind} boundary for ${projectId}: ${String(cause)}`,
+              });
+          return pendingWorkspaceDir === undefined
+            ? error
+            : new IsolationProbeError({
+                reason: error.reason,
+                message: error.message,
+                pendingWorkspaceDir,
+              });
+        },
+      });
+    }),
+
+    teardownInteractiveSlot: Effect.fn("IsolationProbe.teardownInteractiveSlot")((slotId: SlotId) =>
+      Effect.try({
+        try: () => teardownInteractiveSlot(slotId),
         catch: (cause) =>
           isIsolationProbeError(cause)
             ? cause

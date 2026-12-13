@@ -12,6 +12,7 @@ import {
   FactoryActivityStreamItem,
   FactorySubscribeActivityInput,
 } from "./factory.ts";
+import { FACTORY_INBOX_WS_METHODS, FactoryInboxChange, FactoryInboxError } from "./factoryInbox.ts";
 import {
   FACTORY_STEERING_WS_METHODS,
   FactorySteeringResolutionRefused,
@@ -30,6 +31,8 @@ import {
   SteeringReleaseStopInput,
   SteeringReleaseStopResult,
   SteeringSetControlInput,
+  SteeringGetControlInput,
+  SteeringGetControlResult,
   SteeringSetControlResult,
   SteeringResolveResult,
   SteeringSendRequest,
@@ -78,7 +81,7 @@ import {
   FactoryPreviewPublishResult,
   FactoryPreviewReconcileInput,
   FactoryPreviewReconcileResult,
-  PreviewPublishInput,
+  PreviewPublishCommand,
 } from "./factoryPreview.ts";
 import {
   FACTORY_DECISION_WS_METHODS,
@@ -94,6 +97,8 @@ import {
   FACTORY_FLEET_WS_METHODS,
   FactoryFleetDrainWorkerInput,
   FactoryFleetDrainWorkerResult,
+  FactoryFleetResumeWorkerInput,
+  FactoryFleetResumeWorkerResult,
   FactoryFleetEnrollWorkerInput,
   FactoryFleetEnrollWorkerResult,
   FactoryFleetError,
@@ -103,6 +108,13 @@ import {
   FactoryFleetGetSchedulerStateResult,
   FactoryFleetListLeasesInput,
   FactoryFleetListLeasesResult,
+  FactoryFleetRegisterCheckInput,
+  FactoryFleetRegisterCheckResult,
+  FactoryFleetReissueWorkerSetupInput,
+  FactoryFleetRemoveCheckInput,
+  FactoryFleetRemoveCheckResult,
+  FactoryFleetSetCheckRouteInput,
+  FactoryFleetSetCheckRouteResult,
   FactoryFleetListWorkersInput,
   FactoryFleetListWorkersResult,
   FactoryFleetRevokeWorkerInput,
@@ -143,6 +155,8 @@ import {
   FactoryIntakeSubmitManualPushResult,
   FactoryIntakeTriggerPollNowInput,
   FactoryIntakeTriggerPollNowResult,
+  FactoryIntakeRestartWorkItemInput,
+  FactoryIntakeRestartWorkItemResult,
 } from "./factoryIntake.ts";
 import {
   FACTORY_WORKFLOW_COMP_WS_METHODS,
@@ -298,15 +312,23 @@ import {
 } from "./factoryLiveViewing.ts";
 import {
   FACTORY_EXECUTION_WS_METHODS,
+  FactoryExecutionOpenPrInput,
+  FactoryExecutionCheckPrInput,
   FactoryExecutionDeliverMergedPrInput,
   FactoryExecutionDeliverMergedPrResult,
   FactoryExecutionError,
   FactoryExecutionGetCandidateManifestInput,
   FactoryExecutionGetCandidateManifestResult,
+  FactoryExecutionRerunCandidateVerificationInput,
+  FactoryExecutionRerunCandidateVerificationResult,
+  FactoryExecutionGetRunTraceInput,
+  FactoryExecutionGetRunTraceResult,
   FactoryExecutionGetCorrelationInput,
   FactoryExecutionGetCorrelationResult,
   FactoryExecutionResumeApprovedRunsInput,
   FactoryExecutionResumeApprovedRunsResult,
+  FactoryExecutionSettleUnresolvedDispatchInput,
+  FactoryExecutionSettleUnresolvedDispatchResult,
   FactoryExecutionRevertRunInput,
   FactoryExecutionRevertRunResult,
 } from "./factoryExecution.ts";
@@ -334,6 +356,31 @@ import {
   FactoryIdeationToggleModeInput,
   FactoryIdeationToggleModeResult,
 } from "./factoryIdeation.ts";
+import {
+  FACTORY_ERROR_WATCH_WS_METHODS,
+  FactoryErrorWatchDecideInput,
+  FactoryErrorWatchDraftDecisionInput,
+  FactoryErrorWatchDraftKey,
+  FactoryErrorWatchDraftView,
+  FactoryErrorWatchError,
+  FactoryErrorWatchItem,
+  FactoryErrorWatchListDraftsResult,
+  FactoryErrorWatchListInput,
+  FactoryErrorWatchListResult,
+} from "./factoryErrorWatch.ts";
+import {
+  FACTORY_IDEATION_ROUND_WS_METHODS,
+  FactoryIdeationRoundError,
+  FactoryIdeationRunRoundInput,
+  FactoryIdeationRunRoundResult,
+} from "./factoryIdeationRound.ts";
+import {
+  FACTORY_MOBILE_DELIVERY_WS_METHODS,
+  FactoryMobileDeliveryError,
+  FactoryMobileDeliveryRecordReceiptInput,
+  FactoryMobileDeliveryStatus,
+  FactoryMobileDeliveryStatusInput,
+} from "./factoryMobileDelivery.ts";
 import {
   AgentMcpServers,
   AgentToolsList,
@@ -2996,6 +3043,14 @@ const WsFactorySubscribeActivityRpc = Rpc.make(FACTORY_WS_METHODS.subscribeActiv
   stream: true,
 });
 
+// M5-1: a content-free tick when a request the caller can read changes, so every client re-reads.
+const WsFactoryInboxSubscribeChangesRpc = Rpc.make(FACTORY_INBOX_WS_METHODS.subscribeChanges, {
+  payload: Schema.Struct({}),
+  success: FactoryInboxChange,
+  error: Schema.Union([FactoryInboxError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 // B1 steering: the PM composer.
 const WsFactorySteeringGetComposerStateRpc = Rpc.make(
   FACTORY_STEERING_WS_METHODS.getComposerState,
@@ -3048,6 +3103,11 @@ const WsFactorySteeringSetControlRpc = Rpc.make(FACTORY_STEERING_WS_METHODS.setC
   payload: SteeringSetControlInput,
   success: SteeringSetControlResult,
   error: Schema.Union([FactorySteeringSetControlRefused, EnvironmentAuthorizationError]),
+});
+const WsFactorySteeringGetControlRpc = Rpc.make(FACTORY_STEERING_WS_METHODS.getControl, {
+  payload: SteeringGetControlInput,
+  success: SteeringGetControlResult,
+  error: Schema.Union([FactorySteeringStateError, EnvironmentAuthorizationError]),
 });
 
 // B2 evidence, snapshots, plugins, preview, and decisions
@@ -3120,7 +3180,7 @@ const WsFactoryPreviewListByRequestRpc = Rpc.make(FACTORY_PREVIEW_WS_METHODS.lis
   error: factoryPreviewError,
 });
 const WsFactoryPreviewPublishRpc = Rpc.make(FACTORY_PREVIEW_WS_METHODS.publish, {
-  payload: PreviewPublishInput,
+  payload: PreviewPublishCommand,
   success: FactoryPreviewPublishResult,
   error: factoryPreviewError,
 });
@@ -3168,6 +3228,11 @@ const WsFactoryFleetDrainWorkerRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.drainWork
   success: FactoryFleetDrainWorkerResult,
   error: factoryFleetError,
 });
+const WsFactoryFleetResumeWorkerRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.resumeWorker, {
+  payload: FactoryFleetResumeWorkerInput,
+  success: FactoryFleetResumeWorkerResult,
+  error: factoryFleetError,
+});
 const WsFactoryFleetRevokeWorkerRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.revokeWorker, {
   payload: FactoryFleetRevokeWorkerInput,
   success: FactoryFleetRevokeWorkerResult,
@@ -3176,6 +3241,27 @@ const WsFactoryFleetRevokeWorkerRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.revokeWo
 const WsFactoryFleetListLeasesRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.listLeases, {
   payload: FactoryFleetListLeasesInput,
   success: FactoryFleetListLeasesResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetReissueWorkerSetupRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.reissueWorkerSetup, {
+  payload: FactoryFleetReissueWorkerSetupInput,
+  success: FactoryFleetEnrollWorkerResult,
+  error: factoryFleetError,
+});
+
+const WsFactoryFleetRegisterCheckRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.registerCheck, {
+  payload: FactoryFleetRegisterCheckInput,
+  success: FactoryFleetRegisterCheckResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetRemoveCheckRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.removeCheck, {
+  payload: FactoryFleetRemoveCheckInput,
+  success: FactoryFleetRemoveCheckResult,
+  error: factoryFleetError,
+});
+const WsFactoryFleetSetCheckRouteRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.setCheckRoute, {
+  payload: FactoryFleetSetCheckRouteInput,
+  success: FactoryFleetSetCheckRouteResult,
   error: factoryFleetError,
 });
 const WsFactoryFleetGetSchedulerStateRpc = Rpc.make(FACTORY_FLEET_WS_METHODS.getSchedulerState, {
@@ -3256,6 +3342,11 @@ const WsFactoryIntakeListCursorsRpc = Rpc.make(FACTORY_INTAKE_WS_METHODS.listCur
 const WsFactoryIntakeTriggerPollNowRpc = Rpc.make(FACTORY_INTAKE_WS_METHODS.triggerPollNow, {
   payload: FactoryIntakeTriggerPollNowInput,
   success: FactoryIntakeTriggerPollNowResult,
+  error: factoryIntakeError,
+});
+const WsFactoryIntakeRestartWorkItemRpc = Rpc.make(FACTORY_INTAKE_WS_METHODS.restartWorkItem, {
+  payload: FactoryIntakeRestartWorkItemInput,
+  success: FactoryIntakeRestartWorkItemResult,
   error: factoryIntakeError,
 });
 
@@ -3694,6 +3785,11 @@ const WsFactoryLiveViewingGetSessionStateRpc = Rpc.make(
 );
 
 const factoryExecutionError = Schema.Union([FactoryExecutionError, EnvironmentAuthorizationError]);
+const WsFactoryExecutionGetRunTraceRpc = Rpc.make(FACTORY_EXECUTION_WS_METHODS.getRunTrace, {
+  payload: FactoryExecutionGetRunTraceInput,
+  success: FactoryExecutionGetRunTraceResult,
+  error: factoryExecutionError,
+});
 const WsFactoryExecutionGetCorrelationRpc = Rpc.make(FACTORY_EXECUTION_WS_METHODS.getCorrelation, {
   payload: FactoryExecutionGetCorrelationInput,
   success: FactoryExecutionGetCorrelationResult,
@@ -3707,6 +3803,16 @@ const WsFactoryExecutionGetCandidateManifestRpc = Rpc.make(
     error: factoryExecutionError,
   },
 );
+const WsFactoryExecutionOpenPrRpc = Rpc.make(FACTORY_EXECUTION_WS_METHODS.openPr, {
+  payload: FactoryExecutionOpenPrInput,
+  success: FactoryExecutionGetCorrelationResult,
+  error: factoryExecutionError,
+});
+const WsFactoryExecutionCheckPrRpc = Rpc.make(FACTORY_EXECUTION_WS_METHODS.checkPr, {
+  payload: FactoryExecutionCheckPrInput,
+  success: FactoryExecutionGetCorrelationResult,
+  error: factoryExecutionError,
+});
 const WsFactoryExecutionDeliverMergedPrRpc = Rpc.make(
   FACTORY_EXECUTION_WS_METHODS.deliverMergedPr,
   {
@@ -3725,6 +3831,22 @@ const WsFactoryExecutionResumeApprovedRunsRpc = Rpc.make(
   {
     payload: FactoryExecutionResumeApprovedRunsInput,
     success: FactoryExecutionResumeApprovedRunsResult,
+    error: factoryExecutionError,
+  },
+);
+const WsFactoryExecutionSettleUnresolvedDispatchRpc = Rpc.make(
+  FACTORY_EXECUTION_WS_METHODS.settleUnresolvedDispatch,
+  {
+    payload: FactoryExecutionSettleUnresolvedDispatchInput,
+    success: FactoryExecutionSettleUnresolvedDispatchResult,
+    error: factoryExecutionError,
+  },
+);
+const WsFactoryExecutionRerunCandidateVerificationRpc = Rpc.make(
+  FACTORY_EXECUTION_WS_METHODS.rerunCandidateVerification,
+  {
+    payload: FactoryExecutionRerunCandidateVerificationInput,
+    success: FactoryExecutionRerunCandidateVerificationResult,
     error: factoryExecutionError,
   },
 );
@@ -3791,6 +3913,60 @@ const WsFactoryIdeationSubmitScreenshotAnnotationsRpc = Rpc.make(
     error: factoryIdeationError,
   },
 );
+const WsFactoryIdeationRunRoundRpc = Rpc.make(FACTORY_IDEATION_ROUND_WS_METHODS.runRound, {
+  payload: FactoryIdeationRunRoundInput,
+  success: FactoryIdeationRunRoundResult,
+  error: Schema.Union([FactoryIdeationRoundError, EnvironmentAuthorizationError]),
+});
+// Error watch (M7-1): every method is owner-only, checked by the handler through the role store.
+const factoryErrorWatchError = Schema.Union([FactoryErrorWatchError, EnvironmentAuthorizationError]);
+const WsFactoryErrorWatchListRpc = Rpc.make(FACTORY_ERROR_WATCH_WS_METHODS.list, {
+  payload: FactoryErrorWatchListInput,
+  success: FactoryErrorWatchListResult,
+  error: factoryErrorWatchError,
+});
+const WsFactoryErrorWatchDecideRpc = Rpc.make(FACTORY_ERROR_WATCH_WS_METHODS.decide, {
+  payload: FactoryErrorWatchDecideInput,
+  success: FactoryErrorWatchItem,
+  error: factoryErrorWatchError,
+});
+const WsFactoryErrorWatchListDraftsRpc = Rpc.make(FACTORY_ERROR_WATCH_WS_METHODS.listDrafts, {
+  payload: FactoryErrorWatchListInput,
+  success: FactoryErrorWatchListDraftsResult,
+  error: factoryErrorWatchError,
+});
+const WsFactoryErrorWatchApproveDraftRpc = Rpc.make(FACTORY_ERROR_WATCH_WS_METHODS.approveDraft, {
+  payload: FactoryErrorWatchDraftDecisionInput,
+  success: FactoryErrorWatchDraftView,
+  error: factoryErrorWatchError,
+});
+const WsFactoryErrorWatchDiscardDraftRpc = Rpc.make(FACTORY_ERROR_WATCH_WS_METHODS.discardDraft, {
+  payload: FactoryErrorWatchDraftDecisionInput,
+  success: FactoryErrorWatchDraftView,
+  error: factoryErrorWatchError,
+});
+const WsFactoryErrorWatchReopenDraftRpc = Rpc.make(FACTORY_ERROR_WATCH_WS_METHODS.reopenDraft, {
+  payload: FactoryErrorWatchDraftKey,
+  success: FactoryErrorWatchDraftView,
+  error: factoryErrorWatchError,
+});
+const factoryMobileDeliveryError = Schema.Union([
+  FactoryMobileDeliveryError,
+  EnvironmentAuthorizationError,
+]);
+const WsFactoryMobileDeliveryRecordReceiptRpc = Rpc.make(
+  FACTORY_MOBILE_DELIVERY_WS_METHODS.recordReceipt,
+  {
+    payload: FactoryMobileDeliveryRecordReceiptInput,
+    success: FactoryMobileDeliveryStatus,
+    error: factoryMobileDeliveryError,
+  },
+);
+const WsFactoryMobileDeliveryStatusRpc = Rpc.make(FACTORY_MOBILE_DELIVERY_WS_METHODS.status, {
+  payload: FactoryMobileDeliveryStatusInput,
+  success: FactoryMobileDeliveryStatus,
+  error: factoryMobileDeliveryError,
+});
 
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
@@ -4074,6 +4250,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribePromptSuggestionRpc,
   // B1 live progress
   WsFactorySubscribeActivityRpc,
+  WsFactoryInboxSubscribeChangesRpc,
   // B1 steering
   WsFactorySteeringGetComposerStateRpc,
   WsFactorySteeringSendRpc,
@@ -4084,6 +4261,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactorySteeringEscalateRpc,
   WsFactorySteeringReleaseStopRpc,
   WsFactorySteeringSetControlRpc,
+  WsFactorySteeringGetControlRpc,
   // B2 evidence, snapshots, plugins, preview, and decisions
   WsFactoryEvidenceListArtifactsRpc,
   WsFactoryEvidenceGetArtifactRpc,
@@ -4106,8 +4284,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryFleetEnrollWorkerRpc,
   WsFactoryFleetUpdateLabelsRpc,
   WsFactoryFleetDrainWorkerRpc,
+  WsFactoryFleetResumeWorkerRpc,
   WsFactoryFleetRevokeWorkerRpc,
   WsFactoryFleetListLeasesRpc,
+  WsFactoryFleetRegisterCheckRpc,
+  WsFactoryFleetReissueWorkerSetupRpc,
+  WsFactoryFleetRemoveCheckRpc,
+  WsFactoryFleetSetCheckRouteRpc,
   WsFactoryFleetGetSchedulerStateRpc,
   WsFactoryFleetGetRequestPlacementRpc,
   WsFactoryRolesWhoamiRpc,
@@ -4122,6 +4305,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryIntakeSubmitManualPushRpc,
   WsFactoryIntakeListCursorsRpc,
   WsFactoryIntakeTriggerPollNowRpc,
+  WsFactoryIntakeRestartWorkItemRpc,
   WsFactoryWorkflowsGetCompositionTreeRpc,
   WsFactoryWorkflowsCancelNodeRpc,
   WsFactoryWorkflowsListPilotWorkflowsRpc,
@@ -4185,11 +4369,16 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryLiveViewingReportStreamEventRpc,
   WsFactoryLiveViewingGetSessionStateRpc,
   // Factory Execution Plane
+  WsFactoryExecutionGetRunTraceRpc,
   WsFactoryExecutionGetCorrelationRpc,
   WsFactoryExecutionGetCandidateManifestRpc,
+  WsFactoryExecutionOpenPrRpc,
+  WsFactoryExecutionCheckPrRpc,
   WsFactoryExecutionDeliverMergedPrRpc,
   WsFactoryExecutionRevertRunRpc,
   WsFactoryExecutionResumeApprovedRunsRpc,
+  WsFactoryExecutionSettleUnresolvedDispatchRpc,
+  WsFactoryExecutionRerunCandidateVerificationRpc,
   // Factory PM Ideation, YOLO/YEET & Screenshot Annotations
   WsFactoryIdeationGetSessionRpc,
   WsFactoryIdeationListScreenshotAnnotationsRpc,
@@ -4202,4 +4391,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryIdeationSetYoloRpc,
   WsFactoryIdeationSetYeetRpc,
   WsFactoryIdeationSubmitScreenshotAnnotationsRpc,
+  WsFactoryIdeationRunRoundRpc,
+  // Mobile delivery receipts (the device is the caller's session)
+  WsFactoryMobileDeliveryRecordReceiptRpc,
+  WsFactoryMobileDeliveryStatusRpc,
+  // Error watch (M7-1)
+  WsFactoryErrorWatchListRpc,
+  WsFactoryErrorWatchDecideRpc,
+  WsFactoryErrorWatchListDraftsRpc,
+  WsFactoryErrorWatchApproveDraftRpc,
+  WsFactoryErrorWatchDiscardDraftRpc,
+  WsFactoryErrorWatchReopenDraftRpc,
 ).middleware(RpcScopeAuthorization);

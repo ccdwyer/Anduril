@@ -1,5 +1,6 @@
 import type {
   ProjectId,
+  SlotPoolKind,
   WorkerCapability,
   WorkerCredentialId,
   WorkerDescriptor,
@@ -12,6 +13,50 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+
+// Older fallback enrollments may have no pin or more than one. Neither grants usable capacity.
+export function effectiveWorkerProjects(
+  mode: WorkerIsolationMode,
+  projects: readonly ProjectId[] | null,
+) {
+  return mode === "one_worker_per_project" && projects?.length !== 1 ? [] : projects;
+}
+
+export const workerMatchesRequirements = (
+  worker: WorkerDescriptor,
+  projectId: ProjectId,
+  pool: SlotPoolKind,
+  requiredCapabilities: ReadonlyArray<WorkerCapability>,
+  requiredIsolationMode?: WorkerIsolationMode,
+): boolean => {
+  // Pull workers reserve their capacity exclusively through the distributed job store.
+  if (worker.status !== "active" || worker.labels.dispatch === "distributed") return false;
+  if (worker[`${pool}SlotsTotal`] === 0 || worker.blockedPools?.includes(pool)) return false;
+  if (worker.allowedProjectIds !== null && !worker.allowedProjectIds.includes(projectId)) {
+    return false;
+  }
+  if (requiredIsolationMode !== undefined && worker.isolationMode !== requiredIsolationMode) {
+    return false;
+  }
+  return requiredCapabilities.every((cap) => worker.capabilities.includes(cap));
+};
+
+/** Expose the worker's availability signal without forwarding free-form host details. */
+export function workerPoolHealth(note: string | null): Pick<WorkerDescriptor, "blockedPools"> {
+  if (!note?.startsWith("health:")) return {};
+  switch (note.split(":", 2)[1]) {
+    case "sleep":
+      return { blockedPools: ["interactive", "headless"] };
+    case "session_probe_failed":
+    case "chromium_missing":
+    case "screen_lock":
+    case "lost_capture_permission":
+    case "simulator_contention":
+      return { blockedPools: ["interactive"] };
+    default:
+      return {};
+  }
+}
 
 export class WorkerRegistryError extends Schema.TaggedError<WorkerRegistryError>()(
   "WorkerRegistryError",
@@ -31,6 +76,7 @@ export class WorkerRegistryError extends Schema.TaggedError<WorkerRegistryError>
 ) {}
 
 export interface EnrollWorkerInput {
+  readonly oneTimeSetup?: boolean;
   readonly workerId?: WorkerId;
   readonly hostName: string;
   readonly os: WorkerOs;
@@ -45,6 +91,7 @@ export interface EnrollWorkerInput {
 
 export interface EnrollWorkerResult {
   readonly worker: WorkerDescriptor;
+  readonly setupExpiresAtMs?: number;
   readonly enrollmentToken: string;
   readonly credentialId: WorkerCredentialId;
 }

@@ -18,6 +18,8 @@ export interface DeliverLiveViewingFrameInput {
 }
 
 export interface DeliverLiveViewingFrameResult {
+  /** Internal verified relay response. Strip before serialization to clients. */
+  readonly payloadBytes?: Uint8Array;
   readonly deliveredAtMs: number;
   readonly networkPath: LiveViewingNetworkPath;
   readonly relayHopCount: number;

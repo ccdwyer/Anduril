@@ -4,22 +4,49 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { ProjectId } from "@t3tools/contracts";
+import {
+  FactoryExecutionRevertCheckRefusal,
+  FactoryRequestId,
+  ProjectId,
+  REVERT_HELD_UNOPENED,
+  REVERT_PR_NOT_CREATED,
+  WebVerifierPresetConfig,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { ProjectRolePort, type ProjectRoleSession } from "../c1/ports/ProjectRolePort.ts";
+import { ReadOnlyRecoveryGuardPort } from "../e/ports/ReadOnlyRecoveryGuardPort.ts";
+import { runPresetBuildAtRevision } from "../plugins/verifiers/VerifierRunnerFactory.ts";
+import { WEB_VERIFIER_PLUGIN_NAME } from "../plugins/verifiers/web/manifest.ts";
 import {
   ExecutionLedgerStore,
   type ExecutionMergeMethod,
   type RevertOperationRecord,
 } from "./ExecutionLedgerStore.ts";
-import { GitHubPrTransportPort, type RemotePullRequestView } from "./GitHubPrDeliveryService.ts";
+import {
+  GitHubPrTransportError,
+  GitHubPrTransportPort,
+  type MergeActivity,
+  type RemotePullRequestView,
+  resolveRepository,
+  sanitizeUntrustedPrText,
+} from "./GitHubPrDeliveryService.ts";
 
+// Persist intent before dispatch. An empty or stale provider read cannot prove a write failed.
+const CREATE_PENDING =
+  "Revert PR creation is unconfirmed. Check the revert branch before continuing.";
+const isCreatePending = (message: string | null) => message?.startsWith(CREATE_PENDING) ?? false;
+// Marks an attempt an owner retired; its branch is still searched before any later create.
+const RELEASED_UNOPENED = "Released: the revert PR request went unanswered.";
+const MERGE_PENDING = "Revert merge is unconfirmed. Check the pull request before continuing.";
+const isMergePending = (message: string | null) => message?.startsWith(MERGE_PENDING) ?? false;
 const GIT_TIMEOUT_MS = 60_000;
 const GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
@@ -32,16 +59,21 @@ export class ApplicationRevertError extends Schema.TaggedError<ApplicationRevert
       "invalid_state",
       "conflict_parked",
       "verification_failed",
+      "verification_blocked",
       "git_error",
       "transport_error",
       "ledger_error",
     ]),
     message: Schema.String,
     revertOperation: Schema.optional(Schema.Unknown),
+    revertCheck: Schema.optional(FactoryExecutionRevertCheckRefusal),
   },
 ) {}
 
 export interface RevertRunInput {
+  readonly expectedMergeCommitSha?: string;
+  readonly expectedPrUrl?: string | null;
+  readonly checkTarget?: Effect.Effect<boolean>;
   readonly session: ProjectRoleSession;
   readonly sourceCorrelationId: string;
   readonly repo: string;
@@ -49,16 +81,24 @@ export interface RevertRunInput {
   readonly worktreeRoot: string;
   readonly baseBranch: string;
   readonly reason: string;
-  /** Optional explicit ordered commit SHAs (oldest first) for `rebase` merge reverts. */
-  readonly sourceLandedShas?: ReadonlyArray<string>;
   readonly revertMergeMethod?: ExecutionMergeMethod;
   /** When true, retries a previously `conflict_parked` revert operation instead of adopting it. */
   readonly retryConflict?: boolean;
-  /** Optional verification callback run on the isolated revert worktree before opening the PR. */
+  /** Project check run on the revert commit before the PR opens. `blocked` means it could not run. */
   readonly runVerificationCheck?: (input: {
     readonly workspacePath: string;
     readonly revertCommitSha: string;
-  }) => Effect.Effect<{ readonly ok: boolean; readonly detail?: string }, never>;
+  }) => Effect.Effect<
+    { readonly ok: boolean; readonly blocked?: boolean; readonly detail?: string },
+    never
+  >;
+  /** Owner-only: publish without a blocked check. Quotes the reason the owner saw; failed checks never qualify. */
+  readonly skipBlockedCheck?: { readonly blockedReason: string };
+  /**
+   * Owner or global operator: GitHub never answered this branch's PR request and shows no PR
+   * from it, so retire the held attempt and rebuild on the current base.
+   */
+  readonly releaseUnopenedPr?: { readonly revertBranch: string };
   /** Optional override to read post-revert tree SHA after merge (defaults to `git rev-parse <baseBranch>^{tree}` in repoPath). */
   readonly resolvePostRevertTreeSha?: (input: {
     readonly repoPath: string;
@@ -73,6 +113,51 @@ export interface RevertRunResult {
   readonly adoptedExisting: boolean;
   readonly exactTreeMatch: boolean | null;
 }
+
+const decodeWebPreset = Schema.decodeUnknownOption(Schema.fromJsonString(WebVerifierPresetConfig));
+const decodeOutputDir = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ buildOutputDir: Schema.optional(Schema.String) })),
+);
+
+/** The rollback check: the reverted tree builds with the project's pinned web preset recipe. */
+export const runRevertBuildCheck = Effect.fn("ApplicationRevertService.runRevertBuildCheck")(
+  function* (input: {
+    readonly projectId: string;
+    readonly workspacePath: string;
+    readonly revertCommitSha: string;
+  }) {
+    const sql = yield* SqlClient.SqlClient;
+    const blocked = (detail: string) => ({ ok: false, blocked: true, detail });
+    const rows = yield* sql<{ enabled: number; requires_review: number; config_json: string }>`
+      SELECT enabled, requires_review, config_json FROM factory_plugin_project_bindings
+      WHERE project_id = ${input.projectId} AND plugin_name = ${WEB_VERIFIER_PLUGIN_NAME}
+    `.pipe(Effect.orElseSucceed(() => null));
+    if (!rows) return blocked("The project's build settings could not be read. Try again.");
+    const binding = rows[0];
+    if (!binding)
+      return blocked("This project has no web build preset, so the build check cannot run.");
+    if (binding.requires_review)
+      return blocked(
+        "The project's web build preset is awaiting review, so the build check cannot run.",
+      );
+    if (!binding.enabled)
+      return blocked(
+        "The project's web build preset is turned off, so the build check cannot run.",
+      );
+    const preset = decodeWebPreset(binding.config_json);
+    if (Option.isNone(preset))
+      return blocked("The project's web build preset is invalid, so the build check cannot run.");
+    const outputDir = Option.getOrUndefined(decodeOutputDir(binding.config_json))?.buildOutputDir;
+    const build = yield* runPresetBuildAtRevision(
+      input.workspacePath,
+      input.revertCommitSha,
+      preset.value.buildCommand,
+      outputDir ?? "",
+    );
+    if (build.status === "passed") return { ok: true };
+    return build.status === "blocked" ? blocked(build.detail) : { ok: false, detail: build.detail };
+  },
+);
 
 export class ApplicationRevertService extends Context.Service<
   ApplicationRevertService,
@@ -89,6 +174,7 @@ const buildIsolatedGitEnv = (cwd: string): NodeJS.ProcessEnv => ({
   LANG: "C",
   LC_ALL: "C",
   GIT_CONFIG_NOSYSTEM: "1",
+  GIT_NO_REPLACE_OBJECTS: "1",
   GIT_TERMINAL_PROMPT: "0",
   GIT_AUTHOR_NAME: "Factory Revert Operator",
   GIT_AUTHOR_EMAIL: "factory-revert@local",
@@ -99,12 +185,14 @@ const buildIsolatedGitEnv = (cwd: string): NodeJS.ProcessEnv => ({
 const runGit = (
   cwd: string,
   args: ReadonlyArray<string>,
+  indexFile?: string,
 ): Effect.Effect<
   { readonly stdout: string; readonly stderr: string; readonly code: number },
   ApplicationRevertError
 > =>
   Effect.callback((resume) => {
     const env = buildIsolatedGitEnv(cwd);
+    if (indexFile) env.GIT_INDEX_FILE = indexFile;
     const child = NodeChildProcess.execFile(
       "git",
       [
@@ -176,10 +264,11 @@ const buildRevertMarker = (revertId: string, sourceCorrelationId: string): strin
 const make = Effect.gen(function* () {
   const roles = yield* ProjectRolePort;
   const ledger = yield* ExecutionLedgerStore;
+  const recovery = yield* ReadOnlyRecoveryGuardPort;
   const transport = yield* GitHubPrTransportPort;
 
   const assertOperatorOrOwner = Effect.fn("ApplicationRevertService.assertOperatorOrOwner")(
-    function* (session: ProjectRoleSession, projectId: string) {
+    function* (session: ProjectRoleSession, projectId: string, requestId: string) {
       const principalOpt = yield* roles.resolveActor(session).pipe(
         Effect.mapError(
           (err) =>
@@ -202,23 +291,58 @@ const make = Effect.gen(function* () {
         principal.globalOperator ||
         projectRoles.includes("operator") ||
         projectRoles.includes("owner");
-      if (!isAuthorized) {
+      const allowed =
+        isAuthorized &&
+        (yield* roles
+          .canAccessProject({
+            actorId: principal.actorId,
+            projectId: typedProjectId,
+            action: "manage_fleet",
+          })
+          .pipe(Effect.orElseSucceed(() => false))) &&
+        (yield* roles
+          .canAccessRequest(principal.actorId, FactoryRequestId.make(requestId), "manage_fleet")
+          .pipe(Effect.orElseSucceed(() => false)));
+      if (!allowed) {
         return yield* new ApplicationRevertError({
           reason: "not_permitted",
-          message: `Actor "${principal.actorId}" lacks operator or owner role on project "${projectId}" for application revert.`,
+          message: `Actor "${principal.actorId}" is not permitted to perform "manage_fleet" on project "${projectId}" / request "${requestId}".`,
         });
       }
-      return principal.actorId;
+      const write = yield* recovery
+        .assertWriteAllowed(FactoryRequestId.make(requestId))
+        .pipe(
+          Effect.mapError(
+            (err) => new ApplicationRevertError({ reason: "not_permitted", message: err.message }),
+          ),
+        );
+      if (!write.allowed) {
+        return yield* new ApplicationRevertError({
+          reason: "not_permitted",
+          message:
+            write.reason ??
+            "Coordinator is read-only. Run reconciliation and check for unresolved effects before resuming writes.",
+        });
+      }
+      return {
+        actorId: principal.actorId,
+        isOwner: projectRoles.includes("owner"),
+        canRelease: principal.globalOperator || projectRoles.includes("owner"),
+      };
     },
   );
 
-  const revertRun: ApplicationRevertService["Service"]["revertRun"] = Effect.fn(
+  const execute: (
+    input: RevertRunInput,
+    rebuilt?: boolean,
+    attempt?: { revertId?: string },
+  ) => Effect.Effect<RevertRunResult, ApplicationRevertError> = Effect.fn(
     "ApplicationRevertService.revertRun",
-  )(function* (input) {
-    if (input.reason.trim().length === 0) {
+  )(function* (input, rebuilt = false, attempt = {}) {
+    if (!input.reason.trim() || input.reason.length > 500 || /[\r\n]|<!--|-->/.test(input.reason)) {
       return yield* new ApplicationRevertError({
         reason: "invalid_state",
-        message: "Revert reason must be non-empty.",
+        message: "Give a single-line reason of up to 500 characters without HTML comments.",
       });
     }
 
@@ -241,15 +365,58 @@ const make = Effect.gen(function* () {
     const sourceCorrelation = corrOpt.value;
 
     // 2. Authenticate operator/owner via ProjectRolePort
-    const actorId = yield* assertOperatorOrOwner(input.session, sourceCorrelation.projectId);
+    const { actorId, isOwner, canRelease } = yield* assertOperatorOrOwner(
+      input.session,
+      sourceCorrelation.projectId,
+      sourceCorrelation.requestId,
+    );
+    if (input.releaseUnopenedPr && !canRelease) {
+      return yield* new ApplicationRevertError({
+        reason: "not_permitted",
+        message: "Only a project owner or a global operator can release a held rollback.",
+      });
+    }
+    if (input.skipBlockedCheck && !isOwner) {
+      return yield* new ApplicationRevertError({
+        reason: "not_permitted",
+        message: "Only a project owner can publish a rollback without its build check.",
+      });
+    }
 
-    if (sourceCorrelation.mergeCommitSha === null || sourceCorrelation.mergeMethod === null) {
+    if (
+      sourceCorrelation.status !== "merged" ||
+      !sourceCorrelation.mergeCommitSha ||
+      !sourceCorrelation.mergeMethod
+    ) {
       return yield* new ApplicationRevertError({
         reason: "invalid_state",
         message: `Correlation ${sourceCorrelation.correlationId} has no recorded merge commit/method to revert.`,
       });
     }
 
+    const landedSha = sourceCorrelation.mergeCommitSha;
+    if (
+      (input.expectedMergeCommitSha !== undefined && input.expectedMergeCommitSha !== landedSha) ||
+      (input.expectedPrUrl !== undefined && input.expectedPrUrl !== sourceCorrelation.prUrl)
+    ) {
+      return yield* new ApplicationRevertError({
+        reason: "invalid_state",
+        message: "The recorded merge changed. Refresh and review it before reverting.",
+      });
+    }
+    const landedShas =
+      sourceCorrelation.mergeMethod === "rebase" ? sourceCorrelation.sourceLandedShas : [landedSha];
+    if (
+      input.revertMergeMethod === "rebase" ||
+      landedShas.at(-1) !== landedSha ||
+      landedShas.some((sha) => !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha))
+    ) {
+      return yield* new ApplicationRevertError({
+        reason: "invalid_state",
+        message:
+          "Cannot verify landed history. Reconcile the complete server-side commit range before reverting.",
+      });
+    }
     // 2b. H-4: Refuse any mismatch against server-bound correlation repo/repoPath/baseBranch/worktreeRoot.
     if (sourceCorrelation.repo !== null && sourceCorrelation.repo !== input.repo) {
       return yield* new ApplicationRevertError({
@@ -285,6 +452,28 @@ const make = Effect.gen(function* () {
       });
     }
 
+    const repository = resolveRepository(input.repo).pipe(
+      Effect.mapError(
+        () =>
+          new ApplicationRevertError({
+            reason: "invalid_state",
+            message: "Cannot resolve the configured GitHub host.",
+          }),
+      ),
+    );
+    const { matchesTarget, prHost } = yield* repository;
+    if (
+      (sourceCorrelation.prHost !== undefined && sourceCorrelation.prHost !== prHost) ||
+      (sourceCorrelation.prUrl !== null &&
+        (sourceCorrelation.prNumber === null ||
+          !matchesTarget({ prNumber: sourceCorrelation.prNumber, prUrl: sourceCorrelation.prUrl })))
+    ) {
+      return yield* new ApplicationRevertError({
+        reason: "invalid_state",
+        message: "The recorded merge changed. Refresh and review it before reverting.",
+      });
+    }
+
     // 3. Idempotent adoption on retry
     const existingOpt = yield* ledger
       .findRevertBySourceCorrelation(sourceCorrelation.correlationId)
@@ -300,7 +489,41 @@ const make = Effect.gen(function* () {
 
     if (Option.isSome(existingOpt)) {
       const existing = existingOpt.value;
+      if (
+        existing.sourcePrNumber !== sourceCorrelation.prNumber ||
+        (existing.revertPrNumber !== null && existing.revertPrNumber === existing.sourcePrNumber) ||
+        (existing.revertPrUrl !== null &&
+          (existing.revertPrNumber === null ||
+            !matchesTarget({ prNumber: existing.revertPrNumber, prUrl: existing.revertPrUrl }))) ||
+        existing.sourceMergeSha !== landedSha ||
+        existing.sourceMergeMethod !== sourceCorrelation.mergeMethod ||
+        existing.preRunTreeSha !== sourceCorrelation.preRunTreeSha
+      ) {
+        return yield* new ApplicationRevertError({
+          reason: "invalid_state",
+          message:
+            "The recorded revert belongs to a different delivery. Reconcile before continuing.",
+        });
+      }
+      if (existing.status === "failed" && existing.revertPrNumber !== null) {
+        return yield* new ApplicationRevertError({
+          reason: "verification_failed",
+          message: `Revert PR #${existing.revertPrNumber} requires reconciliation before another attempt.`,
+          revertOperation: existing,
+        });
+      }
       if (existing.status === "verified_restored") {
+        if (
+          !existing.revertPrUrl ||
+          !existing.preRunTreeSha?.trim() ||
+          !existing.postRevertTreeSha?.trim() ||
+          existing.exactTreeMatch !== (existing.preRunTreeSha === existing.postRevertTreeSha)
+        ) {
+          return yield* new ApplicationRevertError({
+            reason: "verification_failed",
+            message: "Cannot confirm the recorded revert. Reconcile its PR and tree comparison.",
+          });
+        }
         return {
           operation: existing,
           adoptedExisting: true,
@@ -316,6 +539,64 @@ const make = Effect.gen(function* () {
       }
     }
 
+    const reauthorize = Effect.fn("ApplicationRevertService.reauthorize")(function* () {
+      if (
+        (input.checkTarget && !(yield* input.checkTarget)) ||
+        (yield* repository).prHost !== prHost
+      ) {
+        return yield* new ApplicationRevertError({
+          reason: "invalid_state",
+          message:
+            "The project workspace changed. Refresh the request and review the rollback target.",
+        });
+      }
+      if (
+        (yield* assertOperatorOrOwner(
+          input.session,
+          sourceCorrelation.projectId,
+          sourceCorrelation.requestId,
+        )).actorId !== actorId
+      ) {
+        return yield* new ApplicationRevertError({
+          reason: "not_permitted",
+          message: "The operator changed. Review the revert again.",
+        });
+      }
+      const sourceCurrent = yield* ledger
+        .isRevertSourceCurrent(sourceCorrelation)
+        .pipe(
+          Effect.mapError(
+            (err) => new ApplicationRevertError({ reason: "ledger_error", message: err.message }),
+          ),
+        );
+      if (!sourceCurrent) {
+        return yield* new ApplicationRevertError({
+          reason: "invalid_state",
+          message: "The recorded merge changed. Refresh and review it before reverting.",
+        });
+      }
+      const current = yield* ledger
+        .getRevertOperation(revertId)
+        .pipe(
+          Effect.mapError(
+            (err) => new ApplicationRevertError({ reason: "ledger_error", message: err.message }),
+          ),
+        );
+      if (
+        Option.isNone(current) ||
+        current.value.status !== operation.status ||
+        current.value.revertCommitSha !== operation.revertCommitSha ||
+        current.value.revertPrNumber !== operation.revertPrNumber ||
+        current.value.revertPrUrl !== operation.revertPrUrl ||
+        current.value.revertMergeMethod !== operation.revertMergeMethod ||
+        current.value.errorMessage !== operation.errorMessage
+      ) {
+        return yield* new ApplicationRevertError({
+          reason: "invalid_state",
+          message: "The delivery target or recorded PR changed. Refresh before retrying.",
+        });
+      }
+    });
     const adoptExistingRecord =
       Option.isSome(existingOpt) &&
       existingOpt.value.status !== "conflict_parked" &&
@@ -354,6 +635,30 @@ const make = Effect.gen(function* () {
             ),
           );
 
+    attempt.revertId = revertId;
+    const publishedReason = sanitizeUntrustedPrText(operation.reason);
+    const requestedMethod = operation.revertMergeMethod ?? input.revertMergeMethod ?? "squash";
+    const markPending = Effect.fn("ApplicationRevertService.markPending")(function* (
+      errorMessage: string | null,
+    ) {
+      operation = yield* ledger
+        .updateRevertOperation(revertId, {
+          expectedOperation: operation,
+          expectedSource: sourceCorrelation,
+          errorMessage,
+          ...(errorMessage === MERGE_PENDING ? { revertMergeMethod: requestedMethod } : {}),
+        })
+        .pipe(
+          Effect.mapError(
+            () =>
+              new ApplicationRevertError({
+                reason: "ledger_error",
+                message: "Could not record remote intent. Revert paused.",
+              }),
+          ),
+        );
+    });
+
     // 4. Create compensating commit on new `factory/revert-<id>` branch in an isolated git worktree
     const repoRoot = yield* Effect.try({
       try: () => NodeFS.realpathSync(NodePath.resolve(input.repoPath)),
@@ -391,7 +696,19 @@ const make = Effect.gen(function* () {
     const hasRemoteBaseRef =
       hasOriginRemote &&
       (yield* runGit(repoRoot, ["show-ref", "--verify", "--quiet", remoteBaseRef])).code === 0;
-    const effectiveBaseRef = hasRemoteBaseRef ? remoteBaseRef : input.baseBranch;
+    if (hasOriginRemote && !hasRemoteBaseRef) {
+      return yield* new ApplicationRevertError({
+        reason: "invalid_state",
+        message: "Cannot resolve the current remote base branch for revert.",
+      });
+    }
+    const effectiveBaseRef = hasRemoteBaseRef ? remoteBaseRef : `refs/heads/${input.baseBranch}`;
+    if ((yield* runGit(repoRoot, ["check-ref-format", effectiveBaseRef])).code !== 0) {
+      return yield* new ApplicationRevertError({
+        reason: "invalid_state",
+        message: "Invalid revert target branch.",
+      });
+    }
 
     const baseSha = yield* runGitChecked(
       repoRoot,
@@ -399,41 +716,186 @@ const make = Effect.gen(function* () {
       "rev-parse baseBranch",
     );
 
-    const authoritativeLandedShas =
-      sourceCorrelation.sourceLandedShas.length > 0
-        ? sourceCorrelation.sourceLandedShas
-        : input.sourceLandedShas;
-    const targets: ReadonlyArray<string> =
-      sourceCorrelation.mergeMethod === "rebase"
-        ? authoritativeLandedShas !== undefined && authoritativeLandedShas.length > 0
-          ? [...authoritativeLandedShas].toReversed()
-          : [sourceCorrelation.mergeCommitSha]
-        : [sourceCorrelation.mergeCommitSha];
+    // Read the actual ref after readiness I/O. A tracking ref can be stale or deleted upstream.
+    const checkBase = Effect.fn("ApplicationRevertService.checkBase")(function* (
+      expectedSha = baseSha,
+      landed = false,
+    ) {
+      const ref = `refs/heads/${input.baseBranch}`;
+      const current = yield* runGit(
+        repoRoot,
+        hasOriginRemote
+          ? ["ls-remote", "--refs", "--exit-code", "origin", ref]
+          : ["rev-parse", "--verify", `${ref}^{commit}`],
+      );
+      if (
+        current.code !== 0 ||
+        current.stdout.trim() !== (hasOriginRemote ? `${expectedSha}\t${ref}` : expectedSha)
+      ) {
+        const pr = operation.revertPrNumber;
+        return yield* new ApplicationRevertError({
+          reason: "invalid_state",
+          message:
+            pr === null
+              ? "The base branch moved while this rollback was running, so Factory stopped before writing to GitHub. Retry the rollback to check it against the new base."
+              : landed
+                ? `The base branch moved after revert PR #${pr} merged, so Factory could not confirm what landed. Retry the rollback to check it against the new base.`
+                : `The base branch moved, so Factory did not merge revert PR #${pr}. Retry the rollback to check it against the new base.`,
+        });
+      }
+    });
+    const checkWrite = () =>
+      checkBase().pipe(
+        Effect.andThen(reauthorize),
+        Effect.mapError(
+          (err) =>
+            new GitHubPrTransportError({
+              reason: err.reason === "not_permitted" ? "eligibility_changed" : "readback_failed",
+              message: err.message,
+            }),
+        ),
+      );
+
+    const failParity = Effect.fn("ApplicationRevertService.failParity")(function* (
+      detail: string,
+      postRevertTreeSha?: string,
+    ) {
+      if (isCreatePending(operation.errorMessage)) {
+        return yield* new ApplicationRevertError({
+          reason: "verification_failed",
+          message: detail,
+          revertOperation: operation,
+        });
+      }
+      operation = yield* ledger
+        .updateRevertOperation(revertId, {
+          expectedOperation: operation,
+          ...(postRevertTreeSha !== undefined ? { postRevertTreeSha } : {}),
+          exactTreeMatch: false,
+          status: "failed",
+          errorMessage: detail,
+          completedAtMs: input.nowMs ?? (yield* Clock.currentTimeMillis),
+        })
+        .pipe(
+          Effect.mapError(
+            (err) =>
+              new ApplicationRevertError({
+                reason: "ledger_error",
+                message: `Failed recording revert verification failure: ${err.message}`,
+              }),
+          ),
+        );
+      return yield* new ApplicationRevertError({
+        reason: "verification_failed",
+        message: detail,
+        revertOperation: operation,
+      });
+    });
+    const recordedPreRunTreeSha = sourceCorrelation.preRunTreeSha?.trim();
+    if (!recordedPreRunTreeSha) {
+      return yield* failParity("missing_pre_run_tree: Revert requires the recorded pre-run tree.");
+    }
+    // Verify the whole range in chronological order. The merge tip alone is not a rebase receipt.
+    let preMergeParent = "";
+    for (const [index, sha] of landedShas.entries()) {
+      const [tree, ...parents] = (yield* runGitChecked(
+        repoRoot,
+        ["show", "-s", "--format=%T %P", sha],
+        "read landed tree and parents",
+      )).split(" ");
+      if (
+        !parents[0] ||
+        (sha === landedSha &&
+          sourceCorrelation.landedTreeSha != null &&
+          tree !== sourceCorrelation.landedTreeSha) ||
+        (index === 0 &&
+          sourceCorrelation.landedBaseSha != null &&
+          parents[0] !== sourceCorrelation.landedBaseSha) ||
+        parents.length !== (sourceCorrelation.mergeMethod === "merge" ? 2 : 1) ||
+        (sourceCorrelation.mergeMethod === "merge" && parents[1] !== sourceCorrelation.prHeadSha) ||
+        (index > 0 && parents[0] !== landedShas[index - 1])
+      ) {
+        return yield* failParity(
+          "tree_parity_mismatch: Recorded landing history disagrees with Git. Reconcile the source PR before retrying.",
+        );
+      }
+      if (index === 0) preMergeParent = parents[0];
+    }
+    const recordedBase = sourceCorrelation.baseSha ?? preMergeParent;
+    const baseTree = yield* runGitChecked(
+      repoRoot,
+      ["rev-parse", "--verify", `${recordedBase}^{tree}`],
+      "read recorded base tree",
+    );
+    if (
+      baseTree !== recordedPreRunTreeSha ||
+      // An ancestry gap could contain omitted commits from the same rebase.
+      (sourceCorrelation.mergeMethod === "rebase" && recordedBase !== preMergeParent) ||
+      (yield* runGit(repoRoot, ["merge-base", "--is-ancestor", recordedBase, preMergeParent]))
+        .code !== 0 ||
+      (yield* runGit(repoRoot, ["merge-base", "--is-ancestor", landedSha, baseSha])).code !== 0
+    ) {
+      return yield* failParity(
+        "tree_parity_mismatch: Source is not a verified descendant of the recorded base on this branch.",
+      );
+    }
+    const targets = [...landedShas].reverse();
+    // Compare paths, modes and blob IDs, including during readback of a lost merge response.
+    const delta = (from: string, to: string) =>
+      runGitChecked(
+        repoRoot,
+        [
+          "diff",
+          "--raw",
+          "-z",
+          "--ignore-submodules=none",
+          "--no-abbrev",
+          "--no-renames",
+          "--no-ext-diff",
+          from,
+          to,
+          "--",
+        ],
+        "compare revert delta",
+      );
+    const inverseDelta = yield* delta(landedSha, preMergeParent);
+    if (!inverseDelta)
+      return yield* failParity("tree_parity_mismatch: Source has no change to revert.");
 
     let revertCommitSha: string | null = operation.revertCommitSha;
     let conflicted = false;
+    let rebuild = false;
+    let conflictPaths: string[] = [];
+
+    const checkRevertWorktree = Effect.fn("ApplicationRevertService.checkRevertWorktree")(
+      function* (workspacePath: string, expectedRevertSha: string) {
+        const statusRes = yield* runGit(workspacePath, ["status", "--porcelain"]);
+        if (statusRes.code !== 0 || statusRes.stdout.trim().length > 0) {
+          return {
+            ok: false as const,
+            detail: "Revert worktree is not clean before PR open.",
+          };
+        }
+        const headRes = yield* runGit(workspacePath, ["rev-parse", "--verify", "HEAD"]);
+        if (headRes.code !== 0 || headRes.stdout.trim() !== expectedRevertSha) {
+          return {
+            ok: false as const,
+            detail: `Revert worktree HEAD (${headRes.stdout.trim()}) does not match expected revertCommitSha (${expectedRevertSha}).`,
+          };
+        }
+        return { ok: true as const };
+      },
+    );
 
     const runDefaultRevertIntegrityCheck = Effect.fn(
       "ApplicationRevertService.runDefaultRevertIntegrityCheck",
     )(function* (workspacePath: string, expectedRevertSha: string) {
-      const statusRes = yield* runGit(workspacePath, ["status", "--porcelain"]);
-      if (statusRes.code !== 0 || statusRes.stdout.trim().length > 0) {
-        return {
-          ok: false as const,
-          detail: "Revert worktree is not clean before PR open.",
-        };
-      }
-      const headRes = yield* runGit(workspacePath, ["rev-parse", "--verify", "HEAD"]);
-      if (headRes.code !== 0 || headRes.stdout.trim() !== expectedRevertSha) {
-        return {
-          ok: false as const,
-          detail: `Revert worktree HEAD (${headRes.stdout.trim()}) does not match expected revertCommitSha (${expectedRevertSha}).`,
-        };
-      }
+      const workspace = yield* checkRevertWorktree(workspacePath, expectedRevertSha);
+      if (!workspace.ok) return workspace;
       const diffStatRes = yield* runGit(workspacePath, [
         "diff",
         "--stat",
-        `${baseSha}..${expectedRevertSha}`,
+        `${expectedRevertSha}^1..${expectedRevertSha}`,
       ]);
       if (diffStatRes.code !== 0 || diffStatRes.stdout.trim().length === 0) {
         return {
@@ -481,65 +943,63 @@ const make = Effect.gen(function* () {
             );
           }
         } else {
-          if (branchExists.code === 0) {
-            yield* runGitChecked(
-              repoRoot,
-              ["worktree", "add", "--", wtPath, revertBranch],
-              "worktree add existing revert branch",
-            );
-            revertCommitSha = yield* runGitChecked(
-              wtPath,
-              ["rev-parse", "HEAD"],
-              "rev-parse revert HEAD",
-            );
-          } else {
-            yield* runGitChecked(
-              repoRoot,
-              ["worktree", "add", "-b", revertBranch, "--", wtPath, baseSha],
-              "worktree add revert branch",
-            );
+          // No commit was recorded, so nothing was pushed: a branch an interrupted attempt
+          // left behind is rebuilt from the current base rather than trusted.
+          yield* runGitChecked(
+            repoRoot,
+            ["worktree", "add", "-B", revertBranch, "--", wtPath, baseSha],
+            "worktree add revert branch",
+          );
 
-            const mainlineArgs = sourceCorrelation.mergeMethod === "merge" ? ["-m", "1"] : [];
-            for (const targetSha of targets) {
-              const revRes = yield* runGit(wtPath, [
-                "revert",
-                "--no-commit",
-                ...mainlineArgs,
-                targetSha,
-              ]);
-              if (revRes.code !== 0) {
-                const unmerged = yield* runGit(wtPath, ["ls-files", "--unmerged"]);
-                if (unmerged.stdout.trim().length > 0) {
-                  yield* runGit(wtPath, ["revert", "--abort"]).pipe(Effect.ignore);
-                  conflicted = true;
-                  return;
-                }
-                return yield* new ApplicationRevertError({
-                  reason: "git_error",
-                  message: `git revert ${targetSha} failed: ${revRes.stderr.trim() || revRes.stdout.trim()}`,
-                });
+          const mainlineArgs = sourceCorrelation.mergeMethod === "merge" ? ["-m", "1"] : [];
+          for (const targetSha of targets) {
+            const revRes = yield* runGit(wtPath, [
+              "revert",
+              "--no-commit",
+              ...mainlineArgs,
+              targetSha,
+            ]);
+            if (revRes.code !== 0) {
+              const unmerged = yield* runGit(wtPath, ["ls-files", "--unmerged"]);
+              if (unmerged.stdout.trim().length > 0) {
+                yield* runGit(wtPath, ["revert", "--abort"]).pipe(Effect.ignore);
+                conflictPaths = [
+                  ...new Set(
+                    unmerged.stdout
+                      .trim()
+                      .split("\n")
+                      .map((line) => line.slice(line.indexOf("\t") + 1)),
+                  ),
+                ].slice(0, 5);
+                conflicted = true;
+                return;
               }
-            }
-
-            const stagedDiff = yield* runGit(wtPath, ["diff", "--cached", "--quiet"]);
-            if (stagedDiff.code === 0) {
               return yield* new ApplicationRevertError({
-                reason: "invalid_state",
-                message: "Revert produced an empty diff (change is already reverted).",
+                reason: "git_error",
+                message: `git revert ${targetSha} failed: ${revRes.stderr.trim() || revRes.stdout.trim()}`,
               });
             }
-
-            const commitMsg = `Revert PR #${sourceCorrelation.prNumber ?? "unknown"} (${sourceCorrelation.mergeCommitSha!.slice(0, 12)})\n\nReason: ${input.reason.trim()}`;
-            yield* runGitChecked(wtPath, ["commit", "-m", commitMsg], "commit revert");
-            revertCommitSha = yield* runGitChecked(
-              wtPath,
-              ["rev-parse", "HEAD"],
-              "rev-parse revert commit",
-            );
           }
+
+          const stagedDiff = yield* runGit(wtPath, ["diff", "--cached", "--quiet"]);
+          if (stagedDiff.code === 0) {
+            return yield* new ApplicationRevertError({
+              reason: "invalid_state",
+              message: `Nothing to roll back: ${input.baseBranch} already undoes this delivery, so nothing was pushed and no pull request was opened. Check the history of ${input.baseBranch} to confirm.`,
+            });
+          }
+
+          const commitMsg = `Revert PR #${sourceCorrelation.prNumber ?? "unknown"} (${sourceCorrelation.mergeCommitSha!.slice(0, 12)})\n\nReason: ${publishedReason}`;
+          yield* runGitChecked(wtPath, ["commit", "-m", commitMsg], "commit revert");
+          revertCommitSha = yield* runGitChecked(
+            wtPath,
+            ["rev-parse", "HEAD"],
+            "rev-parse revert commit",
+          );
 
           operation = yield* ledger
             .updateRevertOperation(revertId, {
+              expectedOperation: operation,
               revertCommitSha,
               status: "checking",
             })
@@ -556,60 +1016,324 @@ const make = Effect.gen(function* () {
 
         // 5. H-3: Always run verification checks before opening/merging PR (never silently skipped!)
         if (revertCommitSha !== null) {
-          const check =
-            input.runVerificationCheck !== undefined
-              ? yield* input.runVerificationCheck({
-                  workspacePath: wtPath,
-                  revertCommitSha,
-                })
-              : yield* runDefaultRevertIntegrityCheck(wtPath, revertCommitSha);
+          let check: {
+            readonly ok: boolean;
+            readonly blocked?: boolean;
+            readonly detail?: string;
+          } = yield* runDefaultRevertIntegrityCheck(wtPath, revertCommitSha);
+          let projectCheck = false;
+          // Remote intent is recorded only after this commit passed its check or an owner skipped it.
+          const remoteIntent =
+            isCreatePending(operation.errorMessage) || operation.revertPrNumber !== null;
+          if (check.ok && input.runVerificationCheck && !remoteIntent) {
+            check = yield* input.runVerificationCheck({ workspacePath: wtPath, revertCommitSha });
+            projectCheck = !check.ok;
+            if (check.ok) check = yield* checkRevertWorktree(wtPath, revertCommitSha);
+          }
           if (!check.ok) {
-            yield* ledger
-              .updateRevertOperation(revertId, {
-                status: "failed",
-                errorMessage: check.detail ?? "Revert verification check failed.",
-                completedAtMs: yield* Clock.currentTimeMillis,
-              })
-              .pipe(Effect.ignore);
-            return yield* new ApplicationRevertError({
-              reason: "verification_failed",
-              message: `Revert verification failed: ${check.detail ?? "check returned ok=false"}`,
-            });
+            if (remoteIntent) {
+              return yield* new ApplicationRevertError({
+                reason: "verification_failed",
+                message:
+                  "Local verification failed. Reconcile the existing revert before continuing.",
+              });
+            }
+            const blockedDetail = check.detail ?? "The project check could not run.";
+            const skip = input.skipBlockedCheck;
+            // An owner's skip covers only the reason they confirmed, not a later one.
+            const skipApplies = () => operation.checkSkip?.reason === blockedDetail;
+            if (check.blocked && !operation.checkSkip && skip?.blockedReason === blockedDetail) {
+              operation = yield* ledger
+                .updateRevertOperation(revertId, {
+                  expectedOperation: operation,
+                  errorMessage: null,
+                  checkSkip: {
+                    actorId,
+                    atMs: yield* Clock.currentTimeMillis,
+                    reason: blockedDetail,
+                  },
+                })
+                .pipe(
+                  Effect.mapError(
+                    (err) =>
+                      new ApplicationRevertError({
+                        reason: "ledger_error",
+                        message: `Failed recording the skipped build check: ${err.message}`,
+                      }),
+                  ),
+                );
+            } else if (check.blocked && !skipApplies()) {
+              // Not a verdict on the revert: keep it in checking so a retry runs the check again.
+              yield* ledger
+                .updateRevertOperation(revertId, {
+                  expectedOperation: operation,
+                  errorMessage: blockedDetail,
+                })
+                .pipe(Effect.ignore);
+              return yield* new ApplicationRevertError({
+                reason: "verification_blocked",
+                revertCheck: { status: "blocked", detail: blockedDetail },
+                message: skip
+                  ? `The build check is now blocked for a different reason: ${blockedDetail} Confirm this reason to publish without it.`
+                  : `Revert check blocked: ${blockedDetail}`,
+              });
+            }
+            if (!check.blocked || !skipApplies()) {
+              yield* ledger
+                .updateRevertOperation(revertId, {
+                  expectedOperation: operation,
+                  status: "failed",
+                  errorMessage: check.detail ?? "Revert verification check failed.",
+                  completedAtMs: yield* Clock.currentTimeMillis,
+                })
+                .pipe(Effect.ignore);
+              return yield* new ApplicationRevertError({
+                reason: "verification_failed",
+                message: `Revert verification failed: ${check.detail ?? "check returned ok=false"}`,
+                ...(projectCheck
+                  ? { revertCheck: { status: "failed" as const, detail: blockedDetail } }
+                  : {}),
+              });
+            }
+          }
+        }
+
+        const verifiedDelta = yield* delta(`${revertCommitSha}^1`, revertCommitSha!);
+        if (verifiedDelta !== inverseDelta) {
+          // A later edit in the same file changes both blob IDs. Independently apply the
+          // inverse patch to the tested parent in a private index, without a merge driver.
+          const gitDir = yield* runGitChecked(
+            wtPath,
+            ["rev-parse", "--absolute-git-dir"],
+            "locate revert worktree metadata",
+          );
+          const patch = NodePath.join(gitDir, "inverse.patch");
+          const index = NodePath.join(gitDir, "inverse.index");
+          yield* runGitChecked(
+            repoRoot,
+            [
+              "diff",
+              "--binary",
+              "--no-color",
+              // Keep an independent edit between two changes out of the patch context.
+              "--unified=1",
+              "--inter-hunk-context=0",
+              "--no-ext-diff",
+              "--no-textconv",
+              "--no-renames",
+              "--ignore-submodules=none",
+              "--src-prefix=a/",
+              "--dst-prefix=b/",
+              `--output=${patch}`,
+              landedSha,
+              preMergeParent,
+              "--",
+            ],
+            "prepare inverse patch",
+          );
+          if (
+            (yield* runGit(repoRoot, ["read-tree", `${revertCommitSha}^1`], index)).code !== 0 ||
+            (yield* runGit(
+              repoRoot,
+              // A later header can shift a line-one hunk. Match all context supplied by
+              // --unified=1 without requiring the hunk to start at the file boundary.
+              ["apply", "--cached", "--unidiff-zero", "--whitespace=nowarn", "--", patch],
+              index,
+            )).code !== 0 ||
+            (yield* runGit(
+              repoRoot,
+              ["diff", "--cached", "--quiet", "--ignore-submodules=none", revertCommitSha!, "--"],
+              index,
+            )).code !== 0
+          ) {
+            return yield* failParity(
+              "tree_parity_mismatch: Proposed revert does not exactly reverse the landed changes.",
+            );
           }
         }
 
         // 6. Push branch & open/adopt ONE revert PR
         const marker = buildRevertMarker(revertId, sourceCorrelation.correlationId);
-        const existingPrs = yield* transport
-          .findPullRequests({
-            repo: input.repo,
-            baseBranch: input.baseBranch,
-            headBranch: revertBranch,
-            requestMarker: marker,
-          })
-          .pipe(
-            Effect.mapError(
-              (err) =>
-                new ApplicationRevertError({
-                  reason: "transport_error",
-                  message: `Failed searching existing revert PRs: ${err.message}`,
-                }),
+        const matchesRevert = (pr: RemotePullRequestView) =>
+          matchesTarget(pr) &&
+          pr.prNumber !== sourceCorrelation.prNumber &&
+          pr.baseBranch === input.baseBranch &&
+          pr.headBranch === revertBranch &&
+          pr.headSha === revertCommitSha &&
+          pr.body.includes(marker) &&
+          (pr.state === "open" || pr.state === "merged") &&
+          (operation.revertPrNumber === null || operation.revertPrNumber === pr.prNumber);
+        const findRevert = Effect.gen(function* () {
+          const prs = yield* transport
+            .findPullRequests({
+              repo: input.repo,
+              baseBranch: input.baseBranch,
+              headBranch: revertBranch,
+              requestMarker: marker,
+            })
+            .pipe(
+              Effect.mapError(
+                (err) =>
+                  new ApplicationRevertError({
+                    reason: "transport_error",
+                    message: `Failed searching existing revert PRs: ${err.message}`,
+                  }),
+              ),
+            );
+          if (
+            prs.length > 1 ||
+            prs.some((pr) => !matchesRevert(pr)) ||
+            (prs.length === 0 && operation.revertPrNumber !== null)
+          ) {
+            return yield* new ApplicationRevertError({
+              reason: "invalid_state",
+              message: `GitHub shows the revert pull request from ${revertBranch} closed, changed or duplicated. Reopen or merge it on GitHub, or close the duplicate, then retry the rollback.`,
+            });
+          }
+          return prs[0];
+        });
+        let activePr = yield* findRevert;
+        if (activePr?.state === "open" && operation.status === "merged") return;
+        if (activePr?.state === "open" && isMergePending(operation.errorMessage)) {
+          // Merge again only once GitHub shows nothing can still land this PR.
+          const activity = yield* (
+            transport.readMergeActivity?.({
+              repo: input.repo,
+              prNumber: activePr.prNumber,
+              expectedHeadSha: revertCommitSha!,
+              expectedBaseBranch: input.baseBranch,
+              expectedHeadBranch: revertBranch,
+              requestMarker: marker,
+            }) ?? Effect.succeed<MergeActivity>({ status: "active", detail: "" })
+          ).pipe(
+            Effect.catch((error) =>
+              Effect.succeed<MergeActivity>({ status: "active", detail: error.message }),
             ),
           );
-
-        const matchingPrs = existingPrs.filter(
-          (pr) =>
-            (pr.baseBranch === input.baseBranch && pr.headBranch === revertBranch) ||
-            pr.body.includes(marker),
-        );
-
-        let activePr: RemotePullRequestView | undefined = matchingPrs.find(
-          (pr) => pr.state === "open" || pr.state === "merged",
-        );
+          const message =
+            activity.status === "idle"
+              ? null
+              : activity.detail
+                ? `${MERGE_PENDING} ${activity.detail}`
+                : MERGE_PENDING;
+          if (message !== operation.errorMessage) yield* markPending(message);
+          if (message !== null) return;
+        }
+        if (
+          activePr?.state !== "merged" &&
+          (yield* delta(baseSha, revertCommitSha!)) !== verifiedDelta
+        ) {
+          if (activePr === undefined && operation.revertPrNumber === null && !rebuilt) {
+            // A stale read can hide the PR that request opened; a rebuild on a new branch
+            // would open a second one.
+            if (
+              isCreatePending(operation.errorMessage) &&
+              input.releaseUnopenedPr?.revertBranch === revertBranch
+            ) {
+              // Read GitHub again right before retiring: a PR found now is adopted instead.
+              const found = yield* findRevert;
+              if (found) {
+                const adopted = `GitHub shows PR #${found.prNumber} from ${revertBranch}, so the rollback was not released. Factory recorded it; review and merge it on GitHub, then retry the rollback.`;
+                operation = yield* ledger
+                  .updateRevertOperation(revertId, {
+                    expectedOperation: operation,
+                    errorMessage: adopted,
+                    revertPrNumber: found.prNumber,
+                    revertPrUrl: found.prUrl,
+                    status: found.state === "merged" ? "merged" : "pr_opened",
+                  })
+                  .pipe(
+                    Effect.mapError(
+                      (err) =>
+                        new ApplicationRevertError({
+                          reason: "ledger_error",
+                          message: err.message,
+                        }),
+                    ),
+                  );
+                return yield* new ApplicationRevertError({
+                  reason: "invalid_state",
+                  message: adopted,
+                });
+              }
+              const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
+              operation = yield* ledger
+                .updateRevertOperation(revertId, {
+                  expectedOperation: operation,
+                  status: "failed",
+                  errorMessage: `${RELEASED_UNOPENED} ${revertBranch} was released by ${actorId} at ${DateTime.formatIso(DateTime.makeUnsafe(nowMs))} after GitHub showed no pull request from it, so the rollback is rebuilt on the current base.`,
+                  completedAtMs: nowMs,
+                })
+                .pipe(
+                  Effect.mapError(
+                    (err) =>
+                      new ApplicationRevertError({ reason: "ledger_error", message: err.message }),
+                  ),
+                );
+              rebuild = true;
+              return;
+            }
+            if (isCreatePending(operation.errorMessage)) {
+              const held = `${REVERT_HELD_UNOPENED}${revertBranch}, and GitHub does not show it yet. Find that PR, or ask a project owner to release the rollback if it was never opened.`;
+              // Kept on the row after the pending marker, so the board shows why it is held.
+              if (operation.errorMessage !== `${CREATE_PENDING} ${held}`) {
+                yield* markPending(`${CREATE_PENDING} ${held}`);
+              }
+              return yield* new ApplicationRevertError({ reason: "invalid_state", message: held });
+            }
+            // No PR was requested for this commit, so retire it and rebuild on the current base.
+            operation = yield* ledger
+              .updateRevertOperation(revertId, {
+                expectedOperation: operation,
+                status: "failed",
+                errorMessage:
+                  "Base advanced before the revert PR was opened. Retired so it can be rebuilt on the new base.",
+                completedAtMs: input.nowMs ?? (yield* Clock.currentTimeMillis),
+              })
+              .pipe(
+                Effect.mapError(
+                  (err) =>
+                    new ApplicationRevertError({ reason: "ledger_error", message: err.message }),
+                ),
+              );
+            rebuild = true;
+            return;
+          }
+          // A stale read can show the PR open after its own merge moved the base.
+          const fresh = activePr ? yield* findRevert : undefined;
+          if (fresh?.state !== "merged") {
+            const waiting = fresh ?? activePr;
+            const message = `The base branch moved while revert PR #${waiting?.prNumber ?? operation.revertPrNumber} was awaiting review, so Factory will not merge it. Review and merge it on GitHub; Factory records the merge when the rollback is retried.`;
+            // Record a PR an unanswered request opened, so the board shows which one waits.
+            if (waiting && operation.revertPrNumber === null) {
+              operation = yield* ledger
+                .updateRevertOperation(revertId, {
+                  expectedOperation: operation,
+                  errorMessage: message,
+                  revertPrNumber: waiting.prNumber,
+                  revertPrUrl: waiting.prUrl,
+                  status: "pr_opened",
+                })
+                .pipe(
+                  Effect.mapError(
+                    (err) =>
+                      new ApplicationRevertError({ reason: "ledger_error", message: err.message }),
+                  ),
+                );
+            }
+            return yield* new ApplicationRevertError({ reason: "invalid_state", message });
+          }
+          activePr = fresh;
+        }
+        // A person retried and GitHub shows no PR. GitHub allows one open PR per branch and
+        // base, so creating it again cannot duplicate one that a stale read missed.
+        if (!activePr && isCreatePending(operation.errorMessage)) yield* markPending(null);
 
         if (activePr === undefined) {
-          yield* transport
+          yield* reauthorize();
+          const published = yield* transport
             .pushBranch({
+              beforePush: checkWrite,
               repo: input.repo,
               workspacePath: wtPath,
               branchName: revertBranch,
@@ -619,12 +1343,67 @@ const make = Effect.gen(function* () {
               Effect.mapError(
                 (err) =>
                   new ApplicationRevertError({
-                    reason: "transport_error",
+                    reason:
+                      err.reason === "eligibility_changed" ? "not_permitted" : "transport_error",
                     message: `Failed pushing revert branch ${revertBranch}: ${err.message}`,
                   }),
               ),
             );
 
+          yield* reauthorize();
+          activePr = yield* findRevert;
+          if (!activePr && published.confirmHead) {
+            yield* published.confirmHead.pipe(
+              Effect.mapError(
+                (err) =>
+                  new ApplicationRevertError({ reason: "transport_error", message: err.message }),
+              ),
+            );
+          }
+        }
+
+        if (activePr === undefined) {
+          yield* checkBase();
+          yield* reauthorize();
+          // GitHub allows one open PR per branch, so a released branch can still get its PR late.
+          const released = (yield* ledger
+            .listRevertOperationsBySource(sourceCorrelation.correlationId)
+            .pipe(
+              Effect.mapError(
+                (err) =>
+                  new ApplicationRevertError({ reason: "ledger_error", message: err.message }),
+              ),
+            )).filter(
+            (op) => op.revertId !== revertId && op.errorMessage?.startsWith(RELEASED_UNOPENED),
+          );
+          for (const op of released) {
+            const late = (yield* transport
+              .findPullRequests({
+                repo: input.repo,
+                baseBranch: input.baseBranch,
+                headBranch: op.revertBranch,
+                requestMarker: buildRevertMarker(op.revertId, sourceCorrelation.correlationId),
+              })
+              .pipe(
+                Effect.mapError(
+                  (err) =>
+                    new ApplicationRevertError({
+                      reason: "transport_error",
+                      message: `Failed searching the released revert branch ${op.revertBranch}: ${err.message}`,
+                    }),
+                ),
+              )).find(
+              (pr) =>
+                pr.headBranch === op.revertBranch && (pr.state === "open" || pr.state === "merged"),
+            );
+            if (late) {
+              return yield* new ApplicationRevertError({
+                reason: "invalid_state",
+                message: `A pull request from the released revert branch ${op.revertBranch} (#${late.prNumber}) exists on GitHub. Merge or close it there before Factory opens another rollback.`,
+              });
+            }
+          }
+          yield* markPending(CREATE_PENDING);
           activePr = yield* transport
             .createPullRequest({
               repo: input.repo,
@@ -637,24 +1416,38 @@ const make = Effect.gen(function* () {
                 `- Source Correlation: \`${sourceCorrelation.correlationId}\``,
                 `- Source Merge Commit: \`${sourceCorrelation.mergeCommitSha}\` (${sourceCorrelation.mergeMethod})`,
                 `- Authorized Operator: \`${actorId}\``,
-                `- Reason: ${input.reason.trim()}`,
+                `- Reason: ${publishedReason}`,
+                ...(operation.checkSkip
+                  ? [
+                      `- Published without build check by \`${operation.checkSkip.actorId}\` at ${DateTime.formatIso(DateTime.makeUnsafe(operation.checkSkip.atMs))}. The check could not run: ${sanitizeUntrustedPrText(operation.checkSkip.reason)}`,
+                    ]
+                  : []),
                 "",
                 marker,
               ].join("\n"),
             })
             .pipe(
-              Effect.mapError(
-                (err) =>
-                  new ApplicationRevertError({
-                    reason: "transport_error",
-                    message: `Failed creating revert PR: ${err.message}`,
-                  }),
+              Effect.catch((error) =>
+                // GitHub refused the request, so no PR exists and a retry may create it.
+                (error.reason === "create_failed"
+                  ? markPending(`${REVERT_PR_NOT_CREATED}${error.message}`)
+                  : Effect.void
+                ).pipe(Effect.as(undefined)),
               ),
             );
+          if (!activePr) return;
         }
 
+        if (!matchesRevert(activePr)) {
+          return yield* new ApplicationRevertError({
+            reason: "invalid_state",
+            message: "Revert PR does not match the verified head, branch or marker.",
+          });
+        }
         operation = yield* ledger
           .updateRevertOperation(revertId, {
+            expectedOperation: operation,
+            errorMessage: null,
             revertPrNumber: activePr.prNumber,
             revertPrUrl: activePr.prUrl,
             status: activePr.state === "merged" ? "merged" : "pr_opened",
@@ -670,37 +1463,87 @@ const make = Effect.gen(function* () {
           );
 
         // 7. Merge revert PR via authorized provider merge API
+        let reportedMethod = activePr.mergeMethod;
         let mergedSha = activePr.mergeCommitSha ?? null;
         if (activePr.state !== "merged") {
+          yield* reauthorize();
           const mergeRes = yield* transport
             .mergePullRequest({
               repo: input.repo,
               prNumber: activePr.prNumber,
+              beforeMerge: (_, confirmReady) =>
+                checkWrite().pipe(
+                  Effect.andThen(
+                    confirmReady ? confirmReady.pipe(Effect.andThen(checkWrite)) : Effect.void,
+                  ),
+                  // A readiness hold precedes dispatch and must remain retryable on this PR.
+                  Effect.andThen(() =>
+                    markPending(MERGE_PENDING).pipe(
+                      Effect.mapError(
+                        (error) =>
+                          new GitHubPrTransportError({
+                            reason: "merge_failed",
+                            message: error.message,
+                          }),
+                      ),
+                    ),
+                  ),
+                ),
               expectedHeadSha: revertCommitSha!,
-              mergeMethod: input.revertMergeMethod ?? "squash",
+              expectedBaseBranch: input.baseBranch,
+              expectedHeadBranch: revertBranch,
+              requestMarker: marker,
+              mergeMethod: requestedMethod,
               commitTitle: `Revert: PR #${sourceCorrelation.prNumber ?? sourceCorrelation.correlationId}`,
             })
             .pipe(
-              Effect.mapError(
-                (err) =>
-                  new ApplicationRevertError({
-                    reason: "transport_error",
-                    message: `Failed merging revert PR #${activePr.prNumber}: ${err.message}`,
-                  }),
-              ),
+              Effect.catch((error) => {
+                if (isMergePending(operation.errorMessage)) return Effect.undefined;
+                const refused = new ApplicationRevertError({
+                  reason:
+                    error.reason === "eligibility_changed" ? "not_permitted" : "transport_error",
+                  message: error.message,
+                });
+                // Refused before the pending merge was recorded: a stale read may have hidden its merge.
+                return error.reason === "eligibility_changed"
+                  ? Effect.fail(refused)
+                  : findRevert.pipe(
+                      Effect.filterOrFail(
+                        (landed): landed is RemotePullRequestView => landed?.state === "merged",
+                        () => refused,
+                      ),
+                    );
+              }),
             );
-          if (!mergeRes.merged) {
-            return yield* new ApplicationRevertError({
-              reason: "transport_error",
-              message: `Provider merge API refused revert PR #${activePr.prNumber}.`,
-            });
+          if (!mergeRes) return;
+          if ("merged" in mergeRes) {
+            if (!mergeRes.merged) return;
+            mergedSha = mergeRes.mergeCommitSha;
+            reportedMethod = mergeRes.mergeMethod;
+          } else {
+            mergedSha = mergeRes.mergeCommitSha ?? null;
+            reportedMethod = mergeRes.mergeMethod;
           }
-          mergedSha = mergeRes.mergeCommitSha;
         }
 
+        if (reportedMethod != null && reportedMethod !== requestedMethod) {
+          return yield* new ApplicationRevertError({
+            reason: "verification_failed",
+            message: "The reported revert method changed. Reconcile the recorded PR.",
+            revertOperation: operation,
+          });
+        }
+        if (!mergedSha || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(mergedSha)) {
+          return yield* new ApplicationRevertError({
+            reason: "transport_error",
+            message: "Revert PR is missing its confirmed merge commit. Reconcile before retrying.",
+          });
+        }
         operation = yield* ledger
           .updateRevertOperation(revertId, {
+            expectedOperation: operation,
             status: "merged",
+            errorMessage: null,
           })
           .pipe(
             Effect.mapError(
@@ -722,179 +1565,77 @@ const make = Effect.gen(function* () {
             });
           }
         }
-        const postRevertRef = hasRemoteBaseRef ? remoteBaseRef : input.baseBranch;
+        const parents = (yield* runGitChecked(
+          repoRoot,
+          ["show", "-s", "--format=%P", mergedSha],
+          "read landed revert parents",
+        )).split(" ");
+        if (
+          requestedMethod === "merge"
+            ? parents.length !== 2 || parents[1] !== revertCommitSha
+            : parents.length !== 1 || !parents[0]
+        ) {
+          return yield* new ApplicationRevertError({
+            reason: "verification_failed",
+            message:
+              "The landed revert history differs from the verified method or head. Reconcile the recorded PR.",
+            revertOperation: operation,
+          });
+        }
+        // A previous release may have had an identical inverse patch on the same branch.
+        if (
+          (yield* runGit(repoRoot, [
+            "merge-base",
+            "--is-ancestor",
+            `${revertCommitSha}^1`,
+            `${mergedSha}^1`,
+          ])).code !== 0
+        ) {
+          return yield* new ApplicationRevertError({
+            reason: "verification_failed",
+            message:
+              "The revert receipt does not follow the verified base. Reconcile the recorded PR.",
+            revertOperation: operation,
+          });
+        }
         const postRevertTreeSha =
           input.resolvePostRevertTreeSha !== undefined
             ? yield* input.resolvePostRevertTreeSha({
                 repoPath: repoRoot,
                 baseBranch: input.baseBranch,
-                mergeCommitSha: mergedSha ?? revertCommitSha!,
+                mergeCommitSha: mergedSha,
               })
             : yield* runGitChecked(
                 repoRoot,
-                ["rev-parse", "--verify", `${postRevertRef}^{tree}`],
-                "rev-parse post-revert tree",
+                ["rev-parse", "--verify", `${mergedSha}^{tree}`],
+                "read landed revert tree",
               );
-
-        const recordedPreRunTreeSha = sourceCorrelation.preRunTreeSha?.trim() ?? "";
-        let exactTreeMatch: boolean | null = null;
-        let parityVerified = false;
-        let parityErrorMessage: string | null = null;
-
-        if (recordedPreRunTreeSha.length === 0) {
-          // H-3: NEVER report `verified_restored` when preRunTreeSha is missing! Fail closed.
-          exactTreeMatch = false;
-          parityVerified = false;
-          parityErrorMessage = `missing_pre_run_tree: Correlation ${sourceCorrelation.correlationId} has no recorded preRunTreeSha; refusing to mark revert verified_restored.`;
-        } else {
-          const treeDiff = yield* runGit(repoRoot, [
-            "diff",
-            "--exit-code",
-            recordedPreRunTreeSha,
+        const landedTip = yield* runGitChecked(
+          repoRoot,
+          ["rev-parse", "--verify", `${effectiveBaseRef}^{commit}`],
+          "read post-merge base",
+        );
+        if (hasOriginRemote) yield* checkBase(landedTip, true);
+        if (
+          (yield* runGit(repoRoot, ["merge-base", "--is-ancestor", mergedSha, landedTip])).code !==
+            0 ||
+          (yield* delta(`${mergedSha}^1`, postRevertTreeSha)) !== verifiedDelta
+        ) {
+          return yield* failParity(
+            "tree_parity_mismatch: Landed revert differs from the verified inverse.",
             postRevertTreeSha,
-          ]);
-          if (treeDiff.code === 0) {
-            exactTreeMatch = true;
-            parityVerified = true;
-          } else {
-            exactTreeMatch = false;
-            // N-5: Resolve actual pre-merge parent commit & tree (`<firstTarget>^1^{tree}`) so
-            // unrelated PRs landed BEFORE or AFTER `sourceMergeSha` do not cause false parity failures,
-            // while bogus/post-merge `preRunTreeSha` or incomplete reverts still fail closed!
-            const firstTarget = targets[0] ?? sourceCorrelation.mergeCommitSha;
-            const preMergeParentShaRes = yield* runGit(repoRoot, [
-              "rev-parse",
-              "--verify",
-              `${firstTarget}^1`,
-            ]);
-            const preMergeParentTreeRes = yield* runGit(repoRoot, [
-              "rev-parse",
-              "--verify",
-              `${firstTarget}^1^{tree}`,
-            ]);
-            const sourceMergeTreeRes = yield* runGit(repoRoot, [
-              "rev-parse",
-              "--verify",
-              `${sourceCorrelation.mergeCommitSha}^{tree}`,
-            ]);
-            const preMergeParentSha =
-              preMergeParentShaRes.code === 0 ? preMergeParentShaRes.stdout.trim() : null;
-            const preMergeParentTree =
-              preMergeParentTreeRes.code === 0 ? preMergeParentTreeRes.stdout.trim() : null;
-            const sourceMergeTree =
-              sourceMergeTreeRes.code === 0 ? sourceMergeTreeRes.stdout.trim() : null;
-
-            const touchedPaths = new Set<string>();
-            const manifestOpt = yield* ledger
-              .getLatestCandidateManifest(sourceCorrelation.correlationId)
-              .pipe(Effect.orElseSucceed(() => Option.none()));
-            if (Option.isSome(manifestOpt)) {
-              for (const p of manifestOpt.value.changedPaths) {
-                touchedPaths.add(p);
-              }
-            }
-            for (const targetSha of targets) {
-              const dt = yield* runGit(repoRoot, [
-                "diff-tree",
-                "--no-commit-id",
-                "--name-only",
-                "-r",
-                "-m",
-                "--first-parent",
-                targetSha,
-              ]);
-              if (dt.code === 0) {
-                for (const line of dt.stdout.split("\n")) {
-                  const trimmed = line.trim();
-                  if (trimmed.length > 0) touchedPaths.add(trimmed);
-                }
-              }
-            }
-
-            const hasPostMergeIntervening = baseSha !== sourceCorrelation.mergeCommitSha;
-            let hasPreMergeIntervening = false;
-            if (recordedPreRunTreeSha !== sourceMergeTree) {
-              if (
-                sourceCorrelation.baseSha !== null &&
-                preMergeParentSha !== null &&
-                sourceCorrelation.baseSha !== preMergeParentSha
-              ) {
-                const isAnc = yield* runGit(repoRoot, [
-                  "merge-base",
-                  "--is-ancestor",
-                  sourceCorrelation.baseSha,
-                  preMergeParentSha,
-                ]);
-                hasPreMergeIntervening = isAnc.code === 0;
-              } else if (
-                preMergeParentTree !== null &&
-                preMergeParentTree !== recordedPreRunTreeSha &&
-                touchedPaths.size > 0
-              ) {
-                const preDiff = yield* runGit(repoRoot, [
-                  "diff",
-                  "--exit-code",
-                  recordedPreRunTreeSha,
-                  preMergeParentTree,
-                  "--",
-                  ...touchedPaths,
-                ]);
-                hasPreMergeIntervening = preDiff.code === 0;
-              }
-            }
-
-            if ((hasPostMergeIntervening || hasPreMergeIntervening) && touchedPaths.size > 0) {
-              const comparisonBaseTree = preMergeParentTree ?? recordedPreRunTreeSha;
-              const scopedDiff = yield* runGit(repoRoot, [
-                "diff",
-                "--exit-code",
-                comparisonBaseTree,
-                postRevertTreeSha,
-                "--",
-                ...touchedPaths,
-              ]);
-              parityVerified = scopedDiff.code === 0;
-            } else {
-              parityVerified = false;
-            }
-          }
-          if (!parityVerified) {
-            parityErrorMessage = `tree_parity_mismatch: post-revert tree ${postRevertTreeSha} does not match pre-run tree ${recordedPreRunTreeSha}.`;
-          }
+          );
         }
-
+        const exactTreeMatch = recordedPreRunTreeSha === postRevertTreeSha;
         const completedAtMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
-        if (!parityVerified) {
-          const failureDetail =
-            parityErrorMessage ??
-            `tree_parity_mismatch: post-revert tree ${postRevertTreeSha} failed parity verification.`;
-          operation = yield* ledger
-            .updateRevertOperation(revertId, {
-              postRevertTreeSha,
-              exactTreeMatch: false,
-              status: "failed",
-              errorMessage: failureDetail,
-              completedAtMs,
-            })
-            .pipe(
-              Effect.mapError(
-                (err) =>
-                  new ApplicationRevertError({
-                    reason: "ledger_error",
-                    message: `Failed recording revert parity failure: ${err.message}`,
-                  }),
-              ),
-            );
-          return yield* new ApplicationRevertError({
-            reason: "verification_failed",
-            message: failureDetail,
-            revertOperation: operation,
-          });
-        }
-
         operation = yield* ledger
           .updateRevertOperation(revertId, {
+            expectedOperation: operation,
+            expectedSource: sourceCorrelation,
             postRevertTreeSha,
+            revertMergeMethod: requestedMethod,
+            revertMergeSha: mergedSha,
+            revertMergeBaseSha: parents[0]!,
             exactTreeMatch,
             status: "verified_restored",
             completedAtMs,
@@ -903,7 +1644,7 @@ const make = Effect.gen(function* () {
             Effect.mapError(
               (err) =>
                 new ApplicationRevertError({
-                  reason: "ledger_error",
+                  reason: err.reason === "conflict" ? "invalid_state" : "ledger_error",
                   message: `Failed finalizing revert operation: ${err.message}`,
                 }),
             ),
@@ -916,18 +1657,20 @@ const make = Effect.gen(function* () {
             Effect.ignore,
           );
         }
-        if (conflicted) {
+        if (conflicted || rebuild) {
           yield* runGit(repoRoot, ["branch", "-D", revertBranch]).pipe(Effect.ignore);
         }
       }),
     );
 
+    if (rebuild) return yield* execute(input, true, attempt);
     if (conflicted) {
       const completedAtMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
       const parked = yield* ledger
         .updateRevertOperation(revertId, {
+          expectedOperation: operation,
           status: "conflict_parked",
-          errorMessage: `Revert of ${sourceCorrelation.mergeCommitSha} conflicted against current ${input.baseBranch}; parked without force-reset.`,
+          errorMessage: `Revert of ${sourceCorrelation.mergeCommitSha} conflicted against current ${input.baseBranch}; no PR opened. Conflicting paths (up to five): ${conflictPaths.join(", ")}.`,
           completedAtMs,
         })
         .pipe(
@@ -948,18 +1691,97 @@ const make = Effect.gen(function* () {
 
     return {
       operation,
-      adoptedExisting: false,
+      adoptedExisting: adoptExistingRecord,
       exactTreeMatch: operation.exactTreeMatch,
     };
   });
 
+  // A rollback that stops before its revert commit is recorded has pushed nothing. End it with
+  // the reason, so it does not stay planned and a new attempt starts from a clean branch.
+  const settleUnprepared = Effect.fn("ApplicationRevertService.settleUnprepared")(function* (
+    input: RevertRunInput,
+    revertId: string | undefined,
+    err: ApplicationRevertError,
+  ) {
+    const row = revertId
+      ? yield* ledger.getRevertOperation(revertId).pipe(Effect.orElseSucceed(() => Option.none()))
+      : Option.none<RevertOperationRecord>();
+    if (
+      Option.isNone(row) ||
+      row.value.status !== "planned" ||
+      row.value.revertCommitSha !== null ||
+      row.value.revertPrNumber !== null
+    ) {
+      return yield* err;
+    }
+    // Git's own output can name server paths and remotes, so it goes to the log only.
+    const step =
+      err.reason === "git_error" ? /^git (.+?) failed/.exec(err.message)?.[1] : undefined;
+    const cause =
+      err.reason === "git_error"
+        ? step
+          ? `The Git step "${step}" failed.`
+          : "A Git step failed."
+        : err.message
+            .trim()
+            .slice(0, 1000)
+            .replace(/([^.])$/, "$1.");
+    if (err.reason === "git_error")
+      yield* Effect.logWarning("factory.execution.revert-unprepared", {
+        sourceCorrelationId: input.sourceCorrelationId,
+        detail: err.message.slice(0, 2000),
+      });
+    const message = err.message.includes("no pull request was opened")
+      ? err.message
+      : `Factory could not prepare this rollback, so nothing was pushed and no pull request was opened. ${cause} Check the server log for details, fix the cause, then try the rollback again.`;
+    yield* runGit(input.repoPath, ["branch", "-D", row.value.revertBranch]).pipe(Effect.ignore);
+    const failed = yield* ledger
+      .updateRevertOperation(row.value.revertId, {
+        expectedOperation: row.value,
+        status: "failed",
+        errorMessage: message,
+        completedAtMs: input.nowMs ?? (yield* Clock.currentTimeMillis),
+      })
+      .pipe(Effect.option);
+    if (Option.isNone(failed)) return yield* err;
+    return yield* new ApplicationRevertError({
+      reason: err.reason,
+      message,
+      revertOperation: failed.value,
+      ...(err.revertCheck ? { revertCheck: err.revertCheck } : {}),
+    });
+  });
+
+  const running = new Set<string>();
   return ApplicationRevertService.of({
-    revertRun,
+    revertRun: Effect.fn("ApplicationRevertService.revertRun")((input) =>
+      Effect.acquireUseRelease(
+        Effect.suspend(() => {
+          const id = input.sourceCorrelationId;
+          if (running.has(id))
+            return Effect.fail(
+              new ApplicationRevertError({
+                reason: "invalid_state",
+                message: "Revert already in progress. Wait for the current attempt to finish.",
+              }),
+            );
+          running.add(id);
+          return Effect.succeed(id);
+        }),
+        () => {
+          const attempt: { revertId?: string } = {};
+          return execute(input, false, attempt).pipe(
+            Effect.catch((err) => settleUnprepared(input, attempt.revertId, err)),
+          );
+        },
+        (id) => Effect.sync(() => running.delete(id)),
+      ),
+    ),
   });
 });
 
 export const layer: Layer.Layer<
   ApplicationRevertService,
   never,
-  ProjectRolePort | ExecutionLedgerStore | GitHubPrTransportPort
+  ProjectRolePort | ExecutionLedgerStore | GitHubPrTransportPort | ReadOnlyRecoveryGuardPort
 > = Layer.effect(ApplicationRevertService, make);

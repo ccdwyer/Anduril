@@ -15,6 +15,9 @@ it.effect("runs roles migrations cleanly and stays idempotent under query_only",
     assert.deepStrictEqual(applied, [
       [1, "ProjectRoles"],
       [2, "AuthoringRoles"],
+      [3, "ProjectInvitations"],
+      [4, "PmSubmission"],
+      [5, "InvitationSubmission"],
     ]);
     assert.isFalse(yield* hasPendingRolesMigrations());
 

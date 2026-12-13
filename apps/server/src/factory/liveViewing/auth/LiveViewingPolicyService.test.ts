@@ -9,14 +9,18 @@ import {
   SteeringAuthorId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import { makeFakeAuditLogPort, makeFakeOrgRolePolicyPort } from "../../e/fakes/FakeEPorts.ts";
+import { OrgRolePolicyPort } from "../../e/ports/OrgRolePolicyPort.ts";
 import {
   DEFAULT_MEDIA_GRANT_TTL_MS,
   LiveViewingPolicyPort,
@@ -76,6 +80,46 @@ const makeSqlitePolicyLayer = (options?: LiveViewingPolicyServiceOptions) => {
 };
 
 describe("LiveViewingPolicyService (LV-1 & LV-5)", () => {
+  it.effect("does not issue a grant across project disable or viewer revocation", () =>
+    Effect.gen(function* () {
+      const policy = yield* LiveViewingPolicyPort;
+      const sql = yield* SqlClient.SqlClient;
+      const viewer = { projectId: PROJECT_A, runId: RUN_1, viewerId: VIEWER_A };
+      const owner = { projectId: PROJECT_A, actorId: OWNER, actorRoles: ["owner"] } as const;
+      yield* policy.grantRunViewerAccess({ ...viewer, grantedBy: OWNER });
+      const outcomes = [];
+      for (const disable of [true, false]) {
+        yield* policy.setProjectEnabled({ ...owner, enabled: true });
+        const checking = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
+        const issuing = yield* policy.issueMediaGrant({ ...viewer, networkPath: "local" }).pipe(
+          Effect.provideService(ProjectRolePort, {
+            ...makeFakeProjectRoleStore().service,
+            canAccessProject: () =>
+              Deferred.succeed(checking, undefined).pipe(
+                Effect.andThen(Deferred.await(finish)),
+                Effect.as(true),
+              ),
+          }),
+          Effect.exit,
+          Effect.forkChild,
+        );
+        yield* Deferred.await(checking);
+        if (disable) yield* policy.setProjectEnabled({ ...owner, enabled: false });
+        else yield* policy.revokeViewer({ ...owner, ...viewer });
+        yield* Deferred.succeed(finish, undefined);
+        outcomes.push(yield* Fiber.join(issuing));
+      }
+      assert.deepStrictEqual(outcomes.map(Exit.isFailure), [true, true]);
+      assertLiveViewingFailure(outcomes[0]!, "disabled_by_project");
+      assertLiveViewingFailure(outcomes[1]!, "viewer_not_authorized_for_run");
+      assert.deepStrictEqual(
+        yield* sql`SELECT grant_id FROM factory_live_viewing_media_grants`,
+        [],
+      );
+    }).pipe(Effect.provide(makeSqlitePolicyLayer())),
+  );
+
   it.effect(
     "LV-5: defaults to off per project without a DB row, enforces admin-only toggle, and refuses grant issuance while disabled",
     () =>
@@ -282,6 +326,29 @@ describe("LiveViewingPolicyService (LV-1 & LV-5)", () => {
           ),
           "viewer_not_authorized_for_run",
         );
+
+        const shortGrant = yield* policy.issueMediaGrant({
+          projectId: PROJECT_A,
+          runId: RUN_1,
+          viewerId: VIEWER_A,
+          networkPath: "local",
+          ttlMs: 10,
+        });
+        const roles = yield* OrgRolePolicyPort;
+        const delayed = yield* policy
+          .validateAndConsumeGrant({
+            grantId: shortGrant.grantId,
+            accessToken: shortGrant.accessToken,
+          })
+          .pipe(
+            Effect.provideService(OrgRolePolicyPort, {
+              ...roles,
+              authorize: (input) =>
+                roles.authorize(input).pipe(Effect.tap(() => TestClock.adjust(10))),
+            }),
+            Effect.exit,
+          );
+        assertLiveViewingFailure(delayed, "grant_expired");
 
         // VIEWER_A (member of PROJECT_A) can obtain a grant, but if removed from PROJECT_A
         // before consumption, validateAndConsumeGrant rejects with grant_revoked.

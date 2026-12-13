@@ -1,8 +1,6 @@
-import type { FactoryActivityClientState } from "@t3tools/client-runtime/state/factory-activity";
 import type { EnvironmentId, FactoryRequestId, ProjectId } from "@t3tools/contracts";
 
-import { useEnvironmentQuery } from "../../state/query";
-import { factoryActivityEnvironment } from "../activity/state";
+import { useFactoryRequestActivity } from "../activity/FactoryActivityPanel";
 import { FactoryC1Panels } from "../fleet/FactoryC1Panels";
 
 export interface FactoryC1SlotProps {
@@ -21,12 +19,11 @@ export function FactoryC1Slot(props: FactoryC1SlotProps) {
   const { environmentId, requestId, projectId } = props;
 
   // Shared query atom with `FactoryActivityPanel`: zero extra network calls on non-factory threads.
-  const { data: activity } = useEnvironmentQuery<FactoryActivityClientState, unknown>(
-    factoryActivityEnvironment.activity({
-      environmentId,
-      input: { requestId },
-    }),
-  );
+  const { data: activity } = useFactoryRequestActivity({
+    environmentId,
+    requestId,
+    waitForBinding: true,
+  });
 
   const hasActivity = activity !== null && activity.projection.cursor > 0;
   if (!hasActivity) {

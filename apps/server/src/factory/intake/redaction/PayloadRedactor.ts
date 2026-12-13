@@ -1,7 +1,11 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 hashing of canonical payloads for ExternalPayloadRef.
 import * as NodeCrypto from "node:crypto";
 
-import { TrimmedNonEmptyString, type ExternalPayloadRef } from "@t3tools/contracts";
+import {
+  MAX_INTAKE_IDENTIFIER_LENGTH,
+  TrimmedNonEmptyString,
+  type ExternalPayloadRef,
+} from "@t3tools/contracts";
 import type { IntakeNormalizedEvent } from "@t3tools/factory-intake-sdk";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
@@ -41,7 +45,7 @@ export interface RedactedPayloadResult {
   readonly redactedCategories: ReadonlyArray<RedactionCategory>;
 }
 
-export const MAX_INTAKE_IDENTIFIER_LENGTH = 256;
+export { MAX_INTAKE_IDENTIFIER_LENGTH };
 
 const DEFAULT_MAX_SUMMARY_LENGTH = 2_048;
 const DEFAULT_MAX_STACK_FRAMES = 8;
@@ -130,14 +134,14 @@ const TEXT_REDACTION_RULES: ReadonlyArray<TextRedactionRule> = [
   {
     category: "secret_assignment",
     regex:
-      /"([^"\r\n]{0,64}(?:password|passwd|pwd|secret|token|api_?key|apikey|private_?key|access_?key|credential|session_?id|cookie))"\s*:\s*"(?!\[REDACTED)[^"\r\n]{1,512}"/gi,
+      /"([^"\r\n]{0,64}(?:password|passwd|pwd|secret|token|api_?key|apikey|private_?key|access_?key|credential|session_?id|cookie))"\s*:\s*"(?!\[REDACTED)[^"\r\n]+"/gi,
     replace: (_match, key = "secret") => `"${key}":"[REDACTED_SECRET]"`,
     precheck: (t) => t.includes('"') && t.includes(":"),
   },
   {
     category: "secret_assignment",
     regex:
-      /(?:^|[\s,+;({[])([A-Za-z0-9_.-]{0,48}(?:API_KEY|APIKEY|AUTH_TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|SECRET_KEY|ACCESS_KEY|AUTH_KEY|SIGNING_KEY|CLIENT_SECRET|PRIVATE_KEY|SIGNING_SECRET|WEBHOOK_SECRET|PASSWORD|PASSWD|PGPASSWORD|SECRET|TOKEN|CREDENTIAL|SESSION_ID|COOKIE)|pwd)\s*([:=])\s*['"]?(?!\[REDACTED)[^\s"',;&)\]}]{4,512}['"]?/gim,
+      /(?:^|[\s,+;({[])([A-Za-z0-9_.-]{0,48}(?:API_KEY|APIKEY|AUTH_TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|SECRET_KEY|ACCESS_KEY|AUTH_KEY|SIGNING_KEY|CLIENT_SECRET|PRIVATE_KEY|SIGNING_SECRET|WEBHOOK_SECRET|PASSWORD|PASSWD|PGPASSWORD|SECRET|TOKEN|CREDENTIAL|SESSION_ID|COOKIE)|pwd)\s*([:=])\s*['"]?(?!\[REDACTED)[^\s"',;&)\]}]+['"]?/gim,
     replace: (match, key = "SECRET", sep = "=") => {
       const leading = /^[\s,+;({[]/.test(match) ? match[0] : "";
       return `${leading}${key}${sep}[REDACTED_SECRET]`;
@@ -272,7 +276,7 @@ const redactPemPrivateKeysLinear = (
     }
     const headerEnd = pos + header.length;
     const footer = findNextFooterFrom(headerEnd);
-    const replaceEnd = footer.end !== -1 ? footer.end : headerEnd;
+    const replaceEnd = footer.end !== -1 ? footer.end : text.length;
 
     out += text.slice(cursor, pos);
     out += "[REDACTED_PRIVATE_KEY]";
@@ -442,6 +446,12 @@ const redactUrlQuerySecrets = (
   try {
     const parsed = new URL(urlText);
     let mutated = false;
+    if (parsed.hash) {
+      parsed.hash = "";
+      categories.add("query_secret");
+      count += 1;
+      mutated = true;
+    }
 
     if (parsed.username.length > 0 || parsed.password.length > 0) {
       parsed.username = "REDACTED";
@@ -581,7 +591,7 @@ const redactText = (
   // Also catch bare query strings (e.g. "GET /api/v1?api_key=abc&token=xyz") not preceded by http(s)://.
   if (current.includes("?") || current.includes("&")) {
     current = current.replace(
-      /([?&])([A-Za-z0-9_.-]{1,64})=([^&#\s"']{0,512})/g,
+      /([?&])([A-Za-z0-9_.-]{1,64})=([^&#\s"']*)/g,
       (full, prefix: string, rawKey: string, rawValue: string) => {
         const lower = rawKey.toLowerCase();
         if (
@@ -755,6 +765,7 @@ export const redactIdentifier = (
   maxLength = MAX_INTAKE_IDENTIFIER_LENGTH,
 ): {
   readonly text: string;
+  readonly legacyPrefix?: string;
   readonly count: number;
   readonly categories: ReadonlyArray<RedactionCategory>;
 } => {
@@ -767,10 +778,15 @@ export const redactIdentifier = (
     DEFAULT_MAX_STACK_FRAME_CHARS,
     categories,
   );
-  const capped =
-    redacted.text.length > maxLength ? redacted.text.slice(0, maxLength) : redacted.text;
+  const capped = redacted.text.slice(0, maxLength);
+  const canPersist = capped.isWellFormed() && !capped.includes("\0");
   return {
-    text: capped.trim(),
+    // A shared prefix cannot identify separate incidents. Keep it only for exact legacy retries.
+    text:
+      canPersist && capped === redacted.text
+        ? capped.trim()
+        : `sha256:${computePayloadDigestSha256(redacted.text)}`.slice(0, maxLength),
+    ...(canPersist && capped !== redacted.text ? { legacyPrefix: capped.trim() } : {}),
     count: redacted.count,
     categories: [...categories],
   };
@@ -800,7 +816,8 @@ export const redactPayload = (input: RedactPayloadInput): RedactedPayloadResult 
   let urlRedactions = 0;
   if (input.sourceRecordUrl !== null) {
     const trimmedUrl = input.sourceRecordUrl.trim();
-    if (trimmedUrl.length > 0) {
+    const parsed = URL.parse(trimmedUrl);
+    if (parsed?.protocol === "https:" && !parsed.username && !parsed.password) {
       const urlResult = redactUrlQuerySecrets(trimmedUrl, categories);
       const urlTextResult = redactText(
         urlResult.text,
@@ -810,6 +827,9 @@ export const redactPayload = (input: RedactPayloadInput): RedactedPayloadResult 
       );
       redactedUrl = urlTextResult.text.trim().length > 0 ? urlTextResult.text.trim() : null;
       urlRedactions = urlResult.count + urlTextResult.count;
+    } else if (trimmedUrl) {
+      urlRedactions = 1;
+      categories.add("credential_url");
     }
   }
 
@@ -822,10 +842,12 @@ export const redactPayload = (input: RedactPayloadInput): RedactedPayloadResult 
     0,
   );
 
-  const clampedSummary =
-    summaryRedacted.text.length > maxSummaryLength
-      ? `${summaryRedacted.text.slice(0, maxSummaryLength - 3)}...`
-      : summaryRedacted.text;
+  // Keep the receipt and outbox identical to the text SQLite can return.
+  let clampedSummary = summaryRedacted.text.replaceAll("\0", "\uFFFD").toWellFormed();
+  if (clampedSummary.length > maxSummaryLength) {
+    const prefix = clampedSummary.slice(0, maxSummaryLength - 3);
+    clampedSummary = `${prefix.isWellFormed() ? prefix : prefix.slice(0, -1)}...`;
+  }
 
   const trimmedVendorEventId = input.vendorEventId?.trim() ?? "";
   let redactedVendorEventId: string | null = null;

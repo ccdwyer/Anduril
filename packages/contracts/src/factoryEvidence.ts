@@ -133,6 +133,8 @@ export const ExceptionWaiver = Schema.Struct({
 export type ExceptionWaiver = typeof ExceptionWaiver.Type;
 
 export const VerdictRecord = Schema.Struct({
+  headRevision: Schema.optional(Schema.NullOr(Schema.String)),
+  buildId: Schema.optional(Schema.NullOr(Schema.String)),
   verdictId: VerdictId,
   criterionId: CriterionId,
   requestId: FactoryRequestId,
@@ -191,6 +193,10 @@ export type FactoryEvidenceListArtifactsInput = typeof FactoryEvidenceListArtifa
 
 export const FactoryEvidenceListArtifactsResult = Schema.Struct({
   artifacts: Schema.Array(VerificationArtifact),
+  /** With a run: the listed proof its current verdicts reference; the rest is superseded. */
+  currentArtifactIds: Schema.optional(Schema.Array(ArtifactId)),
+  /** Listed proof whose stored bytes are missing or changed, so it cannot be opened. */
+  unavailableArtifactIds: Schema.optional(Schema.Array(ArtifactId)),
 });
 export type FactoryEvidenceListArtifactsResult = typeof FactoryEvidenceListArtifactsResult.Type;
 
@@ -220,8 +226,33 @@ export const FactoryEvidenceGetRunReportResult = Schema.Struct({
 });
 export type FactoryEvidenceGetRunReportResult = typeof FactoryEvidenceGetRunReportResult.Type;
 
+// A distinct namespace rejects legacy approvals that never identified a run or criterion.
+// JSON framing keeps delimiter-bearing IDs unambiguous. The command stays a steering ID.
+type WaiverScope = {
+  readonly runId: FactoryRunId;
+  readonly criterionId: CriterionId;
+  readonly verdictId?: VerdictId | undefined;
+};
+const waiverPrefix = (scope: WaiverScope) =>
+  scope.verdictId === undefined
+    ? `waiver-v2:${JSON.stringify([scope.runId, scope.criterionId])}:`
+    : `waiver-v3:${JSON.stringify([scope.runId, scope.criterionId, scope.verdictId])}:`;
+
+export const waiverDecisionId = (input: WaiverScope & { readonly commandId: CommandId }) =>
+  SteeringDecisionId.make(waiverPrefix(input) + input.commandId);
+
+const isWaiverCommandId = Schema.is(SteeringCommandId);
+export const waiverCommandId = (scope: WaiverScope, decisionId: SteeringDecisionId) => {
+  const prefix = waiverPrefix(scope);
+  if (!decisionId.startsWith(prefix)) return null;
+  const command = decisionId.slice(prefix.length);
+  return isWaiverCommandId(command) ? command : null;
+};
+
 export const FactoryEvidenceOpenWaiverDecisionInput = Schema.Struct({
-  commandId: CommandId,
+  verdictId: Schema.optional(VerdictId),
+  commandId: SteeringCommandId,
+  runId: FactoryRunId,
   requestId: FactoryRequestId,
   criterionId: CriterionId,
   headRevision: Schema.optional(Schema.NullOr(Schema.String)),
@@ -242,6 +273,7 @@ export type FactoryEvidenceOpenWaiverDecisionResult =
   typeof FactoryEvidenceOpenWaiverDecisionResult.Type;
 
 export const FactoryEvidenceGrantExceptionInput = Schema.Struct({
+  verdictId: Schema.optional(VerdictId),
   commandId: SteeringCommandId,
   requestId: FactoryRequestId,
   runId: FactoryRunId,

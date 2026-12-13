@@ -424,7 +424,7 @@ describe("StreamStateMachine (LV-3 / LV-4 deterministic transitions)", () => {
       assert.strictEqual(mismatchAuth.error.reason, "source_change_requires_authorization");
     }
 
-    // Authorizing matching SOURCE_B clears sourceChangeLocked and clears isFallbackFrame.
+    // Source B must start without source A’s frame or timing history.
     const matchedAuth = applyCaptureSourceAuthorization(withPendingB.nextSession, {
       captureSourceId: SOURCE_B,
       nowMs: 3_200,
@@ -433,7 +433,15 @@ describe("StreamStateMachine (LV-3 / LV-4 deterministic transitions)", () => {
     if (matchedAuth._tag !== "Accepted") return;
     assert.strictEqual(matchedAuth.nextSession.state, "active");
     assert.strictEqual(matchedAuth.sourceChangeLocked, false);
-    assert.strictEqual(matchedAuth.nextSession.lastFrame?.isFallbackFrame, false);
+    assert.isNull(matchedAuth.nextSession.lastFrame);
+    assert.isNull(matchedAuth.nextSession.lastChangedFrameAtMs);
+    assert.strictEqual(
+      applyCaptureSourceAuthorization(matchedAuth.nextSession, {
+        captureSourceId: SOURCE_A,
+        nowMs: 3_300,
+      })._tag,
+      "Rejected",
+    );
 
     // S4-24: degraded -> repeated non-frozen frame clears isFallbackFrame on healthy recovery.
     const asleep = applyStreamEvent(pushed.nextSession, { kind: "sleep", nowMs: 4_000 });

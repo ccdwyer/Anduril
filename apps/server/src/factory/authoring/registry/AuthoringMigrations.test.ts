@@ -14,32 +14,32 @@ const SHA_A = "a".repeat(64);
 const SHA_B = "b".repeat(64);
 
 describe("AuthoringMigrations", () => {
-  it.effect(
-    "applies all 4 authoring migrations cleanly and stays idempotent under query_only",
-    () =>
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        assert.isTrue(yield* hasPendingAuthoringMigrations());
+  it.effect("applies the authoring migrations cleanly and stays idempotent under query_only", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      assert.isTrue(yield* hasPendingAuthoringMigrations());
 
-        const applied = yield* runAuthoringMigrations();
-        assert.deepStrictEqual(applied, [
-          [1, "WorkflowDefinitions"],
-          [2, "WorkflowDrafts"],
-          [3, "PromptTemplateVersions"],
-          [4, "TrustedActionRegistry"],
-        ]);
-        assert.isFalse(yield* hasPendingAuthoringMigrations());
+      const applied = yield* runAuthoringMigrations();
+      assert.deepStrictEqual(applied, [
+        [1, "WorkflowDefinitions"],
+        [2, "WorkflowDrafts"],
+        [3, "PromptTemplateVersions"],
+        [4, "TrustedActionRegistry"],
+        [5, "PublicationReview"],
+        [6, "TrustedActionRoot"],
+      ]);
+      assert.isFalse(yield* hasPendingAuthoringMigrations());
 
-        // Ledger table exists and stays strictly read-only under PRAGMA query_only = ON
-        const ledgerRows = yield* sql<{ readonly name: string }>`
+      // Ledger table exists and stays strictly read-only under PRAGMA query_only = ON
+      const ledgerRows = yield* sql<{ readonly name: string }>`
         SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${AUTHORING_MIGRATIONS_TABLE}
       `;
-        assert.strictEqual(ledgerRows.length, 1);
+      assert.strictEqual(ledgerRows.length, 1);
 
-        yield* sql`PRAGMA query_only = ON`;
-        assert.isFalse(yield* hasPendingAuthoringMigrations());
-        assert.deepStrictEqual(yield* runAuthoringMigrations(), []);
-      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+      yield* sql`PRAGMA query_only = ON`;
+      assert.isFalse(yield* hasPendingAuthoringMigrations());
+      assert.deepStrictEqual(yield* runAuthoringMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect(

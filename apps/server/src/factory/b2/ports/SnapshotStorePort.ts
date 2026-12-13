@@ -68,7 +68,7 @@ export class SnapshotStorePort extends Context.Service<
     ) => Effect.Effect<RecordSnapshotFrameOutcome, SnapshotStoreError>;
     readonly listByRun: (
       runId: FactoryRunId,
-      options?: { readonly limit?: number },
+      options?: { readonly limit?: number; readonly fallbackProjectId?: ProjectId },
     ) => Effect.Effect<
       {
         readonly snapshots: ReadonlyArray<AmbientSnapshot>;

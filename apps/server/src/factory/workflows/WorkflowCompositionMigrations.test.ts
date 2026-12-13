@@ -21,6 +21,7 @@ describe("WorkflowCompositionMigrations", () => {
         assert.deepStrictEqual(applied, [
           [1, "FactoryWorkflowComposition"],
           [2, "FactoryWorkflowDurability"],
+          [3, "FactoryWorkflowAdmissionDigest"],
         ]);
         assert.isFalse(yield* hasPendingWorkflowCompositionMigrations());
 

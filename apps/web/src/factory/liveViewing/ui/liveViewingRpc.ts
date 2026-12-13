@@ -9,6 +9,7 @@ import {
   FACTORY_LIVE_VIEWING_WS_METHODS,
   type FactoryLiveViewingAuthorizeCaptureSourceInput,
   type FactoryLiveViewingIssueViewerGrantInput,
+  type FactoryLiveViewingGrantRunViewerInput,
   type FactoryLiveViewingReportStreamEventInput,
   type FactoryLiveViewingRevokeViewerInput,
   type FactoryLiveViewingSetProjectEnabledInput,
@@ -21,7 +22,7 @@ import { connectionAtomRuntime } from "../../../connection/runtime";
 
 const liveViewingLabel = (name: string) => `environment-data:factory:live-viewing-${name}`;
 
-/** Typed WS RPC queries and commands for all 8 `FACTORY_LIVE_VIEWING_WS_METHODS`. */
+/** Typed WS RPC queries and commands for all 9 `FACTORY_LIVE_VIEWING_WS_METHODS`. */
 export const factoryLiveViewingEnvironment = {
   getProjectSetting: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: liveViewingLabel("get-project-setting"),
@@ -34,6 +35,10 @@ export const factoryLiveViewingEnvironment = {
   setProjectEnabled: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: liveViewingLabel("set-project-enabled"),
     tag: FACTORY_LIVE_VIEWING_WS_METHODS.setProjectEnabled,
+  }),
+  grantRunViewer: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: liveViewingLabel("grant-run-viewer"),
+    tag: FACTORY_LIVE_VIEWING_WS_METHODS.grantRunViewer,
   }),
   issueViewerGrant: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: liveViewingLabel("issue-viewer-grant"),
@@ -68,6 +73,18 @@ export const setLiveViewingProjectEnabled = (
     factoryLiveViewingEnvironment.setProjectEnabled,
     { environmentId, input },
     { reportFailure: false, ...(signal === undefined ? {} : { signal }) },
+  );
+
+export const grantLiveViewingRunViewer = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryLiveViewingGrantRunViewerInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryLiveViewingEnvironment.grantRunViewer,
+    { environmentId, input },
+    { reportFailure: false },
   );
 
 export const issueLiveViewingViewerGrant = (

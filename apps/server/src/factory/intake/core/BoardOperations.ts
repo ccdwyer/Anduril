@@ -1,0 +1,453 @@
+import {
+  CHAT_RELEASE_DECISION_SUFFIX,
+  FactoryIntakeError,
+  type FactoryRunId,
+  type FactoryProjectRole,
+  type FactoryWorkItem,
+  type FactoryWorkItemOperation,
+  type ProjectId,
+  type SteeringAuthorId,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import type * as SqlClient from "effect/sql/SqlClient";
+import { stepsLeftAfterPr } from "../../collaboration/QueuedBuildSettlement.ts";
+import { deferralShown } from "../../collaboration/RequestSettled.ts";
+import { LOCAL_COORDINATOR_PAUSED } from "../../execution/LocalCoordinatorWorker.ts";
+import {
+  readBudgetReservation,
+  readMemberBudgetHold,
+} from "../../execution/ExecutionLedgerStore.ts";
+import { queuedBriefChanged } from "../../roles/RequestRoot.ts";
+import { readInstalledControlMode } from "../../steering/FactoryDrainControl.ts";
+import { readEscalationDeadlines } from "../../steering/SteeringResolution.ts";
+import {
+  admissionBudgetHolds,
+  approvalBudgetHolds,
+  approvalVerifierRefused,
+  currentApprovalWakeup,
+  outboxHeldByControl,
+  pendingLedgerBudgetRetry,
+  unstartedBriefChanged,
+} from "./IntakeStore.ts";
+
+const encodeIds = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Schema.String]))),
+);
+
+/**
+ * One bounded projection for the visible work items, regardless of card count.
+ * Match the starter by its idempotency key during dispatch (before the receipt
+ * lands), and match the current correlation by its outer run. A correction
+ * keeps the request ID and must never make its predecessor look merged.
+ */
+export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(function* (
+  sql: SqlClient.SqlClient,
+  projectId: ProjectId | undefined,
+  items: readonly Pick<FactoryWorkItem, "workItemId" | "projectId">[],
+  viewer?: SteeringAuthorId,
+  approvalRoles: readonly (readonly [ProjectId, FactoryProjectRole | ""])[] = [],
+) {
+  const scoped =
+    projectId === undefined ? items : items.filter((item) => item.projectId === projectId);
+  if (!scoped.length) return [];
+  const ids = encodeIds(scoped.map((item) => [item.workItemId, item.projectId]));
+  const storeError = () =>
+    new FactoryIntakeError({
+      reason: "store",
+      message: "The project's workflow status could not be loaded.",
+    });
+  // Intake-only databases can predate the coordinator. Never infer a newer revision there.
+  const tables = yield* sql<{ name: string }>`
+    SELECT name FROM sqlite_schema WHERE type='table'
+      AND name IN ('factory_requests','factory_collab_shared','factory_project_memberships',
+        'factory_ingest_quarantine','factory_request_project_map','factory_steering_holds',
+        'factory_restore_recovery_state')
+  `.pipe(Effect.mapError(storeError));
+  const hasCoordinator = tables.some((row) => row.name === "factory_requests");
+  const mode = yield* readInstalledControlMode(sql).pipe(Effect.mapError(storeError));
+  const stepsLeft = yield* stepsLeftAfterPr(sql).pipe(Effect.mapError(storeError));
+  const deferral = (yield* deferralShown(sql).pipe(Effect.mapError(storeError)))(
+    sql`w.project_id`,
+    sql`w.request_id`,
+  );
+  const controlHold =
+    mode === "open"
+      ? sql`NULL`
+      : sql`CASE WHEN (${mode}='freeze' AND resume.status='pending') OR (
+          (o.status='pending' OR (o.status='claimed' AND (c.interpreted_run_id IS NULL OR s.error_message IS NOT NULL)))
+          AND q.action IS NOT 'settle' AND EXISTS (SELECT 1 FROM factory_intake_outbox
+            WHERE outbox_id=o.outbox_id AND ${outboxHeldByControl(sql, mode)})) THEN ${mode} END`;
+  const staleBrief = hasCoordinator
+    ? sql`(((q.action IS 'settle' OR
+        (s.status='pending' AND s.error_message IS NOT NULL AND w.source='manual'
+          AND w.request_id IS NOT NULL AND w.workflow_run_id IS NULL
+          AND json_type(o.payload_json,'$.intentRevision') IS 'integer'))
+          AND ${queuedBriefChanged(sql)}) OR
+        (s.run_id IS NULL AND ${unstartedBriefChanged(sql)}))`
+    : sql`FALSE`;
+  const quarantine = tables.some((row) => row.name === "factory_ingest_quarantine")
+    ? sql`(SELECT h.since_ms FROM factory_ingest_quarantine h
+        WHERE h.request_id=COALESCE(c.request_id,w.request_id) AND h.project_id=w.project_id
+          AND h.released_at_ms IS NULL AND (o.status IN ('pending','claimed') OR c.correlation_id IS NOT NULL))`
+    : sql`NULL`;
+  const heldRequest =
+    viewer && tables.some((row) => row.name === "factory_request_project_map")
+      ? sql`(SELECT m.request_id FROM factory_request_project_map m
+          WHERE m.project_id=w.project_id AND m.request_id=w.request_id AND ${quarantine} IS NOT NULL)`
+      : sql`NULL`;
+  const recovering = tables.some((row) => row.name === "factory_restore_recovery_state")
+    ? sql`EXISTS (SELECT 1 FROM factory_restore_recovery_state WHERE singleton_id=1 AND mode<>'normal')`
+    : sql`FALSE`;
+  const settlementRevision =
+    viewer && mode !== "freeze" && tables.some((row) => row.name === "factory_project_memberships")
+      ? sql`CASE WHEN t.thread_id IS NOT NULL
+          AND NOT ${recovering} AND (${mode}='open' OR q.action IS NOT 'settle')
+          AND ((w.workflow_run_id IS NULL AND s.run_id IS NULL AND o.status='pending'
+              AND o.attempts=0 AND o.dispatched_run_id IS NULL AND NOT (${staleBrief}))
+            -- A started build: settle stops it; reopen once its run ended. A PR returns to review.
+            OR (o.status='dispatched' AND (q.action IS NOT 'settle'
+              OR (COALESCE(s.status,'') NOT IN ('pending','running')
+                AND (c.pr_number IS NOT NULL OR NOT (${staleBrief}))))))
+          AND EXISTS (SELECT 1 FROM factory_request_project_map m JOIN factory_project_memberships p
+            ON p.project_id=m.project_id AND p.actor_id=${viewer} AND p.role='owner'
+            WHERE m.request_id=w.request_id AND m.project_id=w.project_id)
+          THEN COALESCE(q.revision,0) END`
+      : sql`NULL`;
+  const currentOwner = sql`${viewer ?? null}=(
+    SELECT MIN(p.actor_id) FROM factory_project_memberships p
+    JOIN factory_project_principals owner ON owner.actor_id=p.actor_id
+    WHERE p.project_id=w.project_id AND p.role='owner'
+      AND (p.expires_at_ms IS NULL OR p.expires_at_ms>unixepoch('subsec')*1000))`;
+  const activeRequest = sql`(c.correlation_id IS NOT NULL OR o.status IN ('pending','claimed'))
+    AND EXISTS (SELECT 1 FROM factory_request_project_map binding
+      WHERE binding.request_id=t.thread_id AND binding.project_id=w.project_id)`;
+  const holds =
+    viewer &&
+    tables.some((row) => row.name === "factory_steering_holds") &&
+    tables.some((row) => row.name === "factory_project_memberships")
+      ? sql`FROM factory_steering_holds h
+          WHERE h.state='held' AND h.request_id=t.thread_id AND ${activeRequest}
+            AND unixepoch(h.created_at,'subsec')>=0
+            AND EXISTS (SELECT 1 FROM factory_project_memberships member
+              WHERE member.project_id=w.project_id AND member.actor_id=${viewer}
+                AND (member.expires_at_ms IS NULL OR member.expires_at_ms>unixepoch('subsec')*1000))
+            AND ((h.escalation_level='author' AND h.escalation_recipient=${viewer})
+              OR (h.escalation_level='owner' AND ${currentOwner}))`
+      : null;
+  const blockedAt = holds
+    ? sql`(SELECT CAST(ROUND(MIN(unixepoch(e.escalated_at,'subsec'))*1000) AS INTEGER)
+        FROM factory_steering_commands cmd JOIN factory_steering_blocked_escalations e USING(command_id)
+        WHERE cmd.request_id=t.thread_id AND cmd.delivery_state='blocked' AND cmd.withdrawn_at IS NULL
+          AND unixepoch(e.escalated_at,'subsec')>=0 AND ${activeRequest} AND ${currentOwner}
+          AND NOT EXISTS (SELECT 1 FROM factory_steering_commands next WHERE next.resend_of=cmd.command_id))`
+    : sql`NULL`;
+  const stopAt = holds
+    ? sql`(SELECT CAST(ROUND(MIN(unixepoch(s.escalated_at,'subsec'))*1000) AS INTEGER)
+        FROM factory_steering_stop_holds s WHERE s.request_id=t.thread_id AND s.state='not_holding'
+          AND unixepoch(s.escalated_at,'subsec')>=0 AND ${activeRequest} AND ${currentOwner})`
+    : sql`NULL`;
+  const deadlines = holds
+    ? yield* readEscalationDeadlines.pipe(Effect.orElseSucceed(() => null))
+    : null;
+  const oldestHold = sql`CAST(ROUND(MIN(unixepoch(h.created_at,'subsec'))*1000) AS INTEGER)`;
+  const holdSince = holds ? sql`(SELECT ${oldestHold} ${holds})` : sql`NULL`;
+  const ownerDue =
+    holds && deadlines
+      ? sql`(SELECT ${oldestHold} + ${deadlines.ownerMs} ${holds} AND h.escalation_level='author')`
+      : sql`NULL`;
+  const assignee =
+    viewer &&
+    tables.some((row) => row.name === "factory_collab_shared") &&
+    tables.some((row) => row.name === "factory_project_memberships")
+      ? sql`(SELECT COALESCE(p.display_name,a.assignee)
+          FROM factory_collab_shared a
+          JOIN factory_request_project_map binding ON binding.project_id=a.project AND binding.request_id=a.request
+          LEFT JOIN factory_project_principals p ON p.actor_id=a.assignee
+          WHERE a.project=w.project_id AND a.request=COALESCE(c.request_id,t.thread_id)
+            AND EXISTS (SELECT 1 FROM factory_project_memberships member
+              WHERE member.project_id=a.project AND member.actor_id=a.assignee
+                AND (member.expires_at_ms IS NULL OR member.expires_at_ms>unixepoch('subsec')*1000))
+            AND EXISTS (SELECT 1 FROM factory_project_memberships reader
+              WHERE reader.project_id=a.project AND reader.actor_id=${viewer}
+                AND (reader.expires_at_ms IS NULL OR reader.expires_at_ms>unixepoch('subsec')*1000)))`
+      : sql`NULL`;
+  const revision = hasCoordinator
+    ? sql`COALESCE((SELECT intent_revision FROM factory_requests WHERE request_id=c.request_id),0)`
+    : sql`0`;
+  const dispatchError = sql`CASE WHEN resume.status='pending' THEN resume.last_error
+    WHEN o.status IN ('claimed','failed') AND s.status='pending' THEN s.error_message END`;
+  const release = sql`d.decision_id='gate:' || c.interpreted_run_id || ${CHAT_RELEASE_DECISION_SUFFIX}
+    AND c.pm_thread_id=c.request_id`;
+  const currentBuild = sql`(m.status='committed'
+    AND (c.base_sha IS NULL OR c.base_sha=m.base_sha)
+    AND (c.workspace_path IS NULL OR c.workspace_path=m.workspace_path)
+    AND (c.pr_branch IS NULL OR c.pr_branch=m.branch_name))`;
+  const currentDecision = sql`d.request_id=c.request_id AND d.superseded_by IS NULL
+    AND c.status NOT IN ('merged','superseded','cancelled','failed','budget_exceeded','timed_out')
+    AND c.intent_revision=${revision}
+    AND c.interpreted_run_id IS NOT NULL
+    AND CASE WHEN json_valid(d.card_json) THEN
+      json_extract(d.card_json,'$.projectId')=w.project_id
+      AND COALESCE(json_extract(d.card_json,'$.requestId'),d.request_id)=c.request_id
+      AND COALESCE(json_extract(d.card_json,'$.decisionId'),d.decision_id)=d.decision_id
+      AND json_extract(d.card_json,'$.binding.intentRevision')=c.intent_revision
+      AND json_extract(d.card_json,'$.binding.headRevision') IS m.head_sha
+      AND json_extract(d.card_json,'$.binding.build') IS m.build_id
+      AND (d.decision_id NOT GLOB 'gate:*' OR (
+        instr(d.decision_id,'gate:' || c.interpreted_run_id || ':')=1
+        AND (c.pm_thread_id IS NULL OR json_extract(d.card_json,'$.sourceThreadId')=c.pm_thread_id)
+        AND CASE WHEN ${release} THEN json_extract(d.card_json,'$.stepId')='step:review'
+          AND ${currentBuild} AND j.status='verified' ELSE TRUE END
+      ))
+    END`;
+  const bound = tables.some((row) => row.name === "factory_request_project_map")
+    ? sql`EXISTS (SELECT 1 FROM factory_request_project_map binding
+        WHERE binding.request_id=c.request_id AND binding.project_id=w.project_id)`
+    : sql`FALSE`;
+  // Older workflow cards predate requiredRole. Settlement reads the pinned node in that case.
+  const requiredRole = sql`CASE WHEN ${release} THEN 'owner'
+    WHEN json_extract(d.card_json,'$.requiredRole') IS NOT NULL THEN json_extract(d.card_json,'$.requiredRole')
+    WHEN d.decision_id GLOB 'gate:*' THEN (
+      SELECT CASE WHEN COUNT(*)=1 THEN MIN(json_extract(n.value,'$.approvalGate.requiredRole')) END
+      FROM json_each(r.definition_snapshot_json,'$.nodes') n
+      WHERE json_extract(n.value,'$.kind')='approval_gate' AND json_extract(n.value,'$.nodeId')=r.current_node_id
+        AND 'gate:'||r.run_id||':'||r.current_node_id||':'||json_extract(n.value,'$.approvalGate.gateId')=d.decision_id)
+    WHEN json_extract(d.card_json,'$.owner') GLOB 'role:*' THEN substr(json_extract(d.card_json,'$.owner'),6)
+    ELSE '' END`;
+  const openDecision = sql`d.state='open' AND ${currentDecision} AND ${bound}
+    AND COALESCE(r.status,s.status,'running') NOT IN ('failed','cancelled','completed','timed_out','budget_exceeded')
+    AND CASE WHEN json_valid(d.card_json) THEN
+      (d.decision_id NOT GLOB 'gate:*' OR (r.status='waiting_approval' AND r.pending_decision_id=d.decision_id
+        AND 'step:' || r.current_node_id=json_extract(d.card_json,'$.stepId')))
+      AND json_array_length(d.card_json,'$.permittedActions')>0
+      AND (w.project_id,${requiredRole}) IN (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))
+    END`;
+  const rows = yield* sql<
+    Omit<FactoryWorkItemOperation, "workerPaused" | "stepsLeftAfterPr" | "deferral"> & {
+      workerPaused: number | null;
+      stepsLeftAfterPr: "review" | "merged" | null;
+      deferred: number | null;
+      deferredUntilMs: number | null;
+      retryingVerification: number;
+      reviewCandidateId: string | null;
+      budgetRetryRun: FactoryRunId | null;
+    }
+  >`
+    SELECT
+      w.work_item_id AS workItemId, w.project_id AS projectId,
+      COALESCE(c.request_id,t.thread_id,${heldRequest}) AS requestId, t.thread_id AS chatId,
+      COALESCE(c.workflow_id,o.workflow_name) AS workflow,
+      c.interpreted_run_id AS runId, r.current_node_id AS currentNode,
+      ${settlementRevision} AS settlementRevision,
+      ${controlHold} AS controlHold,
+      CASE WHEN o.status IN ('pending','claimed') AND s.status='pending'
+        AND s.error_message=${LOCAL_COORDINATOR_PAUSED} THEN 1 END AS workerPaused,
+      CASE WHEN q.action='settle' THEN ${stepsLeft(sql`w.project_id`, sql`w.request_id`)} END
+        AS stepsLeftAfterPr,
+      CASE WHEN o.status='pending' AND q.action IS NOT 'settle' AND ${deferral.held} THEN 1 END
+        AS deferred,
+      ${deferral.untilMs} AS deferredUntilMs,
+      CASE WHEN o.status IN ('pending','claimed') AND ${staleBrief} THEN 'brief_changed'
+        WHEN o.status IN ('pending','dispatched') AND q.action='settle' THEN 'settled'
+        WHEN ${quarantine} IS NOT NULL THEN 'quarantined'
+        WHEN o.status='claimed' AND (o.last_error IS NOT NULL
+          OR (s.status='pending' AND s.error_message IS NOT NULL))
+        THEN 'retry_pending' ELSE o.status END AS intake,
+      CASE WHEN o.status IN ('claimed','failed') AND (w.project_id,'owner') IN
+        (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))
+        THEN o.last_error END AS startError, COALESCE(o.attempts,0) AS attempts,
+      CASE WHEN (w.project_id,'owner') IN
+        (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))
+        THEN CASE WHEN o.status='failed' THEN 'start'
+          WHEN o.status='dispatched' AND s.status='failed' THEN CASE WHEN (SELECT pr.pr_number
+            FROM factory_execution_correlations pr
+            WHERE pr.project_id=w.project_id AND pr.request_id=w.request_id) IS NULL
+            THEN 'run' ELSE 'pull_request' END
+        END END AS restartable,
+      CASE WHEN o.status='dispatched' AND s.status='failed' AND (w.project_id,'owner') IN
+        (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))
+        THEN s.error_message END AS runError,
+      COALESCE(r.status,s.status) AS run,
+      CASE WHEN c.correlation_id IS NULL AND old.outer_run_id IS NOT NULL
+        AND old.outer_run_id != COALESCE(w.workflow_run_id,s.run_id) AND o.status='dispatched'
+        THEN 'superseded'
+        WHEN c.pending_delivery IS NOT NULL THEN 'remote_unknown_parked'
+        WHEN c.status='merged' AND (NULLIF(TRIM(c.merge_commit_sha),'') IS NULL OR c.merge_method IS NULL)
+        THEN 'remote_unknown_parked'
+        WHEN c.status='pr_opened' AND c.repair_reason IS NOT NULL
+          AND c.intent_revision=${revision} AND ${currentBuild} AND c.pr_head_sha=m.head_sha
+        THEN 'pr_' || c.repair_reason ELSE c.status END AS execution,
+      CASE WHEN m.candidate_id IS NOT NULL AND (c.intent_revision<>${revision} OR NOT ${currentBuild}
+        OR (j.status='verified' AND c.status IN ('superseded','failed','cancelled','timed_out','budget_exceeded')))
+        THEN 'superseded' ELSE j.status END AS verification,
+      CASE WHEN j.status='verified' AND ${currentBuild} AND c.intent_revision=${revision}
+        AND o.dispatched_run_id=c.outer_run_id THEN ${approvalVerifierRefused(sql)}
+        ELSE 0 END AS retryingVerification,
+      (SELECT COUNT(*) FROM factory_steering_decisions d WHERE ${openDecision}) AS pendingApprovals,
+      (SELECT CAST(ROUND(MIN(unixepoch(d.opened_at,'subsec'))*1000) AS INTEGER)
+        FROM factory_steering_decisions d WHERE ${openDecision}
+          AND unixepoch(d.opened_at,'subsec')>=0) AS approvalOpenedAtMs,
+      (SELECT CAST(ROUND(unixepoch(d.decided_at,'subsec')*1000) AS INTEGER)
+        FROM factory_steering_decisions d
+        WHERE d.decision_id=COALESCE(r.pending_decision_id,'gate:' || c.interpreted_run_id || ${CHAT_RELEASE_DECISION_SUFFIX})
+          AND d.state='closed' AND d.action IN ('approve','reject') AND ${currentDecision}) AS reviewedAtMs,
+      CASE WHEN resume.status='failed' THEN resume.completed_at_ms END AS approvalResumeFailedAtMs,
+      CASE WHEN ${dispatchError} IS NOT NULL AND c.intent_revision=${revision}
+        AND c.status IN ('running','waiting_approval') AND r.status IN ('running','waiting_approval')
+        THEN (SELECT CASE WHEN d.debit_pending=1 THEN 'debit_pending' ELSE 'outcome_unknown' END
+          FROM factory_dispatch_outbox d WHERE d.correlation_id=c.correlation_id
+            AND d.project_id=c.project_id AND d.request_id=c.request_id AND d.input_digest IS NOT NULL
+            AND d.attempt_id IN (r.run_id || ':' || d.node_id,r.run_id || ':' || d.node_id || ':repair')
+            AND ((d.debit_pending=1 AND instr(${dispatchError},'Pending budget debit for ' || d.dispatch_id || ':')>0)
+              OR (d.settled_at_ms IS NULL AND instr(${dispatchError},'Outcome and cost for ' || d.dispatch_id || ' are unconfirmed.')>0))
+          LIMIT 1)
+      END AS dispatchHold,
+      (SELECT json_extract(d.card_json,'$.owner') FROM factory_steering_decisions d WHERE ${openDecision}
+        ORDER BY d.opened_at,d.decision_id LIMIT 1) AS approver,
+      ${assignee} AS assignee, c.pm_actor_id AS requester, m.head_sha AS head,
+      m.candidate_id AS reviewCandidateId, c.pr_number AS prNumber, c.pr_url AS prUrl,
+      CASE WHEN c.pr_number IS NOT NULL AND c.repair_head_sha <> c.pr_head_sha
+        THEN 1 ELSE 0 END AS prCorrections,
+      ${holdSince} AS holdSinceMs, ${ownerDue} AS ownerEscalationDueAtMs,
+      ${blockedAt} AS blockedEscalationAtMs, ${stopAt} AS stopEscalationAtMs,
+      CASE WHEN rev.status IN ('checking','pr_opened') AND rev.error_message IS NOT NULL
+        THEN 'remote_unknown_parked'
+        WHEN rev.status='verified_restored' AND (
+          rev.revert_pr_number IS NULL OR NULLIF(TRIM(rev.revert_pr_url),'') IS NULL
+          OR rev.revert_pr_number=rev.source_pr_number
+          OR (c.pr_url IS NOT NULL AND LOWER(rev.revert_pr_url) <>
+            RTRIM(LOWER(c.pr_url),'0123456789') || rev.revert_pr_number)
+          OR NULLIF(TRIM(rev.pre_run_tree_sha),'') IS NULL OR NULLIF(TRIM(rev.post_revert_tree_sha),'') IS NULL
+          OR rev.exact_tree_match IS NOT (rev.pre_run_tree_sha=rev.post_revert_tree_sha))
+        THEN 'remote_unknown_parked' ELSE rev.status END AS rollback,
+      rev.revert_pr_number AS revertPrNumber, rev.revert_pr_url AS revertPrUrl,
+      CASE WHEN rev.check_skipped_by IS NOT NULL THEN 'skipped' END AS rollbackCheck,
+      rev.check_skipped_by AS checkSkippedBy,
+      COALESCE(b.spent_cost_usd, (
+        SELECT ROUND(SUM(e.cost_usd_delta),6) FROM factory_org_budget_events e
+        WHERE e.project_id=w.project_id AND e.request_id=c.request_id
+          AND e.scope_kind='request' AND e.event_kind='usage_recorded'
+      )) AS spendUsd,b.max_cost_usd AS capUsd,
+      (SELECT COUNT(*) FROM factory_dispatch_outbox charge
+        WHERE charge.correlation_id=c.correlation_id AND charge.project_id=w.project_id
+          AND charge.request_id=c.request_id AND charge.debit_pending=1
+          AND charge.attempt_id IN (c.interpreted_run_id || ':' || charge.node_id,
+            c.interpreted_run_id || ':' || charge.node_id || ':repair')) AS pendingCharges,
+      (SELECT COUNT(*) FROM factory_dispatch_outbox charge
+        WHERE charge.correlation_id=c.correlation_id AND charge.project_id=w.project_id
+          AND charge.request_id=c.request_id AND charge.input_digest IS NOT NULL
+          AND charge.settled_at_ms IS NOT NULL AND charge.debit_pending=0
+          AND charge.cost_usd>0 AND charge.pricing_source='tariff_estimate') AS estimatedCharges,
+      COALESCE(hold.reason,wake.reason) AS budgetHold, COALESCE(hold.scope,wake.scope) AS budgetHoldScope,
+      COALESCE(hold.run_id,wake.run_id) AS budgetHoldRunId,
+      CASE WHEN c.intent_revision=${revision} AND ${pendingLedgerBudgetRetry(sql)}
+        THEN c.outer_run_id END AS budgetRetryRun,
+      MAX(w.updated_at_ms,COALESCE(c.updated_at_ms,0),COALESCE(r.updated_at_ms,0),
+          COALESCE(o.updated_at_ms,0), COALESCE(q.at_ms,0), COALESCE(j.claimed_at_ms,0), COALESCE(${quarantine},0),
+          COALESCE(m.created_at_ms,0),COALESCE(b.updated_at_ms,0),COALESCE(hold.updated_at_ms,0),
+          COALESCE(wake.updated_at_ms,0), COALESCE(rev.created_at_ms,0),COALESCE(rev.completed_at_ms,0),
+          COALESCE((SELECT CAST(ROUND(MAX(unixepoch(d.opened_at,'subsec'))*1000) AS INTEGER)
+            FROM factory_steering_decisions d WHERE ${openDecision}),0)) AS updatedAtMs
+    FROM factory_work_items w
+    LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id=w.request_id
+      AND t.project_id=w.project_id AND t.deleted_at IS NULL AND w.source='manual'
+      AND CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json,'$.lineage.rootThreadId')=w.request_id END
+    LEFT JOIN factory_intake_outbox o ON o.idempotency_key=w.idempotency_key
+      AND o.work_item_id=w.work_item_id AND o.project_id=w.project_id
+    LEFT JOIN factory_intake_settlements q ON q.outbox_id=o.outbox_id
+      AND q.revision=(SELECT MAX(revision) FROM factory_intake_settlements WHERE outbox_id=o.outbox_id)
+    LEFT JOIN factory_workflow_starter_runs s ON s.idempotency_key=w.idempotency_key
+      AND s.workflow_name=o.workflow_name AND s.project_id=w.project_id
+    LEFT JOIN factory_execution_correlations old ON old.request_id=COALESCE(w.request_id,s.run_id)
+      AND old.project_id=w.project_id
+    LEFT JOIN factory_execution_correlations c ON c.correlation_id=old.correlation_id
+      AND c.outer_run_id=COALESCE(w.workflow_run_id,s.run_id)
+      AND NOT EXISTS (SELECT 1 FROM factory_interpreter_runs foreign_run
+        WHERE foreign_run.run_id=c.interpreted_run_id AND foreign_run.project_id<>w.project_id)
+    LEFT JOIN factory_revert_operations rev ON rev.revert_id=(
+      SELECT latest.revert_id FROM factory_revert_operations latest
+      WHERE latest.source_correlation_id=c.correlation_id AND latest.source_merge_sha=c.merge_commit_sha
+        AND c.status='merged' AND c.pending_delivery IS NULL AND latest.source_merge_method=c.merge_method
+        AND latest.source_pr_number IS c.pr_number AND latest.pre_run_tree_sha IS c.pre_run_tree_sha
+      ORDER BY (latest.status NOT IN ('failed','conflict_parked') OR latest.revert_pr_number IS NOT NULL) DESC,
+        latest.created_at_ms DESC,latest.revert_id DESC LIMIT 1
+    )
+    LEFT JOIN factory_interpreter_runs r ON r.run_id=c.interpreted_run_id AND r.project_id=w.project_id
+    LEFT JOIN factory_approval_wakeups resume ON o.status='dispatched' AND o.dispatched_run_id=c.outer_run_id
+      AND c.intent_revision=${revision} AND ${currentApprovalWakeup(sql)}
+    LEFT JOIN factory_org_request_budgets b ON b.request_id=c.request_id AND b.project_id=w.project_id
+    LEFT JOIN (${admissionBudgetHolds(sql)}) hold ON hold.run_id=c.outer_run_id
+      AND hold.project_id=w.project_id AND o.status='claimed' AND c.intent_revision=${revision}
+      AND hold.idempotency_key=o.idempotency_key AND hold.workflow_name=o.workflow_name
+    LEFT JOIN (${approvalBudgetHolds(sql)}) wake ON wake.wakeup_id=resume.wakeup_id
+    LEFT JOIN factory_candidate_manifests m ON m.candidate_id=(
+      SELECT latest.candidate_id FROM factory_candidate_manifests latest
+      WHERE latest.correlation_id=c.correlation_id
+      ORDER BY latest.created_at_ms DESC, latest.candidate_id DESC LIMIT 1
+    ) AND m.run_id=c.interpreted_run_id AND m.project_id=w.project_id AND m.request_id=c.request_id
+    LEFT JOIN factory_candidate_jobs j ON j.candidate_id=m.candidate_id AND j.intent_revision=c.intent_revision
+    WHERE (w.work_item_id,w.project_id) IN (SELECT value->>0,value->>1 FROM json_each(${ids}))
+  `.pipe(Effect.mapError(storeError));
+  // Only a recorded budget refusal warrants a live ledger read. Keep other turns' IDs private.
+  return yield* Effect.forEach(
+    rows,
+    Effect.fnUntraced(function* ({ budgetRetryRun, ...op }) {
+      if (!budgetRetryRun || !op.requestId || op.budgetHold) return op;
+      const [scope] = yield* sql<{
+        projectCap: number;
+        requestCap: number;
+        dispatch: string | null;
+      }>`
+      SELECT EXISTS(SELECT 1 FROM factory_org_project_budgets WHERE project_id=${op.projectId}) AS projectCap,
+        EXISTS(SELECT 1 FROM factory_org_request_budgets WHERE project_id=${op.projectId}
+          AND request_id=${op.requestId}) AS requestCap,
+        (SELECT dispatch_id FROM factory_dispatch_outbox WHERE project_id=${op.projectId}
+          AND request_id=${op.requestId} AND attempt_id=${op.runId} || ':' || ${op.currentNode}
+          AND input_digest IS NOT NULL) AS dispatch`;
+      if (!scope) return op;
+      const member = yield* readMemberBudgetHold(sql, op.projectId, op.requester, scope.dispatch);
+      if (member) {
+        op.budgetHoldScope = "member";
+        op.budgetHold =
+          member === "limit"
+            ? "max_cost_usd"
+            : member === "pending"
+              ? "settlement_pending"
+              : "owner_required";
+      } else if (
+        (scope.projectCap || scope.requestCap) &&
+        (yield* readBudgetReservation(
+          sql,
+          op.projectId,
+          op.requestId,
+          !!scope.projectCap,
+          scope.dispatch,
+        ))
+      ) {
+        op.budgetHoldScope = scope.projectCap ? "project" : "request";
+        op.budgetHold = "reserved";
+      }
+      if (op.budgetHold) op.budgetHoldRunId = budgetRetryRun;
+      return op;
+    }),
+  ).pipe(
+    // A budget refusal names other turns, and a paused server is not a start failure.
+    // Their holds already say what to do.
+    Effect.map((ops) =>
+      ops.map(({ workerPaused, stepsLeftAfterPr, deferred, deferredUntilMs, ...withFlags }) => {
+        const shown: typeof withFlags & Pick<FactoryWorkItemOperation, "deferral"> = deferred
+          ? { ...withFlags, deferral: { untilMs: deferredUntilMs } }
+          : withFlags;
+        const op = stepsLeftAfterPr ? { ...shown, stepsLeftAfterPr } : shown;
+        return workerPaused
+          ? { ...op, workerPaused: true as const, startError: null }
+          : op.budgetHold
+            ? { ...op, startError: null }
+            : op;
+      }),
+    ),
+    Effect.mapError(storeError),
+  );
+});

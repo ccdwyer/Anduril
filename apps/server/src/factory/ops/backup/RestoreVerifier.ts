@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import { BackupId, type CoordinatorRecoveryMode, FactoryRequestId } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -14,11 +15,15 @@ import * as Schema from "effect/Schema";
 
 import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts";
 import { ReadOnlyRecoveryGuardPort } from "../../e/ports/ReadOnlyRecoveryGuardPort.ts";
+import { hasPendingUpgradeSidecar } from "../upgrade/CrashSafeUpgradeRunner.ts";
 import {
   type BackupManifest,
   BackupManifestSchema,
   computeManifestDigest,
+  discoverReferencedBlobsAndPins,
 } from "./BackupBundleCreator.ts";
+
+import { storagePath } from "./StoragePath.ts";
 
 export class RestoreVerificationError extends Schema.TaggedError<RestoreVerificationError>()(
   "RestoreVerificationError",
@@ -83,51 +88,30 @@ export interface RestoreFromBundleResult {
   readonly recovery: CoordinatorRecoveryMode | null;
 }
 
-const resolveContainedDestPath = (rootDir: string, relPath: string): string | null => {
-  const resolvedRoot = NodePath.resolve(rootDir);
-  const resolvedTarget = NodePath.resolve(resolvedRoot, relPath);
-  const rel = NodePath.relative(resolvedRoot, resolvedTarget);
-  if (rel.length === 0 || rel.startsWith("..") || NodePath.isAbsolute(rel)) {
-    return null;
-  }
-  return resolvedTarget;
+const ioError = (cause: unknown) =>
+  new RestoreVerificationError({
+    reason: "io_error",
+    message: `Restore stopped. Check file permissions and storage paths before retrying. ${String(cause)}`,
+  });
+
+const readVerified = (path: string, expected: string) => {
+  const bytes = NodeFS.readFileSync(path);
+  if (NodeCrypto.createHash("sha256").update(bytes).digest("hex") !== expected)
+    throw new Error(`File changed after verification: ${path}`);
+  return bytes;
 };
 
-const readSnapshotRelPathsFromDb = (dbPath: string): ReadonlyMap<string, ReadonlyArray<string>> => {
-  const bySha = new Map<string, Array<string>>();
-  const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
-  try {
-    const hasTable =
-      db
-        .prepare(
-          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_snapshots'",
-        )
-        .get() !== undefined;
-    if (!hasTable) return bySha;
-    const cols = (
-      db.prepare("PRAGMA table_info(factory_snapshots)").all() as unknown as ReadonlyArray<{
-        readonly name: string;
-      }>
-    ).map((c) => c.name);
-    if (!cols.includes("rel_path")) return bySha;
-    const rows = db
-      .prepare("SELECT DISTINCT frame_sha256, rel_path FROM factory_snapshots")
-      .all() as unknown as ReadonlyArray<{
-      readonly frame_sha256: string;
-      readonly rel_path: string;
-    }>;
-    for (const row of rows) {
-      if (row.rel_path.trim().length === 0) continue;
-      const list = bySha.get(row.frame_sha256) ?? [];
-      list.push(row.rel_path.trim());
-      bySha.set(row.frame_sha256, list);
-    }
-  } finally {
-    db.close();
+const writeBlob = (root: string, relative: string, bytes: Uint8Array, sha: string) => {
+  const dest = storagePath(root, relative);
+  if (NodeFS.existsSync(dest)) {
+    readVerified(dest, sha);
+    return;
   }
-  return bySha;
+  NodeFS.mkdirSync(NodePath.dirname(dest), { recursive: true, mode: 0o700 });
+  NodeFS.writeFileSync(dest, bytes, { flag: "wx", mode: 0o600, flush: true });
 };
 
+const isBackupId = Schema.is(BackupId);
 const decodeManifestJson = Schema.decodeUnknownSync(Schema.fromJsonString(BackupManifestSchema));
 
 const sha256File = (filePath: string): string =>
@@ -162,7 +146,10 @@ const stampRecoveryIntoStagingDb = (input: {
   readonly backupId: BackupId;
   readonly explicitPendingRequestIds: ReadonlyArray<FactoryRequestId>;
   readonly enteredAtMs: number;
-}): { readonly discoveredRequestIds: ReadonlyArray<FactoryRequestId> } => {
+}): {
+  readonly discoveredRequestIds: ReadonlyArray<FactoryRequestId>;
+  readonly missingBlobCount: number;
+} => {
   const db = new NodeSqlite.DatabaseSync(input.stagingDbPath);
   try {
     db.exec("PRAGMA busy_timeout = 5000;");
@@ -237,9 +224,44 @@ const stampRecoveryIntoStagingDb = (input: {
       }
     }
 
-    const requestIdsSet = new Set<FactoryRequestId>(input.explicitPendingRequestIds);
-    for (const effect of discoveredEffects) {
-      requestIdsSet.add(effect.requestId);
+    // Older snapshots can predate any of these tables or the delivery intent column.
+    // These writes have no generic readback probe. Keep them locked for an operator.
+    const hasColumn = (table: string, column: string) =>
+      db.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column) !==
+      undefined;
+    const queueManual = (query: string) => {
+      for (const row of db.prepare(query).iterate()) {
+        if (typeof row.request_id !== "string" || typeof row.effect_key !== "string")
+          throw new Error("Cannot identify the request for a pending execution effect.");
+        discoveredEffects.push({
+          requestId: FactoryRequestId.make(row.request_id),
+          effectKey: row.effect_key,
+          readbackCapable: false,
+        });
+      }
+    };
+    if (hasColumn("factory_execution_correlations", "status")) {
+      const pending = hasColumn("factory_execution_correlations", "pending_delivery");
+      queueManual(`SELECT request_id, 'delivery:' || correlation_id AS effect_key
+        FROM factory_execution_correlations
+        WHERE status IN ('pr_opened','remote_unknown_parked')
+          OR ((pr_number IS NOT NULL OR pr_url IS NOT NULL)
+            AND (merge_commit_sha IS NULL OR merge_method IS NULL))
+          ${pending ? "OR pending_delivery IS NOT NULL" : ""}`);
+    }
+    if (hasColumn("factory_revert_operations", "status")) {
+      queueManual(`SELECT c.request_id, 'revert:' || r.revert_id AS effect_key
+        FROM factory_revert_operations r
+        LEFT JOIN factory_execution_correlations c ON c.correlation_id = r.source_correlation_id
+        WHERE r.status IN ('checking','pr_opened','merged')
+          OR (r.status = 'failed' AND r.revert_pr_number IS NOT NULL)`);
+    }
+    if (hasColumn("factory_dispatch_outbox", "settled_at_ms")) {
+      const debit = hasColumn("factory_dispatch_outbox", "debit_pending");
+      queueManual(`SELECT c.request_id, 'dispatch:' || d.dispatch_id AS effect_key
+        FROM factory_dispatch_outbox d
+        LEFT JOIN factory_execution_correlations c ON c.correlation_id = d.correlation_id
+        WHERE d.settled_at_ms IS NULL ${debit ? "OR d.debit_pending = 1" : ""}`);
     }
 
     db.exec("BEGIN IMMEDIATE");
@@ -257,7 +279,6 @@ const stampRecoveryIntoStagingDb = (input: {
         ON CONFLICT(singleton_id) DO UPDATE SET
           mode = 'read_only_recovery',
           restored_from_backup_id = excluded.restored_from_backup_id,
-          missing_blob_count = 0,
           entered_at_ms = excluded.entered_at_ms,
           updated_at_ms = excluded.updated_at_ms
       `,
@@ -274,16 +295,17 @@ const stampRecoveryIntoStagingDb = (input: {
         ) VALUES (?, ?, ?, ?, 'pending', ?)
         ON CONFLICT(request_id, effect_key) DO UPDATE SET
           backup_id = excluded.backup_id,
-          readback_capable = excluded.readback_capable,
+          readback_capable = CASE WHEN status = 'pending'
+            THEN MIN(readback_capable, excluded.readback_capable)
+            ELSE excluded.readback_capable END,
+          created_at_ms = MAX(created_at_ms + 1, excluded.created_at_ms),
           status = 'pending',
           reconciled_by = NULL,
           reconciliation_note = NULL,
           reconciled_at_ms = NULL
       `);
 
-      const requestsWithDiscoveredEffects = new Set<string>();
       for (const effect of discoveredEffects) {
-        requestsWithDiscoveredEffects.add(effect.requestId);
         insertQueue.run(
           effect.requestId,
           effect.effectKey,
@@ -293,16 +315,15 @@ const stampRecoveryIntoStagingDb = (input: {
         );
       }
 
-      for (const requestId of input.explicitPendingRequestIds) {
-        if (!requestsWithDiscoveredEffects.has(requestId)) {
-          insertQueue.run(
-            requestId,
-            `restore-pending:${requestId}`,
-            input.backupId,
-            0,
-            input.enteredAtMs,
-          );
-        }
+      // An operator can flag additional effects that are absent from the snapshot.
+      for (const requestId of new Set(input.explicitPendingRequestIds)) {
+        insertQueue.run(
+          requestId,
+          `restore-pending:${requestId}`,
+          input.backupId,
+          0,
+          input.enteredAtMs,
+        );
       }
 
       db.exec("COMMIT");
@@ -311,7 +332,28 @@ const stampRecoveryIntoStagingDb = (input: {
       throw cause;
     }
 
-    return { discoveredRequestIds: [...requestIdsSet] };
+    // The backup can itself have been taken while recovery was in progress.
+    const discoveredRequestIds = db
+      .prepare(
+        "SELECT DISTINCT request_id FROM factory_restore_reconciliation_queue WHERE status = 'pending' ORDER BY request_id",
+      )
+      .all()
+      .map((row) => {
+        if (typeof row.request_id !== "string") throw new Error("Invalid recovery request.");
+        return FactoryRequestId.make(row.request_id);
+      });
+    const missingBlobCount = db
+      .prepare(
+        "SELECT missing_blob_count FROM factory_restore_recovery_state WHERE singleton_id = 1",
+      )
+      .get()?.missing_blob_count;
+    if (
+      typeof missingBlobCount !== "number" ||
+      !Number.isSafeInteger(missingBlobCount) ||
+      missingBlobCount < 0
+    )
+      throw new Error("Invalid recovery blob count.");
+    return { discoveredRequestIds, missingBlobCount };
   } finally {
     db.close();
   }
@@ -334,9 +376,10 @@ const make = Effect.gen(function* () {
   const constructedBlobBackend = yield* Effect.serviceOption(BlobStorageBackendPort);
   const constructedRecoveryGuard = yield* Effect.serviceOption(ReadOnlyRecoveryGuardPort);
 
-  const verifyBundle: RestoreVerifier["Service"]["verifyBundle"] = Effect.fn(
-    "RestoreVerifier.verifyBundle",
-  )(function* (bundleDir: string, options?: VerifyBackupBundleOptions) {
+  const inspectBundle = Effect.fn("RestoreVerifier.inspectBundle")(function* (
+    bundleDir: string,
+    options?: VerifyBackupBundleOptions,
+  ) {
     const manifestPath = NodePath.join(bundleDir, "manifest.json");
     if (!NodeFS.existsSync(manifestPath)) {
       return yield* new RestoreVerificationError({
@@ -346,11 +389,12 @@ const make = Effect.gen(function* () {
     }
 
     const manifest = yield* Effect.try({
-      try: () => decodeManifestJson(NodeFS.readFileSync(manifestPath, "utf8")),
-      catch: (cause) =>
+      try: () =>
+        decodeManifestJson(NodeFS.readFileSync(storagePath(bundleDir, "manifest.json"), "utf8")),
+      catch: () =>
         new RestoreVerificationError({
           reason: "manifest_tampered",
-          message: `Failed decoding backup manifest: ${String(cause)}`,
+          message: "Invalid backup manifest. Recover the original manifest from trusted storage.",
         }),
     });
 
@@ -386,7 +430,21 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const dbPath = NodePath.join(bundleDir, manifest.dbFile);
+    const entries = new Map(manifest.blobs.map((blob) => [blob.sha256, blob]));
+    if (
+      !isBackupId(manifest.backupId) ||
+      entries.size !== manifest.blobs.length ||
+      manifest.blobs.some((blob) => !/^[a-f0-9]{64}$/.test(blob.sha256))
+    ) {
+      return yield* new RestoreVerificationError({
+        reason: "manifest_tampered",
+        message: "Invalid backup ID, duplicate blob or malformed digest. Select a trusted backup.",
+      });
+    }
+    const dbPath = yield* Effect.try({
+      try: () => storagePath(bundleDir, manifest.dbFile),
+      catch: ioError,
+    });
     if (!NodeFS.existsSync(dbPath)) {
       return yield* new RestoreVerificationError({
         reason: "db_missing",
@@ -394,7 +452,20 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const actualDbSha = sha256File(dbPath);
+    const actualDbSha = yield* Effect.try({
+      try: () => {
+        if (
+          ["-wal", "-shm", "-journal"].some((ext) =>
+            NodeFS.lstatSync(dbPath + ext, { throwIfNoEntry: false }),
+          )
+        )
+          throw new Error("Backup contains SQLite sidecars. Use a standalone database snapshot.");
+        return NodeFS.statSync(dbPath).size === manifest.dbBytes
+          ? sha256File(dbPath)
+          : "size mismatch";
+      },
+      catch: ioError,
+    });
     if (actualDbSha !== manifest.dbSha256) {
       return yield* new RestoreVerificationError({
         reason: "db_hash_mismatch",
@@ -428,7 +499,13 @@ const make = Effect.gen(function* () {
     }
 
     const configPath = NodePath.join(bundleDir, manifest.configFile);
-    if (!NodeFS.existsSync(configPath) || sha256File(configPath) !== manifest.configSha256) {
+    if (
+      !NodeFS.existsSync(configPath) ||
+      (yield* Effect.try({
+        try: () => sha256File(storagePath(bundleDir, NodePath.basename(configPath))),
+        catch: ioError,
+      })) !== manifest.configSha256
+    ) {
       return yield* new RestoreVerificationError({
         reason: "config_hash_mismatch",
         message: `Backup config file missing or failed SHA-256 check at ${configPath}.`,
@@ -443,7 +520,13 @@ const make = Effect.gen(function* () {
         });
       }
       const vaultPath = NodePath.join(bundleDir, manifest.vaultFile);
-      if (!NodeFS.existsSync(vaultPath) || sha256File(vaultPath) !== manifest.vaultSha256) {
+      if (
+        !NodeFS.existsSync(vaultPath) ||
+        (yield* Effect.try({
+          try: () => sha256File(storagePath(bundleDir, NodePath.basename(vaultPath))),
+          catch: ioError,
+        })) !== manifest.vaultSha256
+      ) {
         return yield* new RestoreVerificationError({
           reason: "vault_hash_mismatch",
           message: `Backup credential vault missing or failed SHA-256 check at ${vaultPath}.`,
@@ -451,8 +534,19 @@ const make = Effect.gen(function* () {
       }
     }
 
-    // Validate EVERY referenced blob SHA-256 — fail loudly on any missing or corrupted blob!
+    const { blobSources, snapshotRelPaths } = yield* Effect.try({
+      try: () => discoverReferencedBlobsAndPins(dbPath, [], []),
+      catch: ioError,
+    });
     const missingBlobSha256s: Array<string> = [];
+    for (const [sha, source] of blobSources) {
+      if (!entries.has(sha)) missingBlobSha256s.push(sha);
+      else if (entries.get(sha)?.source !== source)
+        return yield* new RestoreVerificationError({
+          reason: "manifest_tampered",
+          message: `Blob ${sha} does not match its database storage type.`,
+        });
+    }
     const corruptedBlobSha256s: Array<string> = [];
 
     for (const blob of manifest.blobs) {
@@ -461,7 +555,13 @@ const make = Effect.gen(function* () {
         missingBlobSha256s.push(blob.sha256);
         continue;
       }
-      const actualSha = sha256File(blobPath);
+      const actualSha = yield* Effect.try({
+        try: () => {
+          const file = storagePath(bundleDir, `blobs/${blob.sha256}`);
+          return NodeFS.statSync(file).size === blob.bytes ? sha256File(file) : null;
+        },
+        catch: ioError,
+      });
       if (actualSha !== blob.sha256) {
         corruptedBlobSha256s.push(blob.sha256);
       }
@@ -471,7 +571,8 @@ const make = Effect.gen(function* () {
       return yield* new RestoreVerificationError({
         reason: "missing_blob",
         missingBlobSha256s,
-        message: `Restore aborted: ${missingBlobSha256s.length} required blob(s) missing from backup bundle (${missingBlobSha256s.join(", ")}).`,
+        corruptedBlobSha256s,
+        message: `Restore aborted: ${missingBlobSha256s.length} required blob(s) missing from backup bundle and ${corruptedBlobSha256s.length} corrupted. Recover the listed digests from trusted storage and verify again.`,
       });
     }
 
@@ -479,17 +580,18 @@ const make = Effect.gen(function* () {
       return yield* new RestoreVerificationError({
         reason: "corrupted_blob",
         corruptedBlobSha256s,
-        message: `Restore aborted: ${corruptedBlobSha256s.length} blob(s) failed SHA-256 verification (${corruptedBlobSha256s.join(", ")}).`,
+        message: `Restore aborted: ${corruptedBlobSha256s.length} blob(s) failed SHA-256 verification. Replace damaged blobs and verify again.`,
       });
     }
 
-    return {
+    const verified = {
       valid: true,
       backupId: BackupId.make(manifest.backupId),
       manifest,
       verifiedBlobCount: manifest.blobs.length,
       dbIntegrityOk,
     } satisfies VerifyBackupBundleResult;
+    return { verified, snapshotRelPaths };
   });
 
   const restoreFromBundle: RestoreVerifier["Service"]["restoreFromBundle"] = Effect.fn(
@@ -518,7 +620,7 @@ const make = Effect.gen(function* () {
     }
 
     // Strictly verify complete bundle BEFORE mutating target DB or blob store
-    const verified = yield* verifyBundle(
+    const { verified, snapshotRelPaths } = yield* inspectBundle(
       input.bundleDir,
       input.expectedManifestSha256 !== undefined
         ? { expectedManifestSha256: input.expectedManifestSha256 }
@@ -527,50 +629,74 @@ const make = Effect.gen(function* () {
     const srcDbPath = NodePath.join(input.bundleDir, verified.manifest.dbFile);
     const enteredAtMs = input.enteredAtMs ?? (yield* Clock.currentTimeMillis);
 
-    const { discoveredRequestIds } = yield* Effect.try({
-      try: () => {
-        NodeFS.mkdirSync(NodePath.dirname(input.targetDbPath), { recursive: true });
-        const staging = `${input.targetDbPath}.restoring.${process.pid}.${NodeCrypto.randomUUID()}`;
-        NodeFS.copyFileSync(srcDbPath, staging);
-        const stamped = stampRecoveryIntoStagingDb({
-          stagingDbPath: staging,
-          backupId: verified.backupId,
-          explicitPendingRequestIds: input.pendingReconciliationRequestIds ?? [],
-          enteredAtMs,
-        });
-        fsyncFileSync(staging);
-        NodeFS.rmSync(`${input.targetDbPath}-wal`, { force: true });
-        NodeFS.rmSync(`${input.targetDbPath}-shm`, { force: true });
-        NodeFS.renameSync(staging, input.targetDbPath);
-        return stamped;
-      },
-      catch: (cause) =>
-        new RestoreVerificationError({
-          reason: "io_error",
-          message: `Failed restoring SQLite database to ${input.targetDbPath}: ${String(cause)}`,
-        }),
-    });
-
     const blobBackend = Option.orElse(
       yield* Effect.serviceOption(BlobStorageBackendPort),
       () => constructedBlobBackend,
     );
 
-    const snapshotRelPathsBySha =
-      input.targetSnapshotsDir !== undefined
-        ? yield* Effect.try({
-            try: () => readSnapshotRelPathsFromDb(input.targetDbPath),
-            catch: (cause) =>
-              new RestoreVerificationError({
-                reason: "io_error",
-                message: `Failed reading snapshot relative paths: ${String(cause)}`,
-              }),
-          }).pipe(Effect.orElseSucceed(() => new Map<string, ReadonlyArray<string>>()))
-        : new Map<string, ReadonlyArray<string>>();
+    const checkTarget = () => {
+      if (hasPendingUpgradeSidecar(input.targetDbPath)) {
+        throw new Error(
+          "Recover the interrupted upgrade before replacing the target database or select a fresh path.",
+        );
+      }
+      if (
+        ["-wal", "-shm", "-journal"].some((ext) =>
+          NodeFS.lstatSync(input.targetDbPath + ext, { throwIfNoEntry: false }),
+        )
+      )
+        throw new Error(
+          "SQLite sidecars remain at the target. Stop the coordinator and checkpoint the database or select a fresh path.",
+        );
+      const target = NodeFS.lstatSync(input.targetDbPath, { throwIfNoEntry: false });
+      if (target && !input.offlineConfirmed)
+        throw new Error(
+          "The target database appeared during restore. Stop the coordinator and verify it is offline.",
+        );
+      if (target && !target.isFile())
+        throw new Error("Choose a regular file for the target database.");
+      const targetPath = target
+        ? NodeFS.realpathSync(input.targetDbPath)
+        : NodePath.resolve(input.targetDbPath);
+      const bundlePath = NodeFS.realpathSync(input.bundleDir);
+      const vaultPath = input.targetVaultPath;
+      if (
+        targetPath.startsWith(bundlePath + NodePath.sep) ||
+        (vaultPath !== undefined &&
+          targetPath ===
+            (NodeFS.existsSync(vaultPath)
+              ? NodeFS.realpathSync(vaultPath)
+              : NodePath.resolve(vaultPath)))
+      )
+        throw new Error("Choose separate paths for the backup, target database and vault.");
+    };
+    yield* Effect.try({ try: checkTarget, catch: ioError });
+    if (Option.isNone(blobBackend) && input.targetBlobsDir === undefined) {
+      const missing = verified.manifest.blobs.find(
+        (blob) =>
+          blob.source === "checkpoint" ||
+          (blob.source === "artifact" && input.targetEvidenceDir === undefined) ||
+          ((blob.source === "snapshot" || snapshotRelPaths.has(blob.sha256)) &&
+            input.targetSnapshotsDir === undefined),
+      );
+      if (missing) {
+        const source =
+          missing.source === "artifact" && input.targetEvidenceDir !== undefined
+            ? "snapshot"
+            : missing.source;
+        return yield* new RestoreVerificationError({
+          reason: "io_error",
+          message: `No storage destination for ${source} blobs. Configure a blob backend or targetBlobsDir before restoring.`,
+        });
+      }
+    }
 
     for (const blob of verified.manifest.blobs) {
       const srcBlobPath = NodePath.join(input.bundleDir, "blobs", blob.sha256);
-      const bytes = new Uint8Array(NodeFS.readFileSync(srcBlobPath));
+      const bytes = yield* Effect.try({
+        try: () => readVerified(srcBlobPath, blob.sha256),
+        catch: ioError,
+      });
       if (Option.isSome(blobBackend)) {
         yield* blobBackend.value.putBlob(blob.sha256, bytes).pipe(
           Effect.mapError(
@@ -582,52 +708,69 @@ const make = Effect.gen(function* () {
           ),
         );
       }
-      if (input.targetBlobsDir !== undefined) {
-        const destDir = NodePath.join(input.targetBlobsDir, blob.sha256.slice(0, 2));
-        NodeFS.mkdirSync(destDir, { recursive: true });
-        NodeFS.writeFileSync(NodePath.join(destDir, blob.sha256), bytes);
-      }
-      if (input.targetEvidenceDir !== undefined && blob.source !== "snapshot") {
-        // R2-S3-05: Flat `<targetEvidenceDir>/<sha256>` layout matching `ArtifactStore`.
-        NodeFS.mkdirSync(input.targetEvidenceDir, { recursive: true });
-        NodeFS.writeFileSync(NodePath.join(input.targetEvidenceDir, blob.sha256), bytes);
-      }
-      if (input.targetSnapshotsDir !== undefined && blob.source === "snapshot") {
-        // R2-S3-05: Restore ambient snapshots into `<targetSnapshotsDir>/<runDir>/<sha>.png` layout matching `SnapshotStore`.
-        const dbRelPaths = snapshotRelPathsBySha.get(blob.sha256) ?? [];
-        const targetRelPaths =
-          dbRelPaths.length > 0 ? dbRelPaths : [blob.relPath ?? `${blob.sha256}.png`];
-        for (const relPath of targetRelPaths) {
-          const destPath = resolveContainedDestPath(input.targetSnapshotsDir, relPath);
-          if (destPath === null) {
-            return yield* new RestoreVerificationError({
-              reason: "io_error",
-              message: `Refused restoring snapshot frame outside targetSnapshotsDir: ${relPath}`,
-            });
+      yield* Effect.try({
+        try: () => {
+          if (input.targetBlobsDir !== undefined)
+            writeBlob(
+              input.targetBlobsDir,
+              `${blob.sha256.slice(0, 2)}/${blob.sha256}`,
+              bytes,
+              blob.sha256,
+            );
+          if (input.targetEvidenceDir !== undefined && blob.source === "artifact")
+            writeBlob(input.targetEvidenceDir, blob.sha256, bytes, blob.sha256);
+          const framePaths = snapshotRelPaths.get(blob.sha256);
+          const paths = framePaths?.length
+            ? framePaths
+            : framePaths !== undefined || blob.source === "snapshot"
+              ? [blob.relPath ?? `${blob.sha256}.png`]
+              : [];
+          if (input.targetSnapshotsDir !== undefined) {
+            for (const relative of paths) {
+              if (![blob.sha256, `${blob.sha256}.png`].includes(NodePath.basename(relative)))
+                throw new Error("Snapshot filename must match the frame digest.");
+              writeBlob(input.targetSnapshotsDir, relative, bytes, blob.sha256);
+            }
           }
-          NodeFS.mkdirSync(NodePath.dirname(destPath), { recursive: true });
-          NodeFS.writeFileSync(destPath, bytes);
-        }
-      }
+        },
+        catch: ioError,
+      });
     }
 
     let vaultRestored = false;
     if (verified.manifest.vaultFile !== undefined && input.targetVaultPath !== undefined) {
       const srcVaultPath = NodePath.join(input.bundleDir, verified.manifest.vaultFile);
       const targetVaultPath = input.targetVaultPath;
+      const platform = yield* HostProcess.Platform;
       yield* Effect.try({
         try: () => {
-          const vaultBytes = NodeFS.readFileSync(srcVaultPath);
+          const vaultBytes = readVerified(srcVaultPath, verified.manifest.vaultSha256!);
+          const existing = NodeFS.lstatSync(targetVaultPath, { throwIfNoEntry: false });
+          if (existing) {
+            if (
+              !existing.isFile() ||
+              (platform !== "win32" && (existing.mode & 0o777) !== 0o600) ||
+              sha256File(targetVaultPath) !== verified.manifest.vaultSha256
+            )
+              throw new Error(
+                "Choose a fresh vault path or verify the existing vault contents and owner-only permissions.",
+              );
+            return;
+          }
           NodeFS.mkdirSync(NodePath.dirname(targetVaultPath), { recursive: true, mode: 0o700 });
           const tmpVault = `${targetVaultPath}.restoring.${process.pid}.${NodeCrypto.randomUUID()}`;
-          const fd = NodeFS.openSync(tmpVault, "w", 0o600);
+          const fd = NodeFS.openSync(tmpVault, "wx", 0o600);
           try {
             NodeFS.writeFileSync(fd, vaultBytes);
             NodeFS.fsyncSync(fd);
           } finally {
             NodeFS.closeSync(fd);
           }
-          NodeFS.renameSync(tmpVault, targetVaultPath);
+          try {
+            NodeFS.linkSync(tmpVault, targetVaultPath);
+          } finally {
+            NodeFS.rmSync(tmpVault, { force: true });
+          }
         },
         catch: (cause) =>
           new RestoreVerificationError({
@@ -638,11 +781,42 @@ const make = Effect.gen(function* () {
       vaultRestored = true;
     }
 
+    const { discoveredRequestIds, missingBlobCount } = yield* Effect.try({
+      try: () => {
+        NodeFS.mkdirSync(NodePath.dirname(input.targetDbPath), { recursive: true });
+        const staging = `${input.targetDbPath}.restoring.${process.pid}.${NodeCrypto.randomUUID()}`;
+        checkTarget();
+        NodeFS.copyFileSync(srcDbPath, staging, NodeFS.constants.COPYFILE_EXCL);
+        try {
+          NodeFS.chmodSync(staging, 0o600);
+          if (sha256File(staging) !== verified.manifest.dbSha256)
+            throw new Error("Database changed after verification.");
+          const stamped = stampRecoveryIntoStagingDb({
+            stagingDbPath: staging,
+            backupId: verified.backupId,
+            explicitPendingRequestIds: input.pendingReconciliationRequestIds ?? [],
+            enteredAtMs,
+          });
+          fsyncFileSync(staging);
+          checkTarget();
+          NodeFS.renameSync(staging, input.targetDbPath);
+          return stamped;
+        } finally {
+          NodeFS.rmSync(staging, { force: true });
+        }
+      },
+      catch: (cause) =>
+        new RestoreVerificationError({
+          reason: "io_error",
+          message: `Failed restoring SQLite database to ${input.targetDbPath}: ${String(cause)}`,
+        }),
+    });
+
     const recovery = yield* guardOpt.value
       .enterReadOnlyRecovery({
         backupId: verified.backupId,
         pendingRequestIds: discoveredRequestIds,
-        missingBlobCount: 0,
+        missingBlobCount,
         enteredAtMs,
       })
       .pipe(
@@ -650,7 +824,7 @@ const make = Effect.gen(function* () {
           (err) =>
             new RestoreVerificationError({
               reason: "io_error",
-              message: `Failed entering read_only_recovery after restore: ${err.message}`,
+              message: `Database installed in read-only recovery. Keep the coordinator offline and reconnect the recovery guard before resuming writes. ${err.message}`,
             }),
         ),
       );
@@ -665,7 +839,9 @@ const make = Effect.gen(function* () {
   });
 
   return RestoreVerifier.of({
-    verifyBundle,
+    verifyBundle: Effect.fn("RestoreVerifier.verifyBundle")((bundleDir, options) =>
+      inspectBundle(bundleDir, options).pipe(Effect.map(({ verified }) => verified)),
+    ),
     restoreFromBundle,
   });
 });

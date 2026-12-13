@@ -156,7 +156,15 @@ export const settleSteeringSend = (
     // A conflict is final: a late reply to an earlier request never replaces it.
     if (entry.rejection === "command_id_reused") return entry;
     switch (outcome.type) {
-      case "received":
+      case "received": {
+        const { receipt } = outcome.record;
+        if (
+          receipt.commandId !== commandId ||
+          receipt.requestId !== entry.send.requestId ||
+          receipt.kind !== entry.send.kind
+        ) {
+          return entry.transport === "sending" ? { ...entry, transport: "unsent" } : entry;
+        }
         // A record from the server's state is newer than the Send's own reply.
         return {
           ...entry,
@@ -168,6 +176,7 @@ export const settleSteeringSend = (
             ? { releaseDuplicate: true as const }
             : {}),
         };
+      }
       case "unknown":
         // Only an in-flight Send goes back to unsent: a record proves the receipt, and a refusal
         // already settled it.
@@ -202,11 +211,22 @@ export const mergeSteeringRecords = (
   records: ReadonlyArray<SteeringCommandRecord & { readonly send: SteeringSend }>,
   input: { readonly now: number; readonly labelFor: (send: SteeringSend) => string },
 ): SteeringOutbox => {
-  const byId = new Map(records.map((record) => [record.receipt.commandId, record] as const));
+  const byId = new Map(
+    records
+      .filter(
+        ({ send, receipt }) =>
+          send.commandId === receipt.commandId &&
+          send.requestId === receipt.requestId &&
+          send.kind === receipt.kind,
+      )
+      .map((record) => [record.receipt.commandId, record] as const),
+  );
   const merged = outbox.map((entry): SteeringOutboxEntry => {
     const record = byId.get(entry.send.commandId);
     if (record === undefined) return entry;
     byId.delete(entry.send.commandId);
+    // Consume the snapshot row without undoing a final conflict or adding a second entry.
+    if (entry.rejection === "command_id_reused") return entry;
     // Fable 19:48 UTC: a record of different content under this id is not this Send's receipt.
     if (!sameSend(entry.send, record.send)) {
       return {

@@ -238,6 +238,8 @@ export interface FactoryCoordinatorShape {
     readonly requestId: FactoryRequestId;
     readonly afterSeq?: number | undefined;
   }) => Stream.Stream<FactoryActivityStreamItem, FactoryCoordinatorError>;
+  /** M5-1: the id of every request with a committed event; readers re-read under their own access. */
+  readonly subscribeCommits: Stream.Stream<FactoryRequestId>;
 }
 
 export class FactoryCoordinator extends Context.Service<
@@ -1108,6 +1110,7 @@ const make = Effect.gen(function* () {
     readProjection,
     readEvents,
     subscribeActivity,
+    subscribeCommits: Stream.fromPubSub(nudges),
   });
 });
 

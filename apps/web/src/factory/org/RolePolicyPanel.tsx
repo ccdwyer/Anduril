@@ -1,4 +1,6 @@
+import { ManageProjectInvitations } from "./ProjectInvitations";
 import type {
+  EnvironmentId,
   FactoryOrgSetProjectPolicyInput,
   FactoryProjectRole,
   OrgProjectPolicyOverride,
@@ -7,7 +9,13 @@ import type {
   ProjectId,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useState } from "react";
+import { UsersIcon } from "lucide-react";
+import { Activity, useEffect, useRef, useState } from "react";
+import { useLocation } from "@tanstack/react-router";
+import { useEnvironmentQuery } from "../../state/query";
+import { factoryRolesEnvironment } from "../fleet/fleetRpc";
+import { Button } from "../../components/ui/button";
+import { RolePolicyPanelMembers } from "./RolePolicyPanelMembers";
 
 const ALL_PROJECT_ACTIONS: ReadonlyArray<ProjectAccessAction> = [
   "read_request",
@@ -16,6 +24,7 @@ const ALL_PROJECT_ACTIONS: ReadonlyArray<ProjectAccessAction> = [
   "read_artifact",
   "read_snapshot",
   "publish_preview",
+  "open_pr",
   "manage_fleet",
   "manage_intake",
   "author_workflow",
@@ -34,191 +43,353 @@ const FROZEN_ROLES: ReadonlyArray<FactoryProjectRole> = [
 ];
 
 export interface RolePolicyPanelProps {
+  readonly environmentId?: EnvironmentId;
   readonly projectId: ProjectId;
   readonly defaults: ReadonlyArray<OrgRolePolicyRule>;
   readonly overrides: ReadonlyArray<OrgProjectPolicyOverride>;
   readonly canManagePolicies?: boolean;
+  readonly unavailable?: boolean;
+  readonly readOnlyConnection?: boolean;
+  readonly onMembersChange?: (() => void) | undefined;
+  readonly showRoster?: boolean | undefined;
+  readonly reviewRequest?: { readonly actorId: string; readonly seq: number } | undefined;
   readonly onSetProjectPolicy?: (
     input: FactoryOrgSetProjectPolicyInput,
   ) => void | Promise<OrgProjectPolicyOverride | undefined>;
 }
 
-/**
- * E-5 Project-Role Policy Matrix:
- * Renders the 6 frozen project-scoped roles and per-project overrides while allowing authorized
- * operators/owners to adjust project-local action permissions without crossing project boundaries.
- */
 export function RolePolicyPanel(props: RolePolicyPanelProps) {
+  const identity = useEnvironmentQuery(
+    props.environmentId
+      ? factoryRolesEnvironment.whoami({ environmentId: props.environmentId, input: {} })
+      : null,
+  );
+  const actor = identity.data?.principal;
+  const canManagePolicies =
+    !!props.canManagePolicies &&
+    !props.readOnlyConnection &&
+    (!props.environmentId ||
+      (!identity.error &&
+        !!(actor?.globalOperator || actor?.rolesByProject[props.projectId]?.includes("owner"))));
+  return (
+    <ProjectPolicies
+      key={JSON.stringify([
+        props.environmentId,
+        props.projectId,
+        canManagePolicies,
+        actor?.actorId,
+      ])}
+      {...props}
+      canManagePolicies={canManagePolicies}
+    />
+  );
+}
+
+function ProjectPolicies(props: RolePolicyPanelProps) {
   const gt = useGT();
-  const { projectId, defaults, overrides, canManagePolicies = false, onSetProjectPolicy } = props;
-
-  const [selectedRole, setSelectedRole] = useState<FactoryProjectRole>("pm");
-  const [draftActionsByRole, setDraftActionsByRole] = useState<
-    Readonly<Partial<Record<FactoryProjectRole, ReadonlyArray<ProjectAccessAction>>>>
-  >({});
+  const { projectId, environmentId, defaults, overrides, onSetProjectPolicy } = props;
+  const roster = useEnvironmentQuery(
+    environmentId
+      ? factoryRolesEnvironment.listProjectMembers({ environmentId, input: { projectId } })
+      : null,
+  );
+  const members = roster.error ? undefined : roster.data?.members;
+  const projectMembers = members?.filter((member) => member.projectId === projectId) ?? [];
+  const workingAlone = projectMembers.length === 1;
+  const [role, setRole] = useState<FactoryProjectRole>("pm");
+  const hash = useLocation({ select: (location) => location.hash });
+  const ownerRole = useRef<HTMLButtonElement>(null);
+  const permissionPanel = useRef<HTMLDivElement>(null);
+  const [draft, setDraft] = useState<{
+    base: readonly ProjectAccessAction[];
+    actions: readonly ProjectAccessAction[];
+  }>();
   const [saving, setSaving] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-
-  const defaultByRole = new Map<FactoryProjectRole, ReadonlyArray<ProjectAccessAction>>(
-    defaults.map((rule) => [rule.role, rule.allowedActions]),
-  );
-  const overrideByRole = new Map<FactoryProjectRole, OrgProjectPolicyOverride>(
-    overrides.filter((entry) => entry.projectId === projectId).map((entry) => [entry.role, entry]),
-  );
-
-  const effectiveActionsFor = (role: FactoryProjectRole): ReadonlyArray<ProjectAccessAction> =>
-    draftActionsByRole[role] ??
-    overrideByRole.get(role)?.allowedActions ??
-    defaultByRole.get(role) ??
-    [];
-
-  const toggleAction = (role: FactoryProjectRole, action: ProjectAccessAction) => {
-    if (!canManagePolicies) return;
-    const current = effectiveActionsFor(role);
-    const next = current.includes(action)
-      ? current.filter((item) => item !== action)
-      : [...current, action];
-    setDraftActionsByRole((prev) => ({ ...prev, [role]: next }));
-    setStatusMessage(null);
+  const [confirmation, setReceipt] = useState<{
+    source: typeof overrides;
+    receipt: OrgProjectPolicyOverride;
+  }>();
+  const [status, setStatus] = useState<"saved" | "failed">();
+  const labels: Record<ProjectAccessAction, string> = {
+    read_request: gt`Read requests`,
+    read_artifact: gt`Read artifacts`,
+    read_snapshot: gt`Read snapshots`,
+    steer: gt`Steer work`,
+    approve: gt`Approve decisions`,
+    publish_preview: gt`Publish previews`,
+    open_pr: gt`Open pull requests`,
+    manage_fleet: gt`Manage fleet`,
+    manage_intake: gt`Manage intake`,
+    author_workflow: gt`Edit workflows`,
+    publish_workflow: gt`Publish workflows`,
+    remove_approval_gate: gt`Remove approval gates`,
+    edit_prompt_templates: gt`Edit prompt templates`,
   };
-
-  const handleSaveOverride = async () => {
-    if (!canManagePolicies || !onSetProjectPolicy) return;
+  const local = new Map(overrides.filter((o) => o.projectId === projectId).map((o) => [o.role, o]));
+  const confirmed = confirmation?.receipt;
+  if (confirmation?.source === overrides)
+    local.set(confirmation.receipt.role, confirmation.receipt);
+  const baseline = new Map(defaults.map((d) => [d.role, d.allowedActions]));
+  const saved = (r: FactoryProjectRole) => local.get(r)?.allowedActions ?? baseline.get(r) ?? [];
+  const pmRequestWarning = (roles: readonly FactoryProjectRole[]) => {
+    const allowed = new Set(roles.flatMap(saved));
+    if (!allowed.has("read_request"))
+      return gt`This PM role lacks Read requests. Make sure another role grants it before the member submits work.`;
+    const missing = (["steer", "approve"] as const).filter((action) => !allowed.has(action));
+    if (missing.length === 0) return undefined;
+    const permissions = missing.map((action) => labels[action]).join(", ");
+    return gt`To start a request, this PM also needs ${{ permissions }}. Check Role Policies.`;
+  };
+  const current = saved(role);
+  const selected = draft?.actions ?? current;
+  const ready = FROZEN_ROLES.every((r) => baseline.has(r));
+  const [hasLoaded, setHasLoaded] = useState(ready && !props.unavailable);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The permission choices mount after the initial route scroll.
+  useEffect(() => {
+    if (!ready || props.unavailable) return;
+    if (hash === "factory-owner-role") ownerRole.current?.focus();
+    if (hash === "factory-request-permissions")
+      permissionPanel.current?.scrollIntoView({ block: "start" });
+  }, [hash, ready, props.unavailable]);
+  if (!hasLoaded && ready && !props.unavailable) setHasLoaded(true);
+  if (!hasLoaded && props.unavailable) return null;
+  const editable = ready && !props.unavailable && props.canManagePolicies && !!onSetProjectPolicy;
+  const stale =
+    draft && ALL_PROJECT_ACTIONS.some((a) => draft.base.includes(a) !== current.includes(a));
+  const showStatus =
+    status === "failed"
+      ? !stale
+      : status === "saved" &&
+        confirmed?.role === role &&
+        local.get(role)?.updatedAtMs === confirmed.updatedAtMs &&
+        local.get(role)?.updatedBy === confirmed.updatedBy &&
+        ALL_PROJECT_ACTIONS.every(
+          (a) => confirmed.allowedActions.includes(a) === current.includes(a),
+        );
+  const changes = ALL_PROJECT_ACTIONS.filter((a) => selected.includes(a) !== current.includes(a));
+  const dirty = changes.length > 0 || !!stale;
+  const disableMembers = dirty || saving || !!props.unavailable;
+  const update = (actions: readonly ProjectAccessAction[]) => {
+    setStatus(undefined);
+    setDraft(
+      ALL_PROJECT_ACTIONS.some((a) => actions.includes(a) !== current.includes(a))
+        ? { base: current, actions }
+        : undefined,
+    );
+  };
+  const save = async () => {
+    if (!editable || !onSetProjectPolicy || saving || stale || !dirty) return;
     setSaving(true);
-    setStatusMessage(null);
+    setStatus(undefined);
     try {
-      const actions = effectiveActionsFor(selectedRole);
-      await onSetProjectPolicy({
+      const receipt = await onSetProjectPolicy({
         projectId,
-        role: selectedRole,
-        allowedActions: [...actions],
+        role,
+        expectedActions: current,
+        allowedActions: [...selected],
       });
-      setDraftActionsByRole((prev) => {
-        const next = { ...prev };
-        delete next[selectedRole];
-        return next;
-      });
-      setStatusMessage(gt`Saved project policy override.`);
+      if (
+        !receipt ||
+        receipt.projectId !== projectId ||
+        receipt.role !== role ||
+        ALL_PROJECT_ACTIONS.some((a) => receipt.allowedActions.includes(a) !== selected.includes(a))
+      ) {
+        setStatus("failed");
+        return;
+      }
+      setReceipt({ source: overrides, receipt });
+      setDraft(undefined);
+      setStatus("saved");
+    } catch {
+      setStatus("failed");
     } finally {
       setSaving(false);
     }
   };
 
-  const selectedActions = effectiveActionsFor(selectedRole);
-  const selectedOverride = overrideByRole.get(selectedRole);
-
-  return (
+  const panel = (
     <section
       data-testid="org-role-policy-panel"
       aria-label={gt`Project role policies`}
-      className="space-y-3 rounded-md border border-border bg-background p-3 text-xs"
+      className="space-y-3 rounded-lg border border-border bg-background p-3 text-xs text-foreground"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="space-y-0.5">
-          <h3 className="font-semibold text-foreground">{gt`Project-Role Policy Matrix`}</h3>
-          <p className="text-2xs text-muted-foreground">
-            {gt`All 6 frozen roles are strictly project-scoped; overrides apply only to this project.`}
-          </p>
-        </div>
-        <span
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">{gt`Project access`}</h3>
+        <code
           data-testid="org-policy-project-badge"
-          className="rounded border border-border bg-muted/40 px-2 py-0.5 font-mono text-3xs text-muted-foreground"
+          className="break-all rounded bg-muted px-2 py-1"
         >
           {projectId}
-        </span>
-      </div>
-
-      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={gt`Project roles`}>
-        {FROZEN_ROLES.map((role) => {
-          const isSelected = role === selectedRole;
-          const hasOverride = overrideByRole.has(role);
-          const count = effectiveActionsFor(role).length;
-          return (
-            <button
-              key={role}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              data-testid={`org-role-tab-${role}`}
-              onClick={() => setSelectedRole(role)}
-              className={`rounded border px-2 py-1 font-mono text-3xs ${
-                isSelected
-                  ? "border-info bg-info/15 text-foreground font-semibold"
-                  : "border-border bg-muted/20 text-muted-foreground hover:bg-muted/40"
-              }`}
-            >
-              <span>{role}</span>
-              <span className="ml-1 opacity-75">({count})</span>
-              {hasOverride ? (
-                <span
-                  data-testid={`org-role-override-badge-${role}`}
-                  className="ml-1 rounded bg-warning/20 px-1 text-warning"
-                >
-                  {gt`override`}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="space-y-2 rounded border border-border bg-muted/10 p-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="font-mono font-semibold text-foreground">{selectedRole}</span>
-            <span className="rounded bg-muted px-1.5 py-0.5 text-3xs text-muted-foreground">
-              {selectedOverride ? gt`Project override active` : gt`Milestone D default`}
-            </span>
-          </div>
-          {canManagePolicies ? (
-            <button
-              type="button"
-              data-testid="org-role-save-override"
-              disabled={saving || !onSetProjectPolicy}
-              onClick={() => void handleSaveOverride()}
-              className="rounded border border-info/50 bg-info/15 px-2.5 py-1 text-2xs font-medium text-info hover:bg-info/25 disabled:opacity-50"
-            >
-              {saving ? gt`Saving…` : gt`Save project override`}
-            </button>
-          ) : (
-            <span className="text-3xs text-muted-foreground">
-              {gt`Read-only (owner or operator required to edit)`}
-            </span>
+        </code>
+      </header>
+      {!ready ? (
+        <p role="status">{gt`Waiting for project policies. Reopen the panel if they don’t load.`}</p>
+      ) : (
+        <>
+          {environmentId && props.canManagePolicies && (
+            <ManageProjectInvitations
+              pmRequestWarning={pmRequestWarning(["pm"])}
+              pmManagesIntake={saved("pm").includes("manage_intake")}
+              rolePermissions={(r) =>
+                saved(r)
+                  .map((a) => labels[a])
+                  .join(", ") || gt`None`
+              }
+              environmentId={environmentId}
+              projectId={projectId}
+              disabled={disableMembers}
+              openForFirstTeammate={workingAlone}
+            />
           )}
-        </div>
-
-        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-          {ALL_PROJECT_ACTIONS.map((action) => {
-            const checked = selectedActions.includes(action);
-            return (
-              <label
-                key={action}
-                data-testid={`org-role-action-${selectedRole}-${action}`}
-                className={`flex items-center gap-1.5 rounded border px-2 py-1 font-mono text-3xs ${
-                  checked
-                    ? "border-success/40 bg-success/10 text-foreground"
-                    : "border-border bg-background text-muted-foreground"
-                }`}
+          <p className="text-muted-foreground">{gt`Roles add permissions together in this project. Removing a permission here affects everyone with this role. Another role may still grant it.`}</p>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt`Project roles`}>
+            {FROZEN_ROLES.map((r) => (
+              <Button
+                key={r}
+                size="compact"
+                variant={r === role ? "default" : "outline"}
+                aria-pressed={r === role}
+                data-testid={`org-role-tab-${r}`}
+                id={r === "owner" ? "factory-owner-role" : undefined}
+                ref={r === "owner" ? ownerRole : undefined}
+                disabled={saving || (dirty && r !== role)}
+                onClick={() => {
+                  setRole(r);
+                  setStatus(undefined);
+                }}
               >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  disabled={!canManagePolicies}
-                  onChange={() => toggleAction(selectedRole, action)}
-                  data-testid={`org-role-checkbox-${selectedRole}-${action}`}
-                />
-                <span>{action}</span>
-              </label>
-            );
-          })}
-        </div>
-
-        {statusMessage ? (
-          <p data-testid="org-role-status-message" className="text-2xs text-success">
-            {statusMessage}
-          </p>
-        ) : null}
-      </div>
+                {r.replaceAll("_", " ")}
+                <span
+                  role="img"
+                  aria-label={gt`Members: ${projectMembers.filter((m) => m.roles.includes(r)).length}`}
+                >
+                  <UsersIcon aria-hidden />
+                  {projectMembers.filter((m) => m.roles.includes(r)).length}
+                </span>
+                {local.has(r) && (
+                  <span data-testid={`org-role-override-badge-${r}`}>{gt`override`}</span>
+                )}
+              </Button>
+            ))}
+          </div>
+          <div
+            id="factory-request-permissions"
+            ref={permissionPanel}
+            className="space-y-2 rounded-md border border-border p-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong>
+                {role.replaceAll("_", " ")} ·{" "}
+                {local.has(role) ? gt`Project override` : gt`Default permissions`}
+              </strong>
+              <span className="text-muted-foreground">
+                {role === "owner"
+                  ? gt`Core owner permissions are protected.`
+                  : gt`Only owners can remove approval gates.`}
+              </span>
+            </div>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-1.5">
+              {ALL_PROJECT_ACTIONS.map((action) => {
+                const checked = selected.includes(action);
+                const locked =
+                  role === "owner"
+                    ? action !== "manage_intake" &&
+                      action !== "publish_preview" &&
+                      action !== "open_pr"
+                    : action === "remove_approval_gate";
+                return (
+                  <label
+                    key={action}
+                    data-testid={`org-role-action-${role}-${action}`}
+                    className={`flex items-center gap-2 rounded border px-2 py-2 ${checked ? "border-success/40 bg-success/10" : "border-border text-muted-foreground"}`}
+                  >
+                    <input
+                      type="checkbox"
+                      data-testid={`org-role-checkbox-${role}-${action}`}
+                      disabled={!editable || saving || locked || !!stale}
+                      checked={checked}
+                      onChange={() =>
+                        update(
+                          checked ? selected.filter((a) => a !== action) : [...selected, action],
+                        )
+                      }
+                    />
+                    {labels[action]}
+                  </label>
+                );
+              })}
+            </div>
+            {stale ? (
+              <p role="alert">{gt`The saved policy changed. Discard this draft and review the latest permissions.`}</p>
+            ) : (
+              dirty && (
+                <p role="status">
+                  {gt`Unsaved changes`} ·{" "}
+                  {changes.map((a) => (selected.includes(a) ? "+ " : "− ") + labels[a]).join(", ")}
+                </p>
+              )
+            )}
+            {editable ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="compact"
+                  variant="outline"
+                  disabled={saving || !!stale}
+                  onClick={() => update(baseline.get(role) ?? [])}
+                >{gt`Copy defaults`}</Button>
+                <Button
+                  size="compact"
+                  variant="ghost"
+                  disabled={saving || !dirty}
+                  onClick={() => update(current)}
+                >{gt`Discard`}</Button>
+                <Button
+                  size="compact"
+                  disabled={saving || !dirty || !!stale}
+                  data-testid="org-role-save-override"
+                  onClick={() => void save()}
+                >
+                  {saving ? gt`Saving…` : gt`Save project override`}
+                </Button>
+              </div>
+            ) : (
+              <p>
+                {props.readOnlyConnection
+                  ? gt`This is a read-only connection. Ask the administrator for permission to operate.`
+                  : gt`Read only. A project owner or global operator can change policies.`}
+              </p>
+            )}
+            {showStatus && (
+              <p
+                data-testid="org-role-status-message"
+                role={status === "failed" ? "alert" : "status"}
+              >
+                {status === "failed"
+                  ? gt`Save unconfirmed. Check project ownership and the connection before retrying. Your draft is still here.`
+                  : gt`Project override saved. Check the refreshed permissions before making another change.`}
+              </p>
+            )}
+          </div>
+          {environmentId && (
+            <RolePolicyPanelMembers
+              pmRequestWarning={pmRequestWarning}
+              environmentId={environmentId}
+              projectId={projectId}
+              role={role}
+              onSelectRole={setRole}
+              waitingForPolicy={dirty}
+              canManage={!!props.canManagePolicies}
+              onMembersChange={props.onMembersChange}
+              showRoster={props.showRoster}
+              reviewRequest={props.reviewRequest}
+              disabled={disableMembers}
+              actions={saved}
+              labels={labels}
+            />
+          )}
+        </>
+      )}
     </section>
   );
+  return <Activity mode={props.unavailable ? "hidden" : "visible"}>{panel}</Activity>;
 }

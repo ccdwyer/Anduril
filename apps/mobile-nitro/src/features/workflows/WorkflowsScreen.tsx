@@ -25,7 +25,9 @@ import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { factoryWork } from "../../state/factoryDecisions.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { GroupedRow } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -160,6 +162,40 @@ function RunRow(props: {
         </View>
       </Pressable>
       <View layout={{ height: 1 }} style={{ background: theme.borderSubtle }} />
+    </View>
+  );
+}
+
+/** A way into the Factory inbox, shown only where this device signs in as a Factory member. */
+function FactoryInboxEntry(props: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string | null;
+}) {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const splitRole = useSplitRole();
+  const m = useMessages();
+  const whoami = useAtomValue(
+    factoryWork.whoami({ environmentId: props.environmentId, input: {} }),
+  );
+  if (whoami._tag !== "Success") return null;
+  const { principal } = whoami.value;
+  const member =
+    principal.globalOperator ||
+    Object.values(principal.rolesByProject).some((roles) => roles.length > 0);
+  if (!member) return null;
+  return (
+    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8 }}>
+      <GroupedRow
+        icon="tray"
+        title={m(msg("Factory inbox"))}
+        {...(props.label === null ? {} : { subtitle: props.label })}
+        chevron
+        onPress={() =>
+          selectSplitDetail<DetailRoutes, "FactoryInbox">(navigation, splitRole, "FactoryInbox", {
+            environmentId: props.environmentId,
+          })
+        }
+      />
     </View>
   );
 }
@@ -324,6 +360,13 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {navBar}
+      {environments.map((environment) => (
+        <FactoryInboxEntry
+          key={`factory:${environment.environmentId}`}
+          environmentId={environment.environmentId}
+          label={environments.length > 1 ? environment.label : null}
+        />
+      ))}
       {withRuns.length === 0 && settled ? (
         <ListMessage
           icon="point.3.connected.trianglepath.dotted"

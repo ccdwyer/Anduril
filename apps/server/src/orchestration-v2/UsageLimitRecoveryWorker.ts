@@ -2,8 +2,11 @@ import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/cont
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import { isBuilderThread } from "../factory/builder/BuilderSessions.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -93,6 +96,14 @@ const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const factoryDatabase = yield* Effect.serviceOption(SqlClient.SqlClient);
+  // A builder's turns are reserved and priced by Factory, so it is never armed or resumed here.
+  const builder = (threadId: string) =>
+    Option.isSome(factoryDatabase)
+      ? isBuilderThread(threadId).pipe(
+          Effect.provideService(SqlClient.SqlClient, factoryDatabase.value),
+        )
+      : Effect.succeed(false);
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -113,13 +124,15 @@ const makeSweep = Effect.gen(function* () {
     });
     let acted = false;
     for (const thread of candidates) {
+      const builderThread = yield* builder(thread.id);
       const command = limitRecoveryCommand(
         thread,
-        preferences.autoResumeLimitedThreads,
+        preferences.autoResumeLimitedThreads && !builderThread,
         nowMs,
         preferences.snoozeLimitedThreads,
       );
-      if (command === null) continue;
+      // One armed before builders were left out still must not resume.
+      if (command === null || (builderThread && command.type === "message.dispatch")) continue;
       acted = true;
       yield* Effect.gen(function* () {
         if (command.type === "thread.metadata.update" && command.limitRecovery != null) {

@@ -9,8 +9,10 @@ import type {
   PreviewEdgeState,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useState } from "react";
+import { isLocalLoopbackHost, isWildcardHost } from "@t3tools/shared/hostClassification";
+import { useEffect, useState, type MouseEvent } from "react";
 
+import { Button } from "../../components/ui/button";
 import { QRCodeSvg } from "../../components/ui/qr-code";
 
 type Translate = ReturnType<typeof useGT>;
@@ -31,13 +33,33 @@ function isSafeHttpPreviewUrl(rawUrl: string | null | undefined): rawUrl is stri
   if (!rawUrl) return false;
   try {
     const parsed = new URL(rawUrl);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
+    return (
+      !parsed.username &&
+      !parsed.password &&
+      (parsed.protocol === "http:" || parsed.protocol === "https:")
+    );
   } catch {
     return false;
   }
 }
 
+function hasDeviceDestination(card: PreviewCard, url: URL | null): boolean {
+  const { environment, installableBinaryId, verifiedOnBinaryId } = card.binaryProvenance;
+  return (
+    url?.origin === "https://expo.dev" &&
+    environment === "device" &&
+    !!installableBinaryId &&
+    installableBinaryId !== verifiedOnBinaryId &&
+    (card.artifactKind === "ios_device_build"
+      ? installableBinaryId === card.artifactIdentity &&
+        url.pathname.endsWith(`/builds/${encodeURIComponent(installableBinaryId)}`)
+      : /\/updates\/[^/]+$/.test(url.pathname))
+  );
+}
+
 export interface PreviewCardListProps {
+  readonly localHost?: boolean;
+  readonly onRefresh?: () => void;
   readonly cards: ReadonlyArray<PreviewCard>;
   readonly onReconcile?: (cardId: PreviewCardId) => void | Promise<void>;
   readonly onRequestRevision?: (context: PreviewRevisionContext) => void;
@@ -96,11 +118,40 @@ export function PreviewCardList(props: PreviewCardListProps) {
   const { cards, onReconcile, onRequestRevision, onRequestFreshBinary } = props;
   const [reconcilingCardId, setReconcilingCardId] = useState<PreviewCardId | null>(null);
 
+  const [failedCard, setFailedCard] = useState<PreviewCardId | null>(null);
+  const [now, setNow] = useState(Date.now);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Expire open cards at the next deadline and after browser suspension.
+  useEffect(() => {
+    const update = () => setNow(Date.now());
+    const deadline = cards.reduce(
+      (next, card) =>
+        card.state === "ready" && card.expiresAtMs !== null && card.expiresAtMs > now
+          ? Math.min(next, card.expiresAtMs)
+          : next,
+      Infinity,
+    );
+    const timer = Number.isFinite(deadline)
+      ? window.setTimeout(update, Math.min(2_147_483_647, Math.max(0, deadline - Date.now())))
+      : undefined;
+    window.addEventListener("focus", update);
+    window.addEventListener("pageshow", update);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", update);
+      window.removeEventListener("pageshow", update);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [cards, now]);
+
   const handleReconcile = async (cardId: PreviewCardId) => {
     if (!onReconcile) return;
+    setFailedCard(null);
     setReconcilingCardId(cardId);
     try {
       await onReconcile(cardId);
+    } catch {
+      setFailedCard(cardId);
     } finally {
       setReconcilingCardId(null);
     }
@@ -114,6 +165,13 @@ export function PreviewCardList(props: PreviewCardListProps) {
     >
       <div className="flex items-center justify-between">
         <h3 className="font-semibold text-foreground">{gt`Previews`}</h3>
+        {props.onRefresh ? (
+          <Button
+            size="compact"
+            variant="outline"
+            onClick={props.onRefresh}
+          >{gt`Refresh previews`}</Button>
+        ) : null}
         <span className="text-2xs text-muted-foreground">
           {gt`${{ count: cards.length }} total`}
         </span>
@@ -125,8 +183,40 @@ export function PreviewCardList(props: PreviewCardListProps) {
         </p>
       ) : (
         <div className="space-y-2.5">
-          {cards.map((card) => {
-            const safePreviewUrl = isSafeHttpPreviewUrl(card.previewUrl) ? card.previewUrl : null;
+          {cards.toReversed().map((stored) => {
+            const url = isSafeHttpPreviewUrl(stored.previewUrl) ? new URL(stored.previewUrl) : null;
+            const local = url !== null && isLocalLoopbackHost(url.hostname);
+            const expired = stored.expiresAtMs !== null && stored.expiresAtMs <= now;
+            const web = stored.artifactKind === "web_preview";
+            const unavailable =
+              stored.artifactKind !== "ios_simulator_build" &&
+              (stored.remoteRef !== stored.artifactIdentity ||
+                !stored.expiresAtMs ||
+                stored.expiresAtMs > 8.64e15 ||
+                (web
+                  ? !url ||
+                    isWildcardHost(url.hostname) ||
+                    (!local && url.protocol !== "https:") ||
+                    url.origin === window.location.origin ||
+                    stored.binaryProvenance.environment !== "web" ||
+                    stored.binaryProvenance.verifiedOnBinaryId !== stored.buildId
+                  : !hasDeviceDestination(stored, url)));
+            const card: PreviewCard =
+              stored.state !== "ready"
+                ? stored
+                : expired
+                  ? { ...stored, state: "link_expired" }
+                  : unavailable || (web && local && !props.localHost)
+                    ? {
+                        ...stored,
+                        state: "blocked",
+                        edgeDetail:
+                          !unavailable && local
+                            ? gt`Open this preview on the Factory host. This address only works on that machine.`
+                            : gt`Refresh previews to confirm the destination, build and expiry before opening.`,
+                      }
+                    : stored;
+            const safePreviewUrl = card.state === "ready" ? (url?.href ?? null) : null;
             const isDeviceInstallable =
               card.state === "ready" &&
               safePreviewUrl !== null &&
@@ -136,6 +226,13 @@ export function PreviewCardList(props: PreviewCardListProps) {
               card.state === "ready" &&
               safePreviewUrl !== null &&
               card.artifactKind === "web_preview";
+            const preventExpiredNavigation = (event: MouseEvent<HTMLAnchorElement>) => {
+              const clickedAt = Date.now();
+              if (card.expiresAtMs !== null && clickedAt >= card.expiresAtMs) {
+                event.preventDefault();
+                setNow(clickedAt);
+              }
+            };
             const isReconciling = reconcilingCardId === card.cardId;
 
             return (
@@ -143,7 +240,7 @@ export function PreviewCardList(props: PreviewCardListProps) {
                 key={card.cardId}
                 data-testid={`preview-card-${card.cardId}`}
                 data-preview-state={card.state}
-                className="space-y-2 rounded-md border border-border/80 bg-muted/20 p-2.5"
+                className="min-w-0 space-y-2 rounded-md border border-border/80 bg-muted/20 p-2.5 [overflow-wrap:anywhere]"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -154,7 +251,7 @@ export function PreviewCardList(props: PreviewCardListProps) {
                       {artifactKindLabel(card.artifactKind, gt)}
                     </span>
                     <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
-                      {card.artifactKind}
+                      {gt`Revision ${{ revision: card.intentRevision }}`}
                     </span>
                     <span
                       data-testid={`preview-state-${card.cardId}`}
@@ -236,6 +333,11 @@ export function PreviewCardList(props: PreviewCardListProps) {
                   ) : null}
                 </dl>
 
+                {web ? (
+                  <p className="text-muted-foreground">
+                    {gt`Run`} <code>{card.runId}</code>
+                  </p>
+                ) : null}
                 {/* Ready links & QR code for eligible iOS device preview */}
                 {isWebReady && safePreviewUrl !== null ? (
                   <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -243,15 +345,29 @@ export function PreviewCardList(props: PreviewCardListProps) {
                       href={safePreviewUrl}
                       target="_blank"
                       rel="noreferrer"
+                      onClick={preventExpiredNavigation}
+                      onAuxClick={preventExpiredNavigation}
                       data-testid={`preview-open-link-${card.cardId}`}
                       className="inline-flex items-center rounded bg-foreground px-2.5 py-1 text-2xs font-medium text-background"
                     >
                       {gt`Open web preview`}
                     </a>
-                    <span className="truncate font-mono text-3xs text-muted-foreground">
-                      {safePreviewUrl}
-                    </span>
+                    <code>{local ? gt`Local host` : url?.origin}</code>
+                    {card.expiresAtMs !== null ? (
+                      <time
+                        className="text-muted-foreground"
+                        dateTime={new Date(card.expiresAtMs).toISOString()}
+                      >
+                        {gt`Expires ${{ deadline: new Date(card.expiresAtMs).toLocaleString() }}`}
+                      </time>
+                    ) : null}
                   </div>
+                ) : null}
+                {/* Hosted previews share an origin, so readback covers only the files it can name. */}
+                {isWebReady && safePreviewUrl !== null && !local ? (
+                  <p data-testid={`preview-scope-${card.cardId}`} className="text-muted-foreground">
+                    {gt`Checked: every file of this build in its preview folder, plus the files its pages, scripts and styles name. Paths a script builds while it runs are not checked.`}
+                  </p>
                 ) : null}
 
                 {isDeviceInstallable && safePreviewUrl !== null ? (
@@ -273,6 +389,8 @@ export function PreviewCardList(props: PreviewCardListProps) {
                         href={safePreviewUrl}
                         target="_blank"
                         rel="noreferrer"
+                        onClick={preventExpiredNavigation}
+                        onAuxClick={preventExpiredNavigation}
                         data-testid={`preview-install-link-${card.cardId}`}
                         className="inline-flex items-center rounded bg-foreground px-2.5 py-1 text-2xs font-medium text-background"
                       >
@@ -315,17 +433,11 @@ export function PreviewCardList(props: PreviewCardListProps) {
                     data-testid={`preview-edge-${card.cardId}`}
                     className="flex flex-wrap items-center justify-between gap-2 rounded border border-warning/40 bg-warning-surface p-2 text-2xs text-warning-foreground"
                   >
-                    <p className="font-medium">
-                      {gt`link_expired: Link expired. Request a fresh preview.`}
+                    <p role="status">
+                      {web
+                        ? gt`Link expired. In candidate review, choose Publish preview for the current verified build.`
+                        : gt`Link expired. Request a fresh preview.`}
                     </p>
-                    <button
-                      type="button"
-                      disabled
-                      data-testid={`preview-expired-cta-${card.cardId}`}
-                      className="cursor-not-allowed rounded border border-border bg-muted px-2 py-0.5 text-muted-foreground opacity-70"
-                    >
-                      {gt`Preview link expired`}
-                    </button>
                   </div>
                 ) : null}
 
@@ -338,6 +450,9 @@ export function PreviewCardList(props: PreviewCardListProps) {
                       {gt`submission_ambiguous: Submission outcome unconfirmed; do not blindly retry.`}
                     </p>
                     {card.edgeDetail ? <p>{card.edgeDetail}</p> : null}
+                    {failedCard === card.cardId ? (
+                      <p role="alert">{gt`Reconciliation failed. Refresh previews and check the deployment before retrying.`}</p>
+                    ) : null}
                     {card.remoteRef ? (
                       <p className="font-mono text-3xs">
                         {gt`Readback key: ${{ key: card.remoteRef }}`}
@@ -346,7 +461,7 @@ export function PreviewCardList(props: PreviewCardListProps) {
                     <button
                       type="button"
                       data-testid={`preview-reconcile-${card.cardId}`}
-                      disabled={isReconciling || onReconcile === undefined}
+                      disabled={reconcilingCardId !== null || onReconcile === undefined}
                       onClick={() => void handleReconcile(card.cardId)}
                       className="rounded bg-foreground px-2.5 py-1 font-medium text-background disabled:opacity-50"
                     >
@@ -362,6 +477,11 @@ export function PreviewCardList(props: PreviewCardListProps) {
                   >
                     <p className="font-medium">{gt`Preview blocked`}</p>
                     {card.edgeDetail ? <p>{card.edgeDetail}</p> : null}
+                    {card.blockedReason === "proof_unavailable" ? (
+                      <p>{gt`Ask the project owner to check access to this build’s proof or run verification again.`}</p>
+                    ) : web && stored.state === "blocked" ? (
+                      <p>{gt`If refreshing doesn’t restore the preview, ask the project owner to check the preview host and the latest verified build.`}</p>
+                    ) : null}
                   </div>
                 ) : null}
               </article>

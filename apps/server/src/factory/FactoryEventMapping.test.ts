@@ -48,6 +48,36 @@ describe("FactoryEventMapping labels (B1-2)", () => {
     assert.strictEqual(classifyCommand("pnpm install"), "dependency_install");
     assert.strictEqual(classifyCommand("pod install"), "dependency_install");
     assert.strictEqual(classifyCommand("ls -la"), "tool");
+    assert.strictEqual(classifyCommand("echo 'npm install'"), "tool");
+    assert.strictEqual(classifyCommand("git diff -- test/vitest.ts"), "tool");
+    assert.strictEqual(classifyCommand("cat README && npm run build"), "tool");
+    assert.strictEqual(classifyCommand("/bin/zsh -lc 'vp test run --grep make'"), "test_run");
+  });
+
+  it("keeps provider titles, tool names and file paths out of the progress feed", () => {
+    for (const type of ["dynamic_tool", "file_change"]) {
+      const ops = mapUpstreamEvent({
+        event: {
+          type: "turn-item.updated",
+          threadId: "t",
+          occurredAt: DateTime.makeUnsafe(0),
+          payload: {
+            id: "i",
+            type,
+            threadId: "t",
+            providerTurnId: "p",
+            status: "completed",
+            title: "private title",
+            toolName: "private tool",
+            fileName: "C:\\private\\secret.txt",
+            updatedAt: DateTime.makeUnsafe(0),
+          },
+        },
+      } as unknown as OrchestrationV2StoredEvent);
+      assert.isNotEmpty(ops);
+      assert.notInclude(JSON.stringify(ops), "private");
+      assert.notInclude(JSON.stringify(ops), "secret");
+    }
   });
 
   it("closes a command that exits non-zero as a failure with its signature", () => {

@@ -7,6 +7,7 @@ import {
   type FactoryEventKind,
   FactoryRequestId,
   FactorySteeringPayload,
+  SteeringAuthorId,
   type SteeringBlindSource,
   SteeringEventPayload,
   type SteeringNotAppliedCause,
@@ -14,10 +15,12 @@ import {
 import { FACTORY_COORDINATOR_EMITTER_PREFIX } from "@t3tools/shared/factoryActivity";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import {
   SteeringCoordinatorError,
   SteeringCoordinatorPort,
@@ -226,6 +229,7 @@ export const layer = Layer.effect(
     const sql = yield* SqlClient.SqlClient;
     const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
     const identity = yield* SteeringIdentity.SteeringIdentity;
+    const roles = yield* Effect.serviceOption(ProjectRolePort);
     const fail = (operation: string) => (cause: unknown) =>
       new SteeringCoordinatorError({ operation, cause });
     const wrap =
@@ -272,9 +276,39 @@ export const layer = Layer.effect(
       projectOwner: Effect.fn("SteeringCoordinatorAdapter.projectOwner")((requestId) =>
         Effect.succeed(identity.projectOwner(requestId)),
       ),
-      requestPm: Effect.fn("SteeringCoordinatorAdapter.requestPm")((requestId) =>
-        Effect.succeed(identity.requestPm(requestId)),
-      ),
+      isProjectOwner: Effect.fn("SteeringCoordinatorAdapter.isProjectOwner")(function* (
+        requestId,
+        actor,
+      ) {
+        if (Option.isNone(roles) || !roles.value.principalByActorId)
+          return identity.projectOwner(requestId) === actor;
+        const project = yield* roles.value.getProjectForRequest(requestId);
+        if (Option.isNone(project)) return false;
+        const principal = yield* roles.value.principalByActorId(actor);
+        return (
+          Option.isSome(principal) &&
+          principal.value.rolesByProject[project.value]?.includes("owner") === true
+        );
+      }, wrap("isProjectOwner")),
+      requestPm: Effect.fn("SteeringCoordinatorAdapter.requestPm")(function* (requestId) {
+        // Legacy steering can run without execution. A pinned submitter takes
+        // precedence over the roster's default PM, even after revocation.
+        const [installed] = yield* sql`SELECT 1 FROM sqlite_schema WHERE type='table'
+            AND name IN ('factory_execution_sql_migrations','factory_execution_correlations') LIMIT 1`;
+        if (!installed) return identity.requestPm(requestId);
+        const [row] = yield* sql<{ project_id: string; pm_actor_id: string | null }>`
+            SELECT project_id, pm_actor_id FROM factory_execution_correlations WHERE request_id=${requestId}
+          `;
+        if (!row || row.pm_actor_id === null) return identity.requestPm(requestId);
+        if (Option.isNone(roles))
+          return identity.requestPm(requestId) === row.pm_actor_id
+            ? SteeringAuthorId.make(row.pm_actor_id)
+            : null;
+        const project = yield* roles.value.getProjectForRequest(requestId);
+        if (Option.getOrNull(project) !== row.project_id) return null;
+        const actor = SteeringAuthorId.make(row.pm_actor_id);
+        return (yield* roles.value.canAccessRequest(actor, requestId, "steer")) ? actor : null;
+      }, wrap("requestPm")),
       latestTurnEpoch: Effect.fn("SteeringCoordinatorAdapter.latestTurnEpoch")((attemptId) =>
         sql<{ readonly turn_epoch: number | null }>`
           SELECT turn_epoch FROM factory_attempts WHERE attempt_id = ${attemptId}

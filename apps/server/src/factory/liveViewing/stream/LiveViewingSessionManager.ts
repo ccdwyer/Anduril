@@ -93,7 +93,28 @@ export interface LiveViewingSessionManagerOptions {
 
 type LiveViewingStreamService = LiveViewingStreamPort["Service"];
 
+interface Publisher {
+  readonly actorId: SteeringAuthorId;
+  readonly publisherId: string;
+}
+
 export interface LiveViewingSessionManagerService extends LiveViewingStreamService {
+  readonly onMediaInvalidated?: (stop: (id: LiveViewingSessionId) => void) => () => void;
+  readonly isPublishable: (
+    sessionId: LiveViewingSessionId,
+    expectedSource?: LiveViewingSessionView["authorizedCaptureSourceId"],
+  ) => Effect.Effect<boolean>;
+  /** Reserve a capture before relay delivery, or stop it atomically even before the first frame. */
+  readonly authorizePublisher: (
+    sessionId: LiveViewingSessionId,
+    publisher: Publisher,
+    action:
+      | { readonly kind: "frame"; readonly frame: LiveViewingFrameMeta }
+      | { readonly kind: "stop" },
+  ) => Effect.Effect<
+    { readonly session: LiveViewingSessionView; readonly sourceGeneration: symbol },
+    FactoryLiveViewingError
+  >;
   /**
    * Returns a viewer-only live event stream for `sessionId` that begins with the current session
    * snapshot, streams frame/state updates, and ends immediately upon `revoked` or
@@ -141,8 +162,11 @@ export class LiveViewingSessionManager extends Context.Service<
 >()("t3/factory/liveViewing/stream/LiveViewingSessionManager") {}
 
 interface SessionRecord {
+  publisher: Publisher | null;
   view: LiveViewingSessionView;
   lastFramePayloadBytes: Uint8Array | null;
+  lastAcceptedFrameSeq: number | null;
+  sourceGeneration: symbol;
   sourceChangeLocked: boolean;
   lastActivityAtMs: number;
   expiresAtMs: number;
@@ -168,6 +192,7 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     options.maxActiveSessionsPerProject ?? DEFAULT_MAX_ACTIVE_SESSIONS_PER_PROJECT;
 
   const sessionsById = new Map<LiveViewingSessionId, SessionRecord>();
+  const pendingStarts = new Set<LiveViewingRevocationEvent[]>();
   const subscribersBySessionId = new Map<
     LiveViewingSessionId,
     Set<Queue.Queue<LiveViewingSessionEvent, Cause.Done>>
@@ -197,6 +222,16 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
 
     if (maxSessionLifetimeMs > 0 && nowMs >= record.expiresAtMs) {
       terminateRecordInternal(record, "revoked", "session_ttl_expired", nowMs);
+      return true;
+    }
+
+    // A host that disappears must not leave its screen visible or open to a new capture.
+    if (
+      record.publisher &&
+      stallTimeoutMs > 0 &&
+      nowMs - record.lastActivityAtMs >= stallTimeoutMs
+    ) {
+      terminateRecordInternal(record, "revoked", "publisher_timeout", nowMs);
       return true;
     }
 
@@ -275,7 +310,14 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     return record;
   });
 
+  const invalidators = new Set<(id: LiveViewingSessionId) => void>();
   const broadcastEvent = (sessionId: LiveViewingSessionId, event: LiveViewingSessionEvent) => {
+    if (
+      event.kind === "state" &&
+      (event.session.state !== "active" ||
+        event.session.lastFrame?.captureSourceId !== event.session.authorizedCaptureSourceId)
+    )
+      for (const stop of invalidators) stop(sessionId);
     const subscribers = subscribersBySessionId.get(sessionId);
     if (subscribers === undefined || subscribers.size === 0) return;
     for (const queue of Array.from(subscribers)) {
@@ -289,6 +331,7 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     occurredAtMs: number,
     detail: string | null,
   ) => {
+    for (const stop of invalidators) stop(sessionId);
     const subscribers = subscribersBySessionId.get(sessionId);
     if (subscribers === undefined || subscribers.size === 0) return;
     const terminalEvent: LiveViewingSessionEvent = {
@@ -298,6 +341,8 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
       detail,
     };
     for (const queue of Array.from(subscribers)) {
+      // A slow viewer must see termination before any queued frame metadata.
+      while (Queue.sizeUnsafe(queue) > 0) Queue.takeUnsafe(queue);
       Queue.offerUnsafe(queue, terminalEvent);
       Queue.endUnsafe(queue);
     }
@@ -318,6 +363,7 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
       nowMs,
     });
     record.view = updated;
+    record.publisher = null;
     record.terminatedAtMs = record.terminatedAtMs ?? clockNowMs;
     clearFramePayloadBytes(record);
     broadcastTerminationAndClose(updated.sessionId, updated, nowMs, updated.endReason);
@@ -329,6 +375,7 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
       Effect.gen(function* () {
         const clockNowMs = yield* managerClock.currentTimeMillis;
         let terminatedCount = 0;
+        for (const pending of pendingStarts) pending.push(event);
         for (const record of sessionsById.values()) {
           const view = record.view;
           if (isTerminalStreamState(view.state)) continue;
@@ -373,18 +420,33 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     }),
   );
 
-  const startSession: LiveViewingSessionManagerService["startSession"] = Effect.fn(
-    "LiveViewingSessionManager.startSession",
-  )(function* (input: StartLiveViewingSessionInput) {
-    const clockNowMs = yield* managerClock.currentTimeMillis;
-    const nowMs = input.nowMs ?? clockNowMs;
-    evaluateAllSessionsInternal(clockNowMs);
+  const openSession = Effect.fn("LiveViewingSessionManager.startSession")(function* (
+    input: StartLiveViewingSessionInput,
+    pending: LiveViewingRevocationEvent[],
+  ) {
     const grant = yield* policy.validateAndConsumeGrant({
       grantId: input.grantId,
       accessToken: input.accessToken,
       ...(input.expectedViewerId !== undefined ? { expectedViewerId: input.expectedViewerId } : {}),
-      nowMs,
+      ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
     });
+
+    const clockNowMs = yield* managerClock.currentTimeMillis;
+    const nowMs = input.nowMs ?? clockNowMs;
+    evaluateAllSessionsInternal(clockNowMs);
+    for (const event of pending) {
+      if (event.projectId !== grant.projectId) continue;
+      if (
+        event.kind === "viewer_revoked" &&
+        (event.viewerId !== grant.viewerId || (event.runId !== null && event.runId !== grant.runId))
+      )
+        continue;
+      return yield* new FactoryLiveViewingError({
+        reason: event.kind === "viewer_revoked" ? "grant_revoked" : "disabled_by_project",
+        projectId: grant.projectId,
+        message: "Live viewing access was revoked while starting the session.",
+      });
+    }
 
     // R2-S4-10: Enforce per-viewer and per-project concurrent active session caps.
     let viewerActiveCount = 0;
@@ -428,7 +490,10 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     });
     sessionsById.set(sessionId, {
       view,
+      publisher: null,
       lastFramePayloadBytes: null,
+      lastAcceptedFrameSeq: null,
+      sourceGeneration: Symbol(),
       sourceChangeLocked: false,
       lastActivityAtMs: clockNowMs,
       expiresAtMs: clockNowMs + maxSessionLifetimeMs,
@@ -437,18 +502,121 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     return view;
   });
 
+  // A revocation can arrive after the policy consumes a grant but before the session is registered.
+  const startSession: LiveViewingSessionManagerService["startSession"] = (input) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const events: LiveViewingRevocationEvent[] = [];
+        pendingStarts.add(events);
+        return events;
+      }),
+      (events) => openSession(input, events),
+      (events) => Effect.sync(() => pendingStarts.delete(events)),
+    );
+
+  const persistFrameRejection = (
+    record: SessionRecord,
+    result: Extract<ReturnType<typeof applyFramePush>, { _tag: "Rejected" }>,
+    nowMs: number,
+  ) => {
+    // Persist source_change_stopped state transition without replacing lastFrame or payloadBytes.
+    record.view = result.nextSession;
+    record.sourceChangeLocked = result.sourceChangeLocked;
+    if (result.stateChanged) {
+      broadcastEvent(record.view.sessionId, {
+        kind: "state",
+        session: result.nextSession,
+        occurredAtMs: nowMs,
+        detail: result.error.message,
+      });
+    }
+  };
+
+  const isPublishable: LiveViewingSessionManagerService["isPublishable"] = (
+    sessionId,
+    expectedSource,
+  ) =>
+    Effect.sync(() => {
+      const record = sessionsById.get(sessionId);
+      return (
+        !!record &&
+        evaluateLifecycleForRecord(record, managerClock.currentTimeMillisUnsafe()) &&
+        (expectedSource === undefined ||
+          record.view.authorizedCaptureSourceId === expectedSource) &&
+        !record.publisher &&
+        !record.sourceChangeLocked &&
+        !isTerminalStreamState(record.view.state)
+      );
+    });
+
+  const authorizePublisher: LiveViewingSessionManagerService["authorizePublisher"] = Effect.fn(
+    "LiveViewingSessionManager.authorizePublisher",
+  )(function* (sessionId, publisher, action) {
+    const record = yield* requireRecord(sessionId);
+    const nowMs = yield* managerClock.currentTimeMillis;
+    // No yields between checking the current owner and reserving the session.
+    evaluateLifecycleForRecord(record, nowMs);
+    if (isTerminalStreamState(record.view.state)) {
+      return yield* new FactoryLiveViewingError({
+        reason: "session_ended",
+        sessionId,
+        message: "This live viewing session has ended.",
+      });
+    }
+    if (
+      record.publisher &&
+      (record.publisher.actorId !== publisher.actorId ||
+        record.publisher.publisherId !== publisher.publisherId)
+    ) {
+      return yield* new FactoryLiveViewingError({
+        reason: "source_change_requires_authorization",
+        sessionId,
+        message: "Another capture owns this live viewing session.",
+      });
+    }
+    if (action.kind === "stop") {
+      const session = terminateRecordInternal(record, "revoked", "publisher_stopped", nowMs);
+      return { session, sourceGeneration: record.sourceGeneration };
+    }
+    if (
+      record.sourceChangeLocked ||
+      action.frame.captureSourceId !== record.view.authorizedCaptureSourceId
+    ) {
+      const result = applyFramePush(record.view, {
+        frame: action.frame,
+        nowMs,
+        sourceChangeLocked: record.sourceChangeLocked,
+      });
+      if (result._tag === "Rejected") {
+        persistFrameRejection(record, result, nowMs);
+        return yield* result.error;
+      }
+    }
+    if (!record.publisher) {
+      record.publisher = publisher;
+      record.lastActivityAtMs = nowMs;
+    }
+    return { session: record.view, sourceGeneration: record.sourceGeneration };
+  });
+
   const pushFrame: LiveViewingSessionManagerService["pushFrame"] = Effect.fn(
     "LiveViewingSessionManager.pushFrame",
   )(function* (input: PushLiveViewingFrameInput) {
     const record = yield* requireRecord(input.sessionId);
     const clockNowMs = yield* managerClock.currentTimeMillis;
     const nowMs = input.nowMs ?? clockNowMs;
+    evaluateLifecycleForRecord(record, clockNowMs);
+
     if (
-      !isTerminalStreamState(record.view.state) &&
-      maxSessionLifetimeMs > 0 &&
-      clockNowMs >= record.expiresAtMs
+      input.sourceGeneration !== undefined &&
+      input.sourceGeneration !== record.sourceGeneration &&
+      !isTerminalStreamState(record.view.state)
     ) {
-      terminateRecordInternal(record, "revoked", "session_ttl_expired", clockNowMs);
+      return yield* new FactoryLiveViewingError({
+        reason: "source_change_requires_authorization",
+        sessionId: input.sessionId,
+        message: "The active capture source changed during delivery.",
+      });
     }
 
     // Recompute contentSha256 server-side whenever payloadBytes are supplied so frozen-frame
@@ -470,20 +638,22 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     });
 
     if (result._tag === "Rejected") {
-      // Persist source_change_stopped state transition without replacing lastFrame or payloadBytes.
-      record.view = result.nextSession;
-      record.sourceChangeLocked = result.sourceChangeLocked;
-      if (result.stateChanged) {
-        broadcastEvent(input.sessionId, {
-          kind: "state",
-          session: result.nextSession,
-          occurredAtMs: nowMs,
-          detail: result.error.message,
-        });
-      }
+      persistFrameRejection(record, result, nowMs);
       return yield* result.error;
     }
 
+    // Repeated images advance delivery order while lastFrame retains the last changed image.
+    if (
+      record.lastAcceptedFrameSeq !== null &&
+      effectiveFrame.frameSeq <= record.lastAcceptedFrameSeq
+    ) {
+      return yield* new FactoryLiveViewingError({
+        reason: "invalid_input",
+        sessionId: input.sessionId,
+        message: "Frame sequence must increase for the current capture source.",
+      });
+    }
+    record.lastAcceptedFrameSeq = effectiveFrame.frameSeq;
     record.view = result.nextSession;
     record.sourceChangeLocked = result.sourceChangeLocked;
     record.lastActivityAtMs = clockNowMs;
@@ -507,6 +677,7 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
       const record = yield* requireRecord(input.sessionId);
       const clockNowMs = yield* managerClock.currentTimeMillis;
       const nowMs = input.nowMs ?? clockNowMs;
+      evaluateLifecycleForRecord(record, clockNowMs);
       const result = applyCaptureSourceAuthorization(record.view, {
         captureSourceId: input.captureSourceId,
         sourceChangeLocked: record.sourceChangeLocked,
@@ -515,9 +686,15 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
       if (result._tag === "Rejected") {
         return yield* result.error;
       }
+      if (record.view.authorizedCaptureSourceId !== input.captureSourceId) {
+        clearFramePayloadBytes(record);
+        record.lastAcceptedFrameSeq = null;
+        record.sourceGeneration = Symbol();
+      }
       record.view = result.nextSession;
       record.sourceChangeLocked = result.sourceChangeLocked;
-      record.lastActivityAtMs = clockNowMs;
+      // Only a delivered frame proves the reserved publisher is still sending.
+      if (!record.publisher) record.lastActivityAtMs = clockNowMs;
       broadcastEvent(input.sessionId, {
         kind: "state",
         session: result.nextSession,
@@ -533,6 +710,7 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     const record = yield* requireRecord(input.sessionId);
     const clockNowMs = yield* managerClock.currentTimeMillis;
     const nowMs = input.nowMs ?? clockNowMs;
+    evaluateLifecycleForRecord(record, clockNowMs);
     const result = applyStreamEvent(record.view, {
       kind: input.kind,
       ...(input.captureSourceId !== undefined ? { captureSourceId: input.captureSourceId } : {}),
@@ -560,7 +738,7 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     }
     record.view = result.nextSession;
     record.sourceChangeLocked = result.sourceChangeLocked;
-    if (result.nextSession.state === "active") {
+    if (!record.publisher && result.nextSession.state === "active") {
       record.lastActivityAtMs = clockNowMs;
     }
     broadcastEvent(input.sessionId, {
@@ -743,7 +921,15 @@ const makeManager = Effect.fn("LiveViewingSessionManager.make")(function* (
     );
 
   return LiveViewingSessionManager.of({
+    onMediaInvalidated: (stop) => {
+      invalidators.add(stop);
+      return () => {
+        invalidators.delete(stop);
+      };
+    },
     startSession,
+    isPublishable,
+    authorizePublisher,
     pushFrame,
     authorizeCaptureSource,
     reportStreamEvent,

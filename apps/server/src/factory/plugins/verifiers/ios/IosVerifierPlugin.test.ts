@@ -27,6 +27,7 @@ import { makeFakeB2Layer } from "../../../b2/fakes/FakeB2Ports.ts";
 import { ArtifactStorePort } from "../../../b2/ports/ArtifactStorePort.ts";
 import { VerdictPort } from "../../../b2/ports/VerdictPort.ts";
 import { B2_TEMPLATE_REFS } from "../../../verification/templates/b2Templates.ts";
+import { evaluateReviewNote, recordedScreenText, type ScreenText } from "../VerifierAssertions.ts";
 import { MINIMAL_PNG_BYTES } from "../web/WebBrowserDriver.ts";
 import {
   IosAccountProvider,
@@ -35,7 +36,13 @@ import {
   makeFakeIosAccountProvider,
   makeLiveIosAccountProvider,
 } from "./IosAccountProvider.ts";
-import { makeFakeIosSimulatorDriver, makeSimctlIosSimulatorDriver } from "./IosSimulatorDriver.ts";
+import {
+  makeFakeIosSimulatorDriver,
+  makeSimctlIosSimulatorDriver,
+  parseAxSnapshotJson,
+  parseWdaSourceTree,
+  type IosSimulatorObservation,
+} from "./IosSimulatorDriver.ts";
 import * as IosVerifierPlugin from "./IosVerifierPlugin.ts";
 import { IOS_VERIFIER_MANIFEST } from "./manifest.ts";
 
@@ -82,7 +89,9 @@ const makeIosCriterion = (id: string, title: string, expectationText: string): C
 
 it("exposes the B2-6 plugin manifest with local simulator capabilities and zero EAS/publication secrets", () => {
   assert.strictEqual(IOS_VERIFIER_MANIFEST.name, "factory.verifier.ios");
-  assert.strictEqual(IOS_VERIFIER_MANIFEST.version, "1.0.0");
+  assert.strictEqual(IOS_VERIFIER_MANIFEST.version, "1.1.0");
+  assert.property(IOS_VERIFIER_MANIFEST.configSchema.properties ?? {}, "sourcePaths");
+  assert.property(IOS_VERIFIER_MANIFEST.configSchema.properties ?? {}, "wdaPort");
   assert.strictEqual(IOS_VERIFIER_MANIFEST.kind, "verifier");
   assert.deepStrictEqual(
     [...IOS_VERIFIER_MANIFEST.capabilities],
@@ -106,17 +115,28 @@ it("computes deterministic ios-sim-build digest from Info.plist and app binary",
     );
     NodeFS.writeFileSync(NodePath.join(appDir, "DemoApp"), Buffer.from("binary-v1"));
 
-    const first = IosVerifierPlugin.computeIosAppBuildIdentity(appDir, "fallback.id");
-    const second = IosVerifierPlugin.computeIosAppBuildIdentity(appDir, "fallback.id");
+    const first = IosVerifierPlugin.computeIosAppBuildIdentity(appDir);
+    const second = IosVerifierPlugin.computeIosAppBuildIdentity(appDir);
     assert.strictEqual(first.buildId, second.buildId);
     assert.match(first.buildId, /^ios-sim-build:[a-f0-9]{24}$/);
     assert.strictEqual(first.bundleId, "com.example.expoblank");
-    assert.strictEqual(first.runtimeVersion, "1.0.0");
+    assert.strictEqual(first.appVersion, "1.0.0");
 
     // Mutating the binary must change buildId deterministically.
     NodeFS.writeFileSync(NodePath.join(appDir, "DemoApp"), Buffer.from("binary-v2"));
-    const third = IosVerifierPlugin.computeIosAppBuildIdentity(appDir, "fallback.id");
+    const third = IosVerifierPlugin.computeIosAppBuildIdentity(appDir);
     assert.notStrictEqual(third.buildId, first.buildId);
+
+    const strings = NodePath.join(appDir, "en.lproj", "Localizable.strings");
+    NodeFS.mkdirSync(NodePath.dirname(strings));
+    NodeFS.writeFileSync(strings, '"save" = "Save";');
+    NodeFS.writeFileSync(NodePath.join(appDir, "Assets.car"), "icons-v1");
+    const original = IosVerifierPlugin.computeIosAppBuildIdentity(appDir);
+    NodeFS.writeFileSync(strings, '"save" = "Save changes";');
+    const renamed = IosVerifierPlugin.computeIosAppBuildIdentity(appDir);
+    NodeFS.writeFileSync(NodePath.join(appDir, "Assets.car"), "icons-v2");
+    const redesigned = IosVerifierPlugin.computeIosAppBuildIdentity(appDir);
+    assert.strictEqual(new Set([original.buildId, renamed.buildId, redesigned.buildId]).size, 3);
   } finally {
     NodeFS.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -145,8 +165,9 @@ it.effect(
         crashReports: [],
         consoleErrors: [],
         layoutIssues: [],
+        foregroundBundleId: "com.example.expoblank",
+        appProcessAlive: true,
         screenshotPng: MINIMAL_PNG_BYTES,
-        assertionsExecuted: 2,
       }),
     });
     const testLayer = IosVerifierPlugin.layer.pipe(
@@ -160,7 +181,7 @@ it.effect(
           appPath: "/workspace/expo-blank/ios/build/App.app",
           bundleId: "com.example.expoblank",
           binaryKind: "ios_simulator_build",
-          runtimeVersion: "1.0.0",
+          appVersion: "1.0.0",
         })),
       ),
     );
@@ -208,7 +229,9 @@ it.effect(
       const decodedA11y = JSON.parse(new TextDecoder().decode(readA11y.bytes)) as {
         readonly binaryKind: string;
         readonly simulatorUdid: string;
+        readonly assertionsExecuted: number;
       };
+      assert.strictEqual(decodedA11y.assertionsExecuted, 2);
       assert.strictEqual(decodedA11y.binaryKind, "ios_simulator_build");
       assert.strictEqual(decodedA11y.simulatorUdid, "SIM-UDID-TEST-42");
 
@@ -231,21 +254,33 @@ it.effect(
       readonly launchUrl?: string;
       readonly failBootWith?: string;
       readonly assertionsExecuted?: number;
+      readonly observedBundle?: string;
+      readonly targetBundle?: string;
+      readonly sessionDevice?: string;
+      readonly observedDevice?: string;
+      readonly screenshotPng?: Uint8Array;
+      readonly mark?: string | null;
+      readonly observedLaunch?: string;
     }) => {
       const fakeB2 = makeFakeB2Layer();
       const fakeSim = makeFakeIosSimulatorDriver({
+        simulatorUdid: opts.sessionDevice ?? "SIM-UDID-1",
         ...(opts.failBootWith !== undefined ? { failBootWith: opts.failBootWith } : {}),
-        inspect: () => ({
-          simulatorUdid: "SIM-UDID-1",
-          bundleId: "com.example.expoblank",
-          launchUrl: null,
+        inspect: (inspection) => ({
+          simulatorUdid: opts.observedDevice ?? opts.sessionDevice ?? "SIM-UDID-1",
+          bundleId: opts.observedBundle ?? inspection.bundleId,
+          launchUrl: opts.observedLaunch ?? inspection.launchUrl,
           activeScreen: "Home",
-          visibleTexts: ["Welcome"],
-          accessibilityTree: [],
+          visibleTexts: ["Welcome", "Old profile"],
+          accessibilityTree: [
+            { role: "staticText", label: "Welcome", enabled: true, visible: true },
+          ],
           crashReports: [],
           consoleErrors: [],
           layoutIssues: [],
-          screenshotPng: MINIMAL_PNG_BYTES,
+          foregroundBundleId: opts.observedBundle ?? inspection.bundleId,
+          appProcessAlive: true,
+          screenshotPng: opts.screenshotPng ?? MINIMAL_PNG_BYTES,
           assertionsExecuted: opts.assertionsExecuted ?? 1,
         }),
       });
@@ -258,9 +293,9 @@ it.effect(
             headRevision: opts.headRevision ?? HEAD_REV,
             buildId: opts.buildId ?? BUILD_ID,
             appPath: "/workspace/expo-blank/ios/build/App.app",
-            bundleId: "com.example.expoblank",
+            bundleId: opts.targetBundle ?? "com.example.expoblank",
             binaryKind: "ios_simulator_build",
-            runtimeVersion: "1.0.0",
+            appVersion: "1.0.0",
           })),
         ),
       );
@@ -285,8 +320,12 @@ it.effect(
           repoPath: TrimmedNonEmptyString.make("/workspace/expo-blank"),
           viewers: [OWNER],
           criteria: [criterion],
+          ...(opts.mark === null
+            ? {}
+            : { marks: [{ markId: "home", note: opts.mark ?? 'Show "Welcome"' }] }),
           preset: {
             ...PUBLIC_EXPO_PRESET,
+            simulatorUdid: TrimmedNonEmptyString.make("SIM-UDID-1"),
             ...(opts.launchUrl !== undefined
               ? { launchUrl: TrimmedNonEmptyString.make(opts.launchUrl) }
               : {}),
@@ -314,9 +353,41 @@ it.effect(
       assert.strictEqual(bootFail.observations[0]?.verdict, "blocked");
       assert.strictEqual(bootFail.observations[0]?.blockedCause, "driver_unavailable");
 
-      const zeroChecks = yield* runScenario({ assertionsExecuted: 0 });
-      assert.strictEqual(zeroChecks.observations[0]?.verdict, "blocked");
-      assert.strictEqual(zeroChecks.observations[0]?.blockedCause, "no_check_executed");
+      for (const assertionsExecuted of [0, 0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+        const invalid = yield* runScenario({ assertionsExecuted });
+        assert.strictEqual(invalid.observations[0]?.verdict, "blocked", String(assertionsExecuted));
+        assert.strictEqual(invalid.observations[0]?.blockedCause, "no_check_executed");
+      }
+      assert.strictEqual((yield* runScenario({ mark: null })).observations[0]?.verdict, "pass");
+      // Without the reviewed screenshot's screen text, a mark the screen already satisfies is not
+      // credited; the criterion waits as not checked rather than reading as a broken build.
+      const uncompared = yield* runScenario({});
+      assert.strictEqual(uncompared.markDispositions?.[0]?.status, "unchecked");
+      assert.include(uncompared.markDispositions?.[0]?.reason ?? "", "reviewed screenshot");
+      assert.strictEqual(uncompared.observations[0]?.verdict, "blocked");
+      assert.strictEqual(uncompared.observations[0]?.blockedCause, "no_check_executed");
+      assert.include(uncompared.observations[0]?.observed ?? "", "screenshot of the current build");
+      for (const mark of ['Show "Old profile"', 'Remove "Old profile"']) {
+        const stale = yield* runScenario({ mark });
+        assert.strictEqual(stale.markDispositions?.[0]?.status, "unchanged", mark);
+        assert.strictEqual(stale.observations[0]?.verdict, "fail", mark);
+      }
+      const partial = yield* runScenario({ screenshotPng: MINIMAL_PNG_BYTES.slice(0, -12) });
+      assert.strictEqual(partial.observations[0]?.blockedCause, "missing_artifact");
+      assert.strictEqual(partial.markDispositions?.[0]?.status, "unchecked");
+      assert.deepStrictEqual(partial.observations[0]?.artifactIds, []);
+      for (const changed of [
+        { observedBundle: "com.example.other" },
+        { targetBundle: "com.example.other" },
+        { sessionDevice: "SIM-UDID-OTHER" },
+        { observedDevice: "SIM-UDID-OTHER" },
+        { observedLaunch: "expoblank://other" },
+      ]) {
+        const wrongApp = (yield* runScenario(changed)).observations[0];
+        assert.strictEqual(wrongApp?.verdict, "blocked");
+        assert.strictEqual(wrongApp?.blockedCause, "build_mismatch");
+        assert.deepStrictEqual(wrongApp?.artifactIds, []);
+      }
     });
   },
 );
@@ -324,6 +395,7 @@ it.effect(
 it.effect("marks criterion fail when simulator crashes or misses expected label", () => {
   const fakeB2 = makeFakeB2Layer();
   const fakeSim = makeFakeIosSimulatorDriver({
+    simulatorUdid: "SIM-UDID-CRASH",
     inspect: () => ({
       simulatorUdid: "SIM-UDID-CRASH",
       bundleId: "com.example.expoblank",
@@ -334,6 +406,8 @@ it.effect("marks criterion fail when simulator crashes or misses expected label"
       crashReports: ["NSInvalidArgumentException: unrecognized selector"],
       consoleErrors: [],
       layoutIssues: [],
+      foregroundBundleId: "com.example.expoblank",
+      appProcessAlive: true,
       screenshotPng: MINIMAL_PNG_BYTES,
       assertionsExecuted: 1,
     }),
@@ -349,7 +423,7 @@ it.effect("marks criterion fail when simulator crashes or misses expected label"
         appPath: "/workspace/expo-blank/ios/build/App.app",
         bundleId: "com.example.expoblank",
         binaryKind: "ios_simulator_build",
-        runtimeVersion: "1.0.0",
+        appVersion: "1.0.0",
       })),
     ),
   );
@@ -405,7 +479,7 @@ it.effect(
       assert.strictEqual(ctx.loginMode, "none");
 
       const criterion = makeIosCriterion("crit:ios:direct", "Direct", "Displays 'Ready'");
-      const result = IosVerifierPlugin.evaluateIosCriterionObservation(criterion, {
+      const textOnly = {
         simulatorUdid: "SIM-1",
         bundleId: "com.example.expoblank",
         launchUrl: null,
@@ -415,10 +489,74 @@ it.effect(
         crashReports: [],
         consoleErrors: [],
         layoutIssues: [],
+        foregroundBundleId: "com.example.expoblank",
+        appProcessAlive: true,
         screenshotPng: MINIMAL_PNG_BYTES,
         assertionsExecuted: 1,
-      });
-      assert.strictEqual(result.verdict, "pass");
+      };
+      const ready = { role: "staticText", label: "Ready", visible: true, enabled: true };
+      for (const accessibilityTree of [[], [{ ...ready, visible: false }]]) {
+        const result = IosVerifierPlugin.evaluateIosCriterionObservation(criterion, {
+          ...textOnly,
+          accessibilityTree,
+        });
+        assert.strictEqual(result.verdict, "blocked");
+        assert.isFalse(result.executed);
+      }
+      assert.strictEqual(
+        IosVerifierPlugin.evaluateIosCriterionObservation(criterion, {
+          ...textOnly,
+          accessibilityTree: [ready],
+        }).verdict,
+        "pass",
+      );
+      const explicitError = IosVerifierPlugin.evaluateIosCriterionObservation(
+        makeIosCriterion("crit:ios:error", "Ready", 'Displays "Ready" and does not show "Error"'),
+        { ...textOnly, visibleTexts: ["Ready", "Error"], accessibilityTree: [ready] },
+      );
+      assert.strictEqual(explicitError.verdict, "fail");
+      const splitError = IosVerifierPlugin.evaluateIosCriterionObservation(
+        makeIosCriterion(
+          "crit:ios:split",
+          "Ready",
+          'Displays "Ready" and does not show "Payment failed"',
+        ),
+        {
+          ...textOnly,
+          accessibilityTree: [ready, { ...ready, label: "Payment\nfailed" }],
+        },
+      );
+      assert.strictEqual(splitError.verdict, "fail");
+
+      // A blank screen still carries the application root, whose label is the app's name.
+      const appName = makeIosCriterion("crit:ios:app-name", "Name", 'Displays "Checkout"');
+      for (const role of ["XCUIElementTypeApplication", "Application", "AXApplication"]) {
+        const root = { role, label: "Checkout", visible: true, enabled: true };
+        const window = { role: "XCUIElementTypeWindow", label: "", visible: true, enabled: true };
+        const blank = { ...textOnly, visibleTexts: ["Checkout"] };
+        const rootOnly = IosVerifierPlugin.evaluateIosCriterionObservation(appName, {
+          ...blank,
+          accessibilityTree: [root, window],
+        });
+        assert.strictEqual(rootOnly.verdict, "blocked", role);
+        assert.strictEqual(rootOnly.blockedCause, "no_check_executed");
+        assert.strictEqual(
+          IosVerifierPlugin.evaluateIosCriterionObservation(appName, {
+            ...blank,
+            accessibilityTree: [root, window, { ...ready, label: "Pay" }],
+          }).verdict,
+          "fail",
+          role,
+        );
+        assert.strictEqual(
+          IosVerifierPlugin.evaluateIosCriterionObservation(appName, {
+            ...blank,
+            accessibilityTree: [root, window, { ...ready, label: "Checkout" }],
+          }).verdict,
+          "pass",
+          role,
+        );
+      }
 
       // S1-05: Negative criterion on empty observation & criterion without quoted tokens yield blocked.
       const negativeCrit = makeIosCriterion(
@@ -436,6 +574,8 @@ it.effect(
         crashReports: [],
         consoleErrors: [],
         layoutIssues: [],
+        foregroundBundleId: "com.example.expoblank",
+        appProcessAlive: true,
         screenshotPng: MINIMAL_PNG_BYTES,
       });
       assert.strictEqual(emptyObsNeg.verdict, "blocked");
@@ -453,6 +593,8 @@ it.effect(
           crashReports: [],
           consoleErrors: [],
           layoutIssues: [],
+          foregroundBundleId: "com.example.expoblank",
+          appProcessAlive: true,
           screenshotPng: MINIMAL_PNG_BYTES,
         },
       );
@@ -502,7 +644,7 @@ it("changes buildId deterministically on JS / Expo / Hermes / EXUpdates resource
       Buffer.from("hermes-v1"),
     );
 
-    const baseline = IosVerifierPlugin.computeIosAppBuildIdentity(appDir, "fallback.id");
+    const baseline = IosVerifierPlugin.computeIosAppBuildIdentity(appDir);
     assert.include(baseline.hashedComponents, "main.jsbundle");
     assert.include(baseline.hashedComponents, "Expo.plist");
     assert.include(baseline.hashedComponents, "app.manifest");
@@ -510,7 +652,7 @@ it("changes buildId deterministically on JS / Expo / Hermes / EXUpdates resource
 
     // Mutate only main.jsbundle (native binary + Info.plist identical).
     NodeFS.writeFileSync(NodePath.join(appDir, "main.jsbundle"), Buffer.from("console.log('v2');"));
-    const afterJsChange = IosVerifierPlugin.computeIosAppBuildIdentity(appDir, "fallback.id");
+    const afterJsChange = IosVerifierPlugin.computeIosAppBuildIdentity(appDir);
     assert.notStrictEqual(afterJsChange.buildId, baseline.buildId);
 
     // Mutate only EXUpdates Hermes bytecode asset.
@@ -518,7 +660,7 @@ it("changes buildId deterministically on JS / Expo / Hermes / EXUpdates resource
       NodePath.join(appDir, "EXUpdates", "bundle.hbc"),
       Buffer.from("hermes-v2"),
     );
-    const afterHermesChange = IosVerifierPlugin.computeIosAppBuildIdentity(appDir, "fallback.id");
+    const afterHermesChange = IosVerifierPlugin.computeIosAppBuildIdentity(appDir);
     assert.notStrictEqual(afterHermesChange.buildId, afterJsChange.buildId);
 
     // Mutate only Expo.plist.
@@ -526,11 +668,13 @@ it("changes buildId deterministically on JS / Expo / Hermes / EXUpdates resource
       NodePath.join(appDir, "Expo.plist"),
       "<plist><dict><key>EXUpdatesURL</key><string>https://u.expo.dev/test</string></dict></plist>",
     );
-    const afterExpoPlistChange = IosVerifierPlugin.computeIosAppBuildIdentity(
-      appDir,
-      "fallback.id",
-    );
+    const afterExpoPlistChange = IosVerifierPlugin.computeIosAppBuildIdentity(appDir);
     assert.notStrictEqual(afterExpoPlistChange.buildId, afterHermesChange.buildId);
+
+    NodeFS.writeFileSync(NodePath.join(tmpDir, "outside.jsbundle"), "external");
+    NodeFS.unlinkSync(NodePath.join(appDir, "main.jsbundle"));
+    NodeFS.symlinkSync("../outside.jsbundle", NodePath.join(appDir, "main.jsbundle"));
+    assert.throws(() => IosVerifierPlugin.computeIosAppBuildIdentity(appDir));
   } finally {
     NodeFS.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -546,15 +690,28 @@ it.effect(
         simulatorUdid: "SIM-UDID-MARKS",
         bundleId: "com.example.expoblank",
         launchUrl: "expoblank://home",
-        activeScreen: "Home",
-        visibleTexts: ["Archive", "Legacy Banner"],
-        accessibilityTree: [
-          { role: "button", label: "Archive", enabled: true, visible: true },
-          { role: "staticText", label: "Legacy Banner", enabled: true, visible: true },
-        ],
+        ...parseWdaSourceTree(
+          JSON.stringify({
+            value: {
+              type: "XCUIElementTypeWindow",
+              label: "Home",
+              children: [
+                { type: "XCUIElementTypeButton", label: "Archive", enabled: true, visible: true },
+                {
+                  type: "XCUIElementTypeStaticText",
+                  label: "Legacy\nBanner",
+                  enabled: true,
+                  visible: true,
+                },
+              ],
+            },
+          }),
+        ),
         crashReports: [],
         consoleErrors: [],
         layoutIssues: [],
+        foregroundBundleId: "com.example.expoblank",
+        appProcessAlive: true,
         screenshotPng: MINIMAL_PNG_BYTES,
         assertionsExecuted: 1,
       }),
@@ -570,7 +727,7 @@ it.effect(
           appPath: "/workspace/expo-blank/ios/build/App.app",
           bundleId: "com.example.expoblank",
           binaryKind: "ios_simulator_build",
-          runtimeVersion: "1.0.0",
+          appVersion: "1.0.0",
         })),
       ),
     );
@@ -618,14 +775,16 @@ it.effect(
             markId: "mark-3",
             note: "Adjust icon spacing slightly",
           },
+          { markId: "mark-4", note: "Button label should read 'Legacy Banner'" },
         ],
       });
 
-      // Criterion passes on its own Expects; marks do not override criterion verdict.
-      assert.strictEqual(output.observations[0]?.verdict, "pass");
+      assert.strictEqual(output.observations[0]?.verdict, "fail");
+      assert.include(output.observations[0]?.observed ?? "", "mark-2");
       assert.isDefined(output.markDispositions);
-      assert.strictEqual(output.markDispositions?.length, 3);
-      assert.strictEqual(output.markDispositions?.[0]?.status, "changed");
+      assert.strictEqual(output.markDispositions?.length, 4);
+      assert.strictEqual(output.markDispositions?.[3]?.status, "unchanged");
+      assert.strictEqual(output.markDispositions?.[0]?.status, "unchecked");
       assert.strictEqual(output.markDispositions?.[1]?.status, "unchanged");
       assert.strictEqual(output.markDispositions?.[2]?.status, "unchecked");
 
@@ -641,10 +800,696 @@ it.effect(
           readonly status: string;
         }>;
       };
-      assert.strictEqual(decoded.markDispositions?.length, 3);
-      assert.strictEqual(decoded.markDispositions?.[0]?.status, "changed");
+      assert.strictEqual(decoded.markDispositions?.length, 4);
+      assert.strictEqual(decoded.markDispositions?.[3]?.status, "unchanged");
+      assert.strictEqual(decoded.markDispositions?.[0]?.status, "unchecked");
       assert.strictEqual(decoded.markDispositions?.[1]?.status, "unchanged");
       assert.strictEqual(decoded.markDispositions?.[2]?.status, "unchecked");
     }).pipe(Effect.provide(testLayer));
   },
 );
+
+it.effect(
+  "compares an iOS review mark with the screen recorded for the reviewed screenshot",
+  () => {
+    const button = (label: string) =>
+      JSON.stringify({
+        value: {
+          type: "XCUIElementTypeApplication",
+          label: "Home",
+          rect: { x: 0, y: 0, width: 400, height: 800 },
+          children: [
+            {
+              type: "XCUIElementTypeButton",
+              label,
+              isVisible: "1",
+              rect: { x: 40, y: 400, width: 120, height: 80 },
+            },
+            {
+              type: "XCUIElementTypeStaticText",
+              label: "Welcome",
+              isVisible: "1",
+              rect: { x: 40, y: 40, width: 200, height: 40 },
+            },
+          ],
+        },
+      });
+    const verifyScreen = (
+      source: string,
+      marks: ReadonlyArray<IosVerifierPlugin.IosAnnotationMark>,
+      frames = true,
+      device: Partial<IosSimulatorObservation> = {},
+    ) => {
+      const fakeB2 = makeFakeB2Layer();
+      const parsed = parseWdaSourceTree(source);
+      const { screenText: _placed, ...unplaced } = parsed;
+      const fakeSim = makeFakeIosSimulatorDriver({
+        simulatorUdid: "SIM-UDID-MARKS",
+        inspect: (inspection) => ({
+          simulatorUdid: "SIM-UDID-MARKS",
+          bundleId: "com.example.expoblank",
+          launchUrl: inspection.launchUrl,
+          ...(frames ? parsed : unplaced),
+          crashReports: [],
+          consoleErrors: [],
+          layoutIssues: [],
+          foregroundBundleId: "com.example.expoblank",
+          appProcessAlive: true,
+          screenshotPng: MINIMAL_PNG_BYTES,
+          assertionsExecuted: 1,
+          ...device,
+        }),
+      });
+      const testLayer = IosVerifierPlugin.layer.pipe(
+        Layer.provideMerge(fakeB2.layer),
+        Layer.provideMerge(fakeSim.layer),
+        Layer.provideMerge(layerFakeIosAccountProvider()),
+        Layer.provideMerge(
+          IosVerifierPlugin.layerFakeIosAppTargetInspector(() => ({
+            headRevision: HEAD_REV,
+            buildId: BUILD_ID,
+            appPath: "/workspace/expo-blank/ios/build/App.app",
+            bundleId: "com.example.expoblank",
+            binaryKind: "ios_simulator_build",
+            appVersion: "1.0.0",
+          })),
+        ),
+      );
+      return Effect.gen(function* () {
+        const verdictPort = yield* VerdictPort;
+        const artifactStore = yield* ArtifactStorePort;
+        const plugin = yield* IosVerifierPlugin.IosVerifierPlugin;
+        const criterion = makeIosCriterion("crit:ios:home", "Home", "Displays 'Welcome'");
+        yield* verdictPort.freezeCriteria({
+          requestId: REQUEST_ID,
+          intentRevision: INTENT_REV,
+          criteria: [criterion],
+        });
+        const output = yield* plugin.verify({
+          requestId: REQUEST_ID,
+          runId: RUN_ID,
+          stepId: STEP_ID,
+          attemptId: ATTEMPT_ID,
+          projectId: PROJECT_ID,
+          intentRevision: INTENT_REV,
+          headRevision: HEAD_REV,
+          buildId: BUILD_ID,
+          repoPath: TrimmedNonEmptyString.make("/workspace/expo-blank"),
+          viewers: [OWNER],
+          criteria: [criterion],
+          preset: PUBLIC_EXPO_PRESET,
+          ...(marks.length ? { marks } : {}),
+        });
+        const artifacts = fakeB2.handles.artifacts.snapshot();
+        const shot = artifacts.find((art) => art.kind === "screenshot");
+        const tree = artifacts.find((art) => art.kind === "accessibility_tree");
+        const recorded =
+          shot && tree
+            ? recordedScreenText(
+                (yield* artifactStore.readBytes(tree.artifactId, OWNER)).bytes,
+                shot.artifactId,
+              )
+            : undefined;
+        return { output, recorded };
+      }).pipe(Effect.provide(testLayer));
+    };
+
+    return Effect.gen(function* () {
+      const reviewed = yield* verifyScreen(button("Submit"), []);
+      const annotatedScreen: ScreenText | undefined = reviewed.recorded;
+      if (!annotatedScreen) throw new Error("The reviewed run recorded no screen text");
+      const onButton = { x: 0.15, y: 0.55, width: 0.2, height: 0.05 };
+      const onWelcome = { x: 0.15, y: 0.07, width: 0.2, height: 0.02 };
+      const rename = (markId: string, region: typeof onButton) => ({
+        markId,
+        note: "Rename button to 'Archive'",
+        region,
+        annotatedScreen,
+      });
+
+      const renamed = yield* verifyScreen(button("Archive"), [
+        rename("on-button", onButton),
+        rename("elsewhere", onWelcome),
+      ]);
+      assert.deepStrictEqual(
+        renamed.output.markDispositions?.map((mark) => mark.status),
+        ["changed", "unchanged"],
+      );
+
+      const untouched = yield* verifyScreen(button("Submit"), [rename("on-button", onButton)]);
+      assert.strictEqual(untouched.output.markDispositions?.[0]?.status, "unchanged");
+      assert.strictEqual(untouched.output.observations[0]?.verdict, "fail");
+
+      const unplaced = yield* verifyScreen(
+        button("Archive"),
+        [rename("on-button", onButton)],
+        false,
+      );
+      assert.strictEqual(unplaced.output.markDispositions?.[0]?.status, "unchecked");
+      assert.include(unplaced.output.markDispositions?.[0]?.reason ?? "", "no screen positions");
+
+      const unread = yield* verifyScreen(button("Archive"), [
+        { markId: "on-button", note: "Rename button to 'Archive'", region: onButton },
+      ]);
+      assert.strictEqual(unread.output.markDispositions?.[0]?.status, "unchecked");
+
+      // A crash fails the run whatever is in front; its marks still need this app on this device.
+      const elsewhere = "WebDriverAgent showed process 777, but the app is process 4321.";
+      for (const [device, reason] of [
+        [{ unboundScreen: elsewhere }, elsewhere],
+        [{ foregroundBundleId: "com.apple.springboard" }, "The app was not shown in front"],
+      ] as const) {
+        const crashed = yield* verifyScreen(
+          button("Archive"),
+          [rename("on-button", onButton)],
+          true,
+          {
+            crashReports: ["App.ips: EXC_CRASH"],
+            ...device,
+          },
+        );
+        assert.strictEqual(crashed.output.observations[0]?.verdict, "fail");
+        assert.strictEqual(crashed.output.markDispositions?.[0]?.status, "unchecked");
+        assert.include(crashed.output.markDispositions?.[0]?.reason ?? "", reason);
+      }
+    });
+  },
+);
+
+// Copied from the hunter's repro (I1-I5); contract-shaped bridge output, not live captures.
+it("never passes iOS on unread values, covered text, identifiers or another app (MB-4/5/6)", () => {
+  const wda = (children: ReadonlyArray<unknown>, root = "MobileApp") =>
+    JSON.stringify({
+      value: {
+        type: "XCUIElementTypeApplication",
+        name: root,
+        label: root,
+        rect: { x: 0, y: 0, width: 390, height: 844 },
+        isEnabled: true,
+        children: [
+          {
+            type: "XCUIElementTypeWindow",
+            rect: { x: 0, y: 0, width: 390, height: 844 },
+            isEnabled: true,
+            children,
+          },
+        ],
+      },
+    });
+  const text = (label: string | null, extra: Record<string, unknown> = {}) => ({
+    type: "XCUIElementTypeStaticText",
+    name: label,
+    label,
+    rect: { x: 20, y: 300, width: 300, height: 20 },
+    isEnabled: true,
+    ...extra,
+  });
+  const observe = (
+    parsed: ReturnType<typeof parseWdaSourceTree>,
+    device: Partial<IosSimulatorObservation> = {},
+  ): IosSimulatorObservation => ({
+    simulatorUdid: "SIM-1",
+    bundleId: "com.example.mobileapp",
+    launchUrl: null,
+    activeScreen: parsed.activeScreen,
+    visibleTexts: parsed.visibleTexts,
+    accessibilityTree: parsed.accessibilityTree,
+    crashReports: [],
+    consoleErrors: parsed.consoleErrors,
+    layoutIssues: parsed.layoutIssues,
+    screenshotPng: MINIMAL_PNG_BYTES,
+    foregroundBundleId: "com.example.mobileapp",
+    appProcessAlive: true,
+    ...device,
+  });
+  const evaluate = (expectation: string, observation: IosSimulatorObservation) =>
+    IosVerifierPlugin.evaluateIosCriterionObservation(
+      makeIosCriterion("crit:ios:shapes", "Shapes", expectation),
+      observation,
+    );
+  const saved = parseWdaSourceTree(wda([text("Saved")]));
+  const offDevice = evaluate(
+    "The screen displays 'Saved'.",
+    observe(saved, { unboundScreen: "WebDriverAgent showed process 777." }),
+  );
+  assert.strictEqual(offDevice.verdict, "blocked");
+  assert.strictEqual(offDevice.observedSummary, "WebDriverAgent showed process 777.");
+
+  // I1/I2: neither WebDriverAgent nor an agent-device snapshot reads console output.
+  const agentDevice = parseAxSnapshotJson(
+    JSON.stringify({
+      nodes: [
+        {
+          index: 0,
+          role: "Application",
+          label: "MobileApp",
+          rect: { x: 0, y: 0, width: 390, height: 844 },
+        },
+        {
+          index: 1,
+          parentIndex: 0,
+          role: "StaticText",
+          label: "Saved",
+          rect: { x: 20, y: 100, width: 100, height: 20 },
+        },
+      ],
+    }),
+  );
+  for (const [name, parsed] of [
+    ["I1 wda", saved],
+    ["I2 agent-device", agentDevice],
+  ] as const) {
+    assert.isNull(parsed.consoleErrors, name);
+    assert.isNull(parsed.layoutIssues, name);
+    const health = evaluate(
+      "The screen displays 'Saved' with zero console errors.",
+      observe(parsed),
+    );
+    assert.strictEqual(health.verdict, "blocked", `${name}: ${health.observedSummary}`);
+    assert.include(health.observedSummary, "console errors could not be read");
+    const plain = evaluate("The screen displays 'Saved'.", observe(parsed));
+    assert.strictEqual(plain.verdict, "pass", plain.observedSummary);
+    assert.notInclude(plain.observedSummary, "0 crashes/console/layout issues");
+    assert.include(
+      plain.observedSummary,
+      "Not read on this run, so not checked: console errors, layout issues.",
+    );
+  }
+  const crashes = evaluate(
+    "The screen displays 'Saved' with zero crashes.",
+    observe(saved, { crashReports: null }),
+  );
+  assert.strictEqual(crashes.verdict, "blocked", crashes.observedSummary);
+  const readClean = evaluate(
+    "The screen displays 'Saved' with zero console errors.",
+    observe(saved, { consoleErrors: [] }),
+  );
+  assert.strictEqual(readClean.verdict, "pass", readClean.observedSummary);
+
+  // I3: text under a modal sheet is in the tree but covered.
+  const sheet = parseWdaSourceTree(
+    wda([
+      {
+        type: "XCUIElementTypeOther",
+        rect: { x: 0, y: 0, width: 390, height: 844 },
+        children: [text("Order placed")],
+      },
+      {
+        type: "XCUIElementTypeSheet",
+        label: "Payment failed",
+        rect: { x: 0, y: 0, width: 390, height: 844 },
+        children: [text("Payment failed")],
+      },
+    ]),
+  );
+  assert.strictEqual(
+    evaluate("The screen displays 'Order placed'.", observe(sheet)).verdict,
+    "fail",
+  );
+  assert.strictEqual(
+    evaluate("The screen displays 'Payment failed'.", observe(sheet)).verdict,
+    "pass",
+  );
+  // Covered or non-hittable text reported by the bridge is not displayed either.
+  for (const flags of [{ isHittable: false }, { hittable: "0" }, { coveredBy: "AlertView" }]) {
+    const hidden = parseWdaSourceTree(
+      wda([
+        text("Order placed", flags),
+        text("Ready", { rect: { x: 20, y: 400, width: 100, height: 20 } }),
+      ]),
+    );
+    assert.strictEqual(
+      evaluate("The screen displays 'Order placed'.", observe(hidden)).verdict,
+      "fail",
+      JSON.stringify(flags),
+    );
+  }
+
+  // I5: an identifier (WDA `name` with no label, an RN testID) is never displayed text.
+  const testId = parseWdaSourceTree(
+    wda([
+      {
+        type: "XCUIElementTypeOther",
+        rawIdentifier: "WelcomeScreen",
+        name: "WelcomeScreen",
+        label: null,
+        value: null,
+        rect: { x: 0, y: 0, width: 390, height: 844 },
+        children: [text("Something went wrong")],
+      },
+    ]),
+  );
+  assert.notInclude(testId.visibleTexts, "WelcomeScreen");
+  assert.strictEqual(
+    testId.accessibilityTree.find((node) => node.testId === "WelcomeScreen")?.label,
+    "",
+  );
+  assert.strictEqual(evaluate("The screen contains 'Welcome'.", observe(testId)).verdict, "fail");
+
+  // I4: a crash at launch leaves the home screen in front, with the app's icon labelled.
+  const home = parseWdaSourceTree(
+    JSON.stringify({
+      value: {
+        type: "XCUIElementTypeApplication",
+        name: "SpringBoard",
+        label: " ",
+        rect: { x: 0, y: 0, width: 390, height: 844 },
+        children: [
+          {
+            type: "XCUIElementTypeIcon",
+            name: "MobileApp",
+            label: "MobileApp",
+            rect: { x: 20, y: 100, width: 64, height: 64 },
+          },
+        ],
+      },
+    }),
+  );
+  const springboard = evaluate(
+    "The screen displays 'MobileApp'.",
+    observe(home, { foregroundBundleId: "com.apple.springboard" }),
+  );
+  assert.strictEqual(springboard.verdict, "blocked", springboard.observedSummary);
+  assert.include(springboard.observedSummary, "com.apple.springboard was in front");
+  const exited = evaluate(
+    "The screen displays 'MobileApp'.",
+    observe(home, { foregroundBundleId: "com.apple.springboard", appProcessAlive: false }),
+  );
+  assert.strictEqual(exited.verdict, "fail");
+  assert.include(exited.observedSummary, "exited after launch");
+  const { foregroundBundleId: _front, ...noFront } = observe(saved);
+  for (const unknown of [observe(saved, { foregroundBundleId: null }), noFront]) {
+    const unread = evaluate("The screen displays 'Saved'.", unknown);
+    assert.strictEqual(unread.verdict, "blocked");
+    assert.include(unread.observedSummary, "Which app was in front could not be read");
+  }
+  const notAlive = evaluate(
+    "The screen displays 'Saved'.",
+    observe(saved, { appProcessAlive: null }),
+  );
+  assert.strictEqual(notAlive.verdict, "pass", notAlive.observedSummary);
+  assert.include(notAlive.observedSummary, "whether the app was running");
+});
+
+// A bplist00 dictionary of ASCII strings, laid out as plutil writes one.
+const binaryPlist = (entries: Record<string, string>) => {
+  const strings = Object.entries(entries).flat();
+  const objects = [
+    Buffer.from([
+      0xd0 | (strings.length / 2),
+      ...strings.map((_, index) => index + 1).filter((ref) => ref % 2 === 1),
+      ...strings.map((_, index) => index + 1).filter((ref) => ref % 2 === 0),
+    ]),
+    ...strings.map((text) =>
+      Buffer.concat([
+        Buffer.from(text.length < 15 ? [0x50 | text.length] : [0x5f, 0x10, text.length]),
+        Buffer.from(text, "ascii"),
+      ]),
+    ),
+  ];
+  const offsets: Array<number> = [];
+  let at = 8;
+  for (const object of objects) {
+    offsets.push(at);
+    at += object.length;
+  }
+  const table = Buffer.alloc(2 * offsets.length);
+  offsets.forEach((offset, index) => table.writeUInt16BE(offset, 2 * index));
+  const trailer = Buffer.alloc(32);
+  trailer[6] = 2;
+  trailer[7] = 1;
+  trailer.writeBigUInt64BE(BigInt(objects.length), 8);
+  trailer.writeBigUInt64BE(0n, 16);
+  trailer.writeBigUInt64BE(BigInt(at), 24);
+  return Buffer.concat([Buffer.from("bplist00"), ...objects, table, trailer]);
+};
+
+it("reads the bundle id from the built .app, binary plist included, never from the preset (MB-5)", () => {
+  const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ios-app-plist-"));
+  const appDir = NodePath.join(tmpDir, "App.app");
+  const identity = (plist: Buffer | string) => {
+    NodeFS.writeFileSync(NodePath.join(appDir, "Info.plist"), plist);
+    return IosVerifierPlugin.computeIosAppBuildIdentity(appDir);
+  };
+  try {
+    NodeFS.mkdirSync(appDir, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(appDir, "App"), "binary");
+    const binary = identity(
+      binaryPlist({
+        CFBundleIdentifier: "com.example.binaryplist",
+        CFBundleExecutable: "App",
+        CFBundleShortVersionString: "2.3.4",
+      }),
+    );
+    assert.strictEqual(binary.bundleId, "com.example.binaryplist");
+    assert.strictEqual(binary.appVersion, "2.3.4");
+    assert.strictEqual(
+      identity(
+        `<plist><dict><key>CFBundleExecutable</key><string>App</string><key>CFBundleIdentifier</key><string>com.example.x&amp;y</string></dict></plist>`,
+      ).bundleId,
+      "com.example.x&y",
+    );
+    for (const [name, plist] of [
+      ["no bundle id", binaryPlist({ CFBundleExecutable: "App" })],
+      ["not a plist", "garbage"],
+      [
+        "truncated binary plist",
+        binaryPlist({ CFBundleIdentifier: "com.example.cut" }).subarray(0, 20),
+      ],
+    ] as const) {
+      assert.isNull(identity(plist).bundleId, name);
+    }
+    // The executable a binary plist names must be in the bundle, as for XML.
+    assert.throws(() =>
+      identity(binaryPlist({ CFBundleIdentifier: "com.example.a", CFBundleExecutable: "Missing" })),
+    );
+  } finally {
+    NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+// O2/O3/O7/O8 from the review lane: WDA reports no hit-test, and RN draws overlays as plain views.
+it("never reads text under a later overlay or window as displayed (MB-6 residual)", () => {
+  const R = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
+  const text = (label: string, rect = R(20, 300, 300, 20)) => ({
+    type: "XCUIElementTypeStaticText",
+    label,
+    rect,
+  });
+  const app = (...windows: ReadonlyArray<ReadonlyArray<unknown>>) =>
+    JSON.stringify({
+      value: {
+        type: "XCUIElementTypeApplication",
+        label: "MobileApp",
+        rect: R(0, 0, 390, 844),
+        children: windows.map((children) => ({
+          type: "XCUIElementTypeWindow",
+          rect: R(0, 0, 390, 844),
+          children,
+        })),
+      },
+    });
+  const evaluate = (expectation: string, parsed: ReturnType<typeof parseWdaSourceTree>) =>
+    IosVerifierPlugin.evaluateIosCriterionObservation(
+      makeIosCriterion("crit:ios:overlay", "Overlay", expectation),
+      {
+        simulatorUdid: "SIM-1",
+        bundleId: "com.example.mobileapp",
+        launchUrl: null,
+        activeScreen: parsed.activeScreen,
+        visibleTexts: parsed.visibleTexts,
+        accessibilityTree: parsed.accessibilityTree,
+        crashReports: [],
+        consoleErrors: [],
+        layoutIssues: [],
+        screenshotPng: MINIMAL_PNG_BYTES,
+        foregroundBundleId: "com.example.mobileapp",
+        appProcessAlive: true,
+      },
+    );
+  const order = "The screen displays 'Order placed'.";
+  const overlay = {
+    type: "XCUIElementTypeOther",
+    rect: R(0, 0, 390, 844),
+    children: [text("Payment failed", R(20, 400, 300, 20))],
+  };
+
+  for (const [name, parsed] of [
+    ["O2 overlay view", parseWdaSourceTree(app([text("Order placed"), overlay]))],
+    ["O3 second window", parseWdaSourceTree(app([text("Order placed")], [overlay]))],
+  ] as const) {
+    const result = evaluate(order, parsed);
+    assert.strictEqual(result.verdict, "blocked", `${name}: ${result.observedSummary}`);
+    assert.include(result.observedSummary, "under another view", name);
+    assert.strictEqual(
+      evaluate("The screen displays 'Payment failed'.", parsed).verdict,
+      "pass",
+      name,
+    );
+  }
+  // E2: a later view the size of the screen covers even with nothing in it. E1: so does a later
+  // sheet whose top edge only cuts through the text.
+  for (const later of [
+    { type: "XCUIElementTypeOther", rect: R(0, 0, 390, 844), children: [] },
+    {
+      type: "XCUIElementTypeOther",
+      rect: R(0, 305, 390, 539),
+      children: [text("Payment failed", R(20, 400, 300, 20))],
+    },
+  ]) {
+    const result = evaluate(order, parseWdaSourceTree(app([text("Order placed"), later])));
+    assert.strictEqual(result.verdict, "blocked", result.observedSummary);
+    assert.include(result.observedSummary, "under another view");
+  }
+  // A later view beside the text leaves it displayed.
+  const bar = {
+    type: "XCUIElementTypeOther",
+    rect: R(0, 760, 390, 84),
+    children: [text("Home", R(20, 780, 80, 20))],
+  };
+  const beside = evaluate(order, parseWdaSourceTree(app([text("Order placed"), bar])));
+  assert.strictEqual(beside.verdict, "pass", beside.observedSummary);
+
+  // O7/O8: under an alert, text with no position is never displayed either.
+  const agent = (nodes: ReadonlyArray<unknown>) =>
+    evaluate(order, parseAxSnapshotJson(JSON.stringify({ nodes })));
+  const root = { index: 0, role: "Application", label: "MobileApp", rect: R(0, 0, 390, 844) };
+  const alert = {
+    index: 9,
+    parentIndex: 0,
+    role: "Alert",
+    label: "Payment failed",
+    rect: R(0, 0, 390, 844),
+  };
+  assert.notStrictEqual(
+    agent([root, { index: 1, parentIndex: 0, role: "StaticText", label: "Order placed" }, alert])
+      .verdict,
+    "pass",
+  );
+  assert.strictEqual(
+    agent([
+      root,
+      { index: 1, parentIndex: 0, role: "Other", rect: R(0, 0, 390, 844) },
+      { index: 2, parentIndex: 1, role: "StaticText", label: "Order placed" },
+      { ...alert, role: "Sheet" },
+    ]).verdict,
+    "fail",
+  );
+});
+
+it("says which crash window was read, and never passes 'zero crashes' without liveness (H3, D2, P3)", () => {
+  const observation = (extra: Partial<IosSimulatorObservation> = {}): IosSimulatorObservation => ({
+    simulatorUdid: "SIM-1",
+    bundleId: "com.example.mobileapp",
+    launchUrl: null,
+    activeScreen: "Home",
+    visibleTexts: ["Saved"],
+    accessibilityTree: [{ role: "StaticText", label: "Saved", visible: true, enabled: true }],
+    crashReports: [],
+    consoleErrors: [],
+    layoutIssues: [],
+    screenshotPng: MINIMAL_PNG_BYTES,
+    foregroundBundleId: "com.example.mobileapp",
+    appProcessAlive: true,
+    ...extra,
+  });
+  const evaluate = (expectation: string, extra?: Partial<IosSimulatorObservation>) =>
+    IosVerifierPlugin.evaluateIosCriterionObservation(
+      makeIosCriterion("crit:ios:window", "Window", expectation),
+      observation(extra),
+    );
+  const zeroCrashes = "The screen displays 'Saved' with zero crashes.";
+  const unreadLiveness = evaluate(zeroCrashes, { appProcessAlive: null });
+  assert.strictEqual(unreadLiveness.verdict, "blocked", unreadLiveness.observedSummary);
+  assert.include(unreadLiveness.observedSummary, "whether the app was running could not be read");
+  assert.strictEqual(evaluate(zeroCrashes).verdict, "pass");
+
+  const settled = evaluate("The screen displays 'Saved'.", { crashSettleMs: 2_000 });
+  assert.include(
+    settled.observedSummary,
+    "no crash report from launch until 2 s after the screen was read",
+  );
+  assert.notInclude(settled.observedSummary, "none found");
+  assert.include(
+    evaluate("The screen displays 'Saved'.").observedSummary,
+    "no crash report from launch until the screen was read",
+  );
+
+  // Only Info.plist's own keys count, never one repeated inside a nested dictionary.
+  const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ios-nested-plist-"));
+  try {
+    const appDir = NodePath.join(tmpDir, "App.app");
+    NodeFS.mkdirSync(appDir);
+    NodeFS.writeFileSync(NodePath.join(appDir, "App"), "binary");
+    NodeFS.writeFileSync(
+      NodePath.join(appDir, "Info.plist"),
+      `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>App</string><key>CFBundleIdentifier</key><string>com.other.app</string><key>Extra</key><dict><key>Inner</key><dict><key>CFBundleIdentifier</key><string>com.example.mobileapp</string></dict></dict><key>List</key><array><dict><key>CFBundleIdentifier</key><string>com.example.mobileapp</string></dict></array></dict></plist>`,
+    );
+    assert.strictEqual(
+      IosVerifierPlugin.computeIosAppBuildIdentity(appDir).bundleId,
+      "com.other.app",
+    );
+  } finally {
+    NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+it("never credits a removal on another screen, unless the review's own renames identify it (MB-7)", () => {
+  const box = (text: string, y: number) => ({ text, x: 10, y, width: 200, height: 20 });
+  const reviewed: ScreenText = {
+    width: 400,
+    height: 800,
+    boxes: [box("Checkout", 40), box("Promo ends today", 100), box("Pay now", 600)],
+  };
+  const region = { x: 0.05, y: 0.12, width: 0.6, height: 0.04 };
+  const evaluate = (
+    boxes: ReadonlyArray<ReturnType<typeof box>>,
+    siblings: ReadonlyArray<string> = [],
+  ) =>
+    evaluateReviewNote(
+      'Remove "Promo ends today"',
+      boxes.map((b) => b.text).join(" "),
+      [],
+      [],
+      { region, annotated: reviewed, current: { ...reviewed, boxes } },
+      siblings.map((note) => ({ note })),
+    );
+  const renames = ['Rename "Pay now" to "Pay securely"', 'Change "Checkout" to "Basket"'];
+
+  assert.strictEqual(evaluate([box("Checkout", 40), box("Pay now", 600)]).status, "changed");
+  assert.strictEqual(
+    evaluate([box("Checkout", 40), box("Pay securely", 600)], renames).status,
+    "changed",
+  );
+  // A label rename names no old text; it is what the reviewed screen showed under that mark.
+  const relabel = (siblingRegion: { x: number; y: number; width: number; height: number }) =>
+    evaluateReviewNote(
+      'Remove "Promo ends today"',
+      "Pay securely",
+      [],
+      [],
+      { region, annotated: reviewed, current: { ...reviewed, boxes: [box("Pay securely", 600)] } },
+      [{ note: 'Rename button to "Pay securely"', region: siblingRegion }],
+    ).status;
+  assert.strictEqual(relabel({ x: 0, y: 595 / 800, width: 0.6, height: 30 / 800 }), "changed");
+  assert.strictEqual(relabel({ x: 0, y: 300 / 800, width: 0.6, height: 30 / 800 }), "unchecked");
+  // Every other text renamed as the review asked: still the reviewed screen.
+  assert.strictEqual(
+    evaluate([box("Basket", 40), box("Pay securely", 600)], renames).status,
+    "changed",
+  );
+
+  for (const boxes of [
+    [box("Settings", 40), box("Sign out", 600)],
+    [box("9:41", 5)],
+    // A sibling's new label, but not where it came from.
+    [box("Pay securely", 600)],
+  ]) {
+    const result = evaluate(boxes, ['Change "Help" to "Pay securely"']);
+    assert.strictEqual(result.status, "unchecked", JSON.stringify(boxes));
+    assert.strictEqual(
+      result.reason,
+      'Nothing else from the reviewed screen is visible, so "Promo ends today" may be missing only because another screen is showing.',
+    );
+  }
+});

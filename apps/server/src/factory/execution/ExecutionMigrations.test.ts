@@ -1,9 +1,17 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Reopen a disposable SQLite ledger on separate connections.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as Ledger from "./ExecutionLedgerStore.ts";
 import {
   FACTORY_EXECUTION_MIGRATIONS_TABLE,
   hasPendingFactoryExecutionMigrations,
@@ -12,7 +20,145 @@ import {
 
 describe("ExecutionMigrations", () => {
   it.effect(
-    "applies all 6 execution migrations cleanly and stays read-only safe under PRAGMA query_only = ON",
+    "reopens v8 without choosing between duplicate run owners or dropping a crashed claim",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* Effect.acquireRelease(
+          Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "factory-ledger-"))),
+          (path) => Effect.sync(() => NodeFS.rmSync(path, { recursive: true, force: true })),
+        );
+        const connection = () =>
+          NodeSqliteClient.layer({ filename: NodePath.join(dir, "ledger.sqlite") });
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* runFactoryExecutionMigrations();
+          yield* sql`ALTER TABLE factory_candidate_job_history DROP COLUMN presets_json`;
+          yield* sql`ALTER TABLE factory_execution_correlations DROP COLUMN review_requirement`;
+          yield* sql`ALTER TABLE factory_execution_correlations DROP COLUMN required_approvals`;
+          yield* sql`ALTER TABLE factory_revert_operations DROP COLUMN check_skipped_by`;
+          yield* sql`ALTER TABLE factory_revert_operations DROP COLUMN check_skipped_at_ms`;
+          yield* sql`ALTER TABLE factory_revert_operations DROP COLUMN check_skipped_reason`;
+          yield* sql`DROP TRIGGER factory_candidate_job_rerun_requires_history`;
+          yield* sql`DROP TABLE factory_candidate_job_history`;
+          yield* sql`DROP TABLE factory_dispatch_resolutions`;
+          yield* sql`ALTER TABLE factory_execution_correlations DROP COLUMN pr_host`;
+          yield* sql`ALTER TABLE factory_execution_correlations DROP COLUMN pr_decision_id`;
+          yield* sql`ALTER TABLE factory_dispatch_outbox DROP COLUMN provider_instance_id`;
+          yield* sql`ALTER TABLE factory_execution_correlations DROP COLUMN repair_head_sha`;
+          yield* sql`ALTER TABLE factory_execution_correlations DROP COLUMN repair_reason`;
+          yield* sql`ALTER TABLE factory_execution_correlations DROP COLUMN pending_merge_method`;
+          yield* sql`ALTER TABLE factory_execution_correlations DROP COLUMN pending_merge_base_sha`;
+          yield* sql`DROP INDEX factory_dispatch_by_receipt`;
+          yield* sql`ALTER TABLE factory_revert_operations DROP COLUMN revert_merge_method`;
+          yield* sql`ALTER TABLE factory_revert_operations DROP COLUMN revert_merge_sha`;
+          yield* sql`ALTER TABLE factory_revert_operations DROP COLUMN revert_merge_base_sha`;
+          yield* sql`ALTER TABLE factory_execution_correlations DROP COLUMN landed_tree_sha`;
+          yield* sql`ALTER TABLE factory_execution_correlations DROP COLUMN landed_base_sha`;
+          yield* sql`ALTER TABLE factory_dispatch_outbox DROP COLUMN tariff_json`;
+          yield* sql`ALTER TABLE factory_execution_correlations DROP COLUMN pending_delivery`;
+          yield* sql`DROP TRIGGER factory_run_owner_insert`;
+          yield* sql`DROP TRIGGER factory_run_owner_update`;
+          yield* sql`DROP TABLE factory_member_settings`;
+          yield* sql`DROP TABLE factory_member_cap_history`;
+          yield* sql`DROP INDEX factory_dispatch_by_member`;
+          yield* sql`ALTER TABLE factory_dispatch_outbox DROP COLUMN billing_actor_id`;
+          yield* sql`DELETE FROM factory_execution_sql_migrations WHERE migration_id>=9`;
+          yield* sql`INSERT INTO factory_execution_correlations
+          (correlation_id,project_id,request_id,interpreted_run_id,created_at_ms,updated_at_ms)
+          VALUES ('a','p','r','run',1,1),('b','q','s','run',1,1),('c','p','t','active',1,1)`;
+          yield* sql`INSERT INTO factory_approval_wakeups
+          (wakeup_id,decision_id,correlation_id,interpreted_run_id,gate_id,intent_revision,status,claimed_by,claimed_at_ms,attempt_count,created_at_ms)
+          VALUES ('wk','decision','c','active','gate',0,'claimed','old',1,1,1)`;
+        }).pipe(Effect.provide(connection()));
+        yield* Effect.gen(function* () {
+          assert.deepStrictEqual(yield* runFactoryExecutionMigrations(), [
+            [9, "RunOwnership"],
+            [10, "MemberSettings"],
+            [11, "PendingDelivery"],
+            [12, "DispatchTariff"],
+            [13, "LandedHistory"],
+            [14, "RevertHistory"],
+            [15, "DispatchReceipt"],
+            [16, "PendingMerge"],
+            [17, "PrRepair"],
+            [18, "DispatchProvider"],
+            [19, "PrDecision"],
+            [20, "PrHost"],
+            [21, "DispatchResolutions"],
+            [22, "CandidateJobHistory"],
+            [23, "RevertCheckSkip"],
+            [24, "PrReviewRequirement"],
+            [25, "CandidateJobHistoryPresets"],
+            [26, "ApprovalWakeupCancelled"],
+          ]);
+          // Migration 26 rebuilds the wakeups table to allow 'cancelled': every column survives.
+          const sql = yield* SqlClient.SqlClient;
+          assert.deepStrictEqual(yield* sql`SELECT * FROM factory_approval_wakeups`, [
+            {
+              wakeup_id: "wk",
+              decision_id: "decision",
+              correlation_id: "c",
+              interpreted_run_id: "active",
+              gate_id: "gate",
+              intent_revision: 0,
+              status: "claimed",
+              claimed_by: "old",
+              claimed_at_ms: 1,
+              completed_at_ms: null,
+              created_at_ms: 1,
+              attempt_count: 1,
+              last_error: null,
+            },
+          ]);
+          assert.lengthOf(
+            yield* sql`SELECT 1 FROM sqlite_master
+              WHERE type='index' AND name='factory_approval_wakeups_by_status'`,
+            1,
+          );
+          yield* sql`INSERT INTO factory_approval_wakeups
+            (wakeup_id,decision_id,correlation_id,interpreted_run_id,gate_id,intent_revision,status,created_at_ms)
+            VALUES ('wk-cancelled','decision-2','c','active','gate',0,'cancelled',1)`;
+          yield* sql`DELETE FROM factory_approval_wakeups WHERE wakeup_id='wk-cancelled'`;
+          const store = yield* Ledger.ExecutionLedgerStore;
+          const ambiguous = yield* Effect.flip(store.getCorrelationByInterpretedRun("run"));
+          assert.strictEqual(ambiguous.reason, "conflict");
+          assert.strictEqual(
+            Option.getOrThrow(yield* store.getCorrelationByRequest("s")).projectId,
+            "q",
+          );
+          yield* store.updateCorrelation("b", { interpretedRunId: null });
+          assert.strictEqual(
+            Option.getOrThrow(yield* store.getCorrelationByInterpretedRun("run")).requestId,
+            "r",
+          );
+          assert.isTrue(
+            Exit.isFailure(
+              yield* Effect.exit(store.updateCorrelation("b", { interpretedRunId: "run" })),
+            ),
+          );
+          const [claim] = yield* store.claimPendingWakeups({
+            projectId: "p",
+            claimerId: "new",
+            nowMs: 70000,
+          });
+          assert.strictEqual(claim?.attemptCount, 2);
+          assert.strictEqual(
+            (yield* Effect.flip(store.failWakeup({ wakeupId: "wk", claimerId: "old" }))).reason,
+            "conflict",
+          );
+          const done = yield* store.completeWakeup({
+            wakeupId: "wk",
+            claimerId: "new",
+            nowMs: 71000,
+          });
+          assert.strictEqual(done.status, "completed");
+          assert.isNull(done.lastError);
+        }).pipe(Effect.provide(Ledger.layer.pipe(Layer.provideMerge(connection()))));
+      }),
+  );
+
+  it.effect(
+    "applies all execution migrations cleanly and stays read-only safe under PRAGMA query_only = ON",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -26,6 +172,26 @@ describe("ExecutionMigrations", () => {
           [4, "ApprovalWakeups"],
           [5, "RevertOperations"],
           [6, "CorrelationRepoBindingAndWakeupAttempts"],
+          [7, "DispatchRecovery"],
+          [8, "CandidateJobs"],
+          [9, "RunOwnership"],
+          [10, "MemberSettings"],
+          [11, "PendingDelivery"],
+          [12, "DispatchTariff"],
+          [13, "LandedHistory"],
+          [14, "RevertHistory"],
+          [15, "DispatchReceipt"],
+          [16, "PendingMerge"],
+          [17, "PrRepair"],
+          [18, "DispatchProvider"],
+          [19, "PrDecision"],
+          [20, "PrHost"],
+          [21, "DispatchResolutions"],
+          [22, "CandidateJobHistory"],
+          [23, "RevertCheckSkip"],
+          [24, "PrReviewRequirement"],
+          [25, "CandidateJobHistoryPresets"],
+          [26, "ApprovalWakeupCancelled"],
         ]);
         assert.isFalse(yield* hasPendingFactoryExecutionMigrations());
 
@@ -43,10 +209,15 @@ describe("ExecutionMigrations", () => {
           tables.map((t) => t.name),
           [
             "factory_approval_wakeups",
+            "factory_candidate_job_history",
+            "factory_candidate_jobs",
             "factory_candidate_manifests",
             "factory_dispatch_outbox",
+            "factory_dispatch_resolutions",
             "factory_execution_correlations",
             "factory_execution_sql_migrations",
+            "factory_member_cap_history",
+            "factory_member_settings",
             "factory_revert_operations",
           ],
         );
@@ -96,6 +267,13 @@ describe("ExecutionMigrations", () => {
             'build-1', 'digest-1', '["src/a.ts"]', 'committed', 1000
           )
         `;
+        yield* sql`UPDATE factory_execution_correlations SET intent_revision = 2 WHERE correlation_id = 'corr-1'`;
+        const jobs =
+          yield* sql`SELECT candidate_id, status, intent_revision FROM factory_candidate_jobs`;
+        assert.deepStrictEqual(
+          jobs.map((row) => ({ ...row })),
+          [{ candidate_id: "cand-1", status: "pending", intent_revision: 0 }],
+        );
         const updateCand = yield* Effect.exit(sql`
           UPDATE factory_candidate_manifests SET head_sha = 'tampered' WHERE candidate_id = 'cand-1'
         `);

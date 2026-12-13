@@ -117,3 +117,57 @@ it.effect(
       assert.strictEqual(badToolPath.reason, "invalid_config");
     }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect(
+  "requires a fresh project binding after a permission change, even after repeat registration",
+  () =>
+    Effect.gen(function* () {
+      const host = yield* PluginHostPort;
+      yield* host.registerPlugin(webManifest);
+      const original = yield* host.bindProject({
+        projectId: PROJECT_ID,
+        pluginName: webManifest.name,
+        config: { targetUrl: "local" },
+        updatedAtMs: 4_000_000_000_000,
+      });
+      const upgraded = {
+        ...webManifest,
+        version: TrimmedNonEmptyString.make("2"),
+        capabilities: [...webManifest.capabilities, TrimmedNonEmptyString.make("evidence.write")],
+      };
+      yield* host.registerPlugin(upgraded);
+      yield* host.registerPlugin(upgraded);
+      assert.isFalse(yield* host.isEnabled(PROJECT_ID, webManifest.name));
+      const stale = Option.getOrThrow(yield* host.getBinding(PROJECT_ID, webManifest.name));
+      assert.isAbove(stale.updatedAtMs, original.updatedAtMs);
+      assert.match(
+        (yield* Effect.flip(host.setEnabled(PROJECT_ID, webManifest.name, true))).message,
+        /save/i,
+      );
+      yield* host.bindProject({
+        projectId: PROJECT_ID,
+        pluginName: webManifest.name,
+        config: original.config,
+      });
+      assert.isTrue(yield* host.isEnabled(PROJECT_ID, webManifest.name));
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("rejects ambiguous grants and malformed nested patterns before storing a manifest", () =>
+  Effect.gen(function* () {
+    const host = yield* PluginHostPort;
+    for (const manifest of [
+      { ...webManifest, capabilities: [...webManifest.capabilities, ...webManifest.capabilities] },
+      {
+        ...webManifest,
+        configSchema: { type: "object", properties: { url: { type: "string", pattern: "[" } } },
+      },
+    ]) {
+      assert.strictEqual(
+        (yield* Effect.flip(host.registerPlugin(manifest))).reason,
+        "invalid_manifest",
+      );
+    }
+    assert.isEmpty(yield* host.listPlugins());
+  }).pipe(Effect.provide(testLayer)),
+);

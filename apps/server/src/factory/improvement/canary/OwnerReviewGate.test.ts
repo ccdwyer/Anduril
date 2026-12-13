@@ -298,6 +298,27 @@ describe("OwnerReviewGate (F-8)", () => {
         assert.strictEqual(auditEvents.length, 1);
         assert.strictEqual(auditEvents[0]?.entityId, singleScopeProposal.proposalId);
 
+        casesByProposal.set(singleScopeProposal.proposalId, []);
+        yield* evaluator.evaluateProposal({
+          proposalId: singleScopeProposal.proposalId,
+          nowMs: 6200,
+        });
+        for (const decision of ["approve", "reject"] as const) {
+          const stale = yield* Effect.flip(
+            gate.recordOwnerDecision({
+              ...approved,
+              projectId: PROJECT_A,
+              decision,
+              nowMs: 6300,
+            }),
+          );
+          assert.strictEqual(stale.reason, "eval_not_passed");
+        }
+        assert.deepStrictEqual(
+          Option.getOrThrow(yield* gate.getOwnerDecision(singleScopeProposal.proposalId)),
+          approved,
+        );
+
         // R2-S4-26: Owner cannot self-approve a proposal they authored themselves.
         const selfAuthoredProposal = yield* proposalStore.createProposal({
           projectId: PROJECT_A,

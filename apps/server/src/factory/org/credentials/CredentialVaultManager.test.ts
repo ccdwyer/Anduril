@@ -19,7 +19,10 @@ import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 
 import { makeFakeAuditLogPort } from "../../e/fakes/FakeEPorts.ts";
-import { CredentialStatusPort } from "../../e/ports/CredentialStatusPort.ts";
+import {
+  CredentialStatusPort,
+  CredentialStatusPortError,
+} from "../../e/ports/CredentialStatusPort.ts";
 import { runOrgPolicyMigrations } from "../policies/OrgPolicyMigrations.ts";
 import * as CredentialVaultManager from "./CredentialVaultManager.ts";
 
@@ -29,6 +32,52 @@ const OP_A = SteeringAuthorId.make("operator-alpha");
 const REQ_1 = FactoryRequestId.make("req-cred-1");
 
 describe("CredentialVaultManager (E-6)", () => {
+  it.effect(
+    "keeps access revoked on backend deletion failure and permits scoped cleanup retry",
+    () => {
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const backend = CredentialVaultManager.makeInMemorySecretBackend();
+      let failing = true;
+      let deleted = "";
+      const layer = CredentialVaultManager.layerWith({
+        backend: {
+          ...backend,
+          deleteSecret: (key) => {
+            deleted = key;
+            return failing
+              ? Effect.fail(
+                  new CredentialStatusPortError({ reason: "store", message: "private-canary" }),
+                )
+              : backend.deleteSecret(key);
+          },
+        },
+      }).pipe(Layer.provide(sqlite));
+      return Effect.gen(function* () {
+        yield* runOrgPolicyMigrations();
+        const vault = yield* CredentialVaultManager.CredentialVaultManager;
+        const input = { projectId: PROJ_A, secretName: "DISPOSABLE", actorId: OP_A };
+        const { credential } = yield* vault.rotate({ ...input, secretValue: "test-only" });
+        const request = {
+          ...input,
+          credentialId: credential.credentialId,
+          reason: "fixture cleanup",
+        };
+        const failure = yield* Effect.flip(vault.revoke(request));
+        assert.isFalse(failure.message.includes("private-canary"));
+        assert.strictEqual(failure.reason, "store");
+        assert.strictEqual(
+          (yield* Effect.flip(vault.resolveActiveSecret(PROJ_A, input.secretName))).reason,
+          "credential_revoked",
+        );
+        assert.strictEqual((yield* vault.getRevocationHistory(PROJ_A)).length, 1);
+        assert.isTrue(Option.isSome(yield* backend.getSecret(deleted)));
+        failing = false;
+        yield* vault.revoke(request);
+        assert.isTrue(Option.isNone(yield* backend.getSecret(deleted)));
+      }).pipe(Effect.provide(Layer.mergeAll(sqlite, layer)));
+    },
+  );
+
   it.effect(
     "performs atomic hot credential rotation (effective on very next call without restart) and stores zero plaintext in SQLite",
     () => {
@@ -90,21 +139,86 @@ describe("CredentialVaultManager (E-6)", () => {
           }
         }
 
-        // Prior v1 is in rotated_grace until nowMs > 25_000.
+        const check = {
+          requestId: REQ_1,
+          projectId: PROJ_A,
+          effectType: "github.pr.create",
+          credentialId: rot1.credential.credentialId,
+        };
+        for (const mismatch of [{ projectId: PROJ_B }, { secretName: "OTHER" }]) {
+          assert.isFalse(
+            (yield* vault.assertNotRevokedForEffect({ ...check, ...mismatch })).allowed,
+          );
+        }
+        assert.isFalse(
+          (yield* vault.assertNotRevokedForEffect({
+            requestId: REQ_1,
+            projectId: PROJ_A,
+            effectType: "test",
+            secretName: "MISSING",
+          })).allowed,
+        );
+        const session = {
+          projectId: PROJ_A,
+          secretName: "GITHUB_TOKEN",
+          credentialId: check.credentialId,
+          sessionId: "grace",
+        };
+        let stopped = false;
+        yield* vault.registerActiveSession({
+          ...session,
+          onTerminate: () =>
+            Effect.sync(() => {
+              stopped = true;
+            }),
+        });
+        yield* Effect.flip(
+          vault.registerActiveSession({ ...session, secretName: "OTHER", sessionId: "wrong" }),
+        );
+        for (const mismatch of [{ secretName: "OTHER" }, { reason: "retired: bypass" }]) {
+          yield* Effect.flip(
+            vault.revoke({ ...session, reason: "test", actorId: OP_A, ...mismatch }),
+          );
+        }
+        for (const gracePeriodMs of [0.5, Number.MAX_SAFE_INTEGER, Number.NaN]) {
+          yield* Effect.flip(
+            vault.rotate({ ...session, secretValue: "canary", actorId: OP_A, gracePeriodMs }),
+          );
+        }
         const withinGrace = yield* vault.assertNotRevokedForEffect({
           requestId: REQ_1,
           effectType: "github.pr.create",
           credentialId: rot1.credential.credentialId,
+          projectId: PROJ_A,
         });
         assert.isTrue(withinGrace.allowed);
 
-        nowMs = 30_000;
+        nowMs = 25_000;
         const afterGrace = yield* vault.assertNotRevokedForEffect({
           requestId: REQ_1,
           effectType: "github.pr.create",
           credentialId: rot1.credential.credentialId,
+          projectId: PROJ_A,
         });
         assert.isFalse(afterGrace.allowed);
+        yield* Effect.flip(vault.registerActiveSession({ ...session, sessionId: "expired" }));
+        assert.strictEqual((yield* vault.listCredentials(PROJ_A)).length, 1);
+        assert.isTrue(stopped);
+        assert.strictEqual(
+          (yield* vault.listCredentials(PROJ_A, { includeRevoked: true }))[0]?.revokedAtMs,
+          25000,
+        );
+        yield* vault.registerActiveSession({
+          ...session,
+          credentialId: rot2.credential.credentialId,
+          sessionId: "immediate",
+          onTerminate: () =>
+            Effect.sync(() => {
+              stopped = false;
+            }),
+        });
+        yield* vault.rotate({ ...session, actorId: OP_A, secretValue: "next-canary" });
+        assert.isFalse(stopped);
       }).pipe(Effect.provide(Layer.mergeAll(sqliteLayer, vaultLayer)));
     },
   );
@@ -442,6 +556,21 @@ describe("CredentialVaultManager (E-6)", () => {
           }),
           "vault-token-789",
         );
+        const canary = "disposable-canary";
+        const missing = yield* Effect.flip(
+          CredentialVaultManager.resolveSecretMaterialRef("vault:" + canary),
+        );
+        assert.isFalse(missing.message.includes(canary));
+        const adapter = CredentialVaultManager.makeOsKeychainSecretBackend({
+          adapter: {
+            setPassword: () => Promise.reject(new Error(canary)),
+            getPassword: () => Promise.resolve(null),
+            deletePassword: () => Promise.resolve(false),
+          },
+        });
+        assert.isFalse(
+          (yield* Effect.flip(adapter.putSecret("test", canary))).message.includes(canary),
+        );
         const rawExit = yield* Effect.exit(
           CredentialVaultManager.resolveSecretMaterialRef("raw-plaintext-secret"),
         );
@@ -510,6 +639,19 @@ describe("CredentialVaultManager (E-6)", () => {
             env: envFixture,
           }),
         );
+        for (const key of [
+          "T3CODE_FACTORY_OIDC",
+          "factory_live_sfu_token",
+          "FACTORY_WORKER_SIGNING_SECRET",
+        ]) {
+          const denied = yield* Effect.flip(
+            CredentialVaultManager.resolveSecretMaterialRef(`env:${key}`, {
+              env: { [key]: "disposable-canary" },
+              allowedEnvNames: [key],
+            }),
+          );
+          assert.strictEqual(denied.message, errSensitive.message);
+        }
         const errPath = yield* Effect.flip(
           CredentialVaultManager.resolveSecretMaterialRef("env:PATH", { env: envFixture }),
         );

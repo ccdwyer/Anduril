@@ -1,4 +1,7 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import {
+  Sha256Hex,
   WorkflowDefinitionV1,
   type ProjectId,
   type WorkflowDefId,
@@ -9,10 +12,13 @@ import {
   type WorkflowNodeLayout,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { encodeYamlWorkflow } from "./workflowYaml";
 
 export interface CanvasWorkflowNode {
   readonly nodeId: WorkflowNodeId;
   readonly position: WorkflowNodeLayout;
+  /** Display-only fallback until the node is moved. */
+  readonly implicitPosition?: WorkflowNodeLayout;
   readonly node: WorkflowGraphNode;
   /** True for opaque `trusted_action` refs (`editable: false`) per N13 / D-4. */
   readonly locked: boolean;
@@ -50,7 +56,7 @@ function canonicalizeValue(value: unknown): unknown {
     return value.map(canonicalizeValue);
   }
   if (value !== null && typeof value === "object") {
-    const sorted: Record<string, unknown> = {};
+    const sorted: Record<string, unknown> = Object.create(null);
     for (const key of Object.keys(value as Record<string, unknown>).sort()) {
       const entry = (value as Record<string, unknown>)[key];
       if (entry !== undefined) {
@@ -66,46 +72,6 @@ function stableJsonString(value: unknown): string {
   return JSON.stringify(canonicalizeValue(value));
 }
 
-function renderYamlScalar(value: unknown): string {
-  if (value === null) return "null";
-  if (typeof value === "boolean" || typeof value === "number") return String(value);
-  return JSON.stringify(String(value));
-}
-
-function renderCanonicalYaml(value: unknown, indent = 0): string {
-  const pad = " ".repeat(indent);
-  if (Array.isArray(value)) {
-    if (value.length === 0) return "[]";
-    return value
-      .map((item) => {
-        if (item !== null && typeof item === "object") {
-          return `${pad}-\n${renderCanonicalYaml(item, indent + 2)}`;
-        }
-        return `${pad}- ${renderYamlScalar(item)}`;
-      })
-      .join("\n");
-  }
-  if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>);
-    if (entries.length === 0) return "{}";
-    return entries
-      .map(([key, entry]) => {
-        if (entry !== null && typeof entry === "object") {
-          if (Array.isArray(entry) && entry.length === 0) {
-            return `${pad}${key}: []`;
-          }
-          if (!Array.isArray(entry) && Object.keys(entry).length === 0) {
-            return `${pad}${key}: {}`;
-          }
-          return `${pad}${key}:\n${renderCanonicalYaml(entry, indent + 2)}`;
-        }
-        return `${pad}${key}: ${renderYamlScalar(entry)}`;
-      })
-      .join("\n");
-  }
-  return `${pad}${renderYamlScalar(value)}`;
-}
-
 /**
  * Loads a declarative `WorkflowDefinitionV1` into an interactive canvas model without dropping
  * unknown `extensions`, layout coordinates, immutable `nodeId`s, or opaque `trusted_action` refs.
@@ -115,19 +81,22 @@ export function loadDefinitionToCanvas(definition: WorkflowDefinitionV1): Canvas
   const activeNodeIds = new Set<string>(validated.nodes.map((node) => node.nodeId));
 
   const nodes: ReadonlyArray<CanvasWorkflowNode> = validated.nodes.map((node, index) => {
-    const existingLayout = validated.layout[node.nodeId];
+    const existingLayout = Object.hasOwn(validated.layout, node.nodeId)
+      ? validated.layout[node.nodeId]
+      : undefined;
     const position: WorkflowNodeLayout = existingLayout
       ? { x: existingLayout.x, y: existingLayout.y }
       : { x: 80 + (index % 3) * 260, y: 80 + Math.floor(index / 3) * 160 };
     return {
       nodeId: node.nodeId,
       position,
+      ...(!existingLayout ? { implicitPosition: position } : {}),
       node: deepCloneJson(node),
       locked: node.kind === "trusted_action",
     };
   });
 
-  const orphanedLayout: Record<string, WorkflowNodeLayout> = {};
+  const orphanedLayout: Record<string, WorkflowNodeLayout> = Object.create(null);
   for (const [layoutNodeId, coords] of Object.entries(validated.layout)) {
     if (!activeNodeIds.has(layoutNodeId)) {
       orphanedLayout[layoutNodeId] = { x: coords.x, y: coords.y };
@@ -158,11 +127,13 @@ export function loadDefinitionToCanvas(definition: WorkflowDefinitionV1): Canvas
  * `trusted_action` references (`actionId`, `version`, `contentSha256`, `editable: false`).
  */
 export function serializeCanvasToDefinition(model: CanvasWorkflowModel): WorkflowDefinitionV1 {
-  const layout: Record<string, WorkflowNodeLayout> = {};
+  const layout: Record<string, WorkflowNodeLayout> = Object.create(null);
   for (const canvasNode of model.nodes) {
+    const { position, implicitPosition } = canvasNode;
+    if (implicitPosition?.x === position.x && implicitPosition.y === position.y) continue;
     layout[canvasNode.nodeId] = {
-      x: canvasNode.position.x,
-      y: canvasNode.position.y,
+      x: position.x,
+      y: position.y,
     };
   }
   for (const [orphanId, coords] of Object.entries(model.orphanedLayout)) {
@@ -197,14 +168,11 @@ export function updateCanvasNodePosition(
 ): CanvasWorkflowModel {
   return {
     ...model,
-    nodes: model.nodes.map((entry) =>
-      entry.nodeId === nodeId
-        ? {
-            ...entry,
-            position: { x: position.x, y: position.y },
-          }
-        : entry,
-    ),
+    nodes: model.nodes.map((entry) => {
+      if (entry.nodeId !== nodeId) return entry;
+      const { implicitPosition: _implicitPosition, ...explicit } = entry;
+      return { ...explicit, position: { x: position.x, y: position.y } };
+    }),
   };
 }
 
@@ -224,6 +192,9 @@ export function updateCanvasNode(
       throw new Error(
         `Node ID "${entry.nodeId}" is immutable within a workflow version and cannot be renamed to "${updated.nodeId}".`,
       );
+    }
+    if (entry.node.kind === "approval_gate" && updated.kind !== "approval_gate") {
+      throw new Error("Use the permission-checked removal operation to replace an approval gate.");
     }
     if (entry.node.kind === "trusted_action") {
       if (
@@ -329,6 +300,14 @@ export function canonicalizeForSemanticDiff(definition: WorkflowDefinitionV1): s
   return `${JSON.stringify(canonicalizeValue(definition), null, 2)}\n`;
 }
 
+export function sha256Hex(text: string) {
+  return Sha256Hex.make(bytesToHex(sha256(utf8ToBytes(text))));
+}
+
+export function workflowDefinitionDigest(definition: WorkflowDefinitionV1) {
+  return sha256Hex(canonicalizeForSemanticDiff(definition));
+}
+
 /** Formats a `WorkflowDefinitionV1` into canonical JSON or YAML for export. */
 export function formatDefinitionExport(
   definition: WorkflowDefinitionV1,
@@ -337,7 +316,7 @@ export function formatDefinitionExport(
   if (format === "json") {
     return canonicalizeForSemanticDiff(definition);
   }
-  return `${renderCanonicalYaml(canonicalizeValue(definition))}\n`;
+  return encodeYamlWorkflow(decodeWorkflowDefinitionV1(canonicalizeValue(definition)));
 }
 
 /**

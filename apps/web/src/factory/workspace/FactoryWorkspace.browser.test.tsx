@@ -1,0 +1,2763 @@
+import "../../index.css";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  FactoryRequestId,
+  FactoryRolesError,
+  ProjectId,
+} from "@t3tools/contracts";
+import { FactoryAccessIssue, FactoryEntry } from "./FactoryEntry";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useReducer, useSyncExternalStore } from "react";
+import { it, expect, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import { act, render } from "../../../test/render";
+import { SidebarProvider } from "../../components/ui/sidebar";
+import { environmentSession } from "../../state/session";
+import {
+  subscribeConfirmDialogHost,
+  respondToConfirmDialog,
+  completeConfirmDialogClose,
+  readConfirmDialogState,
+} from "../../confirmDialog";
+import FactoryWorkspace from "./FactoryWorkspace";
+import { factoryAuthoringEnvironment } from "../authoring/authoringRpc";
+import type { OperationsBoardProps } from "./OperationsBoard";
+
+const editable = Atom.make(true);
+const readOnly = Atom.make(false);
+vi.spyOn(factoryAuthoringEnvironment.publishDraft, "permissionAtom").mockImplementation(() =>
+  state.allowed ? editable : readOnly,
+);
+
+vi.mock(import("./RepositorySetup"), () => ({
+  RepositorySetup: ({ canManage, environmentId, projectId }) =>
+    canManage ? (
+      <span>
+        Repository controls for {environmentId} / {projectId}
+      </span>
+    ) : null,
+}));
+vi.mock(import("./OperationsBoard"), () => ({
+  OperationsBoard: ({ onInspect }: Pick<OperationsBoardProps, "onInspect">) => (
+    <button type="button" onClick={() => onInspect(FactoryRequestId.make("req"))}>
+      Inspect board ticket
+    </button>
+  ),
+}));
+vi.mock(import("./RunExplorer"), () => ({
+  RunExplorer: ({ projectId, requestId }: { projectId: string; requestId: string }) => (
+    <div data-testid="run-explorer">{`${projectId}:${requestId}`}</div>
+  ),
+}));
+
+vi.mock(import("../factoryHttp"), () => ({
+  fetchFactoryHttp: async (_env, path) => {
+    if (!state.allowed) {
+      state.deniedRequest(path);
+      return new Response(null, { status: 403 });
+    }
+    if (path === "/api/factory/identity")
+      return Response.json({
+        enabled: state.sso,
+        authenticated: state.sso && !!state.actor,
+        actorId: state.sso ? state.actor || null : null,
+        expiresAtMs: null,
+      });
+    return Response.json({
+      projectId: "alpha",
+      actorId: "alice",
+      members:
+        state.ownerProject === "alpha"
+          ? [{ actorId: "alice", displayName: "Alice", roles: ["owner"], locations: [] }]
+          : [],
+      inbox: [{ requestId: "req", holdSinceMs: 1000, unread: 0, assigned: 0, privateRevision: 0 }],
+    });
+  },
+}));
+
+const state = vi.hoisted(() => ({
+  actor: "alice",
+  sso: false,
+  role: "owner",
+  live: true,
+  rootProject: "alpha",
+  ownerProject: "alpha",
+  ownerId: "olivia",
+  ownerDisplayName: "Olivia",
+  setupActor: "alice",
+  workflowVersion: null as number | "unavailable" | null,
+  webBuild: "missing" as string,
+  mobileVerifierBindings: [] as string[],
+  mobile: { ios: "server", android: "missing" } as Record<"ios" | "android", string | null>,
+  mobileBindings: [] as object[],
+  mobilePlugins: [] as object[],
+  maintain: false,
+  issue: "",
+  malformedPreset: false,
+  olderWebDefinition: false,
+  listVerifier: vi.fn(() => "workspace-verifier"),
+  savedVersion: 7,
+  savedCommand: "npm run build",
+  webOff: undefined as "web" | "all" | "both" | undefined,
+  allowed: true,
+  deniedRequest: vi.fn(),
+  refreshSession: vi.fn(),
+  noChatModel: false,
+  command: "node build.mjs",
+  queue: "allowed",
+  requestAccess: { steer: "allowed", approve: "allowed" },
+  submitterId: "olivia" as string | null,
+  pms: [] as { actorId: string; displayName: string }[],
+  save: vi.fn(),
+  claim: vi.fn(),
+  refreshPolicyMembers: vi.fn(),
+  createChat: vi.fn(),
+  offer: false,
+  otherOperator: false,
+  change: () => {},
+  // Every mounted member check, so one refresh reaches the chat's access and setup queries alike.
+  memberRefreshers: new Set<() => void>(),
+  checking: false,
+  provider: "unassigned" as string,
+  localWorker: "on_demand" as string,
+  previewHost: "local" as string,
+  proofStorage: "permissions" as string,
+  deliveryAccess: "role_required" as string,
+  execution: false,
+  bound: false,
+  managed: false,
+  repositoryIssue: "",
+  prs: false,
+  failure: null as FactoryRolesError | null,
+  rosterFailure: null as FactoryRolesError | null,
+}));
+const savedPreset = {
+  schemaVersion: 1,
+  platform: "web",
+  presetId: "custom-web",
+  buildCommand: "npm run build",
+  previewCommand: "preview",
+  targetUrl: "https://preview.invalid/",
+  accountProvider: { mode: "none" },
+  login: { mode: "none" },
+};
+
+function setup(role = "owner") {
+  sessionStorage.clear();
+  state.issue = "";
+  state.malformedPreset = false;
+  state.olderWebDefinition = false;
+  state.savedVersion = 7;
+  state.savedCommand = savedPreset.buildCommand;
+  state.listVerifier.mockClear();
+  state.actor = "alice";
+  state.sso = false;
+  state.role = role;
+  state.live = true;
+  state.rootProject = "alpha";
+  state.ownerProject = "alpha";
+  state.ownerId = "olivia";
+  state.ownerDisplayName = "Olivia";
+  state.setupActor = "alice";
+  state.workflowVersion = null;
+  state.webBuild = "missing";
+  state.mobileVerifierBindings = [];
+  state.mobile = { ios: "server", android: "missing" };
+  state.mobileBindings = [];
+  state.mobilePlugins = [];
+  state.maintain = false;
+  state.webOff = undefined;
+  state.allowed = true;
+  state.deniedRequest.mockClear();
+  state.refreshSession.mockReset();
+  state.command = "node build.mjs";
+  state.queue = "allowed";
+  state.requestAccess = { steer: "allowed", approve: "allowed" };
+  state.submitterId = "olivia";
+  state.pms = [];
+  state.save.mockReset();
+  state.claim.mockReset();
+  state.refreshPolicyMembers.mockReset();
+  state.offer = false;
+  state.otherOperator = false;
+  state.checking = false;
+  state.provider = "unassigned";
+  state.localWorker = "on_demand";
+  state.previewHost = "local";
+  state.proofStorage = "permissions";
+  state.deliveryAccess = "role_required";
+  state.execution = false;
+  state.bound = false;
+  state.managed = false;
+  state.repositoryIssue = "";
+  state.prs = false;
+  state.failure = null;
+  state.rosterFailure = null;
+}
+vi.mock(import("./connectionRpc"), async (original) => {
+  const rpc = await original();
+  const { Atom } = await import("effect/reactivity");
+  const yes = Atom.make(true);
+  const no = Atom.make(false);
+  return {
+    ...rpc,
+    connectionQueries: {
+      save: { permissionAtom: () => (state.allowed ? yes : no) },
+    } as never,
+    createConnectionsQuery: (() => state.listVerifier) as never,
+    saveConnection: state.save,
+  };
+});
+vi.mock(import("../../state/shell"), async (original) => ({
+  ...(await original()),
+  useEnvironmentShellStatus: () => (state.live ? "live" : "cached"),
+}));
+vi.mock(import("../useResolvedFactoryProjectRoles"), () => ({
+  useResolvedFactoryProjectRoles: () => (state.role ? [state.role] : []) as never,
+}));
+vi.mock(import("../fleet/fleetRpc"), async (original) => {
+  const rpc = await original();
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  return {
+    ...rpc,
+    setFactoryProjectRole: state.claim,
+    factoryRolesEnvironment: {
+      ...rpc.factoryRolesEnvironment,
+      setProjectRole: { permissionAtom: () => allowed } as never,
+      whoami: (() => "workspace-whoami") as never,
+      listProjectMembers: (({
+        input,
+      }: {
+        input: { readinessFor?: string; submissionFor?: string };
+      }) =>
+        input.submissionFor === state.actor
+          ? "workspace-submission"
+          : input.readinessFor === state.actor
+            ? "workspace-setup"
+            : "workspace-roster") as never,
+    },
+  };
+});
+vi.mock(import("../../state/query"), async (original) => ({
+  ...(await original()),
+  useEnvironmentQueryRefresh: (query: unknown) => ({
+    refresh:
+      query === "workspace-roster"
+        ? state.refreshPolicyMembers
+        : query === environmentSession.sessionStateAtom(EnvironmentId.make("env"))
+          ? state.refreshSession
+          : vi.fn(),
+    isPending: () => false,
+  }),
+  useEnvironmentQuery: function useQuery(query: unknown) {
+    const [, refresh] = useReducer((revision: number) => revision + 1, 0);
+    if (query === "workspace-verifier" && !state.savedVersion) return { isPending: true, refresh };
+    if (query === "workspace-verifier")
+      return {
+        data: {
+          plugins: [
+            {
+              name: "factory.verifier.web",
+              kind: "verifier",
+              version: "2",
+              capabilities: ["browser.chromium"],
+              configSchema: {
+                type: "object",
+                properties: {
+                  buildCommand: { type: "string" },
+                  ...(state.olderWebDefinition ? {} : { buildOutputDir: { type: "string" } }),
+                },
+              },
+            },
+            ...state.mobilePlugins,
+          ],
+          bindings: [
+            {
+              projectId: "alpha",
+              pluginName: "factory.verifier.web",
+              updatedAtMs: state.savedVersion,
+              enabled: state.webBuild === "configured",
+              config:
+                state.issue === "command"
+                  ? { ...savedPreset, buildCommand: "npm install" }
+                  : state.issue === "url"
+                    ? { ...savedPreset, targetUrl: "invalid" }
+                    : state.issue === "preset"
+                      ? state.malformedPreset
+                        ? {}
+                        : { ...savedPreset, buildCommand: "npm install", targetUrl: "invalid" }
+                      : { ...savedPreset, buildCommand: state.savedCommand },
+              secretBindings: { LOGIN: "PRIVATE_REF" },
+            },
+            ...state.mobileBindings,
+          ],
+        },
+        isSuccess: true,
+        refresh,
+      };
+    const memberCheck = query === "workspace-setup" || query === "workspace-submission";
+    if (memberCheck) {
+      state.memberRefreshers.add(refresh);
+      state.change = () => state.memberRefreshers.forEach((rerender) => rerender());
+    }
+    const failure = (memberCheck && state.rosterFailure) || state.failure;
+    return {
+      data:
+        query === "workspace-whoami"
+          ? {
+              principal: {
+                actorId: state.actor,
+                globalOperator: state.offer || state.otherOperator,
+                rolesByProject: {
+                  alpha: state.offer || state.otherOperator || !state.role ? [] : [state.role],
+                },
+              },
+            }
+          : query === "workspace-roster" ||
+              query === "workspace-setup" ||
+              query === "workspace-submission"
+            ? {
+                canBecomeOwner: state.offer,
+                mobileVerifiers: state.mobile,
+                members: [
+                  {
+                    projectId: state.ownerProject,
+                    roles: ["owner"],
+                    actorId: state.ownerId,
+                    displayName: state.ownerDisplayName,
+                  },
+                  ...state.pms.map((pm) => ({ projectId: "alpha", roles: ["pm"], ...pm })),
+                ],
+                submitterId: state.submitterId,
+                requestAccess: state.requestAccess,
+                submission:
+                  query === "workspace-submission"
+                    ? { projectId: "alpha", actorId: state.setupActor, access: state.queue }
+                    : undefined,
+                readiness:
+                  query === "workspace-setup"
+                    ? {
+                        actorId: state.setupActor,
+                        workflowVersion: state.workflowVersion,
+                        webBuild: state.webBuild,
+                        mobileVerifierBindings: state.mobileVerifierBindings,
+                        webBindingUpdatedAtMs: state.webBuild === "missing" ? undefined : 7,
+                        webBuildIssue: state.issue || undefined,
+                        defaultProvider: state.provider,
+                        localWorker: state.localWorker,
+                        previewHost: state.previewHost,
+                        proofStorage: state.proofStorage,
+                        pullRequestTarget: state.prs,
+                        actions: {
+                          queueBuild: state.queue,
+                          publishPreview: "unavailable",
+                          openPr: "allowed",
+                          deliverPr: state.deliveryAccess,
+                        },
+                        defaultPricing:
+                          state.provider === "configured"
+                            ? { inputUsdPer1M: 1.5, outputUsdPer1M: 6, cachedInputUsdPer1M: 0.375 }
+                            : null,
+                        projectId: "alpha",
+                        execution: state.execution,
+                        repository: state.bound,
+                        repositoryManaged: state.managed,
+                        repositoryIssue: state.repositoryIssue || undefined,
+                        worktree: state.bound,
+                        webVerifier: !state.webOff,
+                        webVerifierDisabledBy: state.webOff,
+                        webBuildCommand: state.command || undefined,
+                        webPreview: state.bound,
+                        pullRequests: state.prs,
+                      }
+                    : undefined,
+              }
+            : null,
+      isPending: !state.live || (query === "workspace-setup" && state.checking),
+      isSuccess: state.live && !failure,
+      error: failure?.message ?? null,
+      failure,
+      refresh,
+    };
+  } as never,
+}));
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: (_environmentId: unknown, scope: string) =>
+    scope === "environment:maintain" ? state.maintain : state.allowed,
+  useEnvironmentScopeDenied: () => !state.allowed,
+}));
+vi.mock(import("../../state/use-orchestration-command"), async (original) => ({
+  ...(await original()),
+  useOrchestrationCommand: () => state.createChat as never,
+}));
+vi.mock(import("../../state/entities"), async (original) => ({
+  ...(await original()),
+  useServerConfigs: (() => new Map([["env", { settings: DEFAULT_SERVER_SETTINGS }]])) as never,
+  useQuietThreadShell: (() => ({
+    environmentId: "env",
+    id: "req",
+    projectId: state.rootProject,
+    lineage: { rootThreadId: "req" },
+  })) as never,
+  readThreadShell: (() => ({
+    environmentId: "env",
+    id: "req",
+    projectId: state.rootProject,
+    lineage: { rootThreadId: "req" },
+  })) as never,
+  useProjects: (() => [
+    {
+      environmentId: "env",
+      id: "alpha",
+      title: "Checkout",
+      defaultModelSelection: state.noChatModel
+        ? null
+        : { instanceId: "codex", model: "test-model" },
+    },
+    { environmentId: "remote", id: "alpha", title: "Remote checkout" },
+    { environmentId: "env", id: "old", title: "Retired", archivedAt: "yesterday" },
+    { environmentId: "other", id: "beta", title: "Private" },
+  ]) as never,
+}));
+const localConnection = vi.hoisted(() => ({
+  connected: true,
+  refusedRouteIds: [] as string[],
+  providers: new Map<string, readonly unknown[]>([["env", []]]),
+  listeners: new Set<() => void>(),
+}));
+vi.mock(import("../../state/environments"), async (original) => ({
+  ...(await original()),
+  useEnvironmentProviders: (() =>
+    useSyncExternalStore(
+      (listener) => {
+        localConnection.listeners.add(listener);
+        return () => localConnection.listeners.delete(listener);
+      },
+      () => localConnection.providers,
+    )) as never,
+  useEnvironments: (() => ({
+    environments: [
+      { environmentId: "env", label: "Local", refusedRouteIds: localConnection.refusedRouteIds },
+      { environmentId: "remote", label: "Staging", refusedRouteIds: [] },
+    ],
+  })) as never,
+  useConnectedEnvironmentIds: (() =>
+    localConnection.connected ? ["env", "remote"] : ["remote"]) as never,
+}));
+const workspace = (project = "alpha") => (
+  <SidebarProvider>
+    <FactoryWorkspace
+      env="env"
+      project={project}
+      location={{ section: "designer", request: "req" }}
+    />
+  </SidebarProvider>
+);
+
+it("refreshes the sign-in label when a different actor takes over the open workspace", async () => {
+  setup();
+  state.sso = true;
+  await using screen = await render(workspace());
+  const alice = screen.getByText("Signed in as alice");
+  await expect.element(alice).toBeVisible();
+  state.actor = "jo";
+  await screen.rerender(workspace());
+  expect(alice.query()).toBeNull();
+  await expect.element(screen.getByText("Signed in as jo")).toBeVisible();
+  state.actor = "";
+  state.role = "";
+  await screen.rerender(workspace());
+  await expect.element(screen.getByRole("button", { name: "Sign in with SSO" })).toBeVisible();
+  expect(screen.getByText("Signed in as jo").query()).toBeNull();
+});
+
+it("tells a removed member on the open tab and where they land next, and no one else", async () => {
+  setup("pm");
+  const removed = "Your access to this project was removed.";
+  await using screen = await render(workspace());
+  expect(screen.container.textContent).not.toContain(removed);
+  state.role = "";
+  await screen.rerender(workspace());
+  expect(screen.container.querySelector("[role=status]")?.textContent).toContain(removed);
+  expect(screen.container.textContent).not.toContain("Ask a project owner for Factory access");
+  await screen.rerender(<div />);
+  await screen.rerender(workspace());
+  expect(screen.container.querySelector("[role=status]")?.textContent).toContain(removed);
+  state.actor = "jo";
+  await screen.rerender(workspace());
+  expect(screen.container.textContent).not.toContain(removed);
+  expect(screen.container.textContent).toContain("Ask a project owner for Factory access");
+  state.actor = "alice";
+  state.role = "developer";
+  await screen.rerender(workspace());
+  expect(screen.container.textContent).not.toContain(removed);
+});
+
+it("tells a member on the open tab that their project role changed until they dismiss it", async () => {
+  setup("pm");
+  const changed = "Your project role changed to developer.";
+  await using screen = await render(workspace());
+  expect(screen.container.textContent).not.toContain("Your project role changed");
+  state.role = "developer";
+  await screen.rerender(workspace());
+  await expect.element(screen.getByText(changed)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Got it" }));
+  expect(screen.getByText(changed).query()).toBeNull();
+  await screen.rerender(workspace());
+  expect(screen.getByText(changed).query()).toBeNull();
+});
+
+it("opens the run a board ticket inspects in Run detail and keeps the way back to the board", async () => {
+  setup("pm");
+  const at = (location: { section: "board" | "run"; request?: string }) => (
+    <SidebarProvider>
+      <FactoryWorkspace env="env" project="alpha" location={location} />
+    </SidebarProvider>
+  );
+  await using screen = await render(at({ section: "board" }));
+  await userEvent.click(screen.getByRole("button", { name: "Inspect board ticket" }));
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.search).toMatchObject({
+      env: "env",
+      factoryProject: "alpha",
+      section: "run",
+      request: "req",
+    }),
+  );
+  await screen.rerender(at({ section: "run", request: "req" }));
+  await expect.element(screen.getByTestId("run-explorer")).toHaveTextContent("alpha:req");
+  expect(screen.getByRole("link", { name: "Board" }).element().getAttribute("href")).toContain(
+    "section=board",
+  );
+});
+
+it("explains read-only sign-in before sending a member request and recovers when granted", async () => {
+  setup("");
+  state.actor = "";
+  state.sso = true;
+  state.allowed = false;
+  state.failure = new FactoryRolesError({
+    reason: "not_found",
+    message: "unregistered",
+    signInRequired: true,
+  });
+  await using screen = await render(workspace());
+  expect(state.deniedRequest).not.toHaveBeenCalled();
+  expect(screen.container.textContent).toContain("read-only connection");
+  expect(screen.container.textContent).not.toContain("Sign in with SSO");
+  state.failure = null;
+  await screen.rerender(workspace());
+  expect(screen.getByRole("link", { name: "Join a Factory project" }).query()).toBeNull();
+  state.refreshSession.mockImplementationOnce(() => {
+    state.allowed = true;
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Check access again" }));
+  expect(state.refreshSession).toHaveBeenCalledOnce();
+  await expect.element(screen.getByRole("button", { name: "Sign in with SSO" })).toBeVisible();
+  expect(screen.container.textContent).not.toContain("read-only connection");
+});
+
+it.each([false, true])(
+  "keeps read-only chats out of unavailable sign-in and invitation flows (SSO %s)",
+  async (signInRequired) => {
+    setup("");
+    state.allowed = false;
+    await using screen = await render(
+      <FactoryAccessIssue
+        environmentId={EnvironmentId.make("env")}
+        chat={{ projectId: ProjectId.make("alpha"), requestId: FactoryRequestId.make("req") }}
+        failure={
+          new FactoryRolesError({
+            reason: "not_found",
+            message: "unregistered",
+            ...(signInRequired ? { signInRequired: true } : {}),
+          })
+        }
+        fallback="unavailable"
+      />,
+    );
+    expect(screen.container.textContent).toContain("read-only connection");
+    expect(screen.container.textContent).not.toContain("Sign in with SSO");
+    expect(screen.container.textContent).not.toContain("invitation");
+    expect(screen.getByRole("link", { name: "Open Factory workspace" }).query()).not.toBeNull();
+  },
+);
+
+it("stops Team reads on a read-only connection and keeps Board readiness visible", async () => {
+  setup("pm");
+  state.allowed = false;
+  await using screen = await render(
+    <SidebarProvider>
+      <FactoryWorkspace env="env" project="alpha" location={{ section: "team" }} />
+    </SidebarProvider>,
+  );
+  expect(screen.container.textContent).toContain("read-only connection");
+  expect(state.deniedRequest).not.toHaveBeenCalled();
+  await screen.rerender(setupBoard());
+  expect(screen.getByText("Project setup").query()).not.toBeNull();
+  expect(state.deniedRequest).not.toHaveBeenCalled();
+});
+
+it("distinguishes an unconfigured Factory from a missing invitation without exposing a subject", async () => {
+  setup("");
+  state.failure = new FactoryRolesError({
+    reason: "not_found",
+    message: "unregistered",
+    initialOwnerRequired: true,
+  });
+  await using screen = await render(workspace());
+  const join = screen.getByRole("link", { name: "Join a Factory project" });
+  expect(join.query()).toBeNull();
+  expect(screen.container.textContent).toContain("T3CODE_FACTORY_INITIAL_OWNER_SUBJECT");
+  expect(screen.container.textContent).toContain("server administrator");
+  state.failure = new FactoryRolesError({
+    reason: "not_found",
+    message: "unregistered",
+    signInRequired: true,
+  });
+  await screen.rerender(workspace());
+  expect(screen.container.textContent).toContain("Sign in with SSO");
+  expect(screen.container.textContent).not.toContain("invitation");
+  expect(join.query()).toBeNull();
+  state.failure = new FactoryRolesError({ reason: "not_found", message: "unregistered" });
+  await screen.rerender(workspace());
+  expect(screen.container.textContent).not.toContain("T3CODE_FACTORY_INITIAL_OWNER_SUBJECT");
+  expect(screen.container.textContent).toContain("Settings → Access");
+  expect(screen.container.textContent).toContain("project owner");
+  expect(join.query()?.getAttribute("href")).toBe("/settings/access?machine=env#factory-join");
+  state.failure = null;
+  await screen.rerender(workspace());
+  expect(join.query()?.getAttribute("href")).toBe("/settings/access?machine=env#factory-join");
+  state.failure = new FactoryRolesError({ reason: "store", message: "internal" });
+  await screen.rerender(workspace());
+  expect(screen.container.textContent).toContain("Could not verify project access.");
+  expect(join.query()).toBeNull();
+  expect(screen.container.textContent).not.toContain("internal");
+});
+
+it("lets the configured initial operator become owner in Designer without leaving the editor", async () => {
+  setup();
+  state.ownerProject = "other";
+  state.offer = true;
+  state.claim.mockImplementation((_registry, _env, input) => {
+    state.offer = false;
+    state.ownerProject = "alpha";
+    return Promise.resolve(AsyncResult.success({ member: { ...input, roles: ["owner"] } }));
+  });
+  await using screen = await render(workspace());
+  const claim = screen.getByRole("button", { name: "Become owner of this project" });
+  expect(claim.query()).not.toBeNull();
+  expect(screen.container.textContent).toContain("Checkout");
+  expect(screen.getByText("Project setup").query()).toBeNull();
+  expect(state.claim).not.toHaveBeenCalled();
+  const before = screen.router?.state.location.href;
+  await userEvent.click(claim);
+  expect(state.claim).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env", {
+    projectId: "alpha",
+    actorId: "alice",
+    role: "owner",
+    becomeOwner: true,
+  });
+  await vi.waitFor(() => expect(claim.query()).toBeNull());
+  expect(screen.router?.state.location.href).toBe(before);
+  expect(screen.getByText("Project setup").query()).toBeNull();
+});
+
+it.each(["Designer", "chat", "Team"])(
+  "takes a global operator to Team from %s without asking them to find another operator",
+  async (surface) => {
+    setup();
+    state.ownerProject = "other";
+    state.otherOperator = true;
+    await using screen = await render(
+      surface === "Designer" ? (
+        workspace()
+      ) : surface === "Team" ? (
+        <SidebarProvider>
+          <FactoryWorkspace env="env" project="alpha" location={{ section: "team" }} />
+        </SidebarProvider>
+      ) : (
+        <FactoryEntry
+          environmentId={EnvironmentId.make("env")}
+          projectId={ProjectId.make("alpha")}
+          requestId={FactoryRequestId.make("req")}
+        />
+      ),
+    );
+    await expect.element(screen.getByText("Assign a project owner first.")).toBeVisible();
+    const status = screen
+      .getByText("Assign a project owner first.")
+      .query()
+      ?.closest("[role=status]");
+    expect(screen.container.textContent).not.toContain("Ask a global operator");
+    expect(status?.querySelector("a")?.getAttribute("href")).toBe(
+      "/workflows?env=env&factoryProject=alpha&section=team#factory-owner-role",
+    );
+    const link = status?.querySelector("a");
+    expect(link?.target).toBe(surface === "Designer" ? "" : "_blank");
+    if (surface !== "Designer") expect(link?.rel).toBe("noopener noreferrer");
+    expect(state.claim).not.toHaveBeenCalled();
+  },
+);
+
+it("explains how to assign this project's missing escalation owner before setup", async () => {
+  setup("operator");
+  state.ownerProject = "beta";
+  await using screen = await render(workspace());
+  expect(screen.container.textContent).toContain("No project owner");
+  expect(screen.container.textContent).toContain("global operator");
+  expect(screen.container.textContent).toContain("Team → Role Policies");
+  state.ownerProject = "alpha";
+  await userEvent.click(screen.getByRole("button", { name: "Refresh members" }));
+  expect(screen.container.textContent).not.toContain("No project owner");
+});
+
+const setupBoard = () => (
+  <SidebarProvider>
+    <FactoryWorkspace env="env" project="alpha" location={{ section: "board" }} />
+  </SidebarProvider>
+);
+
+it("uses the full phone width for setup without burying Refresh members", async () => {
+  setup();
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(390, 844);
+  try {
+    await using screen = await render(setupBoard());
+    const heading = screen.getByText("Project setup");
+    await userEvent.click(heading);
+    const row = screen.container.querySelector("#factory-repository")!;
+    const refresh = screen.getByRole("button", { name: "Refresh members" }).element();
+    expect(row.clientWidth).toBeGreaterThanOrEqual(window.innerWidth - 32);
+    expect(refresh.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      row.getBoundingClientRect().top,
+    );
+    expect(refresh.getBoundingClientRect().left).toBeGreaterThan(
+      heading.element().getBoundingClientRect().right,
+    );
+    await userEvent.click(refresh);
+    expect(row.closest("details")?.open).toBe(true);
+  } finally {
+    await page.viewport(innerWidth, innerHeight);
+  }
+});
+
+it("leaves room for the setup checklist beside an open sidebar when the owner is missing", async () => {
+  setup("operator");
+  state.ownerProject = "other";
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(1280, 800);
+  try {
+    await using screen = await render(<div className="ml-64">{setupBoard()}</div>);
+    expect(screen.container.textContent).toContain("No project owner");
+    await userEvent.click(screen.getByText("Project setup"));
+    const details = screen.getByText("Project setup").element().closest("details")!;
+    const workers = screen.getByRole("link", { name: "Workers for remote checks" }).element();
+    expect(details.clientWidth).toBeGreaterThan(details.parentElement!.clientWidth * 0.75);
+    expect(workers.getBoundingClientRect().height).toBeLessThanOrEqual(40);
+    expect(details.scrollWidth).toBeLessThanOrEqual(details.clientWidth + 1);
+  } finally {
+    await page.viewport(innerWidth, innerHeight);
+  }
+});
+
+it("explains a missing chat model before an invited PM starts the first request", async () => {
+  setup("pm");
+  state.noChatModel = true;
+  state.createChat.mockClear();
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(320, 720);
+  try {
+    await using screen = await render(setupBoard());
+    const control = screen.container.querySelector("#factory-new-request")!;
+    expect(control.textContent).toContain("No chat model is available for new requests");
+    expect(control.textContent).toContain("server administrator");
+    expect(control.querySelector("a")?.getAttribute("href")).toBe(
+      "/settings/providers?environmentId=env",
+    );
+    expect(control.scrollWidth).toBeLessThanOrEqual(control.clientWidth + 1);
+    expect(screen.getByRole("button", { name: "New request" }).query()).toBeNull();
+    state.noChatModel = false;
+    await screen.rerender(setupBoard());
+    expect(control.textContent).toContain("New request");
+    expect(control.textContent).not.toContain("server administrator");
+    expect(state.createChat).not.toHaveBeenCalled();
+  } finally {
+    state.noChatModel = false;
+    await page.viewport(innerWidth, innerHeight);
+  }
+});
+
+it("keeps New request and its retry visible on a narrow Board", async () => {
+  using _storage = { [Symbol.dispose]: () => window.sessionStorage.clear() };
+  setup("pm");
+  state.createChat.mockReset().mockResolvedValueOnce(AsyncResult.initial(false));
+  await page.viewport(320, 720);
+  try {
+    await using screen = await render(setupBoard());
+    const start = screen.getByRole("button", { name: "New request" });
+    expect(start.element().getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+    await start.click();
+    await expect.element(screen.getByText(/Could not open the request/)).toBeVisible();
+    expect(start.query()).toBeNull();
+    const resume = screen.getByRole("button", { name: "Resume request" });
+    expect(resume.element().getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+  } finally {
+    await page.viewport(1360, 900);
+  }
+});
+
+it("opens a real project chat for the first PM request without sending a turn", async () => {
+  using _storage = { [Symbol.dispose]: () => window.sessionStorage.clear() };
+  setup("pm");
+  state.createChat
+    .mockReset()
+    .mockResolvedValueOnce(AsyncResult.initial(false))
+    .mockResolvedValueOnce(AsyncResult.success({}));
+  await using screen = await render(setupBoard());
+  const start = screen.getByRole("button", { name: "New request" });
+  expect(start.query()).not.toBeNull();
+  await start.click();
+  expect(screen.router?.state.location.pathname).toBe("/");
+  const first = state.createChat.mock.calls[0]?.[0];
+  expect(first).toMatchObject({
+    environmentId: "env",
+    input: {
+      threadId: expect.any(String),
+      projectId: "alpha",
+      runtimeMode: "approval-required",
+      modelSelection: { instanceId: "codex", model: "test-model" },
+      branch: null,
+      worktreePath: null,
+    },
+  });
+  expect(first.input.message).toBeUndefined();
+  state.live = false;
+  await screen.rerender(setupBoard());
+  expect(start.query()).toBeNull();
+  state.live = true;
+  await screen.rerender(setupBoard());
+  expect(screen.getByText(/resume the same chat/).query()).not.toBeNull();
+  await screen.rerender(
+    <SidebarProvider>
+      <FactoryWorkspace env="env" project="alpha" location={{ section: "team" }} />
+    </SidebarProvider>,
+  );
+  expect(screen.getByText(/resume the same chat/).query()).toBeNull();
+  await screen.rerender(setupBoard());
+  expect(screen.getByText(/resume the same chat/).query()).not.toBeNull();
+  await screen.getByRole("button", { name: "Resume request" }).click();
+  expect(state.createChat.mock.calls[1]?.[0]).toEqual(first);
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.href).toBe(
+      `/env/${first.input.threadId}#factory-plan-change`,
+    ),
+  );
+});
+
+it("keeps a request acknowledgement lost offline private to the initiating PM", async () => {
+  using _storage = { [Symbol.dispose]: () => window.sessionStorage.clear() };
+  setup("pm");
+  const pending = Promise.withResolvers<unknown>();
+  state.createChat
+    .mockReset()
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValue(AsyncResult.initial(false));
+  await using screen = await render(setupBoard());
+  const start = screen.getByRole("button", { name: "New request" });
+  await start.click();
+  const first = state.createChat.mock.calls[0]?.[0];
+  state.live = false;
+  state.actor = "";
+  await screen.rerender(setupBoard());
+  pending.resolve(AsyncResult.success({}));
+  await pending.promise;
+  expect(screen.router?.state.location.pathname).toBe("/");
+  state.live = true;
+  state.actor = "alice";
+  await screen.rerender(setupBoard());
+  await screen.getByRole("button", { name: "Resume request" }).click();
+  expect(state.createChat.mock.calls[1]?.[0]).toEqual(first);
+  state.actor = "jo";
+  await screen.rerender(setupBoard());
+  expect(screen.getByText(/resume the same chat/).query()).toBeNull();
+  await start.click();
+  expect(state.createChat.mock.calls[2]?.[0].input.threadId).not.toBe(first.input.threadId);
+});
+
+it("keeps the first-owner action in view before scrolling to a linked verifier", async () => {
+  setup();
+  state.offer = true;
+  state.ownerProject = "other";
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(390, 740);
+  try {
+    await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+    const panel = screen.getByText("Project setup").element().closest("details")!.parentElement!;
+    const inView = (label: string) => {
+      const button = screen.getByRole("button", { name: label }).element().getBoundingClientRect();
+      const bounds = panel.getBoundingClientRect();
+      expect(button.top).toBeGreaterThanOrEqual(bounds.top);
+      expect(button.bottom).toBeLessThanOrEqual(bounds.bottom);
+    };
+    inView("Become owner of this project");
+    state.offer = false;
+    state.ownerProject = "alpha";
+    await screen.rerender(setupBoard());
+    inView("Enable web verification");
+  } finally {
+    await page.viewport(innerWidth, innerHeight);
+  }
+});
+
+it("lets the initial operator take ownership in Team and refreshes members in one action", async () => {
+  setup();
+  state.offer = true;
+  state.ownerProject = "other";
+  state.claim.mockImplementation((_registry, _env, input) => {
+    state.offer = false;
+    state.ownerProject = "alpha";
+    return Promise.resolve(AsyncResult.success({ member: { ...input, roles: ["owner"] } }));
+  });
+  await using screen = await render(
+    <SidebarProvider>
+      <FactoryWorkspace env="env" project="alpha" location={{ section: "team" }} />
+    </SidebarProvider>,
+  );
+  await expect.element(screen.getByText("Members (0)", { exact: true })).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Ask a global operator");
+  expect(screen.container.textContent).toContain("Checkout");
+  expect(screen.container.textContent).toContain("manage access");
+  expect(state.claim).not.toHaveBeenCalled();
+  const claim = screen.getByRole("button", { name: "Become owner of this project" });
+  await claim.click();
+  expect(state.claim).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env", {
+    projectId: "alpha",
+    actorId: "alice",
+    role: "owner",
+    becomeOwner: true,
+  });
+  await expect.element(screen.getByText("Members (1)", { exact: true })).toBeVisible();
+  expect(claim.query()).toBeNull();
+  expect(state.refreshPolicyMembers).toHaveBeenCalledTimes(1);
+});
+
+it("confirms first ownership on the Board in one action and keeps setup open", async () => {
+  setup();
+  state.offer = true;
+  state.ownerProject = "other";
+  state.claim.mockImplementation((_registry, _env, input) =>
+    Promise.resolve(AsyncResult.success({ member: { ...input, roles: ["owner"] } })),
+  );
+  await using screen = await render(setupBoard());
+  const button = screen.getByRole("button", { name: "Become owner of this project" });
+  expect(button.query()).not.toBeNull();
+  const request = screen.getByRole("button", { name: "New request" });
+  expect(request.query()).toBeNull();
+  const enable = screen.getByRole("button", { name: "Enable web verification" });
+  expect(screen.container.textContent).not.toContain("Repository controls for");
+  expect(enable.query()).toBeNull();
+  expect(screen.container.textContent).not.toContain("Ask a project owner");
+  expect(screen.container.textContent).not.toContain("Ask a global operator");
+  expect(screen.container.textContent).toContain("Checkout");
+  expect(screen.container.textContent).toContain("manage access");
+  expect(state.claim).not.toHaveBeenCalled();
+  await userEvent.click(button);
+  expect(state.claim).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env", {
+    projectId: "alpha",
+    actorId: "alice",
+    role: "owner",
+    becomeOwner: true,
+  });
+  expect(button.element()).toBeDisabled();
+  expect(enable.query()).toBeNull();
+  state.offer = false;
+  state.ownerProject = "alpha";
+  await act(state.change);
+  expect(button.query()).toBeNull();
+  await screen.rerender(setupBoard());
+  expect(request.query()).not.toBeNull();
+  expect(screen.container.textContent).toContain("Repository controls for env / alpha");
+  expect(enable.query()).not.toBeNull();
+  expect(screen.getByText("Project setup").element().closest("details")?.open).toBe(true);
+});
+
+it("identifies a session owner once in readiness and once in the PM warning", async () => {
+  setup("pm");
+  state.queue = "role_required";
+  state.ownerId = "session:local-operator";
+  state.ownerDisplayName = state.ownerId;
+  state.submitterId = state.ownerId;
+  await using screen = await render(setupBoard(), { router: "/#factory-submit-access" });
+  const setupPanel = screen.getByText("Project setup").element().closest("details");
+  const warning = screen.getByText(/Ask a project owner for permission to submit work/).element();
+  expect(setupPanel?.textContent?.split(state.ownerId)).toHaveLength(2);
+  expect(setupPanel?.textContent).toContain("Project owner (" + state.ownerId + ")");
+  expect(warning.textContent).toContain("Project owner (" + state.ownerId + ")");
+  expect(warning.textContent?.split(state.ownerId)).toHaveLength(2);
+  state.requestAccess.steer = "role_required";
+  await act(state.change);
+  const policyWarning = screen.getByText(/To start a request, you need/).element();
+  expect(policyWarning.textContent?.split("Project owner")).toHaveLength(2);
+  expect(policyWarning.textContent).toContain("Project owner (" + state.ownerId + ")");
+  state.ownerDisplayName = "Olivia";
+  await act(state.change);
+  expect(policyWarning.textContent).toContain("Project owner Olivia (" + state.ownerId + ")");
+  const access = screen.container.querySelector("#factory-submit-access");
+  expect(access?.textContent).toContain("Olivia (" + state.ownerId + ")");
+  expect(access?.textContent?.split(state.ownerId)).toHaveLength(2);
+});
+
+it("names an owner once when their display name is their account ID in another case", async () => {
+  setup("pm");
+  state.queue = "role_required";
+  state.ownerId = "owner";
+  state.ownerDisplayName = "Owner";
+  state.submitterId = state.ownerId;
+  await using screen = await render(setupBoard(), { router: "/#factory-submit-access" });
+  const setupPanel = screen.getByText("Project setup").element().closest("details");
+  const warning = screen.getByText(/Ask a project owner for permission to submit work/).element();
+  for (const text of [setupPanel?.textContent, warning.textContent]) {
+    expect(text).toContain("Owner");
+    expect(text).not.toContain("(owner)");
+  }
+});
+
+it("routes an ownerless project's PM to a global operator until a project owner is assigned", async () => {
+  setup("pm");
+  state.ownerProject = "other";
+  state.submitterId = null;
+  state.queue = "role_required";
+  await using screen = await render(setupBoard(), { router: "/#factory-submit-access" });
+  expect(screen.container.textContent).toContain("Ask a global operator to assign");
+  expect(screen.container.textContent).not.toContain("Ask a project owner");
+  expect(screen.getByText("Project setup").element().closest("details")?.open).toBe(true);
+  expect(screen.container.querySelector("#factory-submit-access")?.textContent).toContain("Assign");
+  expect(screen.getByRole("button", { name: "Become owner of this project" }).query()).toBeNull();
+  state.ownerProject = "alpha";
+  await act(state.change);
+  expect(screen.container.textContent).not.toContain("Ask a global operator to assign");
+  expect(
+    screen.getByText(/Ask a project owner for permission to submit work/).element().textContent,
+  ).toContain("Olivia");
+});
+
+it("shows the PM who can grant submission before opening a new request", async () => {
+  setup("pm");
+  state.queue = "role_required";
+  await using screen = await render(setupBoard());
+  expect(screen.getByRole("button", { name: "New request" }).query()).not.toBeNull();
+  expect(screen.getByText("Project setup").element().closest("details")?.open).toBe(false);
+  const warning = screen.getByText(/Ask a project owner for permission to submit work/);
+  expect(warning.query()).not.toBeNull();
+  expect(warning.element()).toBeVisible();
+  expect(warning.element().textContent).toContain("Olivia");
+  expect(warning.element().textContent).not.toContain("(olivia)");
+  state.setupActor = "other";
+  await act(state.change);
+  expect(warning.query()).toBeNull();
+  state.setupActor = "alice";
+  state.queue = "allowed";
+  await act(state.change);
+  expect(warning.query()).toBeNull();
+  expect(screen.getByRole("button", { name: "New request" }).query()).not.toBeNull();
+});
+
+it("keeps the PM’s permission warning, owner and refresh inside a narrow chat", async () => {
+  setup("pm");
+  state.ownerId = "member-" + "a".repeat(64);
+  state.requestAccess = { steer: "role_required", approve: "allowed" };
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(390, 844);
+  try {
+    await using screen = await render(
+      <div className="px-3">
+        <FactoryEntry
+          environmentId={EnvironmentId.make("env")}
+          projectId={ProjectId.make("alpha")}
+          requestId={FactoryRequestId.make("req")}
+        />
+      </div>,
+    );
+    const nav = screen.getByRole("navigation", { name: "Factory" }).element();
+    const warning = screen.getByText(/To start a request, you need/).element();
+    expect(warning.textContent).toContain(state.ownerId);
+    expect(nav.scrollWidth).toBeLessThanOrEqual(nav.clientWidth);
+    expect(warning.scrollWidth).toBeLessThanOrEqual(warning.clientWidth);
+    const team = screen.getByRole("link", { name: "Team → Role Policies" }).element();
+    expect(new Set(Array.from(team.getClientRects(), (rect) => rect.top)).size).toBe(1);
+    expect(warning.querySelector("strong")!.getBoundingClientRect().right).toBeLessThanOrEqual(
+      nav.getBoundingClientRect().right,
+    );
+    await expect.element(screen.getByRole("button", { name: "Refresh members" })).toBeVisible();
+  } finally {
+    await page.viewport(innerWidth, innerHeight);
+  }
+});
+
+it.each(["Board", "chat"])(
+  "warns before a PM starts a request without the required project permissions on the %s",
+  async (surface) => {
+    setup("pm");
+    state.requestAccess = { steer: "role_required", approve: "allowed" };
+    await using screen = await render(
+      surface === "Board" ? (
+        setupBoard()
+      ) : (
+        <FactoryEntry
+          environmentId={EnvironmentId.make("env")}
+          projectId={ProjectId.make("alpha")}
+          requestId={FactoryRequestId.make("req")}
+        />
+      ),
+    );
+    const warning = screen.getByText(/To start a request, you need/);
+    expect(warning.query()?.textContent).toContain("Steer work");
+    expect(warning.element().textContent).toContain("Role Policies");
+    const policy = warning.element().querySelector("a")!;
+    expect(policy.hash).toBe("#factory-request-permissions");
+    expect(policy.target).toBe(surface === "chat" ? "_blank" : "");
+    if (surface === "chat") expect(policy.rel).toBe("noopener noreferrer");
+    expect(warning.element().textContent).toContain("Olivia");
+    expect(warning.element().textContent).not.toContain("(olivia)");
+    const start = screen.getByRole("button", { name: "New request" });
+    expect(start.query()).toBeNull();
+    state.queue = "role_required";
+    state.requestAccess = { steer: "allowed", approve: "role_required" };
+    await act(state.change);
+    expect(warning.element().textContent).toContain("Approve decisions");
+    expect(screen.container.textContent).not.toContain("You can draft a brief");
+    state.requestAccess = { steer: "allowed", approve: "allowed" };
+    await act(state.change);
+    expect(warning.query()).toBeNull();
+    expect(screen.container.textContent).toContain("You can draft a brief");
+    if (surface === "Board") expect(start.query()).not.toBeNull();
+  },
+);
+
+it.each(["Board", "chat"])(
+  "names the missing request permission on the %s without stale members",
+  async (surface) => {
+    setup("pm");
+    state.rosterFailure = new FactoryRolesError({
+      reason: "not_permitted",
+      message: "private detail",
+    });
+    await using screen = await render(
+      surface === "Board" ? (
+        setupBoard()
+      ) : (
+        <FactoryEntry
+          environmentId={EnvironmentId.make("env")}
+          projectId={ProjectId.make("alpha")}
+          requestId={FactoryRequestId.make("req")}
+        />
+      ),
+    );
+    expect(screen.container.textContent).toContain("ask a project owner to check Read requests");
+    expect(screen.container.textContent).not.toContain("private detail");
+    expect(screen.container.textContent).not.toContain("Olivia");
+    state.rosterFailure = null;
+    await act(state.change);
+    expect(screen.container.textContent).not.toContain(
+      "ask a project owner to check Read requests",
+    );
+  },
+);
+
+it("tells a PM in the chat, before the brief, that unfinished setup blocks queueing", async () => {
+  setup("pm");
+  let boardChecklist: string | null = null;
+  {
+    await using board = await render(setupBoard());
+    boardChecklist = board.getByText("Project setup").element().closest("details")!.textContent;
+  }
+  await using screen = await render(
+    <FactoryEntry
+      environmentId={EnvironmentId.make("env")}
+      projectId={ProjectId.make("alpha")}
+      requestId={FactoryRequestId.make("req")}
+    />,
+  );
+  const line = screen.getByText("Work can't be queued until setup is finished.", { exact: true });
+  await expect.element(line).toBeVisible();
+  const checklist = screen.getByText("Project setup").element().closest("details")!;
+  expect(checklist.open).toBe(false);
+  // The setup page's own words and controls for this member, nothing more.
+  expect(checklist.textContent).toBe(boardChecklist);
+  expect(checklist.textContent).toContain("Default workflow");
+  expect(checklist.textContent).toContain(
+    "Ask a project owner to publish the recommended workflow.",
+  );
+  expect(checklist.textContent).not.toContain("factory.intake.triage");
+  for (const control of [
+    "Enable web verification",
+    "Customize workflow",
+    "Repository controls",
+    "Confirm ownership",
+  ])
+    expect(checklist.textContent).not.toContain(control);
+  state.bound = true;
+  state.workflowVersion = 1;
+  state.webBuild = "configured";
+  await act(state.change);
+  // Server-side items do not refuse a queue; they stop the build later.
+  expect(line.query()).toBeNull();
+  await expect
+    .element(
+      screen.getByText("You can queue work, but builds won't complete until setup is finished.", {
+        exact: true,
+      }),
+    )
+    .toBeVisible();
+  expect(screen.container.textContent).toContain("Your default provider");
+  state.execution = true;
+  state.provider = "configured";
+  state.localWorker = "available";
+  state.proofStorage = "protected";
+  await act(state.change);
+  expect(line.query()).toBeNull();
+  expect(screen.container.textContent).not.toContain("Project setup");
+});
+
+it("warns the PM about submission in the original chat before writing a brief", async () => {
+  // Setup is finished here, so the chat shows only the submission warning.
+  readyProject("pm");
+  state.queue = "role_required";
+  await using screen = await render(
+    <FactoryEntry
+      environmentId={EnvironmentId.make("env")}
+      projectId={ProjectId.make("alpha")}
+      requestId={FactoryRequestId.make("req")}
+    />,
+  );
+  expect(screen.container.textContent).toContain(
+    "Ask a project owner for permission to submit work",
+  );
+  expect(screen.container.textContent).toContain("Olivia");
+  expect(screen.container.textContent).not.toContain("Project setup");
+  state.ownerProject = "other";
+  await act(state.change);
+  expect(screen.container.textContent).not.toContain("Olivia");
+  expect(screen.container.textContent).not.toContain("Ask a project owner");
+  expect(screen.container.textContent).toContain("Ask a global operator to assign");
+  expect(screen.container.textContent).toContain("cannot submit");
+  state.ownerProject = "alpha";
+  state.queue = "allowed";
+  await act(state.change);
+  expect(screen.container.textContent).not.toContain("permission to submit work");
+  state.queue = "read_only";
+  await act(state.change);
+  expect(screen.container.textContent).toContain("read-only connection");
+});
+
+it("links submission readiness to the selected project’s PM form", async () => {
+  setup();
+  state.submitterId = null;
+  await using screen = await render(setupBoard(), { router: "/#factory-submit-access" });
+  const row = screen.container.querySelector("#factory-submit-access");
+  expect(row?.closest("details")?.open).toBe(true);
+  expect(row?.textContent).toContain("Someone can submit work");
+  expect(row?.textContent).not.toContain("Configured");
+  const link = row?.querySelector("a");
+  expect(link?.hash).toBe("#factory-submit-access");
+  expect(link?.search).toContain("factoryProject=alpha");
+  expect(link?.search).toContain("section=team");
+  state.submitterId = "olivia";
+  await act(state.change);
+  expect(row?.textContent).toContain("Olivia");
+  const dana = "member-" + "2f".repeat(16);
+  state.pms = [{ actorId: dana, displayName: "Dana" }];
+  state.submitterId = dana;
+  await act(state.change);
+  expect(row?.textContent).toContain("Dana");
+  expect(row?.textContent).not.toContain(dana);
+});
+
+it("opens repository setup for the current owner from the intake link", async () => {
+  setup();
+  await using screen = await render(setupBoard(), { router: "/#factory-repository" });
+  const row = screen.container.querySelector("#factory-repository");
+  expect(row?.closest("details")?.open).toBe(true);
+  expect(row?.textContent).toContain("Repository controls for env / alpha");
+  expect(screen.container.textContent).not.toContain("Set repoPath");
+  state.role = "pm";
+  await act(state.change);
+  expect(row?.textContent).not.toContain("Repository controls");
+});
+
+it.each([
+  ["disabled", "Enable web verification"],
+  ["review", "Approve and enable"],
+  ["invalid", "Save and enable"],
+])(
+  "restores the %s web preset from the Board without replacing other settings",
+  async (status, label) => {
+    setup();
+    state.webBuild = status;
+    state.issue = status === "invalid" ? "command" : "";
+    state.save.mockImplementation((_registry, _environment, input) => {
+      state.webBuild = "configured";
+      return Promise.resolve(AsyncResult.success({ binding: { ...input, updatedAtMs: 8 } }));
+    });
+    await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+    const row = screen.container.querySelector("#factory-web-verifier");
+    expect(row?.textContent).not.toContain("PRIVATE_REF");
+    if (status !== "invalid") {
+      expect(row?.textContent).toContain(savedPreset.buildCommand);
+      expect(row?.textContent).not.toContain(state.command);
+    }
+    if (status === "invalid") {
+      expect(row?.textContent).toContain("Unsupported build command");
+      await userEvent.click(screen.getByRole("button", { name: "Repair web preset" }));
+      expect(row?.textContent).toContain("node build.mjs");
+    }
+    if (status === "review") {
+      expect(row?.textContent).toContain("browser.chromium");
+      expect(row?.textContent).toContain("v2");
+    }
+    const action = screen.getByRole("button", { name: label });
+    expect(action.query()).not.toBeNull();
+    expect(state.save).not.toHaveBeenCalled();
+    await userEvent.click(action);
+    expect(state.save).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env", {
+      projectId: "alpha",
+      pluginName: "factory.verifier.web",
+      enabled: true,
+      expectedUpdatedAtMs: 7,
+      config: {
+        ...savedPreset,
+        buildCommand: status === "invalid" ? "node build.mjs" : "npm run build",
+      },
+      secretBindings: { LOGIN: "PRIVATE_REF" },
+    });
+    expect(row?.textContent).toContain("Configured");
+  },
+);
+
+it.each([false, true])(
+  "only resets a structurally broken web preset (malformed %s)",
+  async (malformed) => {
+    setup();
+    state.webBuild = "invalid";
+    state.issue = "preset";
+    state.malformedPreset = malformed;
+    state.save.mockResolvedValue(AsyncResult.success({ binding: { enabled: false } }));
+    await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+    const row = screen.container.querySelector("#factory-web-verifier");
+    const warning = row?.textContent;
+    await userEvent.click(screen.getByRole("button", { name: "Repair web preset" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save and enable" }));
+    expect(state.save).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      "env",
+      expect.objectContaining({
+        config: expect.objectContaining({
+          presetId: malformed ? "web" : savedPreset.presetId,
+          previewCommand: malformed
+            ? "vite preview --host 127.0.0.1 --port 4173 --strictPort"
+            : savedPreset.previewCommand,
+          buildCommand: "node build.mjs",
+          targetUrl: "http://127.0.0.1:4173/",
+        }),
+        secretBindings: { LOGIN: "PRIVATE_REF" },
+        expectedUpdatedAtMs: 7,
+      }),
+    );
+    expect(warning?.includes("replaces custom settings")).toBe(malformed);
+    if (!malformed) {
+      expect(warning).toContain("Unsupported build command");
+      expect(warning).toContain("The preview URL must use HTTP or HTTPS.");
+    }
+  },
+);
+
+it("identifies a custom web build without printing its arguments before review", async () => {
+  setup();
+  state.webBuild = "review";
+  state.savedCommand = "node generate.mjs --private=PRIVATE_ARG";
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const row = screen.container.querySelector("#factory-web-verifier");
+  expect(row?.textContent).toContain("Custom build command");
+  expect(row?.textContent).not.toContain("PRIVATE_ARG");
+  expect(row?.textContent).not.toContain("PRIVATE_REF");
+  expect(state.save).not.toHaveBeenCalled();
+});
+
+it("discards a cancelled web repair before offering the next detected settings", async () => {
+  setup();
+  state.webBuild = "invalid";
+  state.issue = "preset";
+  const result = Promise.withResolvers<unknown>();
+  state.save.mockReturnValue(result.promise);
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const repair = screen.getByRole("button", { name: "Repair web preset" });
+  const command = screen.getByRole("combobox", { name: "Web build command" });
+  const url = screen.getByRole("textbox", { name: "Web preview URL" });
+  await userEvent.click(repair);
+  await userEvent.selectOptions(command, "npm run build");
+  await userEvent.fill(url, "https://discarded.invalid/");
+  await userEvent.click(screen.getByRole("button", { name: "Save and enable" }));
+  expect(command.element()).toBeDisabled();
+  expect(url.element()).toBeDisabled();
+  await act(() => result.resolve(AsyncResult.success({ binding: { enabled: false } })));
+  expect(screen.getByText(/Save unconfirmed/).query()).not.toBeNull();
+  expect((url.element() as HTMLInputElement).value).toBe("https://discarded.invalid/");
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  state.command = "npm ci && npm run build";
+  await act(state.change);
+  await userEvent.click(repair);
+  expect((command.element() as HTMLSelectElement).value).toBe(state.command);
+  expect((url.element() as HTMLInputElement).value).toBe("http://127.0.0.1:4173/");
+  expect(screen.getByText(/Save unconfirmed/).query()).toBeNull();
+  expect(state.save).toHaveBeenCalledOnce();
+});
+
+it("requires a valid preview URL before approving a broken preset under review", async () => {
+  setup();
+  state.webBuild = "review";
+  state.issue = "url";
+  state.save.mockResolvedValue(AsyncResult.success({ binding: { enabled: false } }));
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const row = screen.container.querySelector("#factory-web-verifier");
+  expect(row?.textContent).toContain("The preview URL must use HTTP or HTTPS.");
+  const approve = screen.getByRole("button", { name: "Approve and enable" });
+  expect(approve.query()).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Repair web preset" }));
+  const preview = screen.getByRole("textbox", { name: "Web preview URL" });
+  await userEvent.fill(preview, "file:///preview");
+  expect(approve.element()).toBeDisabled();
+  await userEvent.fill(preview, "https://fixed.invalid/");
+  await userEvent.click(approve);
+  expect(state.save).toHaveBeenCalledExactlyOnceWith(
+    expect.anything(),
+    "env",
+    expect.objectContaining({
+      config: { ...savedPreset, targetUrl: "https://fixed.invalid/" },
+      expectedUpdatedAtMs: 7,
+    }),
+  );
+  expect(row?.textContent).toContain("Save unconfirmed");
+});
+
+it("keeps the linked verifier action in view when the saved preset finishes loading", async () => {
+  setup();
+  state.webBuild = "review";
+  state.savedVersion = 0;
+  await page.viewport(760, 720);
+  try {
+    await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+    expect(screen.container.textContent).toContain("Checking web preset");
+    state.savedVersion = 7;
+    await act(state.change);
+    const button = screen.getByRole("button", { name: "Approve and enable" }).element();
+    const bounds = button.getBoundingClientRect();
+    const panel = button.closest("details")!.parentElement!.getBoundingClientRect();
+    expect(bounds.top).toBeGreaterThanOrEqual(panel.top);
+    expect(bounds.bottom).toBeLessThanOrEqual(panel.bottom);
+  } finally {
+    await page.viewport(1360, 900);
+  }
+});
+
+it("directs a PM to the reviewer and blocks stale owner approvals", async () => {
+  setup("pm");
+  state.webBuild = "review";
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const row = screen.container.querySelector("#factory-web-verifier");
+  expect(row?.textContent).toContain("Olivia");
+  expect(row?.querySelector("a")?.getAttribute("href")).toContain("factory-web-verifier");
+  expect(state.listVerifier).not.toHaveBeenCalled();
+  state.role = "owner";
+  state.savedVersion = 8;
+  await act(state.change);
+  expect(row?.textContent).toContain("Refresh");
+  expect(row?.textContent).not.toContain("Approve and enable");
+  expect(state.save).not.toHaveBeenCalled();
+});
+
+it("opens the verifier from workflow setup and confirms the detected preset in one owner action", async () => {
+  setup();
+  state.save.mockImplementation((_registry, _environment, command) => {
+    return Promise.resolve(AsyncResult.success({ binding: { ...command, updatedAtMs: 7 } }));
+  });
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const row = screen.container.querySelector("#factory-web-verifier");
+  expect(row?.closest("details")?.open).toBe(true);
+  expect(row?.textContent).toContain("factory.verifier.web");
+  expect(row?.textContent).toContain("node build.mjs");
+  expect(row?.textContent).not.toContain("Configured");
+  expect(state.save).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Enable web verification" }));
+  expect(state.save).toHaveBeenCalledTimes(1);
+  expect(state.save).toHaveBeenCalledWith(expect.anything(), "env", {
+    projectId: "alpha",
+    pluginName: "factory.verifier.web",
+    enabled: true,
+    expectedUpdatedAtMs: null,
+    secretBindings: {},
+    config: expect.objectContaining({
+      platform: "web",
+      schemaVersion: 1,
+      buildCommand: "node build.mjs",
+      login: { mode: "none" },
+      accountProvider: { mode: "none" },
+    }),
+  });
+  const enable = screen.getByRole("button", { name: "Enable web verification" });
+  expect(enable.element().hasAttribute("disabled")).toBe(true);
+  state.webBuild = "configured";
+  await act(state.change);
+  expect(row?.textContent).toContain("Configured");
+  expect(enable.query()).toBeNull();
+
+  state.webBuild = "missing";
+  await act(state.change);
+  await expect.element(enable).toBeEnabled();
+});
+
+function readyProject(role = "owner") {
+  setup(role);
+  state.execution = true;
+  state.bound = true;
+  state.workflowVersion = 1;
+  state.webBuild = "configured";
+  state.provider = "configured";
+  state.localWorker = "available";
+  state.proofStorage = "protected";
+}
+
+it("keeps a bound mobile verifier optional and visible when its server switch is off", async () => {
+  readyProject();
+  state.mobileVerifierBindings = ["ios"];
+  await using screen = await render(setupBoard());
+  const row = screen.container.querySelector("#factory-ios-verifier");
+  expect(row?.textContent).toContain("T3CODE_FACTORY_IOS_VERIFIER=1");
+  // Both platforms always show, so a new owner can see why mobile verification is off.
+  expect(screen.container.querySelector("#factory-android-verifier")?.textContent).toContain(
+    "Not set up",
+  );
+  expect(readinessStart(row?.closest("details"))).not.toBeNull();
+});
+
+it.each(["ios", "android", "web"])(
+  "opens setup at the requested verifier and keeps both mobile rows (%s)",
+  async (platform) => {
+    readyProject("pm");
+    await using screen = await render(setupBoard(), {
+      router: "/#factory-" + platform + "-verifier",
+    });
+    const row = screen.container.querySelector("#factory-" + platform + "-verifier");
+    expect(row?.closest("details")?.open).toBe(true);
+    expect(screen.container.querySelector("#factory-ios-verifier")?.textContent).toContain(
+      "T3CODE_FACTORY_IOS_VERIFIER=1",
+    );
+    expect(screen.container.querySelector("#factory-android-verifier")?.textContent).toContain(
+      "factory.verifier.android",
+    );
+    expect(readinessStart(row?.closest("details"))).toBeVisible();
+  },
+);
+
+it("shows both mobile verifier rows with their state, who finishes them, and an unread device", async () => {
+  readyProject("pm");
+  await using screen = await render(setupBoard());
+  const ios = screen.container.querySelector("#factory-ios-verifier");
+  const android = screen.container.querySelector("#factory-android-verifier");
+  expect(ios?.textContent).toContain("Server administrator");
+  expect(ios?.textContent).toContain(
+    "Ask the server administrator to enable the iOS verifier and restart the server.",
+  );
+  expect(ios?.textContent).toContain("Simulator · Not checked");
+  expect(android?.textContent).toContain("Olivia");
+  expect(android?.textContent).toContain(
+    "Ask a project owner to configure and enable factory.verifier.android for this project.",
+  );
+  expect(android?.textContent).toContain("Emulator · Not checked");
+  expect(screen.container.querySelector("#factory-ios-verifier form")).toBeNull();
+  state.mobile = { ios: null, android: "review" };
+  await act(state.change);
+  expect(ios?.textContent).toContain("Configured");
+  // A configured preset says nothing about the device: it is read only when a build is verified.
+  expect(ios?.textContent).toContain("Simulator · Not checked");
+  expect(ios?.textContent).not.toMatch(/simulator · (ready|configured)/i);
+  expect(android?.textContent).toContain("Olivia");
+});
+
+it("tells the server administrator what to set instead of asking them to ask themselves", async () => {
+  setup("pm");
+  state.maintain = true;
+  state.bound = false;
+  state.provider = "unassigned";
+  await using screen = await render(setupBoard());
+  const ios = screen.container.querySelector("#factory-ios-verifier");
+  expect(ios?.textContent).toContain(
+    "Set this in the server environment, then restart the server.",
+  );
+  expect(ios?.textContent).toContain("T3CODE_FACTORY_IOS_VERIFIER=1");
+  expect(ios?.textContent).not.toContain("Ask the server administrator");
+  const preview = screen.getByText("Web preview directory").element().nextElementSibling;
+  expect(preview?.textContent).toContain(
+    "Set it to a directory the server can write to, then restart the server.",
+  );
+  const provider = screen.getByText("Your default provider").element().nextElementSibling;
+  expect(provider?.textContent).toContain(
+    "Assign your project account in T3CODE_FACTORY_MEMBER_PROVIDERS, then restart the server.",
+  );
+  for (const row of [preview, provider])
+    expect(row?.textContent).not.toContain("Ask the server administrator");
+  expect(screen.container.textContent).toContain(
+    "Restart the server after changing server settings.",
+  );
+  expect(screen.container.textContent).toContain(
+    "Restrict the server state directory to its owner.",
+  );
+  expect(screen.container.textContent).toContain(
+    "For remote access, set T3CODE_FACTORY_WEB_PREVIEW_BASE_URL, then restart the server.",
+  );
+  state.localWorker = "inactive";
+  state.webOff = "web";
+  await act(state.change);
+  expect(screen.container.textContent).toContain(
+    "Restore an active local worker with a headless build slot.",
+  );
+  expect(screen.container.textContent).toContain("Then restart the server.");
+  const panel = screen.getByText("Project setup").element().closest("details");
+  expect(panel?.textContent).not.toMatch(/ask the (server )?administrator/i);
+});
+
+it("lets an owner set up the iOS verifier from the checklist, and only an owner", async () => {
+  readyProject("pm");
+  state.mobile = { ios: "missing", android: "server" };
+  await using pm = await render(setupBoard());
+  expect(pm.container.querySelector("#factory-ios-verifier")?.textContent).toContain(
+    "Ask a project owner to configure and enable factory.verifier.ios",
+  );
+  expect(pm.container.querySelector("#factory-ios-verifier form")).toBeNull();
+});
+
+it("creates the iOS preset an owner fills in, with the simulator the driver requires", async () => {
+  readyProject();
+  state.mobile = { ios: "missing", android: "server" };
+  state.save.mockImplementation((_registry, _environment, input) => {
+    state.mobile = { ios: null, android: "server" };
+    return Promise.resolve(AsyncResult.success({ binding: { ...input, updatedAtMs: 9 } }));
+  });
+  await using screen = await render(setupBoard(), { router: "/#factory-ios-verifier" });
+  const row = screen.container.querySelector("#factory-ios-verifier");
+  const save = screen.getByRole("button", { name: "Save and enable iOS verification" });
+  await expect.element(save).toBeDisabled();
+  await userEvent.fill(screen.getByLabelText("iOS build command"), "npx expo run:ios");
+  await userEvent.fill(screen.getByLabelText("Bundle ID"), "com.example.app");
+  await expect.element(save).toBeDisabled();
+  await userEvent.fill(screen.getByLabelText("Simulator UDID"), "SIM-UDID-FIXTURE");
+  await userEvent.fill(screen.getByLabelText("App link schemes"), "checkout, example");
+  await userEvent.fill(screen.getByLabelText("Launch URL (optional)"), "other://home");
+  await expect.element(save).toBeDisabled();
+  expect(row?.textContent).toContain("The launch URL must use one of the app link schemes.");
+  await userEvent.fill(screen.getByLabelText("Launch URL (optional)"), "checkout://home");
+  // The merge gate takes the app's folder from the build path; without one, every change counts.
+  expect(row?.textContent).toContain(
+    "If it is empty, the verifier uses ios/build/Build/Products/Release-iphonesimulator/App.app, and every change in the project counts as touching the app.",
+  );
+  const buildPath = screen.getByLabelText("App build path (optional)");
+  for (const [path, problem] of [
+    ["/Users/me/Phone.app", "Use a path inside the repository, without . or .."],
+    ["apps/../Phone.app", "Use a path inside the repository, without . or .."],
+    ["./apps/phone/ios/build/Phone.app", "Use a path inside the repository, without . or .."],
+    ["apps/phone/ios/build/Phone", "The iOS build path must end in .app."],
+  ] as const) {
+    await userEvent.fill(buildPath, path);
+    await expect.element(save).toBeDisabled();
+    expect(row?.textContent).toContain(problem);
+  }
+  // With ios/ first there is no app folder above it, so the gate counts every change.
+  const rootNote =
+    "This app is at the repository root, so every change counts as touching the app.";
+  await userEvent.fill(buildPath, "ios/build/Build/Products/Release-iphonesimulator/Phone.app");
+  await expect.element(save).toBeEnabled();
+  expect(row?.textContent).toContain(rootNote);
+  await userEvent.fill(
+    buildPath,
+    "apps/phone/ios/build/Build/Products/Release-iphonesimulator/Phone.app",
+  );
+  expect(row?.textContent).not.toContain(rootNote);
+  await userEvent.click(save);
+  expect(state.save).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env", {
+    projectId: "alpha",
+    pluginName: "factory.verifier.ios",
+    enabled: true,
+    expectedUpdatedAtMs: null,
+    config: {
+      schemaVersion: 1,
+      presetId: "custom-ios",
+      platform: "ios",
+      buildCommand: "npx expo run:ios",
+      bundleId: "com.example.app",
+      simulatorUdid: "SIM-UDID-FIXTURE",
+      appLinkSchemes: ["checkout", "example"],
+      launchUrl: "checkout://home",
+      appPath: "apps/phone/ios/build/Build/Products/Release-iphonesimulator/Phone.app",
+      accountProvider: { mode: "none" },
+      login: { mode: "none" },
+    },
+  });
+  await expect.element(screen.getByText("Simulator · Not checked")).toBeVisible();
+  expect(row?.textContent).toContain("Configured");
+});
+
+it("lets an owner review an Android preset without dropping its other settings", async () => {
+  readyProject();
+  state.mobile = { ios: "server", android: "review" };
+  const saved = {
+    schemaVersion: 1,
+    presetId: "team-android",
+    platform: "android",
+    buildCommand: "./gradlew assembleDebug",
+    packageName: "com.example.app",
+    appLinkSchemes: ["checkout"],
+    emulatorSerial: "emulator-5556",
+    resetMode: "wipe_data",
+    accountProvider: { mode: "none" },
+    login: { mode: "none" },
+  };
+  state.mobileBindings = [
+    {
+      projectId: "alpha",
+      pluginName: "factory.verifier.android",
+      updatedAtMs: 4,
+      enabled: true,
+      config: saved,
+      secretBindings: { LOGIN: "PRIVATE_REF" },
+    },
+  ];
+  state.save.mockResolvedValue(AsyncResult.success({ binding: { enabled: true } }));
+  await using screen = await render(setupBoard(), { router: "/#factory-android-verifier" });
+  const row = screen.container.querySelector("#factory-android-verifier");
+  expect(row?.textContent).toContain("Project owner review required");
+  expect(row?.textContent).not.toContain("PRIVATE_REF");
+  await expect.element(screen.getByLabelText("Package name")).toHaveValue("com.example.app");
+  await expect
+    .element(screen.getByLabelText("Emulator serial (optional)"))
+    .toHaveValue("emulator-5556");
+  expect(row?.textContent).toContain(
+    "If it is empty, the verifier uses android/app/build/outputs/apk/release/app-release.apk, and every change in the project counts as touching the app.",
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Approve and enable Android verification" }),
+  );
+  expect(state.save).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env", {
+    projectId: "alpha",
+    pluginName: "factory.verifier.android",
+    enabled: true,
+    expectedUpdatedAtMs: 4,
+    config: saved,
+    secretBindings: { LOGIN: "PRIVATE_REF" },
+  });
+});
+
+it("lets an owner turn a configured mobile verifier off, keeping its preset", async () => {
+  readyProject();
+  state.mobile = { ios: null, android: "server" };
+  const saved = {
+    schemaVersion: 1,
+    presetId: "custom-ios",
+    platform: "ios",
+    buildCommand: "npx expo run:ios",
+    bundleId: "com.example.app",
+    simulatorUdid: "SIM-UDID-FIXTURE",
+    appLinkSchemes: [],
+    accountProvider: { mode: "none" },
+    login: { mode: "none" },
+  };
+  state.mobileBindings = [
+    {
+      projectId: "alpha",
+      pluginName: "factory.verifier.ios",
+      updatedAtMs: 5,
+      enabled: true,
+      config: saved,
+    },
+  ];
+  state.save.mockResolvedValue(AsyncResult.success({ binding: { enabled: false } }));
+  await using screen = await render(setupBoard(), { router: "/#factory-ios-verifier" });
+  await userEvent.click(screen.getByRole("button", { name: "Turn off iOS verification" }));
+  expect(state.save).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Turn off", exact: true }));
+  expect(state.save).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env", {
+    projectId: "alpha",
+    pluginName: "factory.verifier.ios",
+    enabled: false,
+    expectedUpdatedAtMs: 5,
+    config: saved,
+  });
+});
+
+function readinessStart(panel: Element | null | undefined) {
+  return (
+    [...(panel?.querySelectorAll<HTMLElement>("a,button") ?? [])].find(
+      (control) => control.textContent?.trim() === "New request",
+    ) ?? null
+  );
+}
+
+it("starts one empty chat in one action from the completed readiness checklist", async () => {
+  readyProject("pm");
+  state.createChat.mockReset().mockResolvedValueOnce(AsyncResult.success({}));
+  await using screen = await render(setupBoard());
+  const setup = screen.getByText("Project setup");
+  await userEvent.click(setup);
+  const start = readinessStart(setup.element().closest("details"));
+  expect(start).toBeVisible();
+  expect(state.createChat).not.toHaveBeenCalled();
+  await userEvent.click(start!);
+  expect(state.createChat).toHaveBeenCalledTimes(1);
+  const command = state.createChat.mock.calls[0]?.[0];
+  expect(command.input.projectId).toBe("alpha");
+  expect(command.input.message).toBeUndefined();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.href).toBe(
+      `/env/${command.input.threadId}#factory-plan-change`,
+    ),
+  );
+});
+
+it("points a PM without submission access to the owner and the Team grant", async () => {
+  readyProject("pm");
+  state.queue = "role_required";
+  state.createChat.mockReset();
+  await using screen = await render(setupBoard());
+  const summary = screen.getByText("Project setup");
+  await userEvent.click(summary);
+  expect(readinessStart(summary.element().closest("details"))).toBeNull();
+  const access = screen.container.querySelector("#factory-submit-access");
+  expect(access?.textContent).toContain("Olivia");
+  expect(access?.textContent).not.toContain("(olivia)");
+  expect(access?.textContent).toContain("Ask a project owner");
+  expect(access?.querySelector("a")?.getAttribute("href")).toContain(
+    "section=team#factory-submit-access",
+  );
+  expect(state.createChat).not.toHaveBeenCalled();
+});
+
+it.each([["busy", "Waiting for a build slot"]])(
+  "distinguishes %s capacity from owner setup without claiming a free slot",
+  async (status, notice) => {
+    readyProject();
+    state.localWorker = status;
+    await using screen = await render(setupBoard(), { router: "/#factory-capacity" });
+    const row = screen.container.querySelector("#factory-capacity")!;
+    const summary = row.closest("details")!.querySelector("summary")!;
+    expect(row.querySelector('[aria-label="Setup required"]')).toBeNull();
+    expect(row.querySelector('[aria-label="Configured"]')).toBeNull();
+    expect(row.textContent).not.toContain("Server administrator");
+    expect(summary.textContent).toContain("12/13");
+    expect(summary.textContent).toContain(notice);
+    state.localWorker = "restricted";
+    await act(state.change);
+    expect(row.querySelector('[aria-label="Setup required"]')).not.toBeNull();
+    expect(row.textContent).toContain("Server administrator");
+    expect(summary.textContent).not.toContain(notice);
+  },
+);
+
+it("finishes required setup without pull requests and notices missing ownership in place", async () => {
+  readyProject();
+  await using screen = await render(setupBoard());
+  const summary = screen.getByText("Project setup").element().closest("summary");
+  expect(summary?.textContent).toContain("13/13");
+  await userEvent.click(screen.getByText("Project setup"));
+  const optional = screen.getByText("Optional", { exact: true }).element().nextElementSibling;
+  expect(optional?.textContent).toContain("T3CODE_FACTORY_GITHUB_PR_ENABLED=1");
+  expect(optional?.textContent).toContain("owner/repository");
+  const next = () => readinessStart(summary?.closest("details"));
+  expect(next()?.textContent).toContain("New request");
+  expect(screen.container.querySelectorAll("#factory-new-request button")).toHaveLength(1);
+  state.localWorker = "on_demand";
+  await act(state.change);
+  expect(summary?.textContent).toContain("13/13");
+  expect(next()).not.toBeNull();
+  state.localWorker = "busy";
+  await act(state.change);
+  expect(next()).toBeNull();
+  state.localWorker = "available";
+  state.queue = "role_required";
+  await act(state.change);
+  expect(next()).toBeNull();
+  state.queue = "allowed";
+  state.role = "operator";
+  await screen.rerender(setupBoard());
+  expect(screen.container.querySelector("#factory-new-request")).toBeNull();
+  expect(next()).toBeNull();
+  state.role = "owner";
+  state.prs = true;
+  state.ownerProject = "other";
+  await screen.rerender(setupBoard());
+  expect(screen.container.querySelector("#factory-new-request")).not.toBeNull();
+  expect(summary?.textContent).toContain("11/13");
+  expect(next()).toBeNull();
+  state.ownerProject = "alpha";
+  state.webOff = "web";
+  await act(state.change);
+  expect(summary?.textContent).toContain("12/13");
+});
+
+it("orders project setup and links owners to the selected workflow and worker controls", async () => {
+  setup();
+  await using screen = await render(setupBoard());
+  await userEvent.click(screen.getByText("Project setup"));
+  const required = screen.getByText("Required", { exact: true }).element().nextElementSibling;
+  const rows = [...(required?.querySelectorAll("dt") ?? [])];
+  expect(rows.slice(0, 9).map((row) => row.textContent)).toEqual([
+    "Repository and base branch",
+    "Worktree directory",
+    "Web verification",
+    "Default workflow",
+    "Local build capacity",
+    "Your default provider",
+    "Default model rates (USD per million tokens)",
+    "Project owner",
+    "Someone can submit work",
+  ]);
+  const worker = rows[4]?.nextElementSibling;
+  expect(worker?.textContent).not.toContain("Server administrator");
+  expect(worker?.textContent).toContain("No need to add a worker");
+  expect(worker?.textContent).toContain("registers on the first build with free build slots");
+  expect(worker?.querySelector("a")?.textContent).toContain("Workers for remote checks");
+  const links = [...(required?.querySelectorAll("a") ?? [])].map((link) => link.href);
+  expect(rows[3]?.nextElementSibling?.querySelector("a")?.href).toContain(
+    "env=env&factoryProject=alpha&section=designer#factory-default-workflow",
+  );
+  expect(
+    links.some((href) =>
+      href.includes("env=env&factoryProject=alpha&section=connections#factory-workers"),
+    ),
+  ).toBe(true);
+  expect(required?.textContent).toContain("Server administrator");
+  expect(required?.textContent).toContain("Olivia");
+  expect(required?.textContent).not.toContain("(olivia)");
+  state.localWorker = "restricted";
+  await act(state.change);
+  expect(worker?.textContent).toContain("Server administrator");
+  expect(worker?.textContent).not.toContain("No need to add a worker");
+  expect(worker?.textContent).toContain("allow this project");
+});
+
+it("keeps the web preset read-only for PMs and reports a server block even with a binding", async () => {
+  setup("pm");
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const row = screen.container.querySelector("#factory-web-verifier");
+  expect(row?.textContent).toContain("Ask a project owner");
+  expect(row?.querySelector("button")).toBeNull();
+  state.checking = true;
+  await act(state.change);
+  expect(row?.isConnected).toBe(true);
+  state.checking = false;
+  state.webBuild = "configured";
+  await act(state.change);
+  expect(row?.textContent).toContain("Configured");
+  state.webOff = "web";
+  await act(state.change);
+  expect(row?.textContent).toContain("Remove T3CODE_FACTORY_WEB_VERIFIER=0");
+  expect(row?.textContent).not.toContain("T3CODE_FACTORY_VERIFIERS_ENABLED");
+  state.webOff = "all";
+  await act(state.change);
+  expect(row?.textContent).toContain("Set T3CODE_FACTORY_VERIFIERS_ENABLED=1");
+  expect(row?.textContent).not.toContain("T3CODE_FACTORY_WEB_VERIFIER");
+  state.webOff = "both";
+  await act(state.change);
+  expect(row?.textContent).toContain("Remove T3CODE_FACTORY_WEB_VERIFIER=0");
+  expect(row?.textContent).toContain("Set T3CODE_FACTORY_VERIFIERS_ENABLED=1");
+  expect(row?.textContent).toContain("server administrator");
+  expect(row?.textContent).not.toContain("Configured");
+  state.role = "owner";
+  state.webBuild = "missing";
+  await act(state.change);
+  expect(row?.querySelector("button")).toBeNull();
+  expect(state.save).not.toHaveBeenCalled();
+});
+
+it("directs a read-only owner to the administrator for web preset changes", async () => {
+  setup();
+  state.allowed = false;
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const row = screen.container.querySelector("#factory-web-verifier");
+  for (const stage of ["review", "disabled", "invalid", "missing"]) {
+    state.webBuild = stage;
+    await act(state.change);
+    expect(row?.querySelector("button")).toBeNull();
+    expect(row?.textContent).toContain("read-only connection");
+    expect(row?.textContent).toContain("Server administrator");
+    expect(row?.textContent).not.toContain("Ask a project owner");
+    if (stage === "review") {
+      expect(row?.querySelector("a")?.getAttribute("href")).toContain("factory-web-verifier");
+    }
+  }
+  state.webBuild = "configured";
+  await act(state.change);
+  expect(row?.textContent).toContain("Configured");
+  expect(row?.textContent).not.toContain("read-only connection");
+  expect(state.save).not.toHaveBeenCalled();
+});
+
+it("points to the missing repository before asking for a build script", async () => {
+  setup("owner");
+  state.command = "";
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const verifier = screen.container.querySelector("#factory-web-verifier");
+  expect(verifier?.textContent).not.toContain("Add a build script");
+  const link = verifier?.querySelector("a");
+  expect(link?.hash).toBe("#factory-repository");
+  expect(link?.search).toContain("factoryProject=alpha");
+  await userEvent.click(link!);
+  await vi.waitFor(() => expect(screen.router?.state.location.hash).toBe("factory-repository"));
+  state.managed = true;
+  await act(state.change);
+  expect(verifier?.textContent).toContain("Server administrator");
+  state.bound = true;
+  await act(state.change);
+  expect(verifier?.textContent).toContain("Add a build script");
+  expect(verifier?.querySelector("button")?.textContent).toBe("Refresh");
+  state.command = "npm run build";
+  await userEvent.click(verifier!.querySelector("button")!);
+  expect(verifier?.textContent).toContain("Enable web verification");
+  expect(state.save).not.toHaveBeenCalled();
+});
+
+it("sends a PM to the right person for repository and worktree setup", async () => {
+  setup("pm");
+  await using screen = await render(setupBoard(), { router: "/#factory-repository" });
+  const repository = screen.container.querySelector("#factory-repository");
+  const worktree = screen.getByText("Worktree directory").element().nextElementSibling;
+  for (const row of [repository, worktree]) {
+    expect(row?.textContent).toContain("Olivia");
+    expect(row?.textContent).not.toContain("(olivia)");
+    expect(row?.textContent).toContain("Ask a project owner");
+    expect(row?.textContent).not.toContain("T3CODE_FACTORY_");
+  }
+  state.managed = true;
+  await act(state.change);
+  for (const row of [repository, worktree]) {
+    expect(row?.textContent).toContain("Server administrator");
+    expect(row?.textContent).not.toContain("Olivia");
+    expect(row?.textContent).toContain("T3CODE_FACTORY_");
+  }
+  state.repositoryIssue = "origin";
+  await act(state.change);
+  expect(repository?.textContent).toContain(
+    "Use a single origin push URL matching the repository.",
+  );
+  state.repositoryIssue = "branch";
+  await act(state.change);
+  expect(repository?.textContent).toContain("Choose a local base branch with a commit.");
+  state.repositoryIssue = "";
+  state.bound = true;
+  await act(state.change);
+  expect(repository?.textContent).toContain("Configured");
+  expect(worktree?.textContent).toContain("Configured");
+});
+
+it.each([
+  ["factory-execution", "Live execution"],
+  ["factory-proof-storage", "Local proof storage"],
+  ["factory-web-preview", "Web preview directory"],
+  ["factory-preview-host", "Preview host"],
+  ["factory-capacity", "Local build capacity"],
+])("opens the specific project setup item linked from Designer at %s", async (hash, label) => {
+  setup("owner");
+  await using screen = await render(setupBoard(), { router: "/#" + hash });
+  await expect.element(screen.getByText(label)).toBeVisible();
+  expect(screen.container.querySelector("#" + hash)?.textContent).toContain(label);
+});
+
+it("shows separate server setup fixes on the board and drops stale member checks", async () => {
+  setup("pm");
+  state.managed = true;
+  await page.viewport(375, 740);
+  const board = () => (
+    <SidebarProvider>
+      <FactoryWorkspace env="env" project="alpha" location={{ section: "board" }} />
+    </SidebarProvider>
+  );
+  await using screen = await render(board());
+  expect(screen.container.textContent).toContain("Project setup");
+  await userEvent.click(screen.getByText("Project setup"));
+  await expect.element(screen.getByText("T3CODE_FACTORY_EXECUTION_ENABLED=1")).toBeVisible();
+  const panel = screen.getByText("Project setup").element().closest("details")!;
+  expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth + 1);
+  expect(screen.container.textContent).toContain("server administrator");
+  expect(screen.container.textContent).toContain("T3CODE_FACTORY_WORKTREE_ROOT");
+  expect(screen.container.textContent).toContain("absolute path to the repository root");
+  expect(screen.container.textContent).toContain("dedicated directory outside the repository");
+  const worktree = screen.getByText("Worktree directory").element().nextElementSibling;
+  expect(worktree?.textContent).toContain("worktreeRoot");
+  expect(worktree?.textContent).toContain("takes precedence");
+  expect(screen.container.textContent).toContain(
+    "Ask a project owner to publish the recommended workflow.",
+  );
+  expect(screen.container.textContent).not.toContain("factory.intake.triage");
+  expect(screen.container.textContent).toContain(
+    "Ask a project owner to configure factory.verifier.web",
+  );
+  expect(screen.container.textContent).toContain("T3CODE_FACTORY_PROJECT_REPOS_JSON");
+  expect(screen.container.textContent).toContain("T3CODE_FACTORY_MEMBER_PROVIDERS");
+  expect(screen.container.textContent).toContain("model with a known price");
+  expect(screen.container.textContent).toContain("registers on the first build");
+  expect(screen.container.textContent).toContain("T3CODE_FACTORY_WEB_PREVIEW_DIR");
+  const preview = screen.getByText("Web preview directory").element().nextElementSibling;
+  expect(preview?.textContent).toContain(
+    "Ask the server administrator to choose a directory the server can write to.",
+  );
+  expect(screen.container.textContent).toContain("only on the server");
+  expect(screen.container.textContent).toContain("restrict the server state directory");
+  expect(screen.container.textContent).toContain("Your project permissions");
+  expect(screen.getByText("Open a pull request").element().nextElementSibling?.textContent).toBe(
+    "Allowed",
+  );
+  expect(screen.container.textContent).toContain("owner/repository");
+  expect(screen.container.textContent).toContain("grant this permission");
+  expect(screen.container.textContent).toContain("Permission check unavailable");
+  expect(screen.container.textContent).toContain("T3CODE_FACTORY_GITHUB_PR_ENABLED=1");
+  expect(screen.container.textContent).not.toContain("T3CODE_FACTORY_VERIFIERS_ENABLED");
+  state.execution = true;
+  state.prs = true;
+  state.workflowVersion = 4;
+  state.webBuild = "configured";
+  state.provider = "configured";
+  state.localWorker = "busy";
+  state.previewHost = "invalid";
+  state.proofStorage = "protected";
+  state.deliveryAccess = "read_only";
+  await userEvent.click(screen.getByRole("button", { name: "Refresh members" }));
+  expect(screen.container.textContent).not.toContain("T3CODE_FACTORY_EXECUTION_ENABLED");
+  expect(screen.container.textContent).toContain("factory.intake.triage v4");
+  expect(screen.container.textContent).not.toContain("configure factory.verifier.web");
+  expect(screen.container.textContent).not.toContain("T3CODE_FACTORY_MEMBER_PROVIDERS");
+  expect(screen.container.textContent).toContain("USD per million tokens");
+  expect(screen.container.textContent).toContain("0.375");
+  expect(screen.container.textContent).toContain("All local build slots are busy");
+  expect(screen.container.textContent).toContain("T3CODE_FACTORY_WEB_PREVIEW_BASE_URL");
+  expect(screen.container.textContent).toContain("without a query or fragment");
+  expect(screen.container.textContent).toContain("Local proof storage");
+  expect(screen.container.textContent).toContain("read-only connection");
+  expect(screen.container.textContent).not.toContain("owner/repository");
+  expect(screen.container.textContent).not.toContain("grant this permission");
+  expect(screen.container.textContent).not.toContain("restrict the server state directory");
+  expect(screen.container.textContent).not.toContain("registers on the first build");
+  state.workflowVersion = "unavailable";
+  state.webBuild = "invalid";
+  state.previewHost = "external";
+  await userEvent.click(screen.getByRole("button", { name: "Refresh members" }));
+  expect(screen.container.textContent).toContain("Could not check the published workflow");
+  expect(screen.container.textContent).toContain("supported build command");
+  expect(screen.container.textContent).toContain("Reachability was not tested");
+  expect(screen.container.textContent).not.toContain("factory.intake.triage v4");
+  state.setupActor = "other";
+  await userEvent.click(screen.getByRole("button", { name: "Refresh members" }));
+  expect(screen.container.textContent).not.toContain("T3CODE_FACTORY_WORKTREE_ROOT");
+  expect(screen.container.textContent).toContain("Project setup unavailable");
+});
+
+it("preserves edits through cancellation and resync, then clears the request on a confirmed environment switch", async () => {
+  setup();
+  await page.viewport(1360, 900);
+  await using screen = await render(workspace());
+  await userEvent.click(screen.getByRole("button", { name: "Full screen" }));
+  await expect.element(screen.getByRole("button", { name: "Exit full screen" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Customize workflow" }));
+  await expect.element(screen.getByTestId("workflow-library-new")).toBeVisible();
+
+  expect(screen.getByRole("option", { name: "Private" }).query()).toBeNull();
+  expect(screen.getByRole("link", { name: "Run detail" }).element().getAttribute("href")).toContain(
+    "request=req",
+  );
+  await userEvent.click(screen.getByTestId("workflow-library-new"));
+  await userEvent.click(screen.getByTestId("workflow-template-review"));
+  await expect.element(screen.getByText("Unsaved changes", { exact: true }).first()).toBeVisible();
+  await userEvent.fill(screen.getByTestId("workflow-new-id"), "draft-to-keep");
+  const unsubscribe = subscribeConfirmDialogHost(() => {});
+  using _host = { [Symbol.dispose]: unsubscribe };
+  await userEvent.selectOptions(
+    screen.getByRole("combobox", { name: "Project" }),
+    "Remote checkout",
+  );
+  await vi.waitFor(() => expect(readConfirmDialogState().status).toBe("confirming"));
+  respondToConfirmDialog(false);
+  completeConfirmDialogClose();
+  expect(screen.router?.history.location.pathname).toBe("/");
+  state.live = false;
+  state.role = "";
+  await screen.rerender(workspace());
+  await expect.element(screen.getByText("Syncing projects…")).toBeVisible();
+  expect(screen.getByRole("textbox").query()).toBeNull();
+  state.live = true;
+  state.role = "owner";
+  await screen.rerender(workspace());
+  await expect.element(screen.getByTestId("workflow-new-id")).toHaveValue("draft-to-keep");
+  await expect.element(screen.getByTestId("workflow-new-id")).toBeVisible();
+  await expect.element(screen.getByText("Unsaved changes", { exact: true }).first()).toBeVisible();
+  await userEvent.selectOptions(
+    screen.getByRole("combobox", { name: "Project" }),
+    "Remote checkout",
+  );
+  await vi.waitFor(() => expect(readConfirmDialogState().status).toBe("confirming"));
+  respondToConfirmDialog(true);
+  completeConfirmDialogClose();
+  await vi.waitFor(() => expect(screen.router?.history.location.pathname).toBe("/workflows"));
+  expect(Object.fromEntries(new URLSearchParams(screen.router?.history.location.search))).toEqual({
+    env: "remote",
+    factoryProject: "alpha",
+    section: "board",
+  });
+});
+it("keeps the owner's starter choice through a temporary disconnection without marking it dirty", async () => {
+  setup();
+  await using screen = await render(workspace());
+  await userEvent.click(screen.getByRole("button", { name: "Customize workflow" }));
+  const useStarter = screen.getByRole("button", { name: "Use recommended workflow" });
+  expect(useStarter.element()).toBeVisible();
+  state.live = false;
+  state.role = "";
+  await screen.rerender(workspace());
+  expect(useStarter.query()?.checkVisibility() ?? false).toBe(false);
+  state.live = true;
+  state.role = "owner";
+  await screen.rerender(workspace());
+  expect(useStarter.element()).toBeVisible();
+  expect(screen.getByText("Unsaved changes", { exact: true }).query()).toBeNull();
+  state.role = "pm";
+  await screen.rerender(workspace());
+  expect(screen.container.querySelector('[data-testid="factory-d-panels"]')).toBeNull();
+});
+
+it("denies direct designer links for project PMs", async () => {
+  setup("pm");
+  await using screen = await render(workspace());
+  await expect
+    .element(screen.getByText("Ask a project owner for workflow authoring access."))
+    .toBeVisible();
+  expect(screen.getByRole("link", { name: "Designer" }).query()).toBeNull();
+});
+
+it("drops foreign chat links and blocks archived projects even for an owner", async () => {
+  setup();
+  state.rootProject = "other-project";
+  await using screen = await render(workspace());
+  expect(screen.getByRole("button", { name: "Back to chat" }).query()).toBeNull();
+  expect(screen.getByRole("link", { name: "Run detail" }).query()).toBeNull();
+  expect(screen.getByRole("link", { name: "Board" }).element().getAttribute("href")).not.toContain(
+    "request=",
+  );
+  await screen.rerender(workspace("old"));
+  await expect.element(screen.getByText(/Project unavailable/)).toBeVisible();
+  expect(screen.getByTestId("workflow-library-new").query()).toBeNull();
+});
+
+it("reports a moved chat when opened from a team alert without a request in the URL", async () => {
+  setup("pm");
+  await using screen = await render(
+    <SidebarProvider>
+      <FactoryWorkspace env="env" project="alpha" location={{ section: "team" }} />
+    </SidebarProvider>,
+  );
+  const open = screen.getByRole("button", { name: "Open chat" });
+  await expect.element(open).toBeVisible();
+  state.rootProject = "moved";
+  await userEvent.click(open);
+  expect(screen.container.textContent).toContain("This chat is unavailable");
+  expect(screen.router?.history.location.pathname).toBe("/");
+});
+
+it("rechecks project ownership when a chat is moved after the header rendered", async () => {
+  setup();
+  await using screen = await render(workspace());
+  state.rootProject = "moved";
+  await userEvent.click(screen.getByRole("button", { name: "Back to chat" }));
+  await expect.element(screen.getByText(/This chat is unavailable/)).toBeVisible();
+  expect(screen.router?.history.location.pathname).toBe("/");
+});
+
+it("drops the edited designer when refreshed access explicitly revokes authoring", async () => {
+  setup();
+  await using screen = await render(workspace());
+  await userEvent.click(screen.getByRole("button", { name: "Customize workflow" }));
+  await userEvent.click(screen.getByTestId("workflow-library-new"));
+  await userEvent.click(screen.getByTestId("workflow-template-review"));
+  await userEvent.fill(screen.getByTestId("workflow-new-id"), "private-draft");
+  state.role = "pm";
+  await screen.rerender(workspace());
+  await expect
+    .element(screen.getByText("Ask a project owner for workflow authoring access."))
+    .toBeVisible();
+  expect(screen.container.querySelector('[data-testid="workflow-new-id"]')).toBeNull();
+  expect(screen.getByText("Unsaved changes", { exact: true }).query()).toBeNull();
+});
+
+it("does not carry an unsaved workflow into a different owner's session", async () => {
+  setup();
+  await using screen = await render(workspace());
+  await userEvent.click(screen.getByRole("button", { name: "Customize workflow" }));
+  await userEvent.click(screen.getByTestId("workflow-library-new"));
+  await userEvent.click(screen.getByTestId("workflow-template-review"));
+  await userEvent.fill(screen.getByTestId("workflow-new-id"), "alice-private");
+  state.actor = "bob";
+  await screen.rerender(workspace());
+  expect(screen.container.querySelector('[data-testid="workflow-new-id"]')).toBeNull();
+  expect(screen.getByText("Unsaved changes", { exact: true }).query()).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Customize workflow" }));
+  await expect.element(screen.getByTestId("workflow-library-new")).toBeVisible();
+});
+
+it("counts the on-demand local worker as capacity on a one-machine setup", async () => {
+  readyProject();
+  state.localWorker = "on_demand";
+  await using screen = await render(setupBoard(), { router: "/#factory-capacity" });
+  const row = screen.container.querySelector("#factory-capacity")!;
+  const summary = row.closest("details")!.querySelector("summary")!;
+  expect(row.querySelector('[aria-label="Configured"]')).not.toBeNull();
+  expect(row.querySelector('[aria-label="Setup required"]')).toBeNull();
+  expect(row.textContent).toContain("registers on the first build");
+  expect(row.textContent).not.toContain("Capacity is still unknown");
+  expect(summary.textContent).toContain("13/13");
+});
+
+it("tells an owner how to publish the default workflow and names their next setup step", async () => {
+  readyProject();
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(1280, 800);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight),
+  };
+  state.workflowVersion = null;
+  state.execution = false;
+  await using screen = await render(setupBoard());
+  const summary = screen.getByText("Project setup").element().closest("summary")!;
+  expect(summary.textContent).toContain("11/13");
+  expect(summary.textContent).toContain("Next: Default workflow");
+  // On a wide screen it opens by itself for the owner who has this step.
+  await vi.waitFor(() => expect(summary.closest("details")?.open).toBe(true));
+  await expect
+    .element(screen.getByRole("button", { name: "Publish recommended workflow" }))
+    .toBeVisible();
+  const link = screen.getByRole("link", { name: "Customize workflow" });
+  expect(link.element().getAttribute("href")).toContain(
+    "section=designer#factory-default-workflow",
+  );
+  state.workflowVersion = 1;
+  await act(state.change);
+  expect(summary.textContent).toContain("12/13");
+  expect(summary.textContent).not.toContain("Next:");
+});
+
+it("orders setup so Next never offers a step before the step it depends on", async () => {
+  readyProject();
+  state.bound = false;
+  state.workflowVersion = null;
+  state.webBuild = "missing";
+  await using screen = await render(setupBoard());
+  const summary = screen.getByText("Project setup").element().closest("summary")!;
+  expect(summary.textContent).toContain("Next: Repository and base branch");
+  await userEvent.click(screen.getByText("Project setup"));
+  const rows = summary.closest("details")!.textContent!;
+  expect(rows.indexOf("Web verification")).toBeLessThan(rows.indexOf("Default workflow"));
+  state.bound = true;
+  await act(state.change);
+  expect(summary.textContent).toContain("Next: Web verification");
+  state.webBuild = "configured";
+  await act(state.change);
+  expect(summary.textContent).toContain("Next: Default workflow");
+});
+
+it("lets the browser opened from the server's startup link become the first owner in one action", async () => {
+  setup("");
+  state.failure = new FactoryRolesError({
+    reason: "not_found",
+    message: "unregistered",
+    initialOwnerRequired: true,
+    initialOwnerClaim: true,
+  });
+  state.claim.mockImplementation((_registry, _env, input) => {
+    state.failure = null;
+    return Promise.resolve(AsyncResult.success({ member: { ...input, roles: ["owner"] } }));
+  });
+  await using screen = await render(workspace());
+  const claim = screen.getByRole("button", { name: "Become the first owner of this project" });
+  await expect.element(claim).toBeVisible();
+  expect(screen.container.textContent).toContain("startup link");
+  expect(screen.container.textContent).toContain("administrator of this server");
+  expect(screen.container.textContent).not.toContain("refused");
+  await userEvent.click(claim);
+  expect(state.claim).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env", {
+    projectId: "alpha",
+    actorId: "owner",
+    role: "owner",
+    becomeOwner: true,
+  });
+  state.failure = new FactoryRolesError({
+    reason: "not_found",
+    message: "refused",
+    initialOwnerRequired: true,
+    initialOwnerRefused: true,
+  });
+  await screen.rerender(workspace());
+  expect(claim.query()).toBeNull();
+  expect(screen.container.textContent).toContain(
+    "The server refused T3CODE_FACTORY_INITIAL_OWNER_SUBJECT",
+  );
+  expect(screen.container.textContent).toContain("identity provider subject");
+});
+
+it("opens unfinished setup for the owner who has the next step and keeps finished setup closed", async () => {
+  setup();
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(1280, 800);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight),
+  };
+  await using screen = await render(setupBoard());
+  const details = () => screen.getByText("Project setup").element().closest("details");
+  await vi.waitFor(() => expect(details()?.open).toBe(true));
+  readyProject();
+  await using finished = await render(setupBoard());
+  expect(finished.container.querySelector("details")?.open).toBe(false);
+});
+
+it("leads a PM with starting a request once setup is finished, and says who finishes it before", async () => {
+  readyProject("pm");
+  await using screen = await render(setupBoard());
+  const summary = () => screen.getByText("Project setup").element().closest("summary");
+  expect(summary()?.textContent?.startsWith("Ready to start a request")).toBe(true);
+  expect(summary()?.textContent).toContain("13/13");
+  state.execution = false;
+  state.workflowVersion = null;
+  await act(state.change);
+  expect(summary()?.textContent).not.toContain("Ready to start a request");
+  expect(summary()?.textContent).toContain("Waiting on");
+  expect(summary()?.textContent).toContain("Server administrator");
+  expect(summary()?.textContent).toContain("Olivia");
+});
+
+it("shows an owner's unfinished setup on a phone as one Next row that expands", async () => {
+  setup();
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(390, 844);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight),
+  };
+  await using screen = await render(setupBoard());
+  const summary = screen.getByText("Project setup").element().closest("summary")!;
+  expect(summary.textContent).toContain("Next: Repository and base branch");
+  expect(summary.closest("details")?.open).toBe(false);
+  expect(summary.getBoundingClientRect().height).toBeLessThan(28);
+  await userEvent.click(summary);
+  expect(summary.closest("details")?.open).toBe(true);
+});
+
+const consequence =
+  "Builds already verified but not yet approved will need Verify again. Approved builds are not affected.";
+
+it("lets the owner change the web build command and output directory once the consequence is stated", async () => {
+  setup();
+  state.webBuild = "configured";
+  state.save.mockResolvedValue(
+    AsyncResult.success({
+      binding: {
+        projectId: "alpha",
+        pluginName: "factory.verifier.web",
+        enabled: true,
+        updatedAtMs: 8,
+      },
+    }),
+  );
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const row = screen.container.querySelector("#factory-web-verifier");
+  expect(row?.textContent).toContain("npm run build");
+  expect(row?.textContent).not.toContain(consequence);
+  await userEvent.click(screen.getByRole("button", { name: "Change web verification settings" }));
+  expect(row?.textContent).toContain(consequence);
+  await userEvent.selectOptions(
+    screen.getByRole("combobox", { name: "Web build command" }),
+    "node build.mjs",
+  );
+  const output = screen.getByRole("textbox", { name: "Build output directory" });
+  const save = screen.getByRole("button", { name: "Save settings" });
+  for (const outside of ["../site", "/var/www"]) {
+    await userEvent.fill(output, outside);
+    expect(save.element()).toBeDisabled();
+  }
+  await userEvent.fill(output, "out");
+  expect(state.save).not.toHaveBeenCalled();
+  await userEvent.click(save);
+  expect(state.save).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env", {
+    projectId: "alpha",
+    pluginName: "factory.verifier.web",
+    enabled: true,
+    expectedUpdatedAtMs: 7,
+    config: { ...savedPreset, buildCommand: "node build.mjs", buildOutputDir: "out" },
+    secretBindings: { LOGIN: "PRIVATE_REF" },
+  });
+});
+
+it("keeps the build command editable when this server's web verifier definition predates the output setting", async () => {
+  setup();
+  state.webBuild = "configured";
+  state.olderWebDefinition = true;
+  state.save.mockResolvedValue(
+    AsyncResult.success({
+      binding: {
+        projectId: "alpha",
+        pluginName: "factory.verifier.web",
+        enabled: true,
+        updatedAtMs: 8,
+      },
+    }),
+  );
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const row = screen.container.querySelector("#factory-web-verifier");
+  await userEvent.click(screen.getByRole("button", { name: "Change web verification settings" }));
+  expect(row?.textContent).toContain(
+    "This server’s web verifier definition is older than the build output setting, so builds use the dist folder.",
+  );
+  expect(row?.querySelector("input")).toBeNull();
+  await userEvent.selectOptions(
+    screen.getByRole("combobox", { name: "Web build command" }),
+    "node build.mjs",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+  expect(state.save).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env", {
+    projectId: "alpha",
+    pluginName: "factory.verifier.web",
+    enabled: true,
+    expectedUpdatedAtMs: 7,
+    config: { ...savedPreset, buildCommand: "node build.mjs" },
+    secretBindings: { LOGIN: "PRIVATE_REF" },
+  });
+});
+
+it("turns web verification off only after saying what happens to verified builds", async () => {
+  setup();
+  state.webBuild = "configured";
+  state.save.mockResolvedValue(
+    AsyncResult.success({
+      binding: {
+        projectId: "alpha",
+        pluginName: "factory.verifier.web",
+        enabled: false,
+        updatedAtMs: 8,
+      },
+    }),
+  );
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const row = screen.container.querySelector("#factory-web-verifier");
+  await userEvent.click(screen.getByRole("button", { name: "Turn off web verification" }));
+  expect(row?.textContent).toContain("New builds will not be verified until it is turned back on.");
+  expect(row?.textContent).toContain(consequence);
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(row?.textContent).not.toContain(consequence);
+  await userEvent.click(screen.getByRole("button", { name: "Turn off web verification" }));
+  expect(state.save).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Turn off" }));
+  expect(state.save).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env", {
+    projectId: "alpha",
+    pluginName: "factory.verifier.web",
+    enabled: false,
+    expectedUpdatedAtMs: 7,
+    config: savedPreset,
+    secretBindings: { LOGIN: "PRIVATE_REF" },
+  });
+});
+
+it("shows a PM the configured web verifier read-only with who can change it", async () => {
+  setup("pm");
+  state.webBuild = "configured";
+  await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  const row = screen.container.querySelector("#factory-web-verifier");
+  expect(row?.textContent).toContain("Only a project owner can change web verification settings.");
+  expect(row?.querySelectorAll("button")).toHaveLength(0);
+  expect(state.listVerifier).not.toHaveBeenCalled();
+});
+
+it("points someone with no owner path to the startup link or, on a desktop host, the desktop app", async () => {
+  setup("");
+  const noOwner = (extra: Partial<ConstructorParameters<typeof FactoryRolesError>[0]> = {}) =>
+    new FactoryRolesError({
+      reason: "not_found",
+      message: "unregistered",
+      initialOwnerRequired: true,
+      ...extra,
+    });
+  state.failure = noOwner();
+  await using screen = await render(workspace());
+  expect(screen.container.textContent).toContain("startup link, in this browser");
+  expect(screen.container.textContent).toContain("Restarting the server prints a new link.");
+  expect(screen.container.textContent).toContain("T3CODE_FACTORY_INITIAL_OWNER_SUBJECT");
+  state.failure = noOwner({ initialOwnerOnDesktopHost: true });
+  await screen.rerender(workspace());
+  expect(screen.container.textContent).toContain(
+    "open this project in the Anduril desktop app on the computer running this server",
+  );
+  expect(screen.container.textContent).not.toContain("startup link");
+  state.failure = noOwner({ initialOwnerOnDesktopHost: true, initialOwnerRefused: true });
+  await screen.rerender(workspace());
+  expect(screen.container.textContent).toContain("The server refused");
+  expect(screen.container.textContent).not.toContain("startup link");
+  state.failure = noOwner({ initialOwnerOnDesktopHost: true, initialOwnerClaim: true });
+  await screen.rerender(workspace());
+  await expect
+    .element(screen.getByRole("button", { name: "Become the first owner of this project" }))
+    .toBeVisible();
+  expect(screen.container.textContent).toContain("You opened Anduril in the desktop app");
+  expect(screen.container.textContent).not.toContain("startup link");
+});
+
+it("lets a chat session that may claim become the first owner without leaving the chat", async () => {
+  setup("");
+  state.claim.mockImplementation((_registry, _env, input) =>
+    Promise.resolve(AsyncResult.success({ member: { ...input, roles: ["owner"] } })),
+  );
+  await using screen = await render(
+    <FactoryAccessIssue
+      environmentId={EnvironmentId.make("env")}
+      chat={{ projectId: ProjectId.make("alpha"), requestId: FactoryRequestId.make("req") }}
+      failure={
+        new FactoryRolesError({
+          reason: "not_found",
+          message: "unregistered",
+          initialOwnerRequired: true,
+          initialOwnerClaim: true,
+        })
+      }
+      fallback="unavailable"
+    />,
+  );
+  const claim = screen.getByRole("button", { name: "Become the first owner of this project" });
+  await expect.element(claim).toBeVisible();
+  expect(screen.container.textContent).not.toContain("T3CODE_FACTORY_INITIAL_OWNER_SUBJECT");
+  await userEvent.click(claim);
+  expect(state.claim).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env", {
+    projectId: "alpha",
+    actorId: "owner",
+    role: "owner",
+    becomeOwner: true,
+  });
+});
+
+it("speaks to the project owner as the owner when they cannot submit work yet", async () => {
+  setup("owner");
+  state.ownerId = "alice";
+  state.ownerDisplayName = "Alice";
+  state.queue = "role_required";
+  state.submitterId = null;
+  await using screen = await render(setupBoard(), { router: "/#factory-submit-access" });
+  expect(screen.container.textContent).toContain(
+    "You can draft a brief. To submit it, give yourself submission access in Team → Role Policies.",
+  );
+  expect(screen.container.textContent).not.toContain("Ask a project owner");
+  const access = screen.container.querySelector("#factory-submit-access");
+  expect(access?.textContent).toContain("No one can submit work yet.");
+  expect(access?.textContent).toContain("Review PM submission access");
+});
+
+it("names an expired sign-in instead of asking to reconnect", async () => {
+  setup("owner");
+  localConnection.connected = false;
+  try {
+    {
+      await using screen = await render(workspace());
+      await expect
+        .element(screen.getByText("Reconnect this environment or choose another project."))
+        .toBeVisible();
+    }
+    localConnection.refusedRouteIds = ["direct:local"];
+    await using screen = await render(workspace());
+    await expect
+      .element(screen.getByText(/Your sign-in to Local expired or was revoked\./))
+      .toBeVisible();
+    expect(screen.container.textContent).toContain("t3 pair");
+    expect(screen.container.textContent).not.toContain("Reconnect this environment");
+  } finally {
+    localConnection.connected = true;
+    localConnection.refusedRouteIds = [];
+  }
+});
+
+it("shows a provider check in progress as checking and clears it when the check lands", async () => {
+  setup("owner");
+  state.provider = "checking";
+  await using screen = await render(setupBoard());
+  await expect.poll(() => screen.container.textContent).toContain("Checking providers…");
+  expect(screen.container.textContent).not.toContain("connect a provider");
+  state.provider = "unsupported";
+  localConnection.providers = new Map([["env", [{ instanceId: "codex" }]]]);
+  for (const listener of localConnection.listeners) listener();
+  await expect
+    .poll(() => screen.container.textContent)
+    .toContain("connect a provider that supports");
+  expect(screen.container.textContent).not.toContain("Checking providers…");
+  localConnection.providers = new Map([["env", []]]);
+});
+
+it("sends shared source folders only when the server's verifier accepts them", async () => {
+  readyProject();
+  state.mobile = { ios: "server", android: "disabled" };
+  const saved = {
+    schemaVersion: 1,
+    presetId: "team-android",
+    platform: "android",
+    buildCommand: "./gradlew assembleDebug",
+    packageName: "com.example.app",
+    appLinkSchemes: [],
+    apkPath: "apps/phone/android/app/build/outputs/apk/debug/app-debug.apk",
+    sourcePaths: ["packages/shared"],
+    accountProvider: { mode: "none" },
+    login: { mode: "none" },
+  };
+  state.mobileBindings = [
+    {
+      projectId: "alpha",
+      pluginName: "factory.verifier.android",
+      updatedAtMs: 6,
+      enabled: false,
+      config: saved,
+    },
+  ];
+  state.save.mockResolvedValue(AsyncResult.success({ binding: { enabled: true } }));
+  {
+    await using older = await render(setupBoard(), { router: "/#factory-android-verifier" });
+    // An older server's verifier definition refuses the key, so the field stays hidden.
+    await expect.element(older.getByLabelText("Package name")).toBeVisible();
+    expect(older.getByLabelText("Shared source folders (optional)").query()).toBeNull();
+  }
+  state.mobilePlugins = [
+    {
+      name: "factory.verifier.android",
+      kind: "verifier",
+      version: "1.1.0",
+      capabilities: [],
+      configSchema: { type: "object", properties: { sourcePaths: { type: "array" } } },
+    },
+  ];
+  await using screen = await render(setupBoard(), { router: "/#factory-android-verifier" });
+  const folders = screen.getByLabelText("Shared source folders (optional)");
+  await expect.element(folders).toHaveValue("packages/shared");
+  const row = screen.container.querySelector("#factory-android-verifier");
+  expect(row?.textContent).toContain("Changes under these folders also count as touching the app.");
+  const save = screen.getByRole("button", { name: "Save and enable Android verification" });
+  for (const bad of ["packages/shared, /etc", "packages/shared, .", "./packages/ui"]) {
+    await userEvent.fill(folders, bad);
+    await expect.element(save).toBeDisabled();
+    expect(row?.textContent).toContain("Use folders inside the repository, without . or ..");
+  }
+  await userEvent.fill(folders, "packages/shared, packages/ui");
+  await userEvent.click(save);
+  expect(state.save).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env", {
+    projectId: "alpha",
+    pluginName: "factory.verifier.android",
+    enabled: true,
+    expectedUpdatedAtMs: 6,
+    config: { ...saved, sourcePaths: ["packages/shared", "packages/ui"] },
+  });
+});

@@ -95,6 +95,10 @@ export const latestTemplate = (id: PromptTemplateId): PromptTemplate => {
 
 const PLACEHOLDER = /\{\{(\w+)\}\}/g;
 
+// Workflow steps may bind arbitrary own input fields. Leave ordinary JSON braces intact.
+export const hasInvalidVariables = (body: string) =>
+  /\{\{(?!\w+\}\})|\{\{(?:__proto__|prototype|constructor)\}\}|\{\{\w+\}\}\}/.test(body);
+
 export const placeholders = (template: PromptTemplate) =>
   [...new Set([...template.body.matchAll(PLACEHOLDER)].map((match) => match[1] ?? ""))].sort();
 
@@ -116,9 +120,20 @@ export const renderTemplate = (
   template: PromptTemplate,
   variables: Readonly<Record<string, string>>,
 ): Effect.Effect<string, PromptTemplateRenderError> => {
+  if (hasInvalidVariables(template.body)) {
+    return Effect.fail(
+      new PromptTemplateRenderError({
+        template: templateRef(template),
+        missing: [],
+        unexpected: ["invalid placeholder"],
+      }),
+    );
+  }
   const needed = placeholders(template);
   const given = Object.keys(variables).sort();
-  const missing = needed.filter((name) => !given.includes(name));
+  const missing = needed.filter(
+    (name) => !given.includes(name) || typeof variables[name] !== "string",
+  );
   const unexpected = given.filter((name) => !needed.includes(name));
   if (missing.length > 0 || unexpected.length > 0) {
     return Effect.fail(

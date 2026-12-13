@@ -68,7 +68,7 @@ interface MatrixSqlRow {
   readonly status: CompatibilityMatrixStatus;
   readonly profile_json: string | null;
   readonly updated_at_ms: number;
-  readonly execution_mode: "loopback_mock" | "live_external";
+  readonly execution_mode: "loopback_mock" | "live_external" | null;
 }
 
 interface FlagSqlRow {
@@ -111,10 +111,16 @@ const computeQualificationId = (profile: HarnessCapabilityProfile, recordedAtMs:
 export const classifyProfileStatus = (
   profile: HarnessCapabilityProfile,
 ): Exclude<CompatibilityMatrixStatus, "untested"> => {
-  if (!profile.recovery || !profile.evidenceAccess) {
+  if (!profile.recovery || !profile.evidenceAccess || profile.supportedRoles.length === 0) {
     return "failed";
   }
-  if (profile.track === "noninteractive" || profile.unsupportedNotes.length > 0) {
+  if (
+    profile.track === "noninteractive" ||
+    profile.unsupportedNotes.length > 0 ||
+    profile.nativeSteering !== "verified" ||
+    profile.interruption !== "verified" ||
+    !profile.modelId
+  ) {
     return "partial";
   }
   return "qualified";
@@ -163,9 +169,13 @@ const makeHarnessCapabilityPolicy = Effect.fn("HarnessCapabilityPolicy.make")(fu
     filter?: ListCompatibilityMatrixFilter,
   ) {
     const rows = yield* sql<MatrixSqlRow>`
-          SELECT family, harness_name, os, status, profile_json, updated_at_ms, execution_mode
-          FROM factory_compatibility_matrix_rows
-          ORDER BY family ASC, os ASC, harness_name ASC
+          SELECT m.family, m.harness_name, m.os, m.status, m.profile_json, m.updated_at_ms, q.execution_mode
+          FROM factory_compatibility_matrix_rows m
+          LEFT JOIN factory_provider_qualifications q
+            ON q.qualification_id = m.latest_qualification_id
+            AND q.family = m.family AND q.harness_name = m.harness_name AND q.os = m.os
+            AND q.profile_json = m.profile_json AND q.execution_mode = m.execution_mode
+          ORDER BY m.family ASC, m.os ASC, m.harness_name ASC
         `.pipe(Effect.mapError(mapSqlError("loadPersistedRows")));
     return rows.filter((row) => {
       if (filter?.family !== undefined && row.family !== filter.family) return false;
@@ -181,6 +191,20 @@ const makeHarnessCapabilityPolicy = Effect.fn("HarnessCapabilityPolicy.make")(fu
     Effect.try({
       try: () => {
         const profile = row.profile_json !== null ? decodeProfileJson(row.profile_json) : null;
+        if (
+          profile !== null &&
+          (row.execution_mode === null ||
+            profile.family !== row.family ||
+            profile.harnessName !== row.harness_name ||
+            profile.os !== row.os)
+        ) {
+          throw new Error("Qualification does not match the recorded evidence");
+        }
+        const assessed = profile === null ? "untested" : classifyProfileStatus(profile);
+        const status =
+          row.status === "qualified" || (row.status === "partial" && assessed === "failed")
+            ? assessed
+            : row.status;
         const flag = resolveFlagEnabled(
           flags,
           row.family,
@@ -191,18 +215,18 @@ const makeHarnessCapabilityPolicy = Effect.fn("HarnessCapabilityPolicy.make")(fu
           family: row.family,
           harnessName: TrimmedNonEmptyString.make(row.harness_name),
           os: row.os,
-          status: profile === null ? "untested" : row.status,
+          status: profile === null ? "untested" : status,
           enabledForDeployment: flag.enabled,
           profile,
           updatedAtMs: NonNegativeInt.make(Math.max(row.updated_at_ms, flag.updatedAtMs ?? 0)),
         } satisfies CompatibilityMatrixRow;
       },
-      catch: (cause) =>
+      catch: () =>
         new HarnessCapabilityPolicyPortError({
           reason: "store",
           family: row.family,
           os: row.os,
-          message: `Corrupted persisted HarnessCapabilityProfile for ${row.family}/${row.os}: ${String(cause)}`,
+          message: `Invalid qualification evidence for ${row.family}/${row.os}. Run qualification again.`,
         }),
     });
 
@@ -214,16 +238,21 @@ const makeHarnessCapabilityPolicy = Effect.fn("HarnessCapabilityPolicy.make")(fu
    */
   const listMatrixRows = Effect.fn("HarnessCapabilityPolicy.listMatrixRows")(function* (
     filter?: ListCompatibilityMatrixFilter,
+    harnessName?: string,
   ) {
     const flags = yield* loadFlagMap();
     const persisted = yield* loadPersistedRows(filter);
-    const hydrated = yield* Effect.forEach(persisted, (row) => hydrateMatrixRow(row, flags));
+    // Validate only the requested harness, but count all persisted rows for placeholder coverage.
+    const selected =
+      harnessName === undefined
+        ? persisted
+        : persisted.filter((row) => row.harness_name === harnessName);
+    const hydrated = yield* Effect.forEach(selected, (row) => hydrateMatrixRow(row, flags));
 
     const byKey = new Map<string, CompatibilityMatrixRow>();
-    const coveredFamilyOs = new Set<string>();
+    const coveredFamilyOs = new Set(persisted.map((row) => `${row.family}\0${row.os}`));
     for (const row of hydrated) {
       byKey.set(`${row.family}\0${row.harnessName}\0${row.os}`, row);
-      coveredFamilyOs.add(`${row.family}\0${row.os}`);
     }
 
     const targetFamilies = filter?.family !== undefined ? [filter.family] : ALL_PROVIDER_FAMILIES;
@@ -262,7 +291,7 @@ const makeHarnessCapabilityPolicy = Effect.fn("HarnessCapabilityPolicy.make")(fu
       readonly os: WorkerOs;
       readonly harnessName?: string;
     }) {
-      const rows = yield* listMatrixRows({ family: input.family, os: input.os });
+      const rows = yield* listMatrixRows({ family: input.family, os: input.os }, input.harnessName);
       if (input.harnessName !== undefined) {
         const exact = rows.find((row) => row.harnessName === input.harnessName);
         return Option.fromUndefinedOr(exact);
@@ -465,101 +494,138 @@ const makeHarnessCapabilityPolicy = Effect.fn("HarnessCapabilityPolicy.make")(fu
     });
   });
 
-  const assertEligibleForRole = Effect.fn("HarnessCapabilityPolicy.assertEligibleForRole")(
-    function* (input: AssertHarnessRoleEligibilityInput) {
-      const rowOpt = yield* getHarnessProfile({
+  const isHarnessError = Schema.is(HarnessCapabilityPolicyPortError);
+  const checkHarnessRoleEligibility = Effect.fn(
+    "HarnessCapabilityPolicy.checkHarnessRoleEligibility",
+  )(function* (input: AssertHarnessRoleEligibilityInput) {
+    const rowOpt = yield* getHarnessProfile({
+      family: input.family,
+      os: input.os,
+      ...(input.harnessName !== undefined ? { harnessName: input.harnessName } : {}),
+    });
+    if (Option.isNone(rowOpt)) {
+      return yield* new HarnessCapabilityPolicyPortError({
+        reason: "not_found",
         family: input.family,
         os: input.os,
-        ...(input.harnessName !== undefined ? { harnessName: input.harnessName } : {}),
+        message: `No tested qualification profile recorded for ${input.family} on ${input.os} (status: untested).`,
       });
-      if (Option.isNone(rowOpt)) {
-        return yield* new HarnessCapabilityPolicyPortError({
-          reason: "not_found",
-          family: input.family,
-          os: input.os,
-          message: `No tested qualification profile recorded for ${input.family} on ${input.os} (status: untested).`,
-        });
-      }
-      const row = rowOpt.value;
-      const profile = row.profile;
-      if (profile === null || row.status === "untested") {
-        return yield* new HarnessCapabilityPolicyPortError({
-          reason: "not_found",
-          family: input.family,
-          os: input.os,
-          message: `No tested qualification profile recorded for ${input.family} on ${input.os} (status: untested).`,
-        });
-      }
+    }
+    const row = rowOpt.value;
+    const profile = row.profile;
+    if (profile === null || row.status === "untested") {
+      return yield* new HarnessCapabilityPolicyPortError({
+        reason: "not_found",
+        family: input.family,
+        os: input.os,
+        message: `No tested qualification profile recorded for ${input.family} on ${input.os} (status: untested).`,
+      });
+    }
 
-      if (!row.enabledForDeployment) {
-        return yield* new HarnessCapabilityPolicyPortError({
-          reason: "provider_disabled",
-          family: input.family,
-          os: input.os,
-          message: `Provider family ${input.family} on ${input.os} is disabled by deployment policy.`,
-        });
-      }
+    if (!row.enabledForDeployment) {
+      return yield* new HarnessCapabilityPolicyPortError({
+        reason: "provider_disabled",
+        family: input.family,
+        os: input.os,
+        message: `Provider family ${input.family} on ${input.os} is disabled by deployment policy.`,
+      });
+    }
 
-      if (row.status === "failed") {
-        return yield* new HarnessCapabilityPolicyPortError({
-          reason: "unsupported_role",
-          family: input.family,
-          os: input.os,
-          message: `Harness ${row.harnessName} (${input.family}) failed qualification on ${input.os} and cannot accept role "${input.role}".`,
-        });
-      }
+    if (row.status === "failed") {
+      return yield* new HarnessCapabilityPolicyPortError({
+        reason: "unsupported_role",
+        family: input.family,
+        os: input.os,
+        message: `Harness ${row.harnessName} (${input.family}) failed qualification on ${input.os} and cannot accept role "${input.role}".`,
+      });
+    }
 
-      // E-1 / E-2 / R22 non-negotiable invariant:
-      // A `noninteractive` harness is HARD-REFUSED for any interactive `builder` role assignment.
-      if (
-        input.role === "builder" &&
-        input.interactiveRequired &&
-        profile.track === "noninteractive"
-      ) {
-        return yield* new HarnessCapabilityPolicyPortError({
-          reason: "noninteractive_builder_forbidden",
-          family: input.family,
-          os: input.os,
-          message: `Harness ${row.harnessName} (${input.family}) is qualified on track "noninteractive" and is forbidden from accepting an interactive builder assignment.`,
-        });
-      }
+    // E-1 / E-2 / R22 non-negotiable invariant:
+    // A `noninteractive` harness is HARD-REFUSED for any interactive `builder` role assignment.
+    if (
+      input.role === "builder" &&
+      input.interactiveRequired &&
+      profile.track === "noninteractive"
+    ) {
+      return yield* new HarnessCapabilityPolicyPortError({
+        reason: "noninteractive_builder_forbidden",
+        family: input.family,
+        os: input.os,
+        message: `Harness ${row.harnessName} (${input.family}) is qualified on track "noninteractive" and is forbidden from accepting an interactive builder assignment.`,
+      });
+    }
 
-      // S3-13: Refuse non-live_external qualification profiles in production unless explicitly opted in.
-      const [modeRow] = yield* sql<{ readonly execution_mode: "loopback_mock" | "live_external" }>`
+    if (
+      input.interactiveRequired &&
+      (profile.track !== "interactive" ||
+        profile.interruption !== "verified" ||
+        !(
+          profile.nativeSteering === "verified" ||
+          (profile.nativeSteering === "fallback_only" && profile.safeFallback)
+        ))
+    ) {
+      return yield* new HarnessCapabilityPolicyPortError({
+        reason: "unsupported_role",
+        family: input.family,
+        os: input.os,
+        message: "The requested role requires verified interactive controls.",
+      });
+    }
+    if (!profile.modelId) {
+      return yield* new HarnessCapabilityPolicyPortError({
+        reason: "provider_disabled",
+        family: input.family,
+        os: input.os,
+        message: "Qualify an explicit model before using this harness.",
+      });
+    }
+
+    // S3-13: Refuse non-live_external qualification profiles in production unless explicitly opted in.
+    const [modeRow] = yield* sql<{ readonly execution_mode: "loopback_mock" | "live_external" }>`
         SELECT execution_mode
         FROM factory_compatibility_matrix_rows
         WHERE family = ${row.family} AND harness_name = ${row.harnessName} AND os = ${row.os}
         LIMIT 1
       `.pipe(Effect.mapError(mapSqlError("assertEligibleForRole.execution_mode")));
-      const executionMode = modeRow?.execution_mode ?? "loopback_mock";
-      if (executionMode !== "live_external" && !allowLoopbackMockProfiles) {
-        return yield* new HarnessCapabilityPolicyPortError({
-          reason: "provider_disabled",
-          family: input.family,
-          os: input.os,
-          message: `Harness ${row.harnessName} (${input.family}) on ${input.os} only has "${executionMode}" qualification provenance; live_external qualification is required.`,
-        });
-      }
+    const executionMode = modeRow?.execution_mode ?? "loopback_mock";
+    if (executionMode !== "live_external" && !allowLoopbackMockProfiles) {
+      return yield* new HarnessCapabilityPolicyPortError({
+        reason: "provider_disabled",
+        family: input.family,
+        os: input.os,
+        message: `Harness ${row.harnessName} (${input.family}) on ${input.os} only has "${executionMode}" qualification provenance; live_external qualification is required.`,
+      });
+    }
 
-      if (!profile.supportedRoles.includes(input.role as FactoryAgentRole)) {
-        return yield* new HarnessCapabilityPolicyPortError({
-          reason: "unsupported_role",
-          family: input.family,
-          os: input.os,
-          message: `Harness ${row.harnessName} (${input.family}) does not support role "${input.role}" on ${input.os}.`,
-        });
-      }
+    if (!profile.supportedRoles.includes(input.role as FactoryAgentRole)) {
+      return yield* new HarnessCapabilityPolicyPortError({
+        reason: "unsupported_role",
+        family: input.family,
+        os: input.os,
+        message: `Harness ${row.harnessName} (${input.family}) does not support role "${input.role}" on ${input.os}.`,
+      });
+    }
 
-      return {
-        eligible: true,
-        track: profile.track,
-        reason: null,
-      };
-    },
-  );
+    return {
+      eligible: true,
+      track: profile.track,
+      reason: null,
+    };
+  });
 
   return HarnessCapabilityPolicyPort.of({
-    assertEligibleForRole,
+    // Keep deployment flags, the validated profile and its execution mode in one SQLite snapshot.
+    assertEligibleForRole: Effect.fn("HarnessCapabilityPolicy.assertEligibleForRole")(function* (
+      input: AssertHarnessRoleEligibilityInput,
+    ) {
+      return yield* sql
+        .withTransaction(checkHarnessRoleEligibility(input))
+        .pipe(
+          Effect.mapError((error) =>
+            isHarnessError(error) ? error : mapSqlError("assertEligibleForRole")(error),
+          ),
+        );
+    }),
     recordQualificationResult,
     listMatrixRows,
     getHarnessProfile,

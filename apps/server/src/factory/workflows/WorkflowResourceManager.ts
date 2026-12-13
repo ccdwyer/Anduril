@@ -143,46 +143,54 @@ const make = Effect.gen(function* () {
 
   const registerSlot: WorkflowResourceManager["Service"]["registerSlot"] = Effect.fn(
     "WorkflowResourceManager.registerSlot",
-  )(function* (runId, slotId) {
-    addSlotTracking(runId, slotId);
-  });
+  )((runId, slotId) =>
+    Effect.sync(() => {
+      addSlotTracking(runId, slotId);
+    }),
+  );
 
   const registerLease: WorkflowResourceManager["Service"]["registerLease"] = Effect.fn(
     "WorkflowResourceManager.registerLease",
-  )(function* (runId, lease) {
-    const existing = leasesByRun.get(runId) ?? new Map<LeaseId, LeaseRecord>();
-    existing.set(lease.leaseId, lease);
-    leasesByRun.set(runId, existing);
-    addSlotTracking(runId, lease.slotId);
-  });
+  )((runId, lease) =>
+    Effect.sync(() => {
+      const existing = leasesByRun.get(runId) ?? new Map<LeaseId, LeaseRecord>();
+      existing.set(lease.leaseId, lease);
+      leasesByRun.set(runId, existing);
+      addSlotTracking(runId, lease.slotId);
+    }),
+  );
 
   const registerHold: WorkflowResourceManager["Service"]["registerHold"] = Effect.fn(
     "WorkflowResourceManager.registerHold",
-  )(function* (runId, hold) {
-    const existing = holdsByRun.get(runId) ?? new Map<string, TrackedWorkflowHold>();
-    existing.set(hold.holdId, hold);
-    holdsByRun.set(runId, existing);
-  });
+  )((runId, hold) =>
+    Effect.sync(() => {
+      const existing = holdsByRun.get(runId) ?? new Map<string, TrackedWorkflowHold>();
+      existing.set(hold.holdId, hold);
+      holdsByRun.set(runId, existing);
+    }),
+  );
 
   const bindChildRunAliases: WorkflowResourceManager["Service"]["bindChildRunAliases"] = Effect.fn(
     "WorkflowResourceManager.bindChildRunAliases",
-  )(function* (temporaryRunId, actualRunId) {
-    if (temporaryRunId === actualRunId) return;
-    const forActual = runAliases.get(actualRunId) ?? new Set<FactoryRunId>();
-    forActual.add(temporaryRunId);
-    runAliases.set(actualRunId, forActual);
+  )((temporaryRunId, actualRunId) =>
+    Effect.sync(() => {
+      if (temporaryRunId === actualRunId) return;
+      const forActual = runAliases.get(actualRunId) ?? new Set<FactoryRunId>();
+      forActual.add(temporaryRunId);
+      runAliases.set(actualRunId, forActual);
 
-    const forTemp = runAliases.get(temporaryRunId) ?? new Set<FactoryRunId>();
-    forTemp.add(actualRunId);
-    runAliases.set(temporaryRunId, forTemp);
+      const forTemp = runAliases.get(temporaryRunId) ?? new Set<FactoryRunId>();
+      forTemp.add(actualRunId);
+      runAliases.set(temporaryRunId, forTemp);
 
-    const tempSlots = slotsByRun.get(temporaryRunId);
-    if (tempSlots !== undefined) {
-      for (const slotId of tempSlots) {
-        addSlotTracking(actualRunId, slotId);
+      const tempSlots = slotsByRun.get(temporaryRunId);
+      if (tempSlots !== undefined) {
+        for (const slotId of tempSlots) {
+          addSlotTracking(actualRunId, slotId);
+        }
       }
-    }
-  });
+    }),
+  );
 
   const persistTransferRow = Effect.fn("WorkflowResourceManager.persistTransferRow")(
     function* (input: {
@@ -217,14 +225,18 @@ const make = Effect.gen(function* () {
   );
 
   const markSlotTransfersReleased = Effect.fn("WorkflowResourceManager.markSlotTransfersReleased")(
-    function* (slotIds: ReadonlyArray<SlotId>, releasedAtMs: number) {
+    function* (
+      slotIds: ReadonlyArray<SlotId>,
+      owners: ReadonlySet<FactoryRunId>,
+      releasedAtMs: number,
+    ) {
       if (Option.isNone(sqlOpt) || slotIds.length === 0) return;
       const sql = sqlOpt.value;
       for (const slotId of slotIds) {
         yield* sql`
           UPDATE factory_workflow_slot_transfers
           SET state = 'released', released_at_ms = COALESCE(released_at_ms, ${releasedAtMs})
-          WHERE slot_id = ${slotId} AND state != 'released'
+          WHERE slot_id = ${slotId} AND to_run_id IN ${sql.in([...owners])} AND state != 'released'
         `.pipe(
           Effect.mapError((cause) =>
             storeError(`Failed to mark slot transfer released for ${slotId}`, cause),
@@ -344,6 +356,12 @@ const make = Effect.gen(function* () {
     const releasedSlotSet = new Set<SlotId>();
     const releasedLeaseSet = new Set<LeaseId>();
     const releasedHoldIds: Array<string> = [];
+    let cleanupError: FactoryWorkflowCompError | undefined;
+    const rememberStoreError = (error: { reason: string; message: string }) =>
+      Effect.sync(() => {
+        if (error.reason === "store")
+          cleanupError ??= storeError("Workflow cleanup could not be confirmed", error.message);
+      });
 
     // 1. Collect tracked leases + any active leases reported by C1 LeasePort for this run.
     const leasesToRelease = new Map<LeaseId, LeaseRecord>();
@@ -358,9 +376,10 @@ const make = Effect.gen(function* () {
     }
 
     if (Option.isSome(leasePortOpt)) {
-      const activeLeases = yield* leasePortOpt.value
-        .listLeases({ activeOnly: true })
-        .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<LeaseRecord>));
+      const activeLeases = yield* leasePortOpt.value.listLeases({ activeOnly: true }).pipe(
+        Effect.tapError(rememberStoreError),
+        Effect.orElseSucceed(() => [] as ReadonlyArray<LeaseRecord>),
+      );
       for (const lease of activeLeases) {
         if (targetRunIds.has(lease.runId)) {
           leasesToRelease.set(lease.leaseId, lease);
@@ -383,9 +402,11 @@ const make = Effect.gen(function* () {
               }),
             ),
             // Already released/revoked/expired leases should never block releasing other resources.
-            Effect.ignore,
+            Effect.catch(rememberStoreError),
           );
       }
+      // A slot cannot be reassigned while its previous lease may still be active.
+      if (cleanupError) return yield* cleanupError;
     } else {
       for (const leaseId of leasesToRelease.keys()) {
         releasedLeaseSet.add(leaseId);
@@ -394,13 +415,13 @@ const make = Effect.gen(function* () {
 
     // 2. Collect tracked slots + any occupied slots reported by C1 SchedulerPort for this run.
     const candidateSlots = new Set<SlotId>();
+    const noLongerOwned: SlotId[] = [];
     for (const id of targetRunIds) {
       const tracked = slotsByRun.get(id);
       if (tracked !== undefined) {
         for (const slotId of tracked) {
           candidateSlots.add(slotId);
         }
-        slotsByRun.delete(id);
       }
     }
     for (const lease of leasesToRelease.values()) {
@@ -408,9 +429,10 @@ const make = Effect.gen(function* () {
     }
 
     if (Option.isSome(schedulerOpt)) {
-      const occupied = yield* schedulerOpt.value
-        .listSlots({ occupiedOnly: true })
-        .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<SlotRecord>));
+      const occupied = yield* schedulerOpt.value.listSlots({ occupiedOnly: true }).pipe(
+        Effect.tapError(rememberStoreError),
+        Effect.orElseSucceed(() => [] as ReadonlyArray<SlotRecord>),
+      );
       for (const slot of occupied) {
         if (slot.occupiedByRunId !== null && targetRunIds.has(slot.occupiedByRunId)) {
           candidateSlots.add(slot.slotId);
@@ -418,9 +440,10 @@ const make = Effect.gen(function* () {
       }
 
       for (const slotId of candidateSlots) {
-        const currentSlots = yield* schedulerOpt.value
-          .listSlots({ occupiedOnly: true })
-          .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<SlotRecord>));
+        const currentSlots = yield* schedulerOpt.value.listSlots({ occupiedOnly: true }).pipe(
+          Effect.tapError(rememberStoreError),
+          Effect.orElseSucceed(() => [] as ReadonlyArray<SlotRecord>),
+        );
         const match = currentSlots.find((s) => s.slotId === slotId);
         // Only release if currently owned by one of targetRunIds using atomic CAS (never steal a slot reclaimed by another run).
         if (
@@ -428,6 +451,7 @@ const make = Effect.gen(function* () {
           match.occupiedByRunId === null ||
           !targetRunIds.has(match.occupiedByRunId)
         ) {
+          noLongerOwned.push(slotId);
           continue;
         }
         const ownerRunId = match.occupiedByRunId;
@@ -437,7 +461,7 @@ const make = Effect.gen(function* () {
               releasedSlotSet.add(slotId);
             }),
           ),
-          Effect.ignore,
+          Effect.catch(rememberStoreError),
         );
       }
     } else {
@@ -460,7 +484,14 @@ const make = Effect.gen(function* () {
     }
 
     const releasedSlotIds = [...releasedSlotSet];
-    yield* markSlotTransfersReleased(releasedSlotIds, nowMs);
+    if (cleanupError) return yield* cleanupError;
+    // A retry can find a free slot after the scheduler succeeded but the transfer write failed.
+    yield* markSlotTransfersReleased([...releasedSlotIds, ...noLongerOwned], targetRunIds, nowMs);
+    for (const id of targetRunIds) {
+      for (const slotId of candidateSlots) removeSlotTracking(id, slotId);
+      for (const alias of runAliases.get(id) ?? []) runAliases.get(alias)?.delete(id);
+      runAliases.delete(id);
+    }
 
     return {
       releasedSlotIds,
@@ -545,7 +576,7 @@ const make = Effect.gen(function* () {
 
   const reconcileStaleSlotTransfers: WorkflowResourceManager["Service"]["reconcileStaleSlotTransfers"] =
     Effect.fn("WorkflowResourceManager.reconcileStaleSlotTransfers")(function* () {
-      if (Option.isNone(sqlOpt)) return 0;
+      if (Option.isNone(sqlOpt) || Option.isNone(schedulerOpt)) return 0;
       const sql = sqlOpt.value;
       const tableCheck = yield* sql<{ readonly name: string }>`
         SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'factory_workflow_slot_transfers'
@@ -554,8 +585,8 @@ const make = Effect.gen(function* () {
 
       const openTransfers = yield* sql<{
         readonly transfer_id: string;
-        readonly slot_id: string;
-        readonly to_run_id: string | null;
+        readonly slot_id: SlotId;
+        readonly to_run_id: FactoryRunId | null;
       }>`
         SELECT transfer_id, slot_id, to_run_id
         FROM factory_workflow_slot_transfers
@@ -563,11 +594,13 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.mapError((cause) => storeError("Failed listing transferred slots", cause)));
       if (openTransfers.length === 0) return 0;
 
-      const occupiedSlots = Option.isSome(schedulerOpt)
-        ? yield* schedulerOpt.value
-            .listSlots({ occupiedOnly: true })
-            .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<SlotRecord>))
-        : [];
+      // A free slot disappears from scheduler listings even when its release receipt is still due.
+      for (const row of openTransfers) {
+        if (row.to_run_id !== null) addSlotTracking(row.to_run_id, row.slot_id);
+      }
+      const occupiedSlots = yield* schedulerOpt.value
+        .listSlots({ occupiedOnly: true })
+        .pipe(Effect.mapError((cause) => storeError("Failed checking transferred slots", cause)));
       const ownerBySlot = new Map<string, string | null>(
         occupiedSlots.map((slot) => [slot.slotId, slot.occupiedByRunId]),
       );
@@ -584,6 +617,7 @@ const make = Effect.gen(function* () {
           `.pipe(
             Effect.mapError((cause) => storeError("Failed reconciling stale transfer", cause)),
           );
+          if (row.to_run_id !== null) removeSlotTracking(row.to_run_id, row.slot_id);
           reconciled += 1;
         }
       }

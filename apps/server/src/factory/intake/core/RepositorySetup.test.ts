@@ -1,0 +1,399 @@
+import { projectFolder } from "./RepositorySetup.testSupport.ts";
+import { assert, it } from "@effect/vitest";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  ProjectId,
+  SteeringAuthorId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
+import { readRepositorySetup, repositoryManifest } from "./RepositorySetup.ts";
+import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
+import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
+import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { resolveServerProjectWorkspaceBinding } from "../../execution/ProjectWorkspaceBinding.ts";
+import { runFactoryPluginMigrations } from "../../plugins/host/PluginMigrations.ts";
+import * as PluginRegistry from "../../plugins/host/PluginRegistry.ts";
+import * as PluginRpc from "../../plugins/host/PluginRpc.ts";
+import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
+
+const projectId = ProjectId.make("checkout");
+const pluginName = TrimmedNonEmptyString.make("factory.workspace.repository");
+const owner = {
+  subject: "user:alice",
+  scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+};
+const setup = Effect.gen(function* () {
+  const roles = makeFakeProjectRoleStore();
+  for (const [name, role] of [
+    ["alice", "owner"],
+    ["bob", "operator"],
+  ] as const) {
+    const actorId = SteeringAuthorId.make(name);
+    roles.registerPrincipal({ subject: "user:" + name, actorId, displayName: name });
+    yield* roles.service.setRole({ projectId, actorId, role });
+  }
+  const sql = yield* SqlClient.SqlClient;
+  const rpc = yield* PluginRpc.PluginRpc.pipe(
+    Effect.provide(PluginRpc.layer),
+    Effect.provideService(ProjectRolePort, roles.service),
+  );
+  const host = yield* PluginHostPort;
+  yield* host.registerPlugin(repositoryManifest);
+  const { config, git, init } = yield* projectFolder(projectId);
+  const input = { projectId, pluginName, expectedUpdatedAtMs: null, config };
+  return { rpc, host, sql, git, init, input, config, roles };
+});
+const provide = Effect.provide(
+  Layer.merge(PluginRegistry.layer, SteeringIdentity.layer).pipe(
+    Layer.provideMerge(Layer.effectDiscard(runFactoryPluginMigrations())),
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  ),
+);
+const defaults = Effect.provideService(
+  ConfigProvider.ConfigProvider,
+  ConfigProvider.fromUnknown({ GH_HOST: "fixture.invalid" }),
+);
+
+it.effect(
+  "suggests a checkout without binding it, then uses the confirmed project settings at dispatch",
+  () =>
+    Effect.gen(function* () {
+      const { rpc, host, sql, init, input, config, git } = yield* setup;
+      const list = rpc.listPlugins({ projectId, kind: "harness" }, owner);
+      assert.deepInclude(yield* list, {
+        repositorySetup: { status: "not_git", projectId, repoPath: config.repoPath },
+      });
+      init();
+      git("branch", "topic");
+      git("update-ref", "refs/remotes/origin/trunk", "HEAD");
+      git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+      git("symbolic-ref", "HEAD", "refs/heads/topic");
+      assert.deepInclude(yield* list, {
+        repositorySetup: { status: "unbound", projectId, ...config, expectedUpdatedAtMs: null },
+      });
+      assert.isTrue(Option.isNone(yield* host.getBinding(projectId, pluginName)));
+      yield* rpc.bindPluginProject(input, owner);
+      assert.deepStrictEqual(
+        yield* resolveServerProjectWorkspaceBinding(projectId, Option.some(sql)),
+        config,
+      );
+      assert.strictEqual(
+        (yield* rpc.bindPluginProject(input, owner).pipe(Effect.flip)).reason,
+        "invalid_config",
+      );
+      assert.deepStrictEqual((yield* rpc.listPlugins({}, owner)).bindings, []);
+      assert.deepStrictEqual(
+        (yield* rpc.listPlugins({ projectId, kind: "harness" }, { ...owner, subject: "user:bob" }))
+          .bindings,
+        [],
+      );
+    }).pipe(Effect.scoped, provide, defaults),
+);
+
+it.effect.each(["current", "origin"] as const)(
+  "suggests the exact %s branch when a tag shares Git's short name",
+  (source) =>
+    Effect.gen(function* () {
+      const { rpc, init, input, git } = yield* setup;
+      init();
+      if (source === "origin") {
+        git("update-ref", "refs/remotes/origin/trunk", "HEAD");
+        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+        git("branch", "topic");
+        git("symbolic-ref", "HEAD", "refs/heads/topic");
+      }
+      git("tag", source === "origin" ? "origin/trunk" : "trunk", "HEAD");
+      const { repositorySetup } = yield* rpc.listPlugins({ projectId, kind: "harness" }, owner);
+      assert.deepInclude(repositorySetup, { status: "unbound", baseBranch: "trunk" });
+      yield* rpc.bindPluginProject(input, owner);
+    }).pipe(Effect.scoped, provide, defaults),
+);
+
+it.effect("keeps a server-managed folder read-only even before Git initialization", () =>
+  Effect.gen(function* () {
+    const { rpc, config } = yield* setup;
+    const list = yield* rpc.listPlugins({ projectId, kind: "harness" }, owner).pipe(
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({
+          T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ [projectId]: config }),
+        }),
+      ),
+    );
+    assert.deepStrictEqual(list.repositorySetup, {
+      projectId,
+      repoPath: config.repoPath,
+      status: "not_git",
+      managed: true,
+    });
+  }).pipe(Effect.scoped, provide, defaults),
+);
+
+it.effect.each(["bare", "damaged"] as const)(
+  "does not suggest Initialize Git on a %s repository",
+  (kind) =>
+    Effect.gen(function* () {
+      const { rpc, git, init } = yield* setup;
+      if (kind === "bare") git("init", "--bare", "-b", "trunk");
+      else {
+        init();
+        git("config", "core.repositoryformatversion", "999");
+      }
+      const result = yield* rpc
+        .listPlugins({ projectId, kind: "harness" }, owner)
+        .pipe(Effect.flip);
+      assert.strictEqual(result.repositoryIssue, "checkout");
+    }).pipe(Effect.scoped, provide, defaults),
+);
+
+it.effect(
+  "shows a different effective push destination before the owner confirms the checkout",
+  () =>
+    Effect.gen(function* () {
+      const { rpc, init, input, git } = yield* setup;
+      init();
+      git("config", "url.git@fixture.invalid:other/.pushInsteadOf", "git@fixture.invalid:team/");
+      const { repositorySetup } = yield* rpc.listPlugins({ projectId, kind: "harness" }, owner);
+      assert.deepInclude(repositorySetup, { status: "invalid_origin", repo: "team/app" });
+      const refused = yield* rpc.bindPluginProject(input, owner).pipe(Effect.flip);
+      assert.strictEqual(refused.repositoryIssue, "origin");
+    }).pipe(Effect.scoped, provide, defaults),
+);
+
+it.effect.each(["branch", "worktree"] as const)(
+  "explains an unusable suggested %s before the first save",
+  (invalid) =>
+    Effect.gen(function* () {
+      const { rpc, init, config, git } = yield* setup;
+      init();
+      if (invalid === "branch") {
+        git("update-ref", "refs/remotes/origin/main", "HEAD");
+        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+      } else git("init", "-b", "main", config.worktreeRoot);
+      const { repositorySetup } = yield* rpc.listPlugins({ projectId, kind: "harness" }, owner);
+      assert.deepInclude(repositorySetup, {
+        status: `invalid_${invalid}` as const,
+        expectedUpdatedAtMs: null,
+      });
+    }).pipe(Effect.scoped, provide, defaults),
+);
+
+it.effect.each(["branch", "worktree", "origin"] as const)(
+  "reports a changed %s before the owner queues a build",
+  (changed) =>
+    Effect.gen(function* () {
+      const { rpc, init, input, git, config } = yield* setup;
+      init();
+      if (changed === "origin") {
+        git("remote", "remove", "origin");
+        config.repo = "";
+      }
+      yield* rpc.bindPluginProject(input, owner);
+      const load = rpc.listPlugins({ projectId, kind: "harness" }, owner);
+      assert.strictEqual((yield* load).repositorySetup?.status, "configured");
+      if (changed === "branch") git("branch", "-m", "renamed");
+      if (changed === "worktree") git("init", "-b", "main", config.worktreeRoot);
+      if (changed === "origin") git("remote", "add", "origin", "git@fixture.invalid:team/app.git");
+      assert.strictEqual((yield* load).repositorySetup?.status, "invalid_" + changed);
+    }).pipe(Effect.scoped, provide, defaults),
+);
+
+it.effect.each(["disabled", "review"] as const)(
+  "preserves the saved branch and directory when an owner rechecks a %s binding",
+  (state) =>
+    Effect.gen(function* () {
+      const { rpc, sql, init, git, config, input } = yield* setup;
+      init();
+      git("branch", "release");
+      config.baseBranch = "release";
+      config.worktreeRoot += "-approved";
+      const { binding } = yield* rpc.bindPluginProject(input, owner);
+      yield* sql`UPDATE factory_plugin_project_bindings
+        SET enabled=${state === "disabled" ? 0 : 1}, requires_review=${state === "review" ? 1 : 0}
+        WHERE project_id=${projectId} AND plugin_name=${pluginName}`;
+      const { repositorySetup } = yield* rpc.listPlugins({ projectId, kind: "harness" }, owner);
+      assert.deepInclude(repositorySetup, {
+        status: "unbound",
+        ...config,
+        expectedUpdatedAtMs: binding.updatedAtMs,
+      });
+      assert.isNull(yield* resolveServerProjectWorkspaceBinding(projectId, Option.some(sql)));
+    }).pipe(Effect.scoped, provide, defaults),
+);
+
+it.effect("does not pair a newly approved branch with an older revision during inspection", () =>
+  Effect.gen(function* () {
+    const { rpc, sql, init, git, input, config } = yield* setup;
+    init();
+    git("branch", "release");
+    const { binding } = yield* rpc.bindPluginProject(input, owner);
+    const latest = yield* rpc.bindPluginProject(
+      {
+        ...input,
+        expectedUpdatedAtMs: binding.updatedAtMs,
+        config: { ...config, baseBranch: "release" },
+      },
+      owner,
+    );
+    const stale = yield* readRepositorySetup(sql, projectId, binding).pipe(Effect.result);
+    assert.strictEqual(stale._tag, "Failure");
+    const { repositorySetup } = yield* rpc.listPlugins({ projectId, kind: "harness" }, owner);
+    assert.deepInclude(repositorySetup, {
+      status: "configured",
+      baseBranch: "release",
+      expectedUpdatedAtMs: latest.binding.updatedAtMs,
+    });
+  }).pipe(Effect.scoped, provide, defaults),
+);
+
+it.effect("does not offer a stale checkout when the project moves during Git inspection", () =>
+  Effect.gen(function* () {
+    const { sql, init } = yield* setup;
+    init();
+    const moveDuringInspection = ConfigProvider.make((path) =>
+      path[0] === "GH_HOST"
+        ? sql`UPDATE projection_projects SET workspace_root='/another/checkout'`.pipe(
+            Effect.orDie,
+            Effect.as(ConfigProvider.makeValue("fixture.invalid")),
+          )
+        : Effect.undefined,
+    );
+    const result = yield* readRepositorySetup(sql, projectId, undefined).pipe(
+      Effect.provideService(ConfigProvider.ConfigProvider, moveDuringInspection),
+      Effect.match({
+        onFailure: (error) => error.repositoryIssue,
+        onSuccess: (view) => view.status,
+      }),
+    );
+    assert.strictEqual(result, "checkout");
+  }).pipe(Effect.scoped, provide, defaults),
+);
+
+it.effect("does not return checkout paths when ownership is revoked during the setup read", () =>
+  Effect.gen(function* () {
+    const { host, init, roles } = yield* setup;
+    init();
+    const rpc = yield* PluginRpc.PluginRpc.pipe(
+      Effect.provide(PluginRpc.layer),
+      Effect.provideService(ProjectRolePort, roles.service),
+      Effect.provideService(
+        PluginHostPort,
+        PluginHostPort.of({
+          ...host,
+          listBindings: (project) =>
+            host
+              .listBindings(project)
+              .pipe(
+                Effect.tap(() =>
+                  roles.service
+                    .revokeRole({ projectId, actorId: SteeringAuthorId.make("alice") })
+                    .pipe(Effect.orDie),
+                ),
+              ),
+        }),
+      ),
+    );
+    const denied = yield* rpc.listPlugins({ projectId, kind: "harness" }, owner).pipe(Effect.flip);
+    assert.strictEqual(denied.reason, "not_permitted");
+  }).pipe(Effect.scoped, provide, defaults),
+);
+
+it.effect.each(["role", "folder"] as const)(
+  "does not save when the project %s changes during confirmation",
+  (change) =>
+    Effect.gen(function* () {
+      const { host, sql, init, input, roles } = yield* setup;
+      init();
+      const rpc = yield* PluginRpc.PluginRpc.pipe(
+        Effect.provide(PluginRpc.layer),
+        Effect.provideService(ProjectRolePort, roles.service),
+        Effect.provideService(
+          PluginHostPort,
+          PluginHostPort.of({
+            ...host,
+            getBinding: (project, name) =>
+              host
+                .getBinding(project, name)
+                .pipe(
+                  Effect.tap(() =>
+                    change === "role"
+                      ? roles.service
+                          .revokeRole({ projectId, actorId: SteeringAuthorId.make("alice") })
+                          .pipe(Effect.orDie, Effect.asVoid)
+                      : sql`UPDATE projection_projects SET deleted_at='gone'`.pipe(
+                          Effect.orDie,
+                          Effect.asVoid,
+                        ),
+                  ),
+                ),
+          }),
+        ),
+      );
+      const denied = yield* rpc.bindPluginProject(input, owner).pipe(Effect.flip);
+      assert.strictEqual(denied.reason, change === "role" ? "not_permitted" : "invalid_config");
+      assert.isTrue(Option.isNone(yield* host.getBinding(projectId, pluginName)));
+    }).pipe(Effect.scoped, provide, defaults),
+);
+
+it.effect.each([
+  "not_git",
+  "missing_branch",
+  "non_branch",
+  "wrong_checkout",
+  "wrong_target",
+  "blank_push",
+  "multiple_push",
+  "inside_checkout",
+  "relative_root",
+  "operator",
+  "deleted",
+  "unversioned",
+  "administrator",
+] as const)("refuses repository setup for %s", (reason) =>
+  Effect.gen(function* () {
+    const { rpc, sql, host, init, input, config, git } = yield* setup;
+    if (reason !== "not_git") init();
+    if (reason === "missing_branch") config.baseBranch = "unknown";
+    if (reason === "non_branch") config.baseBranch = "HEAD";
+    if (reason === "wrong_checkout") config.repoPath = config.worktreeRoot;
+    if (reason === "wrong_target")
+      git("remote", "set-url", "--push", "origin", "git@fixture.invalid:other/app.git");
+    if (reason === "blank_push") {
+      git("config", "remote.origin.pushurl", "   ");
+      config.repo = "";
+    }
+    if (reason === "multiple_push") {
+      git("remote", "set-url", "--add", "--push", "origin", "git@fixture.invalid:team/app.git");
+      git("remote", "set-url", "--add", "--push", "origin", "git@fixture.invalid:other/app.git");
+    }
+    if (reason === "inside_checkout") config.worktreeRoot = config.repoPath + "/worktrees";
+    if (reason === "relative_root") config.worktreeRoot = "worktrees";
+    if (reason === "deleted") yield* sql`UPDATE projection_projects SET deleted_at='gone'`;
+    const save = rpc.bindPluginProject(
+      reason === "unversioned" ? { projectId, pluginName, config } : input,
+      reason === "operator" ? { ...owner, subject: "user:bob" } : owner,
+    );
+    const refused = yield* (
+      reason === "administrator"
+        ? save.pipe(
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromUnknown({
+                GH_HOST: "fixture.invalid",
+                T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ [projectId]: config }),
+              }),
+            ),
+          )
+        : save
+    ).pipe(Effect.flip);
+    assert.strictEqual(refused.reason, reason === "operator" ? "not_permitted" : "invalid_config");
+    assert.isTrue(Option.isNone(yield* host.getBinding(projectId, pluginName)));
+  }).pipe(Effect.scoped, provide, defaults),
+);

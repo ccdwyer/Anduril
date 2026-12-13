@@ -257,35 +257,26 @@ const make = Effect.fn("OrgRolePolicyEngine.make")(function* (
 
   const resolveActorProjectRoles = Effect.fn("OrgRolePolicyEngine.resolveActorProjectRoles")(
     function* (actorId: SteeringAuthorId, projectId: ProjectId) {
-      const principalOpt = yield* projectRoles
-        .resolveActor({ subject: actorId, scopes: [] })
-        .pipe(Effect.mapError(mapPolicyStoreError("Resolve actor from ProjectRolePort")));
-
-      if (Option.isSome(principalOpt)) {
-        const principal = principalOpt.value;
-        const directRoles = [...(principal.rolesByProject[projectId] ?? [])];
+      // Actor IDs and authentication subjects are separate namespaces.
+      if (projectRoles.principalByActorId) {
+        const principal = yield* projectRoles
+          .principalByActorId(actorId)
+          .pipe(Effect.mapError(mapPolicyStoreError("Resolve policy actor")));
+        if (Option.isNone(principal)) return { globalOperator: false, roles: [] };
         return {
-          globalOperator: principal.globalOperator,
-          roles: directRoles,
+          globalOperator: principal.value.globalOperator,
+          roles: principal.value.rolesByProject[projectId] ?? [],
         };
       }
 
-      // When ProjectRoleStore matches strictly by `subject` (not `actor_id`), look up the
-      // principal's global_operator flag by `actor_id` in SQLite before checking project members.
-      const principalRows = yield* sql<{ readonly global_operator: number }>`
-        SELECT global_operator FROM factory_project_principals
-        WHERE actor_id = ${actorId}
-        LIMIT 1
-      `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly global_operator: number }>));
-      const isGlobalOperator = principalRows[0]?.global_operator === 1;
-
-      // Fallback for ProjectRolePort implementations keyed by project memberships without subject lookup.
       const members = yield* projectRoles
         .listProjectMembers(projectId)
         .pipe(Effect.mapError(mapPolicyStoreError("List project members")));
-      const matched = members.find((member) => member.actorId === actorId);
+      const matched = members.find(
+        (member) => member.projectId === projectId && member.actorId === actorId,
+      );
       return {
-        globalOperator: isGlobalOperator,
+        globalOperator: false,
         roles: matched !== undefined ? [...matched.roles] : [],
       };
     },
@@ -326,7 +317,10 @@ const make = Effect.fn("OrgRolePolicyEngine.make")(function* (
     const matchedRoles: Array<FactoryProjectRole> = [];
     for (const role of roles) {
       const allowedActions = yield* getEffectiveRoleActions(input.projectId, role);
-      if (allowedActions.includes(input.action)) {
+      if (
+        (input.action !== "remove_approval_gate" || role === "owner") &&
+        allowedActions.includes(input.action)
+      ) {
         matchedRoles.push(role);
       }
     }
@@ -382,45 +376,7 @@ const make = Effect.fn("OrgRolePolicyEngine.make")(function* (
       }
     }
 
-    // R2-S3-02: Enforce non-escalation — callers cannot grant any action they do not hold themselves.
     const explicitActorRole = input.actorRole ?? (yield* OrgPolicyActorRole);
-    if (explicitActorRole !== undefined) {
-      if (!isFactoryProjectRole(explicitActorRole)) {
-        return yield* new OrgRolePolicyPortError({
-          reason: "invalid_input",
-          message: `Unknown actorRole: ${String(explicitActorRole)}`,
-        });
-      }
-      const callerActions = new Set(
-        yield* getEffectiveRoleActions(input.projectId, explicitActorRole),
-      );
-      const unheld = dedupedActions.filter((action) => !callerActions.has(action));
-      if (unheld.length > 0) {
-        return yield* new OrgRolePolicyPortError({
-          reason: "not_permitted",
-          message: `Actor role "${explicitActorRole}" cannot grant actions it does not hold: ${unheld.join(", ")}.`,
-        });
-      }
-    } else {
-      const resolvedCaller = yield* resolveActorProjectRoles(input.actorId, input.projectId);
-      if (!resolvedCaller.globalOperator && resolvedCaller.roles.length > 0) {
-        const callerActions = new Set<ProjectAccessAction>();
-        for (const role of resolvedCaller.roles) {
-          const actions = yield* getEffectiveRoleActions(input.projectId, role);
-          for (const action of actions) {
-            callerActions.add(action);
-          }
-        }
-        const unheld = dedupedActions.filter((action) => !callerActions.has(action));
-        if (unheld.length > 0) {
-          return yield* new OrgRolePolicyPortError({
-            reason: "not_permitted",
-            message: `Actor ${input.actorId} cannot grant actions it does not hold on project ${input.projectId}: ${unheld.join(", ")}.`,
-          });
-        }
-      }
-    }
-
     const actionsJson = yield* encodeAllowedActionsJson(dedupedActions).pipe(
       Effect.mapError(mapPolicyStoreError("Encode project policy override actions")),
     );
@@ -428,7 +384,42 @@ const make = Effect.fn("OrgRolePolicyEngine.make")(function* (
 
     yield* sql
       .withTransaction(
-        sql`
+        Effect.gen(function* () {
+          const caller = yield* resolveActorProjectRoles(input.actorId, input.projectId);
+          if (!caller.globalOperator) {
+            if (
+              !caller.roles.includes("owner") ||
+              (explicitActorRole !== undefined && explicitActorRole !== "owner")
+            ) {
+              return yield* new OrgRolePolicyPortError({
+                reason: "not_permitted",
+                message:
+                  "Only a current project owner or global operator can change project policy.",
+              });
+            }
+            const held = yield* getEffectiveRoleActions(input.projectId, "owner");
+            const unheld = dedupedActions.filter((action) => !held.includes(action));
+            if (unheld.length > 0) {
+              return yield* new OrgRolePolicyPortError({
+                reason: "not_permitted",
+                message: `Cannot grant actions the owner role does not hold: ${unheld.join(", ")}.`,
+              });
+            }
+          }
+          if (input.expectedActions !== undefined) {
+            const current = yield* getEffectiveRoleActions(input.projectId, input.role);
+            const expected = new Set(input.expectedActions);
+            if (
+              current.length !== expected.size ||
+              current.some((action) => !expected.has(action))
+            ) {
+              return yield* new OrgRolePolicyPortError({
+                reason: "invalid_input",
+                message: "The saved policy changed. Review the latest permissions before saving.",
+              });
+            }
+          }
+          yield* sql`
           INSERT INTO factory_org_project_policy_overrides (
             project_id, role, allowed_actions_json, updated_by, updated_at_ms
           ) VALUES (
@@ -438,7 +429,8 @@ const make = Effect.fn("OrgRolePolicyEngine.make")(function* (
             allowed_actions_json = excluded.allowed_actions_json,
             updated_by = excluded.updated_by,
             updated_at_ms = excluded.updated_at_ms
-        `,
+        `;
+        }),
       )
       .pipe(Effect.mapError(mapPolicyStoreError("Upsert project policy override")));
 

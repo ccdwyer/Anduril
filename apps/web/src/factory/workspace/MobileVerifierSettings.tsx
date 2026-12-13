@@ -1,0 +1,263 @@
+import { RegistryContext } from "@effect/atom-react";
+import type { EnvironmentId, FactoryVerifierHold, ProjectId } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import type * as Schema from "effect/Schema";
+import { useGT } from "gt-react";
+import { useContext, useState } from "react";
+import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
+import { useEnvironmentQuery } from "../../state/query";
+import { createConnectionsQuery, saveConnection } from "./connectionRpc";
+
+type Platform = "ios" | "android";
+type Hold = typeof FactoryVerifierHold.Type;
+
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+/** Lets a project owner create, review, change or turn off a mobile verifier preset. */
+export function MobileVerifierSettings({
+  environmentId,
+  projectId,
+  platform,
+  hold,
+  refresh,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  platform: Platform;
+  hold: Exclude<Hold, "server" | "unavailable"> | null;
+  refresh: () => void;
+}) {
+  const gt = useGT();
+  const registry = useContext(RegistryContext);
+  const [list] = useState(createConnectionsQuery);
+  const query = useEnvironmentQuery(
+    list({ environmentId, input: { projectId, kind: "verifier" } }),
+  );
+  const pluginName = "factory.verifier." + platform;
+  const ios = platform === "ios";
+  const name = ios ? gt`iOS` : gt`Android`;
+  const [mode, setMode] = useState<"view" | "edit" | "off">(hold === null ? "view" : "edit");
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [status, setStatus] = useState<"idle" | "saving" | "failed">("idle");
+  const reload = () => {
+    query.refresh();
+    refresh();
+  };
+  if (query.error || !query.data)
+    return query.isPending ? (
+      gt`Checking the ${{ platform: name }} preset…`
+    ) : (
+      <>
+        {gt`Could not check the ${{ platform: name }} preset. Refresh or contact the server administrator.`}
+        <Button size="xs" variant="outline" onClick={reload}>{gt`Refresh`}</Button>
+      </>
+    );
+  const binding = query.data.bindings.find(
+    (b) => b.projectId === projectId && b.pluginName === pluginName,
+  );
+  const saved = binding?.config ?? {};
+  // An older server's verifier definition refuses keys it does not declare.
+  const schema = query.data.plugins.find((p) => p.name === pluginName)?.configSchema;
+  const foldersSettable =
+    typeof schema?.properties === "object" &&
+    schema.properties !== null &&
+    "sourcePaths" in schema.properties;
+  const idKey = ios ? "bundleId" : "packageName";
+  const deviceKey = ios ? "simulatorUdid" : "emulatorSerial";
+  const pathKey = ios ? "appPath" : "apkPath";
+  // The verifier's own fallback when no build path is set.
+  const defaultPath = ios
+    ? `${text(saved.derivedDataDir) || "ios/build"}/Build/Products/Release-iphonesimulator/App.app`
+    : "android/app/build/outputs/apk/release/app-release.apk";
+  const savedFolders = Array.isArray(saved.sourcePaths)
+    ? saved.sourcePaths.filter((s): s is string => typeof s === "string").join(", ")
+    : "";
+  const savedSchemes = Array.isArray(saved.appLinkSchemes)
+    ? saved.appLinkSchemes.filter((s): s is string => typeof s === "string").join(", ")
+    : "";
+  const value = (key: string, fallback: string) => (edits[key] ?? fallback).trim();
+  const buildCommand = value("buildCommand", text(saved.buildCommand));
+  const appId = value(idKey, text(saved[idKey]));
+  const device = value(deviceKey, text(saved[deviceKey]));
+  const schemes = value("appLinkSchemes", savedSchemes)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const launchUrl = value("launchUrl", text(saved.launchUrl));
+  const launchScheme = URL.parse(launchUrl)?.protocol.slice(0, -1).toLowerCase();
+  const launchOk =
+    !launchUrl || (!!launchScheme && schemes.some((s) => s.toLowerCase() === launchScheme));
+  const inside = (path: string) => {
+    const normal = path.replaceAll("\\", "/");
+    // The merge gate reads a "." or ".." segment as "every change touches the app".
+    return (
+      !/^([a-z]:)?\//i.test(normal) &&
+      !normal.split("/").some((segment) => segment === "." || segment === "..")
+    );
+  };
+  const buildPath = value(pathKey, text(saved[pathKey]));
+  // The gate takes the app folder from before the platform segment; none above it means every change.
+  const atRoot = !!buildPath && buildPath.replaceAll("\\", "/").split("/").indexOf(platform) <= 0;
+  const pathInside = !buildPath || inside(buildPath);
+  const folders = value("sourcePaths", savedFolders)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const foldersOk = !foldersSettable || folders.every(inside);
+  // The simulator driver installs only a .app bundle.
+  const pathOk = pathInside && (!ios || !buildPath || /\.app\/?$/.test(buildPath));
+  // The production simulator driver refuses to pick a simulator itself.
+  const ready = !!buildCommand && !!appId && (!ios || !!device) && launchOk && pathOk && foldersOk;
+  const busy = status === "saving";
+  const field = (key: string, label: string, fallback: string) => (
+    <label className="flex flex-col">
+      {label}
+      <Input
+        disabled={busy}
+        value={edits[key] ?? fallback}
+        onChange={(e) => setEdits((current) => ({ ...current, [key]: e.target.value }))}
+      />
+    </label>
+  );
+  const save = async (enabled: boolean) => {
+    if (busy || (enabled && !ready)) return;
+    setStatus("saving");
+    const config: Record<string, Schema.Json> = enabled
+      ? {
+          ...saved,
+          schemaVersion: 1,
+          presetId: text(saved.presetId) || "custom-" + platform,
+          platform,
+          buildCommand,
+          [idKey]: appId,
+          appLinkSchemes: schemes,
+          accountProvider: saved.accountProvider ?? { mode: "none" },
+          login: saved.login ?? { mode: "none" },
+        }
+      : { ...saved };
+    if (enabled) {
+      if (device) config[deviceKey] = device;
+      else delete config[deviceKey];
+      if (launchUrl) config.launchUrl = launchUrl;
+      else delete config.launchUrl;
+      if (buildPath) config[pathKey] = buildPath;
+      else delete config[pathKey];
+      if (foldersSettable) {
+        if (folders.length) config.sourcePaths = folders;
+        else delete config.sourcePaths;
+      }
+    }
+    try {
+      const result = await saveConnection(registry, environmentId, {
+        projectId,
+        pluginName,
+        enabled,
+        expectedUpdatedAtMs: binding?.updatedAtMs ?? null,
+        ...(binding?.secretBindings ? { secretBindings: binding.secretBindings } : {}),
+        config,
+      });
+      if (AsyncResult.isSuccess(result) && result.value.binding.enabled === enabled) {
+        setEdits({});
+        setStatus("idle");
+        setMode("view");
+        reload();
+        return;
+      }
+    } catch {
+      // Reported below; the write may still have landed, so the refresh shows what is saved.
+    }
+    setStatus("failed");
+    reload();
+  };
+  const cancel = () => {
+    setEdits({});
+    setStatus("idle");
+    setMode(hold === null ? "view" : "edit");
+  };
+  const state =
+    hold === "review"
+      ? gt`Project owner review required`
+      : hold === "invalid"
+        ? gt`The saved preset is incomplete or invalid.`
+        : hold === "disabled"
+          ? gt`Turned off`
+          : hold === "missing"
+            ? gt`Not set up`
+            : gt`Configured`;
+  return (
+    <div className="flex min-w-0 flex-wrap items-end gap-2">
+      <span>{state}</span>
+      {mode === "view" && (
+        <>
+          <Button size="xs" variant="outline" onClick={() => setMode("edit")}>
+            {gt`Change ${{ platform: name }} verification settings`}
+          </Button>
+          <Button size="xs" variant="ghost" onClick={() => setMode("off")}>
+            {gt`Turn off ${{ platform: name }} verification`}
+          </Button>
+        </>
+      )}
+      {mode === "edit" && (
+        <form
+          className="flex basis-full flex-wrap items-end gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save(true);
+          }}
+        >
+          {field("buildCommand", gt`${{ platform: name }} build command`, text(saved.buildCommand))}
+          {field(idKey, ios ? gt`Bundle ID` : gt`Package name`, text(saved[idKey]))}
+          {field(
+            deviceKey,
+            ios ? gt`Simulator UDID` : gt`Emulator serial (optional)`,
+            text(saved[deviceKey]),
+          )}
+          {field("appLinkSchemes", gt`App link schemes`, savedSchemes)}
+          {field("launchUrl", gt`Launch URL (optional)`, text(saved.launchUrl))}
+          {!launchOk && <span>{gt`The launch URL must use one of the app link schemes.`}</span>}
+          {field(pathKey, gt`App build path (optional)`, text(saved[pathKey]))}
+          <span className="basis-full text-muted-foreground">
+            {gt`Relative to the repository. If it is empty, the verifier uses ${{ path: defaultPath }}, and every change in the project counts as touching the app.`}
+          </span>
+          {!pathInside && <span>{gt`Use a path inside the repository, without . or ..`}</span>}
+          {pathInside && !pathOk && <span>{gt`The iOS build path must end in .app.`}</span>}
+          {pathOk && atRoot && (
+            <span>{gt`This app is at the repository root, so every change counts as touching the app.`}</span>
+          )}
+          {foldersSettable && (
+            <>
+              {field("sourcePaths", gt`Shared source folders (optional)`, savedFolders)}
+              <span className="basis-full text-muted-foreground">
+                {gt`Changes under these folders also count as touching the app.`}
+              </span>
+              {!foldersOk && <span>{gt`Use folders inside the repository, without . or ..`}</span>}
+            </>
+          )}
+          <Button type="submit" size="xs" variant="outline" disabled={!ready || busy}>
+            {hold === "review"
+              ? gt`Approve and enable ${{ platform: name }} verification`
+              : gt`Save and enable ${{ platform: name }} verification`}
+          </Button>
+          {hold === null && (
+            <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={cancel}>
+              {gt`Cancel`}
+            </Button>
+          )}
+        </form>
+      )}
+      {mode === "off" && (
+        <>
+          <p className="basis-full">{gt`New builds will not be verified on ${{ platform: name }} until it is turned back on.`}</p>
+          <Button size="xs" variant="outline" disabled={busy} onClick={() => save(false)}>
+            {gt`Turn off`}
+          </Button>
+          <Button size="xs" variant="ghost" disabled={busy} onClick={cancel}>{gt`Cancel`}</Button>
+        </>
+      )}
+      {status === "failed" && (
+        <span role="alert">{gt`Save unconfirmed. Refresh and check the connection before retrying.`}</span>
+      )}
+    </div>
+  );
+}

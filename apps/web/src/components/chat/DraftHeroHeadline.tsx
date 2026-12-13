@@ -4,7 +4,9 @@ import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/c
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
-import { FolderPlusIcon } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { FactoryIcon, FolderPlusIcon } from "lucide-react";
+import { factoryLocation } from "~/factory/workspace/factoryLocation";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
@@ -322,6 +324,8 @@ export function DraftHeroHeadline({
     </button>
   );
 
+  const factoryProject =
+    activeProject && !activeProject.archivedAt && !isScratchDraft ? activeProject : null;
   const noProjectShortcut = shortcutLabelForCommand(keybindings, "chat.newWithoutProject");
   const orStartWithoutProject =
     scratchWorkspaceRoot !== null && !isScratchDraft && (hasResolvedProject || canChooseProject) ? (
@@ -378,9 +382,18 @@ export function DraftHeroHeadline({
           )}
         </h1>
       )}
-      {scratchWorkspaceRoot === null ? null : (
-        <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
+      {scratchWorkspaceRoot === null && !factoryProject ? null : (
+        <p className="mt-2 flex min-h-6 w-full flex-wrap items-center justify-center gap-x-4 gap-y-1 text-sm">
           {isScratchDraft ? projectSelector : orStartWithoutProject}
+          {factoryProject && (
+            <Link
+              {...factoryLocation(factoryProject.environmentId, factoryProject.id)}
+              className="pointer-events-auto inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground hover:underline"
+            >
+              <FactoryIcon className="size-3.5" aria-hidden />
+              {gt`Open Factory workspace`}
+            </Link>
+          )}
         </p>
       )}
     </div>

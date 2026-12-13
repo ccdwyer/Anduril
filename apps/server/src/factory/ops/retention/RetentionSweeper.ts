@@ -1,7 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- SHA-256 digests, random UUIDs, and local snapshot/artifact file cleanup.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 
 import {
   ArtifactId,
@@ -29,6 +28,8 @@ import {
   RetentionDeletionPortError,
   type SnapshotSweepResult,
 } from "../../e/ports/RetentionDeletionPort.ts";
+
+import { storagePath } from "../backup/StoragePath.ts";
 
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 
@@ -113,17 +114,30 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
   const constructedFs = yield* Effect.serviceOption(FileSystem.FileSystem);
   const constructedPath = yield* Effect.serviceOption(Path.Path);
 
+  const checkedPath = (root: string, relative: string) =>
+    Effect.try({
+      try: () => storagePath(root, relative),
+      catch: (cause) =>
+        new RetentionDeletionPortError({
+          reason: "invalid_input",
+          message: `Retention paused. Check storage path before retrying. ${String(cause)}`,
+        }),
+    });
+  const assertWritable = Effect.fn("RetentionSweeper.assertWritable")(function* () {
+    const locked =
+      yield* sql`SELECT 1 FROM factory_restore_recovery_state WHERE singleton_id=1 AND mode='read_only_recovery'`.pipe(
+        Effect.mapError(storeError),
+      );
+    if (locked.length)
+      return yield* new RetentionDeletionPortError({
+        reason: "not_permitted",
+        message:
+          "Retention paused during read-only recovery. Reconcile pending effects and verify storage before retrying.",
+      });
+  });
   const removeContainedLocalFile = Effect.fn("RetentionSweeper.removeContainedLocalFile")(
     function* (rootDir: string, relPath: string) {
-      const resolvedRoot = NodePath.resolve(rootDir);
-      const resolvedTarget = NodePath.resolve(resolvedRoot, relPath);
-      const rel = NodePath.relative(resolvedRoot, resolvedTarget);
-      if (rel.length === 0 || rel.startsWith("..") || NodePath.isAbsolute(rel)) {
-        return yield* new RetentionDeletionPortError({
-          reason: "invalid_input",
-          message: `Refused to delete file outside storage directory: ${relPath}`,
-        });
-      }
+      const resolvedTarget = yield* checkedPath(rootDir, relPath);
       if (Option.isSome(constructedFs) && Option.isSome(constructedPath)) {
         yield* constructedFs.value
           .remove(resolvedTarget, { force: true })
@@ -226,7 +240,9 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
       } satisfies SnapshotSweepResult;
     }
 
+    yield* assertWritable();
     const policyMap = yield* loadPolicyMap();
+    const hasArtifacts = yield* tableExists("factory_evidence_artifacts");
     const filterProject = projectId ?? null;
     const candidates = yield* sql<SnapshotCandidateRow>`
         SELECT
@@ -268,9 +284,12 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
         continue;
       }
 
+      if (options.snapshotsDir !== undefined)
+        yield* checkedPath(options.snapshotsDir, snap.rel_path);
       const shouldDeleteBlob = yield* sql
         .withTransaction(
           Effect.gen(function* () {
+            yield* assertWritable();
             yield* sql`
               DELETE FROM factory_snapshots
               WHERE snapshot_id = ${snap.snapshot_id}
@@ -310,10 +329,17 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
             return (remaining?.count ?? 0) === 0;
           }),
         )
-        .pipe(Effect.mapError(storeError));
+        .pipe(
+          Effect.mapError((err) => (isRetentionDeletionPortError(err) ? err : storeError(err))),
+        );
 
       if (shouldDeleteBlob) {
-        if (Option.isSome(blobBackend)) {
+        const shared =
+          hasArtifacts &&
+          (yield* sql`SELECT 1 FROM factory_evidence_artifacts WHERE content_sha256 = ${snap.frame_sha256} LIMIT 1`.pipe(
+            Effect.mapError(storeError),
+          )).length > 0;
+        if (!shared && Option.isSome(blobBackend)) {
           yield* blobBackend.value.deleteBlob(snap.frame_sha256).pipe(Effect.mapError(storeError));
         }
         if (options.snapshotsDir !== undefined) {
@@ -354,6 +380,7 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
       } satisfies ArtifactSweepResult;
     }
 
+    yield* assertWritable();
     const policyMap = yield* loadPolicyMap();
     const policy = policyMap.get(projectId);
     const retentionDays =
@@ -362,6 +389,7 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
       DEFAULT_ARTIFACT_RETENTION_DAYS;
     const cutoffMs = nowMs - retentionDays * MS_PER_DAY;
 
+    const hasSnapshots = yield* tableExists("factory_snapshots");
     const hasRequestProjectMap = yield* tableExists("factory_request_project_map");
     const rolesOpt = Option.orElse(
       yield* Effect.serviceOption(ProjectRolePort),
@@ -369,6 +397,13 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
     );
 
     // S3-05: Constrain candidate artifacts strictly to the target project via request_id -> project_id when mapping exists.
+    if (!hasRequestProjectMap && Option.isNone(rolesOpt)) {
+      return yield* new RetentionDeletionPortError({
+        reason: "invalid_input",
+        message:
+          "Artifact retention paused. Restore the request-to-project map or provide ProjectRolePort before retrying.",
+      });
+    }
     const candidates = hasRequestProjectMap
       ? yield* sql<ArtifactCandidateRow>`
           SELECT
@@ -431,9 +466,12 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
         continue;
       }
 
+      if (options.evidenceDir !== undefined)
+        yield* checkedPath(options.evidenceDir, row.content_sha256);
       if (Option.isSome(artifactStore) && artifactStore.value.deleteArtifact !== undefined) {
         // R2-S3-03 / R2-S3-08: Route artifact expiry through ArtifactStorePort.deleteArtifact
         // so blobLifecycleLock is respected and local/blob bytes are removed cleanly.
+        yield* assertWritable();
         const deleteEffect = artifactStore.value
           .deleteArtifact({
             artifactId,
@@ -484,6 +522,7 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
       const { shouldDeleteBlob, purgedDerivedCount } = yield* sql
         .withTransaction(
           Effect.gen(function* () {
+            yield* assertWritable();
             yield* sql`
               DELETE FROM factory_evidence_artifacts
               WHERE artifact_id = ${row.artifact_id}
@@ -545,7 +584,12 @@ export const makeWith = Effect.fn("RetentionSweeper.makeWith")(function* (
       totalPurgedDerived += purgedDerivedCount;
 
       if (shouldDeleteBlob) {
-        if (Option.isSome(blobBackend)) {
+        const shared =
+          hasSnapshots &&
+          (yield* sql`SELECT 1 FROM factory_snapshots WHERE frame_sha256 = ${row.content_sha256} LIMIT 1`.pipe(
+            Effect.mapError(storeError),
+          )).length > 0;
+        if (!shared && Option.isSome(blobBackend)) {
           yield* blobBackend.value.deleteBlob(row.content_sha256).pipe(Effect.mapError(storeError));
         }
         if (options.evidenceDir !== undefined && SHA256_HEX_RE.test(row.content_sha256)) {

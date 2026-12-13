@@ -12,14 +12,17 @@ import {
 
 describe("MemoryMigrations", () => {
   it.effect(
-    "applies migration 1_DecisionMemoryIndex idempotently and stays strictly read-only under PRAGMA query_only = ON",
+    "applies memory migrations idempotently and stays strictly read-only under PRAGMA query_only = ON",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         assert.isTrue(yield* hasPendingMemoryMigrations());
 
         const applied = yield* runMemoryMigrations();
-        assert.deepStrictEqual(applied, [[1, "DecisionMemoryIndex"]]);
+        assert.deepStrictEqual(applied, [
+          [1, "DecisionMemoryIndex"],
+          [2, "MemoryRevisions"],
+        ]);
         assert.isFalse(yield* hasPendingMemoryMigrations());
 
         // Idempotent second run applies nothing.

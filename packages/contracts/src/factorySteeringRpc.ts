@@ -39,6 +39,7 @@ export const FACTORY_STEERING_WS_METHODS = {
   escalate: "factory.steering.escalate",
   releaseStop: "factory.steering.releaseStop",
   setControl: "factory.steering.setControl",
+  getControl: "factory.steering.getControl",
 } as const;
 
 /**
@@ -54,6 +55,8 @@ export const SteeringCommandId = Schema.String.check(
 /** A Send as the client writes it: the server stamps the author. */
 export const SteeringSendRequest = Schema.Struct({
   commandId: SteeringCommandId,
+  /** A stored retry may proceed only under the identity that wrote it. */
+  expectedAuthor: Schema.optionalKey(SteeringAuthorId),
   requestId: FactoryRequestId,
   target: SteeringTarget,
   expectedIntentRevision: FactoryIntentRevision,
@@ -153,6 +156,8 @@ export const SteeringStopHoldView = Schema.Struct({
   escalation: Schema.NullOr(
     Schema.Struct({ by: SteeringAuthorId, recipient: SteeringAuthorId, atMs: NonNegativeInt }),
   ),
+  /** The original issuer can still escalate even after losing permission to release. */
+  canEscalate: Schema.optional(Schema.Boolean),
 });
 export type SteeringStopHoldView = typeof SteeringStopHoldView.Type;
 
@@ -283,10 +288,14 @@ export const SteeringDetectionGap = Schema.Struct({
 export type SteeringDetectionGap = typeof SteeringDetectionGap.Type;
 
 export const SteeringComposerState = Schema.Struct({
+  /** Owning request when the lookup was made from a metered builder's separate chat. */
+  requestId: Schema.optional(FactoryRequestId),
   /** The request has an active factory run: the factory composer replaces the stock one. */
   active: Schema.Boolean,
   /** The author the server stamps on this caller's Sends; null when it may not send. */
   author: Schema.NullOr(SteeringAuthorId),
+  /** Stop and release require the request PM or owner even if teammates may send. */
+  canStop: Schema.optional(Schema.Boolean),
   intentRevision: FactoryIntentRevision,
   controlMode: FactoryControlMode,
   /** Fable Q5 (b): why the current mode was set; null when no mode was ever set. */
@@ -453,12 +462,29 @@ export const SteeringSetControlInput = Schema.Struct({
   mode: FactoryControlMode,
   reason: TrimmedNonEmptyString,
 });
+export type SteeringSetControlInput = typeof SteeringSetControlInput.Type;
 export const SteeringSetControlResult = Schema.Struct({
   changed: Schema.Boolean,
   mode: FactoryControlMode,
   previousMode: FactoryControlMode,
 });
 export type SteeringSetControlResult = typeof SteeringSetControlResult.Type;
+
+/** The factory control in force, who set it, and who may change it. */
+export const SteeringGetControlInput = Schema.Struct({});
+export const SteeringGetControlResult = Schema.Struct({
+  mode: FactoryControlMode,
+  setBy: Schema.NullOr(SteeringAuthorId),
+  setByName: Schema.NullOr(Schema.String),
+  setAtMs: Schema.NullOr(Schema.Number),
+  reason: Schema.NullOr(Schema.String),
+  /** A global operator, or the environment owner where project roles are off. */
+  liftableBy: Schema.Literals(["global_operator", "environment_owner"]),
+  /** Whether this session may tighten it, and whether it may loosen or lift it. setControl still decides. */
+  canSet: Schema.Boolean,
+  canLift: Schema.Boolean,
+});
+export type SteeringGetControlResult = typeof SteeringGetControlResult.Type;
 
 export class FactorySteeringSetControlRefused extends Schema.TaggedError<FactorySteeringSetControlRefused>()(
   "FactorySteeringSetControlRefused",

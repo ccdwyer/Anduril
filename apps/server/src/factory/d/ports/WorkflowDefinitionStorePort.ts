@@ -1,4 +1,5 @@
 import type {
+  DryRunId,
   FactoryAuthoringError,
   ProjectId,
   PublishedWorkflowRecord,
@@ -26,6 +27,7 @@ export interface SaveDraftCasInput {
 }
 
 export interface PublishDraftInput {
+  readonly reviewedDryRunId?: DryRunId;
   readonly projectId: ProjectId;
   readonly draftId: WorkflowDraftId;
   readonly expectedBaseVersion: number;
@@ -38,6 +40,7 @@ export interface PublishDraftInput {
 export interface RollbackPointerInput {
   readonly projectId: ProjectId;
   readonly workflowId: WorkflowDefId;
+  readonly expectedActiveVersion: number;
   readonly targetVersion: number;
   readonly reason: string;
   readonly authorId: SteeringAuthorId;

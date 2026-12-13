@@ -282,6 +282,10 @@ const formatShownPaths = (paths: ReadonlyArray<string>): string => {
 const startsWithAny = (value: string, prefixes: ReadonlyArray<string>): boolean =>
   prefixes.some((prefix) => value.startsWith(prefix));
 
+const canonicalRepoPath = (path: string) =>
+  !/[\\\p{Cc}]/u.test(path) &&
+  path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
+
 const endsWithAny = (value: string, suffixes: ReadonlyArray<string>): boolean =>
   suffixes.some((suffix) => value.endsWith(suffix));
 
@@ -297,13 +301,14 @@ export const pathsDecision = (
 ): YoloSafeDecision => {
   const uniqueChanged = Array.from(new Set(changedPaths));
   const linkSet = new Set(linkPaths);
-  const dirs = safeDirs(safePaths);
+  const dirs = safeDirs(usableSafePaths(safePaths));
   const bad: Array<string> = [];
 
   for (const p of uniqueChanged) {
     if (linkSet.has(p)) {
       bad.push(`${p} (a symbolic link or a submodule)`);
     } else if (
+      !canonicalRepoPath(p) ||
       operatorPattern(p) !== null ||
       !startsWithAny(p, dirs) ||
       !endsWithAny(p, SOURCE_SUFFIXES)
@@ -716,6 +721,13 @@ export const evaluateYoloSafeBase = (
     const specialEntries: Array<BaseFileEntry> = [];
 
     for (const entry of baseFiles) {
+      if (
+        !canonicalRepoPath(entry.path) ||
+        tree.has(entry.path) ||
+        (!REGULAR_MODES.includes(entry.mode) && !LINK_MODES.includes(entry.mode))
+      ) {
+        return { ok: false, note: NOT_CHECKED, paths: [] };
+      }
       tree.set(entry.path, entry.mode);
       if (REGULAR_MODES.includes(entry.mode) && operatorPattern(entry.path) !== null) {
         operatorEntries.push(entry);
@@ -734,8 +746,8 @@ export const evaluateYoloSafeBase = (
         // Missing content for a required operator file or symlink target -> fail closed
         return { ok: false, note: NOT_CHECKED, paths: [] };
       }
-      const size = entry.size ?? bodyByteLength(entry.content);
-      if (!Number.isFinite(size) || size < 0 || size > MAX_BASE_FILE) {
+      const size = bodyByteLength(entry.content);
+      if ((entry.size !== undefined && entry.size !== size) || size > MAX_BASE_FILE) {
         return { ok: false, note: NOT_CHECKED, paths: [] };
       }
       totalBytes += size;
@@ -835,7 +847,7 @@ export interface YoloSafeGitDiffResult {
 /**
  * Exact TypeScript port of Python `yolo_safe.py:check()`:
  * reads changed paths, modes, link/submodule entries, base tree, and bounded operator/symlink
- * blobs directly from git (`git diff --raw`, `git ls-tree -r`, `git show <baseSha>:<path>`),
+ * blobs directly from git (`git diff --raw`, `git ls-tree -r`, `git cat-file blob <object>`),
  * failing closed (`NOT_CHECKED`) on any git error, empty diff, empty tree, or size cap violation.
  */
 export const checkYoloSafeGitDiff = (
@@ -880,6 +892,9 @@ export const checkYoloSafeGitDiff = (
     "diff",
     "--raw",
     "--no-renames",
+    "--no-abbrev",
+    "--ignore-submodules=none",
+    "--no-ext-diff",
     "-z",
     baseSha.trim(),
     headSha.trim(),
@@ -983,10 +998,10 @@ export const checkYoloSafeGitDiff = (
 
     const blobContent = execGitBuffer(
       repoPath,
-      ["show", `${baseSha.trim()}:${filePath}`],
+      ["cat-file", "blob", blobSha],
       Math.max(1024, blobSize + 64),
     );
-    if (blobContent === null) {
+    if (blobContent === null || blobContent.length !== blobSize) {
       return failClosed(changedPaths, linkPaths, diffHash);
     }
 

@@ -1,3 +1,4 @@
+import "../../index.css";
 import {
   FactoryIntentRevision,
   FactoryRequestId,
@@ -75,7 +76,11 @@ describe("DecisionRecordDrawer (B2-11)", () => {
       <DecisionRecordDrawer decisions={[supersededDecision, openDecision]} onDecide={onDecide} />,
     );
 
-    // First decision is expanded by default: verify rationale, alternatives, and superseded link.
+    await expect.element(screen.getByTestId("decision-approve-button-dec:2")).toBeDisabled();
+    expect(screen.getByTestId("decision-details-dec:2").element().textContent).toContain(
+      "head1111",
+    );
+    await userEvent.click(screen.getByTestId("decision-toggle-dec:1"));
     await expect
       .element(screen.getByTestId("decision-badge-dec:1"))
       .toHaveTextContent("Superseded");
@@ -117,5 +122,65 @@ describe("DecisionRecordDrawer (B2-11)", () => {
       rationale: "Native camera plugin requires a fresh device binary.",
       alternativesConsidered: ["Skip device testing", "Force incompatible OTA"],
     });
+  });
+
+  it("says why approval waits until a rationale is written", async () => {
+    await using screen = await render(
+      <DecisionRecordDrawer decisions={[openDecision]} onDecide={vi.fn()} />,
+    );
+    const approve = screen.getByTestId("decision-approve-button-dec:2");
+    await expect.element(approve).toBeDisabled();
+    await expect.element(approve).toHaveAccessibleDescription("Add a rationale first.");
+    await expect.element(screen.getByText("Add a rationale first.")).toBeVisible();
+    await userEvent.type(screen.getByTestId("decision-rationale-input-dec:2"), "  ");
+    await expect.element(screen.getByText("Add a rationale first.")).toBeVisible();
+    await userEvent.type(screen.getByTestId("decision-rationale-input-dec:2"), "Verified");
+    await expect.element(approve).toBeEnabled();
+    expect(screen.container.textContent).not.toContain("Add a rationale first.");
+  });
+  it("moves keyboard focus to the linked decision in both directions", async () => {
+    await using screen = await render(
+      <DecisionRecordDrawer decisions={[supersededDecision, openDecision]} />,
+    );
+
+    screen.getByRole("button", { name: "Supersedes dec:1" }).element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByTestId("decision-toggle-dec:1")).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(screen.getByTestId("decision-superseded-link-dec:1")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByTestId("decision-toggle-dec:2")).toHaveFocus();
+  });
+
+  it("keeps a rationale on failure but never carries it to a different build", async () => {
+    const onDecide = vi.fn().mockRejectedValue(new Error("disconnected"));
+    await using screen = await render(
+      <DecisionRecordDrawer decisions={[openDecision]} onDecide={onDecide} />,
+    );
+    const input = screen.getByTestId("decision-rationale-input-dec:2");
+    await userEvent.type(input, "Missing screenshots");
+    await userEvent.click(screen.getByTestId("decision-reject-button-dec:2"));
+    await expect.element(screen.getByRole("alert")).toBeVisible();
+    await expect.element(input).toHaveValue("Missing screenshots");
+    expect(onDecide).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "reject", rationale: "Missing screenshots" }),
+    );
+    await screen.rerender(
+      <DecisionRecordDrawer
+        decisions={[{ ...openDecision, build: TrimmedNonEmptyString.make("new-build") }]}
+        onDecide={onDecide}
+      />,
+    );
+    await expect.element(input).toHaveValue("");
+    await expect.element(screen.getByTestId("decision-reject-button-dec:2")).toBeDisabled();
+    await screen.rerender(
+      <DecisionRecordDrawer
+        decisions={[openDecision]}
+        canDecide={() => false}
+        onDecide={onDecide}
+      />,
+    );
+    expect(screen.getByTestId("decision-approve-button-dec:2").query()).toBeNull();
+    expect(screen.getByTestId("decision-reject-button-dec:2").query()).toBeNull();
   });
 });

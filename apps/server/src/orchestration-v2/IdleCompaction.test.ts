@@ -17,10 +17,12 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -36,6 +38,16 @@ const runId = RunId.make("run-1");
 const instanceId = ProviderInstanceId.make("claudeAgent");
 const providerThreadId = ProviderThreadId.make("provider-thread");
 const modelSelection = { instanceId, model: "claude-opus-5-5" };
+
+const threadRoles = (builder: boolean) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      if (builder)
+        yield* sql`INSERT INTO factory_thread_roles (thread_id, role, request_key, root_thread_id, creation_path, written_by, written_at)
+          VALUES (${threadId}, 'builder', 'request', ${threadId}, 'execution', 'server', 0)`;
+    }),
+  ).pipe(Layer.provideMerge(Sqlite.layerMemory));
 
 function records(
   usage: { readonly usedTokens?: number; readonly cacheExpiresInMs?: number } = {},
@@ -200,8 +212,10 @@ describe("IdleCompactionService", () => {
     { mode: "beforeCacheExpires", projectDisabled: true, reads: 0 },
     { mode: "beforeCacheExpires", driver: "codex", instance: "codex", reads: 0 },
     { mode: "beforeCacheExpires", unconfigured: true, reads: 1 },
+    // A factory builder's turns are metered by Factory alone; an idle /compact would be unpriced.
+    { mode: "beforeCacheExpires", builder: true, reads: 0 },
   ] as const)(
-    "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$instance/$unconfigured",
+    "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$instance/$unconfigured/$builder",
     (scenario) => {
       const test = {
         override: "default",
@@ -260,6 +274,7 @@ describe("IdleCompactionService", () => {
           },
         });
         const dependencies = Layer.mergeAll(
+          threadRoles("builder" in test),
           Layer.mock(Orchestrator.OrchestratorV2)({
             streamDomainEvents: Stream.make({
               id: EventId.make("idle-completed"),
@@ -369,6 +384,7 @@ describe("IdleCompactionService", () => {
       const dispatched: Array<string> = [];
       const streamDone = yield* Deferred.make<void>();
       const dependencies = Layer.mergeAll(
+        threadRoles(false),
         Layer.mock(Orchestrator.OrchestratorV2)({
           // A delegated completion on the earlier run lands after the later run completed.
           streamDomainEvents: Stream.make(completed(laterRun), completed(earlierRun)).pipe(

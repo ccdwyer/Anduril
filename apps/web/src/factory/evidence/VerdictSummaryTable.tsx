@@ -6,8 +6,11 @@ import type {
   SuiteAccounting,
   VerdictRecord,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import { useState } from "react";
+
+import { Button } from "../../components/ui/button";
+import { Textarea } from "../../components/ui/textarea";
 
 type Translate = ReturnType<typeof useGT>;
 
@@ -23,6 +26,10 @@ export interface VerdictSummaryTableProps {
   readonly accounting: SuiteAccounting;
   readonly acceptance: RunAcceptance;
   readonly canGrantException?: boolean;
+  readonly waiverStatus?: (
+    criterionId: CriterionId,
+  ) => "approved" | "pending" | "request" | "unavailable";
+  readonly onRequestWaiver?: (criterionId: CriterionId) => Promise<void>;
   readonly onGrantException?: (draft: GrantExceptionDraft) => void | Promise<void>;
 }
 
@@ -52,12 +59,35 @@ function verdictLabel(verdict: CriterionVerdict, gt: Translate): string {
   }
 }
 
-/**
- * B2-3 PM UI: displays frozen criteria, N7 verdict badges (`pass`/`fail`/`blocked`/`exception`),
- * suite accounting, derived run acceptance banner, expected vs observed diff, and revision-bound
- * exception waiver controls.
- */
+function recovery(record: VerdictRecord | undefined, gt: Translate) {
+  if (!record) return gt`No result yet. Run verification for this criterion.`;
+  if (!record.valid || record.invalidatedAtMs !== null)
+    return gt`This result expired. Run verification again for the current revision.`;
+  switch (record.blockedCause) {
+    case "head_mismatch":
+    case "build_mismatch":
+    case "invalidated":
+      return gt`This result is stale. Verify the current commit and build again.`;
+    case "missing_artifact":
+      return gt`Proof is missing or does not match this check. Run verification again to capture new proof.`;
+    case "plugin_disabled":
+      return gt`Ask a project admin to enable this verifier, then run the check again.`;
+    case "driver_unavailable":
+      return gt`The test driver was unavailable. Restore the test environment and retry.`;
+    case "no_check_executed":
+    case "no_verdict_recorded":
+      return gt`No check completed. Review the verifier setup and retry.`;
+    default:
+      return gt`Review the verifier output. The build review shows whether this build can be verified again.`;
+  }
+}
+
 export function VerdictSummaryTable(props: VerdictSummaryTableProps) {
+  const { requestId, runId, intentRevision } = props.acceptance;
+  return <RunVerdicts key={JSON.stringify([requestId, runId, intentRevision])} {...props} />;
+}
+
+function RunVerdicts(props: VerdictSummaryTableProps) {
   const gt = useGT();
   const {
     criteria,
@@ -68,13 +98,21 @@ export function VerdictSummaryTable(props: VerdictSummaryTableProps) {
     onGrantException,
   } = props;
 
-  const [waivingCriterionId, setWaivingCriterionId] = useState<CriterionId | null>(null);
+  const [waivingVerdictId, setWaivingVerdictId] = useState<VerdictRecord["verdictId"] | null>(null);
   const [rationale, setRationale] = useState("");
   const [alternativesText, setAlternativesText] = useState("");
+  const [waiverFailed, setWaiverFailed] = useState(false);
+  const [failedRequest, setFailedRequest] = useState<VerdictRecord["verdictId"] | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const verdictsByCriterion = new Map<string, VerdictRecord>();
   for (const record of verdicts) {
+    if (
+      record.requestId !== acceptance.requestId ||
+      record.runId !== acceptance.runId ||
+      record.intentRevision !== acceptance.intentRevision
+    )
+      continue;
     verdictsByCriterion.set(record.criterionId, record);
   }
 
@@ -85,6 +123,7 @@ export function VerdictSummaryTable(props: VerdictSummaryTableProps) {
       .split("\n")
       .map((line) => line.trim())
       .filter((line) => line.length > 0);
+    setWaiverFailed(false);
     setSubmitting(true);
     try {
       await onGrantException({
@@ -92,9 +131,11 @@ export function VerdictSummaryTable(props: VerdictSummaryTableProps) {
         rationale: trimmedRationale,
         alternativesConsidered,
       });
-      setWaivingCriterionId(null);
+      setWaivingVerdictId(null);
       setRationale("");
       setAlternativesText("");
+    } catch {
+      setWaiverFailed(true);
     } finally {
       setSubmitting(false);
     }
@@ -104,7 +145,7 @@ export function VerdictSummaryTable(props: VerdictSummaryTableProps) {
     <section
       aria-label={gt`Verification verdicts`}
       data-testid="verdict-summary-table"
-      className="space-y-3 rounded-lg border border-border bg-background p-3 text-xs"
+      className="space-y-3 [overflow-wrap:anywhere] rounded-lg border border-border bg-background p-3 text-xs"
     >
       <div
         data-testid="verdict-acceptance-banner"
@@ -116,18 +157,31 @@ export function VerdictSummaryTable(props: VerdictSummaryTableProps) {
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold">
-            {acceptance.accepted ? gt`Run accepted` : gt`Run not accepted`}
+            {!acceptance.accepted
+              ? gt`Run not accepted`
+              : accounting.excepted > 0
+                ? gt`${plural(
+                    { waived: accounting.excepted },
+                    {
+                      one: part`Run accepted with ${{ waived: accounting.excepted }} waived criterion`,
+                      other: part`Run accepted with ${{ waived: accounting.excepted }} waived criteria`,
+                    },
+                  )}`
+                : gt`Run accepted`}
           </span>
           <span className="text-2xs opacity-85">
             {gt`Intent rev ${{ rev: acceptance.intentRevision }}`}
           </span>
         </div>
         {!acceptance.accepted && acceptance.blockingReasons.length > 0 ? (
-          <ul className="mt-1 list-disc space-y-0.5 ps-4 text-2xs">
-            {acceptance.blockingReasons.map((reason) => (
-              <li key={reason}>{reason}</li>
-            ))}
-          </ul>
+          <details className="mt-1">
+            <summary className="cursor-pointer">{gt`View verification details`}</summary>
+            <ul className="mt-1 list-disc space-y-0.5 ps-4 text-2xs">
+              {acceptance.blockingReasons.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          </details>
         ) : null}
       </div>
 
@@ -164,12 +218,22 @@ export function VerdictSummaryTable(props: VerdictSummaryTableProps) {
           {criteria.map((criterion) => {
             const record = verdictsByCriterion.get(criterion.criterionId);
             const effectiveVerdict: CriterionVerdict =
-              record === undefined || !record.valid ? "blocked" : record.verdict;
+              record === undefined || !record.valid || record.invalidatedAtMs !== null
+                ? "blocked"
+                : record.verdict;
             const canWaive =
+              criterion.intentRevision === acceptance.intentRevision &&
+              criterion.requestId === acceptance.requestId &&
+              record?.valid === true &&
+              record.invalidatedAtMs === null &&
+              // Lost proof is recovered by verifying again, not waived.
+              record.blockedCause !== "missing_artifact" &&
               canGrantException &&
               onGrantException !== undefined &&
               (effectiveVerdict === "fail" || effectiveVerdict === "blocked");
-            const isWaiving = waivingCriterionId === criterion.criterionId;
+            const status = props.waiverStatus?.(criterion.criterionId) ?? "approved";
+            const isWaiving =
+              canWaive && status === "approved" && waivingVerdictId === record.verdictId;
 
             return (
               <div
@@ -195,19 +259,48 @@ export function VerdictSummaryTable(props: VerdictSummaryTableProps) {
                       </span>
                     ) : null}
                   </div>
-                  {canWaive ? (
-                    <button
+                  {canWaive && status === "request" && props.onRequestWaiver ? (
+                    <Button
+                      type="button"
+                      size="compact"
+                      variant="outline"
+                      disabled={submitting}
+                      onClick={async () => {
+                        setFailedRequest(null);
+                        setSubmitting(true);
+                        try {
+                          await props.onRequestWaiver?.(criterion.criterionId);
+                        } catch {
+                          setFailedRequest(record.verdictId);
+                        } finally {
+                          setSubmitting(false);
+                        }
+                      }}
+                    >{gt`Request waiver approval`}</Button>
+                  ) : null}
+                  {canWaive && status === "request" && failedRequest === record.verdictId ? (
+                    <p role="alert">{gt`Waiver request was not confirmed. Refresh the check and retry.`}</p>
+                  ) : null}
+                  {canWaive && status === "pending" ? (
+                    <span role="status">{gt`Awaiting approval in Decisions`}</span>
+                  ) : null}
+                  {canWaive && status === "approved" ? (
+                    <Button
                       type="button"
                       data-testid={`grant-exception-button-${criterion.criterionId}`}
-                      className="rounded border border-border bg-background px-2 py-0.5 text-2xs font-medium hover:bg-muted"
+                      size="compact"
+                      variant="outline"
+                      disabled={submitting}
+                      aria-expanded={isWaiving}
                       onClick={() => {
-                        setWaivingCriterionId(isWaiving ? null : criterion.criterionId);
+                        setWaiverFailed(false);
+                        setWaivingVerdictId(isWaiving ? null : record.verdictId);
                         setRationale("");
                         setAlternativesText("");
                       }}
                     >
                       {isWaiving ? gt`Cancel waiver` : gt`Grant exception waiver`}
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
 
@@ -220,16 +313,32 @@ export function VerdictSummaryTable(props: VerdictSummaryTableProps) {
                     <span className="font-medium text-muted-foreground">{gt`Observed:`}</span>{" "}
                     <span>
                       {record === undefined
-                        ? gt`No check executed (derived blocked)`
-                        : record.observedSummary}
+                        ? gt`Awaiting verification`
+                        : record.observedSummary || gt`No visible observation`}
                     </span>
                   </div>
                 </div>
 
-                {record?.blockedCause ? (
-                  <p className="text-2xs text-warning-foreground">
-                    {gt`Blocked cause: ${{ cause: record.blockedCause }}`}
-                  </p>
+                {effectiveVerdict === "blocked" ? (
+                  <p className="text-warning-foreground">{recovery(record, gt)}</p>
+                ) : null}
+                {record ? (
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-2xs text-muted-foreground">
+                    <span>{gt`Verifier ${{ name: record.pluginName }} · ${{ version: record.pluginVersion }}`}</span>
+                    <span>{gt`Attempt ${{ id: record.attemptId }}`}</span>
+                    {record.artifactIds.length > 0 ? (
+                      <details>
+                        <summary className="cursor-pointer font-medium text-foreground">{gt`Proof references (${{ count: record.artifactIds.length }})`}</summary>
+                        <ul className="font-mono">
+                          {record.artifactIds.map((id) => (
+                            <li key={id}>{id}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : record.executed ? (
+                      <span>{gt`No proof visible to you`}</span>
+                    ) : null}
+                  </div>
                 ) : null}
 
                 {record?.waiver ? (
@@ -254,38 +363,44 @@ export function VerdictSummaryTable(props: VerdictSummaryTableProps) {
                     </p>
                     <label className="block space-y-1">
                       <span className="text-2xs text-muted-foreground">{gt`Rationale`}</span>
-                      <textarea
+                      <Textarea
                         data-testid={`waiver-rationale-${criterion.criterionId}`}
                         rows={2}
                         value={rationale}
                         onChange={(event) => setRationale(event.target.value)}
                         placeholder={gt`Explain why this criterion is waived for this intent revision`}
-                        className="w-full rounded border border-border bg-background px-2 py-1 text-xs"
+                        disabled={submitting}
                       />
                     </label>
                     <label className="block space-y-1">
                       <span className="text-2xs text-muted-foreground">
                         {gt`Alternatives considered (one per line)`}
                       </span>
-                      <textarea
+                      <Textarea
                         data-testid={`waiver-alternatives-${criterion.criterionId}`}
                         rows={2}
                         value={alternativesText}
                         onChange={(event) => setAlternativesText(event.target.value)}
                         placeholder={gt`Fix in current revision`}
-                        className="w-full rounded border border-border bg-background px-2 py-1 text-xs"
+                        disabled={submitting}
                       />
                     </label>
+                    {waiverFailed ? (
+                      <p
+                        role="alert"
+                        className="text-destructive"
+                      >{gt`Waiver not confirmed. Check the approval decision and your project permissions before retrying.`}</p>
+                    ) : null}
                     <div className="flex justify-end gap-2">
-                      <button
+                      <Button
                         type="button"
                         data-testid={`waiver-submit-${criterion.criterionId}`}
                         disabled={submitting || rationale.trim().length === 0}
-                        className="rounded bg-foreground px-2.5 py-1 text-2xs font-medium text-background disabled:opacity-50"
+                        size="compact"
                         onClick={() => void handleSubmitWaiver(criterion.criterionId)}
                       >
                         {submitting ? gt`Submitting…` : gt`Confirm exception waiver`}
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 ) : null}

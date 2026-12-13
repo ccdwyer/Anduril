@@ -29,7 +29,7 @@ export const canonicalizeJsonValue = (value: unknown): unknown => {
     return value.map(canonicalizeJsonValue);
   }
   if (value !== null && typeof value === "object") {
-    const sorted: Record<string, unknown> = {};
+    const sorted: Record<string, unknown> = Object.create(null);
     for (const key of Object.keys(value as Record<string, unknown>).sort()) {
       const entry = (value as Record<string, unknown>)[key];
       if (entry !== undefined) {

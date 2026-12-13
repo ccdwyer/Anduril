@@ -1,8 +1,7 @@
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
-  FactoryRunId,
   type EnvironmentId,
-  type FactoryIntakeSubmitManualPushInput,
   type FactoryIntakeTriggerPollNowInput,
   type FactoryRequestId,
   type FactoryWorkflowsCancelNodeInput,
@@ -12,20 +11,22 @@ import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { useContext } from "react";
 
+import { Button } from "../../components/ui/button";
 import { useEnvironmentQuery } from "../../state/query";
-import { ManualPushComposer } from "../intake/ManualPushComposer";
+import { factoryRolesEnvironment } from "../fleet/fleetRpc";
+import { ChatIntake } from "../intake/ChatIntake";
 import { WorkItemQueuePanel } from "../intake/WorkItemQueuePanel";
-import {
-  factoryIntakeEnvironment,
-  submitManualPmPush,
-  triggerIntakePollNow,
-} from "../intake/intakeRpc";
+import { factoryIntakeEnvironment, triggerIntakePollNow } from "../intake/intakeRpc";
+import { useServerHealth, WorkersLink } from "../intake/serverHealth";
+import { useRefetchOnRequestActivity } from "../intake/useRefetchOnRequestActivity";
+import { budgetStarterId, projectTickets } from "../workspace/operationsModel";
 import { WorkflowCompositionTree } from "./WorkflowCompositionTree";
 import { cancelWorkflowNode, factoryWorkflowCompEnvironment } from "./workflowRpc";
 
 export interface FactoryC2PanelsProps {
   readonly environmentId: EnvironmentId;
   readonly requestId: FactoryRequestId;
+  readonly defaultOpen?: boolean;
   readonly projectId: ProjectId;
 }
 
@@ -40,73 +41,124 @@ export function FactoryC2Panels(props: FactoryC2PanelsProps) {
   const registry = useContext(RegistryContext);
   const { environmentId, requestId, projectId } = props;
 
+  const caller = useEnvironmentQuery(factoryRolesEnvironment.whoami({ environmentId, input: {} }));
+  const principal = caller.error ? null : caller.data?.principal;
+  const roles = principal?.rolesByProject[projectId] ?? [];
+  const canRead = principal?.globalOperator || roles.length > 0;
+  const pollAllowed = useAtomValue(
+    factoryIntakeEnvironment.triggerPollNow.permissionAtom(environmentId),
+  );
+  const cancelAllowed = useAtomValue(
+    factoryWorkflowCompEnvironment.cancelNode.permissionAtom(environmentId),
+  );
+  const actorKey = JSON.stringify([
+    "factory-manual-push",
+    environmentId,
+    projectId,
+    requestId,
+    principal?.actorId,
+  ]);
   const workItemsQuery = useEnvironmentQuery(
-    factoryIntakeEnvironment.listWorkItems({
-      environmentId,
-      input: { projectId },
-    }),
+    canRead
+      ? factoryIntakeEnvironment.listWorkItems({
+          environmentId,
+          input: { projectId, includeOperations: true, controlsFor: principal?.actorId },
+        })
+      : null,
   );
 
+  useRefetchOnRequestActivity(environmentId, requestId, workItemsQuery.refresh);
+
   const cursorsQuery = useEnvironmentQuery(
-    factoryIntakeEnvironment.listCursors({
-      environmentId,
-      input: { projectId },
-    }),
+    canRead
+      ? factoryIntakeEnvironment.listCursors({
+          environmentId,
+          input: { projectId },
+        })
+      : null,
   );
 
   const pilotWorkflowsQuery = useEnvironmentQuery(
-    factoryWorkflowCompEnvironment.listPilotWorkflows({
-      environmentId,
-      input: {},
-    }),
+    canRead
+      ? factoryWorkflowCompEnvironment.listPilotWorkflows({
+          environmentId,
+          input: {},
+        })
+      : null,
   );
 
-  const workItems = workItemsQuery.data?.workItems ?? [];
+  const controls = workItemsQuery.data?.controls;
+  const current =
+    controls && controls.actorId === principal?.actorId && controls.projectId === projectId;
+  // Cached operations include decisions specific to the viewer who requested them.
+  const intakeUnavailable =
+    caller.error || workItemsQuery.error || cursorsQuery.error || (controls && !current);
+  const canSteer = cancelAllowed && current && controls.canSteer;
+  const canPoll = pollAllowed && current && controls.canPoll && !workItemsQuery.isPending;
+  const health = useServerHealth(environmentId, projectId);
   const cursors = cursorsQuery.data?.cursors ?? [];
-  const pilotWorkflows = pilotWorkflowsQuery.data?.workflows ?? [];
+  const pilotWorkflows = pilotWorkflowsQuery.error
+    ? []
+    : (pilotWorkflowsQuery.data?.workflows ?? []);
 
-  const linkedItem = workItems.find(
-    (item) => item.requestId === requestId && item.workflowRunId !== null,
+  // A duplicate submission refreshes the queue timestamp even for a superseded run.
+  const tickets = projectTickets(workItemsQuery.data ?? { workItems: [] }, projectId);
+  const loadingQueue =
+    canRead &&
+    !intakeUnavailable &&
+    (workItemsQuery.data === null || (workItemsQuery.isPending && tickets.length === 0));
+  const [linked, competing] = tickets.filter(
+    ({ item, operation }) =>
+      item.requestId === requestId &&
+      (item.workflowRunId !== null ||
+        operation?.runId != null ||
+        operation?.budgetHoldRunId != null) &&
+      operation?.execution !== "superseded",
   );
-  const rootRunId = linkedItem?.workflowRunId ?? FactoryRunId.make(`run:${requestId}`);
+  const invalidLink =
+    !!competing || (linked && !linked.operation && workItemsQuery.data?.operations !== undefined);
+  const heldRunId = linked && budgetStarterId(linked);
+  const interpreterRunId = linked?.operation?.runId;
+  const rootRunId = invalidLink
+    ? null
+    : (heldRunId ?? interpreterRunId ?? linked?.item.workflowRunId ?? null);
 
   const compositionTreeQuery = useEnvironmentQuery(
-    factoryWorkflowCompEnvironment.getCompositionTree({
-      environmentId,
-      input: { rootRunId },
-    }),
+    canRead && rootRunId && !intakeUnavailable
+      ? factoryWorkflowCompEnvironment.getCompositionTree({
+          environmentId,
+          input: { rootRunId },
+        })
+      : null,
   );
 
-  const nodes = compositionTreeQuery.data?.nodes ?? [];
-
-  // Hide cleanly when no C2 intake or composition data exists yet so stock / B1 / B2 / C1 threads stay uncluttered.
-  if (
-    workItems.length === 0 &&
-    cursors.length === 0 &&
-    nodes.length === 0 &&
-    pilotWorkflows.length === 0
-  ) {
-    return null;
-  }
+  const tree = compositionTreeQuery.data;
+  const treeUnavailable =
+    invalidLink || compositionTreeQuery.error || (tree !== null && tree.rootRunId !== rootRunId);
 
   const refreshC2 = () => {
     workItemsQuery.refresh();
     cursorsQuery.refresh();
     compositionTreeQuery.refresh();
-  };
-
-  const handleSubmitManualPush = async (input: FactoryIntakeSubmitManualPushInput) => {
-    const result = await submitManualPmPush(registry, environmentId, input);
-    refreshC2();
-    return AsyncResult.isSuccess(result) ? result.value : undefined;
+    if (pilotWorkflowsQuery.error) pilotWorkflowsQuery.refresh();
   };
 
   const handleTriggerPollNow = async (input: FactoryIntakeTriggerPollNowInput) => {
-    await triggerIntakePollNow(registry, environmentId, input).finally(refreshC2);
+    const result = await triggerIntakePollNow(registry, environmentId, input).finally(refreshC2);
+    if (
+      !AsyncResult.isSuccess(result) ||
+      result.value.cursor.projectId !== input.projectId ||
+      result.value.cursor.pluginName !== input.pluginName
+    ) {
+      throw new Error("Intake poll unconfirmed");
+    }
   };
 
   const handleCancelNode = async (input: FactoryWorkflowsCancelNodeInput) => {
-    await cancelWorkflowNode(registry, environmentId, input).finally(refreshC2);
+    const result = await cancelWorkflowNode(registry, environmentId, input).finally(refreshC2);
+    if (!AsyncResult.isSuccess(result) || !result.value.cancelledRunIds.includes(input.runId)) {
+      throw new Error("Workflow cancellation unconfirmed");
+    }
   };
 
   return (
@@ -115,21 +167,72 @@ export function FactoryC2Panels(props: FactoryC2PanelsProps) {
       aria-label={gt`Intake queue and workflow composition panels`}
       className="mb-2 space-y-2"
     >
-      <WorkItemQueuePanel
-        projectId={projectId}
-        workItems={workItems}
-        cursors={cursors}
-        onTriggerPollNow={handleTriggerPollNow}
-      />
+      {(intakeUnavailable || treeUnavailable) && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
+          {gt`Could not verify this project’s history. Try again.`}
+          <Button
+            size="compact"
+            variant="outline"
+            type="button"
+            onClick={() => {
+              caller.refresh();
+              refreshC2();
+            }}
+          >{gt`Refresh`}</Button>
+        </div>
+      )}
+      {loadingQueue && <p role="status" className="text-xs">{gt`Loading history…`}</p>}
+      {canRead && !intakeUnavailable && !loadingQueue && (
+        <WorkItemQueuePanel
+          key={`queue:${actorKey}`}
+          projectId={projectId}
+          serverOffsetMs={toServerClock(environmentId, 0)}
+          workItems={tickets.map(({ item }) => item)}
+          operations={tickets.flatMap(({ operation }) => (operation ? [operation] : []))}
+          cursors={cursors}
+          workers={{
+            health,
+            link:
+              current && controls.canPoll ? (
+                <WorkersLink environmentId={environmentId} projectId={projectId}>
+                  {gt`Connections → Workers`}
+                </WorkersLink>
+              ) : null,
+          }}
+          {...(!treeUnavailable ? { onRefresh: refreshC2 } : {})}
+          {...(canPoll && !caller.isPending && !cursorsQuery.isPending
+            ? { onTriggerPollNow: handleTriggerPollNow }
+            : {})}
+        />
+      )}
 
-      <ManualPushComposer projectId={projectId} onSubmitManualPush={handleSubmitManualPush} />
+      <ChatIntake {...props} refreshQueue={refreshC2} />
 
-      <WorkflowCompositionTree
-        rootRunId={linkedItem?.workflowRunId ?? (nodes.length > 0 ? rootRunId : null)}
-        nodes={nodes}
-        pilotWorkflows={pilotWorkflows}
-        onCancelNode={handleCancelNode}
-      />
+      {canRead && pilotWorkflowsQuery.error && (
+        <p role="alert" className="text-xs text-warning">
+          {gt`Pilot workflow blueprints`} · {gt`Status unavailable`}
+        </p>
+      )}
+
+      {canRead &&
+        !intakeUnavailable &&
+        !loadingQueue &&
+        !treeUnavailable &&
+        (!rootRunId || tree) && (
+          <WorkflowCompositionTree
+            key={JSON.stringify([actorKey, rootRunId])}
+            rootRunId={rootRunId}
+            {...(heldRunId || interpreterRunId ? { canCancelRoot: !!heldRunId } : {})}
+            nodes={tree?.nodes ?? []}
+            pilotWorkflows={pilotWorkflows}
+            {...(canSteer &&
+            !caller.isPending &&
+            !workItemsQuery.isPending &&
+            !compositionTreeQuery.isPending
+              ? { onCancelNode: handleCancelNode }
+              : {})}
+          />
+        )}
     </div>
   );
 }

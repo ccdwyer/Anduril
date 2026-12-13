@@ -20,6 +20,7 @@ export class DecisionReadPortError extends Schema.TaggedError<DecisionReadPortEr
       "not_open",
       "not_permitted",
       "action_not_permitted",
+      "rationale_required",
       "stale_binding",
       "store",
     ]),
@@ -43,5 +44,9 @@ export class DecisionReadPort extends Context.Service<
       { readonly duplicate: boolean; readonly decision: DecisionRecordView },
       DecisionReadPortError
     >;
+    /** Whether exactly this command, actor included, has already settled its decision. */
+    readonly isCommittedReplay?: (
+      command: SteeringDecide,
+    ) => Effect.Effect<boolean, DecisionReadPortError>;
   }
 >()("t3/factory/b2/ports/DecisionReadPort") {}

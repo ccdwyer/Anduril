@@ -1,3 +1,5 @@
+import { observeResize } from "../../lib/observeResize";
+import { Button } from "../../components/ui/button";
 import { useGT } from "gt-react";
 import {
   useEffect,
@@ -235,7 +237,7 @@ export interface AnnotateStageProps {
   readonly alt: string;
   readonly image: Size;
   readonly marks: ReadonlyArray<DraftMark>;
-  readonly earlier?: ReadonlyArray<ReviewMark>;
+  readonly earlier?: ReadonlyArray<ReviewMark & { readonly annotationId: string }>;
   readonly selectedId: string | null;
   readonly disabled?: boolean;
   readonly coarse?: boolean;
@@ -299,41 +301,34 @@ export function AnnotateStage(props: AnnotateStageProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const gestureRef = useRef<Gesture | null>(null);
   const activePointerRef = useRef<number | null>(null);
+  const focusNew = useRef(false);
   const [fit, setFit] = useState<View>(() => fitView(image, { width: 640, height: 420 }));
   const [view, setView] = useState<View>(() => fitView(image, { width: 640, height: 420 }));
   const [drawing, setDrawing] = useState<{ readonly a: Point; readonly b: Point } | null>(null);
 
-  const refit = () => {
-    const el = boxRef.current;
-    if (el === null) return;
-    const rect = el.getBoundingClientRect();
-    const viewport: Size = {
-      width: rect.width > 0 ? rect.width : 640,
-      height: rect.height > 0 ? rect.height : 420,
-    };
-    const next = fitView(image, viewport);
-    setFit(next);
-    setView(next);
-  };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures canvas DOM rect on mount and subscribes to window resize to refit viewport
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus the new mark after its DOM button mounts
+  useLayoutEffect(() => {
+    if (focusNew.current && selectedId) {
+      document.getElementById("mark-" + selectedId)?.focus();
+      focusNew.current = false;
+    }
+  }, [selectedId]);
+  const { width, height } = image;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fit the decoded image to the actual editor panel, including sidebar resizes
   useLayoutEffect(() => {
     const el = boxRef.current;
-    if (el === null) return;
-    const measureAndFit = () => {
-      const rect = el.getBoundingClientRect();
-      const viewport: Size = {
-        width: rect.width > 0 ? rect.width : 640,
-        height: rect.height > 0 ? rect.height : 420,
-      };
-      const next = fitView(image, viewport);
+    if (!el) return;
+    const measure = () => {
+      const next = fitView({ width, height }, { width: el.clientWidth, height: el.clientHeight });
       setFit(next);
       setView(next);
+      gestureRef.current = null;
+      activePointerRef.current = null;
+      setDrawing(null);
     };
-    measureAndFit();
-    window.addEventListener("resize", measureAndFit);
-    return () => window.removeEventListener("resize", measureAndFit);
-  }, [image]);
+    measure();
+    return observeResize(el, measure);
+  }, [width, height]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches a non-passive DOM wheel listener for ctrl/meta zoom and pan
   useEffect(() => {
@@ -341,9 +336,17 @@ export function AnnotateStage(props: AnnotateStageProps) {
     if (el === null) return;
     const limits = scaleLimits(fit.scale);
     const onWheel = (event: WheelEvent) => {
+      if (
+        activePointerRef.current !== null ||
+        (!event.ctrlKey && !event.metaKey && view.scale <= fit.scale)
+      )
+        return;
       event.preventDefault();
       const rect = el.getBoundingClientRect();
-      const point = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      const point = {
+        x: event.clientX - rect.left - el.clientLeft,
+        y: event.clientY - rect.top - el.clientTop,
+      };
       setView((current) =>
         event.ctrlKey || event.metaKey
           ? zoomAt(current, event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, point, limits)
@@ -352,13 +355,16 @@ export function AnnotateStage(props: AnnotateStageProps) {
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [fit]);
+  }, [fit, view.scale]);
 
   const localPoint = (event: { readonly clientX: number; readonly clientY: number }): Point => {
-    const rect = boxRef.current?.getBoundingClientRect();
-    return rect === undefined
-      ? { x: event.clientX, y: event.clientY }
-      : { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    const el = boxRef.current;
+    if (!el) return { x: 0, y: 0 };
+    const rect = el.getBoundingClientRect();
+    return {
+      x: event.clientX - rect.left - el.clientLeft,
+      y: event.clientY - rect.top - el.clientTop,
+    };
   };
 
   const zoomBy = (factor: number) => {
@@ -370,7 +376,7 @@ export function AnnotateStage(props: AnnotateStageProps) {
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (disabled) return;
+    if (disabled || activePointerRef.current !== null) return;
     if (event.pointerType === "mouse" && event.button !== 0 && event.button !== 1) return;
     const p = localPoint(event);
     activePointerRef.current = event.pointerId;
@@ -406,7 +412,9 @@ export function AnnotateStage(props: AnnotateStageProps) {
       return;
     }
 
-    gestureRef.current = { kind: "draw", start: p };
+    gestureRef.current = insideImage(toImage(p, view, image))
+      ? { kind: "draw", start: p }
+      : { kind: "pan", start: p, from: view };
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -460,7 +468,23 @@ export function AnnotateStage(props: AnnotateStageProps) {
   };
 
   const onMarkKeyDown = (event: KeyboardEvent<HTMLButtonElement>, id: string) => {
-    if (event.key === "Enter" || event.key === " ") {
+    const mark = marks.find((m) => m.id === id);
+    if (!mark || disabled) return;
+    const step = event.shiftKey ? 10 : 1;
+    const dx =
+      (event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0) / image.width;
+    const dy =
+      (event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0) / image.height;
+    if (dx || dy) {
+      event.preventDefault();
+      if (event.altKey && mark.kind === "box") {
+        onChange(id, {
+          ...mark,
+          w: clamp((mark.w ?? 0) + dx, Math.min(1 / image.width, 1 - mark.x), 1 - mark.x),
+          h: clamp((mark.h ?? 0) + dy, Math.min(1 / image.height, 1 - mark.y), 1 - mark.y),
+        });
+      } else onChange(id, moveMark(mark, dx, dy));
+    } else if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       onOpen(id);
     } else if (event.key === "Delete" || event.key === "Backspace") {
@@ -485,30 +509,55 @@ export function AnnotateStage(props: AnnotateStageProps) {
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-2xs">
         <div className="flex items-center gap-1.5">
-          <button
+          <Button
+            variant="outline"
+            size="sm"
             type="button"
             data-testid="stage-zoom-out"
             onClick={() => zoomBy(1 / ZOOM_STEP)}
-            className="rounded border border-border bg-background px-2 py-0.5 hover:bg-muted"
           >
             {gt`Zoom out`}
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             type="button"
             data-testid="stage-zoom-fit"
-            onClick={refit}
-            className="rounded border border-border bg-background px-2 py-0.5 hover:bg-muted"
+            onClick={() => setView(fit)}
           >
             {gt`Fit`}
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             type="button"
             data-testid="stage-zoom-in"
             onClick={() => zoomBy(ZOOM_STEP)}
-            className="rounded border border-border bg-background px-2 py-0.5 hover:bg-muted"
           >
             {gt`Zoom in`}
-          </button>
+          </Button>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={disabled}
+            onClick={() => {
+              setView(fit);
+              focusNew.current = true;
+              onAdd({ kind: "pin", x: 0.5, y: 0.5 });
+            }}
+          >{gt`Add pin`}</Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={disabled}
+            onClick={() => {
+              setView(fit);
+              focusNew.current = true;
+              onAdd({ kind: "box", x: 0.4, y: 0.4, w: 0.2, h: 0.2 });
+            }}
+          >{gt`Add box`}</Button>
         </div>
         {tools && <div className="flex items-center gap-2">{tools}</div>}
       </div>
@@ -519,10 +568,13 @@ export function AnnotateStage(props: AnnotateStageProps) {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerCancel}
-        className="relative h-[380px] w-full touch-none select-none overflow-hidden rounded-md border border-border bg-muted/40"
+        onPointerCancel={(e) => {
+          if (e.pointerId === activePointerRef.current) onPointerCancel();
+        }}
+        className="relative h-[clamp(200px,36vh,380px)] md:h-[380px] w-full touch-none select-none overflow-hidden rounded-md border border-border bg-muted/40"
       >
         <img
+          referrerPolicy="no-referrer"
           src={src}
           alt={alt}
           draggable={false}
@@ -540,7 +592,7 @@ export function AnnotateStage(props: AnnotateStageProps) {
         {/* Earlier/historical marks rendered subtly */}
         {earlier.map((em) => (
           <div
-            key={`earlier-${em.n}-${em.kind}-${em.x}-${em.y}`}
+            key={`earlier-${em.annotationId}-${em.n}`}
             data-testid={`earlier-mark-${em.n}`}
             style={{ position: "absolute", ...markStyle(em, view, image, coarse) }}
             className={`pointer-events-none ${
@@ -566,6 +618,7 @@ export function AnnotateStage(props: AnnotateStageProps) {
               data-testid={`draft-mark-${n}`}
               aria-label={markLabel(n, mark)}
               disabled={disabled}
+              onFocus={() => onSelect(mark.id)}
               onKeyDown={(event) => onMarkKeyDown(event, mark.id)}
               style={{ position: "absolute", ...markStyle(mark, view, image, coarse) }}
               className={
@@ -609,6 +662,7 @@ export function AnnotateStage(props: AnnotateStageProps) {
           />
         )}
       </div>
+      <p className="text-muted-foreground">{gt`Arrow keys move a focused mark. Hold Shift for 10 pixels or Alt to resize a box. Enter edits the comment. Delete removes the mark.`}</p>
     </div>
   );
 }

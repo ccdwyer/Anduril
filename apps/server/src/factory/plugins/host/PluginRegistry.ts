@@ -97,18 +97,23 @@ const validateJsonSchemaNode = (
     }
     return null;
   }
-  if (expectedType === "object" || isPlainObject(schema["properties"])) {
+  if (
+    expectedType === "object" ||
+    isPlainObject(schema["properties"]) ||
+    "required" in schema ||
+    "additionalProperties" in schema
+  ) {
     if (!isPlainObject(value)) return `${path} must be an object`;
     const required = Array.isArray(schema["required"]) ? schema["required"] : [];
     for (const reqKey of required) {
-      if (typeof reqKey === "string" && !(reqKey in value)) {
+      if (typeof reqKey === "string" && !Object.hasOwn(value, reqKey)) {
         return `${path}.${reqKey} is required`;
       }
     }
     const properties = isPlainObject(schema["properties"]) ? schema["properties"] : {};
     const additional = schema["additionalProperties"];
     for (const [key, propValue] of Object.entries(value)) {
-      const propSchema = properties[key];
+      const propSchema = Object.hasOwn(properties, key) ? properties[key] : undefined;
       if (isPlainObject(propSchema)) {
         const err = validateJsonSchemaNode(propValue, propSchema, `${path}.${key}`);
         if (err !== null) return err;
@@ -144,7 +149,7 @@ const validateConfigAgainstSchema = (
     } else {
       for (const [key, expectedType] of Object.entries(configSchema)) {
         if (typeof expectedType !== "string") continue;
-        if (!(key in config)) {
+        if (!Object.hasOwn(config, key)) {
           return `config.${key} is required (${expectedType})`;
         }
         const actual = config[key];
@@ -168,8 +173,38 @@ const validateConfigAgainstSchema = (
     }
     for (const [toolName, toolPath] of Object.entries(rawToolPaths)) {
       if (typeof toolPath !== "string" || !isAllowedToolPath(toolName, toolPath)) {
-        return `config.toolPaths.${toolName} ("${String(toolPath)}") is not in the allowed executable list`;
+        return `config.toolPaths.${toolName} is not in the allowed executable list`;
       }
+    }
+  }
+  return null;
+};
+
+const validatePatterns = (
+  schema: Record<string, unknown>,
+  path = "configSchema",
+): string | null => {
+  if ("pattern" in schema) {
+    const pattern = schema["pattern"];
+    if (typeof pattern !== "string") return `${path}.pattern must be a string.`;
+    try {
+      void new RegExp(pattern);
+    } catch {
+      return `Fix the invalid regular expression at ${path}.pattern.`;
+    }
+  }
+  if (isPlainObject(schema["properties"])) {
+    for (const [name, child] of Object.entries(schema["properties"])) {
+      if (!isPlainObject(child)) return `${path}.properties.${name} must be a schema object.`;
+      const issue = validatePatterns(child, `${path}.properties.${name}`);
+      if (issue) return issue;
+    }
+  }
+  for (const key of ["items", "additionalProperties"]) {
+    const child = schema[key];
+    if (isPlainObject(child)) {
+      const issue = validatePatterns(child, `${path}.${key}`);
+      if (issue) return issue;
     }
   }
   return null;
@@ -226,7 +261,7 @@ const make = Effect.gen(function* () {
       ? cause
       : new PluginHostError({
           reason: "store",
-          message: `Plugin host store failed: ${String(cause)}`,
+          message: "Plugin storage failed. Reload the connection and retry.",
         });
 
   const registerPlugin: PluginHostPort["Service"]["registerPlugin"] = Effect.fn(
@@ -234,12 +269,24 @@ const make = Effect.gen(function* () {
   )(function* (rawManifest) {
     const manifest = yield* Effect.try({
       try: () => decodeManifest(rawManifest),
-      catch: (cause) =>
+      catch: () =>
         new PluginHostError({
           reason: "invalid_manifest",
-          message: `Invalid plugin manifest: ${String(cause)}`,
+          message:
+            "Check the plugin name, version, kind, capabilities, secret names and JSON config schema.",
         }),
     });
+    for (const key of ["capabilities", "secretNames"] as const) {
+      const names = manifest[key];
+      if (new Set(names).size !== names.length || names.includes("__proto__")) {
+        return yield* new PluginHostError({
+          reason: "invalid_manifest",
+          message: `Use unique, non-reserved names in manifest.${key}.`,
+        });
+      }
+    }
+    const issue = validatePatterns(manifest.configSchema);
+    if (issue) return yield* new PluginHostError({ reason: "invalid_manifest", message: issue });
     const nowMs = yield* Clock.currentTimeMillis;
 
     yield* sql
@@ -251,7 +298,13 @@ const make = Effect.gen(function* () {
             FROM factory_plugins
             WHERE name = ${manifest.name}
           `;
-          if (existing !== undefined && existing.version === manifest.version) {
+          if (existing !== undefined) {
+            if (existing.kind !== manifest.kind) {
+              return yield* new PluginHostError({
+                reason: "invalid_manifest",
+                message: "Changing plugin kind requires a new plugin name.",
+              });
+            }
             const existingManifest = manifestOfRow(existing);
             const sameBody =
               existingManifest.kind === manifest.kind &&
@@ -261,13 +314,19 @@ const make = Effect.gen(function* () {
                 canonicalJsonString(manifest.secretNames) &&
               canonicalJsonString(existingManifest.configSchema) ===
                 canonicalJsonString(manifest.configSchema);
-            if (!sameBody) {
+            if (!sameBody && existing.version === manifest.version) {
               return yield* new PluginHostError({
                 reason: "invalid_manifest",
                 message: `Refused to overwrite existing plugin "${manifest.name}@${manifest.version}" with a conflicting manifest body.`,
               });
             }
-            return;
+            if (existing.version === manifest.version) return;
+            // Invalidate running checks even when only the executable version changed.
+            yield* sql`UPDATE factory_plugin_project_bindings
+              SET enabled = CASE WHEN ${sameBody ? 1 : 0} THEN enabled ELSE 0 END,
+                  requires_review = CASE WHEN ${sameBody ? 1 : 0} THEN requires_review ELSE 1 END,
+                  updated_at_ms = MAX(updated_at_ms + 1, ${nowMs})
+              WHERE plugin_name = ${manifest.name}`;
           }
 
           yield* sql`
@@ -333,6 +392,9 @@ const make = Effect.gen(function* () {
             });
           }
           const manifest = manifestOfRow(pluginRow);
+          const schemaIssue = validatePatterns(manifest.configSchema);
+          if (schemaIssue)
+            return yield* new PluginHostError({ reason: "invalid_manifest", message: schemaIssue });
           const configValidationError = validateConfigAgainstSchema(
             input.config,
             manifest.configSchema,
@@ -361,7 +423,13 @@ const make = Effect.gen(function* () {
             normalizedSecrets[secretKey] = TrimmedNonEmptyString.make(secretRef.trim());
           }
 
-          const updatedAtMs = input.updatedAtMs ?? (yield* Clock.currentTimeMillis);
+          const [current] = yield* sql<{ readonly updated_at_ms: number }>`
+            SELECT updated_at_ms FROM factory_plugin_project_bindings
+            WHERE project_id = ${input.projectId} AND plugin_name = ${manifest.name}`;
+          const updatedAtMs = Math.max(
+            input.updatedAtMs ?? (yield* Clock.currentTimeMillis),
+            (current?.updated_at_ms ?? -1) + 1,
+          );
           const enabled = input.enabled ?? true;
           const binding: PluginProjectBinding = {
             projectId: input.projectId,
@@ -382,7 +450,7 @@ const make = Effect.gen(function* () {
               ${binding.updatedAtMs}
             )
             ON CONFLICT (project_id, plugin_name) DO UPDATE SET
-              enabled = excluded.enabled,
+              enabled = excluded.enabled, requires_review = 0,
               config_json = excluded.config_json,
               secret_bindings_json = excluded.secret_bindings_json,
               updated_at_ms = excluded.updated_at_ms
@@ -429,11 +497,19 @@ const make = Effect.gen(function* () {
     const updatedAtMs = yield* Clock.currentTimeMillis;
     const [row] = yield* sql<BindingRow>`
       UPDATE factory_plugin_project_bindings
-      SET enabled = ${enabled ? 1 : 0}, updated_at_ms = ${updatedAtMs}
+      SET enabled = ${enabled ? 1 : 0}, updated_at_ms = MAX(updated_at_ms + 1, ${updatedAtMs})
       WHERE project_id = ${projectId} AND plugin_name = ${pluginName}
+        AND (requires_review = 0 OR ${enabled ? 1 : 0} = 0)
       RETURNING project_id, plugin_name, enabled, config_json, secret_bindings_json, updated_at_ms
     `.pipe(Effect.mapError(storeError));
     if (row === undefined) {
+      if (enabled && Option.isSome(yield* getBinding(projectId, pluginName))) {
+        return yield* new PluginHostError({
+          reason: "invalid_config",
+          message:
+            "The plugin permissions or configuration changed. Review the new manifest and save the connection before enabling it.",
+        });
+      }
       return yield* new PluginHostError({
         reason: "not_found",
         message: `No binding for plugin ${pluginName} on project ${projectId}.`,

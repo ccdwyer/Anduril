@@ -1,13 +1,17 @@
 import {
+  FLEET_CHECK_IN_TIMEOUT_MS,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryEventId,
   FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
   FactoryWaitId,
   ProjectId,
   TrimmedNonEmptyString,
   WorkerCapability,
   WorkerId,
+  WorkerOs,
   type AffinityReassignmentReason,
   type FactoryEventInput,
   type RequestPlacementView,
@@ -18,11 +22,13 @@ import {
 } from "@t3tools/contracts";
 import { FACTORY_COORDINATOR_EMITTER_PREFIX } from "@t3tools/shared/factoryActivity";
 import * as Clock from "effect/Clock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type { Fragment } from "effect/sql/Statement";
 
 import * as FactoryCoordinator from "../../FactoryCoordinator.ts";
 import {
@@ -31,7 +37,12 @@ import {
   type RequestSlotResult,
   type SlotRecord,
 } from "../../c1/ports/SchedulerPort.ts";
-import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
+import {
+  WorkerRegistryPort,
+  workerMatchesRequirements,
+} from "../../c1/ports/WorkerRegistryPort.ts";
+import { activeClaimsByWorker } from "../../distributed/JobStore.ts";
+import { queueClient } from "../../distributed/QueueClient.ts";
 import { HarnessCapabilityPolicyPort } from "../../e/ports/HarnessCapabilityPolicyPort.ts";
 import * as AffinityPolicy from "./AffinityPolicy.ts";
 import * as SlotPoolManager from "./SlotPoolManager.ts";
@@ -39,6 +50,9 @@ import * as SlotPoolManager from "./SlotPoolManager.ts";
 const capabilitiesJsonSchema = Schema.fromJsonString(Schema.Array(WorkerCapability));
 const encodeCapabilitiesJson = Schema.encodeSync(capabilitiesJsonSchema);
 const decodeCapabilitiesJson = Schema.decodeSync(capabilitiesJsonSchema);
+const platformsJsonSchema = Schema.fromJsonString(Schema.Array(WorkerOs));
+const encodePlatformsJson = Schema.encodeSync(platformsJsonSchema);
+const decodePlatformsJson = Schema.decodeSync(platformsJsonSchema);
 
 const MAX_EVENT_LABEL = 160;
 const SCHEDULER_WAIT_WARN_MS = 60_000;
@@ -47,6 +61,8 @@ const boundedLabel = (text: string): string =>
   text.length <= MAX_EVENT_LABEL ? text : `${text.slice(0, MAX_EVENT_LABEL - 1)}…`;
 
 interface QueueRow {
+  readonly run_id: string | null;
+  readonly step_id: string | null;
   readonly request_id: string;
   readonly project_id: string;
   readonly required_pool: SlotPoolKind;
@@ -60,6 +76,8 @@ interface QueueRow {
 
 const queueStateOfRow = (row: QueueRow): SchedulerQueueState => ({
   requestId: FactoryRequestId.make(row.request_id),
+  ...(row.run_id === null ? {} : { runId: FactoryRunId.make(row.run_id) }),
+  ...(row.step_id === null ? {} : { stepId: FactoryStepId.make(row.step_id) }),
   projectId: ProjectId.make(row.project_id),
   requiredPool: row.required_pool,
   requiredCapabilities: [...decodeCapabilitiesJson(row.required_capabilities_json)],
@@ -80,9 +98,9 @@ const isSchedulerPortError = Schema.is(SchedulerPortError);
 export const DEFAULT_STALE_QUEUE_TTL_MS = 5 * 60 * 1_000;
 
 export interface FleetSchedulerOptions {
-  /** Optional max age (ms) since last worker check-in before excluding a worker as stale (R2-S2-12). */
+  /** Defaults to the same check-in window used by the fleet panel. */
   readonly workerLivenessTimeoutMs?: number;
-  /** When true (alongside `workerLivenessTimeoutMs`), workers that have never checked in are also excluded. */
+  /** Require a first check-in before placing work (default: true). */
   readonly requireCheckInForLiveness?: boolean;
   /** Max age (ms) before abandoned FIFO queue rows are pruned/skipped during `requestSlot` (default: 5 minutes, N-4). */
   readonly staleQueueTtlMs?: number;
@@ -111,11 +129,11 @@ export const reapExpiredLeasesAndSlots = Effect.fn("FleetScheduler.reapExpiredLe
     options?: ReapExpiredLeasesAndSlotsOptions,
   ): Effect.fn.Return<ReapExpiredLeasesAndSlotsResult, SchedulerPortError, SqlClient.SqlClient> {
     const sql = yield* SqlClient.SqlClient;
-    const atMs = options?.nowMs ?? (yield* Clock.currentTimeMillis);
-
     return yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          const atMs = options?.nowMs ?? (yield* Clock.currentTimeMillis);
+          let prunedQueueCount = 0;
           const tables = yield* sql<{ readonly name: string }>`
             SELECT name FROM sqlite_master
             WHERE type = 'table'
@@ -125,7 +143,17 @@ export const reapExpiredLeasesAndSlots = Effect.fn("FleetScheduler.reapExpiredLe
 
           const reapedLeaseIds: Array<string> = [];
           const releasedSlotIds: Array<string> = [];
-          let prunedQueueCount = 0;
+
+          if (tableSet.has("factory_fleet_leases") && tableSet.has("factory_fleet_workers")) {
+            const lost = yield* sql<{ readonly lease_id: string }>`
+              UPDATE factory_fleet_leases SET active = 0, revoked_at_ms = ${atMs}
+              WHERE active = 1 AND worker_id IN (
+                SELECT worker_id FROM factory_fleet_workers WHERE status IN ('offline','revoked')
+              )
+              RETURNING lease_id
+            `;
+            for (const row of lost) reapedLeaseIds.push(row.lease_id);
+          }
 
           if (tableSet.has("factory_fleet_leases")) {
             const expiredRows = yield* sql<{
@@ -152,6 +180,7 @@ export const reapExpiredLeasesAndSlots = Effect.fn("FleetScheduler.reapExpiredLe
                     occupied_by_run_id = NULL,
                     occupied_by_step_id = NULL,
                     occupied_by_project_id = NULL,
+                    occupied_lease_id = NULL,
                     assigned_at_ms = NULL
                 WHERE occupied_by_request_id IS NOT NULL
                   AND worker_id IN (
@@ -166,7 +195,7 @@ export const reapExpiredLeasesAndSlots = Effect.fn("FleetScheduler.reapExpiredLe
               }
             }
 
-            // Release slots whose (request_id, step_id) had a C1 lease that is now inactive/expired and has no active lease.
+            // A retry can reuse the same slot and step within one clock tick.
             if (tableSet.has("factory_fleet_leases")) {
               const orphanedSlots = yield* sql<{ readonly slot_id: string }>`
                 UPDATE factory_scheduler_slots
@@ -174,19 +203,13 @@ export const reapExpiredLeasesAndSlots = Effect.fn("FleetScheduler.reapExpiredLe
                     occupied_by_run_id = NULL,
                     occupied_by_step_id = NULL,
                     occupied_by_project_id = NULL,
+                    occupied_lease_id = NULL,
                     assigned_at_ms = NULL
                 WHERE occupied_by_request_id IS NOT NULL
-                  AND EXISTS (
-                    SELECT 1 FROM factory_fleet_leases l
-                    WHERE l.request_id = factory_scheduler_slots.occupied_by_request_id
-                      AND l.step_id = factory_scheduler_slots.occupied_by_step_id
-                      AND l.slot_id = factory_scheduler_slots.slot_id
-                  )
+                  AND occupied_lease_id IS NOT NULL
                   AND NOT EXISTS (
                     SELECT 1 FROM factory_fleet_leases active_l
-                    WHERE active_l.request_id = factory_scheduler_slots.occupied_by_request_id
-                      AND active_l.step_id = factory_scheduler_slots.occupied_by_step_id
-                      AND active_l.slot_id = factory_scheduler_slots.slot_id
+                    WHERE active_l.lease_id = factory_scheduler_slots.occupied_lease_id
                       AND active_l.active = 1
                       AND active_l.revoked_at_ms IS NULL
                       AND active_l.released_at_ms IS NULL
@@ -207,53 +230,50 @@ export const reapExpiredLeasesAndSlots = Effect.fn("FleetScheduler.reapExpiredLe
             effectiveStaleQueueTtlMs > 0
           ) {
             const cutoffMs = atMs - Math.trunc(effectiveStaleQueueTtlMs);
-            const prunedRows = yield* sql<{ readonly request_id: string }>`
-              DELETE FROM factory_scheduler_queue
-              WHERE enqueued_at_ms <= ${cutoffMs}
-              RETURNING request_id
-            `;
-            prunedQueueCount = prunedRows.length;
+            const coordinator = yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator);
+            prunedQueueCount = yield* pruneQueue(
+              sql,
+              coordinatorEmitter(coordinator),
+              sql`COALESCE(last_polled_at_ms, enqueued_at_ms) <= ${cutoffMs}`,
+              atMs,
+            );
           }
 
           return {
+            prunedQueueCount,
             reapedLeaseCount: reapedLeaseIds.length,
             releasedSlotCount: releasedSlotIds.length,
-            prunedQueueCount,
             reapedLeaseIds,
             releasedSlotIds,
-          } satisfies ReapExpiredLeasesAndSlotsResult;
+          };
         }),
       )
       .pipe(Effect.mapError(storeError));
   },
 );
 
-const workerMatchesRequirements = (
-  worker: WorkerDescriptor,
-  projectId: ProjectId,
-  requiredCapabilities: ReadonlyArray<WorkerCapability>,
-  requiredIsolationMode?: WorkerIsolationMode,
-  liveness?: {
-    readonly atMs: number;
-    readonly timeoutMs?: number;
-    readonly requireCheckIn?: boolean;
-  },
-): boolean => {
-  if (worker.status !== "active") return false;
-  if (liveness?.timeoutMs !== undefined && liveness.timeoutMs > 0) {
-    if (worker.lastCheckInAtMs === null) {
-      if (liveness.requireCheckIn === true) return false;
-    } else if (liveness.atMs - worker.lastCheckInAtMs > liveness.timeoutMs) {
-      return false;
-    }
-  }
-  if (worker.allowedProjectIds !== null && !worker.allowedProjectIds.includes(projectId)) {
-    return false;
-  }
-  if (requiredIsolationMode !== undefined && worker.isolationMode !== requiredIsolationMode) {
-    return false;
-  }
-  return requiredCapabilities.every((cap) => worker.capabilities.includes(cap));
+type QueuedRequirements = Pick<
+  QueueRow,
+  "project_id" | "required_pool" | "required_capabilities_json"
+> & {
+  readonly required_isolation_mode: WorkerIsolationMode | null;
+  readonly eligible_platforms_json: string | null;
+};
+
+const matchesQueuedRequirements = (row: QueuedRequirements) => {
+  const caps = decodeCapabilitiesJson(row.required_capabilities_json);
+  const platforms =
+    row.eligible_platforms_json === null ? null : decodePlatformsJson(row.eligible_platforms_json);
+  const project = ProjectId.make(row.project_id);
+  return (worker: WorkerDescriptor) =>
+    (platforms === null || platforms.includes(worker.os)) &&
+    workerMatchesRequirements(
+      worker,
+      project,
+      row.required_pool,
+      caps,
+      row.required_isolation_mode ?? undefined,
+    );
 };
 
 /**
@@ -305,15 +325,10 @@ export const buildSchedulerWaitingReason = (input: {
   );
 };
 
-const make = Effect.fn("FleetScheduler.make")(function* (options: FleetSchedulerOptions = {}) {
-  const sql = yield* SqlClient.SqlClient;
-  const registry = yield* WorkerRegistryPort;
-  const slotPools = yield* SlotPoolManager.SlotPoolManager;
-  const affinity = yield* AffinityPolicy.AffinityPolicy;
-  const coordinatorOpt = yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator);
-  const constructedHarnessPolicy = yield* Effect.serviceOption(HarnessCapabilityPolicyPort);
-
-  const emitCoordinatorEvent = Effect.fn("FleetScheduler.emitCoordinatorEvent")(function* (input: {
+const coordinatorEmitter = (
+  coordinatorOpt: Option.Option<FactoryCoordinator.FactoryCoordinatorShape>,
+) =>
+  Effect.fn("FleetScheduler.emitCoordinatorEvent")(function* (input: {
     readonly requestId: FactoryRequestId;
     readonly runId: FactoryEventInput["runId"];
     readonly stepId: FactoryEventInput["stepId"];
@@ -324,7 +339,7 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
   }) {
     if (Option.isNone(coordinatorOpt)) return;
     const coordinator = coordinatorOpt.value;
-    yield* Effect.gen(function* () {
+    const append = Effect.gen(function* () {
       const emitterId = FactoryEmitterId.make(
         `${FACTORY_COORDINATOR_EMITTER_PREFIX}scheduler:${input.requestId}`,
       );
@@ -347,7 +362,12 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
         label: boundedLabel(input.label),
         payload: input.payload,
       });
-    }).pipe(
+    });
+    // Idempotent polls skip publication, so commit admission and completion with their queue edits.
+    if (input.kind === "wait_opened" || input.kind === "wait_closed") {
+      return yield* append.pipe(Effect.mapError(storeError));
+    }
+    yield* append.pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("factory.fleet.scheduler.coordinator-event-failed", {
           requestId: input.requestId,
@@ -358,8 +378,86 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
     );
   });
 
-  const syncAllWorkers = Effect.fn("FleetScheduler.syncAllWorkers")(function* () {
-    const workers = yield* registry.listWorkers().pipe(
+type PrunedWait = Pick<QueueRow, "request_id" | "wait_id" | "run_id" | "step_id">;
+
+const cancelWait = Effect.fn("FleetScheduler.cancelWait")(function* (
+  emit: ReturnType<typeof coordinatorEmitter>,
+  row: PrunedWait,
+  observedAt: number,
+) {
+  if (row.wait_id === null) return;
+  yield* emit({
+    requestId: FactoryRequestId.make(row.request_id),
+    runId: row.run_id === null ? null : FactoryRunId.make(row.run_id),
+    stepId: row.step_id === null ? null : FactoryStepId.make(row.step_id),
+    observedAt,
+    kind: "wait_closed",
+    label: "Cancelled",
+    payload: {
+      type: "wait_closed",
+      waitId: FactoryWaitId.make(row.wait_id),
+      outcome: "cancelled",
+    },
+  });
+});
+
+const pruneQueue = Effect.fn("FleetScheduler.pruneQueue")(function* (
+  sql: SqlClient.SqlClient,
+  emit: ReturnType<typeof coordinatorEmitter>,
+  stale: Fragment,
+  atMs: number,
+) {
+  const rows = yield* sql<PrunedWait>`
+    SELECT request_id, wait_id, run_id, step_id FROM factory_scheduler_queue WHERE ${stale}`;
+  let removed = 0;
+  for (const row of rows) {
+    // Keep a failed cancellation for the next sweep without rolling back other workers' cleanup.
+    if (row.wait_id !== null) {
+      const closed = yield* Effect.result(sql.withTransaction(cancelWait(emit, row, atMs)));
+      if (closed._tag === "Failure") {
+        yield* Effect.logWarning("factory.fleet.scheduler.wait-cancellation-failed", {
+          requestId: row.request_id,
+          cause: closed.failure,
+        });
+        continue;
+      }
+    }
+    yield* sql`DELETE FROM factory_scheduler_queue
+      WHERE request_id = ${row.request_id} AND step_id IS ${row.step_id}`;
+    removed++;
+  }
+  return removed;
+});
+
+const make = Effect.fn("FleetScheduler.make")(function* (options: FleetSchedulerOptions = {}) {
+  const sql = yield* SqlClient.SqlClient;
+  const registry = yield* WorkerRegistryPort;
+  const queue = yield* queueClient;
+  const slotPools = yield* SlotPoolManager.SlotPoolManager;
+  const affinity = yield* AffinityPolicy.AffinityPolicy;
+  const coordinatorOpt = yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator);
+  const constructedHarnessPolicy = yield* Effect.serviceOption(HarnessCapabilityPolicyPort);
+
+  const emitCoordinatorEvent = coordinatorEmitter(coordinatorOpt);
+  const closeAssignedWait = Effect.fn("FleetScheduler.closeAssignedWait")(function* (
+    slot: SlotRecord,
+    waitId: FactoryWaitId,
+    observedAt: number,
+  ) {
+    if (slot.occupiedByRequestId === null) return;
+    yield* emitCoordinatorEvent({
+      requestId: slot.occupiedByRequestId,
+      runId: slot.occupiedByRunId,
+      stepId: slot.occupiedByStepId,
+      observedAt,
+      kind: "wait_closed",
+      label: `Assigned ${slot.poolKind} slot on ${slot.workerId}`,
+      payload: { type: "wait_closed", waitId, outcome: "completed" },
+    });
+  });
+  const timeoutMs = options.workerLivenessTimeoutMs ?? FLEET_CHECK_IN_TIMEOUT_MS;
+  const readWorkers = Effect.fn("FleetScheduler.readWorkers")(function* (nowMs?: number) {
+    const registered = yield* registry.listWorkers().pipe(
       Effect.mapError(
         (err) =>
           new SchedulerPortError({
@@ -368,37 +466,60 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
           }),
       ),
     );
-    yield* slotPools.syncWorkerSlots(workers);
+    const atMs = nowMs ?? (yield* Clock.currentTimeMillis);
+    // Derive health without persisting offline status. A check-in can restore capacity
+    // without undoing an operator drain or revocation, or fencing an occupied slot.
+    return registered.map((worker): WorkerDescriptor => {
+      if (worker.status !== "active" || timeoutMs <= 0) return worker;
+      const last = worker.lastCheckInAtMs;
+      const stale =
+        last === null
+          ? (options.requireCheckInForLiveness ?? true)
+          : last > atMs || atMs - last > timeoutMs;
+      return stale ? { ...worker, status: "offline" } : worker;
+    });
+  });
+
+  const syncAllWorkers = Effect.fn("FleetScheduler.syncAllWorkers")(function* (nowMs?: number) {
+    const workers = yield* readWorkers(nowMs);
+    yield* slotPools.syncWorkerSlots(workers, nowMs);
     return workers;
+  });
+
+  const checkStepLease = Effect.fn("FleetScheduler.checkStepLease")(function* (
+    requestId: FactoryRequestId,
+    stepId: FactoryStepId,
+    atMs: number,
+    source?: SlotRecord,
+  ) {
+    const [leases] =
+      yield* sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='factory_fleet_leases'`;
+    if (!leases) return;
+    const [held] = yield* sql<{ slot_id: string; worker_id: string }>`
+      SELECT slot_id, worker_id FROM factory_fleet_leases
+      WHERE request_id = ${requestId} AND step_id = ${stepId}
+        AND active = 1 AND revoked_at_ms IS NULL AND released_at_ms IS NULL
+        AND expires_at_ms > ${atMs}`;
+    if (held && (held.slot_id !== source?.slotId || held.worker_id !== source.workerId)) {
+      return yield* new SchedulerPortError({
+        reason: "slot_unavailable",
+        message: "Release or transfer the previous run's placement before retrying this step.",
+      });
+    }
   });
 
   const requestSlot: SchedulerPort["Service"]["requestSlot"] = Effect.fn(
     "FleetScheduler.requestSlot",
   )(function* (input) {
-    const allWorkers = yield* syncAllWorkers();
-    const atMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
-    const workersById = new Map<WorkerId, WorkerDescriptor>(
-      allWorkers.map((worker) => [worker.workerId, worker]),
-    );
-
-    // Zero forced fallback: ONLY active, live workers matching project allowlist, isolation mode, and ALL required capabilities qualify.
-    let matchingWorkers = allWorkers.filter((worker) =>
+    const matches = (worker: WorkerDescriptor) =>
       workerMatchesRequirements(
         worker,
         input.projectId,
+        input.requiredPool,
         input.requiredCapabilities,
         input.requiredIsolationMode,
-        options.workerLivenessTimeoutMs === undefined
-          ? undefined
-          : {
-              atMs,
-              timeoutMs: options.workerLivenessTimeoutMs,
-              ...(options.requireCheckInForLiveness === undefined
-                ? {}
-                : { requireCheckIn: options.requireCheckInForLiveness }),
-            },
-      ),
-    );
+      );
+    let eligiblePlatforms: Set<WorkerDescriptor["os"]> | undefined;
     const harnessPolicy = Option.orElse(
       yield* Effect.serviceOption(HarnessCapabilityPolicyPort),
       () => constructedHarnessPolicy,
@@ -418,12 +539,13 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
         const role = input.agentRole ?? "builder";
         const interactiveRequired = input.requiredPool === "interactive";
         const harnessFamily = input.harnessFamily;
-        const eligibleWorkers: Array<WorkerDescriptor> = [];
-        for (const worker of matchingWorkers) {
+        const candidates = (yield* readWorkers(input.nowMs)).filter(matches);
+        eligiblePlatforms = new Set();
+        for (const os of new Set(candidates.map((worker) => worker.os))) {
           const check = yield* harnessPolicy.value
             .assertEligibleForRole({
               family: harnessFamily,
-              os: worker.os,
+              os,
               role,
               interactiveRequired,
               ...(input.harnessName === undefined ? {} : { harnessName: input.harnessName }),
@@ -433,7 +555,7 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
               Effect.catch((error) => Effect.succeed({ _tag: "Err" as const, error })),
             );
           if (check._tag === "Ok" && check.result.eligible) {
-            eligibleWorkers.push(worker);
+            eligiblePlatforms.add(os);
           } else if (
             check._tag === "Err" &&
             check.error.reason === "noninteractive_builder_forbidden"
@@ -444,12 +566,8 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
             });
           }
         }
-        matchingWorkers = eligibleWorkers;
       }
     }
-    const matchingWorkerIds = matchingWorkers.map((worker) => worker.workerId);
-    const matchingWorkerIdSet = new Set<WorkerId>(matchingWorkerIds);
-
     // Execute idempotency check, slot claim, queue update, and placement recording atomically in ONE transaction.
     type TxOutcome =
       | {
@@ -458,36 +576,60 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
           readonly workerId: WorkerId;
           readonly reassignmentReason: AffinityReassignmentReason | null;
           readonly reassignmentMessage: string | null;
-          readonly closedWaitId: FactoryWaitId | null;
         }
       | {
           readonly _tag: "Queued";
           readonly queueState: SchedulerQueueState;
-          readonly waitId: FactoryWaitId;
-          readonly shouldEmitWaitOpened: boolean;
         };
 
     const txOutcome: TxOutcome = yield* sql
       .withTransaction(
         Effect.gen(function* () {
-          // Idempotent per (requestId, runId, stepId): return existing occupied slot without claiming a second slot.
-          const existingForRunStep = yield* slotPools.findActiveSlotForRunStep(
-            input.runId,
-            input.stepId,
+          const eligibleWorker = (worker: WorkerDescriptor) =>
+            matches(worker) &&
+            (eligiblePlatforms === undefined || eligiblePlatforms.has(worker.os));
+
+          // Lease fences are scoped to a request and step across all runs.
+          const existing = yield* slotPools.findActiveSlotForRequestStep(
             input.requestId,
+            input.stepId,
           );
-          if (
-            Option.isSome(existingForRunStep) &&
-            existingForRunStep.value.poolKind === input.requiredPool &&
-            existingForRunStep.value.occupiedByProjectId === input.projectId
-          ) {
+          if (Option.isSome(existing)) {
+            const held = existing.value;
+            if (held.occupiedByRunId !== input.runId) {
+              return yield* new SchedulerPortError({
+                reason: "slot_unavailable",
+                slotId: held.slotId,
+                message:
+                  "Release or transfer the previous run's placement before retrying this step.",
+              });
+            }
+            if (
+              held.poolKind !== input.requiredPool ||
+              held.occupiedByProjectId !== input.projectId
+            ) {
+              return yield* new SchedulerPortError({
+                reason: "invalid_input",
+                message: "Release the existing placement before changing project or pool.",
+              });
+            }
+            const current = yield* readWorkers(input.nowMs);
+            if (
+              !current.some((worker) => worker.workerId === held.workerId && eligibleWorker(worker))
+            ) {
+              return yield* new SchedulerPortError({
+                reason: "worker_unavailable",
+                slotId: held.slotId,
+                message:
+                  "The assigned worker is no longer eligible. Reconcile the previous attempt before retrying.",
+              });
+            }
             return {
               _tag: "Assigned" as const,
-              slot: existingForRunStep.value,
-              workerId: existingForRunStep.value.workerId,
+              slot: held,
+              workerId: held.workerId,
               reassignmentReason: null,
               reassignmentMessage: null,
-              closedWaitId: null,
             };
           }
 
@@ -503,12 +645,38 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
           const preferredWorkerId = explicitPreferred ?? storedPreferredWorkerId;
 
           // Check existing queue row (tracks grace window elapsed time and open coordinator waitId).
-          const [existingQueueRow] = yield* sql<QueueRow>`
-            SELECT request_id, project_id, required_pool, required_capabilities_json,
+          let [existingQueueRow] = yield* sql<
+            QueueRow & {
+              readonly queue_order: number;
+              readonly last_polled_at_ms: number;
+            }
+          >`
+            SELECT run_id, step_id, queue_order, COALESCE(last_polled_at_ms, enqueued_at_ms) AS last_polled_at_ms,
+                   request_id, project_id, required_pool, required_capabilities_json,
                    waiting_reason, occupied_count, total_matching_slots, enqueued_at_ms, wait_id
             FROM factory_scheduler_queue
             WHERE request_id = ${input.requestId}
+              AND (step_id = ${input.stepId} OR step_id IS NULL OR project_id <> ${input.projectId})
+            ORDER BY (project_id <> ${input.projectId}) DESC LIMIT 1
           `.pipe(Effect.mapError(storeError));
+
+          if (
+            (Option.isSome(storedAffinityOpt) &&
+              storedAffinityOpt.value.projectId !== input.projectId) ||
+            (existingQueueRow !== undefined && existingQueueRow.project_id !== input.projectId)
+          ) {
+            return yield* new SchedulerPortError({
+              reason: "invalid_input",
+              message: "The request belongs to a different project.",
+            });
+          }
+
+          // Before migration 6 each request had at most one, unidentified waiter.
+          if (existingQueueRow?.step_id === null) {
+            yield* sql`UPDATE factory_scheduler_queue SET step_id = ${input.stepId}, run_id = ${input.runId}
+              WHERE request_id = ${input.requestId} AND step_id IS NULL`;
+          }
+          const thisStep = sql`(request_id = ${input.requestId} AND step_id IS ${input.stepId})`;
 
           let chosenSlotOpt: Option.Option<SlotRecord> = Option.none();
           let reassignmentReason: AffinityReassignmentReason | null = null;
@@ -518,66 +686,118 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
 
           // N-4: Evict expired abandoned queue rows before FIFO evaluation so a single abandoned
           // waiter can never block later requests for the pool forever.
+          const sweepAt = input.nowMs ?? (yield* Clock.currentTimeMillis);
           const staleQueueTtlMs = options?.staleQueueTtlMs ?? DEFAULT_STALE_QUEUE_TTL_MS;
+          let position = existingQueueRow;
+          let liveQueue = sql`TRUE`;
           if (Number.isFinite(staleQueueTtlMs) && staleQueueTtlMs > 0) {
-            const staleCutoffMs = atMs - Math.trunc(staleQueueTtlMs);
-            yield* sql`
-              DELETE FROM factory_scheduler_queue
-              WHERE required_pool = ${input.requiredPool}
-                AND request_id != ${input.requestId}
-                AND enqueued_at_ms <= ${staleCutoffMs}
-            `.pipe(Effect.mapError(storeError));
+            const staleCutoffMs = sweepAt - Math.trunc(staleQueueTtlMs);
+            // Preserve the coordinator wait, but renew neither FIFO priority nor elapsed grace.
+            if (position && position.last_polled_at_ms <= staleCutoffMs) position = undefined;
+            liveQueue = sql`COALESCE(last_polled_at_ms, enqueued_at_ms) > ${staleCutoffMs}`;
+            yield* pruneQueue(
+              sql,
+              emitCoordinatorEvent,
+              sql`required_pool = ${input.requiredPool} AND NOT ${thisStep} AND NOT (${liveQueue})`,
+              sweepAt,
+            ).pipe(Effect.mapError(storeError));
           }
+
+          if (
+            existingQueueRow &&
+            existingQueueRow.run_id !== null &&
+            existingQueueRow.run_id !== input.runId
+          ) {
+            if (position) {
+              return yield* new SchedulerPortError({
+                reason: "slot_unavailable",
+                message: "The destination step is already queued for another run.",
+              });
+            }
+            yield* sql`DELETE FROM factory_scheduler_queue WHERE ${thisStep}`;
+            yield* cancelWait(emitCoordinatorEvent, existingQueueRow, sweepAt);
+            existingQueueRow = undefined;
+          }
+
+          // Qualification and queue cleanup can both outlast a heartbeat. Read the roster
+          // inside the claim transaction after cleanup, least specialized workers first.
+          const allWorkers = (yield* syncAllWorkers(input.nowMs)).toSorted(
+            (a, b) => a.capabilities.length - b.capabilities.length,
+          );
+          const atMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
+          yield* checkStepLease(input.requestId, input.stepId, atMs);
+          const workersById = new Map(allWorkers.map((worker) => [worker.workerId, worker]));
+          const matchingWorkerIds = allWorkers
+            .filter(eligibleWorker)
+            .map((worker) => worker.workerId);
+          const matchingWorkerIdSet = new Set(matchingWorkerIds);
 
           // R2-S2-12: Enforce FIFO queue ordering so later requests cannot jump ahead of earlier
           // queued requests waiting for the same matching pool/workers.
-          const myEnqueuedAtMs = existingQueueRow?.enqueued_at_ms ?? atMs;
-          const earlierQueueRows = yield* sql<QueueRow>`
-            SELECT request_id, project_id, required_pool, required_capabilities_json,
-                   waiting_reason, occupied_count, total_matching_slots, enqueued_at_ms, wait_id
+          const myEnqueuedAtMs = position?.enqueued_at_ms ?? atMs;
+          const aheadAtSameTime = position ? sql`queue_order < ${position.queue_order}` : sql`TRUE`;
+          const earlierQueueRows = yield* sql<
+            QueuedRequirements & {
+              readonly preferred_worker_id: WorkerId | null;
+              readonly preferred_until_ms: number | null;
+            }
+          >`
+            SELECT required_isolation_mode, eligible_platforms_json, project_id, required_pool, required_capabilities_json,
+                   preferred_worker_id, preferred_until_ms
             FROM factory_scheduler_queue
             WHERE required_pool = ${input.requiredPool}
-              AND request_id != ${input.requestId}
+              AND NOT ${thisStep}
+              AND ${liveQueue}
               AND (
                 enqueued_at_ms < ${myEnqueuedAtMs}
-                OR (enqueued_at_ms = ${myEnqueuedAtMs} AND request_id < ${input.requestId})
+                OR (enqueued_at_ms = ${myEnqueuedAtMs} AND ${aheadAtSameTime})
               )
-            ORDER BY enqueued_at_ms ASC, request_id ASC
+            ORDER BY enqueued_at_ms ASC, queue_order ASC
           `.pipe(Effect.mapError(storeError));
 
+          // Reserve concrete capacity. Counting waiters alone lets a flexible job take
+          // the only simulator while a general-purpose slot sits idle.
+          let availableIds = matchingWorkerIds;
           let fifoBlocked = false;
-          if (earlierQueueRows.length > 0 && matchingWorkers.length > 0) {
-            const matchingPoolSlots = (yield* slotPools.listSlots({
-              poolKind: input.requiredPool,
-            })).filter((slot) => matchingWorkerIdSet.has(slot.workerId));
-            const freeMatchingSlots = matchingPoolSlots.filter(
-              (slot) => slot.occupiedByRequestId === null,
-            );
-            const freeWorkerIds = new Set(freeMatchingSlots.map((slot) => slot.workerId));
-            const freeMatchingWorkers = matchingWorkers.filter((worker) =>
-              freeWorkerIds.has(worker.workerId),
-            );
-            let competingEarlierCount = 0;
-            for (const earlier of earlierQueueRows) {
-              const earlierCaps = decodeCapabilitiesJson(earlier.required_capabilities_json);
-              const earlierProjectId = ProjectId.make(earlier.project_id);
-              const earlierCanUseFreeWorker = freeMatchingWorkers.some((worker) =>
-                workerMatchesRequirements(worker, earlierProjectId, earlierCaps),
-              );
-              if (earlierCanUseFreeWorker) {
-                competingEarlierCount += 1;
+          let preferredReserved = false;
+          if (earlierQueueRows.length > 0 && matchingWorkerIds.length > 0) {
+            const free = new Map<WorkerId, number>();
+            for (const slot of yield* slotPools.listSlots({ poolKind: input.requiredPool })) {
+              if (slot.occupiedByRequestId === null) {
+                free.set(slot.workerId, (free.get(slot.workerId) ?? 0) + 1);
               }
             }
-            if (freeMatchingSlots.length <= competingEarlierCount && competingEarlierCount > 0) {
-              fifoBlocked = true;
+            const hadCapacity = matchingWorkerIds.some((id) => free.has(id));
+            const preferredWasFree =
+              preferredWorkerId !== null &&
+              matchingWorkerIdSet.has(preferredWorkerId) &&
+              free.has(preferredWorkerId);
+            for (const earlier of earlierQueueRows) {
+              if (free.size === 0) break;
+              const eligible = matchesQueuedRequirements(earlier);
+              const preferred =
+                earlier.preferred_worker_id !== null && (earlier.preferred_until_ms ?? 0) > atMs
+                  ? workersById.get(earlier.preferred_worker_id)
+                  : undefined;
+              const reserved =
+                preferred && eligible(preferred)
+                  ? preferred
+                  : allWorkers.find((worker) => free.has(worker.workerId) && eligible(worker));
+              if (!reserved || !free.has(reserved.workerId)) continue;
+              const remaining = (free.get(reserved.workerId) ?? 0) - 1;
+              if (remaining === 0) free.delete(reserved.workerId);
+              else free.set(reserved.workerId, remaining);
             }
+            availableIds = matchingWorkerIds.filter((id) => free.has(id));
+            preferredReserved = preferredWasFree && !free.has(preferredWorkerId);
+            fifoBlocked = hadCapacity && availableIds.length === 0;
           }
 
           if (fifoBlocked) {
             // Preserve strict FIFO ordering: remain queued behind earlier waiters.
           } else if (preferredWorkerId !== null) {
             // 1. Try preferred worker first if it still qualifies.
-            if (matchingWorkerIdSet.has(preferredWorkerId)) {
+            if (availableIds.includes(preferredWorkerId)) {
               chosenSlotOpt = yield* slotPools.claimFirstAvailableSlot({
                 candidateWorkerIds: [preferredWorkerId],
                 requiredPool: input.requiredPool,
@@ -612,17 +832,12 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
             if (Option.isNone(chosenSlotOpt)) {
               const preferredIsHealthyAndCapable = matchingWorkerIdSet.has(preferredWorkerId);
               const graceWindowMs = input.graceWindowMs ?? 0;
-              const elapsedMs =
-                existingQueueRow === undefined
-                  ? 0
-                  : Math.max(0, atMs - existingQueueRow.enqueued_at_ms);
+              const elapsedMs = Math.max(0, atMs - myEnqueuedAtMs);
 
               if (preferredIsHealthyAndCapable && graceWindowMs > 0 && elapsedMs < graceWindowMs) {
                 waitingForPreferredWithinGrace = true;
               } else {
-                const alternateWorkerIds = matchingWorkerIds.filter(
-                  (id) => id !== preferredWorkerId,
-                );
+                const alternateWorkerIds = availableIds.filter((id) => id !== preferredWorkerId);
                 const alternateOpt = yield* slotPools.claimFirstAvailableSlot({
                   candidateWorkerIds: alternateWorkerIds,
                   requiredPool: input.requiredPool,
@@ -634,15 +849,22 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
                 });
                 if (Option.isSome(alternateOpt)) {
                   chosenSlotOpt = alternateOpt;
+                  const preferredWorker = workersById.get(preferredWorkerId);
                   const decision = affinity.evaluateReassignment({
                     preferredWorkerId,
-                    preferredWorker: workersById.get(preferredWorkerId),
+                    preferredWorker,
+                    explicitReason:
+                      preferredWorker?.status === "active" && !preferredIsHealthyAndCapable
+                        ? "capability_mismatch"
+                        : null,
                     targetWorkerId: alternateOpt.value.workerId,
                     projectId: input.projectId,
                     requiredCapabilities: input.requiredCapabilities,
                   });
                   reassignmentReason = decision.reason;
-                  reassignmentMessage = decision.message;
+                  reassignmentMessage = preferredReserved
+                    ? `Moved from ${preferredWorkerId} to ${alternateOpt.value.workerId} because earlier requests have priority on the preferred worker.`
+                    : decision.message;
                   movedFromWorkerId = preferredWorkerId;
                 }
               }
@@ -650,7 +872,7 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
           } else {
             // No preferred worker yet -> claim first available matching slot in requiredPool.
             chosenSlotOpt = yield* slotPools.claimFirstAvailableSlot({
-              candidateWorkerIds: matchingWorkerIds,
+              candidateWorkerIds: availableIds,
               requiredPool: input.requiredPool,
               requestId: input.requestId,
               runId: input.runId,
@@ -662,35 +884,38 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
 
           // No slot claimed -> persist queue wait.
           if (Option.isNone(chosenSlotOpt)) {
-            const matchingPoolSlots = (yield* slotPools.listSlots({
-              poolKind: input.requiredPool,
-            })).filter((slot) => matchingWorkerIdSet.has(slot.workerId));
-            const totalMatchingSlots = matchingPoolSlots.length;
-            const occupiedCount = matchingPoolSlots.filter(
-              (slot) => slot.occupiedByRequestId !== null,
-            ).length;
-
-            const waitingReason = buildSchedulerWaitingReason({
-              requiredPool: input.requiredPool,
-              requiredCapabilities: input.requiredCapabilities,
-              occupiedCount,
-              totalMatchingSlots,
-              waitingForPreferredWorkerId: waitingForPreferredWithinGrace
-                ? preferredWorkerId
-                : null,
+            const counts = yield* slotPools.getPoolOccupancy({
+              workerIds: matchingWorkerIds,
+              nowMs: atMs,
             });
+            const totalMatchingSlots = counts[`${input.requiredPool}Total`];
+            const occupiedCount = counts[`${input.requiredPool}Occupied`];
 
-            const enqueuedAtMs = existingQueueRow?.enqueued_at_ms ?? atMs;
+            const waitingReason = fifoBlocked
+              ? TrimmedNonEmptyString.make("Waiting for earlier requests to claim matching slots.")
+              : buildSchedulerWaitingReason({
+                  requiredPool: input.requiredPool,
+                  requiredCapabilities: input.requiredCapabilities,
+                  occupiedCount,
+                  totalMatchingSlots,
+                  waitingForPreferredWorkerId: waitingForPreferredWithinGrace
+                    ? preferredWorkerId
+                    : null,
+                });
+
+            const enqueuedAtMs = myEnqueuedAtMs;
             const waitId =
               existingQueueRow?.wait_id !== undefined && existingQueueRow.wait_id !== null
                 ? FactoryWaitId.make(existingQueueRow.wait_id)
-                : FactoryWaitId.make(`scheduler:wait:${input.requestId}:${enqueuedAtMs}`);
+                : FactoryWaitId.make(`scheduler:wait:${SecureRandom.uuidV4Unsafe()}`);
 
             const capabilitiesJson = encodeCapabilitiesJson([...input.requiredCapabilities]);
             yield* sql`
               INSERT INTO factory_scheduler_queue (
                 request_id, project_id, required_pool, required_capabilities_json,
-                waiting_reason, occupied_count, total_matching_slots, enqueued_at_ms, wait_id
+                waiting_reason, occupied_count, total_matching_slots, enqueued_at_ms, wait_id, last_polled_at_ms,
+                required_isolation_mode, eligible_platforms_json, run_id, step_id,
+                preferred_worker_id, preferred_until_ms, queue_order
               ) VALUES (
                 ${input.requestId},
                 ${input.projectId},
@@ -700,9 +925,22 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
                 ${occupiedCount},
                 ${totalMatchingSlots},
                 ${enqueuedAtMs},
-                ${waitId}
+                ${waitId}, ${atMs}, ${input.requiredIsolationMode ?? null},
+                ${eligiblePlatforms === undefined ? null : encodePlatformsJson([...eligiblePlatforms])},
+                ${input.runId}, ${input.stepId},
+                ${preferredWorkerId}, ${preferredWorkerId ? enqueuedAtMs + (input.graceWindowMs ?? 0) : null},
+                (SELECT COALESCE(MAX(queue_order), 0) + 1 FROM factory_scheduler_queue)
               )
-              ON CONFLICT (request_id) DO UPDATE SET
+              ON CONFLICT (request_id, step_id) DO UPDATE SET
+                run_id = excluded.run_id,
+                wait_id = excluded.wait_id,
+                queue_order = ${position?.queue_order ?? sql`excluded.queue_order`},
+                enqueued_at_ms = excluded.enqueued_at_ms,
+                last_polled_at_ms = excluded.last_polled_at_ms,
+                required_isolation_mode = excluded.required_isolation_mode,
+                eligible_platforms_json = excluded.eligible_platforms_json,
+                preferred_worker_id = excluded.preferred_worker_id,
+                preferred_until_ms = excluded.preferred_until_ms,
                 project_id = excluded.project_id,
                 required_pool = excluded.required_pool,
                 required_capabilities_json = excluded.required_capabilities_json,
@@ -713,6 +951,8 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
 
             const queueState: SchedulerQueueState = {
               requestId: input.requestId,
+              runId: input.runId,
+              stepId: input.stepId,
               projectId: input.projectId,
               requiredPool: input.requiredPool,
               requiredCapabilities: [...input.requiredCapabilities],
@@ -721,24 +961,40 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
               totalMatchingSlots,
               enqueuedAtMs,
             };
-            return {
-              _tag: "Queued" as const,
-              queueState,
-              waitId,
-              shouldEmitWaitOpened:
-                existingQueueRow === undefined || existingQueueRow.waiting_reason !== waitingReason,
-            };
+            // The next poll can close this wait as soon as the queue row commits.
+            if (!existingQueueRow?.wait_id || existingQueueRow.waiting_reason !== waitingReason) {
+              yield* emitCoordinatorEvent({
+                requestId: input.requestId,
+                runId: input.runId,
+                stepId: input.stepId,
+                observedAt: atMs,
+                kind: "wait_opened",
+                label: waitingReason,
+                payload: {
+                  type: "wait_opened",
+                  waitId,
+                  waitClass: "scheduler_slot",
+                  unblocker: boundedLabel(waitingReason),
+                  warnMs: SCHEDULER_WAIT_WARN_MS,
+                  deadlineMs: null,
+                },
+              });
+            }
+            return { _tag: "Queued" as const, queueState };
           }
 
           // Slot claimed -> remove any queue wait & record placement atomically in the same transaction.
           const assignedSlot = chosenSlotOpt.value;
-          let closedWaitId: FactoryWaitId | null = null;
           if (existingQueueRow !== undefined) {
             yield* sql`
-              DELETE FROM factory_scheduler_queue WHERE request_id = ${input.requestId}
+              DELETE FROM factory_scheduler_queue WHERE ${thisStep}
             `.pipe(Effect.mapError(storeError));
             if (existingQueueRow.wait_id !== null) {
-              closedWaitId = FactoryWaitId.make(existingQueueRow.wait_id);
+              yield* closeAssignedWait(
+                assignedSlot,
+                FactoryWaitId.make(existingQueueRow.wait_id),
+                atMs,
+              );
             }
           }
 
@@ -760,7 +1016,6 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
             workerId: assignedSlot.workerId,
             reassignmentReason,
             reassignmentMessage,
-            closedWaitId,
           };
         }),
       )
@@ -771,42 +1026,9 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
         ),
       );
 
+    const atMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
     if (txOutcome._tag === "Queued") {
-      if (txOutcome.shouldEmitWaitOpened) {
-        yield* emitCoordinatorEvent({
-          requestId: input.requestId,
-          runId: input.runId,
-          stepId: input.stepId,
-          observedAt: atMs,
-          kind: "wait_opened",
-          label: txOutcome.queueState.waitingReason,
-          payload: {
-            type: "wait_opened",
-            waitId: txOutcome.waitId,
-            waitClass: "scheduler_slot",
-            unblocker: boundedLabel(txOutcome.queueState.waitingReason),
-            warnMs: SCHEDULER_WAIT_WARN_MS,
-            deadlineMs: null,
-          },
-        });
-      }
       return { _tag: "Queued", queueState: txOutcome.queueState } satisfies RequestSlotResult;
-    }
-
-    if (txOutcome.closedWaitId !== null) {
-      yield* emitCoordinatorEvent({
-        requestId: input.requestId,
-        runId: input.runId,
-        stepId: input.stepId,
-        observedAt: atMs,
-        kind: "wait_closed",
-        label: `Assigned ${txOutcome.slot.poolKind} slot on ${txOutcome.slot.workerId}`,
-        payload: {
-          type: "wait_closed",
-          waitId: txOutcome.closedWaitId,
-          outcome: "completed",
-        },
-      });
     }
 
     if (txOutcome.reassignmentReason !== null && txOutcome.reassignmentMessage !== null) {
@@ -833,18 +1055,101 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
     } satisfies RequestSlotResult;
   });
 
+  const fencePreviousOwner = Effect.fn("FleetScheduler.fencePreviousOwner")(function* (
+    slot: SlotRecord,
+    nowMs?: number,
+  ) {
+    const tables =
+      yield* sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='factory_fleet_leases'`;
+    if (tables.length === 0) return;
+    const atMs = nowMs ?? (yield* Clock.currentTimeMillis);
+    const end =
+      slot.occupiedByRunId === null
+        ? sql`released_at_ms = CASE WHEN expires_at_ms > ${atMs} THEN ${atMs} END`
+        : sql`revoked_at_ms = ${atMs}`;
+    yield* sql`
+      UPDATE factory_fleet_leases SET active = 0, ${end}
+      WHERE worker_id = ${slot.workerId} AND slot_id = ${slot.slotId} AND active = 1
+        AND (request_id IS NOT ${slot.occupiedByRequestId} OR run_id IS NOT ${slot.occupiedByRunId}
+          OR step_id IS NOT ${slot.occupiedByStepId} OR project_id IS NOT ${slot.occupiedByProjectId})
+    `;
+  });
+
   const releaseSlot: SchedulerPort["Service"]["releaseSlot"] = Effect.fn(
     "FleetScheduler.releaseSlot",
   )(function* (slotId, expectedRunIdOrNowMs, nowMs) {
-    yield* syncAllWorkers();
-    return yield* slotPools.releaseSlot(slotId, expectedRunIdOrNowMs, nowMs);
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const atMs =
+            typeof expectedRunIdOrNowMs === "number"
+              ? expectedRunIdOrNowMs
+              : typeof expectedRunIdOrNowMs === "object"
+                ? expectedRunIdOrNowMs.nowMs
+                : nowMs;
+          yield* syncAllWorkers(atMs);
+          const slot = yield* slotPools.releaseSlot(slotId, expectedRunIdOrNowMs, nowMs);
+          yield* fencePreviousOwner(slot, atMs);
+          return slot;
+        }),
+      )
+      .pipe(Effect.mapError((error) => (isSchedulerPortError(error) ? error : storeError(error))));
   });
 
   const transferSlot: SchedulerPort["Service"]["transferSlot"] = Effect.fn(
     "FleetScheduler.transferSlot",
   )(function* (input) {
-    yield* syncAllWorkers();
-    return yield* slotPools.transferSlot(input);
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const workers = yield* syncAllWorkers(input.nowMs);
+          const slot = yield* slotPools.transferSlot(input);
+          const worker = workers.find((candidate) => candidate.workerId === slot.workerId);
+          const [queued] = yield* sql<QueuedRequirements & Pick<QueueRow, "wait_id" | "run_id">>`
+            DELETE FROM factory_scheduler_queue
+            WHERE request_id = ${slot.occupiedByRequestId} AND project_id = ${input.projectId}
+              AND step_id = ${input.toStepId}
+            RETURNING wait_id, run_id, project_id, required_pool, required_capabilities_json, required_isolation_mode, eligible_platforms_json
+          `;
+          if (queued && queued.run_id !== input.toRunId) {
+            return yield* new SchedulerPortError({
+              reason: "slot_unavailable",
+              slotId: input.slotId,
+              message: "The destination step is already queued for another run.",
+            });
+          }
+          if (
+            !worker ||
+            (queued
+              ? queued.required_pool !== slot.poolKind || !matchesQueuedRequirements(queued)(worker)
+              : !workerMatchesRequirements(worker, input.projectId, slot.poolKind, []))
+          ) {
+            return yield* new SchedulerPortError({
+              reason: "worker_unavailable",
+              slotId: input.slotId,
+              message: "The assigned worker is unavailable for a new run.",
+            });
+          }
+          const atMs = slot.assignedAtMs ?? (yield* Clock.currentTimeMillis);
+          if (slot.occupiedByRequestId !== null)
+            yield* checkStepLease(slot.occupiedByRequestId, input.toStepId, atMs, slot);
+          yield* fencePreviousOwner(slot, input.nowMs);
+          if (input.toRequestId !== undefined && input.fromRunId !== input.toRunId) {
+            yield* affinity.recordPlacement({
+              requestId: input.toRequestId,
+              projectId: input.projectId,
+              workerId: slot.workerId,
+              slotId: slot.slotId,
+              poolKind: slot.poolKind,
+              recordedAtMs: atMs,
+            });
+          }
+          if (queued?.wait_id)
+            yield* closeAssignedWait(slot, FactoryWaitId.make(queued.wait_id), atMs);
+          return slot;
+        }),
+      )
+      .pipe(Effect.mapError((error) => (isSchedulerPortError(error) ? error : storeError(error))));
   });
 
   const getQueueState: SchedulerPort["Service"]["getQueueState"] = Effect.fn(
@@ -853,17 +1158,17 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
     const rows =
       filter?.projectId !== undefined
         ? yield* sql<QueueRow>`
-              SELECT request_id, project_id, required_pool, required_capabilities_json,
+              SELECT request_id, run_id, step_id, project_id, required_pool, required_capabilities_json,
                      waiting_reason, occupied_count, total_matching_slots, enqueued_at_ms, wait_id
               FROM factory_scheduler_queue
               WHERE project_id = ${filter.projectId}
-              ORDER BY enqueued_at_ms ASC, request_id ASC
+              ORDER BY enqueued_at_ms ASC, queue_order ASC
             `
         : yield* sql<QueueRow>`
-              SELECT request_id, project_id, required_pool, required_capabilities_json,
+              SELECT request_id, run_id, step_id, project_id, required_pool, required_capabilities_json,
                      waiting_reason, occupied_count, total_matching_slots, enqueued_at_ms, wait_id
               FROM factory_scheduler_queue
-              ORDER BY enqueued_at_ms ASC, request_id ASC
+              ORDER BY enqueued_at_ms ASC, queue_order ASC
             `;
 
     return rows.map(queueStateOfRow);
@@ -899,51 +1204,97 @@ const make = Effect.fn("FleetScheduler.make")(function* (options: FleetScheduler
 
   const getRequestPlacement: SchedulerPort["Service"]["getRequestPlacement"] = Effect.fn(
     "FleetScheduler.getRequestPlacement",
-  )(function* (requestId) {
-    const [queueRow] = yield* sql<QueueRow>`
-      SELECT request_id, project_id, required_pool, required_capabilities_json,
+  )(
+    function* (requestId) {
+      const [queueRow] = yield* sql<QueueRow>`
+      SELECT request_id, run_id, step_id, project_id, required_pool, required_capabilities_json,
              waiting_reason, occupied_count, total_matching_slots, enqueued_at_ms, wait_id
       FROM factory_scheduler_queue
       WHERE request_id = ${requestId}
+      ORDER BY enqueued_at_ms ASC, queue_order ASC LIMIT 1
     `.pipe(Effect.mapError(storeError));
 
-    const affinityOpt = yield* affinity.getPreferredWorker(requestId);
-    const historyResult = yield* affinity.getPlacementHistory(requestId);
-    const activeSlotOpt = yield* slotPools.findActiveSlotForRequest(requestId);
+      const affinityOpt = yield* affinity.getPreferredWorker(requestId);
+      const historyResult = yield* affinity.getPlacementHistory(requestId);
+      const activeSlotOpt = yield* slotPools.findActiveSlotForRequest(requestId);
 
-    const projectId =
-      (Option.isSome(affinityOpt) ? affinityOpt.value.projectId : null) ??
-      historyResult.projectId ??
-      (queueRow === undefined ? null : ProjectId.make(queueRow.project_id)) ??
-      (Option.isSome(activeSlotOpt) ? activeSlotOpt.value.occupiedByProjectId : null);
+      const projectId =
+        (Option.isSome(affinityOpt) ? affinityOpt.value.projectId : null) ??
+        historyResult.projectId ??
+        (queueRow === undefined ? null : ProjectId.make(queueRow.project_id)) ??
+        (Option.isSome(activeSlotOpt) ? activeSlotOpt.value.occupiedByProjectId : null);
 
-    if (projectId === null) return Option.none();
+      if (projectId === null) return Option.none();
 
-    const lastMove = [...historyResult.entries]
-      .reverse()
-      .find((entry) => entry.reassignmentReason !== null);
+      const lastMove = [...historyResult.entries]
+        .reverse()
+        .find((entry) => entry.reassignmentReason !== null);
 
-    const view: RequestPlacementView = {
-      requestId,
-      projectId,
-      preferredWorkerId: Option.isSome(affinityOpt) ? affinityOpt.value.preferredWorkerId : null,
-      activeWorkerId: Option.isSome(activeSlotOpt) ? activeSlotOpt.value.workerId : null,
-      activeSlotId: Option.isSome(activeSlotOpt) ? activeSlotOpt.value.slotId : null,
-      activePoolKind: Option.isSome(activeSlotOpt) ? activeSlotOpt.value.poolKind : null,
-      lastReassignmentReason: lastMove?.reassignmentReason ?? null,
-      lastReassignmentMessage: lastMove?.reasonText ?? null,
-      queueWait: queueRow === undefined ? null : queueStateOfRow(queueRow),
-      history: [...historyResult.entries],
-    };
+      const view: RequestPlacementView = {
+        requestId,
+        projectId,
+        preferredWorkerId: Option.isSome(affinityOpt) ? affinityOpt.value.preferredWorkerId : null,
+        activeWorkerId: Option.isSome(activeSlotOpt) ? activeSlotOpt.value.workerId : null,
+        activeSlotId: Option.isSome(activeSlotOpt) ? activeSlotOpt.value.slotId : null,
+        activePoolKind: Option.isSome(activeSlotOpt) ? activeSlotOpt.value.poolKind : null,
+        lastReassignmentReason: lastMove?.reassignmentReason ?? null,
+        lastReassignmentMessage: lastMove?.reasonText ?? null,
+        queueWait: queueRow === undefined ? null : queueStateOfRow(queueRow),
+        history: [...historyResult.entries],
+      };
 
-    return Option.some(view);
-  });
+      return Option.some(view);
+    },
+    (read) =>
+      sql
+        .withTransaction(read)
+        .pipe(
+          Effect.mapError((error) => (isSchedulerPortError(error) ? error : storeError(error))),
+        ),
+  );
 
   return SchedulerPort.of({
     requestSlot,
     releaseSlot,
     transferSlot,
     getQueueState,
+    getPoolOccupancy: Effect.fn("FleetScheduler.getPoolOccupancy")(function* (filter) {
+      const workers = yield* syncAllWorkers();
+      const counts = yield* slotPools.getPoolOccupancy(filter);
+      // Distributed slots contribute to fleet totals but never to placement candidates.
+      const scope = filter?.workerIds && new Set(filter.workerIds);
+      const distributed = workers.filter(
+        (worker) =>
+          worker.labels.dispatch === "distributed" && (!scope || scope.has(worker.workerId)),
+      );
+      if (!distributed.length) return counts;
+      const claims = yield* activeClaimsByWorker(
+        distributed.map((worker) => worker.workerId),
+        filter?.projectId,
+      ).pipe(Effect.provideService(SqlClient.SqlClient, queue), Effect.mapError(storeError));
+      let { headlessOccupied, headlessTotal } = counts;
+      const projectCheckLeases = [];
+      for (const worker of distributed) {
+        const claim = claims.get(worker.workerId);
+        const busy = claim?.busy ?? 0;
+        if (claim?.project)
+          projectCheckLeases.push({ workerId: worker.workerId, ...claim.project });
+        const available =
+          worker.status === "active" &&
+          !worker.blockedPools?.includes("headless") &&
+          worker.allowedProjectIds?.length &&
+          (worker.isolationMode !== "one_worker_per_project" ||
+            worker.allowedProjectIds.length === 1);
+        headlessOccupied += busy;
+        headlessTotal += available ? Math.max(busy, worker.headlessSlotsTotal) : busy;
+      }
+      return {
+        ...counts,
+        headlessOccupied,
+        headlessTotal,
+        ...(filter?.projectId ? { projectCheckLeases } : {}),
+      };
+    }),
     listSlots,
     recordPlacement,
     getRequestPlacement,
@@ -957,7 +1308,7 @@ const layerWith = (options?: FleetSchedulerOptions) => Layer.effect(SchedulerPor
 export const layer = layerWith();
 
 /** Self-contained live layer with custom options providing `SchedulerPort`, `SlotPoolManager`, and `AffinityPolicy`. */
-const liveLayerWith = (options?: FleetSchedulerOptions) =>
+export const liveLayerWith = (options?: FleetSchedulerOptions) =>
   layerWith(options).pipe(
     Layer.provideMerge(Layer.mergeAll(SlotPoolManager.layer, AffinityPolicy.layer)),
   );

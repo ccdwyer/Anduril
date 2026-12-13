@@ -627,12 +627,12 @@ describe("B2 Wave 0 contracts and FakeB2Ports", () => {
 
     const template = {
       id: "verifier" as const,
-      version: 1,
+      version: 2,
       body: "Verify {{requestId}} strictly against frozen criteria.",
     };
     registerExternalTemplates([template]);
     registerExternalTemplates([template]); // idempotent
-    assert.deepStrictEqual(getRegisteredTemplate("verifier@1"), template);
+    assert.deepStrictEqual(getRegisteredTemplate("verifier@2"), template);
     assert.deepStrictEqual(latestTemplate("verifier"), template);
     assert.isTrue(listRegisteredTemplates().some((item) => item.id === "verifier"));
     assert.throws(() =>

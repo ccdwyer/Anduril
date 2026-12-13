@@ -1817,7 +1817,7 @@ function createTerminalSpawnEnv(
   if (!fishFeatures?.includes("query-term")) {
     spawnEnv[fishFeaturesKey] = fishFeatures ? `${fishFeatures},no-query-term` : "no-query-term";
   }
-  return stripAppImageRuntimeEnv(spawnEnv);
+  return HostProcess.withoutFactorySecrets(stripAppImageRuntimeEnv(spawnEnv));
 }
 
 interface LaunchEnvironmentUnset {

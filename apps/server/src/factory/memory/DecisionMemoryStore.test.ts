@@ -72,8 +72,40 @@ describe("DecisionMemoryStore (F-1)", () => {
       buildSafeFts5MatchQuery("RESTRICTED_ALPHA_CANARY"),
       '"RESTRICTED_ALPHA_CANARY"',
     );
+    assert.strictEqual(buildSafeFts5MatchQuery("安全 sécurité"), '"安全" OR "sécurité"');
     assert.isNull(buildSafeFts5MatchQuery("   *** ; -- ()   "));
   });
+
+  it.effect("ranks stronger text matches before applying the decision limit", () =>
+    Effect.gen(function* () {
+      yield* runMemoryMigrations();
+      const store = yield* makeDecisionMemoryStore();
+      for (const [index, rationale] of ["Cache images", "Cache previews"].entries()) {
+        yield* store.indexDecision(
+          makeDecision({
+            decisionId: `dec-${index}`,
+            projectId: PROJECT_ALPHA,
+            rationale,
+            decidedAtMs: NonNegativeInt.make(index + 1),
+          }),
+        );
+      }
+
+      for (const actorRoles of [["pm"], ["owner"]] as const) {
+        const result = yield* store.retrieveForContext({
+          projectId: PROJECT_ALPHA,
+          actorId: SteeringAuthorId.make("reader"),
+          actorRoles,
+          query: "cache previews",
+          limit: 1,
+        });
+        assert.deepStrictEqual(
+          result.currentDecisions.map((item) => item.decisionId),
+          ["dec-1"],
+        );
+      }
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
 
   it.effect(
     "enforces strict SQL-level project scoping, superseded exclusion, dual-conflict surfacing, and per-project disable without deletion",
@@ -134,6 +166,37 @@ describe("DecisionMemoryStore (F-1)", () => {
         yield* retrieval.indexDecision(alphaConflictA);
         yield* retrieval.indexDecision(alphaConflictB);
         yield* store.indexDecisionWithArtifacts(betaPrivate, [ArtifactId.make("art-beta-1")]);
+
+        const search = {
+          projectId: PROJECT_ALPHA,
+          actorId: SteeringAuthorId.make("pm-alpha"),
+          query: "freshness",
+          limit: 1,
+        };
+        const hit = yield* retrieval.retrieveForContext(search);
+        assert.lengthOf(hit.currentDecisions, 1);
+        assert.lengthOf(hit.conflicts[0]?.competingDecisions ?? [], 2);
+        assert.isEmpty(
+          (yield* retrieval.retrieveForContext({ ...search, scopeKeys: ["cache"] })).conflicts,
+        );
+        assert.strictEqual(
+          (yield* Effect.flip(
+            store.markSuperseded(PROJECT_ALPHA, alphaStd.decisionId, betaPrivate.decisionId),
+          )).reason,
+          "invalid_input",
+        );
+        assert.strictEqual(
+          (yield* Effect.flip(
+            store.markSuperseded(PROJECT_ALPHA, alphaStd.decisionId, alphaStd.decisionId),
+          )).reason,
+          "invalid_input",
+        );
+        assert.strictEqual(
+          (yield* Effect.flip(
+            store.indexDecision({ ...alphaStd, sourceThreadId: ThreadId.make("wrong") }),
+          )).reason,
+          "invalid_input",
+        );
 
         // Retrieve all current decisions for project-alpha.
         const alphaRes = yield* retrieval.retrieveForContext({
@@ -324,6 +387,19 @@ describe("DecisionMemoryStore (F-1)", () => {
           );
         }
 
+        yield* roleStore.revokeRole({
+          projectId: PROJECT_ALPHA,
+          actorId: operatorAlpha,
+          role: "operator",
+        });
+        const revoked = yield* retrieval.retrieveForContext({
+          projectId: PROJECT_ALPHA,
+          actorId: operatorAlpha,
+          actorRoles: ["operator"],
+        });
+        assert.isEmpty(revoked.currentDecisions);
+        assert.isEmpty(revoked.conflicts);
+
         // Cross-project outsider (owner of project-beta) gets 0 decisions on project-alpha.
         const outsiderRes = yield* retrieval.retrieveForContext({
           projectId: PROJECT_ALPHA,
@@ -414,11 +490,14 @@ describe("DecisionMemoryStore (F-1)", () => {
 
         // Interleave invalidation between SQL read and cache set -> MUST NOT populate stale cache!
         invalidateOnRead = true;
-        yield* store.retrieveForContext({
-          projectId: PROJECT_ALPHA,
-          actorId: SteeringAuthorId.make("owner-alpha"),
-          query: "Race",
-        });
+        const stale = yield* Effect.flip(
+          store.retrieveForContext({
+            projectId: PROJECT_ALPHA,
+            actorId: SteeringAuthorId.make("owner-alpha"),
+            query: "Race",
+          }),
+        );
+        assert.strictEqual(stale.reason, "store");
         assert.strictEqual(store.getCacheSize(), 0);
 
         // 200 distinct queries stay bounded at maxCacheEntries (32).
@@ -434,6 +513,16 @@ describe("DecisionMemoryStore (F-1)", () => {
         // S4-16: Supersession is strictly monotonic — re-indexing as current MUST NOT resurrect!
         const replacementId = SteeringDecisionId.make("dec-replacement-1");
         yield* store.markSuperseded(PROJECT_ALPHA, targetId, replacementId);
+        const foreignSuccessor = makeDecision({
+          decisionId: replacementId,
+          projectId: PROJECT_BETA,
+          rationale: "Unrelated",
+        });
+        assert.strictEqual(
+          (yield* Effect.flip(store.indexDecision(foreignSuccessor))).reason,
+          "invalid_input",
+        );
+        yield* store.indexDecision({ ...foreignSuccessor, projectId: PROJECT_ALPHA });
         const reindexed = yield* store.indexDecision(
           makeDecision({
             decisionId: targetId,
@@ -443,6 +532,7 @@ describe("DecisionMemoryStore (F-1)", () => {
             supersededBy: null,
           }),
         );
+        assert.strictEqual(reindexed.rationale, "Race canary decision for cache generation test");
         assert.strictEqual(reindexed.state, "superseded");
         assert.strictEqual(reindexed.supersededBy, replacementId);
 

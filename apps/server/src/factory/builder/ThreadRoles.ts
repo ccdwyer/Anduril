@@ -8,6 +8,7 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { reservedDispatch } from "../execution/DispatchIdentity.ts";
 
 /**
  * Q7 (Fable, 2026-12-06 02:39 UTC): each factory thread has one immutable role, written by the
@@ -116,7 +117,10 @@ const roleRow = (sql: SqlClient.SqlClient, threadId: string) =>
  * means the gate refuses it (`role_missing`), so a builder never has a stock child.
  */
 export const recordCreatedThread = Effect.fn("FactoryThreadRoles.recordCreatedThread")(function* (
-  thread: Pick<OrchestrationV2AppThread, "id" | "creationSource" | "lineage" | "workflowRun">,
+  thread: Pick<
+    OrchestrationV2AppThread,
+    "id" | "projectId" | "createdBy" | "creationSource" | "lineage" | "workflowRun"
+  >,
 ) {
   const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Config.withDefault(false));
   if (!enabled) return;
@@ -136,6 +140,16 @@ export const recordCreatedThread = Effect.fn("FactoryThreadRoles.recordCreatedTh
     `;
   const requestKey = requestKeyOf(thread, parentRow);
   const role = roleForCreatedThread(thread, parentRow?.role ?? null);
+  // A metered launch is a new upstream root within an already admitted request.
+  if (
+    parentId === null &&
+    thread.createdBy === "system" &&
+    thread.creationSource === "server" &&
+    thread.id.startsWith("factory:")
+  ) {
+    const dispatch = yield* reservedDispatch(sql, thread.projectId, thread.id, null);
+    if (dispatch?.requestId) return yield* write(role, dispatch.requestId);
+  }
   const joined = yield* sql`
     SELECT 1 FROM factory_thread_roles WHERE request_key = ${requestKey} LIMIT 1
   `;

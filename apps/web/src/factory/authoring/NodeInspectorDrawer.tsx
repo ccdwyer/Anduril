@@ -3,17 +3,23 @@ import {
   TrimmedNonEmptyString,
   WorkflowNodeId,
   type DetachedCancellationPolicy,
+  type EnvironmentId,
   type FactoryProjectRole,
   type KnownWorkerCapability,
   type ManagedPromptTemplateId,
+  type PromptTemplateVersionRecord,
+  type WorkflowGraphEdge,
   type SlotHandoffMode,
   type SlotPoolKind,
   type StepBudgetSpec,
   type WorkflowGraphNode,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
+import { Input } from "../../components/ui/input";
+import { StepAssignmentFields } from "./StepAssignmentFields";
+import { BranchRoutingFields } from "./BranchRoutingFields";
 import { TrustedActionNodeCard } from "./TrustedActionNodeCard";
 
 const KNOWN_CAPABILITIES: ReadonlyArray<KnownWorkerCapability> = [
@@ -28,15 +34,6 @@ const KNOWN_CAPABILITIES: ReadonlyArray<KnownWorkerCapability> = [
   "capture.window",
 ];
 
-const MANAGED_TEMPLATE_IDS: ReadonlyArray<ManagedPromptTemplateId> = [
-  "refiner",
-  "builder",
-  "steering-classifier",
-  "reviewer",
-  "verifier",
-  "planner",
-];
-
 const APPROVAL_ROLES: ReadonlyArray<FactoryProjectRole> = [
   "pm",
   "gate_approver",
@@ -46,8 +43,18 @@ const APPROVAL_ROLES: ReadonlyArray<FactoryProjectRole> = [
 ];
 
 export interface NodeInspectorDrawerProps {
+  readonly environmentId?: EnvironmentId;
   readonly node: WorkflowGraphNode | null;
   readonly isEntryNode: boolean;
+  readonly pinnedTemplates: Readonly<Record<string, number>>;
+  readonly templates: ReadonlyArray<PromptTemplateVersionRecord>;
+  readonly onPinTemplate: (templateId: ManagedPromptTemplateId, version: number) => void;
+  readonly onSetStepTemplate: (
+    nodeId: WorkflowNodeId,
+    templateId: ManagedPromptTemplateId,
+    version: number,
+  ) => void;
+  readonly outgoingEdges: ReadonlyArray<WorkflowGraphEdge>;
   readonly allNodeIds: ReadonlyArray<WorkflowNodeId>;
   readonly canRemoveApprovalGate: boolean;
   readonly onUpdateNode: (
@@ -63,9 +70,58 @@ function parsePositiveInt(raw: string, fallback: number): number {
   return PositiveInt.make(Number.isFinite(parsed) && parsed >= 1 ? parsed : fallback);
 }
 
-function parseNonNegativeNumber(raw: string, fallback: number): number {
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+function BudgetField({
+  name,
+  label,
+  value,
+  onChange,
+}: {
+  name: "turns" | "duration" | "cost";
+  label: string;
+  value: number | undefined;
+  onChange: (value: number) => void;
+}) {
+  const gt = useGT();
+  const hint = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+  const cost = name === "cost";
+  const valid = (raw: string) =>
+    raw.trim() !== "" &&
+    (cost
+      ? Number.isFinite(Number(raw)) && Number(raw) >= 0
+      : Number.isSafeInteger(Number(raw)) && Number(raw) > 0);
+  const invalid = draft !== null && !valid(draft);
+  return (
+    <label className="block min-w-0 space-y-1">
+      <span className="text-2xs text-muted-foreground">{label}</span>
+      <Input
+        nativeInput
+        size="compact"
+        font="mono"
+        type="number"
+        min={cost ? 0 : 1}
+        step={cost ? "any" : 1}
+        data-testid={`inspector-budget-${name}`}
+        value={draft ?? value ?? ""}
+        placeholder={gt`Unset`}
+        aria-invalid={invalid}
+        aria-describedby={invalid ? hint : undefined}
+        onChange={(event) => {
+          const raw = event.target.value;
+          setDraft(raw);
+          if (valid(raw)) onChange(Number(raw));
+        }}
+        onBlur={() => setDraft(null)}
+      />
+      {invalid ? (
+        <span role="alert" id={hint} className="block text-2xs text-warning wrap-anywhere">
+          {cost
+            ? gt`Enter 0 or more. Kept ${value ?? gt`unset`}.`
+            : gt`Use a positive whole number. Kept ${value ?? gt`unset`}.`}
+        </span>
+      ) : null}
+    </label>
+  );
 }
 
 /**
@@ -84,6 +140,7 @@ export function NodeInspectorDrawer(props: NodeInspectorDrawerProps) {
     onRemoveNode,
     onSetEntryNode,
   } = props;
+  const [labelDraft, setLabelDraft] = useState<string | null>(null);
   const [customCap, setCustomCap] = useState("");
 
   if (node === null) {
@@ -141,6 +198,14 @@ export function NodeInspectorDrawer(props: NodeInspectorDrawerProps) {
         },
       };
     });
+  };
+
+  const updateTaskBudget = (patch: Partial<StepBudgetSpec>) => {
+    updateCurrent((current) =>
+      current.kind === "send_task"
+        ? { ...current, taskBudget: { ...current.taskBudget, ...patch } }
+        : current,
+    );
   };
 
   const clearBudget = () => {
@@ -224,8 +289,10 @@ export function NodeInspectorDrawer(props: NodeInspectorDrawerProps) {
             <input
               type="text"
               data-testid="inspector-label-input"
-              value={node.label}
+              value={labelDraft ?? node.label}
+              onBlur={() => setLabelDraft(null)}
               onChange={(event) => {
+                setLabelDraft(event.target.value);
                 const value = event.target.value.trim();
                 if (value.length > 0) {
                   updateCurrent((current) => ({
@@ -259,59 +326,17 @@ export function NodeInspectorDrawer(props: NodeInspectorDrawerProps) {
 
       {/* Kind-specific sections */}
       {node.kind === "step" ? (
-        <div data-testid="inspector-kind-step" className="space-y-2 border-t border-border pt-2">
-          <div className="font-semibold text-foreground">{gt`Step settings`}</div>
-          <label className="block space-y-1">
-            <span className="text-3xs text-muted-foreground">{gt`Prompt template`}</span>
-            <select
-              data-testid="inspector-step-template-select"
-              value={node.templateId ?? ""}
-              onChange={(event) => {
-                const raw = event.target.value;
-                updateCurrent((current) =>
-                  current.kind === "step"
-                    ? {
-                        ...current,
-                        ...(raw.length > 0
-                          ? { templateId: raw as ManagedPromptTemplateId }
-                          : { templateId: undefined }),
-                      }
-                    : current,
-                );
-              }}
-              className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
-            >
-              <option value="">{gt`None (custom step)`}</option>
-              {MANAGED_TEMPLATE_IDS.map((tpl) => (
-                <option key={tpl} value={tpl}>
-                  {tpl}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block space-y-1">
-            <span className="text-3xs text-muted-foreground">{gt`Agent role`}</span>
-            <input
-              type="text"
-              data-testid="inspector-step-role-input"
-              value={node.role ?? ""}
-              onChange={(event) => {
-                const trimmed = event.target.value.trim();
-                updateCurrent((current) =>
-                  current.kind === "step"
-                    ? {
-                        ...current,
-                        ...(trimmed.length > 0
-                          ? { role: TrimmedNonEmptyString.make(trimmed) }
-                          : { role: undefined }),
-                      }
-                    : current,
-                );
-              }}
-              className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
-            />
-          </label>
-        </div>
+        <StepAssignmentFields
+          {...(props.environmentId ? { environmentId: props.environmentId } : {})}
+          node={node}
+          pinnedTemplates={props.pinnedTemplates}
+          templates={props.templates}
+          onPinTemplate={props.onPinTemplate}
+          onSetStepTemplate={props.onSetStepTemplate}
+          onUpdate={(update) =>
+            updateCurrent((current) => (current.kind === "step" ? update(current) : current))
+          }
+        />
       ) : null}
 
       {node.kind === "call" ? (
@@ -486,127 +511,42 @@ export function NodeInspectorDrawer(props: NodeInspectorDrawerProps) {
             </select>
           </label>
           <div className="grid grid-cols-3 gap-1.5">
-            <label className="block space-y-1">
-              <span className="text-3xs text-muted-foreground">{gt`Task turns`}</span>
-              <input
-                type="number"
-                min={1}
-                value={node.taskBudget.maxTurns ?? 6}
-                onChange={(event) => {
-                  const maxTurns = parsePositiveInt(
-                    event.target.value,
-                    node.taskBudget.maxTurns ?? 6,
-                  );
-                  updateCurrent((current) =>
-                    current.kind === "send_task"
-                      ? { ...current, taskBudget: { ...current.taskBudget, maxTurns } }
-                      : current,
-                  );
-                }}
-                className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-3xs text-muted-foreground">{gt`Task ms`}</span>
-              <input
-                type="number"
-                min={1000}
-                value={node.taskBudget.maxDurationMs ?? 60_000}
-                onChange={(event) => {
-                  const maxDurationMs = parsePositiveInt(
-                    event.target.value,
-                    node.taskBudget.maxDurationMs ?? 60_000,
-                  );
-                  updateCurrent((current) =>
-                    current.kind === "send_task"
-                      ? { ...current, taskBudget: { ...current.taskBudget, maxDurationMs } }
-                      : current,
-                  );
-                }}
-                className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-3xs text-muted-foreground">{gt`Task USD`}</span>
-              <input
-                type="number"
-                min={0}
-                step="0.25"
-                value={node.taskBudget.maxCostUsd ?? 1.0}
-                onChange={(event) => {
-                  const maxCostUsd = parseNonNegativeNumber(
-                    event.target.value,
-                    node.taskBudget.maxCostUsd ?? 1.0,
-                  );
-                  updateCurrent((current) =>
-                    current.kind === "send_task"
-                      ? { ...current, taskBudget: { ...current.taskBudget, maxCostUsd } }
-                      : current,
-                  );
-                }}
-                className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs"
-              />
-            </label>
+            <BudgetField
+              name="turns"
+              label={gt`Task turns`}
+              value={node.taskBudget.maxTurns}
+              onChange={(maxTurns) => updateTaskBudget({ maxTurns })}
+            />
+            <BudgetField
+              name="duration"
+              label={gt`Task ms`}
+              value={node.taskBudget.maxDurationMs}
+              onChange={(maxDurationMs) => updateTaskBudget({ maxDurationMs })}
+            />
+            <BudgetField
+              name="cost"
+              label={gt`Task USD`}
+              value={node.taskBudget.maxCostUsd}
+              onChange={(maxCostUsd) => updateTaskBudget({ maxCostUsd })}
+            />
           </div>
         </div>
       ) : null}
 
       {node.kind === "branch" ? (
-        <div data-testid="inspector-kind-branch" className="space-y-2 border-t border-border pt-2">
-          <div className="font-semibold text-foreground">{gt`Branch condition`}</div>
-          <label className="block space-y-1">
-            <span className="text-3xs text-muted-foreground">{gt`Condition expression`}</span>
-            <input
-              type="text"
-              data-testid="inspector-branch-condition-input"
-              value={node.conditionExpr}
-              onChange={(event) => {
-                const trimmed = event.target.value.trim();
-                if (trimmed.length === 0) return;
-                updateCurrent((current) =>
-                  current.kind === "branch"
-                    ? { ...current, conditionExpr: TrimmedNonEmptyString.make(trimmed) }
-                    : current,
-                );
-              }}
-              className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs"
-            />
-          </label>
-          <label className="block space-y-1">
-            <span className="text-3xs text-muted-foreground">{gt`Default target`}</span>
-            <select
-              value={node.defaultEdgeTarget ?? ""}
-              onChange={(event) => {
-                const target = event.target.value;
-                updateCurrent((current) =>
-                  current.kind === "branch"
-                    ? {
-                        ...current,
-                        ...(target.length > 0
-                          ? { defaultEdgeTarget: WorkflowNodeId.make(target) }
-                          : { defaultEdgeTarget: undefined }),
-                      }
-                    : current,
-                );
-              }}
-              className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs"
-            >
-              <option value="">{gt`None`}</option>
-              {allNodeIds
-                .filter((id) => id !== node.nodeId)
-                .map((id) => (
-                  <option key={id} value={id}>
-                    {id}
-                  </option>
-                ))}
-            </select>
-          </label>
-        </div>
+        <BranchRoutingFields
+          node={node}
+          targets={allNodeIds}
+          edges={props.outgoingEdges}
+          onUpdate={(update) =>
+            updateCurrent((current) => (current.kind === "branch" ? update(current) : current))
+          }
+        />
       ) : null}
 
       {node.kind === "fanout" ? (
         <div data-testid="inspector-kind-fanout" className="space-y-2 border-t border-border pt-2">
-          <div className="font-semibold text-foreground">{gt`Bounded fan-out (D-5)`}</div>
+          <div className="font-semibold text-foreground">{gt`Parallel branches`}</div>
           <div className="grid grid-cols-2 gap-1.5">
             <label className="block space-y-1">
               <span className="text-3xs text-muted-foreground">{gt`Max branches`}</span>
@@ -729,7 +669,7 @@ export function NodeInspectorDrawer(props: NodeInspectorDrawerProps) {
           className="space-y-2 border-t border-border pt-2"
         >
           <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <span className="font-semibold text-foreground">{gt`Approval gate (D-6)`}</span>
+            <span className="font-semibold text-foreground">{gt`Approval gate`}</span>
             <span
               data-testid="inspector-approval-gate-permission"
               className={`rounded border px-1.5 py-0.5 font-mono text-3xs font-medium ${
@@ -888,13 +828,13 @@ export function NodeInspectorDrawer(props: NodeInspectorDrawerProps) {
       ) : null}
 
       {/* StepBudgetSpec (D-6) */}
-      {!isLockedTrustedAction ? (
+      {node.kind === "step" || node.kind === "call" ? (
         <div
           data-testid="inspector-budget-section"
           className="space-y-2 border-t border-border pt-2"
         >
           <div className="flex items-center justify-between">
-            <span className="font-semibold text-foreground">{gt`Step budget (D-6)`}</span>
+            <span className="font-semibold text-foreground">{gt`Step budget`}</span>
             {node.budget ? (
               <button
                 type="button"
@@ -917,60 +857,29 @@ export function NodeInspectorDrawer(props: NodeInspectorDrawerProps) {
           </div>
 
           {node.budget ? (
-            <div className="grid grid-cols-3 gap-1.5">
-              <label className="block space-y-1">
-                <span className="text-3xs text-muted-foreground">{gt`Max turns`}</span>
-                <input
-                  type="number"
-                  min={1}
-                  data-testid="inspector-budget-turns"
+            <>
+              <div className="grid grid-cols-3 gap-1.5">
+                <BudgetField
+                  name="turns"
+                  label={gt`Max turns`}
                   value={node.budget.maxTurns}
-                  onChange={(event) =>
-                    updateBudget({
-                      maxTurns: parsePositiveInt(event.target.value, node.budget?.maxTurns ?? 8),
-                    })
-                  }
-                  className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs"
+                  onChange={(value) => updateBudget({ maxTurns: PositiveInt.make(value) })}
                 />
-              </label>
-              <label className="block space-y-1">
-                <span className="text-3xs text-muted-foreground">{gt`Max ms`}</span>
-                <input
-                  type="number"
-                  min={1000}
-                  data-testid="inspector-budget-duration"
+                <BudgetField
+                  name="duration"
+                  label={gt`Time (ms)`}
                   value={node.budget.maxDurationMs}
-                  onChange={(event) =>
-                    updateBudget({
-                      maxDurationMs: parsePositiveInt(
-                        event.target.value,
-                        node.budget?.maxDurationMs ?? 120_000,
-                      ),
-                    })
-                  }
-                  className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs"
+                  onChange={(value) => updateBudget({ maxDurationMs: PositiveInt.make(value) })}
                 />
-              </label>
-              <label className="block space-y-1">
-                <span className="text-3xs text-muted-foreground">{gt`Max USD`}</span>
-                <input
-                  type="number"
-                  min={0}
-                  step="0.25"
-                  data-testid="inspector-budget-cost"
+                <BudgetField
+                  name="cost"
+                  label={gt`Max USD`}
                   value={node.budget.maxCostUsd}
-                  onChange={(event) =>
-                    updateBudget({
-                      maxCostUsd: parseNonNegativeNumber(
-                        event.target.value,
-                        node.budget?.maxCostUsd ?? 1.0,
-                      ),
-                    })
-                  }
-                  className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs"
+                  onChange={(maxCostUsd) => updateBudget({ maxCostUsd })}
                 />
-              </label>
-            </div>
+              </div>
+              <p className="text-2xs text-muted-foreground">{gt`Usage is checked after work runs. A zero dollar limit flags any recorded cost. Clear removes all three limits.`}</p>
+            </>
           ) : (
             <p className="text-3xs text-muted-foreground">
               {gt`No per-step budget cap configured.`}

@@ -1,8 +1,15 @@
 import { RegistryContext } from "@effect/atom-react";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationOperateScope, TrimmedNonEmptyString } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   FactoryFleetDrainWorkerInput,
+  FactoryFleetResumeWorkerInput,
   FactoryFleetEnrollWorkerInput,
+  FactoryFleetReissueWorkerSetupInput,
   FactoryFleetRevokeWorkerInput,
   FactoryFleetUpdateLabelsInput,
   FactoryRequestId,
@@ -10,26 +17,49 @@ import type {
   ProjectPrincipal,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useContext } from "react";
+import { useContext, useEffect, useEffectEvent, useState } from "react";
 
+import { Button } from "../../components/ui/button";
+import { useDeadlinePassed } from "../../hooks/useDeadline";
+import { useClientSettings } from "../../hooks/useSettings";
+import { useEnvironment, useEnvironmentHttpBaseUrl } from "../../state/environments";
+import { useProject } from "../../state/entities";
+import { useEnvironmentScope, useEnvironmentSessionId } from "../../state/session";
 import { useEnvironmentQuery } from "../../state/query";
+import { formatFullTimestamp } from "../../timestampFormat";
 import { FleetStatusPanel } from "./FleetStatusPanel";
 import { PlacementBadge } from "./PlacementBadge";
+import type {
+  PendingCheck,
+  RegisteredCheck,
+  RouteCheckInput,
+  RouteCheckOutcome,
+} from "./RegisterChecks";
 import { WorkerAdminDrawer } from "./WorkerAdminDrawer";
+import { isLocalCoordinator } from "./workerCommand";
 import {
   drainFleetWorker,
+  resumeFleetWorker,
   enrollFleetWorker,
   factoryCheckpointEnvironment,
   factoryFleetEnvironment,
   factoryRolesEnvironment,
+  registerFleetCheck,
+  reissueFleetWorkerSetup,
+  removeFleetCheck,
   revokeFleetWorker,
+  setFleetCheckRoute,
   updateFleetWorkerLabels,
 } from "./fleetRpc";
 
 export interface FactoryC1PanelsProps {
   readonly environmentId: EnvironmentId;
-  readonly requestId: FactoryRequestId;
+  readonly requestId?: FactoryRequestId;
   readonly projectId: ProjectId;
+}
+
+function useFleetSnapshotExpired(updatedAt: number) {
+  return useDeadlinePassed(updatedAt ? updatedAt + 60_000 : null);
 }
 
 function principalCanManageFleet(
@@ -49,20 +79,25 @@ function principalCanManageFleet(
  */
 export function FactoryC1Panels(props: FactoryC1PanelsProps) {
   const gt = useGT();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const registry = useContext(RegistryContext);
   const { environmentId, requestId, projectId } = props;
 
   const placementQuery = useEnvironmentQuery(
-    factoryFleetEnvironment.getRequestPlacement({
-      environmentId,
-      input: { requestId },
-    }),
+    requestId
+      ? factoryFleetEnvironment.getRequestPlacement({
+          environmentId,
+          input: { requestId },
+        })
+      : null,
   );
 
+  const coordinatorUrl = useEnvironmentHttpBaseUrl(environmentId);
+  const local = isLocalCoordinator(coordinatorUrl ? URL.parse(coordinatorUrl) : null);
   const workersQuery = useEnvironmentQuery(
     factoryFleetEnvironment.listWorkers({
       environmentId,
-      input: { projectId },
+      input: { projectId, ...(local ? { useCoordinatorCheckout: true } : {}) },
     }),
   );
 
@@ -81,10 +116,12 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
   );
 
   const checkpointsQuery = useEnvironmentQuery(
-    factoryCheckpointEnvironment.listForRequest({
-      environmentId,
-      input: { requestId },
-    }),
+    requestId
+      ? factoryCheckpointEnvironment.listForRequest({
+          environmentId,
+          input: { requestId },
+        })
+      : null,
   );
 
   const whoamiQuery = useEnvironmentQuery(
@@ -94,13 +131,97 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
     }),
   );
 
-  const placement = placementQuery.data?.placement ?? null;
-  const workers = workersQuery.data?.workers ?? [];
+  const record = placementQuery.data?.placement;
+  const placement =
+    record?.projectId === projectId &&
+    record.requestId === requestId &&
+    (!record.queueWait ||
+      (record.queueWait.projectId === projectId && record.queueWait.requestId === requestId))
+      ? record
+      : null;
+  const workers =
+    workersQuery.data?.workers.filter(
+      (worker) => worker.allowedProjectIds === null || worker.allowedProjectIds.includes(projectId),
+    ) ?? [];
   const schedulerState = schedulerQuery.data ?? null;
-  const leases = leasesQuery.data?.leases ?? [];
-  const checkpoints = checkpointsQuery.data?.checkpoints ?? [];
+  const leases = leasesQuery.data?.leases.filter((lease) => lease.projectId === projectId) ?? [];
+  const checkpoints =
+    checkpointsQuery.data?.checkpoints.filter(
+      (checkpoint) => checkpoint.projectId === projectId && checkpoint.requestId === requestId,
+    ) ?? [];
   const principal = whoamiQuery.data?.principal ?? null;
-  const canManageFleet = principalCanManageFleet(principal, projectId);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const sessionId = useEnvironmentSessionId(environmentId);
+  const coordinatorOs = useEnvironment(environmentId)?.serverConfig?.environment.platform.os;
+  const project = useProject(scopeProjectRef(environmentId, projectId));
+  const unavailable = workersQuery.error !== null || whoamiQuery.error !== null;
+  const serverOffsetMs = toServerClock(environmentId, 0);
+  const expired = useFleetSnapshotExpired(
+    Math.min(workersQuery.dataUpdatedAt, whoamiQuery.dataUpdatedAt),
+  );
+  const placementExpired = useFleetSnapshotExpired(placementQuery.dataUpdatedAt);
+  const occupancyExpired = useFleetSnapshotExpired(schedulerQuery.dataUpdatedAt);
+  const liveScheduler = !occupancyExpired && schedulerQuery.error === null ? schedulerState : null;
+  const leasesExpired = useFleetSnapshotExpired(leasesQuery.dataUpdatedAt);
+  const refreshing = workersQuery.isPending || whoamiQuery.isPending;
+  const canManageFleet =
+    canOperate &&
+    !unavailable &&
+    workersQuery.data !== null &&
+    workersQuery.data?.canManageFleet !== false &&
+    principalCanManageFleet(principal, projectId);
+  const partial =
+    (!!record && (!placement || placementExpired)) ||
+    (!!schedulerState && occupancyExpired) ||
+    (!!leasesQuery.data && leasesExpired) ||
+    leasesQuery.error !== null ||
+    schedulerQuery.error !== null ||
+    checkpointsQuery.error !== null ||
+    placementQuery.error !== null;
+
+  const snapshotMs = workersQuery.dataUpdatedAt + serverOffsetMs;
+  const waitingForWorker = workers.some(
+    (worker) =>
+      ((worker.status === "active" || worker.status === "draining") &&
+        worker.lastCheckInAtMs === null &&
+        worker.enrolledAtMs + 300_000 > snapshotMs) ||
+      (worker.workspaceWipe?.verifiedClean === null &&
+        !worker.workspaceWipe.setupCancelled &&
+        worker.workspaceWipe.requestedAtMs + 60_000 > snapshotMs),
+  );
+  const drawerKey = JSON.stringify([
+    environmentId,
+    projectId,
+    sessionId,
+    coordinatorUrl,
+    principal?.actorId,
+    canManageFleet,
+  ]);
+  const [watchingDrawer, setWatchingDrawer] = useState<string | null>(null);
+  if (watchingDrawer !== null && watchingDrawer !== drawerKey) setWatchingDrawer(null);
+  const intervalMs = waitingForWorker
+    ? 3_000
+    : requestId && watchingDrawer !== drawerKey
+      ? null
+      : 15_000;
+  const updateFleet = useEffectEvent(() => {
+    if (document.hidden || refreshing || leasesQuery.isPending || schedulerQuery.isPending) return;
+    workersQuery.refresh();
+    whoamiQuery.refresh();
+    schedulerQuery.refresh();
+    leasesQuery.refresh();
+    if (requestId && watchingDrawer === drawerKey) placementQuery.refresh();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Poll only while the fleet is visible and refresh when the tab returns.
+  useEffect(() => {
+    if (intervalMs === null) return;
+    const timer = window.setInterval(updateFleet, intervalMs);
+    document.addEventListener("visibilitychange", updateFleet);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", updateFleet);
+    };
+  }, [intervalMs]);
 
   // Hide cleanly when no C1 fleet data exists yet so stock / B1 / B2 threads stay uncluttered.
   if (
@@ -108,36 +229,162 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
     workers.length === 0 &&
     schedulerState === null &&
     checkpoints.length === 0 &&
+    !unavailable &&
+    !partial &&
     !canManageFleet
   ) {
     return null;
   }
 
   const refreshFleet = () => {
+    whoamiQuery.refresh();
+    checkpointsQuery.refresh();
     workersQuery.refresh();
     schedulerQuery.refresh();
     leasesQuery.refresh();
     placementQuery.refresh();
   };
 
-  const handleEnrollWorker = async (input: FactoryFleetEnrollWorkerInput) => {
-    const result = await enrollFleetWorker(registry, environmentId, input).finally(refreshFleet);
-    if (result._tag === "Success") {
-      return result.value;
+  const handleRegisterCheck = async (check: PendingCheck, scriptRelPath: string) => {
+    const result = await registerFleetCheck(registry, environmentId, {
+      projectId,
+      actionId: TrimmedNonEmptyString.make(check.actionId),
+      version: check.version,
+      contentSha256: check.contentSha256,
+      scriptRelPath: TrimmedNonEmptyString.make(scriptRelPath),
+    }).finally(refreshFleet);
+    if (result._tag === "Success") return null;
+    return (
+      thrownErrorMessage(squashAtomCommandFailure(result)) ?? gt`Could not register the check.`
+    );
+  };
+
+  const handleRemoveCheck = async (check: RegisteredCheck) => {
+    const result = await removeFleetCheck(registry, environmentId, {
+      projectId,
+      actionId: TrimmedNonEmptyString.make(check.actionId),
+      contentSha256: check.contentSha256,
+    }).finally(refreshFleet);
+    if (result._tag === "Success") return null;
+    return thrownErrorMessage(squashAtomCommandFailure(result)) ?? gt`Could not remove the check.`;
+  };
+
+  const handleRouteCheck = async ({
+    actionId,
+    scriptRelPath,
+    capability,
+    syncFromCoordinator,
+  }: RouteCheckInput): Promise<RouteCheckOutcome> => {
+    const id = TrimmedNonEmptyString.make(actionId);
+    const route =
+      capability === null
+        ? null
+        : {
+            capability: TrimmedNonEmptyString.make(capability),
+            ...(syncFromCoordinator ? { syncFromCoordinator } : {}),
+          };
+    const failure = (result: Parameters<typeof squashAtomCommandFailure>[0]) => ({
+      failure:
+        thrownErrorMessage(squashAtomCommandFailure(result)) ??
+        gt`Could not change the remote check.`,
+    });
+    if (scriptRelPath !== undefined && route) {
+      const registered = await registerFleetCheck(registry, environmentId, {
+        projectId,
+        actionId: id,
+        scriptRelPath: TrimmedNonEmptyString.make(scriptRelPath),
+        route,
+      }).finally(refreshFleet);
+      return registered._tag === "Success" ? { overriddenBySetting: false } : failure(registered);
     }
-    throw new Error("Failed to enroll worker.");
+    const routed = await setFleetCheckRoute(registry, environmentId, {
+      projectId,
+      actionId: id,
+      route,
+    }).finally(refreshFleet);
+    return routed._tag === "Success"
+      ? { overriddenBySetting: routed.value.overriddenBySetting }
+      : failure(routed);
+  };
+
+  const handleEnrollWorker = async (input: FactoryFleetEnrollWorkerInput) => {
+    const result = await enrollFleetWorker(registry, environmentId, {
+      ...input,
+      allowedProjectIds: [projectId],
+    }).finally(refreshFleet);
+    if (result._tag !== "Success") throw new Error("Failed to enroll worker.");
+    const { worker } = result.value;
+    if (
+      worker.allowedProjectIds?.length !== 1 ||
+      worker.allowedProjectIds[0] !== projectId ||
+      worker.status !== "active" ||
+      (input.workerId !== undefined && input.workerId !== worker.workerId) ||
+      worker.hostName !== input.hostName ||
+      worker.os !== input.os ||
+      worker.labels.dispatch !== input.labels?.dispatch ||
+      worker.capabilities.length !== input.capabilities.length ||
+      input.capabilities.some((tag) => !worker.capabilities.includes(tag)) ||
+      (input.isolationMode !== undefined && worker.isolationMode !== input.isolationMode) ||
+      worker.interactiveSlotsTotal !== input.interactiveSlotsTotal ||
+      worker.headlessSlotsTotal !== input.headlessSlotsTotal
+    ) {
+      throw new Error("Worker enrollment did not match the request.");
+    }
+    return result.value;
+  };
+
+  const handleReissueSetup = async (input: FactoryFleetReissueWorkerSetupInput) => {
+    const result = await reissueFleetWorkerSetup(registry, environmentId, input).finally(
+      refreshFleet,
+    );
+    if (result._tag !== "Success" || result.value.worker.workerId !== input.workerId)
+      throw new Error("Worker setup was not reissued.");
+    return result.value;
   };
 
   const handleUpdateLabels = async (input: FactoryFleetUpdateLabelsInput) => {
-    await updateFleetWorkerLabels(registry, environmentId, input).finally(refreshFleet);
+    const result = await updateFleetWorkerLabels(registry, environmentId, input).finally(
+      refreshFleet,
+    );
+    if (result._tag !== "Success" || result.value.worker.workerId !== input.workerId)
+      throw new Error("Fleet change was not confirmed.");
+    const saved = result.value.worker.labels;
+    if (
+      Object.keys(saved).length !== Object.keys(input.labels).length ||
+      Object.entries(input.labels).some(([key, value]) => saved[key] !== value)
+    )
+      throw new Error("Worker labels were not confirmed.");
   };
 
   const handleDrainWorker = async (input: FactoryFleetDrainWorkerInput) => {
-    await drainFleetWorker(registry, environmentId, input).finally(refreshFleet);
+    const result = await drainFleetWorker(registry, environmentId, input).finally(refreshFleet);
+    if (
+      result._tag !== "Success" ||
+      result.value.worker.workerId !== input.workerId ||
+      result.value.worker.status !== "draining"
+    )
+      throw new Error("Fleet change was not confirmed.");
+  };
+
+  const handleResumeWorker = async (input: FactoryFleetResumeWorkerInput) => {
+    const result = await resumeFleetWorker(registry, environmentId, input).finally(refreshFleet);
+    if (
+      result._tag !== "Success" ||
+      result.value.worker.workerId !== input.workerId ||
+      result.value.worker.status !== "active"
+    )
+      throw new Error("Fleet change was not confirmed.");
   };
 
   const handleRevokeWorker = async (input: FactoryFleetRevokeWorkerInput) => {
-    await revokeFleetWorker(registry, environmentId, input).finally(refreshFleet);
+    const result = await revokeFleetWorker(registry, environmentId, input).finally(refreshFleet);
+    if (
+      result._tag !== "Success" ||
+      result.value.worker.workerId !== input.workerId ||
+      result.value.worker.status !== "revoked" ||
+      !result.value.wipeRequested
+    )
+      throw new Error("Fleet change was not confirmed.");
   };
 
   return (
@@ -146,29 +393,96 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
       aria-label={gt`Machine fleet and placement panels`}
       className="mb-2 space-y-2"
     >
-      {placement !== null ? <PlacementBadge placement={placement} /> : null}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        {expired && !unavailable ? (
+          <span role="status">{gt`Fleet snapshot is over a minute old. Refresh before making changes.`}</span>
+        ) : unavailable || partial ? (
+          <span role="alert">
+            {unavailable
+              ? gt`Worker data or permissions unavailable. Refresh before making changes.`
+              : gt`Some fleet details are unavailable. Refresh to retry.`}
+          </span>
+        ) : (
+          <span>
+            {workersQuery.dataUpdatedAt
+              ? gt`Fleet snapshot · ${formatFullTimestamp(new Date(workersQuery.dataUpdatedAt).toISOString(), timestampFormat)}`
+              : gt`Loading fleet…`}
+          </span>
+        )}
+        <Button size="compact" variant="outline" disabled={refreshing} onClick={refreshFleet}>
+          {refreshing ? gt`Refreshing…` : gt`Refresh fleet`}
+        </Button>
+      </div>
+      {!unavailable &&
+      !expired &&
+      !placementExpired &&
+      principal &&
+      placementQuery.error === null &&
+      placement !== null ? (
+        <PlacementBadge placement={placement} />
+      ) : null}
 
-      {workers.length > 0 || schedulerState !== null || checkpoints.length > 0 ? (
+      {!unavailable && principal && workersQuery.data !== null ? (
         <FleetStatusPanel
+          collapseDetails={!requestId && canManageFleet}
+          canManageFleet={canManageFleet}
+          timestampFormat={timestampFormat}
           workers={workers}
-          schedulerState={schedulerState}
-          leases={leases}
-          checkpoints={checkpoints}
+          schedulerState={liveScheduler}
+          expired={expired}
+          serverOffsetMs={serverOffsetMs}
+          snapshotAtMs={workersQuery.dataUpdatedAt}
+          {...(leasesQuery.data && !leasesQuery.error && !leasesExpired ? { leases } : {})}
+          checkpoints={checkpointsQuery.error === null ? checkpoints : []}
         />
       ) : null}
 
-      <WorkerAdminDrawer
-        workers={workers}
-        canManageFleet={canManageFleet}
-        {...(canManageFleet
-          ? {
-              onEnrollWorker: handleEnrollWorker,
-              onUpdateLabels: handleUpdateLabels,
-              onDrainWorker: handleDrainWorker,
-              onRevokeWorker: handleRevokeWorker,
-            }
-          : {})}
-      />
+      {canManageFleet ? (
+        <WorkerAdminDrawer
+          defaultOpen={!requestId}
+          environmentId={environmentId}
+          coordinatorUrl={coordinatorUrl}
+          coordinatorOs={coordinatorOs}
+          checkSetup={workersQuery.data?.checkSetup}
+          held={workersQuery.data?.health?.held}
+          repositoryConfirmed={workersQuery.data?.repositoryConfirmed}
+          localWorkerScript={workersQuery.data?.localWorkerScript}
+          projectCheckLeases={liveScheduler?.projectCheckLeases}
+          repository={project?.workspaceRoot}
+          key={drawerKey}
+          onOpenChange={(open) => {
+            if (!requestId) return;
+            setWatchingDrawer(open ? drawerKey : null);
+            if (open && (expired || partial)) refreshFleet();
+          }}
+          projectId={projectId}
+          refreshing={refreshing || expired}
+          expired={expired}
+          serverOffsetMs={serverOffsetMs}
+          snapshotAtMs={workersQuery.dataUpdatedAt}
+          workers={workers.filter(
+            (worker) =>
+              principal?.globalOperator ||
+              (workersQuery.data?.manageableWorkerIds?.includes(worker.workerId) !== false &&
+                worker.allowedProjectIds?.length &&
+                worker.allowedProjectIds.every((id) => principalCanManageFleet(principal, id))),
+          )}
+          canManageFleet
+          onEnrollWorker={handleEnrollWorker}
+          onReissueSetup={handleReissueSetup}
+          onUpdateLabels={handleUpdateLabels}
+          onDrainWorker={handleDrainWorker}
+          onResumeWorker={handleResumeWorker}
+          onRevokeWorker={handleRevokeWorker}
+          {...(principal?.globalOperator
+            ? {
+                onRegisterCheck: handleRegisterCheck,
+                onRemoveCheck: handleRemoveCheck,
+                onRouteCheck: handleRouteCheck,
+              }
+            : {})}
+        />
+      ) : null}
     </div>
   );
 }

@@ -71,6 +71,7 @@ export type DispatchError =
   | FactoryDrainControl.FactoryDrainControlError;
 
 const OutboundFence = Schema.Struct({
+  attemptIntentRevision: Schema.optionalKey(FactoryIntentRevision),
   leaseFence: FactoryLeaseFence,
   emitterId: FactoryEmitterId,
   emitterEpoch: FactoryEmitterEpoch,
@@ -100,6 +101,7 @@ export interface OutboundEffectRequest {
 export interface OutboundEffectRecord {
   readonly effectKey: SteeringEffectKey;
   readonly effectType: string;
+  readonly payload: string;
   readonly requestId: FactoryRequestId;
   readonly stepId: FactoryStepId;
   readonly attemptId: FactoryAttemptId;
@@ -171,6 +173,7 @@ export class OutboundDispatcher extends Context.Service<
     readonly markInterruptedAmbiguous: () => Effect.Effect<number, DispatchError>;
     readonly reconcile: (
       effectKey: SteeringEffectKey,
+      mayReclaim?: Effect.Effect<boolean>,
     ) => Effect.Effect<OutboundReconcileOutcome, DispatchError>;
     /**
      * B1-18, after a lift: each request refused under freeze, in arrival order, claimed again
@@ -222,7 +225,13 @@ interface EffectRow {
   readonly readback_confirmed_at: string | null;
 }
 
-const fenceJson = Schema.fromJsonString(OutboundFence);
+// Frozen rows predate readback keys and have no separate readback column.
+const fenceJson = Schema.fromJsonString(
+  Schema.Struct({
+    ...OutboundFence.fields,
+    readbackKey: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  }),
+);
 const encodeFenceJson = Schema.encodeSync(fenceJson);
 const decodeFenceJson = Schema.decodeSync(fenceJson);
 
@@ -237,15 +246,19 @@ interface FrozenRow {
   readonly payload_json: string;
 }
 
-const requestOf = (row: FrozenRow): OutboundEffectRequest => ({
-  effectKey: SteeringEffectKey.make(row.effect_key),
-  effectType: row.effect_type,
-  requestId: FactoryRequestId.make(row.request_id),
-  stepId: FactoryStepId.make(row.step_id),
-  attemptId: FactoryAttemptId.make(row.attempt_id),
-  fence: decodeFenceJson(row.fence_json),
-  payload: row.payload_json,
-});
+const requestOf = (row: FrozenRow): OutboundEffectRequest => {
+  const { readbackKey, ...fence } = decodeFenceJson(row.fence_json);
+  return {
+    effectKey: SteeringEffectKey.make(row.effect_key),
+    effectType: row.effect_type,
+    requestId: FactoryRequestId.make(row.request_id),
+    stepId: FactoryStepId.make(row.step_id),
+    attemptId: FactoryAttemptId.make(row.attempt_id),
+    fence,
+    readbackKey: readbackKey ?? null,
+    payload: row.payload_json,
+  };
+};
 
 const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
   readonly sendTimeoutMs: number;
@@ -313,6 +326,7 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
   const recordOf = (row: EffectRow): OutboundEffectRecord => ({
     effectKey: SteeringEffectKey.make(row.effect_key),
     effectType: row.effect_type,
+    payload: row.payload_json,
     requestId: FactoryRequestId.make(row.request_id),
     stepId: FactoryStepId.make(row.step_id),
     attemptId: FactoryAttemptId.make(row.attempt_id),
@@ -362,6 +376,12 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
       return { refusal: "attempt_mismatch", intentRevision: 0 } as const;
     }
     const intentRevision = input.intentRevision ?? binding.intentRevision;
+    if (
+      input.fence?.attemptIntentRevision !== undefined &&
+      input.fence.attemptIntentRevision !== intentRevision
+    ) {
+      return { refusal: "stale_intent", intentRevision } as const;
+    }
     const recoveryGuard = Option.orElse(
       yield* Effect.serviceOption(ReadOnlyRecoveryGuardPort),
       () => constructedRecoveryGuard,
@@ -424,7 +444,8 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
     }
     const held = yield* sql`
       SELECT 1 AS held FROM factory_steering_holds
-      WHERE request_id = ${input.requestId} AND step_id = ${input.stepId} AND state = 'held'
+      WHERE request_id = ${input.requestId} AND state = 'held'
+        AND (step_id = ${input.stepId} OR ${input.effectType ?? ""} = 'preview.web')
       LIMIT 1
     `;
     if (held.length > 0) return { refusal: "hold_active", intentRevision } as const;
@@ -541,7 +562,7 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
         refused_at
       ) VALUES (
         ${request.effectKey}, ${request.effectType}, ${request.requestId}, ${request.stepId},
-        ${request.attemptId}, ${encodeFenceJson(request.fence)}, ${request.payload}, ${now}
+        ${request.attemptId}, ${encodeFenceJson({ ...request.fence, readbackKey: request.readbackKey ?? null })}, ${request.payload}, ${now}
       )
       ON CONFLICT (effect_key) DO NOTHING
       RETURNING effect_key
@@ -888,7 +909,7 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
 
   const reconcile: OutboundDispatcher["Service"]["reconcile"] = Effect.fn(
     "OutboundDispatcher.reconcile",
-  )(function* (effectKey) {
+  )(function* (effectKey, mayReclaim) {
     const row = yield* store(readEffect(effectKey));
     if (row === undefined || row.state !== "ambiguous") {
       return { _tag: "NotAmbiguous", state: row?.state ?? null } as const;
@@ -910,10 +931,12 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
             ? ({ _tag: "Reconciled", outcome: "sent" } as const)
             : ({ _tag: "StillAmbiguous" } as const);
         case "NotSent":
+          if (mayReclaim && !(yield* mayReclaim)) return { _tag: "StillAmbiguous" } as const;
           return yield* reclaim(row, "readback");
       }
     }
     if (capabilities?.idempotent === true && row.idempotent_retry !== "rejected") {
+      if (mayReclaim && !(yield* mayReclaim)) return { _tag: "StillAmbiguous" } as const;
       return yield* reclaim(row, "idempotency");
     }
     return { _tag: "NeedsPerson", refusal: null } as const;
@@ -926,8 +949,7 @@ const makeWith = Effect.fn("OutboundDispatcher.make")(function* (options: {
         return yield* new OutboundResolveRefused({ effectKey, reason: "not_found" });
       const requestId = FactoryRequestId.make(row.request_id);
       const pm = yield* coordinator.requestPm(requestId);
-      const owner = yield* coordinator.projectOwner(requestId);
-      if (actor !== pm && actor !== owner) {
+      if (actor !== pm && !(yield* coordinator.isProjectOwner(requestId, actor))) {
         return yield* new OutboundResolveRefused({ effectKey, reason: "not_permitted" });
       }
       if (row.state !== "ambiguous") return { resolved: false };

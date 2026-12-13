@@ -1,3 +1,4 @@
+import "../../index.css";
 import {
   CommandId,
   EnvironmentId,
@@ -11,7 +12,7 @@ import {
   type SteeringStopHoldView,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
 import type { FactoryComposerConnection } from "./FactoryComposerSlot";
@@ -112,7 +113,15 @@ it("says Stop sent while a run is live and Stopped once none is, and lets the st
       "Stop sent at t5: the factory asked the run to stop. Corrections to this step are held",
     );
   await userEvent.click(live.getByRole("button", { name: "Let this step run again" }));
+  expect(releaseStop).not.toHaveBeenCalled();
+  await userEvent.click(page.getByRole("button", { name: "Keep Stop" }));
+  expect(releaseStop).not.toHaveBeenCalled();
+  await userEvent.click(live.getByRole("button", { name: "Let this step run again" }));
+  await userEvent.click(page.getByRole("button", { name: "Release Stop" }));
   expect(releaseStop).toHaveBeenCalledWith(stopId);
+  await expect
+    .element(live.getByRole("button", { name: "Let this step run again" }))
+    .toBeDisabled();
   await live.unmount();
 
   await using stopped = await render(
@@ -123,6 +132,22 @@ it("says Stop sent while a run is live and Stopped once none is, and lets the st
     .toHaveTextContent(
       "Stopped. The Stop was sent at t5; it stays stopped until it is releasedThe agent had no turn open when the Stop arrived",
     );
+});
+
+it("lets the original author escalate a failed hold after losing release access", async () => {
+  const escalate = vi.fn(async () => {});
+  const original = connection([hold({ state: "not_holding", canEscalate: true })], { escalate });
+  await using screen = await render(
+    <FactoryStopHolds
+      {...ids}
+      connection={{ ...original, snapshot: { ...original.snapshot, canStop: false } }}
+    />,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Let this step run again" }))
+    .not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Escalate to the project owner" }));
+  expect(escalate).toHaveBeenCalledWith(stopId);
 });
 
 it("offers Escalate for a Stop that is not holding, once, and names the factory's own stops", async () => {
@@ -234,6 +259,15 @@ it("lists a parked correction with Send it anyway and Withdraw it under the stoc
     return { type: "unknown" as const };
   });
   const withdraw = vi.fn(async () => {});
+  await using other = await render(
+    <FactoryStopHolds
+      {...ids}
+      requestId={requestId}
+      connection={connection([hold()], { send, withdraw }, SteeringAuthorId.make("another-pm"))}
+    />,
+  );
+  await expect.element(other.getByTestId("factory-parked-send").first()).not.toBeInTheDocument();
+  await other.unmount();
   await using screen = await render(
     <FactoryStopHolds
       {...ids}
@@ -342,6 +376,26 @@ it("settles a parked Send from the server's record and offers Withdraw on its st
       "To iOS build: Use the red iconBlocked, not sent: the step is stoppedWithdraw",
     );
   await expect.element(screen.getByTestId("factory-parked-send")).not.toBeInTheDocument();
+  await screen.rerender(
+    <FactoryStopHolds
+      {...ids}
+      requestId={requestId}
+      connection={{
+        ...settled,
+        snapshot: {
+          ...settled.snapshot,
+          stopHolds: [
+            hold({ state: "released", released: { by: pm, sendCommandId: null, atMs: 7 } }),
+          ],
+        },
+      }}
+    />,
+  );
+  await expect
+    .element(screen.getByTestId("factory-blocked-send"))
+    .toHaveTextContent(
+      "To iOS build: Use the red iconThe step was stopped. This correction was blocked and will not be sent automatically.Withdraw",
+    );
   await userEvent.click(screen.getByRole("button", { name: "Withdraw", exact: true }));
   // Fable 04:56 UTC: a correction the server holds is withdrawn on the server, never only here.
   expect(withdraw).toHaveBeenCalledWith(commandId);
@@ -372,7 +426,7 @@ it("lists a Stop that did not take and sends Stop again as a new Stop", async ()
   const calls: Array<Parameters<FactoryComposerConnection["transport"]["stop"]>[0]> = [];
   const stop = vi.fn(async (call: (typeof calls)[number]) => {
     calls.push(call);
-    return "delivered" as const;
+    return calls.length === 2 ? ("delivered" as const) : ("unanswered" as const);
   });
   await using screen = await render(
     <FactoryStopHolds {...ids} connection={connection([], { stop }, pm, [failedStop])} />,
@@ -386,6 +440,20 @@ it("lists a Stop that did not take and sends Stop again as a new Stop", async ()
   await vi.waitFor(() => expect(calls).toHaveLength(1));
   expect(calls[0]).toMatchObject({ requestId: ids.requestId, stepId: failedStop.stepId });
   expect(calls[0]?.commandId).not.toBe(failedStop.commandId);
+  await userEvent.click(screen.getByRole("button", { name: "Stop again" }));
+  expect(calls[1]).toEqual(calls[0]);
+  await userEvent.click(screen.getByRole("button", { name: "Stop again" }));
+  expect(calls).toHaveLength(3);
+  expect(calls[2]?.commandId).not.toBe(calls[1]?.commandId);
+  await screen.rerender(
+    <FactoryStopHolds
+      {...ids}
+      connection={connection([], { stop }, SteeringAuthorId.make("pm:bob"), [failedStop])}
+    />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Stop again" }));
+  expect(calls).toHaveLength(4);
+  expect(calls[3]?.commandId).not.toBe(calls[2]?.commandId);
   await screen.unmount();
 
   await using viewer = await render(
@@ -453,6 +521,44 @@ const stepStoppedRecord = (sent: SteeringSend) => ({
     withdrawnTooLate: false,
   },
   confirmation: null,
+});
+
+it("keeps an expired tool wait visible under the stock composer until it is resolved", async () => {
+  const requestId = FactoryRequestId.make("request-strip-expired");
+  const { sends } = parkAttempted(requestId, ["command:expired"]);
+  const sent = sends[0];
+  if (!sent) throw new Error("nothing parked");
+  const record = stepStoppedRecord(sent);
+  const base = connection([]);
+  const strip = (deliveryState: "blocked" | "withdrawn") => (
+    <FactoryStopHolds
+      {...ids}
+      requestId={requestId}
+      connection={{
+        ...base,
+        snapshot: {
+          ...base.snapshot,
+          records: [
+            {
+              ...record,
+              receipt: { ...record.receipt, deliveryState, stopRelease: null },
+              status: { ...record.status, blockedReason: "tool_wait_deadline" },
+            },
+          ],
+        },
+      }}
+    />
+  );
+  await using screen = await render(strip("blocked"));
+  const region = screen.getByRole("region", { name: "Blocked corrections" });
+  await expect
+    .element(region)
+    .toHaveTextContent(
+      "Blocked correctionsTo iOS build: Use the red icon (command:expired)Not sent. The wait for a running tool expired. Review the step before sending this correction again.",
+    );
+  await expect.element(region.getByRole("button")).not.toBeInTheDocument();
+  await screen.rerender(strip("withdrawn"));
+  await expect.element(region).not.toBeInTheDocument();
 });
 
 // Fable 05:00 UTC (F3/F4), test (i): an attempted Send whose reply was lost, before its record
@@ -730,4 +836,75 @@ it("leaves caught corrections to the factory composer while a factory run is act
   await screen.rerender(strip(true));
   await expect.element(screen.getByTestId("factory-stop-hold")).toBeVisible();
   await expect.element(screen.getByTestId("factory-caught-send")).not.toBeInTheDocument();
+});
+
+it("discards release consent on a replacement Stop and keeps a factory freeze visible after release", async () => {
+  const releaseStop = vi.fn(async () => "released" as const);
+  const newer = CommandId.make("stop:replacement");
+  const strip = (holds: SteeringStopHoldView[], controlMode: "drain" | "freeze" = "freeze") => {
+    const base = connection(holds, { releaseStop });
+    return (
+      <FactoryStopHolds
+        {...ids}
+        connection={{
+          ...base,
+          snapshot: {
+            ...base.snapshot,
+            controlMode,
+            controlReason: "Release audit",
+            controlSetAtMs: 4,
+          },
+        }}
+      />
+    );
+  };
+  await using screen = await render(strip([hold()]));
+  expect(screen.getByRole("region").element().textContent).toContain("Release audit");
+  await userEvent.click(screen.getByRole("button", { name: "Review step release" }));
+  expect(page.getByRole("alertdialog").element().textContent).toContain("Factory frozen");
+  await screen.rerender(strip([hold({ commandId: newer })]));
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  expect(releaseStop).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Review step release" }));
+  await userEvent.click(page.getByRole("button", { name: "Release Stop" }));
+  expect(releaseStop).toHaveBeenCalledExactlyOnceWith(newer);
+  await screen.rerender(
+    strip([
+      hold({
+        commandId: newer,
+        state: "released",
+        released: { by: pm, sendCommandId: null, atMs: 7 },
+      }),
+    ]),
+  );
+  expect(screen.getByTestId("factory-stop-hold").element().textContent).toContain(
+    "New turns still wait",
+  );
+  await screen.rerender(strip([], "drain"));
+  expect(screen.getByRole("region", { name: "Factory controls" }).element().textContent).toContain(
+    "Existing requests can continue",
+  );
+});
+
+it("says a global operator lifts a freeze, not the project owner", async () => {
+  const base = connection([]);
+  await using screen = await render(
+    <FactoryStopHolds
+      {...ids}
+      connection={{
+        ...base,
+        snapshot: {
+          ...base.snapshot,
+          controlMode: "freeze",
+          controlReason: "Bad deploy",
+          controlSetAtMs: 4,
+        },
+      }}
+    />,
+  );
+  const text = screen.getByRole("region", { name: "Factory controls" }).element().textContent;
+  expect(text).toContain(
+    "New turns wait until a global operator lifts the freeze, or the environment owner where project roles are off.",
+  );
+  expect(text).not.toContain("project owner");
 });

@@ -1,6 +1,4 @@
 import { RegistryContext } from "@effect/atom-react";
-import type { FactoryActivityClientState } from "@t3tools/client-runtime/state/factory-activity";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentId,
   FactoryRequestId,
@@ -8,11 +6,13 @@ import type {
   ThreadId,
   VerificationArtifact,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import { useGT } from "gt-react";
 import { useContext, useState } from "react";
 
-import { useComposerDraftStore } from "../../composerDraftStore";
+import { Button } from "../../components/ui/button";
 import { useEnvironmentQuery } from "../../state/query";
-import { factoryActivityEnvironment } from "../activity/state";
+import { useFactoryRequestActivity } from "../activity/FactoryActivityPanel";
 import {
   AnnotateScreenshotModal,
   type EarlierScreenshotAnnotation,
@@ -78,6 +78,7 @@ interface ScreenshotAnnotatorHostProps {
 }
 
 function ScreenshotAnnotatorHost(props: ScreenshotAnnotatorHostProps) {
+  const gt = useGT();
   const registry = useContext(RegistryContext);
   const { environmentId, projectId, requestId, userId, artifact, onClose } = props;
 
@@ -88,12 +89,20 @@ function ScreenshotAnnotatorHost(props: ScreenshotAnnotatorHostProps) {
     }),
   );
 
+  const { criterionId, intentRevision } = artifact.binding;
+  // The starter appends the revision to its visible-check ID when a mark revises the request.
+  const starter = /^visible:(.+):(\d+)$/.exec(criterionId);
   const earlierAnnotations: ReadonlyArray<EarlierScreenshotAnnotation> = (
-    annotationsQuery.data?.annotations ?? []
+    annotationsQuery.error ? [] : (annotationsQuery.data?.annotations ?? [])
   )
     .filter(
       (ann) =>
-        ann.artifactId === artifact.artifactId || ann.criterionId === artifact.binding.criterionId,
+        ann.projectId === projectId &&
+        ann.requestId === requestId &&
+        ann.intentRevision <= intentRevision &&
+        (ann.criterionId === criterionId ||
+          (starter?.[2] === String(intentRevision) &&
+            ann.criterionId === `visible:${starter[1]}:${ann.intentRevision}`)),
     )
     .map((ann) => ({
       annotationId: ann.annotationId,
@@ -112,7 +121,7 @@ function ScreenshotAnnotatorHost(props: ScreenshotAnnotatorHostProps) {
     }));
 
   const handleSubmit = async (payload: ScreenshotAnnotationSubmissionPayload) => {
-    await submitFactoryScreenshotAnnotations(registry, environmentId, {
+    const result = await submitFactoryScreenshotAnnotations(registry, environmentId, {
       projectId,
       requestId,
       artifactId: payload.artifactId,
@@ -133,6 +142,9 @@ function ScreenshotAnnotatorHost(props: ScreenshotAnnotatorHostProps) {
       })),
       ...(payload.note.length > 0 ? { note: payload.note } : {}),
     });
+    if (!AsyncResult.isSuccess(result)) {
+      throw new Error(gt`Failed to submit screenshot annotations.`);
+    }
     annotationsQuery.refresh();
   };
 
@@ -163,26 +175,33 @@ function ScreenshotAnnotatorHost(props: ScreenshotAnnotatorHostProps) {
  */
 export function FactoryB2Slot(props: FactoryB2SlotProps) {
   const { environmentId, requestId, activeThreadId, projectId, composerConnection } = props;
-  const setPrompt = useComposerDraftStore((state) => state.setPrompt);
-  const [annotatingArtifact, setAnnotatingArtifact] = useState<VerificationArtifact | null>(null);
+  const gt = useGT();
+  const [reviewRequest, setReviewRequest] = useState<FactoryRequestId | null>(null);
+  const reviewOpen = reviewRequest === requestId && projectId !== undefined;
 
   // Shared query atom with `FactoryActivityPanel`: zero extra network calls on non-factory threads.
-  const { data: activity } = useEnvironmentQuery<FactoryActivityClientState, unknown>(
-    factoryActivityEnvironment.activity({
-      environmentId,
-      input: { requestId },
-    }),
-  );
+  const { data: activity } = useFactoryRequestActivity({
+    environmentId,
+    requestId,
+    waitForBinding: true,
+  });
 
   const hasActivity = activity !== null && activity.projection.cursor > 0;
-  if (!hasActivity && !hasFactoryComposerActivity(composerConnection)) {
-    return null;
+  const toggle =
+    projectId !== undefined ? (
+      <Button
+        size="compact"
+        variant="outline"
+        aria-expanded={reviewOpen}
+        data-testid="factory-review-build"
+        onClick={() => setReviewRequest(reviewOpen ? null : requestId)}
+      >{gt`Review build`}</Button>
+    ) : null;
+  if (!reviewOpen && !hasActivity && !hasFactoryComposerActivity(composerConnection)) {
+    return toggle;
   }
 
-  const handleRequestRevision = (context: PreviewRevisionContext) => {
-    const target = scopeThreadRef(environmentId, activeThreadId);
-    const prompt = `Revision for ${context.artifactKind} (${context.artifactIdentity}, head ${context.testedHead}, intent rev ${context.intentRevision}): `;
-    setPrompt(target, prompt);
+  const handleRequestRevision = (context: PreviewRevisionContext, prompt: string) => {
     if (typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent("factory:b2:request-revision", {
@@ -193,16 +212,12 @@ export function FactoryB2Slot(props: FactoryB2SlotProps) {
     focusComposerInput();
   };
 
-  const userId =
-    composerConnection !== null &&
-    composerConnection !== "checking" &&
-    composerConnection.author !== null
-      ? composerConnection.author
-      : "anonymous";
-
   return (
     <>
+      {toggle}
       <FactoryB2Panels
+        key={requestId}
+        reviewOpen={reviewOpen}
         environmentId={environmentId}
         requestId={requestId}
         activeThreadId={activeThreadId}
@@ -211,21 +226,19 @@ export function FactoryB2Slot(props: FactoryB2SlotProps) {
         onRequestRevision={handleRequestRevision}
         {...(projectId !== undefined
           ? {
-              onAnnotateScreenshot: (artifact: VerificationArtifact) =>
-                setAnnotatingArtifact(artifact),
+              renderScreenshotAnnotator: (artifact, userId, onClose) => (
+                <ScreenshotAnnotatorHost
+                  environmentId={environmentId}
+                  projectId={projectId}
+                  requestId={requestId}
+                  userId={userId}
+                  artifact={artifact}
+                  onClose={onClose}
+                />
+              ),
             }
           : {})}
       />
-      {annotatingArtifact !== null && projectId !== undefined ? (
-        <ScreenshotAnnotatorHost
-          environmentId={environmentId}
-          projectId={projectId}
-          requestId={requestId}
-          userId={userId}
-          artifact={annotatingArtifact}
-          onClose={() => setAnnotatingArtifact(null)}
-        />
-      ) : null}
     </>
   );
 }

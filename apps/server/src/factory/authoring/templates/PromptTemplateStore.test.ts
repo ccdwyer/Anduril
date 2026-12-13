@@ -1,4 +1,7 @@
 import {
+  CanaryRolloutId,
+  ProposalId,
+  Sha256Hex,
   FactoryRunId,
   type ManagedPromptTemplateId,
   ProjectId,
@@ -9,8 +12,11 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.ts";
+import { makeFakeFPorts } from "../../f/fakes/FakeFPorts.ts";
+import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
 import { runAuthoringMigrations } from "../registry/AuthoringMigrations.ts";
 import {
   layer as promptTemplateStoreLayer,
@@ -99,14 +105,23 @@ describe("PromptTemplateStore (D-2)", () => {
         assert.strictEqual(activePins[0]!.version, 2);
         assert.strictEqual(activePins[0]!.contentSha256, builderV2Initial.contentSha256);
 
-        // Re-pinning the same runId is idempotent and never overwrites launch pins
-        const repinned = yield* store.pinForRun({
-          runId,
-          projectId: PROJECT_A,
-          templateVersions: [{ templateId: "builder", version: 4 }],
-        });
-        assert.strictEqual(repinned[0]!.version, 2);
-        assert.strictEqual(repinned[0]!.contentSha256, builderV2Initial.contentSha256);
+        const templateVersions = pins.map(({ templateId, version }) => ({ templateId, version }));
+        assert.deepStrictEqual(
+          yield* store.pinForRun({ runId, projectId: PROJECT_A, templateVersions }),
+          pins,
+        );
+        for (const input of [
+          { projectId: PROJECT_B, templateVersions },
+          { projectId: PROJECT_A, templateVersions: templateVersions.slice(1) },
+          {
+            projectId: PROJECT_A,
+            templateVersions: templateVersions.map((spec) => ({ ...spec, version: 1 })),
+          },
+        ]) {
+          const error = yield* Effect.flip(store.pinForRun({ runId, ...input }));
+          assert.strictEqual(error.reason, "version_conflict");
+        }
+        assert.deepStrictEqual(yield* store.getRunPins(runId), pins);
 
         // Uncustomized project can pin built-in immutable v1 templates cleanly
         const builtInRunId = FactoryRunId.make("run-builtin-b");
@@ -159,6 +174,121 @@ describe("PromptTemplateStore (D-2)", () => {
           })(),
         ),
       ),
+  );
+
+  it.effect(
+    "rejects malformed variables without echoing text and rolls back all pins on digest drift",
+    () =>
+      Effect.gen(function* () {
+        yield* runAuthoringMigrations();
+        const store = yield* PromptTemplateStorePort;
+        const sql = yield* SqlClient.SqlClient;
+        const input = { projectId: PROJECT_A, templateId: "reviewer", authorId: ADMIN } as const;
+        for (const body of [
+          "{{private text}}",
+          "{{unclosed",
+          "{{}}",
+          "{{constructor}}",
+          "{{{name}}}",
+        ]) {
+          const error = yield* Effect.flip(store.createVersion({ ...input, body }));
+          assert.strictEqual(error.reason, "invalid_input");
+          assert.notInclude(error.message, body);
+        }
+        const record = yield* store.createVersion({
+          ...input,
+          body: 'Review {{custom_field}} and {"nested":{"x":1}}',
+        });
+        assert.strictEqual(record.version, 2);
+        const request = {
+          runId: FactoryRunId.make("run-corrupt"),
+          projectId: PROJECT_A,
+          templateVersions: [
+            { templateId: "builder", version: 1 },
+            { templateId: "reviewer", version: 2 },
+          ],
+        } as const;
+        yield* sql`INSERT INTO factory_prompt_template_versions
+        (project_id, template_id, version, body, content_sha256, author_id, created_at_ms)
+        VALUES (${PROJECT_A}, 'reviewer', 3, 'changed', ${record.contentSha256}, ${ADMIN}, 1)`;
+        const exact = yield* Effect.flip(store.getVersion(PROJECT_A, "reviewer", 3));
+        assert.strictEqual(exact.reason, "version_conflict");
+        assert.notInclude(exact.message, "changed");
+        const latest = yield* Effect.flip(store.getLatestVersion(PROJECT_A, "reviewer"));
+        assert.strictEqual(latest.reason, "version_conflict");
+        const history = yield* Effect.flip(store.listVersions(PROJECT_A));
+        assert.strictEqual(history.reason, "version_conflict");
+        assert.deepStrictEqual(
+          yield* store.getVersion(PROJECT_A, "reviewer", 2),
+          Option.some(record),
+        );
+        const error = yield* Effect.flip(
+          store.pinForRun({
+            ...request,
+            templateVersions: [request.templateVersions[0], { templateId: "reviewer", version: 3 }],
+          }),
+        );
+        assert.strictEqual(error.reason, "version_conflict");
+        assert.deepStrictEqual(yield* store.getRunPins(request.runId), []);
+        for (const spec of request.templateVersions) {
+          yield* sql`INSERT INTO factory_prompt_run_pins
+          (run_id, project_id, template_id, version, content_sha256, pinned_at_ms)
+          VALUES (${request.runId}, ${PROJECT_A}, ${spec.templateId}, ${spec.version}, ${"0".repeat(64)}, 1)`;
+        }
+        assert.strictEqual(
+          (yield* Effect.flip(store.pinForRun(request))).reason,
+          "version_conflict",
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.provideMerge(
+            promptTemplateStoreLayer,
+            NodeSqliteClient.layer({ filename: ":memory:" }),
+          ),
+        ),
+      ),
+  );
+
+  it.effect("does not substitute latest for a missing or mismatched canary version", () =>
+    Effect.gen(function* () {
+      yield* runAuthoringMigrations();
+      const store = yield* PromptTemplateStorePort;
+      const saved = yield* store.createVersion({
+        projectId: PROJECT_A,
+        templateId: "builder",
+        body: "Review {{task}}",
+        authorId: ADMIN,
+      });
+      const fake = makeFakeFPorts().canaryOverride;
+      for (const version of [saved.version, 99]) {
+        const result = yield* Effect.flip(
+          store.getLatestVersion(PROJECT_A, "builder").pipe(
+            Effect.provideService(CanaryVersionOverridePort, {
+              ...fake,
+              resolveOverride: () =>
+                Effect.succeedSome({
+                  rolloutId: CanaryRolloutId.make("rollout-test"),
+                  proposalId: ProposalId.make("proposal-test"),
+                  canaryProjectId: PROJECT_A,
+                  targetKind: "prompt_template" as const,
+                  targetRef: "builder",
+                  status: "active" as const,
+                  version,
+                  contentSha256: Sha256Hex.make("0".repeat(64)),
+                }),
+            }),
+          ),
+        );
+        assert.strictEqual(result.reason, "version_conflict");
+      }
+    }).pipe(
+      Effect.provide(
+        Layer.provideMerge(
+          promptTemplateStoreLayer,
+          NodeSqliteClient.layer({ filename: ":memory:" }),
+        ),
+      ),
+    ),
   );
 
   it.effect("provides default PromptTemplateStore.layer", () =>

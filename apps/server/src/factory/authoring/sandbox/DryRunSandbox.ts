@@ -6,7 +6,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   DryRunId,
   type DryRunFakeEffectReceipt,
-  type DryRunReport,
+  DryRunReport,
   type DryRunStepTrace,
   FactoryAuthoringError,
 } from "@t3tools/contracts";
@@ -17,6 +17,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { canonicalDefinitionSha256 } from "../registry/CanonicalSerializer.ts";
+import { simulate } from "./Simulation.ts";
 import { DryRunSandboxPort, type ExecuteDryRunInput } from "../../d/ports/DryRunSandboxPort.ts";
 
 export const SANDBOX_EGRESS_BLOCKED_CODE = "ERR_FACTORY_SANDBOX_EGRESS_BLOCKED" as const;
@@ -123,79 +125,8 @@ for await (const chunk of process.stdin) {
   chunks.push(chunk);
 }
 const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-const { dryRunId, definition, sampleInput, simulatedEgressTargets } = payload;
-
-const inputContext =
-  sampleInput !== null && typeof sampleInput === "object" && !Array.isArray(sampleInput)
-    ? sampleInput
-    : {};
-const sampleInputKeys = Object.keys(inputContext).sort();
-
-const resolvePathValue = (obj, dotPath) => {
-  const parts = dotPath.split(".");
-  let cur = obj;
-  for (const part of parts) {
-    if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
-    if (!Object.prototype.hasOwnProperty.call(cur, part)) return undefined;
-    cur = cur[part];
-  }
-  return cur;
-};
-
-const parseAtom = (raw, ctx) => {
-  const t = raw.trim();
-  if (t === "true") return true;
-  if (t === "false") return false;
-  if (t === "null") return null;
-  if (/^-?\\d+(?:\\.\\d+)?$/.test(t)) return Number(t);
-  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
-    return t.slice(1, -1);
-  }
-  return resolvePathValue(ctx, t);
-};
-
-const evalConditionExpr = (expr, ctx) => {
-  if (typeof expr !== "string" || expr.trim().length === 0) return false;
-  const ops = ["===", "!==", "==", "!=", ">=", "<=", ">", "<"];
-  return expr.split("||").some((orPart) =>
-    orPart.split("&&").every((andPart) => {
-      let clause = andPart.trim();
-      let negate = false;
-      while (clause.startsWith("!") && !clause.startsWith("!=")) {
-        negate = !negate;
-        clause = clause.slice(1).trim();
-      }
-      let result = false;
-      let matchedOp = null;
-      let opIdx = -1;
-      for (const op of ops) {
-        const idx = clause.indexOf(op);
-        if (idx !== -1) {
-          matchedOp = op;
-          opIdx = idx;
-          break;
-        }
-      }
-      if (matchedOp !== null) {
-        const left = parseAtom(clause.slice(0, opIdx), ctx);
-        const right = parseAtom(clause.slice(opIdx + matchedOp.length), ctx);
-        switch (matchedOp) {
-          case "===": result = left === right; break;
-          case "!==": result = left !== right; break;
-          case "==": result = left == right; break;
-          case "!=": result = left != right; break;
-          case ">=": result = Number(left) >= Number(right); break;
-          case "<=": result = Number(left) <= Number(right); break;
-          case ">": result = Number(left) > Number(right); break;
-          case "<": result = Number(left) < Number(right); break;
-        }
-      } else {
-        result = Boolean(parseAtom(clause, ctx));
-      }
-      return negate ? !result : result;
-    }),
-  );
-};
+const { dryRunId, definition, simulation, simulatedEgressTargets } = payload;
+const routeFailure = simulation.error;
 
 // Verify synthetic environment isolation
 const envVerified =
@@ -211,74 +142,24 @@ const envVerified =
   process.env.GITHUB_TOKEN === undefined;
 
 const nodesById = new Map(definition.nodes.map((n) => [n.nodeId, n]));
-const outgoing = new Map();
-const outgoingEdges = new Map();
-for (const edge of definition.edges) {
-  const list = outgoing.get(edge.fromNodeId) ?? [];
-  list.push(edge.toNodeId);
-  outgoing.set(edge.fromNodeId, list);
-  const edgeList = outgoingEdges.get(edge.fromNodeId) ?? [];
-  edgeList.push(edge);
-  outgoingEdges.set(edge.fromNodeId, edgeList);
-}
-
 const stepTraces = [];
 const fakeEffectReceipts = [];
 let receiptSeq = 0;
 
-if (!nodesById.has(definition.entryNodeId)) {
-  process.stdout.write(JSON.stringify({
-    ok: false,
-    error: \`Entry node \${definition.entryNodeId} missing in dry run.\`,
-  }));
-  process.exit(0);
-}
-
-const visited = new Set();
-const queue = [definition.entryNodeId];
-
-while (queue.length > 0) {
-  const nodeId = queue.shift();
-  if (visited.has(nodeId)) continue;
-  visited.add(nodeId);
-  const node = nodesById.get(nodeId);
-  if (!node) continue;
-
-  let nextTargets = outgoing.get(nodeId) ?? [];
-  let branchDetail = "";
-  if (node.kind === "branch") {
-    const condMatched = evalConditionExpr(node.conditionExpr, inputContext);
-    const edges = outgoingEdges.get(nodeId) ?? [];
-    const matchedEdges = edges.filter((e) =>
-      typeof e.conditionLabel === "string" && e.conditionLabel.trim().length > 0
-        ? evalConditionExpr(e.conditionLabel, inputContext)
-        : condMatched,
-    );
-    if (matchedEdges.length > 0) {
-      nextTargets = matchedEdges.map((e) => e.toNodeId);
-      branchDetail = \` (condition=\${String(condMatched)}, route=\${nextTargets.join(",")})\`;
-    } else if (node.defaultEdgeTarget) {
-      nextTargets = [node.defaultEdgeTarget];
-      branchDetail = \` (condition=\${String(condMatched)}, defaultEdgeTarget=\${node.defaultEdgeTarget})\`;
-    } else {
-      nextTargets = [];
-      branchDetail = \` (condition=\${String(condMatched)}, no matching route)\`;
-    }
-  }
-
-  const inputSuffix =
-    sampleInputKeys.length > 0 ? \` [sampleInputKeys=\${sampleInputKeys.join(",")}]\` : "";
-
+for (const visit of simulation.visits) {
+  const node = nodesById.get(visit.nodeId);
+  const branchDetail = visit.detail ? " (" + visit.detail + ")" : "";
   const trace = {
     seq: stepTraces.length + 1,
     nodeId: node.nodeId,
     nodeKind: node.kind,
-    status: "completed",
-    durationMs: 4,
-    summary: \`Isolated sandbox dry-run of \${node.kind} node "\${node.label}" with synthetic fake bindings\${branchDetail}\${inputSuffix}.\`,
-    ...(node.budget ? { budgetUsed: { turns: 1, durationMs: 4, costUsd: 0 } } : {}),
+    status: visit.error ? "failed" : "completed",
+    durationMs: 0,
+    summary: visit.error ?? \`Simulated \${node.kind} node "\${node.label}"\${branchDetail}.\`,
   };
   stepTraces.push(trace);
+  // An all-policy fanout may still have successful siblings after a failed visit.
+  if (visit.error) continue;
 
   if (node.kind === "trusted_action") {
     fakeEffectReceipts.push({
@@ -287,7 +168,7 @@ while (queue.length > 0) {
       effectKind: "fake_trusted_action",
       target: \`\${node.trustedAction.actionId}@\${node.trustedAction.version}\`,
       blockedExternalEgress: false,
-      summary: \`Intercepted trusted_action \${node.trustedAction.actionId} with fake credential \${process.env.FACTORY_FAKE_SIGNING_KEY}.\`,
+      summary: \`Intercepted trusted_action \${node.trustedAction.actionId} with a simulated signing key.\`,
     });
   } else if (node.kind === "call") {
     fakeEffectReceipts.push({
@@ -318,11 +199,6 @@ while (queue.length > 0) {
     });
   }
 
-  for (const next of nextTargets) {
-    if (!visited.has(next)) {
-      queue.push(next);
-    }
-  }
 }
 
 // Active egress-guard verification: attempt REAL fetch() + http.request() against every simulated egress target
@@ -435,12 +311,12 @@ const sandboxIsolationVerified = envVerified && selfProbeBlocked && !egressLeakD
 
 process.stdout.write(JSON.stringify({
   ok: true,
-  status: sandboxIsolationVerified ? "passed" : "failed",
+  status: sandboxIsolationVerified && !routeFailure ? "passed" : "failed",
   stepTraces,
   fakeEffectReceipts,
   sandboxIsolationVerified,
   blockedEgressAttempts,
-  failureMessage: sandboxIsolationVerified ? null : "Sandbox egress isolation check failed.",
+  failureMessage: sandboxIsolationVerified ? routeFailure : "Sandbox egress isolation check failed.",
 }));
 `;
 
@@ -461,6 +337,7 @@ const runIsolatedChildProcess = (input: {
   readonly timeoutMs: number;
 }): Promise<SandboxChildOutput> =>
   new Promise((resolve, reject) => {
+    const simulation = simulate(input.executeInput);
     const env = buildSyntheticSandboxEnv(input.dryRunId);
     const child = NodeChildProcess.spawn(
       process.execPath,
@@ -472,7 +349,6 @@ const runIsolatedChildProcess = (input: {
     );
 
     const stdoutChunks: Array<Buffer> = [];
-    const stderrChunks: Array<Buffer> = [];
     let settled = false;
 
     // @effect-diagnostics-next-line globalTimers:off -- Child-process wall-clock kill deadline.
@@ -487,9 +363,7 @@ const runIsolatedChildProcess = (input: {
     child.stdout.on("data", (chunk: Buffer) => {
       stdoutChunks.push(chunk);
     });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderrChunks.push(chunk);
-    });
+    child.stderr.resume();
     child.on("error", (err) => {
       if (!settled) {
         settled = true;
@@ -502,19 +376,14 @@ const runIsolatedChildProcess = (input: {
       settled = true;
       clearTimeout(timer);
       const stdout = Buffer.concat(stdoutChunks).toString("utf8").trim();
-      const stderr = Buffer.concat(stderrChunks).toString("utf8").trim();
       if (code !== 0) {
-        reject(new Error(`Dry-run sandbox child exited with code ${String(code)}: ${stderr}`));
+        reject(new Error(`Dry-run sandbox child exited with code ${String(code)}.`));
         return;
       }
       try {
         resolve(JSON.parse(stdout) as SandboxChildOutput);
-      } catch (parseErr) {
-        reject(
-          new Error(
-            `Dry-run sandbox produced invalid JSON (${String(parseErr)}): stdout=${stdout.slice(0, 300)} stderr=${stderr.slice(0, 300)}`,
-          ),
-        );
+      } catch {
+        reject(new Error("Dry-run sandbox produced an invalid report."));
       }
     });
 
@@ -524,13 +393,14 @@ const runIsolatedChildProcess = (input: {
       JSON.stringify({
         dryRunId: input.dryRunId,
         definition: input.executeInput.definition,
-        sampleInput: input.executeInput.sampleInput,
+        simulation,
         simulatedEgressTargets: input.executeInput.options?.simulatedEgressTargets ?? [],
       }),
     );
   });
 
-const encodeJsonUnknown = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const encodeReport = Schema.encodeSync(Schema.fromJsonString(DryRunReport));
+const decodeReport = Schema.decodeEffect(Schema.fromJsonString(DryRunReport));
 
 const storeError = (message: string, cause: unknown): FactoryAuthoringError =>
   new FactoryAuthoringError({
@@ -540,8 +410,7 @@ const storeError = (message: string, cause: unknown): FactoryAuthoringError =>
 
 /**
  * Live `D-8` sandboxed dry-run executor implementing `DryRunSandboxPort`.
- * Executes workflow graphs inside an isolated child process with synthetic fake credentials,
- * fake plugin/dispatcher bindings, sinkhole proxy env, and strict runtime egress blocking.
+ * Resolves declarative routes locally and simulates effects in an isolated child with synthetic bindings.
  */
 const makeDryRunSandbox = Effect.gen(function* () {
   const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
@@ -576,6 +445,7 @@ const makeDryRunSandbox = Effect.gen(function* () {
 
     const completedAtMs = Math.max(startedAtMs, yield* Clock.currentTimeMillis);
     const report: DryRunReport = {
+      canonicalSha256: canonicalDefinitionSha256(input.definition),
       dryRunId,
       workflowId: input.definition.workflowId,
       draftOrVersion: input.draftOrVersion,
@@ -596,7 +466,7 @@ const makeDryRunSandbox = Effect.gen(function* () {
         input.draftOrVersion.kind === "draft"
           ? input.draftOrVersion.draftId
           : String(input.draftOrVersion.version);
-      const reportJson = encodeJsonUnknown(report);
+      const reportJson = encodeReport(report);
       const verifiedInt = report.sandboxIsolationVerified ? 1 : 0;
 
       yield* sql`
@@ -616,7 +486,23 @@ const makeDryRunSandbox = Effect.gen(function* () {
     return report;
   });
 
-  return DryRunSandboxPort.of({ executeDryRun });
+  const getDraftReview: DryRunSandboxPort["Service"]["getDraftReview"] = Effect.fn(
+    "DryRunSandbox.getDraftReview",
+  )(function* (projectId, dryRunId) {
+    if (Option.isNone(sqlOpt)) return undefined;
+    const [row] = yield* sqlOpt.value<{ report_json: string }>`
+      SELECT report_json FROM factory_dry_run_records
+      WHERE dry_run_id=${dryRunId} AND project_id=${projectId} AND target_kind='draft'
+        AND status='passed' AND sandbox_isolation_verified=1
+        AND workflow_id=json_extract(report_json,'$.workflowId')
+        AND target_ref=json_extract(report_json,'$.draftOrVersion.draftId')
+    `.pipe(Effect.mapError((cause) => storeError("Failed to read the dry-run record", cause)));
+    if (!row) return undefined;
+    return yield* decodeReport(row.report_json).pipe(
+      Effect.mapError((cause) => storeError("Could not verify the saved dry-run report", cause)),
+    );
+  });
+  return DryRunSandboxPort.of({ executeDryRun, getDraftReview });
 });
 
 /** Live `DryRunSandboxPort` layer for Wave 2 `DRuntime.ts` wiring. */

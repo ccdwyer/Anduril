@@ -9,12 +9,16 @@ import {
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Schema from "effect/Schema";
+import type { AppendAuditEventInput } from "../../e/ports/AuditLogPort.ts";
+import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
 import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import { formatProjectIntakeSecretEnvPrefix } from "../../intake/core/IntakePollerScheduler.ts";
+import { WEB_VERIFIER_MANIFEST } from "../verifiers/web/manifest.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { runFactoryPluginMigrations } from "./PluginMigrations.ts";
 import * as PluginRegistry from "./PluginRegistry.ts";
@@ -253,6 +257,29 @@ it.effect(
       const projectAScopedRef = `${formatProjectIntakeSecretEnvPrefix(projectA)}SENTRY_TOKEN`;
       const projectBScopedRef = `${formatProjectIntakeSecretEnvPrefix(projectB)}SENTRY_TOKEN`;
 
+      const alias = TrimmedNonEmptyString.make("local.sample");
+      yield* host.registerPlugin({
+        name: alias,
+        version: TrimmedNonEmptyString.make("1"),
+        kind: "intake",
+        capabilities: [TrimmedNonEmptyString.make("intake.poll")],
+        secretNames: [TrimmedNonEmptyString.make("TOKEN")],
+        configSchema: {},
+      });
+      const aliasDenied = yield* Effect.flip(
+        rpc.bindPluginProject(
+          {
+            projectId: projectA,
+            pluginName: alias,
+            config: {},
+            secretBindings: { TOKEN: TrimmedNonEmptyString.make(projectBScopedRef) },
+          },
+          aliceSession,
+        ),
+      );
+      assert.strictEqual(aliasDenied.reason, "not_permitted");
+      assert.strictEqual((yield* host.getBinding(projectA, alias))._tag, "None");
+
       // Project owner cannot point Sentry at an attacker host.
       const customHostErr = yield* Effect.flip(
         rpc.bindPluginProject(
@@ -315,3 +342,167 @@ it.effect(
     }).pipe(Effect.provide(isolatedLayer));
   },
 );
+
+it.effect(
+  "only a project owner changes or turns off a verifier, and each change is audited",
+  () => {
+    const roleStore = makeFakeProjectRoleStore();
+    const projectId = ProjectId.make("proj:verifier");
+    const owner = SteeringAuthorId.make("owner:alice");
+    const operator = SteeringAuthorId.make("op:oscar");
+    const session = (subject: string) => ({
+      subject,
+      scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    });
+    const audited: Array<AppendAuditEventInput> = [];
+    const layer = PluginRpc.layer.pipe(
+      Layer.provideMerge(Layer.succeed(ProjectRolePort, roleStore.service)),
+      Layer.provideMerge(
+        Layer.mock(AuditLogPort, {
+          append: (event) =>
+            Effect.sync(() => {
+              audited.push(event);
+              return {} as never;
+            }),
+        }),
+      ),
+      Layer.provideMerge(PluginRegistry.layer),
+      Layer.provideMerge(SteeringIdentity.layer),
+      Layer.provideMerge(Layer.effectDiscard(runFactoryPluginMigrations())),
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    );
+    return Effect.gen(function* () {
+      roleStore.registerPrincipal({ subject: "user:alice", actorId: owner, displayName: "Alice" });
+      roleStore.registerPrincipal({
+        subject: "user:oscar",
+        actorId: operator,
+        displayName: "Oscar",
+      });
+      yield* roleStore.service.setRole({ projectId, actorId: owner, role: "owner" });
+      yield* roleStore.service.setRole({ projectId, actorId: operator, role: "operator" });
+      const host = yield* PluginHostPort;
+      const rpc = yield* PluginRpc.PluginRpc;
+      const pluginName = WEB_VERIFIER_MANIFEST.name;
+      yield* host.registerPlugin(WEB_VERIFIER_MANIFEST);
+      const save = (subject: string, config: typeof before, enabled = true) =>
+        rpc.bindPluginProject({ projectId, pluginName, enabled, config }, session(subject));
+      const before: Record<string, Schema.Json> = {
+        schemaVersion: 1,
+        platform: "web",
+        presetId: "web",
+        buildCommand: "npm run build",
+        previewCommand: "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+        targetUrl: "http://127.0.0.1:4173/",
+        accountProvider: { mode: "none" },
+        login: { mode: "none" },
+      };
+
+      yield* save("user:alice", before);
+      audited.length = 0;
+      const refused = "Only a project owner can change or turn off verifier settings.";
+      const edit = { ...before, buildCommand: "node build.mjs", buildOutputDir: "out" };
+      assert.strictEqual((yield* Effect.flip(save("user:oscar", edit))).message, refused);
+      assert.strictEqual((yield* Effect.flip(save("user:oscar", before, false))).message, refused);
+      assert.strictEqual(
+        (yield* Effect.flip(
+          rpc.setPluginEnabled({ projectId, pluginName, enabled: false }, session("user:oscar")),
+        )).message,
+        refused,
+      );
+      assert.deepStrictEqual(audited, []);
+
+      yield* save("user:alice", before);
+      assert.deepStrictEqual(audited, []);
+      yield* save("user:alice", edit);
+      yield* save("user:alice", edit, false);
+      yield* rpc.setPluginEnabled({ projectId, pluginName, enabled: true }, session("user:alice"));
+      assert.deepStrictEqual(
+        audited.map(({ actorId, projectId, category, entityId, summary }) => ({
+          actorId,
+          projectId,
+          category,
+          entityId,
+          summary,
+        })),
+        [
+          `buildCommand "npm run build" → "node build.mjs"; buildOutputDir none → "out"`,
+          "turned off",
+          "turned on",
+        ].map((change) => ({
+          actorId: owner,
+          projectId,
+          category: "command" as const,
+          entityId: `${projectId}:${pluginName}`,
+          summary: `factory.verifier.web for proj:verifier: ${change}`,
+        })),
+      );
+      assert.isTrue(audited.every((event) => typeof event.createdAtMs === "number"));
+      assert.strictEqual(new Set(audited.map((event) => event.payloadSha256)).size, 3);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect("only a project owner sets up a verifier; operators still bind other plugins", () => {
+  const roleStore = makeFakeProjectRoleStore();
+  const projectId = ProjectId.make("proj:new-verifier");
+  const owner = SteeringAuthorId.make("owner:alice");
+  const operator = SteeringAuthorId.make("op:oscar");
+  const session = (subject: string) => ({
+    subject,
+    scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+  });
+  const layer = PluginRpc.layer.pipe(
+    Layer.provideMerge(Layer.succeed(ProjectRolePort, roleStore.service)),
+    Layer.provideMerge(Layer.mock(AuditLogPort, { append: () => Effect.succeed({} as never) })),
+    Layer.provideMerge(PluginRegistry.layer),
+    Layer.provideMerge(SteeringIdentity.layer),
+    Layer.provideMerge(Layer.effectDiscard(runFactoryPluginMigrations())),
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  );
+  return Effect.gen(function* () {
+    roleStore.registerPrincipal({ subject: "user:alice", actorId: owner, displayName: "Alice" });
+    roleStore.registerPrincipal({ subject: "user:oscar", actorId: operator, displayName: "Oscar" });
+    yield* roleStore.service.setRole({ projectId, actorId: owner, role: "owner" });
+    yield* roleStore.service.setRole({ projectId, actorId: operator, role: "operator" });
+    const host = yield* PluginHostPort;
+    const rpc = yield* PluginRpc.PluginRpc;
+    const pluginName = WEB_VERIFIER_MANIFEST.name;
+    yield* host.registerPlugin(WEB_VERIFIER_MANIFEST);
+    const config: Record<string, Schema.Json> = {
+      schemaVersion: 1,
+      platform: "web",
+      presetId: "web",
+      buildCommand: "npm run build",
+      previewCommand: "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+      targetUrl: "http://127.0.0.1:4173/",
+      accountProvider: { mode: "none" },
+      login: { mode: "none" },
+    };
+    const create = (subject: string) =>
+      rpc.bindPluginProject(
+        { projectId, pluginName, enabled: true, expectedUpdatedAtMs: null, config },
+        session(subject),
+      );
+
+    const refused = yield* Effect.flip(create("user:oscar"));
+    assert.strictEqual(refused.reason, "not_permitted");
+    assert.strictEqual((yield* host.getBinding(projectId, pluginName))._tag, "None");
+
+    const intake = TrimmedNonEmptyString.make("local.sample");
+    yield* host.registerPlugin({
+      name: intake,
+      version: TrimmedNonEmptyString.make("1"),
+      kind: "intake",
+      capabilities: [TrimmedNonEmptyString.make("intake.poll")],
+      secretNames: [],
+      configSchema: {},
+    });
+    const other = yield* rpc.bindPluginProject(
+      { projectId, pluginName: intake, config: {} },
+      session("user:oscar"),
+    );
+    assert.strictEqual(other.binding.pluginName, intake);
+
+    assert.isTrue((yield* create("user:alice")).binding.enabled);
+  }).pipe(Effect.provide(layer));
+});

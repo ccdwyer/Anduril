@@ -5,6 +5,14 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
+  clientRpcRequiredScopes,
+  FACTORY_FLEET_WS_METHODS,
+  FACTORY_ROLES_WS_METHODS,
+  FACTORY_EVIDENCE_WS_METHODS,
+  FACTORY_IDEATION_WS_METHODS,
+  FACTORY_MOBILE_DELIVERY_WS_METHODS,
+  AuthSessionId,
+  type AuthEnvironmentScope,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProviderDriverKind,
@@ -38,10 +46,38 @@ import {
   requiredScopeForDeviceList,
 } from "./RpcAuthorization.ts";
 import * as RpcAuthorization from "./RpcAuthorization.ts";
+import {
+  seedAndroidDelivery,
+  withMobileDelivery,
+} from "../factory/mobileDelivery/MobileDelivery.testFixtures.ts";
+import { MobileDeliveryGateway } from "../factory/mobileDelivery/MobileDeliveryRuntime.ts";
 
 describe("RPC authorization scopes", () => {
   it("declares exactly one scope for every RPC in the server group", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
+  });
+
+  it("guards Factory mutations before dispatch and at the server boundary", () => {
+    for (const method of [
+      FACTORY_FLEET_WS_METHODS.enrollWorker,
+      FACTORY_FLEET_WS_METHODS.updateLabels,
+      FACTORY_FLEET_WS_METHODS.drainWorker,
+      FACTORY_FLEET_WS_METHODS.resumeWorker,
+      FACTORY_FLEET_WS_METHODS.revokeWorker,
+      FACTORY_ROLES_WS_METHODS.setProjectRole,
+      FACTORY_EVIDENCE_WS_METHODS.grantException,
+      FACTORY_IDEATION_WS_METHODS.setYolo,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    }
+    for (const [method, scope] of Object.entries(RPC_REQUIRED_SCOPES)) {
+      if (method.startsWith("factory.") && scope === AuthOrchestrationOperateScope) {
+        expect(clientRpcRequiredScopes(method, undefined), method).toEqual([scope]);
+      }
+    }
+    expect(requiredScopeForRpcMethod(FACTORY_FLEET_WS_METHODS.listWorkers)).toBe(
+      AuthOrchestrationReadScope,
+    );
   });
 
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {
@@ -911,4 +947,80 @@ it.effect("requires provider management to send /logout through chat", () =>
       "manager",
     ]);
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "only the intended device, with operate permission, can make a mobile delivery read installed",
+  () =>
+    withMobileDelivery(
+      Effect.gen(function* () {
+        const deliveryId = "delivery-auth";
+        yield* seedAndroidDelivery({
+          deliveryId,
+          deviceId: "session-phone",
+          revision: "3".repeat(40),
+          appBuildVersion: "63",
+        });
+        const gateway = yield* MobileDeliveryGateway;
+        const { recordReceipt, status } = FACTORY_MOBILE_DELIVERY_WS_METHODS;
+        const tested = [recordReceipt, status] as const;
+        const group = WsRpcGroup.omit(
+          ...[...WsRpcGroup.requests.keys()].filter(
+            (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+              !(tested as ReadonlyArray<string>).includes(tag),
+          ),
+        );
+        // As ws.ts does: the session comes from the connection, never from the payload.
+        const clientFor = (sessionId: string, scopes: ReadonlyArray<AuthEnvironmentScope>) => {
+          const session = { sessionId: AuthSessionId.make(sessionId) };
+          return RpcTest.makeClient(group).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                group.toLayerHandler(recordReceipt, (input) =>
+                  gateway.recordDeviceReceipt(input, session),
+                ),
+                group.toLayerHandler(status, (input) => gateway.deliveryStatus(input, session)),
+                RpcAuthorization.layer(scopes),
+              ),
+            ),
+          );
+        };
+        const receipt = {
+          deliveryId,
+          receiptId: "receipt-auth-1",
+          platform: "android",
+          runningRevision: null,
+          nativeBuildVersion: "63",
+          runtimeVersion: null,
+          updateId: null,
+          reportedAtMs: 1,
+        } as const;
+
+        const readOnlyPhone = yield* clientFor("session-phone", [AuthOrchestrationReadScope]);
+        expect(yield* readOnlyPhone[recordReceipt](receipt).pipe(Effect.flip)).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthOrchestrationOperateScope,
+        });
+        expect((yield* readOnlyPhone[status]({ deliveryId })).state).toBe("not_installed_yet");
+
+        const otherDevice = yield* clientFor("session-other", [
+          AuthOrchestrationReadScope,
+          AuthOrchestrationOperateScope,
+        ]);
+        expect(yield* otherDevice[recordReceipt](receipt).pipe(Effect.flip)).toMatchObject({
+          _tag: "FactoryMobileDeliveryError",
+          reason: "not_found",
+        });
+        expect(yield* otherDevice[status]({ deliveryId }).pipe(Effect.flip)).toMatchObject({
+          reason: "not_found",
+        });
+        expect((yield* readOnlyPhone[status]({ deliveryId })).state).toBe("not_installed_yet");
+
+        const phone = yield* clientFor("session-phone", [
+          AuthOrchestrationReadScope,
+          AuthOrchestrationOperateScope,
+        ]);
+        expect((yield* phone[recordReceipt](receipt)).state).toBe("installed");
+      }),
+    ),
 );

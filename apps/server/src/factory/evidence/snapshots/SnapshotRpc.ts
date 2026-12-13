@@ -6,7 +6,7 @@ import {
   type FactorySnapshotsListByRunResult,
   type FactorySnapshotsSetProjectConfigInput,
   type FactorySnapshotsSetProjectConfigResult,
-  type ProjectId,
+  ProjectId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -17,6 +17,7 @@ import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import type { B2RpcSession } from "../../b2/ports/B2Gateways.ts";
 import { SnapshotStorePort, type SnapshotStoreError } from "../../b2/ports/SnapshotStorePort.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { ExecutionLedgerStore } from "../../execution/ExecutionLedgerStore.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 
 /**
@@ -58,6 +59,7 @@ const make = Effect.gen(function* () {
   const store = yield* SnapshotStorePort;
   const identity = yield* SteeringIdentity.SteeringIdentity;
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+  const constructedLedger = yield* Effect.serviceOption(ExecutionLedgerStore);
 
   const resolveProjectRoles = () =>
     Effect.serviceOption(ProjectRolePort).pipe(
@@ -96,19 +98,32 @@ const make = Effect.gen(function* () {
       actorId = principalOpt.value.actorId;
     }
 
+    // A run with nothing recorded takes its project from its execution; the caller's is a last resort.
+    const ledger = Option.orElse(
+      yield* Effect.serviceOption(ExecutionLedgerStore),
+      () => constructedLedger,
+    );
+    const correlation = Option.isSome(ledger)
+      ? yield* ledger.value
+          .getCorrelationByInterpretedRun(input.runId)
+          .pipe(
+            Effect.mapError(
+              (error) => new FactorySnapshotError({ reason: "store", message: error.message }),
+            ),
+          )
+      : Option.none();
+    const fallbackProjectId = Option.isSome(correlation)
+      ? ProjectId.make(correlation.value.projectId)
+      : input.projectId;
     const result = yield* store
-      .listByRun(input.runId, input.limit === undefined ? undefined : { limit: input.limit })
+      .listByRun(input.runId, fallbackProjectId === undefined ? undefined : { fallbackProjectId })
       .pipe(Effect.mapError(mapSnapshotError));
 
-    // R2-S1-20: Authorize EVERY distinct projectId present in the run's snapshots (and config
-    // fallback when empty) rather than checking only snapshots[0].
+    // Usage spans the entire run, including legacy mixed-project rows outside the requested page.
     if (Option.isSome(projectRoles) && actorId !== null) {
-      const distinctProjectIds = new Set<ProjectId>();
+      const distinctProjectIds = new Set<ProjectId>([result.config.projectId]);
       for (const snapshot of result.snapshots) {
         distinctProjectIds.add(snapshot.projectId);
-      }
-      if (distinctProjectIds.size === 0) {
-        distinctProjectIds.add(result.config.projectId);
       }
       for (const projectId of distinctProjectIds) {
         const allowed = yield* projectRoles.value
@@ -129,14 +144,14 @@ const make = Effect.gen(function* () {
         if (!allowed) {
           return yield* new FactorySnapshotError({
             reason: "not_permitted",
-            message: `Principal ${actorId} is not permitted to view snapshots for project ${projectId}.`,
+            message: "Snapshot access denied.",
           });
         }
       }
     }
 
     return {
-      snapshots: [...result.snapshots],
+      snapshots: result.snapshots.slice(input.limit === undefined ? 0 : -input.limit),
       usage: result.usage,
       config: result.config,
     };

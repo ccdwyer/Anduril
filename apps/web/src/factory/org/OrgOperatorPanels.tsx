@@ -1,4 +1,4 @@
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentId,
   FactoryOrgRevokeCredentialInput,
@@ -13,6 +13,7 @@ import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
 
+import { Button } from "../../components/ui/button";
 import { useEnvironmentQuery } from "../../state/query";
 import { BudgetMetersPanel } from "./BudgetMetersPanel";
 import { CredentialVaultDrawer } from "./CredentialVaultDrawer";
@@ -33,7 +34,10 @@ export interface OrgOperatorPanelsProps {
   readonly requestId?: FactoryRequestId;
   readonly actorRoles?: ReadonlyArray<FactoryProjectRole>;
   readonly defaultOpen?: boolean;
+  readonly onMembersChange?: (() => void) | undefined;
   readonly defaultTab?: OrgOperatorTab;
+  readonly showRoster?: boolean;
+  readonly reviewRequest?: { readonly actorId: string; readonly seq: number } | undefined;
 }
 
 /**
@@ -108,36 +112,26 @@ export function OrgOperatorPanels(props: OrgOperatorPanelsProps) {
   const [activeTab, setActiveTab] = useState<OrgOperatorTab>(
     defaultTab ?? (canAdminOrg ? "policies" : "budgets"),
   );
+  if (!canAdminOrg && activeTab === "credentials") setActiveTab("policies");
+  const [reviewSeq, setReviewSeq] = useState(props.reviewRequest?.seq);
+  if (props.reviewRequest && props.reviewRequest.seq !== reviewSeq) {
+    setReviewSeq(props.reviewRequest.seq);
+    setOpen(true);
+    setActiveTab("policies");
+  }
 
+  const canOperate = useAtomValue(
+    factoryOrgEnvironment.setProjectPolicy.permissionAtom(environmentId),
+  );
   const policiesQuery = useEnvironmentQuery(
-    factoryOrgEnvironment.getRolePolicies({
-      environmentId,
-      input: { projectId },
-    }),
+    open && activeTab === "policies"
+      ? factoryOrgEnvironment.getRolePolicies({ environmentId, input: { projectId } })
+      : null,
   );
-  const budgetQuery = useEnvironmentQuery(
-    factoryOrgEnvironment.getBudgetUsage({
-      environmentId,
-      input: { projectId, ...(requestId ? { requestId } : {}) },
-    }),
-  );
-  const outcomesQuery = useEnvironmentQuery(
-    factoryOrgEnvironment.listAttributableOutcomes({
-      environmentId,
-      input: { projectId },
-    }),
-  );
-
   const handleSetProjectPolicy = async (input: FactoryOrgSetProjectPolicyInput) => {
     const result = await setOrgProjectPolicy(registry, environmentId, input);
     policiesQuery.refresh();
     return AsyncResult.isSuccess(result) ? result.value.override : undefined;
-  };
-
-  const handleSetBudgetCap = async (input: FactoryOrgSetBudgetCapInput) => {
-    const result = await setOrgBudgetCap(registry, environmentId, input);
-    budgetQuery.refresh();
-    return AsyncResult.isSuccess(result) ? result.value.usage : undefined;
   };
 
   return (
@@ -213,33 +207,116 @@ export function OrgOperatorPanels(props: OrgOperatorPanelsProps) {
             </button>
           </div>
 
-          {activeTab === "policies" ? (
+          {activeTab === "policies" && policiesQuery.error && (
+            <p role="alert">
+              {gt`Could not load project roles. Check your connection and project access.`}{" "}
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={policiesQuery.isPending}
+                onClick={policiesQuery.refresh}
+              >{gt`Retry`}</Button>
+            </p>
+          )}
+          {activeTab === "policies" && (
             <RolePolicyPanel
+              unavailable={!!policiesQuery.error}
+              readOnlyConnection={!canOperate}
+              environmentId={environmentId}
               projectId={projectId}
               defaults={policiesQuery.data?.defaults ?? []}
               overrides={policiesQuery.data?.overrides ?? []}
               canManagePolicies={canAdminOrg}
               onSetProjectPolicy={handleSetProjectPolicy}
+              onMembersChange={props.onMembersChange}
+              showRoster={props.showRoster}
+              reviewRequest={props.reviewRequest}
             />
-          ) : null}
+          )}
 
           {activeTab === "credentials" && canAdminOrg ? (
             <OrgCredentialsConnected environmentId={environmentId} projectId={projectId} />
           ) : null}
 
           {activeTab === "budgets" ? (
-            <BudgetMetersPanel
+            <OrgBudgetsConnected
+              key={JSON.stringify([environmentId, projectId, requestId, canAdminOrg])}
+              environmentId={environmentId}
               projectId={projectId}
-              {...(requestId !== undefined ? { requestId } : {})}
-              projectBudget={budgetQuery.data?.projectBudget ?? null}
-              requestBudget={budgetQuery.data?.requestBudget ?? null}
-              outcomes={outcomesQuery.data?.outcomes ?? []}
-              canManageBudgets={canAdminOrg}
-              onSetBudgetCap={handleSetBudgetCap}
+              {...(requestId ? { requestId } : {})}
+              canAdminOrg={canAdminOrg}
             />
           ) : null}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function OrgBudgetsConnected({
+  environmentId,
+  projectId,
+  requestId,
+  canAdminOrg,
+}: Pick<OrgOperatorPanelsProps, "environmentId" | "projectId" | "requestId"> & {
+  readonly canAdminOrg: boolean;
+}) {
+  const gt = useGT();
+  const registry = useContext(RegistryContext);
+  const canSetBudgetCap = useAtomValue(
+    factoryOrgEnvironment.setBudgetCap.permissionAtom(environmentId),
+  );
+  const budgetQuery = useEnvironmentQuery(
+    factoryOrgEnvironment.getBudgetUsage({
+      environmentId,
+      input: { projectId, ...(requestId ? { requestId } : {}) },
+    }),
+  );
+  const outcomesQuery = useEnvironmentQuery(
+    factoryOrgEnvironment.listAttributableOutcomes({
+      environmentId,
+      input: { projectId },
+    }),
+  );
+
+  const handleSetBudgetCap = async (input: FactoryOrgSetBudgetCapInput) => {
+    const result = await setOrgBudgetCap(registry, environmentId, input);
+    budgetQuery.refresh();
+    return AsyncResult.isSuccess(result) ? result.value.usage : undefined;
+  };
+
+  return (
+    <div className="space-y-2">
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={budgetQuery.isPending || outcomesQuery.isPending}
+        onClick={() => {
+          budgetQuery.refresh();
+          outcomesQuery.refresh();
+        }}
+      >{gt`Refresh budgets and outcomes`}</Button>
+      {canAdminOrg && !canSetBudgetCap && (
+        <p role="status">{gt`This is a read-only connection. Ask the administrator for permission to operate.`}</p>
+      )}
+      {budgetQuery.error ? (
+        <p role="alert">{gt`Budget limits unavailable. Check your connection and access, then refresh.`}</p>
+      ) : !budgetQuery.data ? (
+        <p role="status">{gt`Loading budget limits…`}</p>
+      ) : (
+        <BudgetMetersPanel
+          projectId={projectId}
+          {...(requestId !== undefined ? { requestId } : {})}
+          projectBudget={budgetQuery.data.projectBudget}
+          requestBudget={budgetQuery.data.requestBudget}
+          outcomesState={outcomesQuery.error ? "error" : outcomesQuery.data ? "ready" : "loading"}
+          outcomes={outcomesQuery.data?.outcomes ?? []}
+          canManageBudgets={canAdminOrg && canSetBudgetCap}
+          onSetBudgetCap={handleSetBudgetCap}
+        />
+      )}
     </div>
   );
 }

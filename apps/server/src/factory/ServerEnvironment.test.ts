@@ -1,0 +1,70 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Exercise native implicit environment inheritance in a fresh process.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeURL from "node:url";
+import { expect, it } from "@effect/vitest";
+import { withoutFactorySecrets } from "@t3tools/shared/HostProcess";
+
+const privateKeys = [
+  "T3CODE_FACTORY_QUEUE_POSTGRES_URL",
+  "T3CODE_FACTORY_REDIS_URL",
+  "T3CODE_FACTORY_NATS_TOKEN",
+  "T3CODE_FACTORY_NATS_URL",
+  "T3CODE_FACTORY_SNAPSHOT_S3",
+  "T3CODE_FACTORY_VAULT_KV_V2",
+  "T3CODE_FACTORY_OIDC",
+  "T3CODE_FACTORY_LIVE_VIEWING_RELAY_SECRET",
+  "T3CODE_FACTORY_LIVE_VIEWING_RELAY_URL",
+  "FACTORY_LIVE_SFU_TOKEN",
+  "FACTORY_LIVE_SFU_URL",
+  "FACTORY_WORKER_SIGNING_SECRET",
+  "T3CODE_FACTORY_NOTIFICATION_TARGETS_JSON",
+  "T3_FACTORY_VAULT_MASTER_KEY_HEX",
+  "T3_FACTORY_AUDIT_HMAC_KEY",
+  "T3_FACTORY_CREDENTIAL_FINGERPRINT_KEY",
+  "T3_FACTORY_TENANT_SECRET_TEST",
+  "FACTORY_INTAKE_TEST",
+  "FACTORY_SECRET_TEST",
+  "t3code_factory_new_token",
+];
+const publicEnv = {
+  T3CODE_FACTORY_DEFAULT_MODEL: "test-model",
+  T3CODE_FACTORY_EXECUTION_ENABLED: "1",
+};
+const canaries = Object.fromEntries(privateKeys.map((name) => [name, "disposable-canary"]));
+
+it("filters explicit child environments without modifying the source", () => {
+  const source = { ...publicEnv, ...canaries };
+  expect(withoutFactorySecrets(source)).toEqual(publicEnv);
+  expect(source).toEqual({ ...publicEnv, ...canaries });
+});
+
+it("keeps server configuration available while an implicitly spawned build inherits no credentials", () => {
+  // Run in a disposable process. Neither this runner's real env nor its config
+  // provider is read, mutated or forwarded to the probe.
+  const probe = `
+    import { execFileSync } from "node:child_process";
+    import * as Config from "effect/Config";
+    import * as ConfigProvider from "effect/ConfigProvider";
+    import * as Effect from "effect/Effect";
+    import { isolateFactoryEnvironment, serverValue } from "./ServerEnvironment.ts";
+    const keys = ${JSON.stringify(privateKeys)};
+    if (serverValue("FACTORY_LIVE_SFU_TOKEN") !== "disposable-canary") throw Error("fallback");
+    const provider = isolateFactoryEnvironment();
+    for (const name of keys) {
+      const value = await Effect.runPromise(Config.String(name).pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, provider)));
+      if (value !== "disposable-canary" || serverValue(name) !== value) throw Error(name);
+    }
+    const child = execFileSync(process.execPath, ["-e",
+      "if (Object.values(process.env).includes('disposable-canary') || process.env.T3CODE_FACTORY_DEFAULT_MODEL !== 'test-model') process.exit(1); process.stdout.write('ok')"
+    ]);
+    process.stdout.write(child);
+  `;
+  expect(
+    NodeChildProcess.execFileSync(process.execPath, ["--input-type=module", "-e", probe], {
+      cwd: NodeURL.fileURLToPath(new URL(".", import.meta.url)),
+      env: { ...publicEnv, ...canaries },
+      encoding: "utf8",
+    }),
+  ).toBe("ok");
+});

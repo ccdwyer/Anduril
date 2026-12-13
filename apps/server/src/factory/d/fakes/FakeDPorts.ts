@@ -51,28 +51,15 @@ import {
 } from "../ports/WorkflowInterpreterPort.ts";
 import { WorkflowValidatorPort } from "../ports/WorkflowValidatorPort.ts";
 
+import {
+  canonicalizeJsonValue,
+  canonicalDefinitionSha256,
+  canonicalSerializeJson,
+} from "../../authoring/registry/CanonicalSerializer.ts";
+export { canonicalDefinitionSha256, canonicalSerializeJson };
+
 const sha256String = (text: string): Sha256Hex =>
   NodeCrypto.createHash("sha256").update(text, "utf8").digest("hex") as Sha256Hex;
-
-const canonicalizeJsonValue = (value: unknown): unknown => {
-  if (Array.isArray(value)) {
-    return value.map(canonicalizeJsonValue);
-  }
-  if (value !== null && typeof value === "object") {
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      const entry = (value as Record<string, unknown>)[key];
-      if (entry !== undefined) {
-        sorted[key] = canonicalizeJsonValue(entry);
-      }
-    }
-    return sorted;
-  }
-  return value;
-};
-
-export const canonicalSerializeJson = (definition: WorkflowDefinitionV1): string =>
-  `${JSON.stringify(canonicalizeJsonValue(definition), null, 2)}\n`;
 
 const renderYamlScalar = (value: unknown): string => {
   if (value === null) return "null";
@@ -117,9 +104,6 @@ const renderCanonicalYaml = (value: unknown, indent = 0): string => {
 
 export const canonicalSerializeYaml = (definition: WorkflowDefinitionV1): string =>
   `${renderCanonicalYaml(canonicalizeJsonValue(definition))}\n`;
-
-export const canonicalDefinitionSha256 = (definition: WorkflowDefinitionV1): Sha256Hex =>
-  sha256String(canonicalSerializeJson(definition));
 
 const ROLE_STRENGTH: Readonly<Record<FactoryProjectRole, number>> = {
   developer: 1,
@@ -402,25 +386,26 @@ export function makeFakeWorkflowDefinitionStore(options?: {
   };
 
   const service = WorkflowDefinitionStorePort.of({
-    getPublished: Effect.fn("FakeWorkflowDefinitionStore.getPublished")(
-      function* (projectId, workflowId) {
+    getPublished: Effect.fn("FakeWorkflowDefinitionStore.getPublished")((projectId, workflowId) =>
+      Effect.sync(() => {
         const key = workflowKey(projectId, workflowId);
         const active = activeVersionByWorkflow.get(key);
         if (active === undefined) return Option.none();
         const found = publishedByWorkflow.get(key)?.get(active);
         return found ? Option.some(withActiveFlag(projectId, found)) : Option.none();
-      },
+      }),
     ),
 
     getVersion: Effect.fn("FakeWorkflowDefinitionStore.getVersion")(
-      function* (projectId, workflowId, version) {
-        const found = publishedByWorkflow.get(workflowKey(projectId, workflowId))?.get(version);
-        return found ? Option.some(withActiveFlag(projectId, found)) : Option.none();
-      },
+      (projectId, workflowId, version) =>
+        Effect.sync(() => {
+          const found = publishedByWorkflow.get(workflowKey(projectId, workflowId))?.get(version);
+          return found ? Option.some(withActiveFlag(projectId, found)) : Option.none();
+        }),
     ),
 
-    listVersions: Effect.fn("FakeWorkflowDefinitionStore.listVersions")(
-      function* (projectId, workflowId) {
+    listVersions: Effect.fn("FakeWorkflowDefinitionStore.listVersions")((projectId, workflowId) =>
+      Effect.sync(() => {
         const results: Array<PublishedWorkflowRecord> = [];
         for (const [key, versions] of publishedByWorkflow) {
           if (!key.startsWith(`${projectId}::`)) continue;
@@ -434,11 +419,11 @@ export function makeFakeWorkflowDefinitionStore(options?: {
           return byId !== 0 ? byId : a.definition.version - b.definition.version;
         });
         return results;
-      },
+      }),
     ),
 
-    listDefinitions: Effect.fn("FakeWorkflowDefinitionStore.listDefinitions")(
-      function* (projectId) {
+    listDefinitions: Effect.fn("FakeWorkflowDefinitionStore.listDefinitions")((projectId) =>
+      Effect.sync(() => {
         const summaries: Array<WorkflowDefinitionSummary> = [];
         for (const [key, versions] of publishedByWorkflow) {
           if (!key.startsWith(`${projectId}::`) || versions.size === 0) continue;
@@ -458,11 +443,11 @@ export function makeFakeWorkflowDefinitionStore(options?: {
         }
         summaries.sort((a, b) => a.workflowId.localeCompare(b.workflowId));
         return summaries;
-      },
+      }),
     ),
 
-    listDrafts: Effect.fn("FakeWorkflowDefinitionStore.listDrafts")(
-      function* (projectId, workflowId) {
+    listDrafts: Effect.fn("FakeWorkflowDefinitionStore.listDrafts")((projectId, workflowId) =>
+      Effect.sync(() => {
         const drafts: Array<WorkflowDraftRecord> = [];
         for (const draft of draftsByKey.values()) {
           if (draft.projectId !== projectId) continue;
@@ -471,15 +456,17 @@ export function makeFakeWorkflowDefinitionStore(options?: {
         }
         drafts.sort((a, b) => a.draftId.localeCompare(b.draftId));
         return drafts;
-      },
+      }),
     ),
 
-    getDraft: Effect.fn("FakeWorkflowDefinitionStore.getDraft")(function* (projectId, draftId) {
-      const found = draftsByKey.get(draftKey(projectId, draftId));
-      return found
-        ? Option.some({ ...found, definition: cloneDefinition(found.definition) })
-        : Option.none();
-    }),
+    getDraft: Effect.fn("FakeWorkflowDefinitionStore.getDraft")((projectId, draftId) =>
+      Effect.sync(() => {
+        const found = draftsByKey.get(draftKey(projectId, draftId));
+        return found
+          ? Option.some({ ...found, definition: cloneDefinition(found.definition) })
+          : Option.none();
+      }),
+    ),
 
     saveDraftCas: Effect.fn("FakeWorkflowDefinitionStore.saveDraftCas")(function* (input) {
       const nowMs = yield* resolveNow(input.nowMs);
@@ -621,7 +608,14 @@ export function makeFakeWorkflowDefinitionStore(options?: {
           message: `Published workflow ${input.workflowId}@${input.targetVersion} not found.`,
         });
       }
-      const previousVersion = activeVersionByWorkflow.get(key) ?? input.targetVersion;
+      const previousVersion = activeVersionByWorkflow.get(key);
+      if (previousVersion === undefined || previousVersion !== input.expectedActiveVersion) {
+        return yield* new FactoryAuthoringError({
+          reason: "active_version_conflict",
+          message:
+            "The active workflow version changed. Compare against the current active version before retrying.",
+        });
+      }
       activeVersionByWorkflow.set(key, input.targetVersion);
       rollbacks.push({
         projectId: input.projectId,
@@ -689,8 +683,8 @@ export function makeFakePromptTemplateStore(options?: {
     `${projectId}::${templateId}`;
 
   const service = PromptTemplateStorePort.of({
-    listVersions: Effect.fn("FakePromptTemplateStore.listVersions")(
-      function* (projectId, templateId) {
+    listVersions: Effect.fn("FakePromptTemplateStore.listVersions")((projectId, templateId) =>
+      Effect.sync(() => {
         const rows: Array<PromptTemplateVersionRecord> = [];
         for (const [key, versions] of versionsByTemplate) {
           if (!key.startsWith(`${projectId}::`)) continue;
@@ -702,23 +696,24 @@ export function makeFakePromptTemplateStore(options?: {
           return byId !== 0 ? byId : a.version - b.version;
         });
         return rows;
-      },
+      }),
     ),
 
-    getVersion: Effect.fn("FakePromptTemplateStore.getVersion")(
-      function* (projectId, templateId, version) {
+    getVersion: Effect.fn("FakePromptTemplateStore.getVersion")((projectId, templateId, version) =>
+      Effect.sync(() => {
         const list = versionsByTemplate.get(tplKey(projectId, templateId));
         const found = list?.find((entry) => entry.version === version);
         return found ? Option.some(found) : Option.none();
-      },
+      }),
     ),
 
     getLatestVersion: Effect.fn("FakePromptTemplateStore.getLatestVersion")(
-      function* (projectId, templateId) {
-        const list = versionsByTemplate.get(tplKey(projectId, templateId));
-        const latest = list && list.length > 0 ? list[list.length - 1] : undefined;
-        return latest ? Option.some(latest) : Option.none();
-      },
+      (projectId, templateId) =>
+        Effect.sync(() => {
+          const list = versionsByTemplate.get(tplKey(projectId, templateId));
+          const latest = list && list.length > 0 ? list[list.length - 1] : undefined;
+          return latest ? Option.some(latest) : Option.none();
+        }),
     ),
 
     createVersion: Effect.fn("FakePromptTemplateStore.createVersion")(function* (input) {
@@ -736,7 +731,25 @@ export function makeFakePromptTemplateStore(options?: {
         list = [];
         versionsByTemplate.set(key, list);
       }
-      const nextVersion = list.length + 1;
+      const current = list.at(-1);
+      // Interpreter fixtures seed v1 directly. The editor starts from the built-in v1.
+      const latest = current?.version ?? (input.expectedBaseVersion === undefined ? 0 : 1);
+      if (input.expectedBaseVersion !== undefined && input.expectedBaseVersion !== latest) {
+        if (
+          current &&
+          current.version === input.expectedBaseVersion + 1 &&
+          current.authorId === input.authorId &&
+          current.body === body &&
+          current.note === input.note
+        )
+          return current;
+        return yield* new FactoryTemplateError({
+          reason: "version_conflict",
+          message:
+            "The template changed. Compare your edits with the latest version before saving.",
+        });
+      }
+      const nextVersion = latest + 1;
       const record: PromptTemplateVersionRecord = {
         projectId: input.projectId,
         templateId: input.templateId,
@@ -779,9 +792,11 @@ export function makeFakePromptTemplateStore(options?: {
       return pins;
     }),
 
-    getRunPins: Effect.fn("FakePromptTemplateStore.getRunPins")(function* (runId) {
-      return pinsByRun.get(runId) ?? [];
-    }),
+    getRunPins: Effect.fn("FakePromptTemplateStore.getRunPins")((runId) =>
+      Effect.sync(() => {
+        return pinsByRun.get(runId) ?? [];
+      }),
+    ),
   });
 
   return {
@@ -841,12 +856,14 @@ export function makeFakeTrustedActionRegistry(options?: {
       },
     ),
 
-    list: Effect.fn("FakeTrustedActionRegistry.list")(function* () {
-      return [...byActionAndHash.values()].sort((a, b) => {
-        const byId = a.actionId.localeCompare(b.actionId);
-        return byId !== 0 ? byId : a.version - b.version;
-      });
-    }),
+    list: Effect.fn("FakeTrustedActionRegistry.list")(() =>
+      Effect.sync(() => {
+        return [...byActionAndHash.values()].sort((a, b) => {
+          const byId = a.actionId.localeCompare(b.actionId);
+          return byId !== 0 ? byId : a.version - b.version;
+        });
+      }),
+    ),
   });
 
   return {
@@ -1252,10 +1269,12 @@ export function makeFakeWorkflowInterpreter(deps: {
       return completed;
     }),
 
-    getRunNodePin: Effect.fn("FakeWorkflowInterpreter.getRunNodePin")(function* (runId) {
-      const existing = runsById.get(runId);
-      return existing ? Option.some(existing.pin) : Option.none();
-    }),
+    getRunNodePin: Effect.fn("FakeWorkflowInterpreter.getRunNodePin")((runId) =>
+      Effect.sync(() => {
+        const existing = runsById.get(runId);
+        return existing ? Option.some(existing.pin) : Option.none();
+      }),
+    ),
   });
 
   return {
@@ -1275,7 +1294,14 @@ export function makeFakeDryRunSandbox(options?: {
   let seq = 0;
   const resolveNow = makeResolveNow(options?.now);
 
+  const reports = new Map<DryRunId, { projectId: string; report: DryRunReport }>();
   const service = DryRunSandboxPort.of({
+    getDraftReview: Effect.fn("FakeDryRunSandbox.getDraftReview")((projectId, id) =>
+      Effect.sync(() => {
+        const entry = reports.get(id);
+        return entry?.projectId === projectId ? entry.report : undefined;
+      }),
+    ),
     executeDryRun: Effect.fn("FakeDryRunSandbox.executeDryRun")(function* (input) {
       const startedAtMs = yield* resolveNow(input.options?.nowMs);
       const dryRunId = DryRunId.make(`dryrun-${++seq}`);
@@ -1362,6 +1388,7 @@ export function makeFakeDryRunSandbox(options?: {
       }
 
       const report: DryRunReport = {
+        canonicalSha256: canonicalDefinitionSha256(input.definition),
         dryRunId,
         workflowId: input.definition.workflowId,
         draftOrVersion: input.draftOrVersion,
@@ -1374,6 +1401,7 @@ export function makeFakeDryRunSandbox(options?: {
         completedAtMs: startedAtMs + stepTraces.length * 5,
         failureMessage: null,
       };
+      reports.set(dryRunId, { projectId: input.definition.projectId, report });
       return report;
     }),
   });
@@ -1530,58 +1558,59 @@ export function makeFakeAuthoringAcl(): FakeAuthoringAclHandle {
       (session, projectId) => assertAction(session, projectId, "edit_prompt_templates"),
     ),
     getCallerEditorAccess: Effect.fn("FakeAuthoringAcl.getCallerEditorAccess")(
-      function* (session, projectId) {
-        const actor = actorsBySubject.get(session.subject);
-        if (!actor) {
-          const denied: CallerEditorAccess = {
-            actorId: null,
-            roles: [],
-            canViewEditor: false,
-            canAuthorWorkflow: false,
-            canPublishWorkflow: false,
-            canRemoveApprovalGate: false,
-            canEditPromptTemplates: false,
+      (session, projectId) =>
+        Effect.sync(() => {
+          const actor = actorsBySubject.get(session.subject);
+          if (!actor) {
+            const denied: CallerEditorAccess = {
+              actorId: null,
+              roles: [],
+              canViewEditor: false,
+              canAuthorWorkflow: false,
+              canPublishWorkflow: false,
+              canRemoveApprovalGate: false,
+              canEditPromptTemplates: false,
+            };
+            return denied;
+          }
+          const roles: ReadonlyArray<FactoryProjectRole> =
+            projectId !== undefined
+              ? (actor.rolesByProject[projectId] ?? [])
+              : [...new Set(Object.values(actor.rolesByProject).flat())];
+          const canAuthor = canRolePerformAuthoringAction(
+            roles,
+            actor.globalOperator,
+            "author_workflow",
+          );
+          const canPublish = canRolePerformAuthoringAction(
+            roles,
+            actor.globalOperator,
+            "publish_workflow",
+          );
+          const canRemoveGate = canRolePerformAuthoringAction(
+            roles,
+            actor.globalOperator,
+            "remove_approval_gate",
+          );
+          const canEditTemplates = canRolePerformAuthoringAction(
+            roles,
+            actor.globalOperator,
+            "edit_prompt_templates",
+          );
+          return {
+            actorId: actor.actorId,
+            roles,
+            canViewEditor: canAuthor || canPublish || canEditTemplates,
+            canAuthorWorkflow: canAuthor,
+            canPublishWorkflow: canPublish,
+            canRemoveApprovalGate: canRemoveGate,
+            canEditPromptTemplates: canEditTemplates,
           };
-          return denied;
-        }
-        const roles: ReadonlyArray<FactoryProjectRole> =
-          projectId !== undefined
-            ? (actor.rolesByProject[projectId] ?? [])
-            : [...new Set(Object.values(actor.rolesByProject).flat())];
-        const canAuthor = canRolePerformAuthoringAction(
-          roles,
-          actor.globalOperator,
-          "author_workflow",
-        );
-        const canPublish = canRolePerformAuthoringAction(
-          roles,
-          actor.globalOperator,
-          "publish_workflow",
-        );
-        const canRemoveGate = canRolePerformAuthoringAction(
-          roles,
-          actor.globalOperator,
-          "remove_approval_gate",
-        );
-        const canEditTemplates = canRolePerformAuthoringAction(
-          roles,
-          actor.globalOperator,
-          "edit_prompt_templates",
-        );
-        return {
-          actorId: actor.actorId,
-          roles,
-          canViewEditor: canAuthor || canPublish || canEditTemplates,
-          canAuthorWorkflow: canAuthor,
-          canPublishWorkflow: canPublish,
-          canRemoveApprovalGate: canRemoveGate,
-          canEditPromptTemplates: canEditTemplates,
-        };
-      },
+        }),
     ),
-    listEditorRoleSummaries: Effect.fn("FakeAuthoringAcl.listEditorRoleSummaries")(function* () {
-      return FROZEN_EDITOR_ROLE_SUMMARIES;
-    }),
+    listEditorRoleSummaries: Effect.fn("FakeAuthoringAcl.listEditorRoleSummaries")(() =>
+      Effect.succeed(FROZEN_EDITOR_ROLE_SUMMARIES),
+    ),
   });
 
   return {

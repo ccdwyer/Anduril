@@ -1,0 +1,522 @@
+import type { CriterionSpec } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+export const noCheck = (criterion: CriterionSpec, observedSummary: string) => ({
+  verdict: "blocked" as const,
+  executed: false,
+  expectedSummary: criterion.expectationText,
+  observedSummary,
+  blockedCause: "no_check_executed" as const,
+});
+
+export const validAssertionCount = (count: number) => Number.isSafeInteger(count) && count > 0;
+
+export const missingScreenshot = (criterion: CriterionSpec) => ({
+  ...noCheck(criterion, "The requested transition is missing screenshot evidence."),
+  blockedCause: "missing_artifact" as const,
+});
+
+// Parse the entire assertion. Extracting isolated quoted words can turn a missing
+// interaction or a compound condition into an unrelated successful text search.
+export function parseVisibleAssertion(text: string) {
+  const match =
+    /^(?:(?:the )?(?:page|screen|app|dashboard|widget|home screen|ios screen|cart summary) )?(shows|displays|renders|contains) (?:"([^"\n]+)"|'([^'\n]+)')(?: and (?:does not show|must not contain|no longer displays) (?:"([^"\n]+)"|'([^'\n]+)'))?(?: with zero (console errors|crashes))?\.?$/i.exec(
+      text.trim(),
+    );
+  if (!match) return null;
+  const present = (match[2] ?? match[3])?.trim();
+  const absent = (match[4] ?? match[5])?.trim();
+  if (!present || absent === "") return null;
+  return {
+    present,
+    absent,
+    health: match[6]?.toLowerCase(),
+    substring: match[1]?.toLowerCase() === "contains",
+  };
+}
+
+export function parseButtonAction(text: string) {
+  const match =
+    /^After (?:tapping|clicking) (?:"([^"\n]+)"|'([^'\n]+)'), (?:the )?page (?:shows|displays) (?:"([^"\n]+)"|'([^'\n]+)')( and still shows it after reload)?\.?$/i.exec(
+      text.trim(),
+    );
+  const button = (match?.[1] ?? match?.[2])?.trim();
+  const present = (match?.[3] ?? match?.[4])?.trim();
+  return button && present ? { button, present, reload: !!match?.[5] } : null;
+}
+
+// Accessibility trees can split one warning across lines or adjacent nodes. Forbidden text
+// counts in any case and through characters that render as nothing.
+const asSeen = (text: string) =>
+  text
+    .replace(/[\u00AD\u200B-\u200D\u2060\uFEFF]/g, "")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+
+export function containsExcludedText(
+  excluded: string,
+  visible: string,
+  additionalTexts: ReadonlyArray<string> = [],
+) {
+  const forbidden = asSeen(excluded);
+  return [visible, additionalTexts.join(" ")].some((text) => asSeen(text).includes(forbidden));
+}
+
+const words = new Intl.Segmenter(undefined, { granularity: "word" });
+
+// Only explicit "contains" checks may match part of a word, e.g. "paid" in "unpaid".
+function showsLabel(visible: string, label: string) {
+  const startsNumeric = /^\p{Nd}/u.test(label);
+  const endsNumeric = /\p{Nd}$/u.test(label);
+  const segments = words.segment(visible);
+  for (let i = visible.indexOf(label); i >= 0; i = visible.indexOf(label, i + 1)) {
+    const end = i + label.length;
+    const first = segments.containing(i);
+    if (first?.isWordLike && first.index !== i) continue;
+    const last = segments.containing(end - 1);
+    if (last?.isWordLike && last.index + last.segment.length !== end) continue;
+    if (startsNumeric && /\p{Nd}[.,]?$/u.test(visible.slice(Math.max(0, i - 3), i))) continue;
+    if (endsNumeric && /^[.,]?\p{Nd}/u.test(visible.slice(end, end + 3))) continue;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Records failures, and returns why a label could not be judged either way: it appears only in
+ * text whose readability is unknown, or a drawn canvas may show a forbidden label.
+ */
+export function checkVisibleText(
+  assertion: { present: string; absent?: string | undefined; substring?: boolean },
+  visible: string,
+  failures: Array<string>,
+  additionalTexts: ReadonlyArray<string> = [],
+  uncertain: {
+    readonly unjudged?: string | undefined;
+    readonly drawnCanvas?: boolean;
+    /** A native screen, where the hidden layer is another view. */
+    readonly screen?: boolean;
+  } = {},
+): Array<string> {
+  const undecided: Array<string> = [];
+  const underLayer = (text: string) =>
+    uncertain.screen
+      ? `"${text}" is on the screen but under another view the verifier cannot see through, so whether a person can read it was not checked.`
+      : `"${text}" is on the page over an image or under a layer the verifier cannot see through, so whether a person can read it was not checked.`;
+  const shows = (text: string) =>
+    assertion.substring ? text.includes(assertion.present) : showsLabel(text, assertion.present);
+  if (!shows(visible)) {
+    if (uncertain.unjudged !== undefined && shows(uncertain.unjudged))
+      undecided.push(underLayer(assertion.present));
+    else failures.push(`expected text "${assertion.present}" was not visible`);
+  }
+  if (assertion.absent) {
+    if (containsExcludedText(assertion.absent, visible, additionalTexts))
+      failures.push(`forbidden text "${assertion.absent}" was visible`);
+    else if (
+      uncertain.unjudged !== undefined &&
+      containsExcludedText(assertion.absent, uncertain.unjudged)
+    )
+      undecided.push(underLayer(assertion.absent));
+    else if (uncertain.drawnCanvas)
+      undecided.push(
+        `The page draws on a canvas, which the verifier cannot read, so whether it shows "${assertion.absent}" was not checked.`,
+      );
+  }
+  return undecided;
+}
+
+interface Mark {
+  readonly markId: string;
+  readonly criterionId?: string;
+  readonly reviewId?: string;
+}
+
+interface Disposition extends Mark {
+  readonly status: "changed" | "unchanged" | "unchecked";
+  readonly reason: string;
+}
+
+export function validReviewTargets(
+  marks: ReadonlyArray<Mark> = [],
+  criteria: ReadonlyArray<CriterionSpec>,
+) {
+  return (
+    new Set(marks.map((mark) => mark.markId)).size === marks.length &&
+    marks.every((mark) =>
+      mark.criterionId === undefined
+        ? criteria.length === 1
+        : criteria.some((c) => c.criterionId === mark.criterionId),
+    )
+  );
+}
+
+/**
+ * A mark checked and found unchanged fails the criterion. A mark that could not be checked
+ * (missing proof, an unsupported note) blocks it instead: acceptance still waits, but the owner
+ * is not told the build is broken.
+ */
+export function reviewFailure(
+  marks: ReadonlyArray<Mark>,
+  results: ReadonlyArray<Disposition>,
+): { readonly verdict: "fail" | "blocked"; readonly message: string } | null {
+  const byId = new Map(results.map((result) => [result.markId, result]));
+  if (
+    new Set(marks.map((mark) => mark.markId)).size !== marks.length ||
+    byId.size !== results.length ||
+    results.length !== marks.length
+  ) {
+    return {
+      verdict: "fail",
+      message: "Missing, duplicate or unexpected annotation dispositions.",
+    };
+  }
+  const unresolved = marks.flatMap((mark) => {
+    const result = byId.get(mark.markId);
+    const wellFormed =
+      !!result?.reason.trim() &&
+      (mark.criterionId === undefined || mark.criterionId === result.criterionId) &&
+      mark.reviewId === result.reviewId;
+    if (wellFormed && result?.status === "changed") return [];
+    return [
+      {
+        markId: mark.markId,
+        unchecked: wellFormed && result?.status === "unchecked",
+        reason: result?.reason.trim() ?? "",
+      },
+    ];
+  });
+  if (!unresolved.length) return null;
+  const ids = unresolved.map(({ markId }) => markId).join(", ");
+  if (unresolved.some(({ unchecked }) => !unchecked))
+    return { verdict: "fail", message: `Unresolved review marks: ${ids}.` };
+  return {
+    verdict: "blocked",
+    message: `Review marks ${ids} could not be checked: ${unresolved
+      .map(({ reason }) => reason)
+      .join(" ")} Review them again on a screenshot of the current build.`,
+  };
+}
+
+/** A run of rendered text, in CSS pixels from the top left of a full-page screenshot. */
+export interface ScreenTextBox {
+  readonly text: string;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  /** The rendered label of the button this text belongs to. */
+  readonly button?: string | undefined;
+}
+
+export interface ScreenText {
+  readonly width: number;
+  readonly height: number;
+  readonly boxes: ReadonlyArray<ScreenTextBox>;
+}
+
+export const ScreenTextPayload = Schema.Struct({
+  width: Schema.Number,
+  height: Schema.Number,
+  boxes: Schema.Array(
+    Schema.Struct({
+      text: Schema.String,
+      x: Schema.Number,
+      y: Schema.Number,
+      width: Schema.Number,
+      height: Schema.Number,
+      button: Schema.optional(Schema.String),
+    }),
+  ),
+});
+
+/** Screen text a proof records beside the screenshot it describes. */
+export const RecordedScreenText = Schema.Struct({
+  ...ScreenTextPayload.fields,
+  screenshotId: Schema.String,
+});
+
+const decodeRecordedScreenText = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ screenText: Schema.optional(RecordedScreenText) })),
+);
+
+/** The screen text a proof run recorded for one of its screenshots. */
+export const recordedScreenText = (
+  proof: Uint8Array,
+  screenshotId: string,
+): ScreenText | undefined => {
+  const screen = Option.getOrUndefined(
+    decodeRecordedScreenText(new TextDecoder().decode(proof)),
+  )?.screenText;
+  return screen?.screenshotId === screenshotId
+    ? { width: screen.width, height: screen.height, boxes: screen.boxes }
+    : undefined;
+};
+
+export interface ScreenFrame {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export const framesOverlap = (frame: ScreenFrame, screen: ScreenFrame) =>
+  frame.width > 0 &&
+  frame.height > 0 &&
+  frame.x < screen.x + screen.width &&
+  frame.x + frame.width > screen.x &&
+  frame.y < screen.y + screen.height &&
+  frame.y + frame.height > screen.y;
+
+/** A native accessibility node in tree order, parents before children (-1 for a root). */
+export interface LayeredNode {
+  readonly parent: number;
+  readonly visible: boolean;
+  readonly frame?: ScreenFrame | undefined;
+  /** Has text, or draws something such as an image or a spinner. */
+  readonly content: boolean;
+  readonly text: string;
+}
+
+const overlapArea = (a: ScreenFrame, b: ScreenFrame) =>
+  Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) *
+  Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+
+/**
+ * Visible text nodes that a later subtree, drawn on top of them, may cover: its frame overlaps
+ * theirs, and it shows content of its own or spans the screen (an empty curtain still hides).
+ * Bridges report no hit-test and an overlay may be transparent, so these are undecided rather
+ * than hidden; a transparent full-screen wrapper makes its earlier text "not checked".
+ */
+export function underLaterLayers(
+  nodes: ReadonlyArray<LayeredNode>,
+  screen?: ScreenFrame,
+): ReadonlySet<number> {
+  const end = nodes.map((_, index) => index);
+  const shows = nodes.map((node) => node.visible && node.content);
+  for (let index = nodes.length - 1; index >= 0; index--) {
+    const parent = nodes[index]!.parent;
+    if (parent < 0 || parent >= index) continue;
+    end[parent] = Math.max(end[parent]!, end[index]!);
+    shows[parent] = shows[parent]! || shows[index]!;
+  }
+  const covered = new Set<number>();
+  nodes.forEach((node, index) => {
+    if (!node.visible || !node.text.trim() || !node.frame) return;
+    for (let later = end[index]! + 1; later < nodes.length; later++) {
+      const over = nodes[later]!;
+      if (
+        over.visible &&
+        over.frame &&
+        framesOverlap(over.frame, node.frame) &&
+        (shows[later] ||
+          (screen !== undefined &&
+            overlapArea(over.frame, screen) >= 0.9 * screen.width * screen.height))
+      ) {
+        covered.add(index);
+        return;
+      }
+    }
+  });
+  return covered;
+}
+
+/** One node of a native accessibility tree, with the index of its parent (-1 for a root). */
+export interface PlacedText {
+  readonly text: string;
+  readonly visible: boolean;
+  readonly parent: number;
+  readonly frame?: ScreenFrame | undefined;
+  readonly button?: string | undefined;
+}
+
+/**
+ * The innermost visible texts with frames, relative to the screen. A container's label often
+ * repeats its children's text across its whole frame, so only text without visible text beneath
+ * it is placed.
+ */
+export const innermostScreenText = (
+  nodes: ReadonlyArray<PlacedText>,
+  screen: ScreenFrame | undefined,
+): ScreenText | undefined => {
+  if (!screen || screen.width <= 0 || screen.height <= 0) return undefined;
+  const containers = new Set<number>();
+  nodes.forEach((node) => {
+    if (!node.visible || !node.text) return;
+    for (let at = node.parent; at >= 0 && !containers.has(at); at = nodes[at]!.parent)
+      containers.add(at);
+  });
+  const boxes: Array<ScreenTextBox> = [];
+  nodes.forEach((node, index) => {
+    if (containers.has(index) || !node.visible || !node.text || !node.frame) return;
+    boxes.push({
+      text: node.text,
+      x: node.frame.x - screen.x,
+      y: node.frame.y - screen.y,
+      width: node.frame.width,
+      height: node.frame.height,
+      ...(node.button ? { button: node.button } : {}),
+    });
+  });
+  return { width: screen.width, height: screen.height, boxes };
+};
+
+/** A pin or box as fractions of the screenshot the reviewer marked. */
+export interface MarkRegion {
+  readonly x: number;
+  readonly y: number;
+  readonly width?: number;
+  readonly height?: number;
+}
+
+export interface MarkedPlace {
+  readonly region: MarkRegion;
+  readonly annotated: ScreenText;
+  readonly current: ScreenText;
+}
+
+// A pin covers the text under it and a fingertip around it.
+const PIN_RADIUS_PX = 16;
+
+// Both revisions are read at the reviewer's place in pixels, so content growing below it
+// does not move the region.
+function textAt(screen: ScreenText, { region, annotated }: MarkedPlace) {
+  const pin = region.width === undefined || region.height === undefined;
+  const pad = pin ? PIN_RADIUS_PX : 0;
+  const left = region.x * annotated.width - pad;
+  const top = region.y * annotated.height - pad;
+  const right = region.x * annotated.width + (pin ? pad : region.width! * annotated.width);
+  const bottom = region.y * annotated.height + (pin ? pad : region.height! * annotated.height);
+  const boxes = screen.boxes.filter(
+    (box) =>
+      box.x < right && box.x + box.width > left && box.y < bottom && box.y + box.height > top,
+  );
+  return {
+    text: boxes
+      .map((box) => box.text)
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim(),
+    buttons: boxes.flatMap((box) => (box.button === undefined ? [] : [box.button])),
+  };
+}
+
+const CHANGE_NOTE =
+  /^(?:change|replace|rename) (?:"([^"\n]+)"|'([^'\n]+)') (?:to|with) (?:"([^"\n]+)"|'([^'\n]+)')\.?$/i;
+
+const LABEL_RENAME_NOTE =
+  /^(?:rename (?:button|label) to|button label should read) (?:"([^"\n]+)"|'([^'\n]+)')\.?$/i;
+
+/** `siblings`: the other marks on the same screen, whose renames still identify it. */
+export function evaluateReviewNote(
+  note: string,
+  visible: string,
+  buttonLabels?: ReadonlyArray<string>,
+  generatedLabels?: ReadonlyArray<string>,
+  place?: MarkedPlace | string,
+  siblings: ReadonlyArray<{ readonly note: string; readonly region?: MarkRegion }> = [],
+): Pick<Disposition, "status" | "reason"> {
+  const change = CHANGE_NOTE.exec(note.trim());
+  const label =
+    /^(?:display|show|add|rename (?:button|label) to|button label should read) (?:"([^"\n]+)"|'([^'\n]+)')\.?$/i.exec(
+      note.trim(),
+    );
+  const remove = /^(?:remove|hide) (?:"([^"\n]+)"|'([^'\n]+)')(?: banner| from header)?\.?$/i.exec(
+    note.trim(),
+  );
+  const positive = (change?.[3] ?? change?.[4] ?? label?.[1] ?? label?.[2])?.trim();
+  const negative = (change?.[1] ?? change?.[2] ?? remove?.[1] ?? remove?.[2])?.trim();
+  if (!visible.trim() || (!positive && !negative) || positive === "" || negative === "") {
+    return {
+      status: "unchecked",
+      reason: "This mark requires a supported text change or manual review.",
+    };
+  }
+  if (positive && /^(?:rename button to|button label should read) /i.test(note.trim())) {
+    if (!buttonLabels)
+      return { status: "unchecked", reason: "No rendered button labels were captured." };
+    if (!buttonLabels.includes(positive))
+      return { status: "unchanged", reason: `Expected button "${positive}" was not visible.` };
+  }
+  if (positive && !showsLabel(visible, positive))
+    return { status: "unchanged", reason: `Expected label "${positive}" was not visible.` };
+  // Only a longer replacement can contain the old label as part of the requested change.
+  const remaining =
+    negative && positive && positive !== negative && asSeen(positive).includes(asSeen(negative))
+      ? visible.replaceAll(positive, " ")
+      : visible;
+  if (negative && containsExcludedText(negative, remaining, generatedLabels))
+    return { status: "unchanged", reason: `Old label "${negative}" remains visible.` };
+  // The page as a whole now reads as asked. Only a comparison with the reviewed revision at the
+  // marked place shows that this revision made the change.
+  if (place === undefined || typeof place === "string")
+    return {
+      status: "unchecked",
+      reason:
+        place ??
+        "The reviewed screenshot's page text was not available, so this revision cannot be compared with it.",
+    };
+  const before = textAt(place.annotated, place);
+  const after = textAt(place.current, place);
+  if (negative && !containsExcludedText(negative, before.text))
+    return {
+      status: "unchecked",
+      reason: `"${negative}" was not shown at the marked place in the reviewed screenshot.`,
+    };
+  // An absence proves nothing on another screen, a blank one, or an unsettled launch. Some other
+  // text from the reviewed screen must still show, as it was or as a sibling mark renamed it.
+  // Clocks and counters appear on every screen, so an anchor needs three letters.
+  if (!positive && negative) {
+    const shown = new Set(place.current.boxes.map((box) => asSeen(box.text).trim()));
+    // A label rename names no old text: it is what the reviewed screen showed at that mark.
+    const renamed = new Map(
+      siblings.flatMap(({ note: sibling, region }) => {
+        const pair = CHANGE_NOTE.exec(sibling.trim());
+        const relabel = pair ? null : LABEL_RENAME_NOTE.exec(sibling.trim());
+        const from = pair
+          ? (pair[1] ?? pair[2])?.trim()
+          : relabel && region
+            ? textAt(place.annotated, { ...place, region }).text
+            : undefined;
+        const to = (pair?.[3] ?? pair?.[4] ?? relabel?.[1] ?? relabel?.[2])?.trim();
+        return from && to ? [[asSeen(from).trim(), asSeen(to).trim()] as const] : [];
+      }),
+    );
+    const anchored = place.annotated.boxes.some((box) => {
+      const text = asSeen(box.text).trim();
+      const now = renamed.get(text);
+      return (
+        /\p{L}.*\p{L}.*\p{L}/u.test(text) &&
+        !text.includes(asSeen(negative)) &&
+        (shown.has(text) || (now !== undefined && shown.has(now)))
+      );
+    });
+    if (!anchored)
+      return {
+        status: "unchecked",
+        reason: `Nothing else from the reviewed screen is visible, so "${negative}" may be missing only because another screen is showing.`,
+      };
+  }
+  if (positive) {
+    const button = /^(?:rename button to|button label should read) /i.test(note.trim());
+    const shown = (at: typeof before) =>
+      button ? at.buttons.includes(positive) : showsLabel(at.text, positive);
+    if (!shown(after))
+      return {
+        status: "unchanged",
+        reason: `${button ? "No button reads" : "The page does not show"} "${positive}" at the marked place.`,
+      };
+    if (shown(before))
+      return {
+        status: "unchanged",
+        reason: `"${positive}" was already shown at the marked place in the reviewed screenshot.`,
+      };
+  }
+  return {
+    status: "changed",
+    reason: positive
+      ? `At the marked place the page now shows "${positive}"${negative ? ` instead of "${negative}"` : ""}, which the reviewed screenshot did not.`
+      : `"${negative}" was shown at the marked place in the reviewed screenshot and is no longer visible.`,
+  };
+}

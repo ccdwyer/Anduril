@@ -1,3 +1,4 @@
+import { serverValue } from "../../ServerEnvironment.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Deterministic HMAC-SHA256 hash chaining, optional anchor file, & export digests.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -38,7 +39,7 @@ const sha256Hex = (input: string): Sha256Hex =>
   NodeCrypto.createHash("sha256").update(input, "utf8").digest("hex");
 
 const resolveDefaultAuditHmacKey = (): string =>
-  process.env.T3_FACTORY_AUDIT_HMAC_KEY?.trim() || EPHEMERAL_PROCESS_AUDIT_HMAC_KEY;
+  serverValue("T3_FACTORY_AUDIT_HMAC_KEY")?.trim() || EPHEMERAL_PROCESS_AUDIT_HMAC_KEY;
 
 const loadOrCreateAuditKeyFile = (keyFilePath: string): string => {
   if (NodeFS.existsSync(keyFilePath)) {
@@ -63,7 +64,7 @@ const resolveStoreAuditHmacKey = (options: AuditLogStoreOptions): string | Uint8
   if (options.hmacKey !== undefined) {
     return options.hmacKey;
   }
-  const envKey = process.env.T3_FACTORY_AUDIT_HMAC_KEY?.trim();
+  const envKey = serverValue("T3_FACTORY_AUDIT_HMAC_KEY")?.trim();
   if (envKey !== undefined && envKey.length > 0) {
     return envKey;
   }
@@ -342,6 +343,8 @@ const makeWith = Effect.fn("AuditLogStore.makeWith")(function* (
                 ${createdAtMs}
               )
             `;
+          // A caller's outer transaction may still roll this row back.
+          yield* sql.afterCommit(Effect.sync(() => updateAnchor(seq, recordHash)));
 
           return {
             auditId,
@@ -360,7 +363,6 @@ const makeWith = Effect.fn("AuditLogStore.makeWith")(function* (
       )
       .pipe(Effect.mapError(storeError));
 
-    updateAnchor(record.seq, record.recordHash);
     return record;
   });
 

@@ -1,12 +1,35 @@
+import {
+  briefNamesAction,
+  decodeVisibleAnswer,
+  encodeVisibleAnswer,
+  visibleCriterion,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
+import { Textarea } from "../../components/ui/textarea";
+import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
 import { MODE_PROVENANCE_LABELS, type IdeationQuestionView } from "./ideationTypes";
 
 export interface PmQuestionsCardProps {
   readonly questions: ReadonlyArray<IdeationQuestionView>;
   readonly viewerRole: "owner" | "pm" | "engineer";
   readonly busy?: boolean;
+  readonly guided?: boolean;
+  readonly guidedAnswer?: { value: string; onChange: (value: string) => void };
+  /** Unsent answers kept by the caller, so they outlive this card. */
+  readonly answerDrafts?: {
+    value: Readonly<Record<string, string>>;
+    onChange: (value: Readonly<Record<string, string>>) => void;
+  };
+  /** The single guided change: show the criterion the answer freezes and accept it in one step. */
+  readonly guidedCriterion?: { readonly title: string; readonly platform: string };
+  /** The one step also queues the build: the viewer may submit work. */
+  readonly acceptQueues?: boolean;
+  readonly focusAnswer?: boolean;
+  readonly canAnswer?: boolean;
+  readonly requireExplicitAnswers?: boolean;
   readonly onSubmitAnswers: (
     answers: ReadonlyArray<{ readonly questionId: string; readonly answerText: string }>,
   ) => void | Promise<void>;
@@ -18,23 +41,100 @@ export interface PmQuestionsCardProps {
  * with Factory's recommended answer chip, one-click accept recommendation or free-text reply,
  * and inline human override for YOLO/YEET-answered questions.
  */
+/** The short path freezes a start-screen text check; it never exercises an action. */
+export const isDisplayOnly = (criterion: {
+  readonly steps?: readonly string[];
+  readonly expectedObservations: readonly string[];
+}) =>
+  criterion.steps?.length === 1 &&
+  criterion.steps[0] === "Inspect the start screen." &&
+  criterion.expectedObservations.every((observation) => observation.startsWith('Displays "'));
+
+/** A saved guided answer as the PM saw it: an encoded button action reads as its check. */
+export function visibleAnswerText(answer: string) {
+  const check = decodeVisibleAnswer(answer);
+  return check?.action ? (visibleCriterion(check).expectedObservations[0] ?? answer) : answer;
+}
+
+const savedAction = (answer: string) => {
+  const lines = answer.split("\n");
+  return lines.length === 3 && (lines[2] === "" || lines[2] === "reload");
+};
+
+export function DisplayOnlyScope({ testId }: { testId: string }) {
+  const gt = useGT();
+  return (
+    <p data-testid={testId} className="text-2xs text-muted-foreground">
+      {gt`Checks only that this text is visible on the start screen. No tap, save or reload is tested.`}
+    </p>
+  );
+}
+
 export function PmQuestionsCard(props: PmQuestionsCardProps) {
   const gt = useGT();
   const { questions, viewerRole, busy = false, onSubmitAnswers, onOverrideAnswer } = props;
 
-  // Draft map for open questions: undefined means use Factory's recommended answer when present.
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [overrideOpenId, setOverrideOpenId] = useState<string | null>(null);
-  const [overrideText, setOverrideText] = useState<string>("");
+  const canReply = (q: IdeationQuestionView) =>
+    props.canAnswer !== false &&
+    (viewerRole === "owner" ||
+      (viewerRole === "engineer" && q.audience === "engineer" && !q.ownerDecides));
+  const [localDrafts, setLocalDrafts] = useState<Readonly<Record<string, string>>>({});
+  const drafts = props.answerDrafts?.value ?? localDrafts;
+  const setDrafts = (
+    update: (prev: Readonly<Record<string, string>>) => Readonly<Record<string, string>>,
+  ) => (props.answerDrafts ? props.answerDrafts.onChange(update(drafts)) : setLocalDrafts(update));
+  const [overrideDrafts, setOverrideDrafts] = useState(() => new Map<string, string>());
+  const [shapeChoice, setShapeChoice] = useState<"display" | "action" | null>(null);
+
+  const setOverrideDraft = (key: string, text: string | null) => {
+    setOverrideDrafts((prev) => {
+      const next = new Map(prev);
+      if (text === null) next.delete(key);
+      else next.set(key, text);
+      return next;
+    });
+  };
 
   const openQuestions = questions.filter((q) => q.status === "open");
+  const editable = openQuestions.filter(canReply);
   const answeredQuestions = questions.filter((q) => q.status !== "open");
+  const singlePrompt = props.guided && questions.length === 1 && editable.length === 1;
+  const oneStep = singlePrompt && props.guidedAnswer ? props.guidedCriterion : undefined;
+  const guidedQuestion = singlePrompt && props.guidedAnswer ? editable[0] : undefined;
+  const guidedPlatform =
+    guidedQuestion && /^visible-(web|ios|android)-[0-9]+$/.exec(guidedQuestion.questionId)?.[1];
+  const namesAction = briefNamesAction(guidedQuestion?.whyItMatters ?? "");
+  const raw = props.guidedAnswer?.value ?? "";
+  // Unsure means both shapes are offered; a mobile action brief waits for the PM's explicit choice.
+  const shape = !guidedPlatform
+    ? "display"
+    : guidedPlatform === "web"
+      ? (shapeChoice ?? (savedAction(raw) || namesAction ? "action" : "display"))
+      : (shapeChoice ?? (namesAction ? null : "display"));
+  const [actionText = "", actionButton = "", actionReload] =
+    shape === "action" ? raw.split("\n") : [];
+  const writeAction = (next: { text?: string; button?: string; reload?: boolean }) =>
+    props.guidedAnswer?.onChange(
+      [
+        (next.text ?? actionText).replace(/[\r\n]+/g, " "),
+        (next.button ?? actionButton).replace(/[\r\n]+/g, " "),
+        (next.reload ?? actionReload === "reload") ? "reload" : "",
+      ].join("\n"),
+    );
+  const chooseShape = (next: "display" | "action") => {
+    setShapeChoice(next);
+    if (next === shape) return;
+    if (next === "display") props.guidedAnswer?.onChange(shape === "action" ? actionText : raw);
+    else props.guidedAnswer?.onChange([raw.replace(/[\r\n]+/g, " "), "", ""].join("\n"));
+  };
 
   const recommendedOf = (q: IdeationQuestionView): string => (q.recommended ?? "").trim();
 
   const effectiveAnswer = (q: IdeationQuestionView): string => {
-    if (q.questionId in drafts) return drafts[q.questionId] ?? "";
-    return recommendedOf(q);
+    if (shape === "action" && q === guidedQuestion) return actionText;
+    if (singlePrompt && props.guidedAnswer) return props.guidedAnswer.value;
+    if (Object.hasOwn(drafts, q.questionId)) return drafts[q.questionId] ?? "";
+    return props.requireExplicitAnswers ? "" : recommendedOf(q);
   };
 
   const differsFromRecommendation = (q: IdeationQuestionView): boolean => {
@@ -43,66 +143,82 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
   };
 
   const setAnswer = (questionId: string, value: string) => {
+    if (shape === "action" && questionId === guidedQuestion?.questionId)
+      return writeAction({ text: value });
+    if (singlePrompt && props.guidedAnswer) return props.guidedAnswer.onChange(value);
     setDrafts((prev) => ({ ...prev, [questionId]: value }));
   };
 
-  const restoreRecommendation = (q: IdeationQuestionView) => {
-    setDrafts((prev) => {
-      const next = { ...prev };
-      delete next[q.questionId];
-      return next;
-    });
-  };
-
   const restoreAllRecommendations = () => {
+    if (singlePrompt && props.guidedAnswer && editable[0])
+      return props.guidedAnswer.onChange(recommendedOf(editable[0]));
     setDrafts((prev) => {
       const next = { ...prev };
-      for (const q of openQuestions) {
-        if (recommendedOf(q).length > 0) {
-          delete next[q.questionId];
-        }
+      for (const q of editable) {
+        if (!effectiveAnswer(q).trim() && recommendedOf(q)) next[q.questionId] = recommendedOf(q);
       }
       return next;
     });
   };
 
-  const filledEntries = openQuestions
-    .map((q) => ({ questionId: q.questionId, answerText: effectiveAnswer(q).trim() }))
-    .filter((entry) => entry.answerText.length > 0);
+  const filledEntries = editable
+    .filter((q) => effectiveAnswer(q).trim().length > 0)
+    .map((q) => ({
+      questionId: q.questionId,
+      answerText:
+        shape === "action" && q === guidedQuestion
+          ? encodeVisibleAnswer({
+              text: actionText.trim(),
+              action: { button: actionButton.trim(), reload: actionReload === "reload" },
+            })
+          : effectiveAnswer(q).trim(),
+    }));
 
-  const recommendedCount = openQuestions.filter((q) => {
+  const recommendedCount = editable.filter((q) => {
     const rec = recommendedOf(q);
     return rec.length > 0 && effectiveAnswer(q).trim() === rec;
   }).length;
   const ownCount = filledEntries.length - recommendedCount;
-  const anyDiffers = openQuestions.some(differsFromRecommendation);
+  const anyDiffers = editable.some((q) => !effectiveAnswer(q).trim() && recommendedOf(q));
+  const needsButton = shape === "action" && filledEntries.length > 0 && !actionButton.trim();
+  const invalid =
+    props.guided &&
+    !needsButton &&
+    filledEntries.some(({ answerText }) => decodeVisibleAnswer(answerText) === null);
+  const blocked = invalid || needsButton || shape === null;
+  const check = filledEntries[0] && !blocked && decodeVisibleAnswer(filledEntries[0].answerText);
+  // Exactly what the build will be checked against: the server freezes this text or nothing.
+  const criterion =
+    oneStep && check
+      ? `${oneStep.title} · ${oneStep.platform} · ${visibleCriterion(check).expectedObservations[0]}`
+      : null;
 
   const canOverrideQuestion = (q: IdeationQuestionView): boolean => {
-    if (onOverrideAnswer === undefined) return false;
+    if (props.canAnswer === false || q.status !== "answered" || onOverrideAnswer === undefined)
+      return false;
     if (q.answeredByMode === null) return false;
-    const isYeetFamily =
+    const ownerOnly =
+      q.ownerDecides ||
       q.audience === "product" ||
       q.answeredByMode === "yeet" ||
       q.answeredByMode === "routine" ||
       q.answeredByMode === "wait" ||
       q.answeredByMode === "carry";
-    if (isYeetFamily) {
+    if (ownerOnly) {
       return viewerRole === "owner";
     }
-    return viewerRole === "owner" || viewerRole === "pm" || viewerRole === "engineer";
+    return viewerRole === "owner" || viewerRole === "engineer";
   };
 
   const handleSend = () => {
-    if (filledEntries.length === 0 || busy) return;
+    if (blocked || filledEntries.length === 0 || busy) return;
     void onSubmitAnswers(filledEntries);
   };
 
-  const handleOverrideSubmit = (questionId: string) => {
+  const handleOverrideSubmit = (questionId: string, overrideText: string) => {
     const trimmed = overrideText.trim();
     if (trimmed.length === 0 || busy || onOverrideAnswer === undefined) return;
     void onOverrideAnswer(questionId, trimmed);
-    setOverrideOpenId(null);
-    setOverrideText("");
   };
 
   return (
@@ -111,62 +227,120 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
       data-testid="pm-questions-card"
       className="space-y-3 rounded-lg border border-border bg-background p-3 text-xs"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold text-foreground">{gt`Questions`}</h3>
-        <span className="text-2xs text-muted-foreground">
-          {gt`${{ open: openQuestions.length }} open · ${{ answered: answeredQuestions.length }} answered`}
-        </span>
-      </div>
+      {!singlePrompt && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-semibold text-foreground">{gt`Questions`}</h3>
+          <span role="status" className="text-2xs text-muted-foreground">
+            {gt`${{ open: openQuestions.length }} open · ${{ answered: answeredQuestions.length }} answered`}
+          </span>
+        </div>
+      )}
 
       {questions.length === 0 ? (
         <p className="text-muted-foreground">{gt`No questions in this round.`}</p>
       ) : (
         <ol className="space-y-3">
-          {questions.map((q) => {
+          {[...openQuestions, ...answeredQuestions].map((q) => {
+            const platform =
+              props.guided && /^visible-(web|ios|android)-[0-9]+$/.exec(q.questionId)?.[1];
+            const prompt =
+              shape === "action" && q === guidedQuestion
+                ? gt`What text should the page show after the button is clicked? Enter it without quotation marks.`
+                : platform &&
+                    q.text ===
+                      `What exact text should appear on the ${platform} start screen? Enter the visible text without quotation marks.`
+                  ? gt`What exact text should appear on the ${{ platform: platform === "ios" ? "iOS" : platform === "android" ? "Android" : "web" }} start screen? Enter the visible text without quotation marks.`
+                  : q.text;
             const rec = recommendedOf(q);
             const isOpen = q.status === "open";
             const answer = isOpen ? effectiveAnswer(q) : (q.answerText ?? "");
             const isOverridable = !isOpen && canOverrideQuestion(q);
+            const overrideKey = JSON.stringify([q.questionId, q.answerSeq]);
+            const overrideText = overrideDrafts.get(overrideKey);
 
             return (
               <li
                 key={q.questionId}
                 data-testid={`question-item-${q.questionId}`}
-                className="space-y-2 rounded-md border border-border/80 bg-muted/20 p-2.5"
+                className="space-y-2 wrap-anywhere rounded-md border border-border/80 bg-muted/20 p-2.5"
               >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs font-semibold text-foreground">
-                    {q.questionId}
-                  </span>
-                  <span
-                    data-testid={`question-audience-${q.questionId}`}
-                    className={`rounded px-1.5 py-0.5 text-3xs font-medium ${
-                      q.audience === "product"
-                        ? "bg-info/15 text-info-foreground"
-                        : "bg-muted text-muted-foreground"
-                    }`}
-                  >
-                    {q.audience === "product" ? gt`Product` : gt`Engineer`}
-                  </span>
-                  {q.isSetup && (
-                    <span className="rounded bg-warning-surface px-1.5 py-0.5 text-3xs font-medium text-warning-foreground">
-                      {gt`Setup`}
+                {!singlePrompt && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-semibold">
+                      {isOpen ? gt`Needs an answer` : gt`Answered`}
                     </span>
-                  )}
-                  {q.status === "overridden" && (
-                    <span className="rounded bg-success/15 px-1.5 py-0.5 text-3xs font-medium text-success-foreground">
-                      {gt`Overridden by human`}
+                    <span
+                      data-testid={`question-audience-${q.questionId}`}
+                      className={`rounded px-1.5 py-0.5 text-3xs font-medium ${
+                        q.audience === "product"
+                          ? "bg-info/15 text-info-foreground"
+                          : "bg-muted text-muted-foreground"
+                      }`}
+                    >
+                      {q.audience === "product" ? gt`Product` : gt`Engineer`}
                     </span>
-                  )}
-                </div>
-
-                <p className="font-medium text-foreground">{q.text}</p>
-
-                {q.whyItMatters && (
-                  <p className="text-2xs text-muted-foreground">{q.whyItMatters}</p>
+                    {q.isSetup && (
+                      <span className="rounded bg-warning-surface px-1.5 py-0.5 text-3xs font-medium text-warning-foreground">
+                        {gt`Setup`}
+                      </span>
+                    )}
+                    {q.status === "overridden" && (
+                      <span className="rounded bg-success/15 px-1.5 py-0.5 text-3xs font-medium text-success-foreground">
+                        {gt`Overridden by human`}
+                      </span>
+                    )}
+                  </div>
                 )}
 
-                {rec.length > 0 && (
+                <p className="font-medium text-foreground">{prompt}</p>
+
+                {criterion ? (
+                  <p
+                    data-testid="guided-criterion"
+                    className="text-2xs font-medium text-foreground"
+                  >
+                    {criterion}
+                  </p>
+                ) : (
+                  q.whyItMatters && (
+                    <p className="text-2xs text-muted-foreground">{q.whyItMatters}</p>
+                  )
+                )}
+
+                {q === guidedQuestion && (guidedPlatform === "web" || namesAction) && (
+                  <div
+                    role="radiogroup"
+                    aria-label={gt`What Factory checks`}
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1"
+                  >
+                    <label className="flex items-center gap-1">
+                      <input
+                        type="radio"
+                        disabled={busy}
+                        checked={shape === "display"}
+                        onChange={() => chooseShape("display")}
+                      />
+                      {gt`Text on the start screen`}
+                    </label>
+                    <label className="flex items-center gap-1">
+                      <input
+                        type="radio"
+                        disabled={busy || guidedPlatform !== "web"}
+                        checked={shape === "action"}
+                        onChange={() => chooseShape("action")}
+                      />
+                      {gt`After a button click`}
+                    </label>
+                    {guidedPlatform !== "web" && (
+                      <p className="basis-full text-muted-foreground">
+                        {gt`Factory can check a button action only on web. Use the full spec, or describe a visible text change.`}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* The guided prompt already starts from the brief's quoted text. */}
+                {rec.length > 0 && !(singlePrompt && props.guidedAnswer) && (
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       data-testid={`question-recommended-${q.questionId}`}
@@ -174,12 +348,12 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                     >
                       {gt`Recommended:`} <strong>{rec}</strong>
                     </span>
-                    {isOpen && differsFromRecommendation(q) && (
+                    {isOpen && canReply(q) && differsFromRecommendation(q) && (
                       <button
                         type="button"
                         data-testid={`use-rec-${q.questionId}`}
                         disabled={busy}
-                        onClick={() => restoreRecommendation(q)}
+                        onClick={() => setAnswer(q.questionId, rec)}
                         className="rounded border border-border bg-background px-2 py-0.5 text-2xs font-medium hover:bg-muted"
                       >
                         {gt`Use recommendation`}
@@ -188,7 +362,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                   </div>
                 )}
 
-                {isOpen && q.options && q.options.length > 0 && (
+                {isOpen && canReply(q) && q.options && q.options.length > 0 && (
                   <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt`Options`}>
                     {q.options.map((option) => {
                       const active = answer.trim() === option;
@@ -213,16 +387,56 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                 )}
 
                 {isOpen ? (
-                  <textarea
-                    rows={2}
-                    aria-label={gt`Answer for ${{ id: q.questionId }}`}
-                    data-testid={`question-input-${q.questionId}`}
-                    value={answer}
-                    disabled={busy}
-                    placeholder={gt`Write your answer…`}
-                    onChange={(event) => setAnswer(q.questionId, event.target.value)}
-                    className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
-                  />
+                  !canReply(q) ? (
+                    <p className="text-muted-foreground">
+                      {q.audience === "engineer" && !q.ownerDecides
+                        ? gt`Waiting for an engineer or the request author.`
+                        : gt`Waiting for the request author.`}
+                    </p>
+                  ) : (
+                    <>
+                      <Textarea
+                        size="sm"
+                        autoFocus={props.focusAnswer && singlePrompt}
+                        aria-invalid={Boolean(invalid)}
+                        rows={2}
+                        aria-label={prompt}
+                        data-testid={`question-input-${q.questionId}`}
+                        value={answer}
+                        disabled={busy}
+                        placeholder={gt`Write your answer…`}
+                        onChange={(event) => setAnswer(q.questionId, event.target.value)}
+                      />
+                      {shape === "action" && q === guidedQuestion && (
+                        <>
+                          <Input
+                            size="sm"
+                            aria-label={gt`Button label`}
+                            data-testid={`question-button-${q.questionId}`}
+                            value={actionButton}
+                            disabled={busy}
+                            placeholder={gt`Button label, exactly as shown`}
+                            onChange={(event) => writeAction({ button: event.target.value })}
+                          />
+                          <label className="flex items-center gap-1">
+                            <input
+                              type="checkbox"
+                              disabled={busy}
+                              checked={actionReload === "reload"}
+                              onChange={(event) => writeAction({ reload: event.target.checked })}
+                            />
+                            {gt`Still shows after reload`}
+                          </label>
+                        </>
+                      )}
+                      {props.guided && !criterion && (
+                        <p
+                          role={invalid ? "alert" : undefined}
+                          className={invalid ? "text-destructive" : "text-muted-foreground"}
+                        >{gt`Use one line, up to 256 characters, without double quotes or backslashes.`}</p>
+                      )}
+                    </>
+                  )
                 ) : (
                   <div className="space-y-1.5 rounded border border-border/60 bg-background/80 p-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -234,15 +448,12 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                           ? MODE_PROVENANCE_LABELS[q.answeredByMode]
                           : gt`Answered by ${{ who: q.answeredBy ?? "human" }}`}
                       </span>
-                      {isOverridable && overrideOpenId !== q.questionId && (
+                      {isOverridable && overrideText === undefined && (
                         <button
                           type="button"
                           data-testid={`open-override-${q.questionId}`}
                           disabled={busy}
-                          onClick={() => {
-                            setOverrideOpenId(q.questionId);
-                            setOverrideText("");
-                          }}
+                          onClick={() => setOverrideDraft(overrideKey, "")}
                           className="rounded border border-border bg-background px-2 py-0.5 text-2xs font-medium hover:bg-muted"
                         >
                           {gt`Override answer`}
@@ -250,7 +461,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                       )}
                     </div>
                     <p data-testid={`question-answer-${q.questionId}`} className="text-foreground">
-                      {q.answerText}
+                      {platform && q.answerText ? visibleAnswerText(q.answerText) : q.answerText}
                     </p>
 
                     {!isOverridable &&
@@ -262,7 +473,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                         </p>
                       )}
 
-                    {overrideOpenId === q.questionId && (
+                    {isOverridable && overrideText !== undefined && (
                       <div
                         data-testid={`override-form-${q.questionId}`}
                         className="mt-1.5 space-y-1.5 border-t border-border pt-1.5"
@@ -274,7 +485,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                           value={overrideText}
                           disabled={busy}
                           placeholder={gt`New answer (overrides Factory)…`}
-                          onChange={(event) => setOverrideText(event.target.value)}
+                          onChange={(event) => setOverrideDraft(overrideKey, event.target.value)}
                           className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                         />
                         <div className="flex items-center gap-2">
@@ -282,17 +493,14 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                             type="button"
                             data-testid={`override-submit-${q.questionId}`}
                             disabled={busy || overrideText.trim().length === 0}
-                            onClick={() => handleOverrideSubmit(q.questionId)}
+                            onClick={() => handleOverrideSubmit(q.questionId, overrideText)}
                             className="rounded bg-primary px-2.5 py-1 text-2xs font-medium text-primary-foreground disabled:opacity-50"
                           >
                             {gt`Save override`}
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              setOverrideOpenId(null);
-                              setOverrideText("");
-                            }}
+                            onClick={() => setOverrideDraft(overrideKey, null)}
                             className="rounded border border-border px-2 py-1 text-2xs hover:bg-muted"
                           >
                             {gt`Cancel`}
@@ -308,39 +516,51 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
         </ol>
       )}
 
-      {openQuestions.length > 0 && (
+      {editable.length > 0 && (
         <div className="space-y-2 border-t border-border pt-2">
-          <p data-testid="questions-summary" className="text-2xs text-muted-foreground">
-            {filledEntries.length === 0
-              ? gt`Answer one or more questions, then send.`
-              : recommendedCount === openQuestions.length
-                ? gt`All answers are Factory's recommendations.`
-                : ownCount === openQuestions.length
-                  ? gt`All answers are yours.`
-                  : gt`${{ rec: recommendedCount }} recommended · ${{ own: ownCount }} yours`}
-          </p>
+          {!oneStep && (
+            <p data-testid="questions-summary" className="text-2xs text-muted-foreground">
+              {props.guided
+                ? gt`Review the wording before approving the draft.`
+                : filledEntries.length === 0
+                  ? gt`Send what you know now. Unanswered questions stay open.`
+                  : recommendedCount === openQuestions.length
+                    ? gt`All answers are Factory's recommendations.`
+                    : ownCount === openQuestions.length
+                      ? gt`All answers are yours.`
+                      : gt`${{ rec: recommendedCount }} recommended · ${{ own: ownCount }} yours`}
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-2">
-            <button
+            <Button
+              size="compact"
               type="button"
               data-testid="submit-answers-btn"
-              disabled={busy || filledEntries.length === 0}
+              disabled={busy || blocked || filledEntries.length === 0}
               onClick={handleSend}
-              className="rounded bg-primary px-3 py-1.5 font-medium text-primary-foreground disabled:opacity-50"
             >
-              {gt`Send answers (${{ count: filledEntries.length }})`}
-            </button>
+              {oneStep
+                ? props.acceptQueues
+                  ? gt`Accept and queue`
+                  : gt`Accept and freeze`
+                : props.guided
+                  ? gt`Review wording`
+                  : gt`Send answers (${{ count: filledEntries.length }})`}
+            </Button>
             {anyDiffers && (
-              <button
+              <Button
+                size="compact"
                 type="button"
+                variant="outline"
                 data-testid="use-all-recommendations-btn"
                 disabled={busy}
                 onClick={restoreAllRecommendations}
-                className="rounded border border-border bg-background px-2.5 py-1.5 font-medium hover:bg-muted"
               >
-                {gt`Use all recommendations`}
-              </button>
+                {gt`Fill blanks with recommendations`}
+              </Button>
             )}
           </div>
+          {criterion && shape !== "action" && <DisplayOnlyScope testId="guided-criterion-scope" />}
         </div>
       )}
     </section>

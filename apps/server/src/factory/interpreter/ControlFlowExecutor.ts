@@ -1,3 +1,5 @@
+import { selectBranchTarget } from "./BranchRouting.ts";
+export { evaluateBranchExpression } from "./BranchRouting.ts";
 import {
   FactoryAuthoringError,
   type FactoryRequestId,
@@ -21,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
@@ -36,6 +39,10 @@ import {
   type WorkerCapabilityProfile,
 } from "./StepGovernance.ts";
 
+/** A step failure that a resume would replay unchanged. The run fails instead of retrying. */
+export class StepFailed extends FactoryAuthoringError.extend<StepFailed>("StepFailed")({}) {}
+const isStepFailed = Schema.is(StepFailed);
+
 export interface StepHandlerResult {
   readonly output: Schema.Json;
   readonly turnsUsed?: number;
@@ -45,6 +52,7 @@ export interface StepHandlerResult {
 
 export type StepHandler = (context: {
   readonly runId: FactoryRunId;
+  readonly requestId?: FactoryRequestId;
   readonly definition: WorkflowDefinitionV1;
   readonly node: Extract<WorkflowGraphNode, { readonly kind: "step" }>;
   readonly pinnedTemplateVersion: number | null;
@@ -53,6 +61,11 @@ export type StepHandler = (context: {
 }) => Effect.Effect<StepHandlerResult, FactoryAuthoringError>;
 
 export type TrustedActionHandler = (context: {
+  readonly requestId?: FactoryRequestId;
+  readonly writeLocalReceipt?: (
+    verify: Effect.Effect<void, FactoryAuthoringError>,
+    result?: StepHandlerResult,
+  ) => Effect.Effect<void, FactoryAuthoringError>;
   readonly runId: FactoryRunId;
   readonly definition: WorkflowDefinitionV1;
   readonly node: Extract<WorkflowGraphNode, { readonly kind: "trusted_action" }>;
@@ -137,126 +150,16 @@ const storeError = (message: string, cause: unknown): FactoryAuthoringError =>
   });
 
 const encodeJsonUnknown = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-
-const resolvePathValue = (
-  pathExpr: string,
-  scope: { readonly input: Schema.Json; readonly outputs: Readonly<Record<string, Schema.Json>> },
-): unknown => {
-  const trimmed = pathExpr.trim();
-  if (trimmed === "true") return true;
-  if (trimmed === "false") return false;
-  if (trimmed === "null") return null;
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
-    return Number(trimmed);
-  }
-  const parts = trimmed.split(".");
-  let current: unknown =
-    parts[0] === "input"
-      ? scope.input
-      : parts[0] === "outputs" || parts[0] === "steps"
-        ? scope.outputs
-        : undefined;
-  for (let i = 1; i < parts.length; i += 1) {
-    if (current === null || current === undefined || typeof current !== "object") {
-      return undefined;
-    }
-    current = (current as Record<string, unknown>)[parts[i]!];
-  }
-  return current;
-};
-
-const evaluateComparison = (
-  expr: string,
-  scope: { readonly input: Schema.Json; readonly outputs: Readonly<Record<string, Schema.Json>> },
-): unknown => {
-  const trimmed = expr.trim();
-  if (trimmed.startsWith("!")) {
-    return !evaluateComparison(trimmed.slice(1), scope);
-  }
-  const operators = ["===", "!==", "==", "!=", ">=", "<=", ">", "<"] as const;
-  for (const op of operators) {
-    const idx = trimmed.indexOf(op);
-    if (idx !== -1) {
-      const left = resolvePathValue(trimmed.slice(0, idx), scope);
-      const right = resolvePathValue(trimmed.slice(idx + op.length), scope);
-      switch (op) {
-        case "===":
-        case "==":
-          return left === right;
-        case "!==":
-        case "!=":
-          return left !== right;
-        case ">=":
-          return typeof left === "number" && typeof right === "number" && left >= right;
-        case "<=":
-          return typeof left === "number" && typeof right === "number" && left <= right;
-        case ">":
-          return typeof left === "number" && typeof right === "number" && left > right;
-        case "<":
-          return typeof left === "number" && typeof right === "number" && left < right;
-      }
-    }
-  }
-  return resolvePathValue(trimmed, scope);
-};
-
-/** Pure declarative expression evaluator (no `eval` / `Function`). */
-export const evaluateBranchExpression = (
-  expr: string,
-  scope: { readonly input: Schema.Json; readonly outputs: Readonly<Record<string, Schema.Json>> },
-): unknown => {
-  const orParts = expr.split("||");
-  if (orParts.length > 1) {
-    return orParts.some((part) => Boolean(evaluateBranchExpression(part, scope)));
-  }
-  const andParts = expr.split("&&");
-  if (andParts.length > 1) {
-    return andParts.every((part) => Boolean(evaluateBranchExpression(part, scope)));
-  }
-  return evaluateComparison(expr, scope);
-};
-
-const selectBranchTarget = (
-  node: Extract<WorkflowGraphNode, { readonly kind: "branch" }>,
-  edges: ReadonlyArray<WorkflowGraphEdge>,
-  scope: { readonly input: Schema.Json; readonly outputs: Readonly<Record<string, Schema.Json>> },
-): WorkflowNodeId | null => {
-  const value = evaluateBranchExpression(node.conditionExpr, scope);
-  const valueStr = String(value);
-
-  for (const edge of edges) {
-    if (edge.condition === undefined) continue;
-    const cond = edge.condition.trim();
-    if (cond === valueStr) {
-      return edge.toNodeId;
-    }
-    if (
-      cond.includes("==") ||
-      cond.includes("!=") ||
-      cond.includes(">") ||
-      cond.includes("<") ||
-      cond.includes("&&") ||
-      cond.includes("||")
-    ) {
-      if (evaluateBranchExpression(cond, scope)) {
-        return edge.toNodeId;
-      }
-    }
-  }
-
-  if (node.defaultEdgeTarget !== undefined) {
-    return node.defaultEdgeTarget;
-  }
-
-  const unconditional = edges.find((edge) => edge.condition === undefined);
-  return unconditional?.toNodeId ?? null;
-};
+const decodeLocalResult = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      output: Schema.Json,
+      turnsUsed: Schema.Number,
+      durationMs: Schema.Number,
+      costUsd: Schema.Number,
+    }),
+  ),
+);
 
 const defaultStepHandler: StepHandler = Effect.fn("ControlFlowExecutor.defaultStepHandler")(
   ({ definition, node }) =>
@@ -331,6 +234,17 @@ const makeControlFlowExecutor = Effect.gen(function* () {
     }
 
     const completedSet = new Set<WorkflowNodeId>(execInput.initialCompletedNodeIds ?? []);
+    for (const node of definition.nodes) {
+      if (
+        node.kind === "fanout" &&
+        completedSet.has(node.nodeId) !== completedSet.has(node.fanOutBounds.joinNodeId)
+      ) {
+        return yield* new FactoryAuthoringError({
+          reason: "validation_failed",
+          message: `Fanout "${node.nodeId}" and join "${node.fanOutBounds.joinNodeId}" disagree. Inspect the last complete checkpoint before resuming.`,
+        });
+      }
+    }
     const completedOrder: Array<WorkflowNodeId> = [...(execInput.initialCompletedNodeIds ?? [])];
     const outputs: Record<string, Schema.Json> = { ...execInput.initialOutputs };
     const fanOutCursors: Record<string, Record<string, WorkflowNodeId | null>> = {};
@@ -339,10 +253,57 @@ const makeControlFlowExecutor = Effect.gen(function* () {
         fanOutCursors[fanId] = { ...branchMap };
       }
     }
-    let activeFanOutNodeId: WorkflowNodeId | null = null;
+    const checkpointLock = yield* Semaphore.make(1);
     const traces: Array<ExecutionNodeTrace> = [];
     const stepHandler = execInput.stepHandler ?? defaultStepHandler;
-    const trustedActionHandler = execInput.trustedActionHandler ?? defaultTrustedActionHandler;
+    const handleAction = execInput.trustedActionHandler ?? defaultTrustedActionHandler;
+    const trustedActionHandler: TrustedActionHandler = Effect.fn(
+      "ControlFlowExecutor.trustedAction",
+    )(function* (context) {
+      if (!execInput.onNodeCheckpoint || Option.isNone(sqlOpt)) return yield* handleAction(context);
+      const sql = sqlOpt.value;
+      const nodeId = context.node.nodeId;
+      const hold = () =>
+        new FactoryAuthoringError({
+          reason: "store",
+          message:
+            "Could not save the workflow receipt. Reconcile the existing run before resubmitting.",
+        });
+      const [prior] = yield* sql<{ result_json: string | null }>`
+          SELECT result_json FROM factory_interpreter_local_actions
+          WHERE run_id=${runId} AND node_id=${nodeId}
+        `.pipe(Effect.mapError(hold));
+      if (prior) {
+        if (!prior.result_json) return yield* hold();
+        return yield* decodeLocalResult(prior.result_json).pipe(Effect.mapError(hold));
+      }
+      // Remote checks reattach through their own job queue. Local scripts claim only
+      // after validation, immediately before spawn. A missing result requires review.
+      const writeLocalReceipt = (
+        verify: Effect.Effect<void, FactoryAuthoringError>,
+        result?: StepHandlerResult,
+      ) =>
+        sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const rows =
+                result === undefined
+                  ? yield* sql`INSERT INTO factory_interpreter_local_actions (run_id, node_id)
+                  SELECT run_id, ${nodeId} FROM factory_interpreter_runs
+                  WHERE run_id=${runId} AND status IN ('running','waiting_approval')
+                  ON CONFLICT DO NOTHING RETURNING run_id`
+                  : yield* sql`UPDATE factory_interpreter_local_actions SET result_json=${encodeJsonUnknown(result)}
+                  WHERE run_id=${runId} AND node_id=${nodeId} AND result_json IS NULL
+                  AND EXISTS (SELECT 1 FROM factory_interpreter_runs
+                    WHERE run_id=${runId} AND status IN ('running','waiting_approval'))
+                  RETURNING run_id`;
+              if (!rows.length) return yield* hold();
+              yield* verify;
+            }),
+          )
+          .pipe(Effect.catchTags({ SqlError: () => Effect.fail(hold()) }));
+      return yield* handleAction({ ...context, writeLocalReceipt });
+    });
 
     let peakFanOutConcurrency = 0;
 
@@ -355,6 +316,7 @@ const makeControlFlowExecutor = Effect.gen(function* () {
 
     const checkpointIfHooked = Effect.fn("ControlFlowExecutor.checkpointIfHooked")(function* (
       nextNodeId: WorkflowNodeId | null,
+      outerFanOut: WorkflowNodeId | null,
     ) {
       if (execInput.onNodeCheckpoint === undefined) return;
       const clonedCursors: Record<string, Readonly<Record<string, WorkflowNodeId | null>>> = {};
@@ -362,11 +324,11 @@ const makeControlFlowExecutor = Effect.gen(function* () {
         clonedCursors[fanId] = { ...branchMap };
       }
       yield* execInput.onNodeCheckpoint({
-        currentNodeId: nextNodeId,
+        currentNodeId: outerFanOut ?? nextNodeId,
         completedNodeIds: [...completedOrder],
         outputs: { ...outputs },
         fanOutCursors: clonedCursors,
-        activeFanOutNodeId,
+        activeFanOutNodeId: outerFanOut,
       });
     });
 
@@ -381,6 +343,7 @@ const makeControlFlowExecutor = Effect.gen(function* () {
     });
 
     interface SegmentStop {
+      readonly resumeFanOut?: WorkflowNodeId;
       readonly status: InterpretedRunStatus;
       readonly currentNodeId: WorkflowNodeId | null;
       readonly pendingDecisionId: SteeringDecisionId | null;
@@ -391,9 +354,10 @@ const makeControlFlowExecutor = Effect.gen(function* () {
     const executeSegment: (
       startId: WorkflowNodeId,
       stopBeforeNodeId: WorkflowNodeId | null,
+      outerFanOut: WorkflowNodeId | null,
     ) => Effect.Effect<SegmentStop, FactoryAuthoringError> = Effect.fn(
       "ControlFlowExecutor.executeSegment",
-    )(function* (startId, stopBeforeNodeId) {
+    )(function* (startId, stopBeforeNodeId, outerFanOut) {
       let currentId: WorkflowNodeId | null = startId;
       const visitedInSegment = new Set<WorkflowNodeId>();
 
@@ -420,15 +384,22 @@ const makeControlFlowExecutor = Effect.gen(function* () {
         if (completedSet.has(node.nodeId)) {
           if (node.kind === "branch") {
             const savedBranch = outputs[node.nodeId];
-            if (
+            const target =
               savedBranch !== null &&
               typeof savedBranch === "object" &&
-              !Array.isArray(savedBranch) &&
-              typeof (savedBranch as Record<string, unknown>).selectedTarget === "string"
-            ) {
-              currentId = (savedBranch as Record<string, unknown>).selectedTarget as WorkflowNodeId;
-              continue;
-            }
+              "selectedTarget" in savedBranch
+                ? savedBranch.selectedTarget
+                : undefined;
+            const route =
+              edgesFromCurrent.find((edge) => edge.toNodeId === target)?.toNodeId ??
+              (target === node.defaultEdgeTarget ? node.defaultEdgeTarget : undefined);
+            if (!route)
+              return yield* new FactoryAuthoringError({
+                reason: "validation_failed",
+                message: `Branch "${node.nodeId}" has no valid saved route. Inspect its checkpoint before resuming.`,
+              });
+            currentId = route;
+            continue;
           }
           if (node.kind === "fanout") {
             const joinOutgoing = outgoingEdges.get(node.fanOutBounds.joinNodeId) ?? [];
@@ -462,18 +433,30 @@ const makeControlFlowExecutor = Effect.gen(function* () {
                 : null;
             const result = yield* stepHandler({
               runId,
+              ...(execInput.requestId !== undefined ? { requestId: execInput.requestId } : {}),
               definition,
               node,
               pinnedTemplateVersion,
               input: execInput.input,
               outputs,
-            });
+            }).pipe(Effect.catchIf(isStepFailed, Effect.succeed));
+            if (isStepFailed(result)) {
+              yield* recordTrace(node.nodeId, node.kind, "failed", result.message);
+              return {
+                status: "failed" as const,
+                currentNodeId: node.nodeId,
+                pendingDecisionId: null,
+                budgetExceededEvent: null,
+                failureReason: result.message,
+              };
+            }
 
             if (node.budget !== undefined) {
               const budgetCheck = yield* governance.recordAndCheckBudget({
                 runId,
                 nodeId: node.nodeId,
                 budget: node.budget,
+                nodeCompletion: execInput.onNodeCheckpoint !== undefined,
                 turnsDelta: result.turnsUsed ?? 1,
                 durationMsDelta: result.durationMs ?? 1,
                 costUsdDelta: result.costUsd ?? 0,
@@ -547,6 +530,7 @@ const makeControlFlowExecutor = Effect.gen(function* () {
                 runId,
                 nodeId: node.nodeId,
                 budget: node.budget,
+                nodeCompletion: execInput.onNodeCheckpoint !== undefined,
                 turnsDelta: 1,
                 durationMsDelta: 1,
                 costUsdDelta: 0,
@@ -697,6 +681,12 @@ const makeControlFlowExecutor = Effect.gen(function* () {
               });
             }
 
+            if (new Set(branchTargets).size !== branchTargets.length) {
+              return yield* new FactoryAuthoringError({
+                reason: "validation_failed",
+                message: `FanOut "${node.nodeId}" has duplicate branch targets. Give each branch a distinct entry node.`,
+              });
+            }
             const joinPolicy = joinNode.joinPolicy ?? "all";
             const startedAtMs = yield* Clock.currentTimeMillis;
             yield* persistFanOutJoin({
@@ -720,22 +710,8 @@ const makeControlFlowExecutor = Effect.gen(function* () {
               branchTargets,
               (branchEntry) =>
                 Effect.gen(function* () {
-                  // S3-11: Skip branches that already completed to joinNodeId in an earlier pass.
-                  if (
-                    Object.prototype.hasOwnProperty.call(existingBranchCursors, branchEntry) &&
-                    existingBranchCursors[branchEntry] === null
-                  ) {
-                    return {
-                      branchEntry,
-                      stop: {
-                        status: "completed" as const,
-                        currentNodeId: null,
-                        pendingDecisionId: null,
-                        budgetExceededEvent: null,
-                        failureReason: null,
-                      },
-                    };
-                  }
+                  // Reconstruct the path from completed receipts and saved routes.
+                  // A stale cursor alone cannot prove arrival at the barrier.
                   if (joinPolicy === "fail_fast" && failFastTriggered) {
                     return {
                       branchEntry,
@@ -752,8 +728,11 @@ const makeControlFlowExecutor = Effect.gen(function* () {
                   if (activeBranches > peakFanOutConcurrency) {
                     peakFanOutConcurrency = activeBranches;
                   }
-                  const resumeCursor = existingBranchCursors[branchEntry] ?? branchEntry;
-                  return yield* executeSegment(resumeCursor, joinNodeId).pipe(
+                  return yield* executeSegment(
+                    branchEntry,
+                    joinNodeId,
+                    outerFanOut ?? node.nodeId,
+                  ).pipe(
                     Effect.ensuring(
                       Effect.sync(() => {
                         activeBranches -= 1;
@@ -781,10 +760,16 @@ const makeControlFlowExecutor = Effect.gen(function* () {
                 nextBranchCursors[entry.branchEntry] = null;
               } else {
                 nextBranchCursors[entry.branchEntry] =
+                  entry.stop.resumeFanOut ??
                   entry.stop.currentNodeId ??
                   existingBranchCursors[entry.branchEntry] ??
                   entry.branchEntry;
-                if (nonCompleted === null) {
+                // A paused approval must not make a terminal sibling resumable.
+                if (
+                  nonCompleted === null ||
+                  (nonCompleted.status === "waiting_approval" &&
+                    entry.stop.status !== "waiting_approval")
+                ) {
                   nonCompleted = entry.stop;
                 }
               }
@@ -793,7 +778,6 @@ const makeControlFlowExecutor = Effect.gen(function* () {
             if (nonCompleted !== null) {
               // S3-11: Persist per-branch cursors and activeFanOutNodeId so resume re-enters this fanout to finish all sibling branches & gates!
               fanOutCursors[node.nodeId] = nextBranchCursors;
-              activeFanOutNodeId = node.nodeId;
               yield* persistFanOutJoin({
                 runId,
                 fanOutNodeId: node.nodeId,
@@ -806,13 +790,10 @@ const makeControlFlowExecutor = Effect.gen(function* () {
                 startedAtMs,
                 completedAtMs: nonCompleted.status === "waiting_approval" ? null : completedAtMs,
               });
-              return nonCompleted;
+              return { ...nonCompleted, resumeFanOut: node.nodeId };
             }
 
             delete fanOutCursors[node.nodeId];
-            if (activeFanOutNodeId === node.nodeId) {
-              activeFanOutNodeId = null;
-            }
 
             yield* persistFanOutJoin({
               runId,
@@ -827,14 +808,9 @@ const makeControlFlowExecutor = Effect.gen(function* () {
               completedAtMs,
             });
 
+            // A concurrent sibling may snapshot at the next yield. Publish the
+            // fanout, join and outputs to that snapshot as one synchronous change.
             markCompleted(node.nodeId);
-            yield* recordTrace(
-              node.nodeId,
-              node.kind,
-              "completed",
-              `FanOut executed ${branchTargets.length} branches (maxConcurrency=${maxConcurrency})`,
-            );
-
             // Complete matching join node and continue after join
             outputs[joinNodeId] = {
               fanOutNodeId: node.nodeId,
@@ -842,6 +818,13 @@ const makeControlFlowExecutor = Effect.gen(function* () {
               branches: Object.fromEntries(branchTargets.map((b) => [b, outputs[b] ?? null])),
             };
             markCompleted(joinNodeId);
+            yield* recordTrace(
+              node.nodeId,
+              node.kind,
+              "completed",
+              `FanOut executed ${branchTargets.length} branches (maxConcurrency=${maxConcurrency})`,
+            );
+
             yield* recordTrace(
               joinNodeId,
               "join",
@@ -855,25 +838,17 @@ const makeControlFlowExecutor = Effect.gen(function* () {
           }
 
           case "join": {
-            // S3-11: Never bypass incomplete sibling fanout branches when encountering a join node!
-            const pendingCursors = fanOutCursors[node.fanOutNodeId];
-            if (
-              pendingCursors !== undefined &&
-              Object.values(pendingCursors).some((cursor) => cursor !== null)
-            ) {
-              currentId = node.fanOutNodeId;
-              visitedInSegment.delete(node.fanOutNodeId);
-              break;
-            }
-            markCompleted(node.nodeId);
-            yield* recordTrace(node.nodeId, node.kind, "completed", `Join ${node.label}`);
-            currentId = edgesFromCurrent[0]?.toNodeId ?? null;
-            break;
+            // Only the owning fanout can publish a completed join.
+            return yield* new FactoryAuthoringError({
+              reason: "validation_failed",
+              message: `Join "${node.nodeId}" was reached outside fanout "${node.fanOutNodeId}". Resume from the fanout checkpoint.`,
+            });
           }
 
           case "approval_gate": {
             const opened = yield* governance.openApprovalGate({
               runId,
+              runInput: execInput.input,
               projectId: definition.projectId,
               node,
               ...(execInput.requestId !== undefined ? { requestId: execInput.requestId } : {}),
@@ -886,12 +861,6 @@ const makeControlFlowExecutor = Effect.gen(function* () {
             const decisionStatus = yield* governance.checkApprovalGate({
               decisionId: opened.decisionId,
               node,
-              ...(execInput.approvalBinding !== undefined
-                ? {
-                    headRevision: execInput.approvalBinding.headRevision,
-                    build: execInput.approvalBinding.build,
-                  }
-                : {}),
             });
 
             if (decisionStatus.status === "waiting_approval") {
@@ -971,18 +940,30 @@ const makeControlFlowExecutor = Effect.gen(function* () {
 
             const actionResult = yield* trustedActionHandler({
               runId,
+              ...(execInput.requestId !== undefined ? { requestId: execInput.requestId } : {}),
               definition,
               node,
               descriptor,
               input: execInput.input,
               outputs,
-            });
+            }).pipe(Effect.catchIf(isStepFailed, Effect.succeed));
+            if (isStepFailed(actionResult)) {
+              yield* recordTrace(node.nodeId, node.kind, "failed", actionResult.message);
+              return {
+                status: "failed" as const,
+                currentNodeId: node.nodeId,
+                pendingDecisionId: null,
+                budgetExceededEvent: null,
+                failureReason: actionResult.message,
+              };
+            }
 
             if (node.budget !== undefined) {
               const budgetCheck = yield* governance.recordAndCheckBudget({
                 runId,
                 nodeId: node.nodeId,
                 budget: node.budget,
+                nodeCompletion: execInput.onNodeCheckpoint !== undefined,
                 turnsDelta: actionResult.turnsUsed ?? 1,
                 durationMsDelta: actionResult.durationMs ?? 1,
                 costUsdDelta: actionResult.costUsd ?? 0,
@@ -1017,10 +998,24 @@ const makeControlFlowExecutor = Effect.gen(function* () {
           }
         }
 
-        // S3-18: Checkpoint durable node completion progress after EVERY completed node (top-level or branch).
-        if (stopBeforeNodeId === null) {
-          yield* checkpointIfHooked(currentId);
+        // A branch-local next node would bypass its siblings on recovery.
+        // Re-enter the outer fanout and skip persisted completions. Serialize
+        // snapshot capture and storage so an older sibling cannot win a race.
+        if (execInput.onNodeCheckpoint) {
+          yield* checkpointLock.withPermits(1)(checkpointIfHooked(currentId, outerFanOut));
         }
+      }
+
+      // A graph may have a route to the join without taking it. Reaching the
+      // end of that path is not proof that this branch satisfied the barrier.
+      if (stopBeforeNodeId !== null && currentId !== stopBeforeNodeId) {
+        return {
+          status: "failed" as const,
+          currentNodeId: startId,
+          pendingDecisionId: null,
+          budgetExceededEvent: null,
+          failureReason: `Branch "${startId}" ended before its required join "${stopBeforeNodeId}".`,
+        };
       }
 
       return {
@@ -1032,7 +1027,7 @@ const makeControlFlowExecutor = Effect.gen(function* () {
       };
     });
 
-    const stop = yield* executeSegment(execInput.startNodeId ?? definition.entryNodeId, null);
+    const stop = yield* executeSegment(execInput.startNodeId ?? definition.entryNodeId, null, null);
 
     const snapshotCursors: Record<string, Readonly<Record<string, WorkflowNodeId | null>>> = {};
     for (const [fanId, branchMap] of Object.entries(fanOutCursors)) {
@@ -1045,7 +1040,7 @@ const makeControlFlowExecutor = Effect.gen(function* () {
       completedNodeIds: completedOrder,
       outputs,
       fanOutCursors: snapshotCursors,
-      activeFanOutNodeId,
+      activeFanOutNodeId: stop.resumeFanOut ?? null,
       traces,
       pendingDecisionId: stop.pendingDecisionId,
       budgetExceededEvent: stop.budgetExceededEvent,

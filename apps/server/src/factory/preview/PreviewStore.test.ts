@@ -115,6 +115,37 @@ it.effect("upserts, lists in chronological order, reads, and transitions edge st
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("keeps the original candidate and creation time on card retries", () =>
+  Effect.gen(function* () {
+    const store = yield* PreviewStorePort;
+    const card = yield* store.upsertCard(sampleCard());
+    for (const changed of [
+      { runId: FactoryRunId.make("run:2") },
+      { requestId: FactoryRequestId.make("req:2") },
+      { intentRevision: FactoryIntentRevision.make(2) },
+      { stepId: FactoryStepId.make("step:other") },
+      { testedHead: TrimmedNonEmptyString.make("deadbeef0002") },
+      { buildId: TrimmedNonEmptyString.make("build-web-2") },
+      { artifactKind: "ios_device_build" },
+      { effectKey: SteeringEffectKey.make("preview.web:other") },
+    ] satisfies ReadonlyArray<Partial<PreviewCard>>) {
+      const error = yield* Effect.flip(
+        store.upsertCard({ ...card, ...changed, previewUrl: null, state: "blocked" }),
+      );
+      assert.strictEqual(error.reason, "invalid_card");
+    }
+    assert.deepStrictEqual(Option.getOrThrow(yield* store.getCard(card.cardId)), card);
+    const updated = yield* store.upsertCard({
+      ...card,
+      createdAtMs: card.createdAtMs + 1,
+      updatedAtMs: card.updatedAtMs + 1,
+      state: "blocked",
+    });
+    assert.strictEqual(updated.createdAtMs, card.createdAtMs);
+    assert.deepStrictEqual(Option.getOrThrow(yield* store.getCard(card.cardId)), updated);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("returns not_found when marking edge state on unknown card", () =>
   Effect.gen(function* () {
     const store = yield* PreviewStorePort;

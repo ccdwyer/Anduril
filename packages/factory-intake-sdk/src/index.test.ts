@@ -153,3 +153,42 @@ describe("@t3tools/factory-intake-sdk", () => {
     );
   });
 });
+
+it("isolates malformed declarations and reports capability and signature repairs without echoing values", () => {
+  const plugin = makeValidPlugin();
+  const malformed = runIntakeConformanceChecks({
+    ...plugin,
+    manifest: null,
+  } as unknown as IntakePluginDefinition);
+  expect(malformed.passed).toBe(false);
+  const result = runIntakeConformanceChecks({
+    ...plugin,
+    manifest: { ...plugin.manifest, capabilities: ["intake.poll", "intake.poll"] },
+    signatureScheme: {
+      kind: "hmac_sha256_header",
+      headerName: "bad header",
+      secretName: "synthetic-private-value",
+      maxAgeSeconds: 60,
+    },
+  });
+  expect(result.issues.map((issue) => issue.code)).toEqual(
+    expect.arrayContaining([
+      "duplicate_capability",
+      "missing_webhook_capability",
+      "invalid_signature_header",
+      "invalid_timestamp_policy",
+      "undeclared_signature_secret",
+    ]),
+  );
+  expect(JSON.stringify(result)).not.toContain("synthetic-private-value");
+});
+
+it("snapshots nested config declarations without freezing caller-owned objects", () => {
+  const field = { type: "string" };
+  const plugin = makeValidPlugin({
+    manifest: { ...makeValidPlugin().manifest, configSchema: { properties: { field } } },
+  });
+  field.type = "boolean";
+  expect(plugin.manifest.configSchema).toEqual({ properties: { field: { type: "string" } } });
+  expect(Object.isFrozen(plugin.manifest.configSchema.properties)).toBe(true);
+});

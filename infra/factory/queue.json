@@ -1,0 +1,57 @@
+{
+  "uid": "factory-queue",
+  "title": "Factory queue",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "time": { "from": "now-3h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Jobs by state",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 0, "w": 16, "h": 10 },
+      "datasource": { "type": "prometheus", "uid": "factory-metrics" },
+      "targets": [
+        { "refId": "A", "expr": "sum by (state) (factory_queue_jobs)", "legendFormat": "{{state}}" }
+      ],
+      "fieldConfig": { "defaults": { "min": 0, "decimals": 0 }, "overrides": [] }
+    },
+    {
+      "id": 2,
+      "title": "Oldest queued job",
+      "type": "stat",
+      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 10 },
+      "datasource": { "type": "prometheus", "uid": "factory-metrics" },
+      "targets": [
+        { "refId": "A", "expr": "max(factory_queue_oldest_wait_seconds)", "instant": true }
+      ],
+      "fieldConfig": { "defaults": { "min": 0, "unit": "s" }, "overrides": [] }
+    },
+    {
+      "id": 3,
+      "title": "Queue health (0 unavailable or missing, 1 healthy)",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 10, "w": 8, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "factory-metrics" },
+      "targets": [
+        { "refId": "A", "expr": "min(factory_queue_available) or vector(0)", "instant": true }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    }
+  ]
+}

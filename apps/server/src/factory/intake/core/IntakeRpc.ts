@@ -1,5 +1,11 @@
+import { canSubmitWork, permittedMemberProjects } from "../../roles/ProjectAccessGuard.ts";
+import { meetsGateRole } from "../../roles/GatePolicy.ts";
+import { isProjectRoot } from "../../roles/RequestRoot.ts";
+import { chatRequestAdmission } from "../../c2/ChatExecutionAccess.ts";
 import {
+  AuthOrchestrationOperateScope,
   FactoryIntakeError,
+  FactoryProjectRole,
   type FactoryIntakeGetWorkItemInput,
   type FactoryIntakeGetWorkItemResult,
   type FactoryIntakeListCursorsInput,
@@ -10,17 +16,30 @@ import {
   type FactoryIntakeSubmitManualPushResult,
   type FactoryIntakeTriggerPollNowInput,
   type FactoryIntakeTriggerPollNowResult,
+  type FactoryIntakeRestartWorkItemInput,
+  type FactoryIntakeRestartWorkItemResult,
+  type FactoryWorkItemOperation,
   type ProjectAccessAction,
   type ProjectId,
   type ProjectPrincipal,
+  SteeringAuthorId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
+import { readBoardOperations } from "./BoardOperations.ts";
+import { candidateSettingsReverify } from "../../evidence/candidateReverify.ts";
+import { readBuildHolds } from "./IntakeStore.ts";
+import { attachNeedsYou } from "../../inbox/NeedsYouInbox.ts";
+import { readWaitingRequestIds } from "../../inbox/NeedsYouRead.ts";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
+import { sha256Hex } from "../../authoring/registry/CanonicalSerializer.ts";
 import type { C2RpcSession } from "../../c2/ports/C2Gateways.ts";
 import { IntakeStorePort, type IntakeStoreError } from "../../c2/ports/IntakeStorePort.ts";
 import { ManualPmPushService } from "../manual/ManualPmPushPlugin.ts";
@@ -53,6 +72,10 @@ export class IntakeRpc extends Context.Service<
       input: FactoryIntakeTriggerPollNowInput,
       session: C2RpcSession,
     ) => Effect.Effect<FactoryIntakeTriggerPollNowResult, FactoryIntakeError>;
+    readonly restartWorkItem: (
+      input: FactoryIntakeRestartWorkItemInput,
+      session: C2RpcSession,
+    ) => Effect.Effect<FactoryIntakeRestartWorkItemResult, FactoryIntakeError>;
   }
 >()("t3/factory/intake/core/IntakeRpc") {}
 
@@ -85,7 +108,9 @@ const make = Effect.gen(function* () {
   const store = yield* IntakeStorePort;
   const manualPush = yield* ManualPmPushService;
   const poller = yield* IntakePollerScheduler;
+  const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+  const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
 
   const resolveProjectRoles = () =>
     Effect.serviceOption(ProjectRolePort).pipe(
@@ -110,13 +135,15 @@ const make = Effect.gen(function* () {
     ): Effect.fn.Return<ProjectPrincipal | null, FactoryIntakeError> {
       const rolesOpt = yield* resolveProjectRoles();
       if (Option.isNone(rolesOpt)) return null;
-      const principalOpt = yield* rolesOpt.value
-        .resolveActor(session)
-        .pipe(
-          Effect.mapError(
-            (error) => new FactoryIntakeError({ reason: "store", message: error.message }),
-          ),
-        );
+      const principalOpt = yield* rolesOpt.value.resolveActor(session).pipe(
+        Effect.mapError(
+          (error) =>
+            new FactoryIntakeError({
+              reason: error.reason === "not_permitted" ? "not_permitted" : "store",
+              message: error.message,
+            }),
+        ),
+      );
       if (Option.isNone(principalOpt)) {
         return yield* new FactoryIntakeError({
           reason: "not_permitted",
@@ -127,72 +154,128 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const requireProjectAccess = Effect.fn("IntakeRpc.requireProjectAccess")(function* (
-    session: C2RpcSession,
+  const checkProjectActions = Effect.fn("IntakeRpc.checkProjectActions")(function* (
+    roles: ProjectRolePort["Service"],
+    actorId: ProjectPrincipal["actorId"],
     projectId: ProjectId,
-    action: ProjectAccessAction,
+    ...actions: [ProjectAccessAction | "submit_work", ...ProjectAccessAction[]]
   ) {
-    const rolesOpt = yield* resolveProjectRoles();
-    if (Option.isNone(rolesOpt)) return;
-    const principal = yield* resolvePrincipalIfRolesActive(session);
-    if (principal === null || principal.globalOperator) return;
-    const allowed = yield* rolesOpt.value
-      .canAccessProject({
-        actorId: principal.actorId,
-        projectId,
-        action,
-      })
-      .pipe(
+    for (const action of actions) {
+      const check =
+        action === "submit_work"
+          ? canSubmitWork(roles, actorId, projectId)
+          : roles.canAccessProject({ actorId, projectId, action });
+      const allowed = yield* check.pipe(
         Effect.mapError(
           (error) => new FactoryIntakeError({ reason: "store", message: error.message }),
         ),
       );
-    if (!allowed) {
+      if (!allowed) {
+        return yield* new FactoryIntakeError({
+          reason: "not_permitted",
+          message: "Ask a project owner for intake access.",
+        });
+      }
+    }
+  });
+
+  const requireProjectAccess = Effect.fn("IntakeRpc.requireProjectAccess")(function* (
+    session: C2RpcSession,
+    projectId: ProjectId,
+    ...actions: [ProjectAccessAction | "submit_work", ...ProjectAccessAction[]]
+  ) {
+    const roles = yield* resolveProjectRoles();
+    if (Option.isNone(roles)) return null;
+    const principal = yield* resolvePrincipalIfRolesActive(session);
+    if (principal && !principal.globalOperator)
+      yield* checkProjectActions(roles.value, principal.actorId, projectId, ...actions);
+    return principal;
+  });
+
+  // Project membership alone does not imply read access under organization overrides.
+  // Resolve once per candidate project, never once per work item or cursor.
+  const readableProjects = Effect.fn("IntakeRpc.readableProjects")(function* (
+    principal: ProjectPrincipal | null,
+  ) {
+    if (!principal || principal.globalOperator) return undefined;
+    const roles = yield* resolveProjectRoles();
+    if (Option.isNone(roles)) return [];
+    const allowed = yield* permittedMemberProjects(roles.value, principal, "read_request").pipe(
+      Effect.mapError(
+        (error) => new FactoryIntakeError({ reason: "store", message: error.message }),
+      ),
+    );
+    return [...allowed];
+  });
+
+  const lostRole = (before: ProjectPrincipal, after: ProjectPrincipal, id: ProjectId) =>
+    !after.globalOperator &&
+    (before.globalOperator ||
+      before.rolesByProject[id]?.some((role) => !after.rolesByProject[id]?.includes(role)));
+
+  const checkReadback = Effect.fn("IntakeRpc.checkReadback")(function* (
+    session: C2RpcSession,
+    projectedAs: ProjectPrincipal | null,
+    projects: ReadonlySet<ProjectId>,
+  ) {
+    if (!projectedAs) return;
+    const roles = yield* resolveProjectRoles();
+    const viewer = yield* resolvePrincipalIfRolesActive(session);
+    if (
+      Option.isNone(roles) ||
+      !viewer ||
+      viewer.actorId !== projectedAs.actorId ||
+      [...projects].some((id) => lostRole(projectedAs, viewer, id))
+    )
       return yield* new FactoryIntakeError({
         reason: "not_permitted",
-        message: `Actor ${principal.actorId} is not permitted to perform "${action}" on project ${projectId}.`,
+        message: "Project access changed. Refresh project access.",
       });
-    }
+    // A project policy can change without any role change while the data loads.
+    if (!viewer.globalOperator)
+      for (const project of projects)
+        yield* checkProjectActions(roles.value, viewer.actorId, project, "read_request");
   });
 
   const listWorkItems: IntakeRpc["Service"]["listWorkItems"] = Effect.fn("IntakeRpc.listWorkItems")(
     function* (input, session) {
       yield* requireNonMcpSession(session);
-      const principal = yield* resolvePrincipalIfRolesActive(session);
-      if (input.projectId !== undefined) {
-        yield* requireProjectAccess(session, input.projectId, "read_request");
+      const principal =
+        input.projectId === undefined
+          ? yield* resolvePrincipalIfRolesActive(session)
+          : yield* requireProjectAccess(session, input.projectId, "read_request");
+
+      const inbox = input.inboxActorId !== undefined;
+      if (
+        (input.controlsFor !== undefined &&
+          (!input.includeOperations ||
+            !input.projectId ||
+            input.controlsFor !== principal?.actorId)) ||
+        (inbox &&
+          (!input.includeOperations ||
+            input.projectId ||
+            input.inboxActorId !== principal?.actorId)) ||
+        (input.includeOperations &&
+          ((!input.projectId && !inbox) || !principal || Option.isNone(sql)))
+      ) {
+        return yield* new FactoryIntakeError({
+          reason: "not_permitted",
+          message: "An authenticated project or inbox scope is required to view operations.",
+        });
       }
 
-      // R2-S2-21: When a non-global caller lists without `projectId`, apply ACL filtering BEFORE
-      // applying `limit` so foreign-project items never crowd out the caller's visible work items.
-      const needsPostAclFilter =
-        principal !== null && !principal.globalOperator && input.projectId === undefined;
-
-      if (needsPostAclFilter) {
-        const visibleProjectIds = Object.entries(principal.rolesByProject)
-          .filter(([, roles]) => roles !== undefined && roles.length > 0)
-          .map(([projectId]) => projectId);
-        if (visibleProjectIds.length === 0) {
-          return { workItems: [] };
-        }
-        const allMatching = yield* store
-          .listWorkItems({
-            ...(input.source === undefined ? {} : { source: input.source }),
-            ...(input.severity === undefined ? {} : { severity: input.severity }),
-          })
-          .pipe(Effect.mapError(mapStoreError));
-        const visibleSet = new Set<string>(visibleProjectIds);
-        const visible = allMatching.filter((item) => visibleSet.has(item.projectId));
-        return {
-          workItems:
-            input.limit === undefined
-              ? visible
-              : visible.slice(0, Math.max(0, Math.trunc(input.limit))),
-        };
-      }
-
+      const allowedProjectIds =
+        input.projectId === undefined ? yield* readableProjects(principal) : undefined;
+      const firstRequestIds =
+        inbox && Option.isSome(sql)
+          ? yield* readWaitingRequestIds(sql.value).pipe(Effect.orElseSucceed(() => []))
+          : [];
       const workItems = yield* store
         .listWorkItems({
+          oldestFirst: inbox,
+          openOnly: inbox,
+          ...(firstRequestIds.length ? { firstRequestIds } : {}),
+          ...(allowedProjectIds === undefined ? {} : { allowedProjectIds }),
           ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
           ...(input.source === undefined ? {} : { source: input.source }),
           ...(input.severity === undefined ? {} : { severity: input.severity }),
@@ -200,6 +283,183 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(mapStoreError));
 
+      const projects = new Set(workItems.map((item) => item.projectId));
+      if (input.projectId) projects.add(input.projectId);
+      if (input.includeOperations && Option.isSome(sql)) {
+        const roles = yield* resolveProjectRoles();
+        const approvalRoles: Array<[ProjectId, FactoryProjectRole | ""]> = [];
+        const operate = session.scopes.includes(AuthOrchestrationOperateScope);
+        let projectedAs = principal;
+        if (principal && Option.isSome(roles)) {
+          const approvable = new Set<ProjectId>();
+          const canApprove = (projectId: ProjectId) =>
+            roles.value
+              .canAccessProject({
+                actorId: principal.actorId,
+                projectId,
+                action: "approve",
+              })
+              .pipe(Effect.orElseSucceed(() => false));
+          for (const project of operate ? projects : []) {
+            if (yield* canApprove(project)) approvable.add(project);
+          }
+          // Membership can expire while the board is checking decision permissions.
+          const current = yield* resolvePrincipalIfRolesActive(session);
+          if (
+            !current ||
+            current.actorId !== principal.actorId ||
+            (!current.globalOperator &&
+              [...projects].some((id) => !current.rolesByProject[id]?.length))
+          ) {
+            return yield* new FactoryIntakeError({
+              reason: "not_permitted",
+              message: "Project access changed. Refresh project access.",
+            });
+          }
+          projectedAs = current;
+          for (const project of projects) {
+            const rolesNow = current.rolesByProject[project] ?? [];
+            if (
+              !approvable.has(project) ||
+              (lostRole(principal, current, project) && !(yield* canApprove(project)))
+            )
+              continue;
+            approvalRoles.push([project, ""]);
+            for (const role of FactoryProjectRole.literals) {
+              if (current.globalOperator || meetsGateRole(rolesNow, role))
+                approvalRoles.push([project, role]);
+            }
+          }
+        }
+        const history = yield* readBoardOperations(
+          sql.value,
+          input.projectId,
+          workItems,
+          principal?.actorId,
+          approvalRoles,
+        );
+        // A failed start can still await an outbox acknowledgement after the run has ended.
+        const finished = (op: FactoryWorkItemOperation) =>
+          [op.execution, op.run].some((status) =>
+            [
+              "failed",
+              "timed_out",
+              "cancelled",
+              "budget_exceeded",
+              "completed",
+              "merged",
+              "superseded",
+            ].includes(status ?? ""),
+          );
+        const held = yield* readBuildHolds(sql.value, {
+          includeDispatched: true,
+          visibleIds: history
+            .filter(
+              (op) =>
+                !finished(op) &&
+                !op.budgetHold &&
+                !op.dispatchHold &&
+                op.approvalResumeFailedAtMs == null &&
+                (op.intake === "pending" ||
+                  op.intake === "claimed" ||
+                  op.intake === "retry_pending" ||
+                  (op.intake === "dispatched" &&
+                    (op.run === "running" || op.run === "waiting_approval") &&
+                    (op.verification === null ||
+                      op.verification === "blocked" ||
+                      op.retryingVerification) &&
+                    (op.execution === null ||
+                      op.execution === "running" ||
+                      op.execution === "waiting_approval"))),
+            )
+            .map((op) => op.workItemId),
+        }).pipe(Effect.mapError(mapStoreError));
+        const submitters = new Map(workItems.map((item) => [item.workItemId, item.pmActorId]));
+        const operations = yield* Effect.forEach(
+          history,
+          Effect.fnUntraced(function* ({ retryingVerification: _, reviewCandidateId, ...listed }) {
+            // The review's verifier-settings check, without its proof reads: boards poll.
+            const reverify =
+              listed.verification === "verified" &&
+              reviewCandidateId &&
+              listed.requestId &&
+              !finished(listed)
+                ? yield* candidateSettingsReverify(sql.value, {
+                    projectId: listed.projectId,
+                    candidateId: reviewCandidateId,
+                    requestId: listed.requestId,
+                  })
+                : undefined;
+            const op = reverify ? { ...listed, verification: "blocked", reverify } : listed;
+            op.requester ??= submitters.get(op.workItemId) ?? null;
+            if (op.controlHold && finished(op)) op.controlHold = null;
+            const hold = held.get(op.workItemId);
+            if (hold === "repository") return { ...op, repositoryHold: true };
+            if (!hold) return op;
+            return {
+              ...op,
+              verification: "blocked",
+              ...(typeof hold === "string" ? { webVerifierHold: hold } : hold),
+            };
+          }),
+        );
+        const queued = operations.filter((op) => op.settlementRevision != null);
+        const globalOperator = operate && projectedAs?.globalOperator === true;
+        const allowed =
+          projectedAs && Option.isSome(roles) && operate && (queued.length || input.controlsFor)
+            ? yield* permittedMemberProjects(
+                roles.value,
+                projectedAs,
+                "manage_intake",
+                input.projectId ? [input.projectId] : queued.map((op) => op.projectId),
+              ).pipe(Effect.orElseSucceed(() => new Set<ProjectId>()))
+            : new Set<ProjectId>();
+        const controls =
+          input.controlsFor && input.projectId && principal && Option.isSome(roles)
+            ? {
+                actorId: principal.actorId,
+                projectId: input.projectId,
+                canPoll: globalOperator || allowed.has(input.projectId),
+                canSteer:
+                  globalOperator ||
+                  (operate &&
+                    (yield* roles.value
+                      .canAccessProject({
+                        actorId: principal.actorId,
+                        projectId: input.projectId,
+                        action: "steer",
+                      })
+                      .pipe(Effect.orElseSucceed(() => false)))),
+              }
+            : undefined;
+        yield* checkReadback(session, projectedAs, projects);
+        // The board counts Needs attention from the same rows the inbox lists.
+        const listed = yield* attachNeedsYou(
+          sql.value,
+          workItems,
+          operations,
+          Option.getOrUndefined(roles),
+          { order: inbox, ...(principal ? { viewer: principal.actorId } : {}) },
+        ).pipe(
+          Effect.mapError(
+            () =>
+              new FactoryIntakeError({
+                reason: "store",
+                message: "The project's workflow status could not be loaded.",
+              }),
+          ),
+        );
+        return {
+          ...(controls ? { controls } : {}),
+          workItems: [...listed.workItems],
+          operations: listed.operations.map((op) =>
+            op.settlementRevision == null || allowed.has(op.projectId)
+              ? op
+              : { ...op, settlementRevision: null },
+          ),
+        };
+      }
+      yield* checkReadback(session, principal, projects);
       return { workItems: [...workItems] };
     },
   );
@@ -207,6 +467,7 @@ const make = Effect.gen(function* () {
   const getWorkItem: IntakeRpc["Service"]["getWorkItem"] = Effect.fn("IntakeRpc.getWorkItem")(
     function* (input, session) {
       yield* requireNonMcpSession(session);
+      const principal = yield* resolvePrincipalIfRolesActive(session);
       const found = yield* store.getWorkItem(input.workItemId).pipe(Effect.mapError(mapStoreError));
       if (Option.isNone(found)) {
         return yield* new FactoryIntakeError({
@@ -214,7 +475,7 @@ const make = Effect.gen(function* () {
           message: `Work item "${input.workItemId}" not found.`,
         });
       }
-      yield* requireProjectAccess(session, found.value.projectId, "read_request");
+      yield* checkReadback(session, principal, new Set([found.value.projectId]));
       return { workItem: found.value };
     },
   );
@@ -223,33 +484,89 @@ const make = Effect.gen(function* () {
     "IntakeRpc.submitManualPush",
   )(function* (input, session) {
     yield* requireNonMcpSession(session);
-    yield* requireProjectAccess(session, input.projectId, "manage_intake");
-    return yield* manualPush.submit(input);
+    const principal = yield* requireProjectAccess(
+      session,
+      input.projectId,
+      "submit_work",
+      "read_request",
+    );
+    if (input.workflow) {
+      if (!input.requestId || !principal?.rolesByProject[input.projectId]?.includes("owner")) {
+        return yield* new FactoryIntakeError({
+          reason: "not_permitted",
+          message:
+            "Selecting a published workflow requires a project owner and an approved chat request.",
+        });
+      }
+    }
+    if (input.requestId === undefined) return yield* manualPush.submit(input);
+    const roles = yield* resolveProjectRoles();
+    const denied = new FactoryIntakeError({
+      reason: "not_permitted",
+      message: "The request is not available in this project.",
+    });
+    if (Option.isNone(roles) || principal === null) return yield* denied;
+    const bound = yield* roles.value
+      .getProjectForRequest(input.requestId)
+      .pipe(
+        Effect.mapError(
+          (error) => new FactoryIntakeError({ reason: "store", message: error.message }),
+        ),
+      );
+    if (Option.isNone(sql)) return yield* denied;
+    if (Option.isSome(bound)) {
+      if (bound.value !== input.projectId) return yield* denied;
+    } else {
+      if (
+        !(yield* isProjectRoot(sql.value, input.requestId, input.projectId).pipe(
+          Effect.mapError(() => denied),
+        ))
+      )
+        return yield* denied;
+      yield* roles.value
+        .bindRequestProject(input.requestId, input.projectId)
+        .pipe(Effect.mapError(() => denied));
+    }
+    // The grant can expire during request lookup. Never resolve a different actor for the receipt.
+    const admission = yield* chatRequestAdmission(sql.value, roles.value, {
+      projectId: input.projectId,
+      pmThreadId: input.requestId,
+      pmActorId: principal.actorId,
+      selected: input.workflow !== undefined,
+    }).pipe(Effect.mapError(() => denied));
+    if (admission === "denied") return yield* denied;
+    yield* checkProjectActions(roles.value, principal.actorId, input.projectId, "read_request");
+    if (admission === "excluded")
+      return yield* new FactoryIntakeError({
+        reason: "not_permitted",
+        excludedChat: true,
+        message: "This chat is outside Factory. Approve your brief in a new request.",
+      });
+    return yield* manualPush.submit(input, { pmActorId: principal.actorId });
   });
 
   const listCursors: IntakeRpc["Service"]["listCursors"] = Effect.fn("IntakeRpc.listCursors")(
     function* (input, session) {
       yield* requireNonMcpSession(session);
-      const principal = yield* resolvePrincipalIfRolesActive(session);
-      if (input.projectId !== undefined) {
-        yield* requireProjectAccess(session, input.projectId, "read_request");
-      }
+      const principal =
+        input.projectId === undefined
+          ? yield* resolvePrincipalIfRolesActive(session)
+          : yield* requireProjectAccess(session, input.projectId, "read_request");
 
+      const allowedProjectIds =
+        input.projectId === undefined ? yield* readableProjects(principal) : undefined;
       const cursors = yield* store
         .listCursors({
+          ...(allowedProjectIds === undefined ? {} : { allowedProjectIds }),
           ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
           ...(input.pluginName === undefined ? {} : { pluginName: input.pluginName }),
         })
         .pipe(Effect.mapError(mapStoreError));
 
-      if (principal === null || principal.globalOperator) {
-        return { cursors: [...cursors] };
-      }
-      const visible = cursors.filter((cursor) => {
-        const roles = principal.rolesByProject[cursor.projectId];
-        return roles !== undefined && roles.length > 0;
-      });
-      return { cursors: visible };
+      const projects = new Set(cursors.map((cursor) => cursor.projectId));
+      if (input.projectId) projects.add(input.projectId);
+      yield* checkReadback(session, principal, projects);
+      return { cursors: [...cursors] };
     },
   );
 
@@ -275,12 +592,135 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const restartWorkItem: IntakeRpc["Service"]["restartWorkItem"] = Effect.fn(
+    "IntakeRpc.restartWorkItem",
+  )(function* (input, session) {
+    yield* requireNonMcpSession(session);
+    const principal = yield* resolvePrincipalIfRolesActive(session);
+    if (
+      principal &&
+      !principal.globalOperator &&
+      !principal.rolesByProject[input.projectId]?.includes("owner")
+    ) {
+      return yield* new FactoryIntakeError({
+        reason: "not_permitted",
+        message: "Only a project owner can start this build again.",
+      });
+    }
+    const auditLog = Option.orElse(
+      yield* Effect.serviceOption(AuditLogPort),
+      () => constructedAuditLog,
+    );
+    if (Option.isNone(sql) || Option.isNone(auditLog)) {
+      return yield* new FactoryIntakeError({
+        reason: "store",
+        message: "Intake storage or the audit log is unavailable. Nothing was restarted.",
+      });
+    }
+    const db = sql.value;
+    const refuse = (message: string) =>
+      Effect.fail(new FactoryIntakeError({ reason: "invalid_input", message }));
+    return yield* db
+      .withTransaction(
+        Effect.gen(function* () {
+          const [row] = yield* db<{
+            key: string;
+            outboxId: string;
+            intake: string;
+            attempts: number;
+            requestId: string | null;
+            runId: string | null;
+            run: string | null;
+            prNumber: number | null;
+          }>`
+            SELECT w.idempotency_key AS key, o.outbox_id AS outboxId, o.status AS intake,
+              o.attempts, w.request_id AS requestId, s.run_id AS runId, s.status AS run,
+              (SELECT c.pr_number FROM factory_execution_correlations c
+                WHERE c.project_id=w.project_id AND c.request_id=w.request_id) AS prNumber
+            FROM factory_work_items w
+            JOIN factory_intake_outbox o ON o.work_item_id=w.work_item_id
+              AND o.project_id=w.project_id AND o.idempotency_key=w.idempotency_key
+            LEFT JOIN factory_workflow_starter_runs s ON s.idempotency_key=w.idempotency_key
+              AND s.workflow_name=o.workflow_name AND s.project_id=w.project_id
+            WHERE w.project_id=${input.projectId} AND w.work_item_id=${input.workItemId}`;
+          if (!row) {
+            return yield* new FactoryIntakeError({
+              reason: "not_found",
+              message: `Work item "${input.workItemId}" not found.`,
+            });
+          }
+          const runFailed =
+            row.intake === "dispatched" && row.run === "failed" && row.runId !== null;
+          if (row.intake !== "failed" && !runFailed) {
+            return yield* refuse(
+              "Only a build that failed to start, or whose run failed, can be started again.",
+            );
+          }
+          if (runFailed && row.prNumber !== null) {
+            return yield* refuse(
+              "This request already has a pull request; continue from the build review.",
+            );
+          }
+          // The starter keeps a finished run under its key, so a new run needs a new key.
+          const finished = row.run !== null && row.run !== "pending" && row.run !== "running";
+          const base = row.key.replace(/#restart-\d+$/, "");
+          const generation = Number(/#restart-(\d+)$/.exec(row.key)?.[1] ?? 0) + 1;
+          const key = finished ? `${base}#restart-${generation}` : row.key;
+          const nowMs = yield* Clock.currentTimeMillis;
+          const [reset] = yield* db`
+            UPDATE factory_intake_outbox
+            SET status='pending', attempts=0, claimed_at_ms=NULL, dispatched_run_id=NULL,
+              last_error=NULL, idempotency_key=${key}, updated_at_ms=${nowMs}
+            WHERE outbox_id=${row.outboxId} AND status=${row.intake} AND idempotency_key=${row.key}
+            RETURNING outbox_id`;
+          if (!reset) {
+            return yield* refuse(
+              "Only a build that failed to start, or whose run failed, can be started again.",
+            );
+          }
+          yield* db`
+            UPDATE factory_work_items
+            SET idempotency_key=${key}, workflow_run_id=NULL, updated_at_ms=${nowMs}
+            WHERE work_item_id=${input.workItemId} AND project_id=${input.projectId}`;
+          const summary = runFailed
+            ? `Started work item ${input.workItemId} again. Its run ${row.runId} had failed.`
+            : `Started work item ${input.workItemId} again. It had failed to start after ${row.attempts} attempts.`;
+          yield* auditLog.value.append({
+            actorId: principal?.actorId ?? SteeringAuthorId.make(session.subject),
+            projectId: input.projectId,
+            category: "command",
+            entityId: input.workItemId,
+            summary,
+            payloadSha256: sha256Hex(
+              [input.workItemId, row.intake, row.attempts, row.runId ?? "", key].join("\n"),
+            ),
+            createdAtMs: nowMs,
+          });
+          return {
+            workItemId: input.workItemId,
+            restarted: runFailed ? ("run" as const) : ("start" as const),
+          };
+        }),
+      )
+      .pipe(
+        Effect.mapError((error) =>
+          error._tag === "FactoryIntakeError"
+            ? error
+            : new FactoryIntakeError({
+                reason: "store",
+                message: "Could not start the build again. Nothing was changed.",
+              }),
+        ),
+      );
+  });
+
   return IntakeRpc.of({
     listWorkItems,
     getWorkItem,
     submitManualPush,
     listCursors,
     triggerPollNow,
+    restartWorkItem,
   });
 });
 

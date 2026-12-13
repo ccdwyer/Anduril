@@ -153,6 +153,23 @@ describe("CheckpointRpc", () => {
         );
         assert.strictEqual(bobGet.checkpoint.checkpointId, ckptBeta.checkpointId);
 
+        // Simulate an inconsistent historical manifest under a different request binding.
+        yield* roles.bindRequestProject(REQ_BETA, PROJECT_ALPHA);
+        const mismatchedList = yield* rpc.listForRequest({ requestId: REQ_BETA }, ALICE_SESSION);
+        assert.deepStrictEqual(mismatchedList.checkpoints, []);
+        assert.strictEqual(
+          (yield* Effect.flip(rpc.listForRequest({ requestId: REQ_BETA }, BOB_SESSION))).reason,
+          "not_permitted",
+        );
+        for (const session of [ALICE_SESSION, BOB_SESSION]) {
+          assert.strictEqual(
+            (yield* Effect.flip(
+              rpc.getCheckpoint({ checkpointId: ckptBeta.checkpointId }, session),
+            )).reason,
+            "not_permitted",
+          );
+        }
+
         // Missing checkpoint returns not_found.
         const notFound = yield* Effect.flip(
           rpc.getCheckpoint(

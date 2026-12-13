@@ -431,4 +431,24 @@ describe("YoloSafePaths", () => {
       NodeFS.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("rejects noncanonical paths and ambiguous base evidence", () => {
+    for (const path of [
+      "src/../private.ts",
+      "src//index.ts",
+      "src/./index.ts",
+      "src/a\\b.ts",
+      "src/a\nb.ts",
+    ]) {
+      assert.isFalse(pathsDecision([path], [], ["src/**"]).ok, path);
+    }
+    assert.isFalse(pathsDecision(["private.ts"], [], ["**"]).ok);
+    assert.isFalse(
+      evaluateYoloSafeBase(
+        [{ path: "package.json", mode: "100644", size: 1, content: "{}" }],
+        ["src/**"],
+      ).ok,
+    );
+    assert.isFalse(evaluateYoloSafeBase([{ path: "package.json", mode: "999999" }], ["src/**"]).ok);
+  });
 });

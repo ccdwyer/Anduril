@@ -26,6 +26,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import { hasPendingMigrations, runMigrations } from "../../persistence/Migrations.ts";
@@ -203,12 +204,12 @@ describe("Milestone C2 Wave 2 real-SQLite E2E integration", () => {
         const intakeLedger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
           SELECT migration_id, name FROM factory_intake_sql_migrations ORDER BY migration_id ASC
         `;
-        assert.strictEqual(intakeLedger.length, 5);
+        assert.strictEqual(intakeLedger.length, 9);
 
         const workflowLedger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
           SELECT migration_id, name FROM factory_workflow_sql_migrations ORDER BY migration_id ASC
         `;
-        assert.strictEqual(workflowLedger.length, 2);
+        assert.strictEqual(workflowLedger.length, 3);
 
         const tables = yield* sql<{ readonly name: string }>`
           SELECT name FROM sqlite_master
@@ -607,17 +608,15 @@ describe("Milestone C2 Wave 2 real-SQLite E2E integration", () => {
         assert.isAbove((yield* registry.listAdapters()).length, 0);
 
         // Manual PM push via C2RpcGateway produces the identical unified FactoryWorkItem contract.
-        const submitted = yield* rpc.submitManualPush(
-          {
-            projectId: PROJECT_ALPHA,
-            title: TrimmedNonEmptyString.make("Fix checkout discount calculation"),
-            summary: "Customer pm.alice@example.com saw Bearer secret_token_abcdef1234567890",
-            severity: "high",
-            targetPlatforms: [TrimmedNonEmptyString.make("web"), TrimmedNonEmptyString.make("ios")],
-            clientSubmissionId: TrimmedNonEmptyString.make("pm-sub-e2e-1"),
-          },
-          OPERATOR_SESSION,
-        );
+        const submission = {
+          projectId: PROJECT_ALPHA,
+          title: TrimmedNonEmptyString.make("Fix checkout discount calculation"),
+          summary: "Customer pm.alice@example.com saw Bearer secret_token_abcdef1234567890",
+          severity: "high",
+          targetPlatforms: [TrimmedNonEmptyString.make("web"), TrimmedNonEmptyString.make("ios")],
+          clientSubmissionId: TrimmedNonEmptyString.make("pm-sub-e2e-1"),
+        } as const;
+        const submitted = yield* rpc.submitManualPush(submission, OPERATOR_SESSION);
         assert.isFalse(submitted.deduplicated);
         assert.strictEqual(submitted.workItem.source, "manual");
         assert.strictEqual(submitted.workItem.trigger, "manual");
@@ -637,17 +636,7 @@ describe("Milestone C2 Wave 2 real-SQLite E2E integration", () => {
         );
 
         // Retrying the identical manual submission deduplicates cleanly.
-        const retried = yield* rpc.submitManualPush(
-          {
-            projectId: PROJECT_ALPHA,
-            title: TrimmedNonEmptyString.make("Fix checkout discount calculation"),
-            summary: "Retry",
-            severity: "high",
-            targetPlatforms: [TrimmedNonEmptyString.make("web")],
-            clientSubmissionId: TrimmedNonEmptyString.make("pm-sub-e2e-1"),
-          },
-          OPERATOR_SESSION,
-        );
+        const retried = yield* rpc.submitManualPush(submission, OPERATOR_SESSION);
         assert.isTrue(retried.deduplicated);
         assert.strictEqual(retried.workItem.workItemId, submitted.workItem.workItemId);
         assert.strictEqual(retried.workItem.occurrenceCount, 2);
@@ -779,7 +768,7 @@ describe("Milestone C2 Wave 2 real-SQLite E2E integration", () => {
         outboundSender,
       });
 
-      return Effect.gen(function* () {
+      const program = Effect.gen(function* () {
         const registry = yield* WorkerRegistryPort;
         const scheduler = yield* SchedulerPort;
         const leases = yield* LeasePort;
@@ -804,7 +793,7 @@ describe("Milestone C2 Wave 2 real-SQLite E2E integration", () => {
 
         // 1. Enroll a single-interactive-slot macOS worker in C1 fleet.
         const workerId = WorkerId.make("mac-sim-1");
-        yield* registry.enroll({
+        const enrolled = yield* registry.enroll({
           workerId,
           hostName: TrimmedNonEmptyString.make("mac-sim-1.local"),
           os: "macos",
@@ -813,6 +802,7 @@ describe("Milestone C2 Wave 2 real-SQLite E2E integration", () => {
           headlessSlotsTotal: 2,
         });
 
+        yield* registry.checkIn({ workerId, bearerToken: enrolled.enrollmentToken });
         const parentRequestId = FactoryRequestId.make("req:c2-composed-parent");
         const parentRunId = FactoryRunId.make("run:c2-parent-1");
         const parentStepId = FactoryStepId.make("step:validate-preview");
@@ -1186,6 +1176,7 @@ describe("Milestone C2 Wave 2 real-SQLite E2E integration", () => {
         assert.strictEqual(stats.totalClaims, 3);
         assert.strictEqual(stats.duplicateClaims, 0);
       }).pipe(Effect.provide(fullLayer));
+      return TestClock.setTime(currentMs).pipe(Effect.andThen(program));
     },
   );
 });

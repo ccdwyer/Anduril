@@ -1,3 +1,4 @@
+import { serverValue } from "../ServerEnvironment.ts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -34,6 +35,18 @@ export interface LiveViewingRuntimeOptions {
   readonly http?: LiveViewingHttpHandler.LiveViewingHttpHandlerOptions;
   readonly sessionPruner?: LiveViewingSessionPrunerOptions;
 }
+
+export const relayOptionsFromEnvironment = (
+  env: NodeJS.ProcessEnv,
+): LiveViewingRelayService.LiveViewingRelayServiceOptions => {
+  const relayEndpointUrl = env.T3CODE_FACTORY_LIVE_VIEWING_RELAY_URL?.trim();
+  const relayId = env.T3CODE_FACTORY_LIVE_VIEWING_RELAY_ID?.trim();
+  const signingSecret = env.T3CODE_FACTORY_LIVE_VIEWING_RELAY_SECRET?.trim();
+  if (!relayEndpointUrl || !relayId || !signingSecret) return {};
+  const url = URL.parse(relayEndpointUrl);
+  if (url?.protocol !== "https:" || url.username || url.password || url.hash) return {};
+  return { relayEndpointUrl, relayId, signingSecret };
+};
 
 const forwardAmbientEnvironmentAuth = Layer.unwrap(
   Effect.serviceOption(EnvironmentAuth.EnvironmentAuth).pipe(
@@ -100,7 +113,23 @@ export const layerWith = (
 
   const layerRelay =
     options.relay === undefined
-      ? LiveViewingRelayService.layer
+      ? Layer.unwrap(
+          Effect.sync(() =>
+            LiveViewingRelayService.layerWith(
+              relayOptionsFromEnvironment({
+                T3CODE_FACTORY_LIVE_VIEWING_RELAY_SECRET: serverValue(
+                  "T3CODE_FACTORY_LIVE_VIEWING_RELAY_SECRET",
+                ),
+                T3CODE_FACTORY_LIVE_VIEWING_RELAY_URL: serverValue(
+                  "T3CODE_FACTORY_LIVE_VIEWING_RELAY_URL",
+                ),
+                T3CODE_FACTORY_LIVE_VIEWING_RELAY_ID: serverValue(
+                  "T3CODE_FACTORY_LIVE_VIEWING_RELAY_ID",
+                ),
+              }),
+            ),
+          ),
+        )
       : LiveViewingRelayService.layerWith(options.relay);
 
   const layerSessionManager = (

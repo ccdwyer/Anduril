@@ -587,6 +587,8 @@ export function useThreadActions() {
       orphanedWorktreePath !== null &&
       threadProject !== null &&
       !isScratchProject(threadProject, environmentConfig?.scratchWorkspaceRoot) &&
+      // A Factory builder's checkout stays with Factory; the server refuses to remove it too.
+      !threadRef.threadId.startsWith("factory:") &&
       localApi
     ) {
       const sessionResult = await loadSessionState(threadRef.environmentId);

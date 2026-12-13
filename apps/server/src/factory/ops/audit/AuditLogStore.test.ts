@@ -300,4 +300,70 @@ describe("AuditLogStore", () => {
       );
     },
   );
+
+  it.effect(
+    "leaves the anchor on the last committed row when an outer transaction rolls back",
+    () => {
+      const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "factory-audit-rollback-"));
+      const dbPath = NodePath.join(tmpDir, "audit.sqlite");
+      const stateDir = NodePath.join(tmpDir, "state");
+      const event = (n: number) => ({
+        actorId: SteeringAuthorId.make("op-1"),
+        projectId: ProjectId.make("proj-1"),
+        category: "role" as const,
+        entityId: `e-${n}`,
+        summary: `Event ${n}`,
+        payloadSha256: sha(`rollback-${n}`),
+        createdAtMs: n * 1_000,
+      });
+      const boot = () => {
+        const sqlite = NodeSqliteClient.layer({ filename: dbPath });
+        return Layer.mergeAll(
+          sqlite,
+          auditLogStoreLayerWith({ stateDir }).pipe(Layer.provide(sqlite)),
+        );
+      };
+
+      const run = Effect.gen(function* () {
+        yield* Effect.gen(function* () {
+          yield* runComplianceMigrations();
+          const sql = yield* SqlClient.SqlClient;
+          const audit = yield* AuditLogPort;
+          yield* audit.append(event(1));
+          const rolledBack = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                yield* audit.append(event(2));
+                return yield* Effect.fail("caller change failed" as const);
+              }),
+            )
+            .pipe(Effect.exit);
+          assert.isTrue(Exit.isFailure(rolledBack));
+          assert.deepStrictEqual(yield* audit.verifyHashChain(), {
+            valid: true,
+            checkedCount: 1,
+            brokenAtSeq: null,
+            reason: null,
+          });
+        }).pipe(Effect.provide(boot()));
+
+        yield* Effect.gen(function* () {
+          const audit = yield* AuditLogPort;
+          assert.isTrue((yield* audit.verifyHashChain()).valid);
+          assert.strictEqual((yield* audit.append(event(3))).seq, 2);
+          assert.deepStrictEqual(yield* audit.verifyHashChain(), {
+            valid: true,
+            checkedCount: 2,
+            brokenAtSeq: null,
+            reason: null,
+          });
+        }).pipe(Effect.provide(boot()));
+      });
+
+      return Effect.ensuring(
+        run,
+        Effect.sync(() => NodeFS.rmSync(tmpDir, { recursive: true, force: true })),
+      );
+    },
+  );
 });

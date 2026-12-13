@@ -138,8 +138,9 @@ const migration0003 = Effect.gen(function* () {
     ) WITHOUT ROWID
   `;
 
+  // Restore stamps the read-only lock before installation, even for pre-compliance backups.
   yield* sql`
-    CREATE TABLE factory_restore_recovery_state (
+    CREATE TABLE IF NOT EXISTS factory_restore_recovery_state (
       singleton_id INTEGER PRIMARY KEY NOT NULL CHECK (singleton_id = 1),
       mode TEXT NOT NULL CHECK (mode IN ('normal', 'read_only_recovery')),
       restored_from_backup_id TEXT CHECK (
@@ -152,7 +153,7 @@ const migration0003 = Effect.gen(function* () {
   `;
 
   yield* sql`
-    CREATE TABLE factory_restore_reconciliation_queue (
+    CREATE TABLE IF NOT EXISTS factory_restore_reconciliation_queue (
       request_id TEXT NOT NULL CHECK (length(trim(request_id)) > 0),
       effect_key TEXT NOT NULL CHECK (length(trim(effect_key)) > 0),
       backup_id TEXT NOT NULL CHECK (length(trim(backup_id)) > 0),
@@ -171,7 +172,7 @@ const migration0003 = Effect.gen(function* () {
   `;
 
   yield* sql`
-    CREATE INDEX factory_restore_reconciliation_queue_by_status
+    CREATE INDEX IF NOT EXISTS factory_restore_reconciliation_queue_by_status
     ON factory_restore_reconciliation_queue (status, request_id)
   `;
 });

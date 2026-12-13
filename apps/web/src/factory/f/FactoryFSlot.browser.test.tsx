@@ -231,13 +231,20 @@ describe("FactoryFSlot (Wave 2 integration)", () => {
     expect(queryState.calls).toBe(0);
 
     // Expanding opens Decision Memory first and handles null WS data cleanly.
-    await userEvent.click(screen.getByTestId("factory-f-toggle"));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Decision Memory & Reviewed Improvement" }),
+    );
     await expect.element(screen.getByTestId("factory-f-body")).toBeVisible();
     await expect.element(screen.getByTestId("decision-memory-panel")).toBeVisible();
     expect(queryState.calls).toBeGreaterThan(0);
 
     // Switching to Reviewed Improvement with empty WS data stays resilient.
-    await userEvent.click(screen.getByTestId("factory-f-tab-improvement"));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Reviewed Improvement", pressed: false }),
+    );
+    await expect
+      .element(screen.getByTestId("factory-f-tab-improvement"))
+      .toHaveAttribute("aria-pressed", "true");
     await expect.element(screen.getByTestId("improvement-dashboard-panel")).toBeVisible();
   });
 
@@ -411,7 +418,7 @@ describe("FactoryFSlot (Wave 2 integration)", () => {
       }),
     );
 
-    const screen = await render(
+    await using screen = await render(
       <FactoryFSlot
         environmentId={ENV_ID}
         projectId={PROJECT_ID}
@@ -447,9 +454,23 @@ describe("FactoryFSlot (Wave 2 integration)", () => {
         rollout={SAMPLE_ROLLOUT}
       />,
     );
+    expect(screen.getByTestId("improvement-canary-status-badge").query()).toBeNull();
+    expect(screen.getByTestId("improvement-rollback-button").query()).toBeNull();
+
+    await screen.rerender(
+      <FactoryFSlot
+        environmentId={EnvironmentId.make("other")}
+        projectId={PROJECT_ID}
+        actorRoles={["owner"]}
+        defaultOpen
+        defaultTab="improvement"
+        proposal={SAMPLE_PROPOSAL}
+        evalReport={SAMPLE_EVAL}
+        rollout={SAMPLE_ROLLOUT}
+      />,
+    );
     await expect
       .element(screen.getByTestId("improvement-canary-status-badge"))
       .toHaveTextContent("active");
-    await screen.unmount();
   });
 });

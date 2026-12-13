@@ -36,7 +36,7 @@ export interface SteeringDeliveryCapabilities {
 export type SteeringDeliveryAck =
   | { readonly _tag: "Acknowledged"; readonly level: SteeringDeliveryLevel }
   | { readonly _tag: "Pending" }
-  | { readonly _tag: "Refused" };
+  | { readonly _tag: "Refused"; readonly allowNextTurn?: false };
 
 /**
  * B1-14: what starting a continuation did. `Dispatched` names the new upstream run, and any runs
@@ -100,6 +100,22 @@ export class SteeringDeliveryAdapter extends Context.Service<
         readonly content: string;
       }>;
     }) => Effect.Effect<SteeringContinuationAck, SteeringDeliveryError>;
+    /**
+     * Read only: whether upstream holds this hand-off to turn `turnEpoch` as recorded by the
+     * provider (its native receipt, saved with the message). Absent means it cannot say.
+     */
+    readonly steerRecorded?: (input: {
+      readonly attemptId: FactoryAttemptId;
+      readonly turnEpoch: number;
+      readonly deliveryId: string;
+    }) => Effect.Effect<boolean, SteeringDeliveryError>;
+    /**
+     * Read only: whether upstream will resume `attemptId`'s run after a restart, its restart
+     * continuation not yet ended. That run takes the hand-offs as ordinary Sends. Absent: never.
+     */
+    readonly restartContinues?: (input: {
+      readonly attemptId: FactoryAttemptId;
+    }) => Effect.Effect<boolean, SteeringDeliveryError>;
     /** Whether the continuation's run, started for `attemptId`'s step, has ended upstream. */
     readonly continuationEnded: (input: {
       readonly attemptId: FactoryAttemptId;
@@ -113,6 +129,8 @@ export class SteeringDeliveryAdapter extends Context.Service<
     readonly continuationSent: (input: {
       readonly attemptId: FactoryAttemptId;
       readonly fromTurnEpoch: number;
+      /** Absent on hand-offs authorized before the exact message was pinned. */
+      readonly textSha256?: string;
     }) => Effect.Effect<SteeringContinuationHeld, SteeringDeliveryError>;
   }
 >()("t3/factory/steering/SteeringDeliveryAdapter") {}

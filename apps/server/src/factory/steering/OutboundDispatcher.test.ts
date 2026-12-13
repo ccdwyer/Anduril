@@ -393,6 +393,27 @@ it.effect("settles a definite remote rejection as reconciled, not sent", () => {
   }).pipe(Effect.provide(testLayer(sender)));
 });
 
+it.effect(
+  "lets another project owner settle an ambiguous effect without changing the recipient",
+  () => {
+    const sender = fakeSender({ sends: ["error"] });
+    const otherOwner = SteeringAuthorId.make("owner:second");
+    const state = coordinatorState({ owner: SteeringAuthorId.make("owner:first"), otherOwner });
+    return Effect.gen(function* () {
+      const dispatcher = yield* OutboundDispatcher.OutboundDispatcher;
+      yield* dispatcher.claim(request());
+      yield* dispatcher.dispatch(effectKey);
+      assert.deepStrictEqual(
+        yield* dispatcher.resolve({ effectKey, outcome: "sent", actor: otherOwner }),
+        {
+          resolved: true,
+        },
+      );
+      assert.strictEqual((yield* effectState)?.settled_by, "person");
+    }).pipe(Effect.provide(testLayer(sender, state)));
+  },
+);
+
 it.effect("lets the request's PM settle an ambiguous effect, and no one else", () => {
   const sender = fakeSender({ sends: ["error"] });
   return Effect.gen(function* () {

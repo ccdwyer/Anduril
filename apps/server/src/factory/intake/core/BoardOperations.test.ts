@@ -1,0 +1,722 @@
+import { assert, it } from "@effect/vitest";
+import { FactoryRunId, ProjectId, SteeringAuthorId, WorkItemId } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import { runFactoryMigrations } from "../../FactoryMigrations.ts";
+import { IntakeStorePort } from "../../c2/ports/IntakeStorePort.ts";
+import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
+import { LOCAL_COORDINATOR_PAUSED } from "../../execution/LocalCoordinatorWorker.ts";
+import { runInterpreterMigrations } from "../../interpreter/InterpreterMigrations.ts";
+import { runComplianceMigrations } from "../../ops/audit/ComplianceMigrations.ts";
+import { runOrgPolicyMigrations } from "../../org/policies/OrgPolicyMigrations.ts";
+import { runRolesMigrations } from "../../roles/RolesMigrations.ts";
+import { runFactorySteeringMigrations } from "../../steering/SteeringMigrations.ts";
+import { runWorkflowCompositionMigrations } from "../../workflows/WorkflowCompositionMigrations.ts";
+import { readBoardOperations } from "./BoardOperations.ts";
+import { runIntakeMigrations } from "./IntakeMigrations.ts";
+import * as IntakeStore from "./IntakeStore.ts";
+
+it.effect("counts only the current verified release card and removes its owner on correction", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFactoryMigrations();
+    yield* runIntakeMigrations();
+    yield* runWorkflowCompositionMigrations();
+    yield* runInterpreterMigrations();
+    yield* runFactoryExecutionMigrations();
+    yield* runFactorySteeringMigrations();
+    yield* runOrgPolicyMigrations();
+    yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, project_id TEXT, payload_json TEXT, deleted_at TEXT)`;
+    yield* sql`INSERT INTO factory_requests(request_id,created_at) VALUES ('root',1)`;
+    yield* sql`INSERT INTO factory_work_items(work_item_id,project_id,source,incident_key,occurrence_key,trigger_kind,
+      idempotency_key,redacted_summary,payload_digest_sha256,redacted_field_count,severity,first_seen_at_ms,
+      last_seen_at_ms,occurrence_count,workflow_run_id,request_id,created_at_ms,updated_at_ms)
+      VALUES ('ticket','alpha','manual','incident','first','manual','key','summary',${"a".repeat(64)},0,'high',1,1,1,'outer','root',1,1)`;
+    yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,pm_thread_id,outer_run_id,
+      interpreted_run_id,status,created_at_ms,updated_at_ms) VALUES ('corr','alpha','root','root','outer','run','running',1,1)`;
+    yield* sql`INSERT INTO factory_candidate_manifests(candidate_id,correlation_id,project_id,request_id,run_id,step_id,
+      attempt_id,worker_id,lease_id,lease_fence,base_sha,head_sha,branch_name,workspace_path,build_id,build_digest,
+      changed_paths_json,status,created_at_ms) VALUES ('id','corr','alpha','root','run','step','attempt','worker','lease',
+      1,'base','head','branch','path','build','digest','[]','committed',10)`;
+    for (const run of ["old", "run"]) {
+      const decisionId = `gate:${run}:review:release`;
+      const card = {
+        decisionId,
+        projectId: "alpha",
+        requestId: "root",
+        sourceThreadId: "root",
+        stepId: "step:review",
+        owner: run,
+        binding: { intentRevision: 0, headRevision: "head", build: "build" },
+      };
+      yield* sql`INSERT INTO factory_steering_decisions(decision_id,request_id,card_json,state,opened_at)
+        VALUES (${decisionId},'root',${JSON.stringify(card)},'open','2026-12-11')`;
+    }
+    const projectId = ProjectId.make("alpha");
+    const item = { projectId, workItemId: WorkItemId.make("ticket") };
+    yield* runRolesMigrations();
+    yield* sql`INSERT INTO factory_request_project_map VALUES ('root','alpha',1)`;
+    const approvalRoles = [
+      [projectId, "owner"],
+      [projectId, ""],
+    ] as const;
+    const board = readBoardOperations(sql, projectId, [item], undefined, approvalRoles);
+    assert.deepEqual(
+      yield* readBoardOperations(sql, projectId, [{ ...item, projectId: ProjectId.make("beta") }]),
+      [],
+    );
+    assert.strictEqual((yield* board)[0]?.pendingApprovals, 0);
+    yield* sql`INSERT INTO factory_dispatch_outbox(dispatch_id,correlation_id,node_id,step_id,attempt_id,
+      provider_family,model,status,project_id,request_id,debit_pending,settled_at_ms,created_at_ms,updated_at_ms)
+      VALUES('charge','corr','build','step','run:build','codex','m','completed','alpha','root',1,1,1,1),
+        ('other','corr','build','step','run:build:repair','codex','m','completed','beta','root',1,1,1,1),
+        ('prior','corr','build','step','prior:build','codex','m','completed','alpha','root',1,1,1,1)`;
+    assert.strictEqual((yield* board)[0]?.pendingCharges, 1);
+    assert.isNull((yield* board)[0]?.spendUsd);
+    yield* sql`UPDATE factory_dispatch_outbox SET input_digest='metered',pricing_source='tariff_estimate',
+      cost_usd=1.25,debit_pending=(dispatch_id!='other')`;
+    assert.strictEqual((yield* board)[0]?.estimatedCharges, 0);
+    yield* sql`UPDATE factory_dispatch_outbox SET debit_pending=0 WHERE dispatch_id='charge'`;
+    yield* sql`INSERT INTO factory_org_budget_events(budget_id,scope_kind,project_id,request_id,event_kind,cost_usd_delta,recorded_at_ms)
+      VALUES ('budget','request','alpha','root','usage_recorded',1.25,10),
+        ('project','project','alpha','root','usage_recorded',1.25,10),
+        ('foreign','request','beta','root','usage_recorded',7,10),
+        ('other','request','alpha','other','usage_recorded',9,10)`;
+    assert.deepInclude((yield* board)[0], { spendUsd: 1.25, capUsd: null, estimatedCharges: 1 });
+    yield* sql`INSERT INTO factory_org_request_budgets(request_id,budget_id,project_id,scope_id,
+      max_cost_usd,spent_cost_usd,updated_at_ms) VALUES ('root','budget','alpha','scope',5,1.25,1)`;
+    assert.deepInclude((yield* board)[0], { spendUsd: 1.25, capUsd: 5 });
+    assert.strictEqual((yield* board)[0]?.pendingCharges, 0);
+    assert.strictEqual((yield* board)[0]?.estimatedCharges, 1);
+    yield* sql`UPDATE factory_dispatch_outbox SET pricing_source='provider_reported' WHERE dispatch_id='charge'`;
+    assert.strictEqual((yield* board)[0]?.estimatedCharges, 0);
+    yield* sql`UPDATE factory_candidate_jobs SET status='verified'`;
+    yield* sql`INSERT INTO factory_steering_decisions(decision_id,request_id,card_json,state,opened_at)
+      SELECT 'unbound',request_id,json_set(card_json,'$.decisionId','unbound'),state,opened_at
+      FROM factory_steering_decisions WHERE decision_id='gate:run:review:release'`;
+    yield* sql`UPDATE factory_steering_decisions SET card_json=json_set(card_json,'$.permittedActions',json_array('approve','reject'))
+      WHERE decision_id GLOB 'gate:*'`;
+    assert.strictEqual((yield* board)[0]?.pendingApprovals, 0);
+    yield* sql`INSERT INTO factory_interpreter_runs(run_id,project_id,workflow_id,version,canonical_sha256,
+      template_pins_json,node_ids_json,definition_snapshot_json,input_json,idempotency_key,status,
+      current_node_id,completed_node_ids_json,execution_context_json,pending_decision_id,pinned_at_ms,started_at_ms,updated_at_ms)
+      VALUES ('run','alpha','build',1,${"a".repeat(64)},'[]','["review"]','{}','{}','key',
+        'waiting_approval','review','[]','{}','gate:run:review:release',1,1,1)`;
+    const current = (yield* board)[0];
+    assert.strictEqual(current?.pendingApprovals, 1);
+    assert.strictEqual(current?.approver, "run");
+    yield* sql`INSERT INTO factory_project_principals(actor_id,subject,display_name,updated_at_ms)
+      VALUES ('bob','subject-bob','Bob',1)`;
+    yield* sql`INSERT INTO factory_project_memberships(project_id,actor_id,role,updated_at_ms)
+      VALUES ('alpha','alice','owner',1),('alpha','bob','developer',1),('beta','bob','owner',1)`;
+    yield* sql`INSERT INTO factory_collab_shared(project,request,assignee)
+      VALUES ('alpha','root','bob'),('beta','root','foreign')`;
+    const inbox = readBoardOperations(
+      sql,
+      undefined,
+      [item],
+      SteeringAuthorId.make("alice"),
+      approvalRoles,
+    );
+    const assigned = (yield* inbox)[0];
+    assert.strictEqual(assigned?.assignee, "Bob");
+    assert.strictEqual(assigned?.approver, "run");
+    for (const change of [
+      { base_sha: "another-base" },
+      { workspace_path: "another-checkout" },
+      { pr_branch: "another-branch" },
+    ]) {
+      yield* sql`UPDATE factory_execution_correlations SET ${sql.update(change)}`;
+      for (const view of [board, inbox]) {
+        const [stale] = yield* view;
+        assert.strictEqual(stale?.verification, "superseded");
+        assert.strictEqual(stale?.pendingApprovals, 0);
+        assert.isNull(stale?.approver);
+      }
+      yield* sql`UPDATE factory_execution_correlations SET base_sha='base',workspace_path='path',pr_branch='branch'`;
+    }
+    assert.strictEqual((yield* board)[0]?.pendingApprovals, 1);
+    yield* sql`UPDATE factory_execution_correlations SET base_sha=NULL,workspace_path=NULL,pr_branch=NULL`;
+    yield* sql`INSERT INTO factory_intake_outbox(outbox_id,work_item_id,project_id,idempotency_key,
+      workflow_name,workflow_version,payload_json,status,dispatched_run_id,created_at_ms,updated_at_ms)
+      VALUES ('submitted','ticket','alpha','key','build',1,'{}','dispatched','outer',1,1)`;
+    yield* sql`INSERT INTO factory_ingest_quarantine(failed_sequence,project_id,request_id,since_ms)
+      VALUES(3,'alpha','root',25)`;
+    const [heldRun] = yield* inbox;
+    assert.strictEqual(heldRun?.intake, "quarantined");
+    assert.strictEqual(heldRun?.runId, "run");
+    assert.isNull(heldRun?.settlementRevision);
+    yield* sql`UPDATE factory_execution_correlations SET outer_run_id='newer'`;
+    assert.strictEqual((yield* inbox)[0]?.execution, "superseded");
+    assert.strictEqual((yield* inbox)[0]?.intake, "dispatched");
+    yield* sql`UPDATE factory_execution_correlations SET outer_run_id='outer'`;
+    yield* sql`UPDATE factory_ingest_quarantine SET released_at_ms=26, released_by='alice'`;
+    assert.strictEqual((yield* inbox)[0]?.intake, "dispatched");
+    assert.strictEqual((yield* inbox)[0]?.approver, "run");
+    yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES
+      ('root','alpha','{"lineage":{"rootThreadId":"root"}}',NULL)`;
+    yield* sql`INSERT INTO factory_project_principals(actor_id,subject,display_name,updated_at_ms)
+      VALUES ('alice','subject-alice','Alice',1)`;
+    yield* sql`INSERT INTO factory_steering_commands(command_id,payload_json,request_id,author,kind,
+      step_id,seen_attempt_id,expected_intent_revision,received_at,delivery_state)
+      VALUES ('command','{}','root','bob','steer','build','a',0,'2026-12-11','blocked')`;
+    yield* sql`INSERT INTO factory_steering_holds(hold_id,command_id,request_id,step_id,state,classification,
+      created_at,escalation_level,escalation_recipient)
+      VALUES ('hold','command','root','build','held','ambiguous','2026-12-11T13:10:00.123Z','author','bob')`;
+    const author = readBoardOperations(sql, undefined, [item], SteeringAuthorId.make("bob")).pipe(
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({
+          T3CODE_FACTORY_STEERING_ESCALATION_AUTHOR_MS: "60000",
+          T3CODE_FACTORY_STEERING_ESCALATION_OWNER_MS: "420000",
+        }),
+      ),
+    );
+    const since = Date.parse("2026-12-11T13:10:00.123Z");
+    assert.strictEqual((yield* author)[0]?.holdSinceMs, since);
+    assert.strictEqual((yield* author)[0]?.ownerEscalationDueAtMs, since + 420000);
+    assert.isNull((yield* inbox)[0]?.holdSinceMs);
+    yield* sql`UPDATE factory_steering_holds SET escalation_level='owner'`;
+    assert.isNull((yield* author)[0]?.holdSinceMs);
+    assert.strictEqual((yield* inbox)[0]?.holdSinceMs, since);
+    assert.isNull((yield* inbox)[0]?.ownerEscalationDueAtMs);
+    yield* sql`UPDATE factory_steering_holds SET state='released'`;
+    assert.isNull((yield* inbox)[0]?.holdSinceMs);
+    yield* sql`UPDATE factory_steering_commands SET blocked_reason='tool_wait_deadline'`;
+    yield* sql`INSERT INTO factory_steering_blocked_escalations
+      (command_id,blocked_reason,escalated_by,recipient,escalated_at)
+      VALUES ('command','tool_wait_deadline','bob','former','2026-12-11T13:10:00.123Z')`;
+    yield* sql`INSERT INTO factory_steering_stops(command_id,payload_json,request_id,attempt_id,state,received_at)
+      VALUES ('stop','{}','root','attempt','delivered','2026-12-11T13:10:00Z')`;
+    yield* sql`INSERT INTO factory_steering_stop_holds(command_id,request_id,step_id,stopped_at,cursor_attempt_id,
+      cursor_epoch,state,escalated_by,escalation_recipient,escalated_at)
+      VALUES ('stop','root','build','2026-12-11T13:10:00Z','attempt',1,'not_holding','bob','former','2026-12-11T13:10:01.123Z')`;
+    const [urgent] = yield* inbox;
+    assert.strictEqual(urgent?.blockedEscalationAtMs, since);
+    assert.strictEqual(urgent?.stopEscalationAtMs, since + 1000);
+    assert.isNull((yield* author)[0]?.blockedEscalationAtMs);
+    assert.isNull((yield* author)[0]?.stopEscalationAtMs);
+    yield* sql`UPDATE factory_steering_commands SET withdrawn_at='2026-12-11T13:11:00Z'`;
+    assert.isNull((yield* inbox)[0]?.blockedEscalationAtMs);
+    assert.strictEqual((yield* inbox)[0]?.stopEscalationAtMs, since + 1000);
+    yield* sql`UPDATE factory_steering_stop_holds SET state='released'`;
+    assert.isNull((yield* inbox)[0]?.stopEscalationAtMs);
+    yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id='root'`;
+    yield* sql`UPDATE factory_collab_shared SET assignee=NULL WHERE project='alpha'`;
+    assert.isNull((yield* inbox)[0]?.assignee);
+    yield* sql`UPDATE factory_collab_shared SET assignee='bob' WHERE project='alpha'`;
+    assert.isNull(
+      (yield* readBoardOperations(sql, projectId, [item], SteeringAuthorId.make("outsider")))[0]
+        ?.assignee,
+    );
+    yield* sql`UPDATE factory_project_memberships SET expires_at_ms=1 WHERE project_id='alpha' AND actor_id='bob'`;
+    assert.isNull((yield* inbox)[0]?.assignee);
+    assert.strictEqual(current?.updatedAtMs, Date.parse("2026-12-11"));
+    yield* sql`UPDATE factory_steering_decisions SET opened_at='2026-12-12T01:02:03.456Z'
+      WHERE decision_id='gate:run:review:release'`;
+    assert.strictEqual((yield* board)[0]?.updatedAtMs, Date.parse("2026-12-12T01:02:03.456Z"));
+    yield* sql`UPDATE factory_work_items SET updated_at_ms=${Date.parse("2026-12-12T01:02:55Z")}`;
+    for (const view of [board, inbox]) {
+      const [waiting] = yield* view;
+      assert.strictEqual(waiting?.updatedAtMs, Date.parse("2026-12-12T01:02:55Z"));
+      assert.strictEqual(waiting?.approvalOpenedAtMs, Date.parse("2026-12-12T01:02:03.456Z"));
+    }
+    yield* sql`UPDATE factory_work_items SET updated_at_ms=10`;
+    yield* sql`UPDATE factory_steering_decisions SET state='closed',action='approve',decided_at='2026-12-12T01:03:00Z'
+      WHERE decision_id='gate:run:review:release'`;
+    for (const view of [board, inbox]) {
+      const [reviewed] = yield* view;
+      assert.strictEqual(reviewed?.pendingApprovals, 0);
+      assert.isNull(reviewed?.approvalOpenedAtMs);
+      assert.strictEqual(reviewed?.reviewedAtMs, Date.parse("2026-12-12T01:03:00Z"));
+    }
+    yield* sql`INSERT INTO factory_org_project_budgets(project_id,budget_id,scope_id,max_turns,max_cost_usd,exceeded,exceeded_reason,updated_at_ms)
+      VALUES ('alpha','after-review','alpha',1,10,1,'max_turns',7)`;
+    yield* sql`INSERT INTO factory_approval_wakeups(wakeup_id,decision_id,correlation_id,interpreted_run_id,gate_id,
+      intent_revision,status,created_at_ms,last_error) VALUES ('wake','gate:run:review:release','corr','run','release',
+      0,'pending',2,'Retry [budget_cap_reached].')`;
+    const control = (mode: "freeze" | "drain" | "open") =>
+      sql`INSERT INTO factory_steering_control_changes(mode,previous_mode,set_by,role,set_at,reason)
+        VALUES (${mode},'open','alice','owner','2026-12-12','private reason')`;
+    yield* control("freeze");
+    assert.propertyVal((yield* board)[0], "controlHold", "freeze");
+    yield* control("drain");
+    assert.propertyVal((yield* board)[0], "controlHold", null);
+    yield* control("open");
+    yield* sql`UPDATE factory_approval_wakeups SET status='failed',attempt_count=3,completed_at_ms=123,
+      last_error='private provider detail'`;
+    for (const view of [board, inbox]) {
+      const [stopped] = yield* view;
+      assert.propertyVal(stopped, "approvalResumeFailedAtMs", 123);
+      assert.strictEqual(stopped?.pendingApprovals, 0);
+      assert.notInclude(JSON.stringify(stopped), "private provider detail");
+    }
+    yield* sql`UPDATE factory_requests SET intent_revision=1 WHERE request_id='root'`;
+    assert.propertyVal((yield* board)[0], "approvalResumeFailedAtMs", null);
+    yield* sql`UPDATE factory_requests SET intent_revision=0 WHERE request_id='root'`;
+    yield* sql`UPDATE factory_interpreter_runs SET pending_decision_id='gate:run:next:other'`;
+    assert.propertyVal((yield* board)[0], "approvalResumeFailedAtMs", null);
+    yield* sql`UPDATE factory_interpreter_runs SET pending_decision_id='gate:run:review:release'`;
+    yield* sql`UPDATE factory_approval_wakeups SET status='pending',attempt_count=0,completed_at_ms=NULL,
+      last_error='Retry [budget_cap_reached].'`;
+    assert.propertyVal((yield* board)[0], "approvalResumeFailedAtMs", null);
+    yield* sql`UPDATE factory_interpreter_runs SET pending_decision_id='gate:run:next:other'`;
+    assert.isNull(
+      (yield* board)[0]?.budgetHold,
+      "The previous approval cannot block a new decision",
+    );
+    yield* sql`UPDATE factory_interpreter_runs SET pending_decision_id='gate:run:review:release'`;
+    for (const view of [board, inbox]) {
+      assert.deepInclude((yield* view)[0], {
+        intake: "dispatched",
+        run: "waiting_approval",
+        budgetHold: "max_turns",
+        budgetHoldScope: "project",
+        budgetHoldRunId: FactoryRunId.make("outer"),
+      });
+    }
+    yield* sql`UPDATE factory_interpreter_runs SET status='running', current_node_id='build'`;
+    yield* sql`UPDATE factory_org_request_budgets SET exceeded=1,exceeded_reason='max_cost_usd'`;
+    assert.deepInclude((yield* board)[0], {
+      budgetHold: "max_cost_usd",
+      budgetHoldScope: "request",
+    });
+    yield* sql`UPDATE factory_dispatch_outbox SET turn_id='accepted' WHERE dispatch_id='charge'`;
+    assert.isNull((yield* board)[0]?.budgetHold);
+    const unconfirmed =
+      'Provider step "build" failed (outcome_unknown): Outcome and cost for charge are unconfirmed. Reconcile this dispatch before starting another attempt.';
+    yield* sql`UPDATE factory_dispatch_outbox SET status='dispatched',settled_at_ms=NULL WHERE dispatch_id='charge'`;
+    yield* sql`UPDATE factory_approval_wakeups SET last_error=${unconfirmed}`;
+    for (const view of [board, inbox]) {
+      assert.propertyVal((yield* view)[0], "dispatchHold", "outcome_unknown");
+      assert.propertyVal((yield* view)[0], "approvalResumeFailedAtMs", null);
+    }
+    yield* sql`UPDATE factory_approval_wakeups SET intent_revision=1`;
+    assert.propertyVal((yield* board)[0], "dispatchHold", null);
+    yield* sql`UPDATE factory_approval_wakeups SET intent_revision=0`;
+    yield* sql`UPDATE factory_dispatch_outbox SET status='completed',settled_at_ms=1,debit_pending=1 WHERE dispatch_id='charge'`;
+    assert.propertyVal((yield* board)[0], "dispatchHold", null);
+    yield* sql`UPDATE factory_approval_wakeups SET last_error='Pending budget debit for charge: private detail'`;
+    assert.propertyVal((yield* board)[0], "dispatchHold", "debit_pending");
+    yield* sql`UPDATE factory_dispatch_outbox SET debit_pending=0 WHERE dispatch_id='charge'`;
+    assert.propertyVal((yield* board)[0], "dispatchHold", null);
+    yield* sql`UPDATE factory_approval_wakeups SET last_error='Retry [budget_cap_reached].'`;
+    yield* sql`UPDATE factory_dispatch_outbox SET turn_id=NULL WHERE dispatch_id='charge'`;
+    yield* sql`UPDATE factory_requests SET intent_revision=1 WHERE request_id='root'`;
+    assert.isNull((yield* board)[0]?.budgetHold);
+    yield* sql`UPDATE factory_requests SET intent_revision=0 WHERE request_id='root'`;
+    yield* sql`UPDATE factory_approval_wakeups SET intent_revision=1`;
+    assert.isNull((yield* board)[0]?.budgetHold);
+    yield* sql`UPDATE factory_approval_wakeups SET intent_revision=0,status='completed'`;
+    assert.isNull((yield* board)[0]?.budgetHold);
+    yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms,error_message)
+      VALUES ('outer','build',1,'key','alpha','pending',1,'Paused [budget_cap_reached].')`;
+    yield* sql`UPDATE factory_intake_outbox SET status='claimed',dispatched_run_id=NULL,attempts=1,
+      claimed_at_ms=1,payload_json='{"intentRevision":0}'`;
+    yield* sql`UPDATE factory_work_items SET workflow_run_id=NULL`;
+    assert.strictEqual((yield* board)[0]?.budgetHoldScope, "request");
+    yield* sql`UPDATE factory_dispatch_outbox SET status='reserved',settled_at_ms=NULL WHERE dispatch_id='charge'`;
+    yield* sql`UPDATE factory_workflow_starter_runs SET error_message=${unconfirmed}`;
+    assert.propertyVal((yield* board)[0], "dispatchHold", "outcome_unknown");
+    yield* sql`UPDATE factory_workflow_starter_runs SET error_message='Paused [budget_cap_reached].'`;
+    yield* sql`UPDATE factory_dispatch_outbox SET status='completed',settled_at_ms=1 WHERE dispatch_id='charge'`;
+    yield* sql`UPDATE factory_requests SET intent_revision=1 WHERE request_id='root'`;
+    for (const view of [board, inbox]) {
+      assert.deepInclude((yield* view)[0], {
+        intake: "brief_changed",
+        budgetHold: null,
+        budgetHoldScope: null,
+        budgetHoldRunId: null,
+      });
+    }
+    yield* sql`UPDATE factory_requests SET intent_revision=0 WHERE request_id='root'`;
+    yield* sql`UPDATE factory_work_items SET workflow_run_id='outer'`;
+    yield* sql`UPDATE factory_intake_outbox SET status='dispatched',dispatched_run_id='outer',attempts=0,
+      claimed_at_ms=NULL,payload_json='{}'`;
+    yield* sql`DELETE FROM factory_workflow_starter_runs WHERE run_id='outer'`;
+    yield* sql`UPDATE factory_approval_wakeups SET status='pending',last_error='another error'`;
+    assert.isNull((yield* board)[0]?.budgetHold);
+    yield* sql`UPDATE factory_approval_wakeups SET last_error='Retry [budget_cap_reached].'`;
+    yield* sql`UPDATE factory_org_request_budgets SET exceeded=0,exceeded_reason=NULL`;
+    assert.strictEqual((yield* board)[0]?.budgetHoldScope, "project");
+    yield* sql`UPDATE factory_org_project_budgets SET exceeded=0,exceeded_reason=NULL`;
+    assert.deepInclude((yield* board)[0], {
+      budgetHold: "reserved",
+      budgetHoldScope: "project",
+    });
+    yield* sql`UPDATE factory_dispatch_outbox SET debit_pending=0 WHERE dispatch_id='prior'`;
+    assert.isNull((yield* board)[0]?.budgetHold);
+    yield* sql`INSERT INTO factory_member_settings(project_id,actor_id,max_cost_usd) VALUES ('alpha','alice',0)`;
+    yield* sql`UPDATE factory_execution_correlations SET pm_actor_id='alice' WHERE correlation_id='corr'`;
+    assert.deepInclude((yield* board)[0], {
+      budgetHold: "max_cost_usd",
+      budgetHoldScope: "member",
+      budgetHoldRunId: FactoryRunId.make("outer"),
+    });
+    yield* sql`UPDATE factory_approval_wakeups SET intent_revision=1`;
+    assert.isNull((yield* board)[0]?.budgetHold);
+    yield* sql`UPDATE factory_approval_wakeups SET intent_revision=0`;
+    yield* sql`UPDATE factory_member_settings SET max_cost_usd=NULL`;
+    assert.isNull((yield* board)[0]?.budgetHold);
+    yield* sql`UPDATE factory_interpreter_runs SET status='waiting_approval',current_node_id='review'`;
+    for (const status of ["superseded", "failed", "cancelled", "timed_out", "budget_exceeded"]) {
+      yield* sql`UPDATE factory_execution_correlations SET status=${status}`;
+      for (const view of [board, inbox]) {
+        assert.strictEqual((yield* view)[0]?.verification, "superseded", status);
+      }
+    }
+    yield* sql`UPDATE factory_execution_correlations SET status='cancelled', pending_delivery='create'`;
+    for (const view of [board, inbox]) {
+      assert.strictEqual((yield* view)[0]?.execution, "remote_unknown_parked");
+    }
+    yield* sql`UPDATE factory_execution_correlations SET pending_delivery=NULL, pr_number=8`;
+    assert.strictEqual((yield* board)[0]?.execution, "cancelled");
+    yield* sql`UPDATE factory_execution_correlations SET pr_url='https://github.com/Org/App/pull/8'`;
+    assert.strictEqual((yield* board)[0]?.prUrl, "https://github.com/Org/App/pull/8");
+    yield* sql`UPDATE factory_execution_correlations SET pr_url=NULL`;
+    for (const feedback of ["changes_requested", "ci_failed"]) {
+      yield* sql`UPDATE factory_execution_correlations SET status='pr_opened',pr_number=8,
+        pr_head_sha='head',repair_head_sha='original',repair_reason=${feedback}`;
+      const [corrected] = yield* board;
+      assert.strictEqual(corrected?.execution, "pr_" + feedback);
+      assert.strictEqual(corrected?.prCorrections, 1);
+      yield* sql`UPDATE factory_execution_correlations SET repair_head_sha=pr_head_sha`;
+      assert.strictEqual((yield* board)[0]?.prCorrections, 0);
+      yield* sql`UPDATE factory_execution_correlations SET pr_head_sha='previous'`;
+      assert.strictEqual((yield* board)[0]?.execution, "pr_opened");
+    }
+    yield* sql`UPDATE factory_execution_correlations SET status='running', pr_number=NULL,
+      pr_head_sha=NULL, repair_head_sha=NULL, repair_reason=NULL`;
+    yield* sql`UPDATE factory_steering_decisions SET card_json=json_set(card_json,'$.binding.build','replacement')`;
+    assert.isNull((yield* board)[0]?.reviewedAtMs);
+    yield* sql`UPDATE factory_steering_decisions SET state='open',action=NULL,decided_at=NULL`;
+    assert.isNull((yield* board)[0]?.approver);
+    yield* sql`UPDATE factory_steering_decisions SET card_json=json_set(card_json,'$.binding.build','build','$.binding.headRevision','replacement')`;
+    assert.strictEqual((yield* board)[0]?.pendingApprovals, 0);
+    yield* sql`UPDATE factory_steering_decisions SET card_json=json_set(card_json,'$.binding.headRevision','head')`;
+    yield* sql`UPDATE factory_requests SET intent_revision=1`;
+    assert.strictEqual((yield* board)[0]?.verification, "superseded");
+    assert.isNull((yield* board)[0]?.approvalOpenedAtMs);
+    assert.strictEqual((yield* board)[0]?.pendingApprovals, 0);
+    assert.isNull((yield* board)[0]?.approver);
+    assert.strictEqual((yield* board)[0]?.updatedAtMs, 10);
+
+    yield* sql`UPDATE factory_execution_correlations SET status='merged',merge_commit_sha='new-merge'`;
+    assert.strictEqual((yield* board)[0]?.execution, "remote_unknown_parked");
+    yield* sql`UPDATE factory_execution_correlations SET merge_method='merge',merge_commit_sha=NULL`;
+    assert.strictEqual((yield* board)[0]?.execution, "remote_unknown_parked");
+    yield* sql`UPDATE factory_execution_correlations SET merge_commit_sha='new-merge'`;
+    assert.strictEqual((yield* board)[0]?.execution, "merged");
+    yield* sql`INSERT INTO factory_revert_operations(revert_id, source_correlation_id,source_merge_sha,source_merge_method,
+      revert_branch,status,actor_id,reason,created_at_ms,completed_at_ms)
+      VALUES ('stale','corr','old-merge','merge','old','failed','op','test',120,150),
+        ('previous','corr','new-merge','merge','failed','failed','op','test',100,100),
+        ('current','corr','new-merge','merge','new','verified_restored','op','test',100,110)`;
+    for (const view of [board, inbox]) {
+      assert.strictEqual((yield* view)[0]?.rollback, "remote_unknown_parked");
+    }
+    yield* sql`UPDATE factory_execution_correlations SET pre_run_tree_sha='original',
+      pr_number=8, pr_url='https://github.com/Org/App/pull/8'`;
+    yield* sql`UPDATE factory_revert_operations SET pre_run_tree_sha='original', source_pr_number=8`;
+    const receipt = {
+      revert_pr_number: 101,
+      revert_pr_url: "https://github.com/org/app/pull/101",
+      post_revert_tree_sha: "preserved-later-edit",
+      exact_tree_match: 0,
+    };
+    for (const patch of [
+      { revert_pr_number: null },
+      { revert_pr_url: null },
+      { revert_pr_url: "https://github.com/other/app/pull/101" },
+      { revert_pr_url: "https://github.com/org/app/pull/102" },
+      { revert_pr_number: 8, revert_pr_url: "https://github.com/org/app/pull/8" },
+      { post_revert_tree_sha: null },
+      { exact_tree_match: null },
+      { exact_tree_match: 1 },
+    ]) {
+      yield* sql`UPDATE factory_revert_operations SET ${sql.update({ ...receipt, ...patch })} WHERE revert_id='current'`;
+      for (const view of [board, inbox]) {
+        assert.strictEqual(
+          (yield* view)[0]?.rollback,
+          "remote_unknown_parked",
+          JSON.stringify(patch),
+        );
+      }
+    }
+    yield* sql`UPDATE factory_revert_operations SET ${sql.update(receipt)} WHERE revert_id='current'`;
+    const restored = (yield* board)[0];
+    assert.strictEqual(restored?.rollback, "verified_restored");
+    assert.strictEqual(restored?.updatedAtMs, 110);
+    assert.isNull(restored?.rollbackCheck ?? null);
+    assert.isNull(restored?.checkSkippedBy ?? null);
+    yield* sql`UPDATE factory_revert_operations SET check_skipped_by='owner-1', check_skipped_at_ms=1,
+      check_skipped_reason='No preset.' WHERE revert_id='current'`;
+    for (const view of [board, inbox]) {
+      const skipped = (yield* view)[0];
+      assert.strictEqual(skipped?.rollback, "verified_restored");
+      assert.strictEqual(skipped?.rollbackCheck, "skipped");
+      assert.strictEqual(skipped?.checkSkippedBy, "owner-1");
+    }
+    for (const change of [
+      { merge_method: "squash" },
+      { pr_number: 9 },
+      { pre_run_tree_sha: "other" },
+      { status: "remote_unknown_parked" },
+      { pending_delivery: "merge" },
+    ]) {
+      yield* sql`UPDATE factory_execution_correlations SET ${sql.update(change)}`;
+      for (const view of [board, inbox]) {
+        assert.isNull((yield* view)[0]?.rollback, JSON.stringify(change));
+      }
+      yield* sql`UPDATE factory_execution_correlations SET merge_method='merge', pr_number=8,
+        pre_run_tree_sha='original', status='merged', pending_delivery=NULL`;
+    }
+
+    // A prior unsuccessful attempt can sort after the active retry on a skewed clock.
+    yield* sql`UPDATE factory_revert_operations SET created_at_ms=101, completed_at_ms=101
+      WHERE revert_id='previous'`;
+    for (const status of ["checking", "pr_opened"]) {
+      const revertPrNumber = status === "pr_opened" ? 101 : null;
+      yield* sql`UPDATE factory_revert_operations SET revert_pr_number=${revertPrNumber},
+        status=${status}, error_message=NULL WHERE revert_id='current'`;
+      assert.strictEqual((yield* board)[0]?.rollback, status);
+      yield* sql`UPDATE factory_revert_operations SET error_message='Remote result unconfirmed' WHERE revert_id='current'`;
+      for (const view of [board, inbox]) {
+        const [hold] = yield* view;
+        assert.strictEqual(hold?.rollback, "remote_unknown_parked");
+        assert.strictEqual(hold?.prNumber, 8);
+        assert.strictEqual(hold?.revertPrNumber, revertPrNumber);
+      }
+    }
+    yield* sql`UPDATE factory_revert_operations SET revert_pr_url='https://github.com/Org/App/pull/101'
+      WHERE revert_id='current'`;
+    assert.strictEqual((yield* board)[0]?.revertPrUrl, "https://github.com/Org/App/pull/101");
+    yield* sql`UPDATE factory_revert_operations SET revert_pr_url=NULL WHERE revert_id='current'`;
+
+    // A broken chat projection should only remove that link from the ticket.
+    yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES ('root','alpha','{',NULL)`;
+    const degraded = (yield* board)[0];
+    assert.isNull(degraded?.chatId);
+    assert.strictEqual(degraded?.runId, "run");
+
+    yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES
+      ('queued','alpha','{"lineage":{"rootThreadId":"queued"}}',NULL)`;
+    yield* sql`INSERT INTO factory_request_project_map VALUES ('queued','alpha',1)`;
+    yield* sql`INSERT INTO factory_work_items(work_item_id,project_id,source,incident_key,occurrence_key,trigger_kind,
+      idempotency_key,redacted_summary,payload_digest_sha256,redacted_field_count,severity,first_seen_at_ms,
+      last_seen_at_ms,occurrence_count,request_id,created_at_ms,updated_at_ms)
+      VALUES ('draft','alpha','manual','draft','first','manual','draft','summary',${"a".repeat(64)},0,'high',1,1,1,'queued',1,1)`;
+    yield* sql`INSERT INTO factory_intake_outbox(outbox_id,work_item_id,project_id,idempotency_key,
+      workflow_name,workflow_version,payload_json,status,created_at_ms,updated_at_ms)
+      VALUES ('out','draft','alpha','draft','build',1,'{}','pending',1,1)`;
+    const draft = { ...item, workItemId: WorkItemId.make("draft") };
+    const owner = readBoardOperations(sql, projectId, [draft], SteeringAuthorId.make("alice"));
+    const member = readBoardOperations(sql, undefined, [draft], SteeringAuthorId.make("bob"));
+    assert.strictEqual((yield* owner)[0]?.settlementRevision, 0);
+    const store = yield* IntakeStorePort.pipe(Effect.provide(IntakeStore.layer));
+    for (const mode of ["drain", "freeze"] as const) {
+      yield* control(mode);
+      assert.isEmpty(yield* store.claimPendingOutbox());
+      assert.strictEqual((yield* owner)[0]?.settlementRevision, mode === "freeze" ? null : 0, mode);
+      for (const view of [owner, member]) {
+        const [held] = yield* view;
+        assert.propertyVal(held, "controlHold", mode);
+        assert.notInclude(JSON.stringify(held), "private reason");
+      }
+      yield* sql`UPDATE factory_intake_outbox SET status='claimed',claimed_at_ms=1,attempts=1 WHERE outbox_id='out'`;
+      assert.isEmpty(yield* store.claimPendingOutbox({ nowMs: 100_000 }));
+      assert.propertyVal((yield* owner)[0], "controlHold", mode);
+      yield* sql`UPDATE factory_intake_outbox SET status='pending',claimed_at_ms=NULL,attempts=0 WHERE outbox_id='out'`;
+    }
+    yield* control("open");
+    assert.propertyVal((yield* member)[0], "controlHold", null);
+    yield* sql`INSERT INTO factory_intake_settlements(outbox_id,revision,action,actor_id,at_ms)
+      VALUES ('out',1,'settle','alice',200)`;
+    assert.strictEqual((yield* owner)[0]?.settlementRevision, 1);
+    for (const mode of ["drain", "freeze"] as const) {
+      yield* control(mode);
+      const [settled] = yield* owner;
+      assert.strictEqual(settled?.intake, "settled");
+      assert.isNull(settled?.settlementRevision, mode);
+    }
+    yield* control("open");
+    yield* runComplianceMigrations();
+    yield* sql`INSERT INTO factory_restore_recovery_state(singleton_id,mode,updated_at_ms)
+      VALUES(1,'read_only_recovery',1)`;
+    assert.isNull((yield* owner)[0]?.settlementRevision, "read-only recovery");
+    yield* sql`UPDATE factory_restore_recovery_state SET mode='normal'`;
+    assert.strictEqual((yield* owner)[0]?.settlementRevision, 1);
+    const [paused] = yield* member;
+    assert.strictEqual(paused?.intake, "settled");
+    assert.strictEqual(paused?.updatedAtMs, 200);
+    assert.isNull(paused?.settlementRevision);
+    yield* sql`UPDATE factory_intake_outbox SET payload_json='{"intentRevision":0}' WHERE outbox_id='out'`;
+    yield* sql`INSERT INTO factory_requests(request_id,intent_revision,created_at) VALUES ('queued',1,10)`;
+    assert.strictEqual((yield* owner)[0]?.intake, "brief_changed");
+    assert.isNull((yield* owner)[0]?.settlementRevision);
+    assert.strictEqual((yield* member)[0]?.intake, "brief_changed");
+    yield* sql`UPDATE factory_requests SET intent_revision=0 WHERE request_id='queued'`;
+    assert.strictEqual((yield* owner)[0]?.settlementRevision, 1);
+    yield* sql`INSERT INTO factory_intake_settlements(outbox_id,revision,action,actor_id,at_ms)
+      VALUES ('out',2,'reopen','alice',300)`;
+    assert.strictEqual((yield* member)[0]?.intake, "pending");
+    assert.strictEqual((yield* owner)[0]?.settlementRevision, 2);
+    yield* sql`UPDATE factory_requests SET intent_revision=1 WHERE request_id='queued'`;
+    const previous = (yield* owner)[0];
+    assert.deepStrictEqual(
+      {
+        intake: previous?.intake,
+        settlement: previous?.settlementRevision,
+        claims: (yield* store.claimPendingOutbox()).map((row) => row.workItemId),
+      },
+      { intake: "brief_changed", settlement: null, claims: [] },
+      "A revision after reopening must retire the old brief before its first claim",
+    );
+    yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
+      VALUES ('received','build',1,'draft','alpha','running',1)`;
+    yield* control("freeze");
+    assert.propertyVal((yield* member)[0], "controlHold", null);
+    assert.strictEqual((yield* member)[0]?.intake, "pending");
+    assert.deepStrictEqual(
+      (yield* store.claimPendingOutbox()).map((row) => row.workItemId),
+      [draft.workItemId],
+      "A durable starter still needs its receipt acknowledged",
+    );
+    yield* control("open");
+    yield* sql`DELETE FROM factory_workflow_starter_runs WHERE run_id='received'`;
+    yield* sql`UPDATE factory_intake_outbox SET status='pending',attempts=0,claimed_at_ms=NULL WHERE outbox_id='out'`;
+    yield* sql`UPDATE factory_requests SET intent_revision=0 WHERE request_id='queued'`;
+    yield* sql`INSERT INTO factory_ingest_quarantine(failed_sequence,project_id,request_id,since_ms)
+      VALUES(5,'alpha','queued',450)`;
+    for (const view of [owner, member]) {
+      const [held] = yield* view;
+      assert.strictEqual(held?.intake, "quarantined");
+      assert.strictEqual(held?.updatedAtMs, 450);
+    }
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json='{' WHERE thread_id='queued'`;
+    const [withoutChat] = yield* owner;
+    assert.strictEqual(withoutChat?.requestId, "queued");
+    assert.isNull(withoutChat?.chatId);
+    assert.isNull(withoutChat?.settlementRevision);
+    yield* sql`UPDATE factory_request_project_map SET project_id='beta' WHERE request_id='queued'`;
+    assert.isNull((yield* owner)[0]?.requestId);
+    yield* sql`UPDATE factory_request_project_map SET project_id='alpha' WHERE request_id='queued'`;
+    yield* sql`UPDATE factory_ingest_quarantine SET released_at_ms=500, released_by='alice'`;
+    assert.isNull((yield* owner)[0]?.requestId);
+    assert.strictEqual((yield* member)[0]?.intake, "pending");
+    assert.strictEqual((yield* owner)[0]?.intake, "pending");
+    // A deferred request's queued build reads as deferred, with when it starts by itself, not
+    // as queued and stuck. Its time arriving ends that, with nobody resuming it.
+    assert.notProperty((yield* owner)[0], "deferral");
+    yield* sql`INSERT INTO factory_collab_shared(project,request,deferred_reason,deferred_until_ms,
+        deferred_by,deferred_at_ms) VALUES ('alpha','queued','Waiting on legal',5000,'alice',1)
+      ON CONFLICT(project,request) DO UPDATE SET deferred_reason=excluded.deferred_reason,
+        deferred_until_ms=excluded.deferred_until_ms, deferred_by=excluded.deferred_by,
+        deferred_at_ms=excluded.deferred_at_ms`;
+    for (const view of [owner, member]) {
+      assert.deepStrictEqual((yield* view)[0]?.deferral, { untilMs: 5000 });
+    }
+    yield* sql`UPDATE factory_collab_shared SET deferred_until_ms=NULL WHERE request='queued'`;
+    assert.deepStrictEqual((yield* owner)[0]?.deferral, { untilMs: null }, "until resumed");
+    yield* sql`UPDATE factory_collab_shared SET deferred_until_ms=0 WHERE request='queued'`;
+    assert.notProperty((yield* owner)[0], "deferral", "its time has come");
+    yield* sql`UPDATE factory_collab_shared SET deferred_reason=NULL, deferred_until_ms=NULL,
+      deferred_by=NULL, deferred_at_ms=NULL WHERE request='queued'`;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json='{"lineage":{"rootThreadId":"queued"}}' WHERE thread_id='queued'`;
+    assert.strictEqual((yield* owner)[0]?.settlementRevision, 2);
+    yield* sql`UPDATE factory_intake_outbox SET status='claimed',attempts=1 WHERE outbox_id='out'`;
+    assert.isNull((yield* owner)[0]?.settlementRevision);
+    yield* sql`INSERT INTO factory_ingest_quarantine(failed_sequence,project_id,request_id,since_ms)
+      VALUES(6,'alpha','queued',501)`;
+    assert.strictEqual((yield* owner)[0]?.intake, "quarantined");
+
+    // A started build: an owner can settle it, and reopen it only once its run has ended.
+    yield* sql`UPDATE factory_ingest_quarantine SET released_at_ms=600, released_by='alice'
+      WHERE failed_sequence=6`;
+    yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
+      VALUES ('started','build',1,'draft','alpha','running',1)`;
+    yield* sql`UPDATE factory_intake_outbox SET status='dispatched',dispatched_run_id='started'
+      WHERE outbox_id='out'`;
+    const started = Effect.map(owner, ([op]) => [op?.intake, op?.settlementRevision]);
+    assert.deepStrictEqual(yield* started, ["dispatched", 2]);
+    yield* sql`INSERT INTO factory_intake_settlements(outbox_id,revision,action,actor_id,at_ms)
+      VALUES ('out',3,'settle','alice',700)`;
+    assert.deepStrictEqual(yield* started, ["settled", null], "No reopen while the run is live");
+    assert.strictEqual((yield* member)[0]?.intake, "settled");
+    yield* sql`UPDATE factory_workflow_starter_runs SET status='cancelled' WHERE run_id='started'`;
+    assert.deepStrictEqual(yield* started, ["settled", 3]);
+    yield* sql`UPDATE factory_requests SET intent_revision=1 WHERE request_id='queued'`;
+    assert.deepStrictEqual(
+      yield* started,
+      ["settled", null],
+      "No PR to return to after a new brief",
+    );
+    yield* sql`UPDATE factory_requests SET intent_revision=0 WHERE request_id='queued'`;
+    assert.deepStrictEqual(yield* started, ["settled", 3]);
+
+    // Settled after its PR opened, its workflow unfinished: reopen will not run the rest.
+    assert.notProperty((yield* owner)[0], "stepsLeftAfterPr");
+    yield* sql`INSERT INTO factory_interpreter_runs
+      (run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,
+       definition_snapshot_json,input_json,idempotency_key,status,completed_node_ids_json,
+       execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
+      VALUES ('interp-past-pr','alpha','build',1,${"c".repeat(64)},'{}','["open-pr","notify"]','{}',
+        '{}','past-pr','cancelled','["open-pr"]','{}',1,1,1)`;
+    yield* sql`INSERT INTO factory_execution_correlations
+      (correlation_id,project_id,request_id,outer_run_id,interpreted_run_id,status,pr_number,
+       created_at_ms,updated_at_ms)
+      VALUES ('corr-past-pr','alpha','queued','started','interp-past-pr','pr_opened',7,1,1)`;
+    for (const view of [owner, member]) {
+      assert.propertyVal((yield* view)[0], "stepsLeftAfterPr", "review");
+    }
+    yield* sql`UPDATE factory_execution_correlations SET status='merged'
+      WHERE correlation_id='corr-past-pr'`;
+    assert.propertyVal(
+      (yield* owner)[0],
+      "stepsLeftAfterPr",
+      "merged",
+      "A merged PR has no review",
+    );
+    yield* sql`UPDATE factory_interpreter_runs SET status='completed' WHERE run_id='interp-past-pr'`;
+    assert.notProperty((yield* owner)[0], "stepsLeftAfterPr");
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("shows a build held by a paused server to every viewer, without a start error", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFactoryMigrations();
+    yield* runIntakeMigrations();
+    yield* runWorkflowCompositionMigrations();
+    yield* runInterpreterMigrations();
+    yield* runFactoryExecutionMigrations();
+    yield* runFactorySteeringMigrations();
+    yield* runOrgPolicyMigrations();
+    yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, project_id TEXT, payload_json TEXT, deleted_at TEXT)`;
+    yield* sql`INSERT INTO factory_work_items(work_item_id,project_id,source,incident_key,occurrence_key,trigger_kind,
+      idempotency_key,redacted_summary,payload_digest_sha256,redacted_field_count,severity,first_seen_at_ms,
+      last_seen_at_ms,occurrence_count,request_id,created_at_ms,updated_at_ms)
+      VALUES ('ticket','alpha','manual','incident','first','manual','key','summary',${"a".repeat(64)},0,'high',1,1,1,'root',1,1)`;
+    yield* sql`INSERT INTO factory_intake_outbox(outbox_id,work_item_id,project_id,idempotency_key,
+      workflow_name,workflow_version,payload_json,status,attempts,claimed_at_ms,last_error,created_at_ms,updated_at_ms)
+      VALUES ('out','ticket','alpha','key','build',1,'{}','claimed',0,1,${LOCAL_COORDINATOR_PAUSED},1,1)`;
+    yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms,error_message)
+      VALUES ('outer','build',1,'key','alpha','pending',1,${LOCAL_COORDINATOR_PAUSED})`;
+    const item = { projectId: ProjectId.make("alpha"), workItemId: WorkItemId.make("ticket") };
+    const owner = readBoardOperations(sql, item.projectId, [item], SteeringAuthorId.make("alice"), [
+      [item.projectId, "owner"],
+    ]);
+    const member = readBoardOperations(sql, item.projectId, [item], SteeringAuthorId.make("bob"));
+    for (const view of [owner, member]) {
+      assert.deepInclude((yield* view)[0], { workerPaused: true, startError: null });
+    }
+    yield* sql`UPDATE factory_workflow_starter_runs SET error_message='Setup required.'`;
+    yield* sql`UPDATE factory_intake_outbox SET last_error='Setup required.'`;
+    const [refused] = yield* owner;
+    assert.notProperty(refused, "workerPaused");
+    assert.strictEqual(refused?.startError, "Setup required.");
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);

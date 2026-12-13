@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto HMAC-SHA256 envelope signing, node:http loopback relay server, and node:perf_hooks monotonic timing.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
+import * as NodeHttps from "node:https";
 import * as NodePerfHooks from "node:perf_hooks";
 
 import {
@@ -34,6 +35,8 @@ const generateEphemeralRelaySecret = (): string => NodeCrypto.randomBytes(32).to
 
 const RelayEnvelopePayloadSchema = Schema.Struct({
   envelopeSeq: NonNegativeInt,
+  nonce: Schema.String,
+  payloadBase64: Schema.String,
   relayId: Schema.String,
   sessionId: LiveViewingSessionId,
   frame: LiveViewingFrameMeta,
@@ -58,7 +61,14 @@ const RelayForwardReceiptSchema = Schema.Struct({
 });
 export type RelayForwardReceipt = typeof RelayForwardReceiptSchema.Type;
 
+const SignedRelayReceiptSchema = Schema.Struct({
+  ...RelayForwardReceiptSchema.fields,
+  payloadBase64: Schema.String,
+  receiptHmacSha256: Schema.String,
+});
+
 const LocalForwardRequestSchema = Schema.Struct({
+  payloadBase64: Schema.String,
   sessionId: LiveViewingSessionId,
   frame: LiveViewingFrameMeta,
   visibleActionAtMs: NonNegativeInt,
@@ -75,9 +85,9 @@ const encodeSignedEnvelopeJson = Schema.encodeSync(
 const decodeSignedEnvelopeJson = Schema.decodeUnknownSync(
   Schema.fromJsonString(SignedRelayEnvelopeSchema),
 );
-const encodeRelayReceiptJson = Schema.encodeSync(Schema.fromJsonString(RelayForwardReceiptSchema));
+const encodeRelayReceiptJson = Schema.encodeSync(Schema.fromJsonString(SignedRelayReceiptSchema));
 const decodeRelayReceiptJson = Schema.decodeUnknownSync(
-  Schema.fromJsonString(RelayForwardReceiptSchema),
+  Schema.fromJsonString(SignedRelayReceiptSchema),
 );
 const encodeLocalForwardJson = Schema.encodeSync(Schema.fromJsonString(LocalForwardRequestSchema));
 const decodeLocalReceiptJson = Schema.decodeUnknownSync(
@@ -126,8 +136,41 @@ export const verifyRelayEnvelope = (
   if (expectedBuf.length !== actualBuf.length) {
     return false;
   }
-  return NodeCrypto.timingSafeEqual(expectedBuf, actualBuf);
+  if (!NodeCrypto.timingSafeEqual(expectedBuf, actualBuf)) return false;
+  const payload = envelope.payload;
+  const bytes = Buffer.from(payload.payloadBase64, "base64");
+  return (
+    bytes.length > 0 &&
+    bytes.length === payload.payloadByteLength &&
+    bytes.length === payload.frame.byteLength &&
+    bytes.toString("base64") === payload.payloadBase64 &&
+    sha256Hex(bytes) === payload.payloadSha256 &&
+    payload.frame.contentSha256.toLowerCase() === payload.payloadSha256
+  );
 };
+
+// Bind the receipt to this exact request (including its random nonce) and domain-separate
+// the signatures so a request signature can never serve as a delivery acknowledgement.
+export const signRelayReceipt = (
+  receipt: RelayForwardReceipt,
+  envelope: SignedRelayEnvelope,
+  signingSecret: string,
+): typeof SignedRelayReceiptSchema.Type => ({
+  ...receipt,
+  payloadBase64: envelope.payload.payloadBase64,
+  receiptHmacSha256: NodeCrypto.createHmac("sha256", signingSecret)
+    .update(
+      JSON.stringify([
+        "live-viewing-receipt-v1",
+        envelope.hmacSha256,
+        receipt.relayId,
+        receipt.relayHopCount,
+        receipt.deliveredAtMs,
+        receipt.verifiedHmac,
+      ]),
+    )
+    .digest("hex"),
+});
 
 export interface LoopbackRelayServerOptions {
   readonly relayId?: string;
@@ -151,24 +194,43 @@ export interface LoopbackRelayServerHandle {
 const readHttpRequestBody = (req: NodeHttp.IncomingMessage): Promise<string> =>
   new Promise((resolve, reject) => {
     const chunks: Array<Buffer> = [];
-    req.on("data", (chunk: Buffer | string) => {
-      chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > 16 * 1024 * 1024) {
+        reject(new Error("Oversized relay request."));
+        return;
+      }
+      chunks.push(chunk);
     });
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     req.on("error", reject);
   });
 
-const postJsonOverLoopback = (
+const postJson = (
   urlString: string,
   jsonBody: string,
+  signal?: AbortSignal,
+  responseLimit = 16_384,
 ): Promise<{ readonly statusCode: number; readonly body: string }> =>
   new Promise((resolve, reject) => {
     const parsed = new URL(urlString);
-    const req = NodeHttp.request(
+    const loopback = parsed.protocol === "http:" && parsed.hostname === "127.0.0.1";
+    if (
+      (!loopback && parsed.protocol !== "https:") ||
+      parsed.username ||
+      parsed.password ||
+      parsed.hash
+    ) {
+      reject(new Error("Invalid delivery endpoint."));
+      return;
+    }
+    const transport = loopback ? NodeHttp : NodeHttps;
+    const timeout = AbortSignal.timeout(10_000);
+    const req = transport.request(
+      parsed,
       {
-        hostname: parsed.hostname,
-        port: parsed.port,
-        path: `${parsed.pathname}${parsed.search}`,
+        signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -178,8 +240,15 @@ const postJsonOverLoopback = (
       },
       (res) => {
         const chunks: Array<Buffer> = [];
-        res.on("data", (chunk: Buffer | string) => {
-          chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+        let size = 0;
+        res.on("error", reject);
+        res.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > responseLimit) {
+            res.destroy(new Error("Oversized relay receipt."));
+            return;
+          }
+          chunks.push(chunk);
         });
         res.on("end", () => {
           resolve({
@@ -199,13 +268,31 @@ const postJsonOverLoopback = (
  * relay envelopes with constant-time comparison and optionally forwards them to a downstream
  * viewer endpoint.
  */
-export const startLoopbackRelayServer = async (
+export const startLoopbackRelayServer = (
   options: LoopbackRelayServerOptions = {},
+): Promise<LoopbackRelayServerHandle> => startReceiver(options, 0, false);
+
+export const startRelayReceiver = (options: {
+  readonly relayId: string;
+  readonly signingSecret: string;
+  readonly port: number;
+}): Promise<LoopbackRelayServerHandle> => {
+  if (!options.relayId.trim() || !options.signingSecret.trim()) {
+    throw new Error("Relay ID and signing secret are required.");
+  }
+  return startReceiver(options, options.port, true);
+};
+
+const startReceiver = async (
+  options: LoopbackRelayServerOptions,
+  port: number,
+  enforceFreshness: boolean,
 ): Promise<LoopbackRelayServerHandle> => {
   const relayId = options.relayId ?? DEFAULT_RELAY_ID;
   const signingSecret = options.signingSecret ?? generateEphemeralRelaySecret();
   const extraHopDelayMs = options.extraHopDelayMs ?? 0;
 
+  const recentRequests = new Map<string, number>();
   let verifiedCount = 0;
   let rejectedCount = 0;
 
@@ -220,11 +307,32 @@ export const startLoopbackRelayServer = async (
       try {
         const rawBody = await readHttpRequestBody(req);
         const envelope = decodeSignedEnvelopeJson(rawBody);
-        if (!verifyRelayEnvelope(envelope, signingSecret)) {
+        if (envelope.payload.relayId !== relayId || !verifyRelayEnvelope(envelope, signingSecret)) {
           rejectedCount += 1;
           res.writeHead(403, { "content-type": "application/json" });
           res.end('{"error":"invalid_relay_signature"}');
           return;
+        }
+
+        if (enforceFreshness) {
+          const now = Math.floor(
+            NodePerfHooks.performance.timeOrigin + NodePerfHooks.performance.now(),
+          );
+          for (const [nonce, expiresAt] of recentRequests) {
+            if (expiresAt >= now) break;
+            recentRequests.delete(nonce);
+          }
+          if (
+            Math.abs(now - envelope.payload.sentAtMs) > 30_000 ||
+            recentRequests.has(envelope.payload.nonce) ||
+            recentRequests.size >= 100_000
+          ) {
+            rejectedCount += 1;
+            res.writeHead(403);
+            res.end();
+            return;
+          }
+          recentRequests.set(envelope.payload.nonce, now + 60_000);
         }
 
         if (extraHopDelayMs > 0) {
@@ -237,14 +345,12 @@ export const startLoopbackRelayServer = async (
         );
         if (options.downstreamEndpointUrl !== undefined) {
           const downstreamPayload = encodeLocalForwardJson({
+            payloadBase64: envelope.payload.payloadBase64,
             sessionId: envelope.payload.sessionId,
             frame: envelope.payload.frame,
             visibleActionAtMs: envelope.payload.visibleActionAtMs,
           });
-          const downstreamRes = await postJsonOverLoopback(
-            options.downstreamEndpointUrl,
-            downstreamPayload,
-          );
+          const downstreamRes = await postJson(options.downstreamEndpointUrl, downstreamPayload);
           if (downstreamRes.statusCode < 200 || downstreamRes.statusCode >= 300) {
             rejectedCount += 1;
             res.writeHead(502, { "content-type": "application/json" });
@@ -263,7 +369,7 @@ export const startLoopbackRelayServer = async (
           verifiedHmac: true,
         };
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(encodeRelayReceiptJson(receipt));
+        res.end(encodeRelayReceiptJson(signRelayReceipt(receipt, envelope, signingSecret)));
       } catch {
         rejectedCount += 1;
         res.writeHead(400, { "content-type": "application/json" });
@@ -274,7 +380,7 @@ export const startLoopbackRelayServer = async (
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(port, "127.0.0.1", () => {
       server.removeListener("error", reject);
       resolve();
     });
@@ -304,11 +410,11 @@ export const startLoopbackRelayServer = async (
 export interface LiveViewingRelayServiceOptions {
   readonly relayId?: string;
   readonly signingSecret?: string;
-  /** Optional real loopback HTTP relay endpoint URL (`POST /relay/forward`). */
+  /** HTTPS relay POST URL. Direct injection also permits HTTP on 127.0.0.1 for tests. */
   readonly relayEndpointUrl?: string;
   /** Optional real loopback HTTP direct-local endpoint URL (`POST /local/deliver`). */
   readonly localEndpointUrl?: string;
-  /** Optional custom relay hop forwarder (receives signed HMAC envelope). */
+  /** Trusted test transport for deterministic latency simulations. */
   readonly relayForwarder?: (
     envelope: SignedRelayEnvelope,
   ) => Effect.Effect<RelayForwardReceipt, FactoryLiveViewingError>;
@@ -336,7 +442,10 @@ const makeRelayService = (options: LiveViewingRelayServiceOptions = {}) => {
 
   const forwardRelayed = Effect.fn("LiveViewingRelayService.forwardRelayed")(function* (
     envelope: SignedRelayEnvelope,
-  ): Effect.fn.Return<RelayForwardReceipt, FactoryLiveViewingError> {
+  ): Effect.fn.Return<
+    RelayForwardReceipt & { readonly payloadBytes?: Uint8Array },
+    FactoryLiveViewingError
+  > {
     if (!isRelayAvailable()) {
       return yield* new FactoryLiveViewingError({
         reason: "relay_unavailable",
@@ -357,69 +466,50 @@ const makeRelayService = (options: LiveViewingRelayServiceOptions = {}) => {
       return receipt;
     }
 
-    if (options.relayEndpointUrl !== undefined) {
-      const encoded = encodeSignedEnvelopeJson(envelope);
-      const endpointUrl = options.relayEndpointUrl;
-      const response = yield* Effect.tryPromise({
-        try: () => postJsonOverLoopback(endpointUrl, encoded),
-        catch: (cause) =>
-          new FactoryLiveViewingError({
-            reason: "relay_unavailable",
-            sessionId: envelope.payload.sessionId,
-            message: `Loopback relay transport failed (${String(cause)}).`,
-          }),
+    const endpointUrl = options.relayEndpointUrl;
+    if (!endpointUrl || !options.signingSecret?.trim()) {
+      return yield* new FactoryLiveViewingError({
+        reason: "relay_unavailable",
+        sessionId: envelope.payload.sessionId,
+        message: "Live viewing relay is not configured.",
       });
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        return yield* new FactoryLiveViewingError({
-          reason: "relay_unavailable",
-          sessionId: envelope.payload.sessionId,
-          message: `Loopback relay hop rejected delivery with HTTP ${response.statusCode}.`,
-        });
-      }
-      const receipt = yield* Effect.try({
-        try: () => decodeRelayReceiptJson(response.body),
-        catch: () =>
-          new FactoryLiveViewingError({
-            reason: "relay_unavailable",
-            sessionId: envelope.payload.sessionId,
-            message: "Loopback relay hop returned a malformed receipt.",
-          }),
-      });
-      if (!receipt.verifiedHmac) {
-        return yield* new FactoryLiveViewingError({
-          reason: "relay_unavailable",
-          sessionId: envelope.payload.sessionId,
-          message: "Loopback relay hop failed envelope HMAC verification.",
-        });
-      }
-      return receipt;
     }
 
-    // Default in-process authenticated relay hop: serialize, deserialize, and verify HMAC.
-    const serialized = encodeSignedEnvelopeJson(envelope);
-    const decoded = yield* Effect.try({
-      try: () => decodeSignedEnvelopeJson(serialized),
+    return yield* Effect.tryPromise({
+      try: async (signal) => {
+        const response = await postJson(
+          endpointUrl,
+          encodeSignedEnvelopeJson(envelope),
+          signal,
+          envelope.payload.payloadBase64.length + 16_384,
+        );
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw new Error("Relay rejected delivery.");
+        }
+        const receipt = decodeRelayReceiptJson(response.body);
+        const expected = signRelayReceipt(receipt, envelope, signingSecret);
+        if (
+          !receipt.verifiedHmac ||
+          receipt.payloadBase64 !== envelope.payload.payloadBase64 ||
+          receipt.relayId !== relayId ||
+          receipt.relayHopCount < 1 ||
+          !/^[0-9a-f]{64}$/.test(receipt.receiptHmacSha256) ||
+          !NodeCrypto.timingSafeEqual(
+            Buffer.from(receipt.receiptHmacSha256, "hex"),
+            Buffer.from(expected.receiptHmacSha256, "hex"),
+          )
+        ) {
+          throw new Error("Invalid relay receipt.");
+        }
+        return { ...receipt, payloadBytes: Buffer.from(receipt.payloadBase64, "base64") };
+      },
       catch: () =>
         new FactoryLiveViewingError({
           reason: "relay_unavailable",
           sessionId: envelope.payload.sessionId,
-          message: "Failed to decode in-process relay envelope.",
+          message: "Live viewing relay did not acknowledge this frame.",
         }),
     });
-    if (!verifyRelayEnvelope(decoded, signingSecret)) {
-      return yield* new FactoryLiveViewingError({
-        reason: "relay_unavailable",
-        sessionId: envelope.payload.sessionId,
-        message: "Relay envelope HMAC verification failed.",
-      });
-    }
-    const nowMs = yield* Clock.currentTimeMillis;
-    return {
-      deliveredAtMs: Math.max(envelope.payload.visibleActionAtMs, nowMs),
-      relayHopCount: 1,
-      relayId,
-      verifiedHmac: true,
-    };
   });
 
   const deliverFrameInternal = Effect.fn("LiveViewingRelayService.deliverFrameInternal")(function* (
@@ -455,13 +545,14 @@ const makeRelayService = (options: LiveViewingRelayServiceOptions = {}) => {
 
       if (options.localEndpointUrl !== undefined) {
         const encoded = encodeLocalForwardJson({
+          payloadBase64: Buffer.from(input.payloadBytes ?? []).toString("base64"),
           sessionId: input.sessionId,
           frame: input.frame,
           visibleActionAtMs: input.visibleActionAtMs,
         });
         const endpointUrl = options.localEndpointUrl;
         const response = yield* Effect.tryPromise({
-          try: () => postJsonOverLoopback(endpointUrl, encoded),
+          try: (signal) => postJson(endpointUrl, encoded, signal),
           catch: (cause) =>
             new FactoryLiveViewingError({
               reason: "relay_unavailable",
@@ -509,16 +600,28 @@ const makeRelayService = (options: LiveViewingRelayServiceOptions = {}) => {
     // Relayed path: wrap in HMAC-SHA256 authenticated envelope and forward through relay hop.
     const sentAtMs = yield* Clock.currentTimeMillis;
     envelopeSeq += 1;
-    const payloadSha256 =
-      input.payloadBytes !== undefined ? sha256Hex(input.payloadBytes) : input.frame.contentSha256;
+    const bytes = input.payloadBytes;
+    if (
+      !bytes?.byteLength ||
+      bytes.byteLength !== input.frame.byteLength ||
+      sha256Hex(bytes) !== input.frame.contentSha256.toLowerCase()
+    ) {
+      return yield* new FactoryLiveViewingError({
+        reason: "invalid_input",
+        sessionId: input.sessionId,
+        message: "Relayed frame bytes must match the declared size and SHA-256.",
+      });
+    }
     const envelope = signRelayEnvelope(
       {
         envelopeSeq,
         relayId,
         sessionId: input.sessionId,
         frame: input.frame,
-        payloadSha256,
-        payloadByteLength: input.payloadBytes?.byteLength ?? input.frame.byteLength,
+        nonce: NodeCrypto.randomUUID(),
+        payloadBase64: Buffer.from(bytes).toString("base64"),
+        payloadSha256: input.frame.contentSha256.toLowerCase(),
+        payloadByteLength: bytes.byteLength,
         visibleActionAtMs: input.visibleActionAtMs,
         sentAtMs,
       },
@@ -533,15 +636,13 @@ const makeRelayService = (options: LiveViewingRelayServiceOptions = {}) => {
       options.relayForwarder !== undefined
         ? round3(Math.max(0, receipt.deliveredAtMs - input.visibleActionAtMs))
         : elapsedMs;
-    const deliveredAtMs =
-      options.relayForwarder !== undefined
-        ? receipt.deliveredAtMs
-        : Math.max(input.visibleActionAtMs, Math.round(input.visibleActionAtMs + elapsedMs));
+    const deliveredAtMs = receipt.deliveredAtMs;
 
     return {
       result: {
         deliveredAtMs,
         networkPath: "relayed",
+        ...(receipt.payloadBytes ? { payloadBytes: receipt.payloadBytes } : {}),
         relayHopCount: Math.max(1, receipt.relayHopCount),
         relayId: receipt.relayId,
       },
@@ -585,6 +686,11 @@ const makeRelayService = (options: LiveViewingRelayServiceOptions = {}) => {
     const exclusionsByReason: Record<string, number> = {};
     let excludedCount = 0;
 
+    // Send actual image bytes on the same path as frame delivery.
+    const trialBytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
     for (let sampleIndex = 0; sampleIndex < input.sampleCount; sampleIndex += 1) {
       const exclusionReason = options.shouldExcludeTrial?.(input.networkPath, sampleIndex) ?? null;
 
@@ -597,14 +703,14 @@ const makeRelayService = (options: LiveViewingRelayServiceOptions = {}) => {
       const visibleActionAtMs = baseMs + sampleIndex * 100;
       const frame: LiveViewingFrameMeta = {
         frameSeq: sampleIndex,
-        contentSha256: sha256Hex(`${input.networkPath}:lv2:${sessionId}:${sampleIndex}`),
+        contentSha256: sha256Hex(trialBytes),
         capturedAtMs: visibleActionAtMs,
         receivedAtMs: visibleActionAtMs,
         captureSourceId,
-        mimeType: TrimmedNonEmptyString.make("image/jpeg"),
-        byteLength: 1024,
-        width: 1280,
-        height: 720,
+        mimeType: TrimmedNonEmptyString.make("image/png"),
+        byteLength: trialBytes.length,
+        width: 1,
+        height: 1,
         isFallbackFrame: false,
         label: null,
       };
@@ -612,6 +718,7 @@ const makeRelayService = (options: LiveViewingRelayServiceOptions = {}) => {
       const { measuredLatencyMs } = yield* deliverFrameInternal({
         sessionId,
         networkPath: input.networkPath,
+        payloadBytes: trialBytes,
         frame,
         visibleActionAtMs,
       });

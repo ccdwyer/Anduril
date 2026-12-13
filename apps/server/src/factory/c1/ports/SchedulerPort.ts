@@ -1,6 +1,7 @@
 import type {
   AffinityReassignmentReason,
   FactoryAgentRole,
+  FactoryFleetGetSchedulerStateResult,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
@@ -103,6 +104,8 @@ export interface RecordPlacementInput {
   readonly recordedAtMs?: number;
 }
 
+export type PoolOccupancyCounts = Omit<FactoryFleetGetSchedulerStateResult, "queues">;
+
 export interface ListSlotsFilter {
   readonly workerId?: WorkerId;
   readonly poolKind?: SlotPoolKind;
@@ -134,6 +137,10 @@ export class SchedulerPort extends Context.Service<
     readonly getQueueState: (filter?: {
       readonly projectId?: ProjectId;
     }) => Effect.Effect<ReadonlyArray<SchedulerQueueState>, SchedulerPortError>;
+    readonly getPoolOccupancy: (filter?: {
+      readonly projectId?: ProjectId;
+      readonly workerIds?: ReadonlyArray<WorkerId>;
+    }) => Effect.Effect<PoolOccupancyCounts, SchedulerPortError>;
     readonly listSlots: (
       filter?: ListSlotsFilter,
     ) => Effect.Effect<ReadonlyArray<SlotRecord>, SchedulerPortError>;

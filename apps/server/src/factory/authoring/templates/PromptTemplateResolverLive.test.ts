@@ -3,10 +3,12 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.ts";
 import { PromptTemplateResolverPort } from "../../steering/templates/promptTemplates.ts";
 import { runAuthoringMigrations } from "../registry/AuthoringMigrations.ts";
+import { sha256Hex } from "../registry/CanonicalSerializer.ts";
 import { layer as resolverLiveLayer } from "./PromptTemplateResolverLive.ts";
 import { layerWith as templateStoreLayerWith } from "./PromptTemplateStore.ts";
 
@@ -93,6 +95,36 @@ describe("PromptTemplateResolverLive (D-2)", () => {
           resolver.resolveVersion(PROJECT_UNCUSTOMIZED, "reviewer", 99),
         );
         assert.strictEqual(notFoundErr.reason, "not_found");
+
+        const invalidVersion = yield* Effect.flip(
+          resolver.resolveVersion(PROJECT_CUSTOM, "reviewer", 1.5),
+        );
+        assert.strictEqual(invalidVersion.reason, "not_found");
+        assert.include(invalidVersion.message, "positive integer");
       }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect("rejects malformed legacy placeholders even when the stored hash matches", () =>
+    Effect.gen(function* () {
+      yield* runAuthoringMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const resolver = yield* PromptTemplateResolverPort;
+      const body = "Review {{missing value}}";
+      yield* sql`
+        INSERT INTO factory_prompt_template_versions
+          (project_id, template_id, version, body, content_sha256, author_id, created_at_ms)
+        VALUES (${PROJECT_CUSTOM}, 'reviewer', 2, ${body}, ${sha256Hex(body)}, ${ADMIN}, 1)
+      `;
+
+      for (const lookup of [
+        resolver.resolveLatest(PROJECT_CUSTOM, "reviewer"),
+        resolver.resolveVersion(PROJECT_CUSTOM, "reviewer", 2),
+      ]) {
+        const error = yield* Effect.flip(lookup);
+        assert.strictEqual(error.reason, "store");
+        assert.include(error.message, "reviewer@2");
+        assert.isFalse(error.message.includes(body));
+      }
+    }).pipe(Effect.provide(makeTestLayer())),
   );
 });

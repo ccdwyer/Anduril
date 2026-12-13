@@ -1,0 +1,239 @@
+import { ProjectId, type WorkerId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import { type HttpServerRequest, HttpServerResponse } from "effect/http";
+
+import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
+import { extractBearerToken } from "../fleet/registry/WorkerAuthMiddleware.ts";
+import { getWorkerRegistryAdmin } from "../fleet/registry/WorkerRegistry.ts";
+import { queueClient } from "./QueueClient.ts";
+import * as JobStore from "./JobStore.ts";
+import { ActionPin, Claim, IndeterminateReason, JobSpec, Receipt } from "./Protocol.ts";
+import { suggestedChecks } from "./RemoteCheck.ts";
+
+const { projectId, actionId, version, contentSha256 } = ActionPin.fields;
+const pin = Schema.Struct({
+  projectId,
+  actionId,
+  version,
+  contentSha256,
+  model: ActionPin.fields.model,
+});
+const lease = { jobId: JobSpec.fields.jobId, leaseToken: Claim.fields.leaseToken };
+const decodeSetup = Schema.decodeUnknownOption(Schema.Struct({ projectId: ProjectId }), {
+  onExcessProperty: "error",
+});
+const decode = Schema.decodeUnknownOption(
+  Schema.Union([
+    Schema.Struct({
+      operation: Schema.Literal("pull"),
+      body: Schema.Struct({ actions: Schema.Array(pin).check(Schema.isMaxLength(256)) }),
+    }),
+    Schema.Struct({ operation: Schema.Literal("snapshot"), body: Schema.Struct(lease) }),
+    Schema.Struct({ operation: Schema.Literal("renew"), body: Schema.Struct(lease) }),
+    Schema.Struct({
+      operation: Schema.Literal("finish"),
+      body: Schema.Struct({ ...lease, receipt: Receipt }),
+    }),
+    Schema.Struct({
+      operation: Schema.Literal("abandon"),
+      body: Schema.Struct({ ...lease, reason: IndeterminateReason }),
+    }),
+  ]),
+  { onExcessProperty: "error" },
+);
+
+const headers = { "cache-control": "no-store" };
+const response = (status: number, body: unknown) =>
+  HttpServerResponse.jsonUnsafe(body, { status, headers });
+const unauthorized = () => response(401, { error: "invalid_worker_credential" });
+const denied = () => response(403, { error: "worker_not_eligible" });
+const stale = () => response(409, { error: "lease_rejected" });
+const idle = () => HttpServerResponse.empty({ status: 204, headers });
+
+const removalResponse = Effect.fn("WorkerHttp.removalResponse")(function* (
+  workerId: WorkerId,
+  request: HttpServerRequest.HttpServerRequest,
+) {
+  const token = extractBearerToken(request.headers.authorization ?? null);
+  const admin = getWorkerRegistryAdmin(yield* WorkerRegistryPort);
+  if (!admin || !token || !(yield* Effect.isSuccess(admin.authorizeWorkspaceWipe(workerId, token))))
+    return unauthorized();
+  return HttpServerResponse.jsonUnsafe(
+    { error: "worker_revoked" },
+    { status: 401, headers: { ...headers, "x-factory-worker-wipe": "requested" } },
+  );
+});
+
+export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
+  function* (
+    request: HttpServerRequest.HttpServerRequest,
+    workerId: WorkerId,
+    operation: "setup" | "manifest" | "pull" | "renew" | "finish" | "snapshot" | "abandon",
+  ) {
+    if (request.method !== "POST") return response(405, { error: "post_required" });
+    const bearerToken = extractBearerToken(request.headers.authorization ?? null);
+    if (!bearerToken) return unauthorized();
+    const registry = yield* WorkerRegistryPort;
+    // Only setup accepts an unsigned one-time code. Check the digest under the exchange lock.
+    if (operation !== "setup")
+      yield* registry.authenticateWorkerToken(workerId, bearerToken, {
+        requiredKind: "enrollment",
+      });
+    if (request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json")
+      return response(415, { error: "json_required" });
+    const body = yield* request.json.pipe(Effect.orElseSucceed(() => null));
+    if (operation === "setup") {
+      const setup = decodeSetup(body);
+      if (Option.isNone(setup)) return response(400, { error: "invalid_request" });
+      const admin = getWorkerRegistryAdmin(registry);
+      if (!admin) return denied();
+      // A worker without its own manifest can start only with a suggested check, so keep its code until there is one.
+      if (request.headers["x-factory-worker-setup"] === "checks") {
+        const worker = yield* admin.checkSetupCode(workerId, setup.value.projectId, bearerToken);
+        const offered = yield* suggestedChecks(setup.value.projectId, worker.capabilities);
+        if (offered.reason)
+          return response(409, { error: "worker_not_ready", reason: offered.reason });
+      }
+      const exchanged = yield* admin.exchangeSetupCode(
+        workerId,
+        setup.value.projectId,
+        bearerToken,
+      );
+      return response(200, {
+        token: exchanged.enrollmentToken,
+        hostName: exchanged.worker.hostName,
+      });
+    }
+    if (operation === "manifest") {
+      const setup = decodeSetup(body);
+      if (Option.isNone(setup)) return response(400, { error: "invalid_request" });
+      const worker = yield* registry.authenticateWorkerToken(workerId, bearerToken, {
+        requiredKind: "enrollment",
+      });
+      if (
+        worker.labels.dispatch !== "distributed" ||
+        worker.allowedProjectIds?.length !== 1 ||
+        worker.allowedProjectIds[0] !== setup.value.projectId
+      )
+        return denied();
+      return response(200, yield* suggestedChecks(setup.value.projectId, worker.capabilities));
+    }
+    const parsed = decode({ operation, body });
+    if (Option.isNone(parsed)) return response(400, { error: "invalid_request" });
+    const input = parsed.value;
+    const sql = yield* SqlClient.SqlClient;
+    const queue = yield* queueClient;
+    const stored = Effect.provideService(SqlClient.SqlClient, queue);
+    const operationCheck = sql.withTransaction(
+      Effect.gen(function* () {
+        // Revalidate enrollment and read the current operator policy under the same
+        // write transaction as the lease mutation, including after a slow request body.
+        const { worker, wipePending } = yield* registry.checkIn({ workerId, bearerToken });
+        const projects = worker.allowedProjectIds;
+        if (
+          wipePending ||
+          worker.labels.dispatch !== "distributed" ||
+          worker.headlessSlotsTotal < 1 ||
+          !projects?.length ||
+          (worker.isolationMode === "one_worker_per_project" && projects.length !== 1) ||
+          (worker.status !== "active" && worker.status !== "draining")
+        )
+          return denied();
+        const occupied = yield* sql`SELECT 1 FROM factory_scheduler_slots
+        WHERE worker_id = ${workerId} AND occupied_by_request_id IS NOT NULL LIMIT 1`;
+        if (occupied.length) return denied();
+        const allowed = new Set<string>(projects);
+        if (input.operation === "pull") {
+          // A denial stops the worker process. Keep authenticated workers
+          // polling during maintenance without letting them claim new jobs.
+          if (worker.status === "draining" || worker.blockedPools?.includes("headless"))
+            return idle();
+          const actions = input.body.actions
+            .filter(
+              (action) =>
+                allowed.has(action.projectId) &&
+                ((action.actionId !== "review.codex" && action.actionId !== "build.codex") ||
+                  projects.length === 1),
+            )
+            .map((action) => ({ ...action, capabilities: worker.capabilities }));
+          if (!actions.length) return idle();
+          const claim = yield* JobStore.claim({
+            workerId,
+            slots: worker.headlessSlotsTotal,
+            actions,
+          }).pipe(stored);
+          return claim === null ? idle() : response(200, claim);
+        }
+        const { jobId, leaseToken } = input.body;
+        const view = yield* JobStore.status(jobId).pipe(stored);
+        if (!view || view.workerId !== workerId || view.state === "indeterminate") return stale();
+        if (
+          ((view.job.actionId === "review.codex" || view.job.actionId === "build.codex") &&
+            projects.length !== 1) ||
+          !allowed.has(view.job.projectId) ||
+          !worker.capabilities.some((c) => c === view.job.capability)
+        )
+          return denied();
+        if (input.operation === "snapshot") {
+          yield* JobStore.assertSnapshotLease(workerId, jobId, leaseToken).pipe(stored);
+          return null;
+        }
+        if (input.operation === "renew") {
+          return response(200, yield* JobStore.renew(workerId, jobId, leaseToken).pipe(stored));
+        }
+        if (input.operation === "abandon") {
+          const { reason } = input.body;
+          yield* JobStore.abandon(workerId, jobId, leaseToken, reason).pipe(stored);
+          yield* Effect.logWarning("A worker refused a project snapshot. No check ran.", {
+            workerId,
+            jobId,
+            projectId: view.job.projectId,
+            reason,
+          });
+          return response(200, { accepted: true });
+        }
+        yield* JobStore.finish(workerId, jobId, leaseToken, input.body.receipt).pipe(stored);
+        return response(200, { accepted: true });
+      }),
+    );
+    const first = yield* operationCheck;
+    if (first !== null) return first;
+    if (input.operation !== "snapshot") return denied();
+    // An S3 GET must not own the registry writer lock. Validate the mutable
+    // worker policy again after I/O, before handing any bytes to the requester.
+    const pack = yield* JobStore.readSnapshot(
+      workerId,
+      input.body.jobId,
+      input.body.leaseToken,
+    ).pipe(
+      stored,
+      Effect.catchIf(
+        (error) => error._tag === "JobStoreError" && error.reason === "not-found",
+        () => Effect.succeed(null),
+      ),
+    );
+    if (pack === null) return response(404, { error: "snapshot_missing" });
+    const final = yield* operationCheck;
+    if (final !== null) return final;
+    return response(200, { pack: Buffer.from(pack).toString("base64") });
+  },
+  (effect, request, workerId, operation) =>
+    effect.pipe(
+      Effect.catch((error) => {
+        if (
+          error._tag === "WorkerRegistryError" &&
+          error.reason === "worker_revoked" &&
+          operation !== "setup"
+        )
+          return removalResponse(workerId, request);
+        if (error._tag === "WorkerRegistryError" && error.reason !== "store")
+          return Effect.succeed(unauthorized());
+        if (error._tag === "JobStoreError" && error.reason !== "storage")
+          return Effect.succeed(stale());
+        return Effect.succeed(response(503, { error: "worker_service_unavailable" }));
+      }),
+    ),
+);

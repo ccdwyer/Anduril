@@ -5,11 +5,17 @@ import {
   type FactoryProjectRole,
   type ProjectPrincipal,
 } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { factoryAuthoringEnvironment } from "../authoring/authoringRpc";
 import { FactoryDSlot } from "./FactoryDSlot";
+
+vi.spyOn(factoryAuthoringEnvironment.publishDraft, "permissionAtom").mockReturnValue(
+  Atom.make(true),
+);
 
 const queryTracker = vi.hoisted(() => ({
   calls: 0,
@@ -43,6 +49,7 @@ vi.mock(import("../fleet/fleetRpc"), async (original) => ({
   ...(await original()),
   factoryRolesEnvironment: {
     whoami: () => ({ __kind: "whoami" }) as never,
+    listProjectMembers: () => ({ __kind: "readiness" }) as never,
   } as never,
 }));
 
@@ -101,11 +108,35 @@ describe("FactoryDSlot (Wave 2 integration)", () => {
     await expect.element(adminScreen.getByTestId("factory-d-panels")).toBeVisible();
   });
 
+  it("offers the unpublished intake starter to a global operator even with a local PM role", async () => {
+    queryTracker.principal = {
+      actorId: SteeringAuthorId.make("global-admin"),
+      displayName: "Admin",
+      globalOperator: true,
+      rolesByProject: { [PROJECT_ID]: ["pm"] },
+    };
+    await using screen = await render(
+      <FactoryDSlot environmentId={ENV_ID} projectId={PROJECT_ID} />,
+    );
+    await userEvent.click(screen.getByTestId("factory-d-toggle-canvas"));
+    await expect
+      .element(screen.getByTestId("publish-bar-workflow-id"))
+      .toHaveTextContent("factory.intake.triage");
+    await expect.element(screen.getByTestId("publish-bar-save-draft")).toBeEnabled();
+    expect(screen.container.querySelector('[data-testid="publish-bar-publish"]')).toBeNull();
+  });
+
   it("mounts FactoryDPanels and unlocks WorkflowCanvasEditor for workflow_admin, operator, and owner roles", async () => {
     const adminRoles: ReadonlyArray<FactoryProjectRole> = ["workflow_admin", "operator", "owner"];
 
     for (const role of adminRoles) {
       queryTracker.calls = 0;
+      queryTracker.principal = {
+        actorId: SteeringAuthorId.make("admin"),
+        displayName: "Admin",
+        globalOperator: false,
+        rolesByProject: { [PROJECT_ID]: [role] },
+      };
 
       await using screen = await render(
         <FactoryDSlot environmentId={ENV_ID} projectId={PROJECT_ID} actorRoles={[role]} />,

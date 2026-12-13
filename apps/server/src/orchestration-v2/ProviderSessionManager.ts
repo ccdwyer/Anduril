@@ -1994,6 +1994,37 @@ export const layerWithOptions = (
         },
       );
 
+      // Builder containment: a builder's metered turn is its only model work. Once it settles the
+      // process ends, pending background work and all, so nothing it left can wake it unpriced.
+      // Called after subscribers have the turn's terminal; the next turn resumes from disk.
+      const releaseSettledBuilder = Effect.fn("ProviderSessionManager.releaseSettledBuilder")(
+        function* (providerSessionId: ProviderSessionId) {
+          const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
+          if (entry === undefined || entry.builderThreadId === null || entry.busyTurns.size > 0) {
+            return;
+          }
+          const builderThreadId = entry.builderThreadId;
+          yield* releaseEntry({
+            providerSessionId,
+            reason: "idle_timeout",
+            detail: "The factory builder's turn settled, so its provider session ended.",
+            onlyIfIdleGeneration: entry.idleGeneration,
+            // A send already queued for the builder passed the gate; it runs on this process.
+            keepIf: projectionStore.getThreadRecords(builderThreadId, ["runs"]).pipe(
+              Effect.map(({ runs }) =>
+                runs.some(
+                  (run) =>
+                    run.status === "queued" ||
+                    run.status === "starting" ||
+                    run.status === "preparing",
+                ),
+              ),
+              Effect.orElseSucceed(() => false),
+            ),
+          }).pipe(logReleaseFailure(providerSessionId), Effect.forkIn(layerScope));
+        },
+      );
+
       const withActivityError = <A, E, R>(
         providerSessionId: ProviderSessionId,
         effect: Effect.Effect<A, E, R>,
@@ -3563,6 +3594,9 @@ export const layerWithOptions = (
                   }
                   yield* publishToSubscribers(entry.eventSubscribers, { type: "event", event });
                   yield* releaseLiveOutput;
+                  if (event.type === "turn.terminal") {
+                    yield* releaseSettledBuilder(entry.runtime.providerSessionId);
+                  }
                 }),
               ),
             );

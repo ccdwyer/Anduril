@@ -25,11 +25,13 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 
+import { sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
 import type { StepTargetView } from "./conflictRules.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import * as SteeringDeliveryAdapter from "./SteeringDeliveryAdapter.ts";
 import {
+  continuationText,
   deliveredSteerText,
   followUpRevisionOf,
   makeHeaderBindingOf,
@@ -208,6 +210,12 @@ export class SteeringRouting extends Context.Service<
      * report never reached routing (a restart), is handled as that report. Returns the count.
      */
     readonly carryReleased: () => Effect.Effect<number, RoutingError>;
+    /**
+     * At startup: a tie still offered or queued from before this process belongs to a session
+     * that died with it (a hard crash skips the session's end). Ends them, so the sweep above
+     * carries their Sends on. Returns the count.
+     */
+    readonly endDeadSessionTies: (startedAt: DateTime.Utc) => Effect.Effect<number, RoutingError>;
     /** B1-14, in the ingest transaction: links the attempt to the continuation that started it. */
     readonly attemptRegistered: (input: {
       readonly attemptId: FactoryAttemptId;
@@ -256,6 +264,8 @@ const CURRENT_ATTEMPT_TRIES = 3;
 
 /** rerouteKeptChanging: a step that keeps changing attempt is left to its author after this. */
 export const MAX_AUTO_REROUTES = 3;
+/** A Send whose routing fails this many times in a row (about a minute) shows Blocked routing_failed. */
+export const MAX_ROUTE_FAILURES = 6;
 
 const decodeStopJson = Schema.decodeUnknownSync(Schema.fromJsonString(SteeringStop));
 
@@ -266,13 +276,35 @@ const encodeDeliveriesJson = Schema.encodeSync(Schema.fromJsonString(Continuatio
 const decodeDeliveriesJson = Schema.decodeUnknownSync(
   Schema.fromJsonString(ContinuationDeliveries),
 );
+const StartingContinuation = Schema.Struct({
+  deliveries: ContinuationDeliveries,
+  textSha256: Schema.String,
+});
+const encodeStarting = Schema.encodeSync(Schema.fromJsonString(StartingContinuation));
+const decodeStarting = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Union([StartingContinuation, ContinuationDeliveries])),
+);
+const startingSet = (json: string) => {
+  const saved = decodeStarting(json);
+  return "deliveries" in saved ? saved : { deliveries: saved };
+};
 const encodeRunIdsJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 /** What starting a continuation found; the hand-offs are read once it is authorized. */
 type ContinuationGate =
   | { readonly _tag: "None" }
   | { readonly _tag: "Waiting" }
-  | { readonly _tag: "Start" | "Moved" | "Refuse"; readonly moved: ReadonlyArray<CommandRow> }
+  | { readonly _tag: "Moved" | "Refuse"; readonly moved: ReadonlyArray<CommandRow> }
+  | {
+      readonly _tag: "Start";
+      readonly moved: ReadonlyArray<CommandRow>;
+      readonly deliveries: ReadonlyArray<{
+        commandId: CommandId;
+        deliveryId: string;
+        content: string;
+      }>;
+      readonly textSha256: string;
+    }
   // A `starting` continuation upstream holds: recorded from its run, never sent again (R3-1).
   | {
       readonly _tag: "Held";
@@ -677,8 +709,6 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   const routeOnce = Effect.fn("SteeringRouting.route")(function* (
     commandId: CommandId,
     guardCurrent: boolean,
-    // B1-14 (i)4: a turn the attempt opened itself takes even a queued Send as an ordinary steer.
-    intoOpenTurn = false,
     // Fable 17:51 UTC: at a lift, the continuations the held Sends join start only after all of
     // them have joined; each joined turn is collected here instead of started.
     gather?: Map<string, { readonly attemptId: FactoryAttemptId; readonly turnEpoch: number }>,
@@ -691,7 +721,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     const [owed] = yield* store(sql<{ readonly reroute_owed: string | null }>`
       SELECT reroute_owed FROM factory_steering_commands WHERE command_id = ${commandId}
     `);
-    const intoTurn = intoOpenTurn || owed?.reroute_owed === "open_turn";
+    const intoTurn = owed?.reroute_owed === "open_turn";
     const target = {
       requestId: FactoryRequestId.make(row.request_id),
       stepId: FactoryStepId.make(row.step_id),
@@ -775,6 +805,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                   END,
                   delivered_at = NULL, delivery_level = NULL, wait_id = NULL,
                   wait_deadline_ms = NULL, blocked_reason = NULL, reroute_owed = NULL,
+                  route_failures = 0,
                   delivery_path = CASE
                     WHEN ${capabilities?.waitsForTools === true ? 0 : 1} = 1
                       AND ${openTurnEpoch} IS NOT NULL
@@ -1021,7 +1052,11 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       case "Refused": {
         // Upstream may have closed the turn before the factory saw it end: left routed, the
         // turn's end carries it to the continuation like any hand-off the turn never read.
-        if (ack._tag === "Refused" && capabilities?.nextTurn === true) {
+        if (
+          ack._tag === "Refused" &&
+          ack.allowNextTurn !== false &&
+          capabilities?.nextTurn === true
+        ) {
           const now = yield* store(readCommand(commandId));
           return now?.delivery_state === "routed" && now.delivery_id === deliveryId
             ? ({ _tag: "Offered", nextTurn: true } as const)
@@ -1789,7 +1824,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         yield* block(row, "waiting_on_tool", deliveryId, "adapter_error");
         return false;
       case "Refused":
-        if (input.capabilities.nextTurn !== true) {
+        if (ack.allowNextTurn === false || input.capabilities.nextTurn !== true) {
           yield* block(row, "waiting_on_tool", deliveryId, "adapter_refused");
         }
         return false;
@@ -2070,7 +2105,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   // The hand-offs a `starting` continuation was authorized with, under the ids it sent them as.
   const authorizedSet = Effect.fn("SteeringRouting.authorizedSet")(function* (json: string) {
     const rows: Array<CommandRow> = [];
-    for (const delivery of decodeDeliveriesJson(json)) {
+    for (const delivery of startingSet(json).deliveries) {
       const row = yield* readCommand(delivery.commandId);
       if (row !== undefined) rows.push({ ...row, delivery_id: delivery.deliveryId });
     }
@@ -2136,21 +2171,31 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     `;
     // Not begun yet: its first turn's start settles them.
     if (firstTurn === undefined) return;
-    const linked = yield* sql<{ readonly deliveries_json: string }>`
-      SELECT deliveries_json FROM factory_steering_continuations
+    const linked = yield* sql<{ readonly attempt_id: string; readonly deliveries_json: string }>`
+      SELECT attempt_id, deliveries_json FROM factory_steering_continuations
       WHERE linked_attempt_id = ${attemptId}
     `;
     for (const row of linked) {
       for (const delivery of decodeDeliveriesJson(row.deliveries_json)) {
-        // The hand-off reaches the agent in the new attempt, so its Applied window and its
-        // citations are that attempt's (Q4), from when upstream began that turn. Bound to that
-        // turn, so a later revision's follow-up goes into it while it is open (Sol R3-2).
+        // The first turn owns attribution and any revision follow-up. Its receipt
+        // satisfies a waiting re-claim only if it carried the same bound revision.
         yield* sql`
           UPDATE factory_steering_commands
-          SET target_attempt_id = ${attemptId},
+          SET target_attempt_id = ${attemptId}, delivery_id = ${delivery.deliveryId},
+              delivery_state = CASE WHEN delivery_id = ${delivery.deliveryId} THEN delivery_state ELSE 'routed' END,
+              blocked_reason = CASE WHEN delivery_id = ${delivery.deliveryId} THEN blocked_reason END,
               delivery_turn_epoch = COALESCE(${firstTurn.turn_epoch}, delivery_turn_epoch)
-          WHERE command_id = ${delivery.commandId} AND delivery_id = ${delivery.deliveryId}
-            AND delivered_at IS NULL
+          WHERE command_id = ${delivery.commandId} AND delivered_at IS NULL
+            AND (delivery_id = ${delivery.deliveryId} OR (
+              target_attempt_id = ${row.attempt_id} AND delivery_state = 'blocked'
+              AND blocked_reason = 'target_kept_changing'
+              AND EXISTS (
+                SELECT 1 FROM factory_steering_delivery_revisions d
+                JOIN factory_steering_revisions r ON r.command_id = d.command_id
+                  AND r.intent_revision = d.intent_revision
+                WHERE d.delivery_id = ${delivery.deliveryId} AND d.command_id = ${delivery.commandId}
+              )
+            ))
         `;
         yield* recordDelivered(
           delivery.commandId,
@@ -2410,14 +2455,22 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       let gate: ContinuationGate = { _tag: "Recheck" };
       // Rechecked only if it became `starting` after upstream was asked.
       while (gate._tag === "Recheck") {
-        const [peek] = yield* store(sql<{ readonly continuation: string | null }>`
-          SELECT continuation FROM factory_steering_turn_ends
+        const [peek] = yield* store(sql<{
+          readonly continuation: string | null;
+          readonly starting_deliveries_json: string | null;
+        }>`
+          SELECT continuation, starting_deliveries_json FROM factory_steering_turn_ends
           WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
         `);
         let upstream: SteeringDeliveryAdapter.SteeringContinuationHeld | undefined;
         if (peek?.continuation === "starting") {
+          const saved = peek.starting_deliveries_json && startingSet(peek.starting_deliveries_json);
           const answer = yield* adapter
-            .continuationSent({ attemptId, fromTurnEpoch: turnEpoch })
+            .continuationSent({
+              attemptId,
+              fromTurnEpoch: turnEpoch,
+              ...(saved && "textSha256" in saved ? { textSha256: saved.textSha256 } : {}),
+            })
             .pipe(Effect.option);
           // Condition 5: it stays `starting`, counted and shown, and is asked again later.
           if (Option.isNone(answer)) return yield* unconfirmed(attemptId, turnEpoch);
@@ -2434,7 +2487,11 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                 WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
               `;
               if (turnEnd?.continuation === "starting") {
-                if (upstream === undefined) return { _tag: "Recheck" } as const;
+                if (
+                  upstream === undefined ||
+                  peek?.starting_deliveries_json !== turnEnd.starting_deliveries_json
+                )
+                  return { _tag: "Recheck" } as const;
                 if (upstream._tag !== "Absent") {
                   // What upstream holds or refused is exactly the hand-offs it was authorized with
                   // (R2-3, 3c), whatever a Stop, withdrawal or verdict did to them since. One
@@ -2451,7 +2508,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                 // Upstream never got it: nothing was sent, so it goes through the gate again with
                 // what it carries now. The revisions its unsent message named are forgotten.
                 if (turnEnd.starting_deliveries_json !== null) {
-                  const unsent = decodeDeliveriesJson(turnEnd.starting_deliveries_json);
+                  const unsent = startingSet(turnEnd.starting_deliveries_json).deliveries;
                   if (unsent.length > 0) {
                     const ids = unsent.map((delivery) => delivery.deliveryId);
                     yield* sql`
@@ -2507,6 +2564,17 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                 );
                 return { _tag: "None" } as const;
               }
+              // F1: a restart continuation will run on with its hand-offs as ordinary Sends, so the
+              // step result reads them. Its first turn, or its end, asks again.
+              if (
+                stillTargets(step, attemptId) &&
+                adapter.restartContinues !== undefined &&
+                (yield* adapter
+                  .restartContinues({ attemptId })
+                  .pipe(Effect.orElseSucceed(() => false)))
+              ) {
+                return { _tag: "Waiting" } as const;
+              }
               // The step went on in another attempt: its hand-offs go there as ordinary Sends.
               if (!stillTargets(step, attemptId)) {
                 const moved = yield* selectMoved(attemptId, turnEpoch);
@@ -2547,17 +2615,27 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
               // Read with the authorization, so every Send that joined before it goes along, and
               // kept with it: once `starting`, its set never changes (R2-3).
               const moved = yield* selectMoved(attemptId, turnEpoch);
+              // A later verdict can change a header. Pin precisely what this attempt will send.
+              const deliveries = yield* Effect.forEach(moved, (row) =>
+                Effect.map(deliveredContent(row, row.delivery_id ?? ""), (content) => ({
+                  commandId: CommandId.make(row.command_id),
+                  deliveryId: row.delivery_id ?? "",
+                  content,
+                })),
+              );
+              const textSha256 = sha256Hex(continuationText(deliveries.map((d) => d.content)));
               yield* sql`
                 UPDATE factory_steering_turn_ends
-                SET starting_deliveries_json = ${encodeDeliveriesJson(
-                  moved.map((row) => ({
-                    commandId: row.command_id,
-                    deliveryId: row.delivery_id ?? "",
+                SET starting_deliveries_json = ${encodeStarting({
+                  deliveries: deliveries.map(({ commandId, deliveryId }) => ({
+                    commandId,
+                    deliveryId,
                   })),
-                )}
+                  textSha256,
+                })}
                 WHERE attempt_id = ${attemptId} AND turn_epoch = ${turnEpoch}
               `;
-              return { _tag: "Start", moved } as const;
+              return { _tag: "Start", moved, deliveries, textSha256 } as const;
             }),
           ),
         );
@@ -2587,13 +2665,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
           stepId: FactoryStepId.make(first.step_id),
           attemptId,
           fromTurnEpoch: turnEpoch,
-          deliveries: yield* Effect.forEach(gate.moved, (row) =>
-            Effect.map(deliveredContent(row, row.delivery_id ?? ""), (content) => ({
-              commandId: CommandId.make(row.command_id),
-              deliveryId: row.delivery_id ?? "",
-              content,
-            })),
-          ),
+          deliveries: gate.deliveries,
         })
         .pipe(
           Effect.catchTags({
@@ -2606,7 +2678,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       // Fable 23:40 UTC (R3-1): nothing is terminal until upstream says what it holds. Refused is
       // terminal only once it holds none of it, or its receipt says rejected.
       const after = yield* adapter
-        .continuationSent({ attemptId, fromTurnEpoch: turnEpoch })
+        .continuationSent({ attemptId, fromTurnEpoch: turnEpoch, textSha256: gate.textSha256 })
         .pipe(Effect.option);
       if (Option.isSome(after) && after.value._tag === "Held") {
         return yield* settleContinuation(attemptId, turnEpoch, gate.moved, after.value, waitedMs);
@@ -2937,10 +3009,15 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             }
             // Unread: no proof of receipt arrived while the turn was open. A Blocked or
             // needs_confirmation hand-off is already in front of the author and stays there.
-            const missed = yield* sql<CommandRow>`
+            const missed = yield* sql<CommandRow & { readonly tied: number }>`
               SELECT command_id, request_id, step_id, kind, target_attempt_id, payload_json,
                      delivery_state, delivered_at, delivery_level, delivery_id, wait_deadline_ms,
-                     wait_class, wait_started_ms
+                     wait_class, wait_started_ms,
+                     EXISTS (
+                       SELECT 1 FROM factory_steering_claude_ties k
+                       WHERE k.command_id = factory_steering_commands.command_id
+                         AND k.delivery_id = factory_steering_commands.delivery_id
+                     ) AS tied
               FROM factory_steering_commands
               WHERE target_attempt_id = ${attemptId} AND delivery_turn_epoch = ${turnEpoch}
                 AND delivered_at IS NULL AND delivery_state IN ('routed', 'waiting_on_tool')
@@ -2951,12 +3028,31 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
                   SELECT 1 FROM factory_steering_claude_ties k
                   WHERE k.command_id = factory_steering_commands.command_id
                     AND k.delivery_id = factory_steering_commands.delivery_id
-                    AND k.state IN ('offered', 'queued')
+                    AND k.state IN ('offered', 'queued', 'received', 'ran')
                 )
               ORDER BY receipt_order
             `;
             let continued = 0;
             for (const row of missed) {
+              // RUN-04: a native receipt waits in memory until the acknowledger hands it over.
+              // Upstream saved it with the message, so a receipt a crash lost is read there; a
+              // steer the provider recorded is never sent again. Claude's ties own its hand-offs.
+              const recorded =
+                row.delivery_id !== null &&
+                row.tied === 0 &&
+                adapter.steerRecorded !== undefined &&
+                (yield* adapter
+                  .steerRecorded({ attemptId, turnEpoch, deliveryId: row.delivery_id })
+                  .pipe(Effect.mapError((cause) => new SteeringRoutingStoreError({ cause }))));
+              if (recorded && row.delivery_id !== null) {
+                yield* acknowledge({
+                  commandId: CommandId.make(row.command_id),
+                  deliveryId: row.delivery_id,
+                  level: "recorded",
+                  closingTurn: { attemptId, turnEpoch },
+                });
+                continue;
+              }
               const [claimed] = yield* sql<{ readonly delivery_id: string }>`
                 UPDATE factory_steering_commands
                 SET delivery_state = 'routed', routed_at = ${now},
@@ -3044,6 +3140,12 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     return started;
   });
 
+  const resumeWaiting = Effect.suspend(() => resumeContinuations()).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logError("Steering could not resume a waiting continuation", cause),
+    ),
+  );
+
   const turnStarted: SteeringRouting["Service"]["turnStarted"] = Effect.fn(
     "SteeringRouting.turnStarted",
   )(function* ({ attemptId, turnEpoch, observedAtMs }) {
@@ -3072,11 +3174,9 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
           }
           if (rerouted.length > 0) {
             yield* sql.afterCommit(
-              Effect.forEach(
-                rerouted,
-                (commandId) => routeOnce(CommandId.make(commandId), false, true),
-                { discard: true },
-              ).pipe(
+              Effect.forEach(rerouted, (commandId) => routeToCurrent(CommandId.make(commandId)), {
+                discard: true,
+              }).pipe(
                 Effect.catchCause((cause) =>
                   Effect.logError("Steering could not route a waiting continuation", cause),
                 ),
@@ -3084,7 +3184,11 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
             );
           }
           yield* settleLinked(attemptId);
-          if (first.length > 0) yield* routeLinkedWaiting(attemptId);
+          if (first.length > 0) {
+            yield* routeLinkedWaiting(attemptId);
+            // F1: a restart continuation's first turn takes the hand-offs that waited for it.
+            yield* sql.afterCommit(resumeWaiting);
+          }
         }),
       ),
     );
@@ -3127,30 +3231,53 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
   });
 
   // The observer's reports go through memory: what a restart lost is read back from the ties.
+  const endDeadSessionTies: SteeringRouting["Service"]["endDeadSessionTies"] = Effect.fn(
+    "SteeringRouting.endDeadSessionTies",
+  )(function* (startedAt) {
+    const ended = yield* store(sql`
+      UPDATE factory_steering_claude_ties SET state = 'ended'
+      WHERE state IN ('offered', 'queued') AND tied_at < ${DateTime.formatIso(startedAt)}
+      RETURNING prompt_uuid
+    `);
+    return ended.length;
+  });
+
   const carryReleased: SteeringRouting["Service"]["carryReleased"] = Effect.fn(
     "SteeringRouting.carryReleased",
   )(function* () {
-    const released = yield* store(sql<{
+    const reasons = {
+      dropped: "adapter_refused",
+      ended: "session_ended_unrun",
+      queued: "queued_after_turn",
+      ran: "ran_after_turn",
+    } as const;
+    const observations = yield* store(sql<{
       readonly command_id: string;
       readonly delivery_id: string;
-      readonly state: string;
+      readonly state: keyof typeof reasons | "received";
     }>`
       SELECT c.command_id, c.delivery_id, k.state FROM factory_steering_commands c
       JOIN factory_steering_claude_ties k
         ON k.command_id = c.command_id AND k.delivery_id = c.delivery_id
-      WHERE k.state IN ('dropped', 'ended') AND c.delivered_at IS NULL
-        AND (c.delivery_state IN ('routed', 'waiting_on_tool') OR (
-          c.delivery_state = 'blocked' AND c.blocked_reason IN ('tool_wait_deadline', 'queued_after_turn')
+      WHERE k.state IN ('dropped', 'ended', 'queued', 'ran', 'received')
+        AND c.step_id = 'step:' || k.thread_id AND c.delivered_at IS NULL
+        AND (c.delivery_state IN ('routed', 'waiting_on_tool')
+          OR (c.delivery_state = 'withdrawn' AND k.state = 'received') OR (
+          c.delivery_state = 'blocked' AND (
+            c.blocked_reason = 'tool_wait_deadline'
+            OR (c.blocked_reason = 'queued_after_turn' AND k.state IN ('dropped', 'ended', 'ran'))
+            OR (c.blocked_reason = 'session_ended_unrun' AND k.state = 'ran')
+          )
         ))
       ORDER BY c.receipt_order
     `);
     let count = 0;
-    for (const row of released) {
-      const { recorded } = yield* observeLate({
-        commandId: CommandId.make(row.command_id),
-        deliveryId: row.delivery_id,
-        reason: row.state === "dropped" ? "adapter_refused" : "session_ended_unrun",
-      });
+    for (const row of observations) {
+      const delivery = { commandId: CommandId.make(row.command_id), deliveryId: row.delivery_id };
+      const { recorded } =
+        row.state === "received"
+          ? yield* acknowledge({ ...delivery, level: "accepted" })
+          : yield* observeLate({ ...delivery, reason: reasons[row.state] });
       if (recorded) count += 1;
     }
     return count;
@@ -3317,10 +3444,8 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
       { readonly attemptId: FactoryAttemptId; readonly turnEpoch: number }
     >();
     for (const row of held) {
-      // Plan 3.4 again, as at receipt: the step may have ended or changed attempt meanwhile.
-      if (!(yield* retargetHeld(row.command_id))) continue;
-      const outcome = yield* routeOnce(CommandId.make(row.command_id), false, false, gathered);
-      if (outcome._tag !== "NotRoutable" && outcome._tag !== "Frozen" && outcome._tag !== "Stale") {
+      const outcome = yield* routeIsolated(CommandId.make(row.command_id), gathered);
+      if (outcome !== null && outcome._tag !== "NotRoutable" && outcome._tag !== "Frozen") {
         released += 1;
       }
     }
@@ -3329,9 +3454,48 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     return released;
   });
 
-  const routeToCurrent: SteeringRouting["Service"]["routeToCurrent"] = Effect.fn(
-    "SteeringRouting.routeToCurrent",
-  )(function* (commandId) {
+  // One Send that cannot be routed must not hold back the rest. Its failure is counted and the
+  // sweep retries it alone (reroute_owed); the claim resets the count. The last allowed failure
+  // shows it Blocked routing_failed in the same transaction: it never reached the agent.
+  const recordRouteFailure = (commandId: CommandId) =>
+    store(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const [counted] = yield* sql<{ readonly route_failures: number }>`
+            UPDATE factory_steering_commands
+            SET route_failures = route_failures + 1, reroute_owed = COALESCE(reroute_owed, 'route')
+            WHERE command_id = ${commandId} AND delivery_state = 'received'
+            RETURNING route_failures
+          `;
+          if (counted === undefined || counted.route_failures < MAX_ROUTE_FAILURES) return;
+          const row = yield* readCommand(commandId);
+          if (row === undefined || !(yield* block(row, "received", null, "routing_failed"))) return;
+          yield* sql`
+            UPDATE factory_steering_commands SET reroute_owed = NULL WHERE command_id = ${commandId}
+          `;
+        }),
+      ),
+    );
+
+  const routeIsolated = (
+    commandId: CommandId,
+    gather?: Map<string, { readonly attemptId: FactoryAttemptId; readonly turnEpoch: number }>,
+  ) =>
+    routeToCurrent(commandId, gather).pipe(
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) =>
+          Effect.logWarning("factory.steering.routing-failed", { commandId, cause }).pipe(
+            Effect.andThen(recordRouteFailure(commandId)),
+            Effect.as(null),
+          ),
+      ),
+    );
+
+  const routeToCurrent = Effect.fn("SteeringRouting.routeToCurrent")(function* (
+    commandId: CommandId,
+    gather?: Map<string, { readonly attemptId: FactoryAttemptId; readonly turnEpoch: number }>,
+  ): Effect.fn.Return<SteeringRouteOutcome, RoutingError> {
     // The step can change attempt again between the re-resolve and the claim: resolve again.
     for (let tries = 0; tries < CURRENT_ATTEMPT_TRIES; tries += 1) {
       // Not held for routing now (say, still awaiting confirmation): a later re-resolve routes it.
@@ -3339,7 +3503,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         const now = yield* store(readCommand(commandId));
         return { _tag: "NotRoutable", deliveryState: now?.delivery_state ?? null } as const;
       }
-      const outcome = yield* routeOnce(commandId, true);
+      const outcome = yield* routeOnce(commandId, true, gather);
       if (outcome._tag !== "Stale") return outcome;
     }
     // The step changed attempt before every claim (Fable, 2026-12-06): hand it to no attempt,
@@ -3447,8 +3611,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     let count = 0;
     for (const row of due) {
       if (row.delivery_state === "received") {
-        yield* routeToCurrent(CommandId.make(row.command_id));
-        count += 1;
+        if ((yield* routeIsolated(CommandId.make(row.command_id))) !== null) count += 1;
         continue;
       }
       if (row.starting !== 0) continue;
@@ -3484,8 +3647,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
         RETURNING command_id
       `);
       if (reopened.length === 0) continue;
-      yield* routeToCurrent(CommandId.make(row.command_id));
-      count += 1;
+      if ((yield* routeIsolated(CommandId.make(row.command_id))) !== null) count += 1;
     }
     return count;
   });
@@ -3504,6 +3666,7 @@ const makeWith = Effect.fn("SteeringRouting.make")(function* (options: {
     attemptRegistered,
     settleEndedContinuations,
     carryReleased,
+    endDeadSessionTies,
     releaseFrozen,
     followUpRevisions,
   });

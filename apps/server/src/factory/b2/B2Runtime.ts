@@ -4,39 +4,40 @@ import {
   type FactoryAttemptId,
   FactoryIntentRevision,
   FactoryLeaseFence,
-  type FactoryRequestId,
+  FactoryRequestId,
   type FactoryRunId,
   type FactoryStepId,
   type PluginManifest,
   type ProjectId,
-  SteeringAuthorId,
+  type SteeringAuthorId,
   TrimmedNonEmptyString,
   VerifierPresetConfig,
   type VerifierRunInput,
-  type VerifierRunOutput,
   WorkerId,
 } from "@t3tools/contracts";
-import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import { LeasePort } from "../c1/ports/LeasePort.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import {
   ExecutionLedgerStore,
   type CandidateManifestRecord,
 } from "../execution/ExecutionLedgerStore.ts";
 import { ApprovalWakeupBridge } from "../execution/ExecutionRuntime.ts";
+import { isCurrentCandidate } from "./CandidateRerun.ts";
 import { DurableApprovalResumeService } from "../execution/DurableApprovalResumeService.ts";
 import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
 import * as EvidenceRpc from "../evidence/EvidenceRpc.ts";
 import * as ArtifactHttpHandler from "../evidence/artifacts/ArtifactHttpHandler.ts";
 import * as ArtifactStore from "../evidence/artifacts/ArtifactStore.ts";
+import { isReadableProof } from "../evidence/artifacts/ReadableProof.ts";
 import * as DecisionRpc from "../evidence/decisions/DecisionRpc.ts";
 import * as SnapshotHttpHandler from "../evidence/snapshots/SnapshotHttpHandler.ts";
 import * as SnapshotRpc from "../evidence/snapshots/SnapshotRpc.ts";
@@ -44,16 +45,21 @@ import * as SnapshotSampler from "../evidence/snapshots/SnapshotSampler.ts";
 import * as SnapshotStore from "../evidence/snapshots/SnapshotStore.ts";
 import * as EvidenceInvalidation from "../evidence/verdicts/EvidenceInvalidation.ts";
 import * as VerdictStore from "../evidence/verdicts/VerdictStore.ts";
+import * as Ideation from "../ideation/IdeationEngine.ts";
 import * as PluginRegistry from "../plugins/host/PluginRegistry.ts";
 import * as PluginRpc from "../plugins/host/PluginRpc.ts";
 import * as VerifierLauncher from "../plugins/host/VerifierLauncher.ts";
+import { candidatePresetsMatch } from "../plugins/host/CandidateVerifierPresets.ts";
 import {
   makeProductionVerifierRunners,
+  makeUnavailableVerifierRunner,
   validateVerifierCandidateInput,
+  type ProductionVerifierRunnersOptions,
 } from "../plugins/verifiers/VerifierRunnerFactory.ts";
 import { ANDROID_VERIFIER_MANIFEST } from "../plugins/verifiers/android/manifest.ts";
 import { IOS_VERIFIER_MANIFEST } from "../plugins/verifiers/ios/manifest.ts";
 import { WEB_VERIFIER_MANIFEST } from "../plugins/verifiers/web/manifest.ts";
+import { repositoryManifest } from "../intake/core/RepositorySetup.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
 import {
   makeLoopbackEasTransport,
@@ -61,8 +67,12 @@ import {
   type EasTransport,
 } from "../preview/EasPreviewSender.ts";
 import { makeLiveEasPreviewTransport } from "../preview/LiveEasPreviewTransport.ts";
-import { makeLiveWebPreviewTransport } from "../preview/LiveWebPreviewTransport.ts";
+import {
+  makeConfiguredWebPreviewTransport,
+  stageVerifiedWebBuild,
+} from "../preview/LiveWebPreviewTransport.ts";
 import * as NativeChangeDetector from "../preview/NativeChangeDetector.ts";
+import { currentVerifiedPreview } from "../preview/CandidatePreviewTurn.ts";
 import * as PreviewPublisherService from "../preview/PreviewPublisherService.ts";
 import * as PreviewRpc from "../preview/PreviewRpc.ts";
 import * as PreviewStore from "../preview/PreviewStore.ts";
@@ -85,6 +95,8 @@ import { PluginHostPort } from "./ports/PluginHostPort.ts";
 import { VerdictPort, type EvaluateRunResult } from "./ports/VerdictPort.ts";
 
 export interface RunVerificationForAttemptInput {
+  readonly candidateId?: string;
+  readonly verificationFence?: FactoryLeaseFence;
   readonly projectId: ProjectId;
   readonly requestId: FactoryRequestId;
   readonly runId: FactoryRunId;
@@ -209,6 +221,11 @@ const forwardAmbientExecutionLedger = Layer.unwrap(
     ),
   ),
 );
+const forwardAmbientLeases = Layer.unwrap(
+  Effect.serviceOption(LeasePort).pipe(
+    Effect.map((opt) => (Option.isSome(opt) ? Layer.succeed(LeasePort, opt.value) : Layer.empty)),
+  ),
+);
 const forwardAmbientApprovalWakeupBridge = Layer.unwrap(
   Effect.serviceOption(ApprovalWakeupBridge).pipe(
     Effect.map((opt) =>
@@ -252,6 +269,32 @@ const forwardAmbientSteeringIdentity = Layer.unwrap(
 const sharedSteeringCoordinatorLayer = SteeringCoordinatorAdapter.layer.pipe(
   Layer.provide(Layer.mergeAll(forwardAmbientFactoryCoordinator, forwardAmbientSteeringIdentity)),
 );
+/** Production runner options. Review marks are judged against the reviewed proof, so it must be passed. */
+export const productionVerifierRunnersOptions = (input: {
+  readonly reviewStore: NonNullable<ProductionVerifierRunnersOptions["reviewStore"]>;
+  readonly reviewProof: NonNullable<ProductionVerifierRunnersOptions["reviewProof"]>;
+  readonly enableWeb: boolean;
+  readonly enableIos: boolean;
+  readonly enableAndroid: boolean;
+  readonly previewDir: string | undefined;
+}): ProductionVerifierRunnersOptions => {
+  const { previewDir } = input;
+  return {
+    reviewStore: input.reviewStore,
+    reviewProof: input.reviewProof,
+    enableWeb: input.enableWeb,
+    enableIos: input.enableIos,
+    enableAndroid: input.enableAndroid,
+    web: {
+      ...(previewDir
+        ? { onVerifiedBuild: (build) => stageVerifiedWebBuild(previewDir, build) }
+        : {}),
+      serveImmutableBuildDir: true,
+      runPresetBuildCommand: true,
+    },
+  };
+};
+
 const sharedSteeringDecisionsLayer = SteeringDecisions.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -323,7 +366,9 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
       ),
     ),
   ).pipe(
-    Layer.tap((context) =>
+    // Layer.tap runs for each consumer. Register once so readback owns the restored listener.
+    Layer.build,
+    Effect.tap((context) =>
       Effect.gen(function* () {
         const readEnvString = (name: string) =>
           Config.option(Config.String(name)).pipe(
@@ -332,26 +377,77 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
           );
         const envWebPreviewDir = (yield* readEnvString("T3CODE_FACTORY_WEB_PREVIEW_DIR"))?.trim();
         const envWebPreviewBaseUrl = yield* readEnvString("T3CODE_FACTORY_WEB_PREVIEW_BASE_URL");
+        const servingLedger = yield* Effect.serviceOption(ExecutionLedgerStore);
+        const isPreviewCurrent = Option.isSome(servingLedger)
+          ? (candidate: {
+              readonly requestId: string;
+              readonly runId: string;
+              readonly stepId?: string | undefined;
+              readonly testedHead: string;
+              readonly buildId: string;
+            }) =>
+              currentVerifiedPreview(
+                servingLedger.value,
+                FactoryRequestId.make(candidate.requestId),
+                candidate.runId,
+              ).pipe(
+                Effect.map((current) => {
+                  const candidateStep = candidate.stepId?.startsWith("preview:") ?? false;
+                  if (current === null) return !candidateStep;
+                  return (
+                    current !== undefined &&
+                    current.manifest.runId === candidate.runId &&
+                    current.manifest.headSha === candidate.testedHead &&
+                    current.manifest.buildId === candidate.buildId &&
+                    (!candidateStep ||
+                      candidate.stepId === `preview:${current.manifest.candidateId}`)
+                  );
+                }),
+                Effect.orElseSucceed(() => false),
+              )
+          : undefined;
         const webTransport =
           options.webPreviewTransport ??
           (envWebPreviewDir !== undefined && envWebPreviewDir.length > 0
-            ? makeLiveWebPreviewTransport({
-                previewsDir: envWebPreviewDir,
-                baseUrl: envWebPreviewBaseUrl ?? "http://127.0.0.1:3773/api/factory/previews",
-              })
+            ? yield* makeConfiguredWebPreviewTransport(
+                envWebPreviewDir,
+                envWebPreviewBaseUrl,
+                isPreviewCurrent,
+              )
             : options.useLoopbackPreviewTransports === true
               ? makeLoopbackWebPreviewTransport().transport
               : undefined);
         const envEasProjectId = (yield* readEnvString("T3CODE_FACTORY_EAS_PROJECT_ID"))?.trim();
-        const envEasProjectDir = yield* readEnvString("T3CODE_FACTORY_EAS_PROJECT_DIR");
+        const envEasProjectDir = (yield* readEnvString("T3CODE_FACTORY_EAS_PROJECT_DIR"))?.trim();
         const envEasChannel = yield* readEnvString("T3CODE_FACTORY_EAS_CHANNEL");
         const envEasProfile = yield* readEnvString("T3CODE_FACTORY_EAS_PROFILE");
+        const previewLedger = yield* Effect.serviceOption(ExecutionLedgerStore);
         const easTransport =
           options.easTransport ??
-          (envEasProjectId !== undefined && envEasProjectId.length > 0
+          (envEasProjectId !== undefined && envEasProjectId.length > 0 && envEasProjectDir
             ? makeLiveEasPreviewTransport({
                 easProjectId: envEasProjectId,
-                projectDir: envEasProjectDir ?? process.cwd(),
+                projectDir: envEasProjectDir,
+                resolveCandidateWorkspace: Effect.fn("B2Runtime.resolveCandidateWorkspace")(
+                  function* (payload) {
+                    if (Option.isNone(previewLedger)) return null;
+                    const ledger = previewLedger.value;
+                    const correlation = yield* ledger.getCorrelationByRequest(payload.requestId);
+                    if (Option.isNone(correlation)) return null;
+                    const candidate = yield* ledger.getLatestCandidateManifest(
+                      correlation.value.correlationId,
+                    );
+                    if (Option.isNone(candidate)) return null;
+                    const manifest = candidate.value;
+                    return manifest.requestId === payload.requestId &&
+                      manifest.runId === payload.runId &&
+                      manifest.headSha === payload.testedHead &&
+                      manifest.buildId === payload.buildId
+                      ? manifest.workspacePath
+                      : null;
+                  },
+                  Effect.orElseSucceed(() => null),
+                ),
                 defaultChannel: envEasChannel ?? "preview",
                 defaultProfile: envEasProfile ?? "preview",
                 expoToken: () => process.env.EXPO_TOKEN,
@@ -367,6 +463,7 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
         }
       }).pipe(Effect.provide(context)),
     ),
+    Layer.effectContext,
   );
 
   const layerDefaultPreviewDispatcher = Layer.effect(
@@ -408,6 +505,7 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
   // When `T3CODE_FACTORY` is off, log manifest/table errors instead of crashing host boot.
   const BUILTIN_VERIFIER_MANIFESTS: ReadonlyArray<PluginManifest> = [
     WEB_VERIFIER_MANIFEST,
+    repositoryManifest,
     IOS_VERIFIER_MANIFEST,
     ANDROID_VERIFIER_MANIFEST,
   ];
@@ -464,40 +562,15 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
     return "web";
   };
 
-  const makeUnavailableDriverRunner = (
-    manifest: PluginManifest,
-    platform: CriterionPlatform,
-  ): VerifierLauncher.VerifierPluginRunner => ({
-    manifest,
-    run: (runInput, ctx) =>
-      Clock.currentTimeMillis.pipe(
-        Effect.map((recordedAtMs): VerifierRunOutput => ({
-          pluginName: manifest.name,
-          pluginVersion: manifest.version,
-          platform,
-          headRevision: runInput.headRevision,
-          buildId: runInput.buildId,
-          templateRef: TrimmedNonEmptyString.make(ctx.templateRef),
-          observations: runInput.criteria.map((criterion) => ({
-            criterionId: criterion.criterionId,
-            expected: criterion.expectationText,
-            observed: `Verifier driver for ${manifest.name} is not attached to this runtime.`,
-            verdict: "blocked" as const,
-            executed: false,
-            blockedCause: "driver_unavailable" as const,
-            artifactIds: [],
-          })),
-          recordedAtMs,
-        })),
-      ),
-  });
-
   const layerVerificationPipeline = Layer.effect(
     FactoryVerificationPipeline,
     Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
       const plugins = yield* PluginHostPort;
       const verdicts = yield* VerdictPort;
+      const artifacts = yield* ArtifactStorePort;
       const launcher = yield* VerifierLauncher.VerifierLauncher;
+      const leases = yield* Effect.serviceOption(LeasePort);
       const coordinatorOpt = yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator);
       const projectRolesOpt = yield* Effect.serviceOption(ProjectRolePort);
       const executionLedgerOpt = yield* Effect.serviceOption(ExecutionLedgerStore);
@@ -507,22 +580,25 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
           Effect.orElseSucceed(() => undefined),
         );
       const verifiersEnabled = (yield* readEnvString("T3CODE_FACTORY_VERIFIERS_ENABLED")) === "1";
+      const previewDir = (yield* readEnvString("T3CODE_FACTORY_WEB_PREVIEW_DIR"))?.trim();
       const webVerifierFlag = yield* readEnvString("T3CODE_FACTORY_WEB_VERIFIER");
       const iosVerifierFlag = yield* readEnvString("T3CODE_FACTORY_IOS_VERIFIER");
       const androidVerifierFlag = yield* readEnvString("T3CODE_FACTORY_ANDROID_VERIFIER");
+      const reviewStore = yield* Ideation.IdeationEngine.pipe(Effect.provide(Ideation.layer));
       const resolvedDefaultRunners: ReadonlyArray<VerifierLauncher.VerifierPluginRunner> =
         options.verifierRunners !== undefined
           ? options.verifierRunners
           : verifiersEnabled
-            ? makeProductionVerifierRunners({
-                enableWeb: webVerifierFlag !== "0",
-                enableIos: iosVerifierFlag === "1",
-                enableAndroid: androidVerifierFlag === "1",
-                web: {
-                  serveImmutableBuildDir: true,
-                  runPresetBuildCommand: true,
-                },
-              }).verifierRunners
+            ? makeProductionVerifierRunners(
+                productionVerifierRunnersOptions({
+                  reviewStore,
+                  reviewProof: artifacts,
+                  enableWeb: webVerifierFlag !== "0",
+                  enableIos: iosVerifierFlag === "1",
+                  enableAndroid: androidVerifierFlag === "1",
+                  previewDir,
+                }),
+              ).verifierRunners
             : [];
       const defaultRunners = new Map<string, VerifierLauncher.VerifierPluginRunner>(
         resolvedDefaultRunners.map((runner) => [runner.manifest.name, runner]),
@@ -574,21 +650,41 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
                   .pipe(Effect.orElseSucceed(() => FactoryIntentRevision.make(1)))
               : FactoryIntentRevision.make(1));
 
-          // Astra Handoff 2: Look up real committed CandidateManifest from ExecutionLedgerStore FIRST.
+          // Jobs pin a specific commit. Never combine a different attempt's evidence with this run.
           const manifestOpt = Option.isSome(executionLedgerOpt)
-            ? yield* executionLedgerOpt.value.getCorrelationByRequest(input.requestId).pipe(
-                Effect.flatMap((corrOpt) =>
-                  Option.isSome(corrOpt)
-                    ? executionLedgerOpt.value.getLatestCandidateManifest(
-                        corrOpt.value.correlationId,
+            ? yield* (
+                input.candidateId !== undefined
+                  ? executionLedgerOpt.value.getCandidateManifestById(input.candidateId)
+                  : executionLedgerOpt.value
+                      .getCorrelationByRequest(input.requestId)
+                      .pipe(
+                        Effect.flatMap((corrOpt) =>
+                          Option.isSome(corrOpt)
+                            ? executionLedgerOpt.value.getLatestCandidateManifest(
+                                corrOpt.value.correlationId,
+                              )
+                            : Effect.succeed(Option.none<CandidateManifestRecord>()),
+                        ),
                       )
-                    : Effect.succeed(Option.none<CandidateManifestRecord>()),
-                ),
-                Effect.orElseSucceed(() => Option.none<CandidateManifestRecord>()),
-              )
+              ).pipe(Effect.orElseSucceed(() => Option.none<CandidateManifestRecord>()))
             : Option.none<CandidateManifestRecord>();
-
           const manifest = Option.getOrUndefined(manifestOpt);
+          if (
+            (input.candidateId !== undefined && manifest === undefined) ||
+            (manifest !== undefined &&
+              (manifest.projectId !== input.projectId ||
+                manifest.requestId !== input.requestId ||
+                manifest.runId !== input.runId ||
+                manifest.stepId !== input.stepId ||
+                manifest.attemptId !== input.attemptId))
+          ) {
+            return {
+              skipped: true,
+              reason: "candidate_scope_mismatch",
+              launchedPlugins: [],
+              evaluation: null,
+            };
+          }
           const headRevisionRaw = manifest?.headSha ?? input.headRevision;
           const buildIdRaw = manifest?.buildId ?? input.buildId;
           const repoPathRaw = manifest?.workspacePath ?? input.repoPath;
@@ -630,7 +726,28 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
             } satisfies RunVerificationForAttemptResult;
           }
 
+          const presetChanged =
+            "The connection changed during verification. Review its settings and run again.";
+          const presetsMatch = manifest
+            ? candidatePresetsMatch(
+                sql,
+                input.projectId,
+                manifest.candidateId,
+                new Set(criteria.map((criterion) => criterion.platform)),
+              ).pipe(Effect.orElseSucceed(() => false))
+            : Effect.succeed(true);
+          if (!(yield* presetsMatch)) {
+            return {
+              skipped: true,
+              reason: presetChanged,
+              launchedPlugins: [],
+              evaluation: null,
+              candidateBuildDigest,
+            };
+          }
+
           let viewers = input.viewers;
+          const viewersFromProjectRoles = viewers === undefined;
           if (viewers === undefined && Option.isSome(projectRolesOpt)) {
             const members = yield* projectRolesOpt.value
               .listProjectMembers(input.projectId)
@@ -640,13 +757,24 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
               viewers = [firstMember.actorId, ...members.slice(1).map((member) => member.actorId)];
             }
           }
-          const resolvedViewers: readonly [SteeringAuthorId, ...Array<SteeringAuthorId>] =
-            viewers ?? [SteeringAuthorId.make("system:verifier")];
+          const proofUnavailable =
+            "Ask the project owner to check access to this build’s proof or run verification again.";
+          if (viewers === undefined) {
+            return {
+              skipped: true,
+              reason: proofUnavailable,
+              launchedPlugins: [],
+              evaluation: null,
+              candidateBuildDigest,
+            };
+          }
 
           const runnerOverrides = new Map<string, VerifierLauncher.VerifierPluginRunner>(
             (input.runners ?? []).map((runner) => [runner.manifest.name, runner]),
           );
           const launchedPlugins: Array<string> = [];
+          // The report keeps the latest verdict per criterion. A later pass must not erase a failure.
+          const stoppedPlatforms = new Set<CriterionPlatform>();
           let blockedReason: string | null = null;
 
           for (const binding of enabledVerifierBindings) {
@@ -654,7 +782,8 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
             if (pluginManifest === undefined) continue;
             const platform = inferPlatformFromPlugin(binding.pluginName, binding.config);
             const platformCriteria = criteria.filter((item) => item.platform === platform);
-            if (platformCriteria.length === 0) continue;
+            if (platformCriteria.length === 0 || stoppedPlatforms.has(platform)) continue;
+            stoppedPlatforms.add(platform);
 
             // Astra Handoff 2: Require concrete VerifierPresetConfig — never synthesize buildCommand="true".
             const presetOpt = decodePresetConfig(binding.config);
@@ -674,7 +803,7 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
               headRevision,
               buildId,
               repoPath,
-              viewers: resolvedViewers,
+              viewers,
               criteria: [...platformCriteria],
               preset,
             };
@@ -688,21 +817,94 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
             const runner =
               runnerOverrides.get(binding.pluginName) ??
               defaultRunners.get(binding.pluginName) ??
-              makeUnavailableDriverRunner(pluginManifest, platform);
+              makeUnavailableVerifierRunner(pluginManifest, platform, reviewStore);
 
-            yield* launcher
+            const authority = manifest && {
+              workerId: WorkerId.make(manifest.workerId),
+              leaseFence: input.verificationFence ?? FactoryLeaseFence.make(manifest.leaseFence),
+            };
+            const verifyAuthority =
+              authority &&
+              Effect.gen(function* () {
+                if (
+                  !manifest ||
+                  Option.isNone(executionLedgerOpt) ||
+                  Option.isNone(coordinatorOpt) ||
+                  !(yield* isCurrentCandidate(
+                    executionLedgerOpt.value,
+                    coordinatorOpt.value,
+                    manifest,
+                    intentRevision,
+                  ).pipe(Effect.orElseSucceed(() => false)))
+                ) {
+                  return yield* new VerifierLauncher.VerifierLauncherError({
+                    reason: "stale_fence",
+                    message: "candidate_changed",
+                  });
+                }
+                if (!(yield* presetsMatch)) {
+                  return yield* new VerifierLauncher.VerifierLauncherError({
+                    reason: "stale_fence",
+                    message: presetChanged,
+                  });
+                }
+                const valid =
+                  Option.isSome(leases) &&
+                  (yield* leases.value
+                    .verifyActiveFence({
+                      requestId: input.requestId,
+                      stepId: input.stepId,
+                      attemptId: input.attemptId,
+                      workerId: authority.workerId,
+                      fenceToken: authority.leaseFence,
+                    })
+                    .pipe(
+                      Effect.map((check) => check.valid),
+                      Effect.orElseSucceed(() => false),
+                    ));
+                if (!valid) {
+                  return yield* new VerifierLauncher.VerifierLauncherError({
+                    reason: "stale_fence",
+                    message:
+                      "Verification lease expired or was revoked. Rerun on an active worker.",
+                  });
+                }
+              });
+            const denied = yield* launcher
               .launch({
                 runner,
                 runInput,
-                ...(manifest !== undefined
-                  ? {
-                      workerId: WorkerId.make(manifest.workerId),
-                      leaseFence: FactoryLeaseFence.make(manifest.leaseFence),
-                    }
-                  : {}),
+                viewersFromProjectRoles,
+                expectedBindingUpdatedAtMs: binding.updatedAtMs,
+                verifyLaunch: FactoryDrainControl.readInstalledControlMode(sql).pipe(
+                  Effect.orElseSucceed(() => "freeze" as const),
+                  Effect.flatMap((mode) =>
+                    mode === "freeze"
+                      ? Effect.fail(
+                          new VerifierLauncher.VerifierLauncherError({
+                            reason: "frozen",
+                            message: FactoryDrainControl.FACTORY_FROZEN,
+                          }),
+                        )
+                      : Effect.void,
+                  ),
+                ),
+                ...authority,
+                ...(verifyAuthority && { verifyAuthority }),
               })
               .pipe(
-                Effect.tap(() => Effect.sync(() => launchedPlugins.push(binding.pluginName))),
+                Effect.tap(({ submittedVerdicts }) =>
+                  Effect.sync(() => {
+                    launchedPlugins.push(binding.pluginName);
+                    if (submittedVerdicts.every((verdict) => verdict.verdict === "pass"))
+                      stoppedPlatforms.delete(platform);
+                  }),
+                ),
+                Effect.asVoid,
+                Effect.catchIf(
+                  (error) => error.reason === "stale_fence" || error.reason === "frozen",
+                  (error) => Effect.succeed(error),
+                ),
                 Effect.catchCause((cause) =>
                   Effect.logWarning("FactoryVerificationPipeline verifier launch failed", {
                     projectId: input.projectId,
@@ -713,13 +915,22 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
                   }),
                 ),
               );
+            if (denied) {
+              return {
+                skipped: true,
+                reason: denied.reason === "frozen" ? denied.reason : denied.message,
+                launchedPlugins,
+                evaluation: null,
+                candidateBuildDigest,
+              };
+            }
           }
 
-          if (launchedPlugins.length === 0 && blockedReason !== null) {
+          if (blockedReason !== null) {
             return {
               skipped: true,
               reason: blockedReason,
-              launchedPlugins: [],
+              launchedPlugins,
               evaluation: null,
               candidateBuildDigest,
             } satisfies RunVerificationForAttemptResult;
@@ -744,11 +955,32 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
               ),
             );
 
+          // Earlier proof can disappear while another verifier runs. The report only reads metadata.
+          if (manifest && evaluation && !evaluation.accounting.blocked) {
+            for (const record of evaluation.verdicts) {
+              for (const id of record.artifactIds) {
+                const proof = yield* artifacts.readBytes(id, viewers[0]).pipe(Effect.result);
+                if (proof._tag === "Failure" || !(yield* isReadableProof(proof.success))) {
+                  return {
+                    skipped: true,
+                    reason: proofUnavailable,
+                    launchedPlugins,
+                    evaluation: null,
+                    candidateBuildDigest,
+                  };
+                }
+              }
+            }
+          }
+
+          // A failed verdict write can leave the previous verifier's pass as the latest row.
+          const stalePass = stoppedPlatforms.size > 0 && evaluation?.acceptance.accepted === true;
+          const changed = !(yield* presetsMatch);
           return {
-            skipped: false,
-            reason: null,
+            skipped: stalePass || changed,
+            reason: changed ? presetChanged : null,
             launchedPlugins,
-            evaluation,
+            evaluation: stalePass || changed ? null : evaluation,
             candidateBuildDigest,
           } satisfies RunVerificationForAttemptResult;
         });
@@ -760,7 +992,9 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
       Layer.mergeAll(
         layerPlugins,
         layerVerdicts,
+        layerArtifacts,
         layerVerifierLauncher,
+        forwardAmbientLeases,
         forwardAmbientFactoryCoordinator,
         forwardAmbientProjectRoles,
         forwardAmbientExecutionLedger,
@@ -776,9 +1010,11 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
         layerPreviewStore,
         layerPreviewDispatcher,
         layerSenderRegistry,
+        layerArtifacts,
         layerVerdicts,
         layerNativeDetector,
         forwardAmbientFactoryCoordinator,
+        forwardAmbientExecutionLedger,
       ),
     ),
   );
@@ -796,12 +1032,18 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
         layerSteeringDecisions,
         forwardAmbientFactoryCoordinator,
         forwardAmbientProjectRoles,
+        forwardAmbientExecutionLedger,
       ),
     ),
   );
   const layerSnapshotRpc = SnapshotRpc.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(layerSnapshots, forwardAmbientSteeringIdentity, forwardAmbientProjectRoles),
+      Layer.mergeAll(
+        layerSnapshots,
+        forwardAmbientSteeringIdentity,
+        forwardAmbientProjectRoles,
+        forwardAmbientExecutionLedger,
+      ),
     ),
   );
   const layerPluginRpc = PluginRpc.layer.pipe(
@@ -813,6 +1055,9 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
     Layer.provide(
       Layer.mergeAll(
         layerPreviewPublisher,
+        forwardAmbientFactoryCoordinator,
+        forwardAmbientExecutionLedger,
+        forwardAmbientLeases,
         forwardAmbientSteeringIdentity,
         forwardAmbientProjectRoles,
       ),
@@ -822,6 +1067,9 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
     Layer.provide(
       Layer.mergeAll(
         layerDecisionReadPort,
+        layerArtifacts,
+        layerVerdicts,
+        forwardAmbientFactoryCoordinator,
         forwardAmbientSteeringIdentity,
         forwardAmbientProjectRoles,
         forwardAmbientExecutionLedger,

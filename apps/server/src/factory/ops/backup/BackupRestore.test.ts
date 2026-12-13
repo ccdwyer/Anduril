@@ -5,8 +5,10 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import { BackupId, FactoryRequestId } from "@t3tools/contracts";
+import { BackupId, FactoryRequestId, SteeringAuthorId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -15,7 +17,16 @@ import {
   makeFakeBlobStorageBackendPort,
   makeFakeReadOnlyRecoveryGuardPort,
 } from "../../e/fakes/FakeEPorts.ts";
-import { BackupBundleCreator, layer as backupCreatorLayer } from "./BackupBundleCreator.ts";
+import { ReadOnlyRecoveryGuardPort } from "../../e/ports/ReadOnlyRecoveryGuardPort.ts";
+import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
+import * as Upgrade from "../upgrade/CrashSafeUpgradeRunner.ts";
+import * as Recovery from "./ReadOnlyRecoveryGuard.ts";
+import { runComplianceMigrations } from "../audit/ComplianceMigrations.ts";
+import {
+  computeManifestDigest,
+  BackupBundleCreator,
+  layer as backupCreatorLayer,
+} from "./BackupBundleCreator.ts";
 import { layer as restoreVerifierLayer, RestoreVerifier } from "./RestoreVerifier.ts";
 
 const sha256Hex = (bytes: Uint8Array): string =>
@@ -24,6 +35,405 @@ const sha256Hex = (bytes: Uint8Array): string =>
 const makeTempDir = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "factory-e10-test-"));
 
 describe("BackupBundleCreator & RestoreVerifier", () => {
+  it.effect("rejects unfinished source upgrades during both capture and restore", () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(Effect.sync(makeTempDir), (path) =>
+        Effect.sync(() => NodeFS.rmSync(path, { recursive: true, force: true })),
+      );
+      const dbPath = NodePath.join(dir, "source.sqlite");
+      const bundleDir = NodePath.join(dir, "bundle");
+      const targetDbPath = NodePath.join(dir, "target.sqlite");
+      new NodeSqlite.DatabaseSync(dbPath).close();
+      const creator = yield* BackupBundleCreator;
+      const verifier = yield* RestoreVerifier;
+      const runner = yield* Upgrade.CrashSafeUpgradeRunner;
+      yield* runner.runUpgrade({
+        dbPath,
+        checkpointDir: dir,
+        fromVersion: "1",
+        toVersion: "2",
+        steps: [],
+      });
+      const bundle = yield* creator.createBundle({ dbPath, bundleDir });
+      const archived = NodePath.join(bundleDir, bundle.manifest.dbFile);
+      for (const file of [dbPath, archived]) {
+        const db = new NodeSqlite.DatabaseSync(file);
+        try {
+          db.exec("UPDATE factory_upgrade_journal SET state='migrating', completed_at_ms=NULL");
+        } finally {
+          db.close();
+        }
+      }
+      // A legacy bundle can have valid checksums for a half-applied migration.
+      const bytes = NodeFS.readFileSync(archived);
+      const payload = { ...bundle.manifest, dbBytes: bytes.length, dbSha256: sha256Hex(bytes) };
+      NodeFS.writeFileSync(
+        bundle.manifestPath,
+        JSON.stringify({ ...payload, manifestSha256: computeManifestDigest(payload) }),
+      );
+      const capture = yield* Effect.flip(
+        creator.createBundle({ dbPath, bundleDir: NodePath.join(dir, "incomplete") }),
+      );
+      const install = yield* Effect.flip(verifier.restoreFromBundle({ bundleDir, targetDbPath }));
+      assert.include(capture.message, "incomplete upgrade");
+      assert.include(install.message, "incomplete upgrade");
+      assert.isFalse(NodeFS.existsSync(targetDbPath));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Upgrade.layer,
+          backupCreatorLayer,
+          restoreVerifierLayer.pipe(Layer.provide(makeFakeReadOnlyRecoveryGuardPort().layer)),
+        ),
+      ),
+    ),
+  );
+
+  it.effect.each(["manifest", "database alias"] as const)(
+    "preserves the backup when the offline target points at its %s",
+    (target) =>
+      Effect.gen(function* () {
+        const dir = yield* Effect.acquireRelease(Effect.sync(makeTempDir), (path) =>
+          Effect.sync(() => NodeFS.rmSync(path, { recursive: true, force: true })),
+        );
+        const dbPath = NodePath.join(dir, "source.sqlite");
+        const bundleDir = NodePath.join(dir, "bundle");
+        new NodeSqlite.DatabaseSync(dbPath).close();
+        const creator = yield* BackupBundleCreator;
+        const verifier = yield* RestoreVerifier;
+        const { manifest } = yield* creator.createBundle({ dbPath, bundleDir });
+        const alias = NodePath.join(dir, "another-name");
+        NodeFS.symlinkSync(bundleDir, alias, "dir");
+        const targetDbPath =
+          target === "manifest"
+            ? NodePath.join(bundleDir, "manifest.json")
+            : NodePath.join(alias, manifest.dbFile);
+        const before = sha256Hex(NodeFS.readFileSync(targetDbPath));
+        const attempt = yield* Effect.exit(
+          verifier.restoreFromBundle({
+            bundleDir,
+            targetDbPath,
+            offlineConfirmed: true,
+          }),
+        );
+        assert.strictEqual(sha256Hex(NodeFS.readFileSync(targetDbPath)), before);
+        assert.isTrue(Exit.isFailure(attempt));
+        assert.isTrue((yield* verifier.verifyBundle(bundleDir)).valid);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            backupCreatorLayer,
+            restoreVerifierLayer.pipe(Layer.provide(makeFakeReadOnlyRecoveryGuardPort().layer)),
+          ),
+        ),
+      ),
+  );
+
+  it.effect("keeps an interrupted target upgrade from replaying over an offline restore", () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(Effect.sync(makeTempDir), (path) =>
+        Effect.sync(() => NodeFS.rmSync(path, { recursive: true, force: true })),
+      );
+      const dbPath = NodePath.join(dir, "source.sqlite");
+      const targetDbPath = NodePath.join(dir, "target.sqlite");
+      const bundleDir = NodePath.join(dir, "bundle");
+      new NodeSqlite.DatabaseSync(dbPath).close();
+      new NodeSqlite.DatabaseSync(targetDbPath).close();
+      const runner = yield* Upgrade.CrashSafeUpgradeRunner;
+      const creator = yield* BackupBundleCreator;
+      const verifier = yield* RestoreVerifier;
+      yield* creator.createBundle({ dbPath, bundleDir });
+      yield* runner.runUpgrade({
+        dbPath: targetDbPath,
+        checkpointDir: NodePath.join(dir, "journal"),
+        fromVersion: "1",
+        toVersion: "2",
+        steps: [
+          {
+            id: "add-table",
+            apply(db) {
+              db.exec("CREATE TABLE upgraded (id TEXT)");
+            },
+          },
+        ],
+      });
+      const journal = Upgrade.sidecarJournalPathForDb(targetDbPath);
+      const record = JSON.parse(NodeFS.readFileSync(journal, "utf8")) as Record<string, unknown>;
+      NodeFS.writeFileSync(
+        journal,
+        JSON.stringify({ ...record, state: "migrating", completedAtMs: null }),
+      );
+      const original = sha256Hex(NodeFS.readFileSync(targetDbPath));
+      const restore = verifier.restoreFromBundle({
+        bundleDir,
+        targetDbPath,
+        offlineConfirmed: true,
+      });
+      const attempted = yield* Effect.exit(restore);
+      const recovered = yield* runner.recoverInterrupted(targetDbPath);
+      assert.isFalse(recovered.recovered);
+      assert.isTrue(Exit.isFailure(attempted));
+      assert.strictEqual(sha256Hex(NodeFS.readFileSync(targetDbPath)), original);
+      const offline = new NodeSqlite.DatabaseSync(targetDbPath);
+      try {
+        offline.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      } finally {
+        offline.close();
+      }
+      assert.strictEqual((yield* restore).recovery?.mode, "read_only_recovery");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Upgrade.layer,
+          backupCreatorLayer,
+          restoreVerifierLayer.pipe(Layer.provide(makeFakeReadOnlyRecoveryGuardPort().layer)),
+        ),
+      ),
+    ),
+  );
+
+  it.effect.each(["inherited", "explicit"] as const)(
+    "keeps an %s manual lock when the restored request also has a readable receipt",
+    (lock) =>
+      Effect.gen(function* () {
+        const dir = yield* Effect.acquireRelease(Effect.sync(makeTempDir), (path) =>
+          Effect.sync(() => NodeFS.rmSync(path, { recursive: true, force: true })),
+        );
+        const dbPath = NodePath.join(dir, "source.sqlite");
+        const targetDbPath = NodePath.join(dir, "restored.sqlite");
+        const bundleDir = NodePath.join(dir, "bundle");
+        const requestId = FactoryRequestId.make("req-uncertain");
+        const sqlite = NodeSqliteClient.layer({ filename: dbPath });
+        yield* runComplianceMigrations().pipe(Effect.provide(sqlite));
+        const db = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          db.exec(`
+          CREATE TABLE factory_steering_effects (effect_key TEXT, request_id TEXT, state TEXT, readback_key TEXT);
+          INSERT INTO factory_steering_effects VALUES ('publish', 'req-uncertain', 'claimed', 'lookup');
+        `);
+        } finally {
+          db.close();
+        }
+        if (lock === "inherited") {
+          yield* Effect.gen(function* () {
+            const previous = yield* Recovery.ReadOnlyRecoveryReconciler;
+            yield* previous.enqueuePostSnapshotEffects({
+              backupId: BackupId.make("prior-restore"),
+              effects: [{ requestId, effectKey: "publish", readbackCapable: false }],
+            });
+          }).pipe(Effect.provide(Recovery.reconcilerLayer.pipe(Layer.provide(sqlite))));
+        }
+        const creator = yield* BackupBundleCreator;
+        const verifier = yield* RestoreVerifier;
+        yield* creator.createBundle({ dbPath, bundleDir });
+        yield* verifier
+          .restoreFromBundle({
+            bundleDir,
+            targetDbPath,
+            pendingReconciliationRequestIds: lock === "explicit" ? [requestId] : [],
+          })
+          .pipe(Effect.provide(makeFakeReadOnlyRecoveryGuardPort().layer));
+        yield* Effect.gen(function* () {
+          const guard = yield* ReadOnlyRecoveryGuardPort;
+          const reconciler = yield* Recovery.ReadOnlyRecoveryReconciler;
+          const scan = yield* reconciler.reconcileReadbackCapable(() =>
+            Effect.succeed({
+              reconciled: true,
+              status: "confirmed_sent",
+              note: "found one receipt",
+            }),
+          );
+          assert.strictEqual(scan.recovery.mode, "read_only_recovery");
+          assert.deepStrictEqual(scan.recovery.pendingReconciliationRequestIds, [requestId]);
+          assert.deepStrictEqual(scan.reconciledEffectKeys, lock === "explicit" ? ["publish"] : []);
+          const cleared = yield* guard.reconcileRequestManual({
+            requestId,
+            actorId: SteeringAuthorId.make("operator"),
+            note: "Checked remaining external effects",
+          });
+          assert.strictEqual(cleared.mode, "normal");
+        }).pipe(
+          Effect.provide(
+            Layer.merge(Recovery.layer, Recovery.reconcilerLayer).pipe(
+              Layer.provide(NodeSqliteClient.layer({ filename: targetDbPath })),
+            ),
+          ),
+        );
+      }).pipe(Effect.provide(Layer.merge(backupCreatorLayer, restoreVerifierLayer))),
+  );
+
+  it.effect.each(["empty", "upgraded", "recovering", "missing files"] as const)(
+    "reopens a restored %s database through compliance startup without losing the recovery lock",
+    (schema) =>
+      Effect.gen(function* () {
+        const dir = yield* Effect.acquireRelease(Effect.sync(makeTempDir), (path) =>
+          Effect.sync(() => NodeFS.rmSync(path, { recursive: true, force: true })),
+        );
+        const dbPath = NodePath.join(dir, "source.sqlite");
+        const targetDbPath = NodePath.join(dir, "restored.sqlite");
+        const bundleDir = NodePath.join(dir, "bundle");
+        if (schema !== "empty") {
+          const sqlite = NodeSqliteClient.layer({ filename: dbPath });
+          yield* runComplianceMigrations().pipe(Effect.provide(sqlite));
+          if (schema !== "upgraded") {
+            yield* Effect.gen(function* () {
+              const previous = yield* ReadOnlyRecoveryGuardPort;
+              yield* previous.enterReadOnlyRecovery({
+                backupId: BackupId.make("prior-restore"),
+                pendingRequestIds:
+                  schema === "recovering" ? [FactoryRequestId.make("prior-request")] : [],
+                missingBlobCount: schema === "missing files" ? 2 : 0,
+              });
+            }).pipe(Effect.provide(Recovery.layer.pipe(Layer.provide(sqlite))));
+          }
+        } else {
+          new NodeSqlite.DatabaseSync(dbPath).close();
+        }
+        const guard = makeFakeReadOnlyRecoveryGuardPort();
+        const creator = yield* BackupBundleCreator;
+        const verifier = yield* RestoreVerifier;
+        const bundle = yield* creator.createBundle({ dbPath, bundleDir });
+        const restored = yield* verifier
+          .restoreFromBundle({
+            bundleDir,
+            targetDbPath,
+            expectedManifestSha256: bundle.manifest.manifestSha256,
+            pendingReconciliationRequestIds: [FactoryRequestId.make("pending")],
+          })
+          .pipe(Effect.provide(guard.layer));
+        const expectedPending = (
+          schema === "recovering" ? ["pending", "prior-request"] : ["pending"]
+        ).map((id) => FactoryRequestId.make(id));
+        const expectedMissing = schema === "missing files" ? 2 : 0;
+        assert.deepStrictEqual(restored.recovery?.pendingReconciliationRequestIds, expectedPending);
+        assert.strictEqual(restored.recovery?.missingBlobCount, expectedMissing);
+        yield* runComplianceMigrations().pipe(
+          Effect.provide(NodeSqliteClient.layer({ filename: targetDbPath })),
+        );
+        const reopened = new NodeSqlite.DatabaseSync(targetDbPath, { readOnly: true });
+        try {
+          assert.strictEqual(
+            reopened.prepare("SELECT mode FROM factory_restore_recovery_state").get()?.mode,
+            "read_only_recovery",
+          );
+          assert.strictEqual(
+            reopened
+              .prepare(
+                "SELECT status FROM factory_restore_reconciliation_queue WHERE request_id='pending'",
+              )
+              .get()?.status,
+            "pending",
+          );
+        } finally {
+          reopened.close();
+        }
+        const reopenedGuard = yield* Effect.gen(function* () {
+          const recovery = yield* ReadOnlyRecoveryGuardPort;
+          return yield* recovery.reconcileRequestManual({
+            requestId: FactoryRequestId.make("pending"),
+            actorId: SteeringAuthorId.make("operator"),
+            note: "checked the new request",
+          });
+        }).pipe(
+          Effect.provide(
+            Recovery.layer.pipe(Layer.provide(NodeSqliteClient.layer({ filename: targetDbPath }))),
+          ),
+        );
+        assert.deepStrictEqual(
+          reopenedGuard.pendingReconciliationRequestIds,
+          expectedPending.slice(1),
+        );
+        assert.strictEqual(reopenedGuard.missingBlobCount, expectedMissing);
+        assert.strictEqual(
+          reopenedGuard.mode,
+          schema === "empty" || schema === "upgraded" ? "normal" : "read_only_recovery",
+        );
+      }).pipe(Effect.provide(Layer.merge(backupCreatorLayer, restoreVerifierLayer))),
+  );
+
+  it.effect(
+    "holds restored delivery, revert and provider writes until their receipts are reconciled",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* Effect.acquireRelease(Effect.sync(makeTempDir), (path) =>
+          Effect.sync(() => NodeFS.rmSync(path, { recursive: true, force: true })),
+        );
+        const dbPath = NodePath.join(dir, "source.sqlite");
+        const targetDbPath = NodePath.join(dir, "restored.sqlite");
+        const bundleDir = NodePath.join(dir, "bundle");
+        yield* runFactoryExecutionMigrations().pipe(
+          Effect.provide(NodeSqliteClient.layer({ filename: dbPath })),
+        );
+        const db = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          db.exec(`
+          INSERT INTO factory_execution_correlations
+            (correlation_id,project_id,request_id,status,pending_delivery,created_at_ms,updated_at_ms)
+          VALUES ('c1','p','r1','completed','merge',1,1),
+                 ('c2','p','r2','merged',NULL,1,1),
+                 ('c3','p','r3','running',NULL,1,1),
+                 ('c4','p','r4','merged',NULL,1,1);
+          INSERT INTO factory_execution_correlations
+            (correlation_id,project_id,request_id,status,pr_number,merge_commit_sha,merge_method,created_at_ms,updated_at_ms)
+          VALUES ('c5','p','r5','completed',105,NULL,NULL,1,1),
+                 ('c6','p','r6','completed',106,'known',NULL,1,1),
+                 ('c7','p','r7','completed',107,'known','squash',1,1);
+          INSERT INTO factory_revert_operations
+            (revert_id,source_correlation_id,source_merge_sha,source_merge_method,revert_branch,status,actor_id,reason,created_at_ms)
+          VALUES ('v2','c2','sha','squash','revert-2','pr_opened','op','review',1),
+                 ('v4','c4','sha','squash','revert-4','verified_restored','op','review',1);
+          INSERT INTO factory_dispatch_outbox
+            (dispatch_id,correlation_id,node_id,step_id,attempt_id,provider_family,model,status,settled_at_ms,created_at_ms,updated_at_ms)
+          VALUES ('d3','c3','n','s','a','codex','fixture','dispatched',NULL,1,1),
+                 ('d4','c4','n','s','a','codex','fixture','completed',2,1,2);
+        `);
+        } finally {
+          db.close();
+        }
+        const creator = yield* BackupBundleCreator;
+        const verifier = yield* RestoreVerifier;
+        const bundle = yield* creator.createBundle({ dbPath, bundleDir });
+        yield* verifier
+          .restoreFromBundle({
+            bundleDir,
+            targetDbPath,
+            expectedManifestSha256: bundle.manifest.manifestSha256,
+          })
+          .pipe(Effect.provide(makeFakeReadOnlyRecoveryGuardPort().layer));
+        yield* Effect.gen(function* () {
+          const guard = yield* ReadOnlyRecoveryGuardPort;
+          const reconciler = yield* Recovery.ReadOnlyRecoveryReconciler;
+          const scan = yield* reconciler.reconcileReadbackCapable(() =>
+            Effect.die("No automatic receipt reader"),
+          );
+          assert.strictEqual(scan.recovery.mode, "read_only_recovery");
+          assert.deepStrictEqual(scan.skippedNonReadbackEffectKeys, [
+            "delivery:c1",
+            "revert:v2",
+            "dispatch:d3",
+            "delivery:c5",
+            "delivery:c6",
+          ]);
+          for (const request of ["r1", "r2", "r3", "r5", "r6"]) {
+            const requestId = FactoryRequestId.make(request);
+            assert.isFalse((yield* guard.assertWriteAllowed(requestId)).allowed);
+            const result = yield* guard.reconcileRequestManual({
+              requestId,
+              actorId: SteeringAuthorId.make("operator"),
+              note: "Checked fixture receipt",
+            });
+            assert.strictEqual(result.mode, request === "r6" ? "normal" : "read_only_recovery");
+          }
+        }).pipe(
+          Effect.provide(
+            Layer.merge(Recovery.layer, Recovery.reconcilerLayer).pipe(
+              Layer.provide(NodeSqliteClient.layer({ filename: targetDbPath })),
+            ),
+          ),
+        );
+      }).pipe(Effect.provide(Layer.merge(backupCreatorLayer, restoreVerifierLayer))),
+  );
+
   it.effect(
     "creates atomic VACUUM INTO backup with blobs, fails loudly on missing/corrupted blob, and boots restored coordinator in read_only_recovery",
     () =>
@@ -86,11 +496,37 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
             assert.strictEqual(created.manifest.blobs.length, 2);
             assert.strictEqual(created.manifest.versionPins.length, 1);
 
+            const duplicate = yield* Effect.flip(
+              creator.createBundle({ dbPath: srcDbPath, bundleDir }),
+            );
+            assert.strictEqual(duplicate.reason, "io_error");
+            const absent = NodePath.join(tmpDir, "missing.sqlite");
+            yield* Effect.flip(
+              creator.createBundle({ dbPath: absent, bundleDir: NodePath.join(tmpDir, "empty") }),
+            );
+            assert.isFalse(NodeFS.existsSync(absent));
+
             // 2. Verify clean bundle succeeds
             const verified = yield* verifier.verifyBundle(bundleDir);
             assert.isTrue(verified.valid);
             assert.strictEqual(verified.verifiedBlobCount, 2);
             assert.isTrue(verified.dbIntegrityOk);
+
+            const omittedDir = NodePath.join(tmpDir, "omitted");
+            NodeFS.cpSync(bundleDir, omittedDir, { recursive: true });
+            const payload = {
+              ...created.manifest,
+              blobs: created.manifest.blobs.filter((b) => b.sha256 !== artSha),
+            };
+            NodeFS.writeFileSync(
+              NodePath.join(omittedDir, "manifest.json"),
+              JSON.stringify({
+                ...payload,
+                manifestSha256: computeManifestDigest(payload),
+              }),
+            );
+            const omitted = yield* Effect.flip(verifier.verifyBundle(omittedDir));
+            assert.deepStrictEqual(omitted.missingBlobSha256s, [artSha]);
 
             // 3. Missing blob -> fails loudly with missing_blob
             const missingDir = NodePath.join(tmpDir, "bundle-missing-blob");
@@ -257,9 +693,9 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
       ),
   );
 
-  it.effect(
-    "R2-S3-05: captures flat evidenceDir artifacts, SnapshotStore <runDir>/<sha>.png frames, and encrypted vault; restores real layouts and blocks in-place DB overwrite unless offlineConfirmed",
-    () =>
+  it.effect.each(["distinct", "shared", "snapshot only"] as const)(
+    "R2-S3-05 restores both evidence and snapshot layouts with a vault and protects the live database (%s)",
+    (layout) =>
       Effect.acquireUseRelease(
         Effect.sync(makeTempDir),
         (tmpDir) => {
@@ -284,9 +720,13 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
 
             const artBytes = new TextEncoder().encode("real-artifact-screenshot-bytes");
             const artSha = sha256Hex(artBytes);
-            NodeFS.writeFileSync(NodePath.join(srcEvidenceDir, artSha), artBytes);
+            if (layout !== "snapshot only")
+              NodeFS.writeFileSync(NodePath.join(srcEvidenceDir, artSha), artBytes);
 
-            const snapBytes = new TextEncoder().encode("real-ambient-snapshot-png");
+            const snapBytes =
+              layout === "distinct"
+                ? new TextEncoder().encode("real-ambient-snapshot-png")
+                : artBytes;
             const snapSha = sha256Hex(snapBytes);
             const snapRelPath = NodePath.join("run_42", `${snapSha}.png`);
             NodeFS.writeFileSync(NodePath.join(srcSnapshotsDir, snapRelPath), snapBytes);
@@ -328,7 +768,7 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
               vaultPath: srcVaultPath,
               createdAtMs: 50_000,
             });
-            assert.strictEqual(created.manifest.blobs.length, 2);
+            assert.strictEqual(created.manifest.blobs.length, layout === "distinct" ? 2 : 1);
             assert.strictEqual(created.manifest.vaultFile, "factory-vault.enc.json");
             assert.isDefined(created.manifest.vaultSha256);
 
@@ -347,6 +787,36 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
             const targetSnapshotsDir = NodePath.join(tmpDir, "restored", "snapshots");
             const targetVaultPath = NodePath.join(tmpDir, "restored", "factory-vault.enc.json");
 
+            const noStorage = yield* Effect.flip(
+              verifier.restoreFromBundle({ bundleDir, targetDbPath }),
+            );
+            assert.strictEqual(noStorage.reason, "io_error");
+            assert.isFalse(NodeFS.existsSync(targetDbPath));
+            const noSnapshotTarget = yield* Effect.flip(
+              verifier.restoreFromBundle({ bundleDir, targetDbPath, targetEvidenceDir }),
+            );
+            assert.strictEqual(noSnapshotTarget.reason, "io_error");
+            assert.isFalse(NodeFS.existsSync(targetDbPath));
+            NodeFS.mkdirSync(targetSnapshotsDir, { recursive: true });
+            const outside = NodePath.join(tmpDir, "unrelated");
+            NodeFS.mkdirSync(outside);
+            const link = NodePath.join(targetSnapshotsDir, "run_42");
+            NodeFS.symlinkSync(outside, link, "dir");
+            NodeFS.writeFileSync(targetDbPath, "previous");
+            const unsafe = yield* Effect.flip(
+              verifier.restoreFromBundle({
+                bundleDir,
+                targetDbPath,
+                targetEvidenceDir,
+                targetSnapshotsDir,
+                offlineConfirmed: true,
+              }),
+            );
+            assert.strictEqual(unsafe.reason, "io_error");
+            assert.strictEqual(NodeFS.readFileSync(targetDbPath, "utf8"), "previous");
+            assert.deepStrictEqual(NodeFS.readdirSync(outside), []);
+            NodeFS.unlinkSync(link);
+            NodeFS.unlinkSync(targetDbPath);
             const restored = yield* verifier.restoreFromBundle({
               bundleDir,
               targetDbPath,
@@ -355,7 +825,7 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
               targetVaultPath,
               enteredAtMs: 60_000,
             });
-            assert.strictEqual(restored.restoredBlobCount, 2);
+            assert.strictEqual(restored.restoredBlobCount, layout === "distinct" ? 2 : 1);
             assert.isTrue(restored.vaultRestored);
             assert.deepStrictEqual(
               new Uint8Array(NodeFS.readFileSync(NodePath.join(targetEvidenceDir, artSha))),
@@ -368,10 +838,31 @@ describe("BackupBundleCreator & RestoreVerifier", () => {
             assert.strictEqual(NodeFS.readFileSync(targetVaultPath, "utf8"), vaultContent);
             assert.strictEqual(NodeFS.statSync(targetVaultPath).mode & 0o777, 0o600);
 
+            if ((yield* HostProcess.Platform) !== "win32") {
+              NodeFS.chmodSync(targetVaultPath, 0o644);
+              const original = sha256Hex(NodeFS.readFileSync(targetDbPath));
+              const publicVault = yield* Effect.exit(
+                verifier.restoreFromBundle({
+                  bundleDir,
+                  targetDbPath,
+                  targetEvidenceDir,
+                  targetSnapshotsDir,
+                  targetVaultPath,
+                  offlineConfirmed: true,
+                }),
+              );
+              assert.isTrue(Exit.isFailure(publicVault));
+              assert.strictEqual(sha256Hex(NodeFS.readFileSync(targetDbPath)), original);
+              NodeFS.chmodSync(targetVaultPath, 0o600);
+            }
+
             // In-place overwrite succeeds ONLY when offlineConfirmed: true
             const offlineOverwrite = yield* verifier.restoreFromBundle({
               bundleDir,
               targetDbPath,
+              targetEvidenceDir,
+              targetSnapshotsDir,
+              targetVaultPath,
               offlineConfirmed: true,
               enteredAtMs: 70_000,
             });

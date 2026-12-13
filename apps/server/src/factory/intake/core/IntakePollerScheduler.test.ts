@@ -1,10 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts";
-import { defineIntakePlugin } from "@t3tools/factory-intake-sdk";
+import { defineIntakePlugin, type IntakePollPage } from "@t3tools/factory-intake-sdk";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeFakePluginHost } from "../../b2/fakes/FakeB2Ports.ts";
 import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
@@ -53,6 +56,7 @@ describe("C2-3 IntakePollerScheduler", () => {
           seenCursors.push(ctx.cursorToken);
           assert.strictEqual(ctx.secrets.POLL_TOKEN, "resolved-secret-value");
           if (ctx.cursorToken === null) {
+            nowMs += 6_000; // The retry delay arrives with the response.
             return {
               events: [
                 {
@@ -77,7 +81,7 @@ describe("C2-3 IntakePollerScheduler", () => {
             events: [
               {
                 source: "poller-test",
-                incidentKey: "INC-2",
+                incidentKey: ctx.cursorToken === "cur-after-page-2" ? "INC-\uD800" : "INC-2",
                 occurrenceKey: "initial:2",
                 trigger: "first_seen",
                 summary: "Second page incident",
@@ -88,7 +92,7 @@ describe("C2-3 IntakePollerScheduler", () => {
                 rawPayload: { page: 2 },
               },
             ],
-            nextCursorToken: "cur-after-page-2",
+            nextCursorToken: ctx.cursorToken === "cur-after-page-2" ? "bad" : "cur-after-page-2",
             hasMore: false,
           };
         },
@@ -133,16 +137,25 @@ describe("C2-3 IntakePollerScheduler", () => {
           secretBindings: { POLL_TOKEN: "ALPHA_POLL_TOKEN" },
         });
 
-        // 1. First poll succeeds, redacts secrets, advances cursor, and records 30s rate-limit backoff.
-        const first = yield* poller.pollOnce({
-          projectId: PROJECT_ALPHA,
-          pluginName: "factory.intake.poller-test",
-        });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TRIGGER fail_backoff BEFORE INSERT ON factory_intake_cursors
+          WHEN NEW.rate_limit_reset_at_ms IS NOT NULL
+          BEGIN SELECT RAISE(ABORT, 'backoff write failed'); END`;
+        const error = yield* Effect.flip(
+          poller.pollOnce({ projectId: PROJECT_ALPHA, pluginName: plugin.manifest.name }),
+        );
+        assert.strictEqual(error.reason, "store");
+        assert.isTrue(Option.isNone(yield* store.getCursor(PROJECT_ALPHA, plugin.manifest.name)));
+        assert.isEmpty(yield* store.listWorkItems({ projectId: PROJECT_ALPHA }));
+        yield* sql`DROP TRIGGER fail_backoff`;
+
+        // 1. Retry redacts secrets, advances cursor, and records 30s rate-limit backoff.
+        const first = (yield* poller.pollAllEnabled({ projectId: PROJECT_ALPHA }))[0]!;
         assert.strictEqual(first.status, "polled");
         assert.strictEqual(first.ingestedCount, 1);
         assert.strictEqual(first.cursor.cursorToken, "cur-after-page-1");
         assert.strictEqual(first.cursor.rateLimitResetAtMs, nowMs + 30_000);
-        assert.strictEqual(pollCount, 1);
+        assert.strictEqual(pollCount, 2);
 
         const stored1 = yield* store.listWorkItems({ projectId: PROJECT_ALPHA });
         assert.strictEqual(stored1.length, 1);
@@ -158,7 +171,7 @@ describe("C2-3 IntakePollerScheduler", () => {
         });
         assert.strictEqual(backedOff.status, "rate_limited");
         assert.strictEqual(backedOff.retryAfterMs, 20_000);
-        assert.strictEqual(pollCount, 1);
+        assert.strictEqual(pollCount, 2);
 
         // 3. Disable plugin via B2 PluginHostPort -> polling pauses while preserving cursor_token!
         nowMs += 30_000;
@@ -169,7 +182,7 @@ describe("C2-3 IntakePollerScheduler", () => {
         });
         assert.strictEqual(paused.status, "paused_disabled");
         assert.strictEqual(paused.cursor.cursorToken, "cur-after-page-1");
-        assert.strictEqual(pollCount, 1);
+        assert.strictEqual(pollCount, 2);
 
         const persistedCursor = yield* store.getCursor(PROJECT_ALPHA, "factory.intake.poller-test");
         assert.isTrue(Option.isSome(persistedCursor));
@@ -183,12 +196,32 @@ describe("C2-3 IntakePollerScheduler", () => {
         assert.strictEqual(resumedAll[0]!.ingestedCount, 1);
         assert.strictEqual(resumedAll[0]!.deduplicatedCount, 0);
         assert.strictEqual(resumedAll[0]!.cursor.cursorToken, "cur-after-page-2");
-        assert.deepStrictEqual(seenCursors, [null, "cur-after-page-1"]);
+        assert.deepStrictEqual(seenCursors, [null, null, "cur-after-page-1"]);
+        const invalid = yield* poller
+          .pollOnce({
+            projectId: PROJECT_ALPHA,
+            pluginName: plugin.manifest.name,
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(invalid.reason, "poll_failed");
+        const unchanged = yield* store.getCursor(PROJECT_ALPHA, plugin.manifest.name);
+        assert.strictEqual(Option.getOrThrow(unchanged).cursorToken, "cur-after-page-2");
       }).pipe(Effect.provide(testLayer));
     },
   );
 
-  it.effect("works with default layer when PluginHostPort is omitted", () => {
+  it.effect.each([
+    "timeout",
+    "backoff",
+    "missing page",
+    "missing cursor",
+    "lost continuation",
+    "repeated continuation",
+    "vendor backoff",
+    "malformed continuation",
+    "truncated continuation",
+    "invalid delay",
+  ] as const)("preserves the cursor after %s without PluginHostPort", (race) => {
     const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
     const storeLayer = IntakeStore.layer.pipe(Layer.provide(sqlite));
     const registryLayer = IntakePluginRegistry.layer;
@@ -207,6 +240,8 @@ describe("C2-3 IntakePollerScheduler", () => {
       yield* runIntakeMigrations();
       const registry = yield* IntakePluginRegistryPort;
       const poller = yield* IntakePollerScheduler;
+      const started = Promise.withResolvers<void>();
+      const reply = Promise.withResolvers<void>();
 
       yield* registry.registerAdapter(
         defineIntakePlugin({
@@ -225,7 +260,35 @@ describe("C2-3 IntakePollerScheduler", () => {
             triggerRules: { first_seen: "first", reopened: "reopen", manual: "manual" },
           },
           signatureScheme: { kind: "none", reason: "Poll only" },
-          poll: () => ({ events: [], nextCursorToken: "c1", hasMore: false }),
+          poll: async ({ cursorToken }) => {
+            if (cursorToken) {
+              started.resolve();
+              await reply.promise;
+              if (race === "missing page") return JSON.parse("null") as IntakePollPage;
+              if (race === "missing cursor")
+                return JSON.parse('{"events":[],"hasMore":true}') as IntakePollPage;
+              if (race === "lost continuation")
+                return { events: [], nextCursorToken: null, hasMore: true };
+              if (race === "repeated continuation")
+                return { events: [], nextCursorToken: cursorToken, hasMore: true };
+              if (race === "vendor backoff")
+                return {
+                  events: [],
+                  nextCursorToken: cursorToken,
+                  hasMore: true,
+                  rateLimit: { retryAfterMs: 30_000 },
+                };
+              if (race === "malformed continuation")
+                return { events: [], nextCursorToken: "c2-\ud800", hasMore: true };
+              if (race === "truncated continuation")
+                return { events: [], nextCursorToken: "c2\0tail", hasMore: true };
+              if (race === "invalid delay")
+                return JSON.parse(
+                  '{"events":[],"hasMore":true,"nextCursorToken":"late","rateLimit":{"retryAfterMs":"1000"}}',
+                ) as IntakePollPage;
+            }
+            return { events: [], nextCursorToken: cursorToken ? "late" : "c1", hasMore: false };
+          },
         }),
       );
 
@@ -235,6 +298,35 @@ describe("C2-3 IntakePollerScheduler", () => {
       });
       assert.strictEqual(res.status, "polled");
       assert.strictEqual(res.cursor.cursorToken, "c1");
+      const late = yield* Effect.forkChild(
+        poller.pollOnce({ projectId: PROJECT_ALPHA, pluginName: "factory.intake.minimal" }).pipe(
+          Effect.match({
+            onSuccess: (result) => result.status,
+            onFailure: (error) => error.reason,
+          }),
+        ),
+      );
+      yield* Effect.promise(() => started.promise);
+      const store = yield* IntakeStorePort;
+      if (race === "timeout") yield* TestClock.adjust(16_000);
+      else if (race === "backoff") {
+        yield* store.recordRateLimitBackoff({
+          projectId: PROJECT_ALPHA,
+          pluginName: "factory.intake.minimal",
+          resetAtMs: 30_000,
+        });
+      }
+      reply.resolve();
+      assert.strictEqual(
+        yield* Fiber.join(late),
+        race === "backoff" ? "store" : race === "vendor backoff" ? "polled" : "poll_failed",
+      );
+      const cursor = yield* store.getCursor(PROJECT_ALPHA, "factory.intake.minimal");
+      assert.strictEqual(Option.getOrThrow(cursor).cursorToken, "c1");
+      assert.strictEqual(
+        Option.getOrThrow(cursor).rateLimitResetAtMs,
+        race === "backoff" || race === "vendor backoff" ? 30_000 : null,
+      );
     }).pipe(Effect.provide(testLayer));
   });
 
@@ -264,7 +356,8 @@ describe("C2-3 IntakePollerScheduler", () => {
           if (ctx.cursorToken !== null) {
             const parsed = JSON.parse(ctx.cursorToken) as { readonly nextUrl?: string | null };
             if (parsed.nextUrl) {
-              throw new Error("Upstream API poll failed with HTTP 410.");
+              if (calls === 3) throw new Error("HTTP 503");
+              throw new Error("Upstream API poll failed with HTTP 410. Private event details");
             }
           }
           return {
@@ -361,13 +454,31 @@ describe("C2-3 IntakePollerScheduler", () => {
         });
         assert.strictEqual(p1.status, "polled");
 
-        // Polls 2 & 3 fail with HTTP 410 on nextUrl -> after 2nd consecutive 4xx, nextUrl is cleared!
-        yield* poller
+        const failedPoll = poller
           .pollOnce({ projectId: PROJECT_ALPHA, pluginName: "factory.intake.scoping-4xx" })
           .pipe(Effect.flip);
-        yield* poller
-          .pollOnce({ projectId: PROJECT_ALPHA, pluginName: "factory.intake.scoping-4xx" })
-          .pipe(Effect.flip);
+        const failed = yield* failedPoll;
+        assert.strictEqual(failed.reason, "poll_failed");
+        assert.notInclude(failed.message, "Private event details");
+        yield* failedPoll;
+        yield* failedPoll;
+        const afterOutage = yield* store.getCursor(PROJECT_ALPHA, plugin.manifest.name);
+        assert.strictEqual(Option.getOrThrow(afterOutage).cursorToken, p1.cursor.cursorToken);
+
+        // A second poller can advance the cursor between two failures on this worker.
+        const nextPage = p1.cursor.cursorToken!.replace("stale-page", "another-page");
+        yield* store.ingestBatchAtomic({
+          projectId: PROJECT_ALPHA,
+          pluginName: plugin.manifest.name,
+          items: [],
+          nextCursorToken: nextPage,
+          advanceCursor: true,
+          nowMs: ++nowMs,
+        });
+        yield* failedPoll;
+        const afterAdvance = yield* store.getCursor(PROJECT_ALPHA, plugin.manifest.name);
+        assert.strictEqual(Option.getOrThrow(afterAdvance).cursorToken, nextPage);
+        yield* failedPoll;
 
         const cursorOpt = yield* store.getCursor(PROJECT_ALPHA, "factory.intake.scoping-4xx");
         assert.isTrue(Option.isSome(cursorOpt));

@@ -131,6 +131,23 @@ it.effect("an approval from the owner stores the decision record and stays valid
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("a blank rationale leaves the card open and the command available for retry", () =>
+  Effect.gen(function* () {
+    const decisions = yield* SteeringDecisions.SteeringDecisions;
+    yield* decisions.open(card());
+    for (const action of ["approve", "reject"] as const) {
+      const error = yield* Effect.flip(decisions.decide(decideA({ action, rationale: " \n " })));
+      assert.strictEqual(reasonOf(error), "rationale_required");
+    }
+    assert.strictEqual(Option.getOrThrow(yield* decisions.get(decisionA)).state, "open");
+    assert.deepStrictEqual(
+      (yield* FakeSteeringCoordinator.events).map((event) => event.type),
+      ["decision.opened"],
+    );
+    assert.isFalse((yield* decisions.decide(decideA())).duplicate);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("only the card's owner may decide, and only with a permitted action", () =>
   Effect.gen(function* () {
     const decisions = yield* SteeringDecisions.SteeringDecisions;
@@ -264,7 +281,12 @@ it.effect(
       yield* decisions.open(card());
       yield* decisions.decide(decideA());
       yield* decisions.open(
-        card({ decisionId: decisionB, supersedes: decisionA, title: "Publish build 43?" }),
+        card({
+          decisionId: decisionB,
+          supersedes: decisionA,
+          title: "Publish build 43?",
+          requiredRole: "gate_approver",
+        }),
       );
       yield* decisions.open(card({ decisionId: decisionOther, requestId: otherRequest }));
 
@@ -277,6 +299,8 @@ it.effect(
       assert.strictEqual(first.decisionId, decisionA);
       assert.strictEqual(first.project, "project:1");
       assert.strictEqual(first.owner, alice);
+      assert.notProperty(first, "requiredRole");
+      assert.strictEqual(second.requiredRole, "gate_approver");
       assert.strictEqual(first.rationale, "Matches the brief.");
       assert.deepStrictEqual(first.alternativesConsidered, ["Wait for the docs step"]);
       assert.deepStrictEqual(first.scopeStepIds, [build]);
@@ -309,4 +333,24 @@ it.effect(
         ),
       );
     }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("refuses a replacement from a different request without closing either chain", () =>
+  Effect.gen(function* () {
+    const decisions = yield* SteeringDecisions.SteeringDecisions;
+    yield* decisions.open(card());
+    const decisionId = SteeringDecisionId.make("decision:foreign");
+    const failure = yield* Effect.flip(
+      decisions.open(
+        card({
+          decisionId,
+          requestId: FactoryRequestId.make("request:foreign"),
+          supersedes: decisionA,
+        }),
+      ),
+    );
+    assert.strictEqual(reasonOf(failure), "card_conflict");
+    assert.strictEqual(Option.getOrThrow(yield* decisions.get(decisionA)).state, "open");
+    assert.isTrue(Option.isNone(yield* decisions.get(decisionId)));
+  }).pipe(Effect.provide(testLayer)),
 );

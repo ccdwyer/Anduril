@@ -5,7 +5,7 @@ import {
   FactoryRequestId,
   type FactoryRunId,
   FactoryStepId,
-  ProjectId,
+  type ProjectId,
   type ProviderFamily,
   type SlotPoolKind,
   SteeringAuthorId,
@@ -29,11 +29,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { STRICT_ROLE_STRENGTH } from "../authoring/drafts/DraftStore.ts";
+import { approvalProject, hasGateRole, meetsGateRole } from "../roles/GatePolicy.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { chatRunDenial } from "../c2/ChatExecutionAccess.ts";
 import { HarnessCapabilityPolicyPort } from "../e/ports/HarnessCapabilityPolicyPort.ts";
-import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
-import { SteeringDecisions } from "../steering/SteeringDecisions.ts";
+import { ExecutionLedgerStore, isExecutionStopped } from "../execution/ExecutionLedgerStore.ts";
+import { matchesDecisionReceipt, SteeringDecisions } from "../steering/SteeringDecisions.ts";
 
 const isFactoryAgentRole = Schema.is(FactoryAgentRole);
 
@@ -86,6 +87,7 @@ export interface RecordStepUsageInput {
   readonly turnsDelta: number;
   readonly durationMsDelta: number;
   readonly costUsdDelta: number;
+  readonly nodeCompletion?: boolean;
   readonly nowMs?: number;
 }
 
@@ -112,6 +114,7 @@ export interface StepBudgetSnapshot {
 
 export interface OpenApprovalGateInput {
   readonly runId: FactoryRunId;
+  readonly runInput?: Schema.Json;
   readonly projectId: ProjectId;
   readonly node: WorkflowApprovalGateNode;
   readonly requestId?: FactoryRequestId;
@@ -180,8 +183,6 @@ export class StepGovernance extends Context.Service<
     readonly checkApprovalGate: (input: {
       readonly decisionId: SteeringDecisionId;
       readonly node: WorkflowApprovalGateNode;
-      readonly headRevision?: string | null;
-      readonly build?: string | null;
     }) => Effect.Effect<ApprovalGateStatus, FactoryAuthoringError>;
   }
 >()("t3/factory/interpreter/StepGovernance") {}
@@ -369,6 +370,20 @@ const makeStepGovernance = Effect.gen(function* () {
     }
     const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
     const priorOpt = yield* readBudgetSnapshot(input.runId, input.nodeId);
+    // Each run completes a graph node once. A crash can leave that completion's
+    // usage durable before the cursor advances. Incremental charges still add up.
+    if (input.nodeCompletion && Option.isSome(priorOpt)) {
+      const { usage, exceededEvent } = priorOpt.value;
+      if (
+        usage.turnsUsed === input.turnsDelta &&
+        usage.durationMsUsed === input.durationMsDelta &&
+        usage.costUsdUsed === Number(input.costUsdDelta.toFixed(6))
+      ) {
+        return exceededEvent === null
+          ? { status: "within_budget" as const, usage }
+          : { status: "budget_exceeded" as const, usage, event: exceededEvent };
+      }
+    }
     const priorUsage: StepBudgetUsage = Option.isSome(priorOpt)
       ? priorOpt.value.usage
       : { turnsUsed: 0, durationMsUsed: 0, costUsdUsed: 0 };
@@ -481,45 +496,25 @@ const makeStepGovernance = Effect.gen(function* () {
       input.node.nodeId,
       input.node.approvalGate.gateId,
     );
-    const stepId = FactoryStepId.make(`step:${input.node.nodeId}`);
-    const executionLedgerOpt = Option.orElse(
-      yield* Effect.serviceOption(ExecutionLedgerStore),
-      () => constructedExecutionLedger,
-    );
-    const corrOpt = Option.isSome(executionLedgerOpt)
-      ? yield* executionLedgerOpt.value
-          .getCorrelationByInterpretedRun(input.runId)
-          .pipe(Effect.orElseSucceed(() => Option.none()))
-      : Option.none();
-    const latestManifestOpt =
-      Option.isSome(executionLedgerOpt) && Option.isSome(corrOpt)
-        ? yield* executionLedgerOpt.value
-            .getLatestCandidateManifest(corrOpt.value.correlationId)
-            .pipe(Effect.orElseSucceed(() => Option.none()))
-        : Option.none();
-
-    const requestId =
-      input.requestId ??
-      (Option.isSome(corrOpt)
-        ? FactoryRequestId.make(corrOpt.value.requestId)
-        : FactoryRequestId.make(`req:${input.runId}`));
-    const sourceThreadId = input.sourceThreadId ?? ThreadId.make(`thread:${input.runId}`);
     const projectRolesOpt = Option.orElse(
       yield* Effect.serviceOption(ProjectRolePort),
       () => constructedProjectRoles,
     );
+    // Replaying after a membership change must preserve the original routing
+    // identity. Settlement and resume independently check the actual decider.
     let resolvedOwner: SteeringAuthorId | undefined = input.owner;
+    if (resolvedOwner === undefined && Option.isSome(decisionsOpt)) {
+      const prior = yield* decisionsOpt.value
+        .get(decisionId)
+        .pipe(Effect.mapError((cause) => storeError("Read approval assignment", cause)));
+      resolvedOwner = Option.getOrUndefined(prior)?.card.owner;
+    }
     if (resolvedOwner === undefined && Option.isSome(projectRolesOpt)) {
       const members = yield* projectRolesOpt.value
         .listProjectMembers(input.projectId)
-        .pipe(Effect.orElseSucceed(() => []));
-      const requiredStrength = STRICT_ROLE_STRENGTH[input.node.approvalGate.requiredRole];
+        .pipe(Effect.mapError((cause) => storeError("Load approval roles", cause)));
       const eligible = members.find((member) =>
-        member.roles.some(
-          (role) =>
-            role === input.node.approvalGate.requiredRole ||
-            STRICT_ROLE_STRENGTH[role] >= requiredStrength,
-        ),
+        meetsGateRole(member.roles, input.node.approvalGate.requiredRole),
       );
       if (eligible !== undefined) {
         resolvedOwner = eligible.actorId;
@@ -527,18 +522,96 @@ const makeStepGovernance = Effect.gen(function* () {
     }
     const owner =
       resolvedOwner ?? SteeringAuthorId.make(`role:${input.node.approvalGate.requiredRole}`);
-    // C-3: Bind approval card to the real correlation intentRevision and latest CandidateManifest
-    // (headSha + buildId) when available, instead of synthetic null/0 bindings!
-    const binding: SteeringDecisionBinding = input.binding ?? {
-      intentRevision: FactoryIntentRevision.make(
-        Option.isSome(corrOpt) ? corrOpt.value.intentRevision : 0,
+    const publish = publishApproval(input, decisionId, owner, projectRolesOpt);
+    return yield* Option.isSome(sqlOpt)
+      ? sqlOpt.value.withTransaction(publish).pipe(
+          Effect.catchTags({
+            SqlError: (cause) => Effect.fail(storeError("Load approval binding", cause)),
+          }),
+        )
+      : publish;
+  });
+
+  const publishApproval = Effect.fn("StepGovernance.publishApproval")(function* (
+    input: OpenApprovalGateInput,
+    decisionId: SteeringDecisionId,
+    owner: SteeringAuthorId,
+    roles: Option.Option<ProjectRolePort["Service"]>,
+  ) {
+    const stepId = FactoryStepId.make(`step:${input.node.nodeId}`);
+    const ledger = Option.getOrUndefined(
+      Option.orElse(
+        yield* Effect.serviceOption(ExecutionLedgerStore),
+        () => constructedExecutionLedger,
       ),
-      headRevision: Option.isSome(latestManifestOpt)
-        ? TrimmedNonEmptyString.make(latestManifestOpt.value.headSha)
-        : null,
-      build: Option.isSome(latestManifestOpt)
-        ? TrimmedNonEmptyString.make(latestManifestOpt.value.buildId)
-        : null,
+    );
+    const bindingError = (cause: unknown) => storeError("Load approval binding", cause);
+    // Synchronous children have no execution correlation. Cancellation can win during owner lookup.
+    const stopped = Option.isSome(sqlOpt)
+      ? yield* sqlOpt.value`
+          SELECT 1 FROM factory_interpreter_runs
+          WHERE run_id=${input.runId}
+            AND (project_id<>${input.projectId} OR status NOT IN ('running','waiting_approval'))
+        `.pipe(Effect.mapError(bindingError))
+      : [];
+    let corr =
+      ledger &&
+      Option.getOrUndefined(
+        yield* ledger
+          .getCorrelationByInterpretedRun(input.runId)
+          .pipe(Effect.mapError(bindingError)),
+      );
+    if (!corr && input.requestId !== undefined && ledger) {
+      corr = Option.getOrUndefined(
+        yield* ledger.getCorrelationByRequest(input.requestId).pipe(Effect.mapError(bindingError)),
+      );
+    }
+    const latest =
+      ledger &&
+      corr &&
+      Option.getOrUndefined(
+        yield* ledger
+          .getLatestCandidateManifest(corr.correlationId)
+          .pipe(Effect.mapError(bindingError)),
+      );
+    if (
+      stopped.length > 0 ||
+      (corr &&
+        (corr.projectId !== input.projectId ||
+          corr.interpretedRunId !== input.runId ||
+          (input.requestId !== undefined && corr.requestId !== input.requestId) ||
+          isExecutionStopped(corr.status) ||
+          (latest &&
+            (latest.runId !== input.runId ||
+              latest.projectId !== input.projectId ||
+              latest.requestId !== corr.requestId))))
+    ) {
+      return yield* new FactoryAuthoringError({
+        reason: "invalid_input",
+        message:
+          "This approval no longer matches the workflow run or request revision. Review the current request before resuming.",
+      });
+    }
+    if (corr && corr.pmThreadId !== null) {
+      if (Option.isNone(sqlOpt) || Option.isNone(roles))
+        return yield* new FactoryAuthoringError({
+          reason: "store",
+          message: "Could not verify current project access.",
+        });
+      const denial = yield* chatRunDenial(sqlOpt.value, roles.value, corr, input.runInput).pipe(
+        Effect.mapError(bindingError),
+      );
+      if (denial)
+        return yield* new FactoryAuthoringError({ reason: "invalid_input", message: denial });
+    }
+    const requestId =
+      input.requestId ?? FactoryRequestId.make(corr?.requestId ?? `req:${input.runId}`);
+    const sourceThreadId =
+      input.sourceThreadId ?? ThreadId.make(corr?.pmThreadId ?? `thread:${input.runId}`);
+    const binding: SteeringDecisionBinding = input.binding ?? {
+      intentRevision: FactoryIntentRevision.make(corr?.intentRevision ?? 0),
+      headRevision: latest ? TrimmedNonEmptyString.make(latest.headSha) : null,
+      build: latest ? TrimmedNonEmptyString.make(latest.buildId) : null,
     };
 
     const card: SteeringDecisionCard = {
@@ -549,6 +622,7 @@ const makeStepGovernance = Effect.gen(function* () {
       sourceThreadId,
       title: input.node.approvalGate.promptTitle,
       owner,
+      requiredRole: input.node.approvalGate.requiredRole,
       permittedActions: ["approve", "reject"],
       scopeStepIds: [stepId],
       binding,
@@ -615,37 +689,79 @@ const makeStepGovernance = Effect.gen(function* () {
       };
     }
 
+    const { card, decide } = record;
+    const { requiredRole, gateId } = input.node.approvalGate;
+    const stale = (reason: string) => ({
+      status: "stale_approval" as const,
+      decisionId: input.decisionId,
+      reason,
+    });
+    if (
+      !decide ||
+      record.supersededBy !== null ||
+      !matchesDecisionReceipt(card, record.action, decide) ||
+      card.decisionId !== input.decisionId ||
+      card.stepId !== `step:${input.node.nodeId}` ||
+      !card.decisionId.endsWith(`:${input.node.nodeId}:${gateId}`) ||
+      (card.requiredRole !== undefined && card.requiredRole !== requiredRole)
+    ) {
+      return stale(
+        `Decision for "${gateId}" is missing its original receipt or no longer matches this gate. Request a new review.`,
+      );
+    }
+    const decider = decide.actor;
+    const projectRolesOpt = Option.orElse(
+      yield* Effect.serviceOption(ProjectRolePort),
+      () => constructedProjectRoles,
+    );
+    if (Option.isSome(projectRolesOpt)) {
+      const roles = projectRolesOpt.value;
+      const projectId = yield* approvalProject(roles, card, decider).pipe(
+        Effect.mapError((cause) => storeError("Check approval access", cause)),
+      );
+      if (
+        projectId === null ||
+        !(yield* hasGateRole(roles, projectId, decider, requiredRole).pipe(
+          Effect.mapError((cause) => storeError("Check approval role", cause)),
+        ))
+      ) {
+        return stale(
+          `Decision by ${decider} no longer has approval access with role "${requiredRole}". Request a new review.`,
+        );
+      }
+    } else if (decider !== card.owner || card.owner.startsWith("role:")) {
+      return stale(
+        "Cannot verify the decision actor. Restore project access and request a new review.",
+      );
+    }
     if (record.action === "reject") {
       return {
         status: "rejected" as const,
         decisionId: input.decisionId,
-        actor: record.decide?.actor ?? record.card.owner,
-        rationale: record.decide?.rationale ?? "Approval gate rejected.",
+        actor: decider,
+        rationale: decide.rationale,
       };
     }
 
     // Verify B1 approval validity against binding (headRevision, build, intentRevision)
     // If a newer CandidateManifest exists in ExecutionLedgerStore for this request, validate against it!
-    let expectedHead =
-      input.headRevision !== undefined ? input.headRevision : record.card.binding.headRevision;
-    let expectedBuild = input.build !== undefined ? input.build : record.card.binding.build;
-    if (input.headRevision === undefined && input.build === undefined) {
-      const executionLedgerOpt = Option.orElse(
-        yield* Effect.serviceOption(ExecutionLedgerStore),
-        () => constructedExecutionLedger,
-      );
-      if (Option.isSome(executionLedgerOpt)) {
-        const corrOpt = yield* executionLedgerOpt.value
-          .getCorrelationByRequest(record.card.requestId)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        if (Option.isSome(corrOpt)) {
-          const latestManifestOpt = yield* executionLedgerOpt.value
-            .getLatestCandidateManifest(corrOpt.value.correlationId)
-            .pipe(Effect.orElseSucceed(() => Option.none()));
-          if (Option.isSome(latestManifestOpt)) {
-            expectedHead = TrimmedNonEmptyString.make(latestManifestOpt.value.headSha);
-            expectedBuild = TrimmedNonEmptyString.make(latestManifestOpt.value.buildId);
-          }
+    let expectedHead = record.card.binding.headRevision;
+    let expectedBuild = record.card.binding.build;
+    const executionLedgerOpt = Option.orElse(
+      yield* Effect.serviceOption(ExecutionLedgerStore),
+      () => constructedExecutionLedger,
+    );
+    if (Option.isSome(executionLedgerOpt)) {
+      const corrOpt = yield* executionLedgerOpt.value
+        .getCorrelationByRequest(record.card.requestId)
+        .pipe(Effect.mapError((cause) => storeError("Load approval binding", cause)));
+      if (Option.isSome(corrOpt)) {
+        const latestManifestOpt = yield* executionLedgerOpt.value
+          .getLatestCandidateManifest(corrOpt.value.correlationId)
+          .pipe(Effect.mapError((cause) => storeError("Load approval binding", cause)));
+        if (Option.isSome(latestManifestOpt)) {
+          expectedHead = TrimmedNonEmptyString.make(latestManifestOpt.value.headSha);
+          expectedBuild = TrimmedNonEmptyString.make(latestManifestOpt.value.buildId);
         }
       }
     }
@@ -672,59 +788,11 @@ const makeStepGovernance = Effect.gen(function* () {
       };
     }
 
-    const decider = record.decide?.actor ?? record.card.owner;
-    const projectRolesOpt = Option.orElse(
-      yield* Effect.serviceOption(ProjectRolePort),
-      () => constructedProjectRoles,
-    );
-    // S3-26: Verify the recorded gate decider held requiredRole (or stronger / globalOperator) on the project.
-    if (Option.isSome(projectRolesOpt)) {
-      const projectId = ProjectId.make(record.card.projectId);
-      const requiredRole = input.node.approvalGate.requiredRole;
-      const requiredStrength = STRICT_ROLE_STRENGTH[requiredRole];
-      let hasRequiredRole = false;
-
-      const principalOpt = yield* projectRolesOpt.value
-        .resolveActor({ subject: decider, scopes: [] })
-        .pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isSome(principalOpt)) {
-        if (principalOpt.value.globalOperator) {
-          hasRequiredRole = true;
-        } else {
-          const directRoles = principalOpt.value.rolesByProject[projectId] ?? [];
-          hasRequiredRole = directRoles.some(
-            (role) => role === requiredRole || STRICT_ROLE_STRENGTH[role] >= requiredStrength,
-          );
-        }
-      }
-
-      if (!hasRequiredRole) {
-        const members = yield* projectRolesOpt.value
-          .listProjectMembers(projectId)
-          .pipe(Effect.orElseSucceed(() => []));
-        const matched = members.find((member) => member.actorId === decider);
-        if (matched !== undefined) {
-          hasRequiredRole = matched.roles.some(
-            (role) => role === requiredRole || STRICT_ROLE_STRENGTH[role] >= requiredStrength,
-          );
-        }
-      }
-
-      if (!hasRequiredRole) {
-        return {
-          status: "rejected" as const,
-          decisionId: input.decisionId,
-          actor: decider,
-          rationale: `Gate decider ${decider} does not hold required role "${requiredRole}" on project ${projectId}.`,
-        };
-      }
-    }
-
     return {
       status: "approved" as const,
       decisionId: input.decisionId,
       actor: decider,
-      rationale: record.decide?.rationale ?? "",
+      rationale: decide.rationale,
     };
   });
 

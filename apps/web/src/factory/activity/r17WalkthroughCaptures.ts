@@ -1,6 +1,7 @@
 import type { FactoryActivityClientState } from "@t3tools/client-runtime/state/factory-activity";
-import type { FactoryEvent, FactoryWaitClass } from "@t3tools/contracts";
+import { type FactoryEvent, FactoryWaitClass } from "@t3tools/contracts";
 import { FACTORY_TURN_STARTED, foldFactoryEvents } from "@t3tools/shared/factoryActivity";
+import * as Schema from "effect/Schema";
 
 import deadWorkerCaptureJson from "../../../../../scripts/factory/baseline/replay/captures/worker/dead-worker.json";
 import guiInteractionCaptureJson from "../../../../../scripts/factory/baseline/replay/captures/worker/gui-interaction.json";
@@ -105,19 +106,10 @@ export interface R17WalkthroughRecord {
   readonly keyboardCheck: R17KeyboardCheckVerdict;
 }
 
-const VALID_WAIT_CLASSES = new Set<string>([
-  "build_link",
-  "test_run",
-  "lint",
-  "dependency_install",
-  "tool",
-  "approval",
-  "user_input",
-  "unclassified",
-]);
+const isFactoryWaitClass = Schema.is(FactoryWaitClass);
 
-function normalizeWaitClass(raw: string): FactoryWaitClass {
-  return VALID_WAIT_CLASSES.has(raw) ? (raw as FactoryWaitClass) : "unclassified";
+export function normalizeWaitClass(raw: string): FactoryWaitClass {
+  return isFactoryWaitClass(raw) ? raw : "unclassified";
 }
 
 const CAPTURE_REGISTRY: Readonly<

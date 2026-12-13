@@ -1,3 +1,4 @@
+import { FactoryProjectRole } from "./factoryProjectRole.ts";
 import * as Schema from "effect/Schema";
 import {
   CommandId,
@@ -227,6 +228,8 @@ export const SteeringDecisionCard = Schema.Struct({
   sourceThreadId: ThreadId,
   title: TrimmedNonEmptyString,
   owner: SteeringAuthorId,
+  /** Pinned by the interpreter. The assigned owner is only a routing hint. */
+  requiredRole: Schema.optional(FactoryProjectRole),
   permittedActions: Schema.NonEmptyArray(SteeringDecisionAction),
   /** Steps whose proof the decision rests on; a material change to one makes the card stale. */
   scopeStepIds: Schema.NonEmptyArray(FactoryStepId),
@@ -287,6 +290,8 @@ export const SteeringBlockedReason = Schema.Literals([
   // A person stopped the step and this Send did not lift the Stop (Fable, 02:44 UTC): it never
   // reached the agent. Send it again naming the Stop to let the step run again.
   "step_stopped",
+  // Routing it failed again and again, so it never reached the agent; it may be sent again.
+  "routing_failed",
 ]);
 export type SteeringBlockedReason = typeof SteeringBlockedReason.Type;
 

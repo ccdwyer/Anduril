@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useState } from "react";
+import { Button } from "../../components/ui/button";
 
 export interface VersionPublishBarProps {
   readonly workflowId: WorkflowDefId;
@@ -16,6 +17,7 @@ export interface VersionPublishBarProps {
   readonly draftRevision?: number;
   readonly publishedVersions: ReadonlyArray<number>;
   readonly dirty: boolean;
+  readonly templateDirty?: boolean;
   readonly busyAction?: string | null;
   readonly validationResult?: WorkflowValidationResult | null;
   readonly dryRunReport?: DryRunReport | null;
@@ -65,7 +67,23 @@ export function VersionPublishBar(props: VersionPublishBarProps) {
   const nextPublishVersion =
     Math.max(baseVersion, ...(publishedVersions.length > 0 ? publishedVersions : [0])) + 1;
 
+  const stale = baseVersion < nextPublishVersion - 1;
+  const [review, setReview] = useState<string | null>(null);
+  const invalid = validationResult?.valid === false;
+  const needsDryRun =
+    onDryRun !== undefined &&
+    (dryRunReport?.status !== "passed" ||
+      !dryRunReport.sandboxIsolationVerified ||
+      !dryRunReport.canonicalSha256);
+  const publication = JSON.stringify([
+    dryRunReport?.dryRunId,
+    workflowId,
+    draftRevision,
+    activeVersion,
+    nextPublishVersion,
+  ]);
   const isBusy = busyAction !== null;
+  const dryRunStatus = dryRunReport?.status === "passed" ? gt`Passed` : gt`Failed`;
 
   return (
     <div
@@ -84,15 +102,15 @@ export function VersionPublishBar(props: VersionPublishBarProps) {
             data-testid="publish-bar-active-version"
             className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-3xs text-foreground"
           >
-            {activeVersion !== null ? gt`Active: v${activeVersion}` : gt`Unpublished`}
+            {activeVersion !== null ? gt`Active: v${{ version: activeVersion }}` : gt`Unpublished`}
           </span>
           <span
             data-testid="publish-bar-base-version"
             className="font-mono text-3xs text-muted-foreground"
           >
             {draftRevision !== undefined
-              ? gt`Base v${baseVersion} · rev ${draftRevision}`
-              : gt`Base v${baseVersion}`}
+              ? gt`Base v${{ version: baseVersion }} · rev ${{ revision: draftRevision }}`
+              : gt`Base v${{ version: baseVersion }}`}
           </span>
           {dirty ? (
             <span
@@ -109,13 +127,13 @@ export function VersionPublishBar(props: VersionPublishBarProps) {
             <button
               type="button"
               data-testid="publish-bar-save-draft"
-              disabled={isBusy}
+              disabled={isBusy || props.templateDirty}
               onClick={() => {
                 void onSaveDraft();
               }}
               className="rounded border border-border bg-background px-2 py-1 text-2xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
             >
-              {busyAction === "save" ? gt`Saving…` : gt`Save draft`}
+              {busyAction === "save" ? gt`Saving…` : stale ? gt`Save as new draft` : gt`Save draft`}
             </button>
           ) : null}
 
@@ -125,6 +143,7 @@ export function VersionPublishBar(props: VersionPublishBarProps) {
               data-testid="publish-bar-validate"
               disabled={isBusy}
               onClick={() => {
+                setReview(null);
                 void onValidate();
               }}
               className="rounded border border-border bg-background px-2 py-1 text-2xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
@@ -137,7 +156,7 @@ export function VersionPublishBar(props: VersionPublishBarProps) {
             <button
               type="button"
               data-testid="publish-bar-dry-run"
-              disabled={isBusy}
+              disabled={isBusy || dirty}
               onClick={() => {
                 void onDryRun();
               }}
@@ -151,13 +170,16 @@ export function VersionPublishBar(props: VersionPublishBarProps) {
             <button
               type="button"
               data-testid="publish-bar-publish"
-              disabled={isBusy}
+              disabled={
+                isBusy || dirty || stale || invalid || needsDryRun || review === publication
+              }
               onClick={() => {
-                void onPublish();
+                if (draftRevision !== undefined) setReview(publication);
+                else void onPublish();
               }}
               className="rounded border border-success/40 bg-success/15 px-2.5 py-1 text-2xs font-semibold text-success hover:bg-success/25 disabled:opacity-50"
             >
-              {busyAction === "publish" ? gt`Publishing…` : gt`Publish v${nextPublishVersion}`}
+              {busyAction === "publish" ? gt`Publishing…` : gt`Publish v${{ version: nextPublishVersion }}`}
             </button>
           ) : null}
 
@@ -190,6 +212,37 @@ export function VersionPublishBar(props: VersionPublishBarProps) {
         </div>
       </div>
 
+      {onPublish && needsDryRun && !dirty && !stale ? (
+        <p className="text-muted-foreground">{gt`Run a successful dry run on this saved revision before publishing.`}</p>
+      ) : null}
+      {onPublish &&
+      draftRevision !== undefined &&
+      review === publication &&
+      !stale &&
+      !invalid &&
+      !needsDryRun ? (
+        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2">
+          <p className="flex-1 basis-60" role="status">
+            {dirty
+              ? gt`Save your edits before publishing.`
+              : gt`Publish revision ${{ revision: draftRevision }} as v${{ version: nextPublishVersion }}? New runs will use this version. Existing runs keep their pinned version.`}
+          </p>
+          <Button
+            size="compact"
+            variant="outline"
+            disabled={isBusy}
+            onClick={() => setReview(null)}
+          >{gt`Cancel`}</Button>
+          <Button
+            size="compact"
+            disabled={isBusy || dirty}
+            onClick={() => {
+              setReview(null);
+              void onPublish();
+            }}
+          >{gt`Confirm publish v${{ version: nextPublishVersion }}`}</Button>
+        </div>
+      ) : null}
       {onRollback && rollbackCandidates.length > 0 ? (
         <div
           data-testid="publish-bar-rollback-controls"
@@ -223,7 +276,7 @@ export function VersionPublishBar(props: VersionPublishBarProps) {
           <button
             type="button"
             data-testid="publish-bar-rollback-button"
-            disabled={isBusy}
+            disabled={isBusy || props.templateDirty}
             onClick={() => {
               const target = rollbackCandidates.includes(PositiveInt.make(rollbackTarget))
                 ? PositiveInt.make(rollbackTarget)
@@ -249,8 +302,8 @@ export function VersionPublishBar(props: VersionPublishBarProps) {
         >
           <div className="font-semibold">
             {validationResult.valid
-              ? gt`Validation passed (${validationResult.issues.length} notices)`
-              : gt`Validation failed (${validationResult.issues.length} issues)`}
+              ? gt`Validation passed (${{ count: validationResult.issues.length }} notices)`
+              : gt`Validation failed (${{ count: validationResult.issues.length }} issues)`}
           </div>
           {validationResult.issues.length > 0 ? (
             <ul className="space-y-0.5 font-mono">
@@ -277,17 +330,38 @@ export function VersionPublishBar(props: VersionPublishBarProps) {
         >
           <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
             <span>
-              {gt`Dry run ${dryRunReport.dryRunId}: ${dryRunReport.status} (${dryRunReport.stepTraces.length} steps)`}
+              {gt`Dry run ${{ dryRunId: dryRunReport.dryRunId }}: ${{ status: dryRunStatus }} (${{ count: dryRunReport.stepTraces.length }} steps)`}
             </span>
             <span className="font-mono">
               {dryRunReport.sandboxIsolationVerified
-                ? gt`Sandbox isolated · ${dryRunReport.blockedEgressAttempts} blocked egress`
+                ? gt`Sandbox isolated · ${{ count: dryRunReport.blockedEgressAttempts }} blocked egress`
                 : gt`Sandbox isolation unverified`}
             </span>
           </div>
           {dryRunReport.failureMessage ? (
             <div className="font-mono text-destructive">{dryRunReport.failureMessage}</div>
           ) : null}
+          {dryRunReport.canonicalSha256 && (
+            <p className="text-muted-foreground">
+              {gt`SHA-256`}{" "}
+              <code className="select-all break-all">{dryRunReport.canonicalSha256}</code>
+            </p>
+          )}
+          {dryRunReport.stepTraces.length > 0 && (
+            <details className="text-foreground">
+              <summary className="cursor-pointer">{gt`Workflow steps`}</summary>
+              <ol className="mt-2 max-h-48 space-y-1 overflow-y-auto [overflow-wrap:anywhere]">
+                {dryRunReport.stepTraces.map((step) => (
+                  <li key={step.seq}>
+                    <code>
+                      {step.seq} · {step.nodeId} · {step.status}
+                    </code>
+                    <p className="text-muted-foreground">{step.summary}</p>
+                  </li>
+                ))}
+              </ol>
+            </details>
+          )}
         </div>
       ) : null}
 
@@ -297,7 +371,7 @@ export function VersionPublishBar(props: VersionPublishBarProps) {
           className="space-y-1 rounded border border-border bg-background p-2"
         >
           <div className="font-mono text-3xs font-semibold uppercase text-muted-foreground">
-            {gt`Exported ${exportedPreview.format}`}
+            {gt`Exported ${{ format: exportedPreview.format }}`}
           </div>
           <pre className="max-h-36 overflow-auto whitespace-pre-wrap font-mono text-3xs text-foreground">
             {exportedPreview.content}

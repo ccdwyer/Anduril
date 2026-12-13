@@ -70,6 +70,7 @@ export const FactoryWaitClass = Schema.Literals([
   "approval",
   "user_input",
   "scheduler_slot",
+  "path_overlap",
   "unclassified",
 ]);
 export type FactoryWaitClass = typeof FactoryWaitClass.Type;

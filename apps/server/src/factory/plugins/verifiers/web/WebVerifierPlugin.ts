@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Reads git HEAD, computes SHA-256 digests, and serves immutable candidate build directories on loopback.
+import * as NodeOS from "node:os";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -26,7 +27,22 @@ import type * as Scope from "effect/Scope";
 
 import { ArtifactStorePort, type ArtifactStoreError } from "../../../b2/ports/ArtifactStorePort.ts";
 import { VerdictPort, type VerdictPortError } from "../../../b2/ports/VerdictPort.ts";
+import { completePng } from "../../../evidence/artifacts/ReadableProof.ts";
 import { B2_TEMPLATE_REFS } from "../../../verification/templates/b2Templates.ts";
+import {
+  checkVisibleText,
+  evaluateReviewNote,
+  missingScreenshot,
+  noCheck,
+  parseButtonAction,
+  parseVisibleAssertion,
+  RecordedScreenText,
+  recordedScreenText,
+  reviewFailure,
+  validReviewTargets,
+  validAssertionCount,
+  type ScreenText,
+} from "../VerifierAssertions.ts";
 import {
   WEB_VERIFIER_MANIFEST,
   WEB_VERIFIER_PLUGIN_NAME,
@@ -60,6 +76,7 @@ export class WebTargetInspector extends Context.Service<
     readonly inspectTarget: (input: {
       readonly repoPath: string;
       readonly preset: WebVerifierPresetConfig;
+      readonly buildDir?: string;
     }) => Effect.Effect<WebTargetIdentity, WebVerifierError>;
   }
 >()("t3/factory/plugins/verifiers/web/WebVerifierPlugin/WebTargetInspector") {}
@@ -82,7 +99,10 @@ export interface WebAnnotationRegion {
 export interface WebAnnotationMark {
   readonly markId: string;
   readonly note: string;
+  /** Fractions of the annotated screenshot. */
   readonly region?: WebAnnotationRegion;
+  /** Page text of the screenshot the reviewer marked, or why it could not be read. */
+  readonly annotatedScreen?: ScreenText | string;
   readonly criterionId?: string;
   readonly reviewId?: string;
 }
@@ -106,9 +126,27 @@ export type WebMarkEvaluator = (
 const ConsoleArtifactPayload = Schema.Struct({
   url: Schema.String,
   httpStatus: Schema.Number,
+  buildDigest: Schema.optional(Schema.String),
+  assertionsExecuted: Schema.optional(Schema.Number),
+  buttonAction: Schema.optional(
+    Schema.Struct({
+      button: Schema.String,
+      present: Schema.String,
+      alreadyVisible: Schema.Boolean,
+      shownWithoutAction: Schema.optional(Schema.Boolean),
+      resultWaitMs: Schema.optional(Schema.Number),
+      buttonVisible: Schema.optional(Schema.Boolean),
+      buttonDisabled: Schema.optional(Schema.Boolean),
+      resultVisible: Schema.Boolean,
+      visibleAfterReload: Schema.optional(Schema.Boolean),
+      screenshotIds: Schema.Array(Schema.String),
+    }),
+  ),
   consoleErrors: Schema.Array(Schema.String),
   networkErrors: Schema.Array(Schema.String),
   layoutIssues: Schema.Array(Schema.String),
+  /** Page text of the final screenshot, so a later revision can compare a review mark with it. */
+  screenText: Schema.optional(RecordedScreenText),
   markDispositions: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -122,6 +160,7 @@ const ConsoleArtifactPayload = Schema.Struct({
   ),
 });
 const encodeConsoleArtifactJson = Schema.encodeSync(Schema.fromJsonString(ConsoleArtifactPayload));
+export { recordedScreenText };
 
 const MIME_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
@@ -160,7 +199,7 @@ export interface CandidateBuildDigestResult {
 
 /**
  * Computes a deterministic SHA-256 manifest digest for every regular file inside `buildDir`
- * (rejecting symlinks that escape `buildDir`). Returns `null` if `buildDir` is missing or empty.
+ * (rejecting links and special files). Returns `null` if `buildDir` is missing or empty.
  */
 export const computeBuildDirectoryDigest = async (
   buildDir: string,
@@ -168,7 +207,7 @@ export const computeBuildDirectoryDigest = async (
   let realBuildDir: string;
   try {
     realBuildDir = await NodeFSP.realpath(buildDir);
-    const stat = await NodeFSP.stat(realBuildDir);
+    const stat = await NodeFSP.lstat(buildDir);
     if (!stat.isDirectory()) return null;
   } catch {
     return null;
@@ -176,19 +215,15 @@ export const computeBuildDirectoryDigest = async (
 
   const files = new Map<string, CandidateBuildFileEntry>();
   const walk = async (dir: string): Promise<void> => {
-    const entries = (await NodeFSP.readdir(dir, { withFileTypes: true })).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    );
+    const entries = await NodeFSP.readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
-      const fullPath = NodePath.join(dir, entry.name);
-      const realEntry = await NodeFSP.realpath(fullPath);
-      if (realEntry !== realBuildDir && !realEntry.startsWith(`${realBuildDir}${NodePath.sep}`)) {
-        throw new Error(`Symlink "${fullPath}" escapes candidate build directory.`);
-      }
-      const stat = await NodeFSP.stat(realEntry);
+      const realEntry = NodePath.join(dir, entry.name);
+      const stat = await NodeFSP.lstat(realEntry);
       if (stat.isDirectory()) {
-        await walk(fullPath);
-      } else if (stat.isFile()) {
+        await walk(realEntry);
+      } else {
+        if (!stat.isFile() || stat.nlink !== 1)
+          throw new Error("Build output requires independent regular files.");
         const relPath = NodePath.relative(realBuildDir, realEntry).split(NodePath.sep).join("/");
         const content = await NodeFSP.readFile(realEntry);
         files.set(relPath, {
@@ -203,7 +238,7 @@ export const computeBuildDirectoryDigest = async (
   await walk(realBuildDir);
   if (files.size === 0) return null;
 
-  const sortedPaths = Array.from(files.keys()).sort((a, b) => a.localeCompare(b));
+  const sortedPaths = Array.from(files.keys()).sort();
   const manifestHash = NodeCrypto.createHash("sha256");
   for (const relPath of sortedPaths) {
     const entry = files.get(relPath)!;
@@ -248,9 +283,16 @@ const normalizeExpectedDigest = (raw: string): string => {
 export const serveCandidateBuildDir: (
   buildDir: string,
   expectedDigest: string,
+  port?: number,
+  isActive?: () => Promise<boolean>,
 ) => Effect.Effect<ServedCandidateBuild, WebVerifierError, Scope.Scope> = Effect.fn(
   "WebVerifierPlugin.serveCandidateBuildDir",
-)(function* (buildDir: string, expectedDigest: string) {
+)(function* (
+  buildDir: string,
+  expectedDigest: string,
+  port = 0,
+  isActive?: () => Promise<boolean>,
+) {
   const normalizedExpected = normalizeExpectedDigest(expectedDigest);
   if (normalizedExpected.length === 0) {
     return yield* new WebVerifierError({
@@ -274,20 +316,8 @@ export const serveCandidateBuildDir: (
     });
   }
 
-  let digestMatches =
+  const digestMatches =
     computed.digest === normalizedExpected || computed.buildId === normalizedExpected;
-  if (
-    !digestMatches &&
-    normalizedExpected.startsWith("web-build:") &&
-    NodePath.basename(computed.realBuildDir) === "dist"
-  ) {
-    const legacyBuildId = yield* Effect.tryPromise({
-      try: () => computeDirectoryBuildId(NodePath.dirname(computed.realBuildDir)),
-      catch: () => null,
-    }).pipe(Effect.orElseSucceed(() => null));
-    digestMatches = legacyBuildId === normalizedExpected;
-  }
-
   if (!digestMatches) {
     return yield* new WebVerifierError({
       reason: "build_digest_mismatch",
@@ -302,6 +332,16 @@ export const serveCandidateBuildDir: (
           (resolve, reject) => {
             const server = NodeHttp.createServer((req, res) => {
               void (async () => {
+                const address = server.address();
+                if (
+                  !address ||
+                  typeof address === "string" ||
+                  req.headers.host !== `127.0.0.1:${address.port}`
+                ) {
+                  res.writeHead(403);
+                  res.end("Forbidden");
+                  return;
+                }
                 const method = req.method ?? "GET";
                 if (method !== "GET" && method !== "HEAD") {
                   res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8" });
@@ -371,13 +411,18 @@ export const serveCandidateBuildDir: (
                   .split(NodePath.sep)
                   .join("/");
                 const manifestEntry = computed.files.get(relPosix);
-                if (manifestEntry === undefined) {
+                if (manifestEntry === undefined || realTarget !== targetFile) {
                   res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
                   res.end("Not Found");
                   return;
                 }
 
                 const bytes = await NodeFSP.readFile(realTarget);
+                if (isActive && !(await isActive())) {
+                  res.writeHead(410, { "Cache-Control": "no-store" });
+                  res.end();
+                  return;
+                }
                 if (sha256Hex(bytes) !== manifestEntry.sha256) {
                   res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
                   res.end("Candidate build integrity violation");
@@ -407,7 +452,7 @@ export const serveCandidateBuildDir: (
             });
 
             server.once("error", reject);
-            server.listen(0, "127.0.0.1", () => {
+            server.listen(port, "127.0.0.1", () => {
               const address = server.address();
               if (address !== null && typeof address === "object") {
                 resolve({ server, port: address.port });
@@ -457,7 +502,16 @@ const execGitRevParseHead = (repoPath: string): Promise<string> =>
     NodeChildProcess.execFile(
       "git",
       ["rev-parse", "HEAD"],
-      { cwd: repoPath, timeout: 10_000 },
+      {
+        cwd: repoPath,
+        timeout: 10_000,
+        env: {
+          PATH: process.env.PATH,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: NodeOS.devNull,
+          GIT_NO_REPLACE_OBJECTS: "1",
+        },
+      },
       (error, stdout, stderr) => {
         if (error !== null) {
           reject(new Error(`${error.message}${stderr ? ` (${stderr.trim()})` : ""}`));
@@ -468,41 +522,14 @@ const execGitRevParseHead = (repoPath: string): Promise<string> =>
     );
   });
 
-export const computeDirectoryBuildId = async (repoPath: string): Promise<string | null> => {
-  const distDir = NodePath.join(repoPath, "dist");
-  let distStat;
-  try {
-    distStat = await NodeFSP.stat(distDir);
-  } catch {
-    return null;
-  }
-  if (!distStat.isDirectory()) return null;
-
-  const hash = NodeCrypto.createHash("sha256");
-  let fileCount = 0;
-  const walk = async (dir: string): Promise<void> => {
-    const entries = (await NodeFSP.readdir(dir, { withFileTypes: true })).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    );
-    for (const entry of entries) {
-      const fullPath = NodePath.join(dir, entry.name);
-      const relPath = NodePath.relative(repoPath, fullPath);
-      if (entry.isDirectory()) {
-        await walk(fullPath);
-      } else if (entry.isFile()) {
-        fileCount += 1;
-        hash.update(relPath);
-        hash.update(await NodeFSP.readFile(fullPath));
-      }
-    }
-  };
-  await walk(distDir);
-  if (fileCount === 0) return null;
-  return `web-build:${hash.digest("hex").slice(0, 24)}`;
-};
+export const computeDirectoryBuildId = async (repoPath: string): Promise<string | null> =>
+  (await computeBuildDirectoryDigest(NodePath.join(repoPath, "dist")))?.buildId ?? null;
 
 export const layerLiveWebTargetInspector = Layer.succeed(WebTargetInspector, {
-  inspectTarget: Effect.fn("WebTargetInspector.live.inspectTarget")(function* ({ repoPath }) {
+  inspectTarget: Effect.fn("WebTargetInspector.live.inspectTarget")(function* ({
+    repoPath,
+    buildDir,
+  }) {
     const headRevision = yield* Effect.tryPromise({
       try: () => execGitRevParseHead(repoPath),
       catch: (cause) =>
@@ -512,7 +539,9 @@ export const layerLiveWebTargetInspector = Layer.succeed(WebTargetInspector, {
         }),
     });
     const buildId = yield* Effect.tryPromise({
-      try: () => computeDirectoryBuildId(repoPath),
+      try: async () =>
+        (await computeBuildDirectoryDigest(buildDir ?? NodePath.join(repoPath, "dist")))?.buildId ??
+        null,
       catch: (cause) =>
         new WebVerifierError({
           reason: "target_inspection_failed",
@@ -546,6 +575,7 @@ export const layerFakeWebTargetInspector = (
 export interface WebCriterionEvaluationResult {
   readonly verdict: "pass" | "fail" | "blocked";
   readonly executed: boolean;
+  readonly assertionsExecuted?: number | undefined;
   readonly expectedSummary: string;
   readonly observedSummary: string;
   readonly blockedCause: BlockedCause | null;
@@ -556,25 +586,24 @@ export type WebCriterionEvaluator = (
   observation: WebBrowserPageObservation,
 ) => WebCriterionEvaluationResult;
 
-const extractQuotedTokens = (text: string): ReadonlyArray<string> => {
-  const matches = [...text.matchAll(/'([^']+)'|"([^"]+)"/g)];
-  return matches.map((m) => (m[1] ?? m[2] ?? "").trim()).filter((token) => token.length > 0);
-};
-
 /**
  * Default deterministic evaluator for a web criterion against a rendered page observation.
  * Checks zero-assertion guard, HTTP errors, console/network/layout errors, and quoted text
  * expectations directly from the frozen criterion (never builder notes).
  */
+/** What a passing text check does not cover, stated with every pass so it is not read as covering it. */
+export const WEB_TEXT_CHECK_LIMITS =
+  "Not covered: words inside images, canvases inside closed shadow roots or drawn with OffscreenCanvas, and layers that @layer rules keep out of hit testing.";
+
 export const evaluateWebCriterionObservation: WebCriterionEvaluator = (criterion, observation) => {
-  if (observation.assertionsExecuted !== undefined && observation.assertionsExecuted <= 0) {
-    return {
-      verdict: "blocked",
-      executed: false,
-      expectedSummary: criterion.expectationText,
-      observedSummary: "Zero browser assertions were executed for this criterion.",
-      blockedCause: "no_check_executed",
-    };
+  if (
+    !Number.isInteger(observation.httpStatus) ||
+    (observation.httpStatus !== 0 &&
+      (observation.httpStatus < 100 || observation.httpStatus > 599)) ||
+    (observation.assertionsExecuted !== undefined &&
+      !validAssertionCount(observation.assertionsExecuted))
+  ) {
+    return noCheck(criterion, "No check completed. Review the verifier setup and retry.");
   }
 
   const failures: Array<string> = [];
@@ -592,63 +621,103 @@ export const evaluateWebCriterionObservation: WebCriterionEvaluator = (criterion
     failures.push(`layout issues: ${observation.layoutIssues.join("; ")}`);
   }
 
-  const combinedText = `${observation.title} ${observation.visibleText}`;
-  const lowerExpectation = criterion.expectationText.toLowerCase();
-  const quotedTokens = extractQuotedTokens(criterion.expectationText);
-  const forbidsQuoted =
-    lowerExpectation.includes("must not contain") ||
-    lowerExpectation.includes("does not show") ||
-    lowerExpectation.includes("no longer displays");
-
-  // S1-05: Count criterion-specific assertions actually executed (no vacuous pass).
-  let assertionsExecuted = 0;
-  for (const token of quotedTokens) {
-    assertionsExecuted += 1;
-    const present = combinedText.includes(token);
-    if (forbidsQuoted && present) {
-      failures.push(`forbidden text "${token}" was still rendered`);
-    } else if (!forbidsQuoted && !present) {
-      failures.push(`expected text "${token}" not found in rendered text`);
+  const action = parseButtonAction(criterion.expectationText);
+  const assertion = action ?? parseVisibleAssertion(criterion.expectationText);
+  if (!assertion || ("health" in assertion && assertion.health === "crashes")) {
+    return noCheck(
+      criterion,
+      "Unsupported web assertion. Use Page displays a quoted label, optionally followed by an exclusion, or a named button action.",
+    );
+  }
+  if (action) {
+    const receipt = observation.buttonAction;
+    if (receipt?.shownWithoutAction)
+      return noCheck(
+        criterion,
+        `"${action.present}" appeared without clicking "${action.button}", so the click cannot be credited with it.`,
+      );
+    if (
+      !receipt ||
+      receipt.button !== action.button ||
+      receipt.present !== action.present ||
+      receipt.buttonVisible === undefined ||
+      receipt.alreadyVisible !== false
+    ) {
+      return noCheck(criterion, "No matching button transition from an initially absent result.");
+    }
+    if (action.reload && receipt.resultVisible && receipt.visibleAfterReload === undefined) {
+      return noCheck(criterion, "No reload observation was recorded for the requested transition.");
+    }
+    const observations = action.reload && receipt.resultVisible ? 3 : 2;
+    if (
+      !Number.isSafeInteger(observation.assertionsExecuted) ||
+      (observation.assertionsExecuted ?? 0) < observations
+    ) {
+      return noCheck(criterion, "The recorded checks do not cover the requested transition.");
+    }
+    if (
+      observation.actionScreenshots?.length !== observations - 1 ||
+      observation.actionScreenshots.some((shot) => shot.byteLength === 0) ||
+      !observation.screenshotPng?.byteLength
+    ) {
+      return missingScreenshot(criterion);
+    }
+    if (action.reload && receipt.visibleAfterReload === false) {
+      failures.push(`expected label "${action.present}" was lost after reload`);
+    }
+    if (receipt.buttonVisible === false) {
+      failures.push(`Expected button "${action.button}" was not visible.`);
+    } else if (receipt.buttonDisabled) {
+      failures.push(`"${action.button}": Disabled`);
+    } else if (!receipt.resultVisible) {
+      failures.push(
+        receipt.resultWaitMs === undefined
+          ? `expected label "${action.present}" did not appear after clicking "${action.button}"`
+          : `expected label "${action.present}" did not appear within ${receipt.resultWaitMs / 1000} seconds of clicking "${action.button}"`,
+      );
     }
   }
+  const undecided = checkVisibleText(
+    assertion,
+    observation.visibleText,
+    failures,
+    observation.generatedLabels,
+    { unjudged: observation.unjudgedText, drawnCanvas: observation.drawnCanvas ?? false },
+  );
+  if (undecided.length > 0 && failures.length === 0) return noCheck(criterion, undecided.join(" "));
+  failures.push(...undecided.map((reason) => `not checked: ${reason}`));
+  const assertionsExecuted =
+    "button" in assertion
+      ? observation.assertionsExecuted
+      : 1 + Number(!!assertion.absent) + Number(!!assertion.health);
 
   if (failures.length > 0) {
     return {
       verdict: "fail",
       executed: true,
+      assertionsExecuted,
       expectedSummary: criterion.expectationText,
       observedSummary: `Observed failure at ${observation.url}: ${failures.join(" | ")}.`,
       blockedCause: null,
     };
   }
 
-  if (assertionsExecuted <= 0) {
-    return {
-      verdict: "blocked",
-      executed: false,
-      expectedSummary: criterion.expectationText,
-      observedSummary:
-        "No criterion-specific verifiable assertion could be executed for this criterion.",
-      blockedCause: "no_check_executed",
-    };
-  }
-
   return {
     verdict: "pass",
     executed: true,
+    assertionsExecuted,
     expectedSummary: criterion.expectationText,
-    observedSummary: `Verified at ${observation.url} (${assertionsExecuted} criterion assertion(s), HTTP ${observation.httpStatus}, 0 console/network/layout errors, title="${observation.title}").`,
+    observedSummary: `Verified at ${observation.url} (${action ? "button transition" : "visible text"}, HTTP ${observation.httpStatus}, 0 console/network/layout errors, title="${observation.title}"). ${WEB_TEXT_CHECK_LIMITS}`,
     blockedCause: null,
   };
 };
 
 /**
  * Deterministic per-mark re-verification evaluator for PM screenshot annotation marks
- * (`changed | unchanged | unchecked`), following DC `_verifier_marks.md` without altering the
- * criterion's own pass/fail/blocked verdict.
+ * (`changed | unchanged | unchecked`), following DC `_verifier_marks.md` with an explicit finding for each mark.
  */
 const evaluateWebMarkDispositions: WebMarkEvaluator = (marks, observation, criterion) => {
-  const combinedObserved = `${observation.title} ${observation.visibleText}`.trim();
+  const combinedObserved = observation.visibleText.trim();
   const hasObservedContent = combinedObserved.length > 0;
 
   return marks.map((mark): WebMarkDisposition => {
@@ -665,44 +734,25 @@ const evaluateWebMarkDispositions: WebMarkEvaluator = (marks, observation, crite
       };
     }
 
-    const quotedTokens = extractQuotedTokens(mark.note);
-    if (quotedTokens.length === 0) {
-      return {
-        ...base,
-        status: "unchecked",
-        reason: `Mark ${mark.markId} note has no verifiable quoted text target for deterministic DOM/text matching.`,
-      };
-    }
-
-    const lowerNote = mark.note.toLowerCase();
-    const forbidsQuoted =
-      lowerNote.includes("remove") ||
-      lowerNote.includes("hide") ||
-      lowerNote.includes("must not contain") ||
-      lowerNote.includes("does not show") ||
-      lowerNote.includes("no longer");
-
-    const unmet: Array<string> = [];
-    for (const token of quotedTokens) {
-      const present = combinedObserved.includes(token);
-      if (forbidsQuoted && present) {
-        unmet.push(`"${token}" is still rendered`);
-      } else if (!forbidsQuoted && !present) {
-        unmet.push(`"${token}" was not found`);
-      }
-    }
-
-    if (unmet.length > 0) {
-      return {
-        ...base,
-        status: "unchanged",
-        reason: `Rendered page at ${observation.url} did not satisfy mark ${mark.markId}: ${unmet.join("; ")}.`,
-      };
-    }
+    const annotated = mark.annotatedScreen ?? "The reviewed screenshot's page text was not loaded.";
+    const place =
+      typeof annotated === "string"
+        ? annotated
+        : !mark.region
+          ? "The mark has no place on the reviewed screenshot."
+          : !observation.screenText
+            ? "This revision's page text positions were not captured."
+            : { region: mark.region, annotated, current: observation.screenText };
     return {
       ...base,
-      status: "changed",
-      reason: `Rendered page at ${observation.url} satisfied mark ${mark.markId} (${quotedTokens.length} token check(s)).`,
+      ...evaluateReviewNote(
+        mark.note,
+        combinedObserved,
+        observation.buttonLabels,
+        observation.generatedLabels,
+        place,
+        marks.filter((other) => other !== mark && other.reviewId === mark.reviewId),
+      ),
     };
   });
 };
@@ -829,11 +879,21 @@ const make = Effect.gen(function* () {
     const preset = input.preset;
     const webCriteria = input.criteria.filter((criterion) => criterion.platform === "web");
     const recordedAtMs = yield* Clock.currentTimeMillis;
+    if (!validReviewTargets(input.marks, webCriteria)) {
+      return yield* submitBlockedForAll(
+        input,
+        webCriteria,
+        "no_check_executed",
+        "Review marks must each identify a single matching criterion and have unique ids.",
+        recordedAtMs,
+      );
+    }
 
     // 1. Verify target git headRevision & buildId match requested head before running any check.
     const actualTarget = yield* targetInspector.inspectTarget({
       repoPath: input.repoPath,
       preset,
+      ...(input.candidateBuildDir ? { buildDir: input.candidateBuildDir } : {}),
     });
     if (actualTarget.headRevision !== input.headRevision) {
       return yield* submitBlockedForAll(
@@ -880,6 +940,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         // 2b. When an immutable candidateBuildDir + digest are provided, verify digest & serve on 127.0.0.1:0.
         let effectiveTargetUrl: string = preset.targetUrl;
+        let servedDigest: string | undefined;
         if (input.candidateBuildDir !== undefined) {
           const expectedDigest = input.candidateBuildDigest ?? input.buildId;
           const servedExit = yield* Effect.result(
@@ -894,7 +955,19 @@ const make = Effect.gen(function* () {
               recordedAtMs,
             );
           }
-          effectiveTargetUrl = servedExit.success.url;
+          const route = URL.parse(preset.targetUrl);
+          if (!route || (route.protocol !== "http:" && route.protocol !== "https:")) {
+            return yield* new WebVerifierError({
+              reason: "invalid_preset",
+              message: "Web verification requires an HTTP or HTTPS target URL.",
+            });
+          }
+          const localTarget = new URL(servedExit.success.url);
+          localTarget.pathname = route.pathname;
+          localTarget.search = route.search;
+          localTarget.hash = route.hash;
+          effectiveTargetUrl = localTarget.href;
+          servedDigest = servedExit.success.digest;
         }
 
         // 3. Open browser session (supports http:// and https://; launch failure -> blocked).
@@ -904,6 +977,9 @@ const make = Effect.gen(function* () {
             headless: preset.headless ?? true,
             targetUrl: effectiveTargetUrl,
             timeoutMs: preset.timeoutMs ?? 30_000,
+            ...(preset.actionResultTimeoutMs !== undefined
+              ? { resultTimeoutMs: preset.actionResultTimeoutMs }
+              : {}),
           }),
         );
         if (sessionExit._tag === "Failure") {
@@ -934,6 +1010,7 @@ const make = Effect.gen(function* () {
               session.inspect({
                 url: effectiveTargetUrl,
                 criterion,
+                hasReviewMarks: applicableMarks.length > 0,
                 viewport,
                 headers: accountContext.headers,
                 cookies: accountContext.cookies,
@@ -990,11 +1067,44 @@ const make = Effect.gen(function* () {
             }
 
             const pageObs = inspectExit.success;
-            const evaluation = evaluator(criterion, pageObs);
+            const observedUrl = URL.parse(pageObs.url);
+            let evaluation: WebCriterionEvaluationResult;
+            if (
+              !observedUrl ||
+              (observedUrl.protocol !== "http:" && observedUrl.protocol !== "https:") ||
+              observedUrl.origin !== URL.parse(effectiveTargetUrl)?.origin
+            ) {
+              evaluation = {
+                ...noCheck(criterion, "The browser left the candidate origin during verification."),
+                blockedCause: "build_mismatch",
+              };
+            } else if (
+              (pageObs.screenshotPng === null
+                ? applicableMarks.some((mark) => mark.reviewId !== undefined)
+                : !(yield* completePng(pageObs.screenshotPng))) ||
+              (yield* Effect.forEach(pageObs.actionScreenshots ?? [], completePng)).includes(false)
+            ) {
+              evaluation = missingScreenshot(criterion);
+            } else {
+              evaluation = evaluator(criterion, pageObs);
+            }
             const criterionMarkDispositions =
               applicableMarks.length > 0
                 ? evaluation.executed
-                  ? markEvaluator(applicableMarks, pageObs, criterion)
+                  ? markEvaluator(applicableMarks, pageObs, criterion).map((disp) =>
+                      // A broken page loses text it was asked to change; that is not the change.
+                      disp.status !== "unchanged" &&
+                      (pageObs.consoleErrors.length > 0 ||
+                        pageObs.networkErrors.length > 0 ||
+                        pageObs.httpStatus < 200 ||
+                        pageObs.httpStatus >= 300)
+                        ? {
+                            ...disp,
+                            status: "unchecked" as const,
+                            reason: `The page failed its check with errors, so no change on it is credited: ${evaluation.observedSummary}`,
+                          }
+                        : disp,
+                    )
                   : applicableMarks.map((mark): WebMarkDisposition => ({
                       markId: mark.markId,
                       ...(mark.reviewId !== undefined ? { reviewId: mark.reviewId } : {}),
@@ -1044,17 +1154,33 @@ const make = Effect.gen(function* () {
             });
 
             if (evaluation.executed) {
+              for (const screenshot of pageObs.actionScreenshots ?? []) {
+                yield* recordProof("screenshot", "image/png", screenshot);
+              }
               // S1-05: Only record a screenshot proof when a real screenshot was captured (never fake 1x1 PNG).
+              let finalScreenshotId: ArtifactId | undefined;
               if (pageObs.screenshotPng !== null && pageObs.screenshotPng.byteLength > 0) {
                 yield* recordProof("screenshot", "image/png", pageObs.screenshotPng);
+                finalScreenshotId = artifactIds.at(-1);
               }
+              const screenshotIds = [...artifactIds];
               yield* recordProof("dom_snapshot", "text/html", textBytes(pageObs.domHtml));
+              const assertionsExecuted =
+                evaluation.assertionsExecuted ?? pageObs.assertionsExecuted;
               const consolePayload = encodeConsoleArtifactJson({
                 url: pageObs.url,
                 httpStatus: pageObs.httpStatus,
+                ...(servedDigest ? { buildDigest: servedDigest } : {}),
+                ...(assertionsExecuted !== undefined ? { assertionsExecuted } : {}),
+                ...(pageObs.buttonAction
+                  ? { buttonAction: { ...pageObs.buttonAction, screenshotIds } }
+                  : {}),
                 consoleErrors: [...pageObs.consoleErrors],
                 networkErrors: [...pageObs.networkErrors],
                 layoutIssues: [...pageObs.layoutIssues],
+                ...(finalScreenshotId && pageObs.screenText
+                  ? { screenText: { ...pageObs.screenText, screenshotId: finalScreenshotId } }
+                  : {}),
                 ...(criterionMarkDispositions.length > 0
                   ? {
                       markDispositions: criterionMarkDispositions.map((disp) => ({
@@ -1072,15 +1198,21 @@ const make = Effect.gen(function* () {
               yield* recordProof("console_log", "application/json", textBytes(consolePayload));
             }
 
+            const unresolved = reviewFailure(applicableMarks, criterionMarkDispositions);
+            const observedSummary = unresolved
+              ? `${evaluation.observedSummary} ${unresolved.message}`
+              : evaluation.observedSummary;
             const finalVerdict = !evaluation.executed
               ? ("blocked" as const)
-              : evaluation.verdict === "pass" && artifactIds.length === 0
-                ? ("blocked" as const)
-                : evaluation.verdict;
+              : evaluation.verdict === "pass" && unresolved
+                ? unresolved.verdict
+                : evaluation.verdict === "pass" && artifactIds.length === 0
+                  ? ("blocked" as const)
+                  : evaluation.verdict;
             const finalBlockedCause: BlockedCause | null =
               finalVerdict === "blocked"
                 ? (evaluation.blockedCause ??
-                  (!evaluation.executed ? "no_check_executed" : "missing_artifact"))
+                  (!evaluation.executed || unresolved ? "no_check_executed" : "missing_artifact"))
                 : null;
 
             yield* verdictPort
@@ -1097,7 +1229,7 @@ const make = Effect.gen(function* () {
                 verdict: finalVerdict,
                 executed: evaluation.executed,
                 expectedSummary: evaluation.expectedSummary,
-                observedSummary: evaluation.observedSummary,
+                observedSummary,
                 blockedCause: finalBlockedCause,
                 artifactIds,
                 recordedAtMs,
@@ -1107,7 +1239,7 @@ const make = Effect.gen(function* () {
             observations.push({
               criterionId: criterion.criterionId,
               expected: evaluation.expectedSummary,
-              observed: evaluation.observedSummary,
+              observed: observedSummary,
               verdict: finalVerdict,
               executed: evaluation.executed,
               blockedCause: finalBlockedCause,

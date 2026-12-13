@@ -17,8 +17,19 @@ import {
  * `SlotPoolKind` strictly partitions interactive (GUI/simulator) and headless (build/test) pools.
  */
 
-export const WorkerId = TrimmedNonEmptyString.pipe(Schema.brand("FactoryWorkerId"));
+// The cursor names the last visible job, never a database row or worker lease.
+export const RemoteCheckCursor = Schema.NonEmptyString.check(
+  Schema.isMaxLength(512),
+  Schema.isPattern(/^[^\p{Cc}\s\ud800-\udfff]+$/u),
+);
+
+export const WorkerId = TrimmedNonEmptyString.check(
+  // A lone surrogate changes identity when encoded as UTF-8 for persistence.
+  Schema.isPattern(/^[^\ud800-\udfff]+$/u),
+).pipe(Schema.brand("FactoryWorkerId"));
 export type WorkerId = typeof WorkerId.Type;
+/** The server's own worker, enrolled on first use. It runs steps in-process and never checks in. */
+export const LOCAL_COORDINATOR_WORKER_ID = WorkerId.make("worker:local-coordinator");
 
 export const SlotId = TrimmedNonEmptyString.pipe(Schema.brand("FactorySlotId"));
 export type SlotId = typeof SlotId.Type;
@@ -33,6 +44,8 @@ export type WorkerCredentialId = typeof WorkerCredentialId.Type;
 
 export const WorkerOs = Schema.Literals(["macos", "linux", "windows"]);
 export type WorkerOs = typeof WorkerOs.Type;
+
+export const FLEET_CHECK_IN_TIMEOUT_MS = 60_000;
 
 export const WorkerStatus = Schema.Literals(["active", "draining", "revoked", "offline"]);
 export type WorkerStatus = typeof WorkerStatus.Type;
@@ -75,10 +88,21 @@ export const WorkerDescriptor = Schema.Struct({
   capabilities: Schema.Array(WorkerCapability),
   interactiveSlotsTotal: NonNegativeInt,
   headlessSlotsTotal: NonNegativeInt,
+  blockedPools: Schema.optional(Schema.Array(SlotPoolKind)),
+  setup: Schema.optionalKey(Schema.Struct({ expiresAtMs: NonNegativeInt, used: Schema.Boolean })),
+  workspaceWipe: Schema.optionalKey(
+    Schema.Struct({
+      requestedAtMs: NonNegativeInt,
+      verifiedClean: Schema.NullOr(Schema.Boolean),
+      setupCancelled: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
   status: WorkerStatus,
   isolationMode: WorkerIsolationMode,
   enrolledAtMs: NonNegativeInt,
   lastCheckInAtMs: Schema.NullOr(NonNegativeInt),
+  /** When the worker last acquired a lease, absent if it never has. */
+  lastLeaseAtMs: Schema.optionalKey(NonNegativeInt),
   clockOffsetMs: Schema.NullOr(Schema.Number),
   clockUncertaintyMs: Schema.NullOr(Schema.Number),
 });
@@ -107,6 +131,8 @@ export type LeaseRecord = typeof LeaseRecord.Type;
 /** Live queue wait descriptor powering dynamic PM-visible scheduler waits (C1-2). */
 export const SchedulerQueueState = Schema.Struct({
   requestId: FactoryRequestId,
+  runId: Schema.optionalKey(FactoryRunId),
+  stepId: Schema.optionalKey(FactoryStepId),
   projectId: ProjectId,
   requiredPool: SlotPoolKind,
   requiredCapabilities: Schema.Array(WorkerCapability),
@@ -158,13 +184,19 @@ export const FACTORY_FLEET_WS_METHODS = {
   enrollWorker: "factory.fleet.enrollWorker",
   updateLabels: "factory.fleet.updateLabels",
   drainWorker: "factory.fleet.drainWorker",
+  resumeWorker: "factory.fleet.resumeWorker",
   revokeWorker: "factory.fleet.revokeWorker",
   listLeases: "factory.fleet.listLeases",
   getSchedulerState: "factory.fleet.getSchedulerState",
   getRequestPlacement: "factory.fleet.getRequestPlacement",
+  registerCheck: "factory.fleet.registerCheck",
+  removeCheck: "factory.fleet.removeCheck",
+  setCheckRoute: "factory.fleet.setCheckRoute",
+  reissueWorkerSetup: "factory.fleet.reissueWorkerSetup",
 } as const;
 
 export const FactoryFleetListWorkersInput = Schema.Struct({
+  useCoordinatorCheckout: Schema.optionalKey(Schema.Boolean),
   status: Schema.optional(WorkerStatus),
   os: Schema.optional(WorkerOs),
   projectId: Schema.optional(ProjectId),
@@ -172,11 +204,67 @@ export const FactoryFleetListWorkersInput = Schema.Struct({
 export type FactoryFleetListWorkersInput = typeof FactoryFleetListWorkersInput.Type;
 
 export const FactoryFleetListWorkersResult = Schema.Struct({
+  localWorkerScript: Schema.optionalKey(Schema.String),
+  canManageFleet: Schema.optionalKey(Schema.Boolean),
+  manageableWorkerIds: Schema.optionalKey(Schema.Array(WorkerId)),
+  /** Whether the project's repository is confirmed, which registering a check needs. Operators only. */
+  repositoryConfirmed: Schema.optionalKey(Schema.Boolean),
+  checkSetup: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({
+        reason: Schema.Literals(["invalid_routes", "no_routes", "not_registered"]),
+        /** Routed checks an owner can register from the project checkout. */
+        pending: Schema.optionalKey(
+          Schema.Array(
+            Schema.Struct({
+              actionId: Schema.String,
+              version: Schema.Number,
+              contentSha256: Schema.String,
+            }),
+          ),
+        ),
+      }),
+      Schema.Struct({
+        capabilities: Schema.Array(WorkerCapability),
+        /** Routed checks registered without a recorded checkout. Register them again. */
+        reregister: Schema.optionalKey(
+          Schema.Array(Schema.Struct({ actionId: Schema.String, contentSha256: Schema.String })),
+        ),
+        /** Other routed checks still waiting to be registered. */
+        pending: Schema.optionalKey(
+          Schema.Array(
+            Schema.Struct({
+              actionId: Schema.String,
+              version: Schema.Number,
+              contentSha256: Schema.String,
+            }),
+          ),
+        ),
+      }),
+    ]),
+  ),
+  /** For a project's readers: can its remote checks run now, and is This server starting steps. */
+  health: Schema.optionalKey(
+    Schema.Struct({
+      /** `none`: the project has no remote checks, so they run on This server. */
+      remoteChecks: Schema.Literals(["none", "ready", "unavailable"]),
+      /** `paused` and `draining` start no new step; `draining` still has one finishing. */
+      thisServer: Schema.Literals(["running", "paused", "draining"]),
+      /** Queued remote jobs that only a draining worker could take, until their earliest deadline. */
+      held: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({ workerId: Schema.String, jobs: Schema.Number, untilMs: Schema.Number }),
+        ),
+      ),
+    }),
+  ),
   workers: Schema.Array(WorkerDescriptor),
 });
 export type FactoryFleetListWorkersResult = typeof FactoryFleetListWorkersResult.Type;
 
 export const FactoryFleetEnrollWorkerInput = Schema.Struct({
+  oneTimeSetup: Schema.optionalKey(Schema.Boolean),
+  useCoordinatorCheckout: Schema.optionalKey(Schema.Boolean),
   workerId: Schema.optional(WorkerId),
   hostName: TrimmedNonEmptyString,
   os: WorkerOs,
@@ -191,10 +279,19 @@ export type FactoryFleetEnrollWorkerInput = typeof FactoryFleetEnrollWorkerInput
 
 export const FactoryFleetEnrollWorkerResult = Schema.Struct({
   worker: WorkerDescriptor,
+  localWorkerScript: Schema.optionalKey(Schema.String),
+  setupExpiresAtMs: Schema.optionalKey(NonNegativeInt),
   enrollmentToken: TrimmedNonEmptyString,
   credentialId: WorkerCredentialId,
 });
 export type FactoryFleetEnrollWorkerResult = typeof FactoryFleetEnrollWorkerResult.Type;
+
+/** A fresh setup command for a worker whose command was lost. The previous one stops working. */
+export const FactoryFleetReissueWorkerSetupInput = Schema.Struct({
+  workerId: WorkerId,
+  useCoordinatorCheckout: Schema.optionalKey(Schema.Boolean),
+});
+export type FactoryFleetReissueWorkerSetupInput = typeof FactoryFleetReissueWorkerSetupInput.Type;
 
 export const FactoryFleetUpdateLabelsInput = Schema.Struct({
   workerId: WorkerId,
@@ -220,6 +317,12 @@ export const FactoryFleetDrainWorkerResult = Schema.Struct({
 });
 export type FactoryFleetDrainWorkerResult = typeof FactoryFleetDrainWorkerResult.Type;
 
+export const FactoryFleetResumeWorkerInput = Schema.Struct({ workerId: WorkerId });
+export type FactoryFleetResumeWorkerInput = typeof FactoryFleetResumeWorkerInput.Type;
+
+export const FactoryFleetResumeWorkerResult = FactoryFleetDrainWorkerResult;
+export type FactoryFleetResumeWorkerResult = typeof FactoryFleetResumeWorkerResult.Type;
+
 export const FactoryFleetRevokeWorkerInput = Schema.Struct({
   workerId: WorkerId,
   reason: TrimmedNonEmptyString,
@@ -234,6 +337,72 @@ export const FactoryFleetRevokeWorkerResult = Schema.Struct({
   auditNote: Schema.String,
 });
 export type FactoryFleetRevokeWorkerResult = typeof FactoryFleetRevokeWorkerResult.Type;
+
+const CheckDigest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+/** Sends a project's registered check to added workers that report `capability`. */
+export const FactoryFleetCheckRoute = Schema.Struct({
+  capability: TrimmedNonEmptyString,
+  /** Send the coordinator's snapshot of the revision instead of using the worker's own checkout. */
+  syncFromCoordinator: Schema.optionalKey(Schema.Boolean),
+});
+export const FactoryFleetRegisterCheckInput = Schema.Struct({
+  projectId: ProjectId,
+  actionId: TrimmedNonEmptyString,
+  /** Omitted: the version already registered for these bytes, otherwise the next one. */
+  version: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+  ),
+  route: Schema.optionalKey(FactoryFleetCheckRoute),
+  /** Path of a committed, executable file in the project checkout. */
+  scriptRelPath: TrimmedNonEmptyString,
+  displayLabel: Schema.optional(TrimmedNonEmptyString),
+  /** The digest the operator reviewed. Registration is refused if the bytes differ. */
+  contentSha256: Schema.optional(CheckDigest),
+});
+export type FactoryFleetRegisterCheckInput = typeof FactoryFleetRegisterCheckInput.Type;
+
+export const FactoryFleetRegisterCheckResult = Schema.Struct({
+  actionId: Schema.String,
+  version: Schema.Number,
+  contentSha256: Schema.String,
+  scriptRelPath: Schema.String,
+});
+export type FactoryFleetRegisterCheckResult = typeof FactoryFleetRegisterCheckResult.Type;
+
+export const FactoryFleetRemoveCheckInput = Schema.Struct({
+  projectId: ProjectId,
+  actionId: TrimmedNonEmptyString,
+  contentSha256: CheckDigest,
+});
+export type FactoryFleetRemoveCheckInput = typeof FactoryFleetRemoveCheckInput.Type;
+
+export const FactoryFleetRemoveCheckResult = Schema.Struct({
+  removed: Schema.Boolean,
+  cancelledJobs: NonNegativeInt,
+});
+export type FactoryFleetRemoveCheckResult = typeof FactoryFleetRemoveCheckResult.Type;
+
+/** Adds, changes or (with `route: null`) removes the project's route for its latest registered version. */
+export const FactoryFleetSetCheckRouteInput = Schema.Struct({
+  projectId: ProjectId,
+  actionId: TrimmedNonEmptyString,
+  route: Schema.NullOr(FactoryFleetCheckRoute),
+});
+export type FactoryFleetSetCheckRouteInput = typeof FactoryFleetSetCheckRouteInput.Type;
+
+export const FactoryFleetSetCheckRouteResult = Schema.Struct({
+  route: Schema.NullOr(
+    Schema.Struct({
+      version: Schema.Number,
+      contentSha256: Schema.String,
+      capability: Schema.String,
+      syncFromCoordinator: Schema.Boolean,
+    }),
+  ),
+  /** T3CODE_FACTORY_REMOTE_CHECKS routes this check for the project, so its route is the one in effect. */
+  overriddenBySetting: Schema.Boolean,
+});
+export type FactoryFleetSetCheckRouteResult = typeof FactoryFleetSetCheckRouteResult.Type;
 
 export const FactoryFleetListLeasesInput = Schema.Struct({
   workerId: Schema.optional(WorkerId),
@@ -255,6 +424,11 @@ export type FactoryFleetGetSchedulerStateInput = typeof FactoryFleetGetScheduler
 
 export const FactoryFleetGetSchedulerStateResult = Schema.Struct({
   queues: Schema.Array(SchedulerQueueState),
+  projectCheckLeases: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ workerId: WorkerId, count: NonNegativeInt, nextExpiryAtMs: NonNegativeInt }),
+    ),
+  ),
   interactiveOccupied: NonNegativeInt,
   interactiveTotal: NonNegativeInt,
   headlessOccupied: NonNegativeInt,

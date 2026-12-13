@@ -31,7 +31,11 @@ export const NO_RECIPIENT: SteeringRecipient = {
  */
 interface SteeringOutboxStore {
   readonly outboxes: Readonly<Record<string, SteeringOutbox>>;
-  readonly update: (key: string, change: (outbox: SteeringOutbox) => SteeringOutbox) => void;
+  readonly update: (
+    key: string,
+    change: (outbox: SteeringOutbox) => SteeringOutbox,
+    source?: "local" | "storage",
+  ) => void;
   readonly recipients: Readonly<Record<string, SteeringRecipient>>;
   readonly setRecipient: (key: string, change: Partial<SteeringRecipient>) => void;
 }
@@ -61,17 +65,17 @@ export const useSteeringOutboxStore = create<SteeringOutboxStore>()((set) => ({
         [key]: { ...(state.recipients[key] ?? NO_RECIPIENT), ...change },
       },
     })),
-  update: (key, change) =>
+  update: (key, change, source = "local") =>
     set((state) => {
       const current = state.outboxes[key] ?? EMPTY;
       const next = change(current);
-      return next === current ? state : { outboxes: { ...state.outboxes, [key]: next } };
+      if (next === current) return state;
+      // Mirroring another tab must never write our older copy over its explicit resend.
+      if (source === "local")
+        syncPendingSends(browserSendStorage(), { [key]: current }, { [key]: next });
+      return { outboxes: { ...state.outboxes, [key]: next } };
     }),
 }));
-
-useSteeringOutboxStore.subscribe((next, previous) =>
-  syncPendingSends(browserSendStorage(), previous.outboxes, next.outboxes),
-);
 
 export const selectSteeringOutbox =
   (key: string) =>

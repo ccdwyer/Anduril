@@ -15,6 +15,8 @@ export interface RegisterTrustedActionInput {
   readonly displayLabel: string;
   readonly description?: string;
   readonly nowMs?: number;
+  /** Verify the bytes in this checkout instead of the configured workspace. */
+  readonly workspaceDir?: string;
 }
 
 /**

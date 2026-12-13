@@ -1,4 +1,4 @@
-import type { Sha256Hex } from "@t3tools/contracts";
+import type { PromptTemplateVersionRecord, Sha256Hex } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -7,6 +7,7 @@ import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.t
 import {
   contentHash,
   getRegisteredTemplate,
+  hasInvalidVariables,
   listRegisteredTemplates,
   PromptTemplateResolveError,
   PromptTemplateResolverPort,
@@ -23,6 +24,30 @@ const resolveBuiltInLatest = (templateId: PromptTemplate["id"]): PromptTemplate 
       (best, template) => (best === undefined || template.version > best.version ? template : best),
       undefined,
     );
+
+const resolveCustom = (
+  record: PromptTemplateVersionRecord,
+): Effect.Effect<ResolvedPromptTemplate, PromptTemplateResolveError> => {
+  if (
+    !Number.isSafeInteger(record.version) ||
+    record.version < 1 ||
+    hasInvalidVariables(record.body) ||
+    sha256Hex(record.body) !== record.contentSha256
+  ) {
+    return Effect.fail(
+      new PromptTemplateResolveError({
+        reason: "store",
+        message: `Cannot verify ${record.templateId}@${record.version}. Review its version, content and variables.`,
+      }),
+    );
+  }
+  return Effect.succeed({
+    id: record.templateId,
+    version: record.version,
+    body: record.body,
+    contentSha256: record.contentSha256,
+  });
+};
 
 /**
  * D-2 live `PromptTemplateResolverPort`: resolves project-versioned prompt templates from
@@ -48,21 +73,7 @@ const make = Effect.gen(function* () {
       ),
     );
     if (Option.isSome(customOpt)) {
-      const record = customOpt.value;
-      const computedSha = sha256Hex(record.body);
-      if (computedSha !== record.contentSha256) {
-        return yield* new PromptTemplateResolveError({
-          reason: "store",
-          message: `Prompt template ${templateId}@${record.version} content SHA-256 mismatch (expected ${record.contentSha256}, computed ${computedSha}).`,
-        });
-      }
-      const resolved: ResolvedPromptTemplate = {
-        id: record.templateId,
-        version: record.version,
-        body: record.body,
-        contentSha256: record.contentSha256,
-      };
-      return resolved;
+      return yield* resolveCustom(customOpt.value);
     }
 
     const builtIn = resolveBuiltInLatest(templateId);
@@ -83,6 +94,13 @@ const make = Effect.gen(function* () {
   const resolveVersion: PromptTemplateResolverPort["Service"]["resolveVersion"] = Effect.fn(
     "PromptTemplateResolverLive.resolveVersion",
   )(function* (projectId, templateId, version) {
+    if (!Number.isSafeInteger(version) || version < 1) {
+      return yield* new PromptTemplateResolveError({
+        reason: "not_found",
+        message: `Prompt template ${templateId} requires a positive integer version.`,
+      });
+    }
+
     // S3-16: Built-in versions (e.g. @1) are immutable and NEVER shadowed by custom rows.
     const builtIn = getRegisteredTemplate(`${templateId}@${version}`);
     if (builtIn !== undefined) {
@@ -104,21 +122,7 @@ const make = Effect.gen(function* () {
       ),
     );
     if (Option.isSome(customOpt)) {
-      const record = customOpt.value;
-      const computedSha = sha256Hex(record.body);
-      if (computedSha !== record.contentSha256) {
-        return yield* new PromptTemplateResolveError({
-          reason: "store",
-          message: `Prompt template ${templateId}@${version} content SHA-256 mismatch (expected ${record.contentSha256}, computed ${computedSha}).`,
-        });
-      }
-      const resolved: ResolvedPromptTemplate = {
-        id: record.templateId,
-        version: record.version,
-        body: record.body,
-        contentSha256: record.contentSha256,
-      };
-      return resolved;
+      return yield* resolveCustom(customOpt.value);
     }
 
     return yield* new PromptTemplateResolveError({

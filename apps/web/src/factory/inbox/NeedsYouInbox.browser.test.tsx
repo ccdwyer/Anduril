@@ -1,0 +1,344 @@
+import "../../index.css";
+import {
+  FACTORY_INBOX_WS_METHODS,
+  FACTORY_INTAKE_WS_METHODS,
+  FACTORY_ROLES_WS_METHODS,
+  type FactoryNeedsYou,
+  FactoryRequestId,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  Sha256Hex,
+  SteeringAuthorId,
+  TrimmedNonEmptyString,
+  WorkItemId,
+} from "@t3tools/contracts";
+import type * as Cause from "effect/Cause";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import { expect, it, vi } from "vite-plus/test";
+
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import {
+  ENVIRONMENT_ID,
+  answerRpc,
+  installFakeEnvironment,
+  type FakeDriver,
+} from "../../../test/fakeEnvironment";
+import { act, fakeTimers, render } from "../../../test/render";
+import { NeedsYouInbox } from "./NeedsYouInbox";
+
+vi.mock(
+  "../../../../../packages/client-runtime/src/connection/driver.ts",
+  async (importOriginal) => {
+    const [actual, { fakeDriver }, Layer] = await Promise.all([
+      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+      import("../../../test/fakeEnvironment"),
+      import("effect/Layer"),
+    ]);
+    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+  },
+);
+
+const t0 = 1_765_540_800_000;
+
+const waiting = (id: string, projectId: ProjectId, sinceMs: number, owner: string) => {
+  const requestId = FactoryRequestId.make(`req-${id}`);
+  const item = {
+    workItemId: WorkItemId.make(id),
+    projectId,
+    source: TrimmedNonEmptyString.make("manual"),
+    incidentKey: TrimmedNonEmptyString.make(id),
+    occurrenceKey: TrimmedNonEmptyString.make(`${id}:1`),
+    trigger: "first_seen",
+    idempotencyKey: TrimmedNonEmptyString.make(`${projectId}/manual/${id}`),
+    redactedSummary: `Summary ${id}`,
+    sourceRecordUrl: null,
+    externalPayloadRef: {
+      digestSha256: Sha256Hex.make("c".repeat(64)),
+      redactedFieldCount: NonNegativeInt.make(0),
+      vendorEventId: TrimmedNonEmptyString.make(`evt-${id}`),
+    },
+    severity: "high",
+    firstSeenAtMs: NonNegativeInt.make(sinceMs),
+    lastSeenAtMs: NonNegativeInt.make(sinceMs),
+    occurrenceCount: PositiveInt.make(1),
+    workflowRunId: null,
+    requestId,
+    createdAtMs: NonNegativeInt.make(sinceMs),
+    updatedAtMs: NonNegativeInt.make(sinceMs),
+  };
+  const operation = {
+    workItemId: item.workItemId,
+    projectId,
+    requestId,
+    chatId: requestId,
+    workflow: "triage",
+    runId: null,
+    currentNode: null,
+    attempts: NonNegativeInt.make(0),
+    settlementRevision: NonNegativeInt.make(0),
+    run: null as string | null,
+    execution: null,
+    verification: null,
+    pendingApprovals: NonNegativeInt.make(0),
+    approver: null,
+    requester: null,
+    head: null,
+    prNumber: null,
+    rollback: null,
+    spendUsd: null,
+    capUsd: null,
+    budgetHold: null,
+    updatedAtMs: item.updatedAtMs,
+    intake: "pending",
+    needsYou: {
+      kind: "blocked",
+      sinceMs,
+      also: [],
+      owner,
+      sla: {
+        state: "due_soon",
+        ageMs: 12 * 60_000,
+        dueAtMs: sinceMs + 30 * 60_000,
+        changesAtMs: sinceMs + 30 * 60_000,
+      },
+    } as FactoryNeedsYou,
+  };
+  return { item, operation };
+};
+
+// M5-1 acceptance: one resolution clears the request on every open inbox at the server's next
+// commit, not at the 10-second poll. Mobile has no Factory inbox yet (M6-2).
+it("puts the oldest blocked request first and clears it on every client after one commit", async () => {
+  using _environment = installFakeEnvironment([]);
+  const newer = waiting("a-newer", ProjectId.make("alpha"), t0 + 5 * 60_000, "amy");
+  // Amy is in quiet hours: her row stays, shown as held, and is not counted as an alert.
+  const asleep = { ...newer.operation.needsYou, heldUntilMs: t0 + 8 * 3_600_000 };
+  newer.operation = { ...newer.operation, needsYou: asleep };
+  const oldest = waiting("b-oldest", ProjectId.make("beta"), t0, "ben");
+  let resolved = false;
+  const listed: string[] = [];
+  using _list = answerRpc(
+    FACTORY_INTAKE_WS_METHODS.listWorkItems,
+    (input: { readonly inboxActorId?: string }) => {
+      listed.push(input.inboxActorId ?? "project");
+      const open = resolved ? [newer] : [newer, oldest];
+      return Effect.succeed({
+        workItems: open.map((row) => row.item),
+        operations: open.map((row) => row.operation),
+      });
+    },
+  );
+  const subscribers: Array<Queue.Queue<{ readonly serverNow: number }, Cause.Done>> = [];
+  using _changes = answerRpc(FACTORY_INBOX_WS_METHODS.subscribeChanges, () =>
+    Stream.callback<{ readonly serverNow: number }>((queue) =>
+      Effect.sync(() => subscribers.push(queue)),
+    ),
+  );
+  // Time stands still, so the 10-second poll never fires: only the commit tick can clear a row.
+  using _timers = fakeTimers();
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      {["amy", "ben"].map((actor) => (
+        <NeedsYouInbox
+          key={actor}
+          actorId={SteeringAuthorId.make(actor)}
+          environmentId={ENVIRONMENT_ID}
+          onInspect={vi.fn()}
+          onOpenChat={vi.fn()}
+        />
+      ))}
+    </AppAtomRegistryProvider>,
+  );
+  const inboxes = screen.getByTestId("needs-you-inbox");
+  const rowIds = (inbox: typeof inboxes) =>
+    Array.from(inbox.element().querySelectorAll("[data-testid^='needs-you-']"), (row) =>
+      row.getAttribute("data-testid"),
+    );
+  await vi.waitFor(() => {
+    expect(rowIds(inboxes.first())).toEqual(["needs-you-b-oldest", "needs-you-a-newer"]);
+    expect(rowIds(inboxes.last())).toEqual(["needs-you-b-oldest", "needs-you-a-newer"]);
+    expect(subscribers.length).toBeGreaterThan(0);
+  });
+  const text = (locator: typeof inboxes) => locator.element().textContent ?? "";
+  expect(text(inboxes.first().getByTestId("needs-you-b-oldest"))).toContain("Due soon");
+  expect(text(inboxes.first().getByTestId("needs-you-b-oldest"))).not.toContain("Held");
+  expect(text(inboxes.first().getByTestId("needs-you-a-newer"))).toContain("Held · Quiet hours");
+  expect(text(inboxes.first())).toContain("1 Due soon · 1 Held");
+
+  resolved = true;
+  const before = listed.length;
+  await act(() => {
+    for (const queue of subscribers) Queue.offerUnsafe(queue, { serverNow: t0 + 13 * 60_000 });
+  });
+  await vi.waitFor(() => {
+    expect(rowIds(inboxes.first())).toEqual(["needs-you-a-newer"]);
+    expect(rowIds(inboxes.last())).toEqual(["needs-you-a-newer"]);
+  });
+  expect(listed.length).toBeGreaterThanOrEqual(before + 2);
+});
+
+it("says when more requests are waiting than one page lists, and only then", async () => {
+  using _environment = installFakeEnvironment([]);
+  // Waiting requests are listed first, so only more than a page of waits can leave one out.
+  const allWaiting = Array.from({ length: 201 }, (_, index) =>
+    waiting(`w-${index}`, ProjectId.make("alpha"), t0 + index, "amy"),
+  );
+  const oneWaiting = Array.from({ length: 201 }, (_, index) => {
+    const row = waiting(`q-${index}`, ProjectId.make("alpha"), t0 + index, "amy");
+    if (index === 0) return row;
+    const { needsYou: _quiet, ...quiet } = row.operation;
+    return { ...row, operation: quiet };
+  });
+  using _list = answerRpc(
+    FACTORY_INTAKE_WS_METHODS.listWorkItems,
+    (input: { readonly inboxActorId?: string }) => {
+      const rows = input.inboxActorId === "cat" ? allWaiting : oneWaiting;
+      return Effect.succeed({
+        workItems: rows.map((row) => row.item),
+        operations: rows.map((row) => row.operation),
+      });
+    },
+  );
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      {["cat", "dan"].map((actor) => (
+        <NeedsYouInbox
+          key={actor}
+          actorId={SteeringAuthorId.make(actor)}
+          environmentId={ENVIRONMENT_ID}
+          onInspect={vi.fn()}
+          onOpenChat={vi.fn()}
+        />
+      ))}
+    </AppAtomRegistryProvider>,
+  );
+  const inboxes = screen.getByTestId("needs-you-inbox");
+  const note = "More than 200 requests are waiting. Some are not listed.";
+  await expect.element(inboxes.first().getByText(note)).toBeVisible();
+  await expect.element(inboxes.last().getByTestId("needs-you-q-0")).toBeVisible();
+  expect(inboxes.last().element().textContent).not.toContain(note);
+  // Board states other than waits are not read past the page, and the inbox says so.
+  await expect.element(inboxes.last().getByText(pastPage)).toBeVisible();
+});
+
+const pastPage = "More than 200 open requests. Blocked builds past the first 200 are not listed.";
+
+it("names a blocked build in the board's words, and is empty only when every request was read", async () => {
+  using _environment = installFakeEnvironment([]);
+  const status = (
+    reason: FactoryNeedsYou["reason"],
+    role: FactoryNeedsYou["role"],
+  ): FactoryNeedsYou => ({
+    kind: "status",
+    sinceMs: t0,
+    also: [],
+    owner: null,
+    sla: { state: "due_soon", ageMs: 12 * 60_000, dueAtMs: null, changesAtMs: null },
+    ...(reason ? { reason } : {}),
+    ...(role ? { role } : {}),
+  });
+  const failed = waiting("failed", ProjectId.make("alpha"), t0, "amy");
+  failed.operation = {
+    ...failed.operation,
+    run: "failed",
+    needsYou: status("failed", "project_manager"),
+  };
+  const quiet = (count: number, prefix: string) =>
+    Array.from({ length: count }, (_, index) => {
+      const row = waiting(`${prefix}-${index}`, ProjectId.make("alpha"), t0 + index, "amy");
+      return { ...row, operation: { ...row.operation, needsYou: null } };
+    });
+  const blocked = waiting("android", ProjectId.make("alpha"), t0 + 1, "amy");
+  const android = {
+    item: blocked.item,
+    operation: {
+      ...blocked.operation,
+      mobileVerifierPlatform: "android",
+      mobileVerifierHold: "server",
+      needsYou: status("verification", "server_administrator"),
+    },
+  };
+  // Its own project: roster queries are cached by input across tests.
+  const gated = waiting("gate", ProjectId.make("gamma"), t0 + 2, "alice");
+  const gate = {
+    item: gated.item,
+    operation: {
+      ...gated.operation,
+      pendingApprovals: 1,
+      approver: "alice",
+      needsYou: {
+        ...status(undefined, "approver"),
+        kind: "approval",
+        deciderRole: "gate_approver",
+        deciders: ["dave", "zed", "gone"],
+      },
+    },
+  };
+  using _roster = answerRpc(FACTORY_ROLES_WS_METHODS.listProjectMembers, () =>
+    Effect.succeed({
+      members: ["dave", "zed"].map((actorId) => ({
+        actorId,
+        displayName: actorId === "dave" ? "Dave" : "Zed",
+        projectId: "gamma",
+        roles: ["gate_approver"],
+        updatedAtMs: t0,
+      })),
+    }),
+  );
+  const lists: Record<string, { item: unknown; operation: unknown }[]> = {
+    eve: [failed, android, gate],
+    fay: quiet(3, "few"),
+    gil: quiet(201, "full"),
+  };
+  using _list = answerRpc(
+    FACTORY_INTAKE_WS_METHODS.listWorkItems,
+    (input: { readonly inboxActorId?: string }) => {
+      const rows = lists[input.inboxActorId ?? ""] ?? [];
+      return Effect.succeed({
+        workItems: rows.map((row) => row.item),
+        operations: rows.map((row) => row.operation),
+      });
+    },
+  );
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      {Object.keys(lists).map((actor) => (
+        <NeedsYouInbox
+          key={actor}
+          actorId={SteeringAuthorId.make(actor)}
+          environmentId={ENVIRONMENT_ID}
+          onInspect={vi.fn()}
+          onOpenChat={vi.fn()}
+        />
+      ))}
+    </AppAtomRegistryProvider>,
+  );
+  const inboxes = screen.getByTestId("needs-you-inbox");
+  const row = inboxes.nth(0).getByTestId("needs-you-failed");
+  await expect.element(row.getByText("Workflow failed")).toBeVisible();
+  await expect.element(row.getByText("Waiting on Project manager")).toBeVisible();
+  const mobile = inboxes.nth(0).getByTestId("needs-you-android");
+  await expect.element(mobile.getByText("Verification blocked")).toBeVisible();
+  await expect
+    .element(
+      mobile.getByText(
+        "Ask the server administrator to enable the Android verifier and restart the server.",
+      ),
+    )
+    .toBeVisible();
+  await expect.element(mobile.getByText("Waiting on Server administrator")).toBeVisible();
+  // A gate waits on everyone who can decide it now, by name; a departed account is never shown.
+  const gateRow = inboxes.nth(0).getByTestId("needs-you-gate");
+  await expect
+    .poll(() => gateRow.element().textContent, { timeout: 10_000 })
+    .toContain("Waiting on Gate approver: Dave, Zed");
+  expect(gateRow.element().textContent).not.toMatch(/alice|gone/);
+  const empty = "No requests need your attention.";
+  await expect.element(inboxes.nth(1).getByText(empty)).toBeVisible();
+  await expect.element(inboxes.nth(2).getByText(pastPage)).toBeVisible();
+  expect(inboxes.nth(2).element().textContent).not.toContain(empty);
+});

@@ -34,6 +34,7 @@ import {
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
+import { factorySteerDelivery } from "../factory/steering/SteeringMessageIds.ts";
 import { FactorySteerSignals } from "../factory/steering/SteeringSignals.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -655,13 +656,20 @@ export const layer: Layer.Layer<
               ];
             }
             case "steer.updated": {
-              yield* factorySteerSignals.steerUpdated(input.event);
+              if (
+                input.threadId !== input.event.threadId ||
+                (input.runId !== undefined && input.runId !== input.event.runId)
+              )
+                return [];
               const item = yield* projections.getTurnItem({
                 threadId: input.event.threadId,
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
               if (
                 item?.type !== "user_message" ||
+                item.threadId !== input.threadId ||
+                item.messageId !== input.event.messageId ||
+                (item.inputIntent !== "steer" && item.inputIntent !== "promoted_queued_to_steer") ||
                 item.runId !== input.event.runId ||
                 item.status === input.event.status ||
                 (item.status !== "pending" && item.status !== "completed")
@@ -776,6 +784,79 @@ export const layer: Layer.Layer<
           ),
       );
 
+    // A native receipt may replay after the projection committed but before Factory saw it.
+    // Re-read persisted identities even on a no-op completion. Routing deduplicates hand-offs.
+    const reportSteerReceipt = Effect.fn("ProviderEventIngestor.reportSteerReceipt")(function* (
+      input: ProviderEventIngestInput,
+    ) {
+      const event = input.event;
+      if (
+        event.type !== "steer.updated" ||
+        !event.nativeReceipt ||
+        event.status !== "completed" ||
+        event.threadId !== input.threadId ||
+        event.runId !== input.runId
+      )
+        return;
+      const delivery = factorySteerDelivery(event.messageId);
+      if (delivery === null) return;
+      const item = yield* projections.getTurnItem({
+        threadId: input.threadId,
+        itemId: idAllocator.derive.userTurnItem({ messageId: event.messageId }),
+      });
+      if (
+        item?.type !== "user_message" ||
+        item.inputIntent !== "steer" ||
+        item.creationSource !== "server" ||
+        item.createdBy !== "user" ||
+        item.status !== "completed" ||
+        item.threadId !== event.threadId ||
+        item.runId !== event.runId ||
+        item.messageId !== event.messageId ||
+        item.providerTurnId === null ||
+        item.providerTurnId !== delivery.providerTurnId
+      )
+        return;
+      const {
+        messages: [message],
+        runs: [run],
+        providerTurns: [turn],
+      } = yield* projections.getThreadRecords(
+        input.threadId,
+        ["messages", "runs", "providerTurns"],
+        {
+          messageIds: [event.messageId],
+          runIds: [event.runId],
+          providerTurnIds: [item.providerTurnId],
+        },
+      );
+      if (
+        message?.id !== event.messageId ||
+        message.role !== "user" ||
+        message.createdBy !== "user" ||
+        message.creationSource !== "server" ||
+        message.threadId !== input.threadId ||
+        message.runId !== event.runId ||
+        message.text !== item.text ||
+        run?.id !== event.runId ||
+        run.threadId !== input.threadId ||
+        run.providerInstanceId !== input.providerInstanceId ||
+        turn?.id !== item.providerTurnId ||
+        turn.providerThreadId !== item.providerThreadId ||
+        turn.nativeTurnRef?.driver !== event.driver ||
+        turn.runAttemptId === null
+      )
+        return;
+      const {
+        attempts: [attempt],
+      } = yield* projections.getThreadRecords(input.threadId, ["attempts"], {
+        attemptIds: [turn.runAttemptId],
+      });
+      if (attempt?.runId !== event.runId || attempt.providerInstanceId !== input.providerInstanceId)
+        return;
+      yield* factorySteerSignals.steerUpdated(event);
+    });
+
     return ProviderEventIngestorV2.of({
       normalize,
       ingestNormalized:
@@ -832,6 +913,16 @@ export const layer: Layer.Layer<
           },
           (effect, input) =>
             effect.pipe(
+              Effect.tap((storedEvents) => {
+                if (
+                  input.event.type !== "steer.updated" ||
+                  !input.event.nativeReceipt ||
+                  (storedEvents.length === 0 &&
+                    (input.writeIfProviderThreadOwner || input.writeIfRunCurrent))
+                )
+                  return Effect.void;
+                return reportSteerReceipt(input).pipe(Effect.ignoreCause({ log: true }));
+              }),
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
                   if (

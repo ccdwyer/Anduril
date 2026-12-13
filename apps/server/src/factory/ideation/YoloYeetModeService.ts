@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for deterministic intent-revision advancement command IDs.
 import * as NodeCrypto from "node:crypto";
 
-import { CommandId, FactoryRequestId } from "@t3tools/contracts";
+import { CommandId, FactoryRequestId, SteeringAuthorId, ProjectId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import {
   checkYoloSafeGitDiff,
@@ -277,6 +278,7 @@ export const formatPrModeProvenance = (
 };
 
 interface SessionRow {
+  readonly updated_at_ms: number;
   readonly session_id: string;
   readonly project_id: string;
   readonly request_id: string;
@@ -294,6 +296,7 @@ interface SessionRow {
 }
 
 interface QuestionRow {
+  readonly updated_at_ms: number;
   readonly question_id: string;
   readonly session_id: string;
   readonly stage: IdeationStage;
@@ -311,6 +314,7 @@ interface QuestionRow {
 }
 
 interface VersionRow {
+  readonly created_at_ms: number;
   readonly version_id: string;
   readonly version_number: number;
   readonly accepted_at_ms: number | null;
@@ -426,6 +430,7 @@ export class YoloYeetModeService extends Context.Service<
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const rolePort = yield* Effect.serviceOption(ProjectRolePort);
   const ledgerOpt = yield* Effect.serviceOption(ExecutionLedgerStore);
   const coordinatorOpt = yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator);
 
@@ -435,7 +440,7 @@ const make = Effect.gen(function* () {
       const corrOpt = yield* ledgerOpt.value
         .getCorrelationByRequest(state.requestId)
         .pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isNone(corrOpt)) return;
+      if (Option.isNone(corrOpt) || corrOpt.value.projectId !== state.projectId) return;
       yield* ledgerOpt.value
         .markBuiltModes({
           correlationId: corrOpt.value.correlationId,
@@ -494,12 +499,19 @@ const make = Effect.gen(function* () {
       message: err instanceof Error ? err.message : String(err),
     });
 
+  const atomic = <A>(effect: Effect.Effect<A, YoloYeetError>) =>
+    sql
+      .withTransaction(effect)
+      .pipe(
+        Effect.mapError((error) => (error._tag === "YoloYeetError" ? error : mapSqlError(error))),
+      );
+
   const loadSession = Effect.fn("YoloYeetModeService.loadSession")(function* (sessionId: string) {
     const rows = yield* sql<SessionRow>`
       SELECT
         session_id, project_id, request_id, owner_actor_id, stage, current_version,
         intent_revision, yolo_enabled, yeet_enabled, yolo_built, yeet_built,
-        yolo_sensitive_json, owner_wait_started_at_ms, update_wait_started_at_ms
+        yolo_sensitive_json, owner_wait_started_at_ms, update_wait_started_at_ms, updated_at_ms
       FROM factory_ideation_sessions
       WHERE session_id = ${sessionId}
     `.pipe(Effect.mapError(mapSqlError));
@@ -527,7 +539,7 @@ const make = Effect.gen(function* () {
       SELECT
         session_id, project_id, request_id, owner_actor_id, stage, current_version,
         intent_revision, yolo_enabled, yeet_enabled, yolo_built, yeet_built,
-        yolo_sensitive_json, owner_wait_started_at_ms, update_wait_started_at_ms
+        yolo_sensitive_json, owner_wait_started_at_ms, update_wait_started_at_ms, updated_at_ms
       FROM factory_ideation_sessions
       WHERE request_id = ${requestId}
       LIMIT 1
@@ -535,23 +547,64 @@ const make = Effect.gen(function* () {
     return rows[0] ? Option.some(toSessionState(rows[0])) : Option.none();
   });
 
+  const requireSteering = Effect.fn("YoloYeetModeService.requireSteering")(function* (
+    row: SessionRow,
+    actorId: string,
+    engineerOnly = false,
+  ) {
+    const denied = new YoloYeetError({
+      reason: "not_permitted",
+      message: "You no longer have permission to change this request. Refresh the session.",
+    });
+    const port = Option.isSome(rolePort) ? rolePort : yield* Effect.serviceOption(ProjectRolePort);
+    if (Option.isNone(port)) return yield* denied;
+    const actor = SteeringAuthorId.make(actorId);
+    const request = FactoryRequestId.make(row.request_id);
+    const project = yield* port.value
+      .getProjectForRequest(request)
+      .pipe(Effect.mapError(mapSqlError));
+    if (
+      Option.isNone(project) ||
+      project.value !== row.project_id ||
+      !(yield* port.value
+        .canAccessRequest(actor, request, "steer")
+        .pipe(Effect.mapError(mapSqlError)))
+    )
+      return yield* denied;
+    if (engineerOnly && actorId !== row.owner_actor_id) {
+      if (!port.value.principalByActorId) return yield* denied;
+      const principal = yield* port.value
+        .principalByActorId(actor)
+        .pipe(Effect.mapError(mapSqlError));
+      if (Option.isNone(principal)) return yield* denied;
+      const roles = principal.value.rolesByProject[ProjectId.make(row.project_id)] ?? [];
+      if (
+        !principal.value.globalOperator &&
+        !roles.includes("developer") &&
+        !roles.includes("operator")
+      )
+        return yield* denied;
+    }
+  });
+
   const setYolo: YoloYeetModeService["Service"]["setYolo"] = Effect.fn(
     "YoloYeetModeService.setYolo",
   )(function* (sessionId, on, actorId, nowMs) {
     const resolvedNowMs = nowMs ?? (yield* Clock.currentTimeMillis);
-    if (actorId.trim().length === 0) {
+    if (actorId.trim().length === 0 || typeof on !== "boolean") {
       return yield* new YoloYeetError({
         reason: "invalid_input",
-        message: "actorId must be non-empty.",
+        message: "Provide an actor and an explicit on or off value.",
       });
     }
     const row = yield* loadSession(sessionId);
+    yield* requireSteering(row, actorId);
     const nextEnabled = on ? 1 : 0;
     // Sticky yolo_built: turning YOLO on during a build stage permanently records provenance;
     // turning YOLO off NEVER erases yolo_built!
     const nextBuilt = on && BUILD_PROVENANCE_STAGES.has(row.stage) ? 1 : row.yolo_built;
-    const nextOwnerWait = on ? row.owner_wait_started_at_ms : null;
-    const nextUpdateWait = on ? row.update_wait_started_at_ms : null;
+    const nextOwnerWait = on && row.yolo_enabled === 1 ? row.owner_wait_started_at_ms : null;
+    const nextUpdateWait = on && row.yolo_enabled === 1 ? row.update_wait_started_at_ms : null;
 
     yield* sql`
       UPDATE factory_ideation_sessions
@@ -560,29 +613,36 @@ const make = Effect.gen(function* () {
         yolo_built = ${nextBuilt},
         owner_wait_started_at_ms = ${nextOwnerWait},
         update_wait_started_at_ms = ${nextUpdateWait},
-        updated_at_ms = ${resolvedNowMs}
+        updated_at_ms = MAX(updated_at_ms + 1, ${resolvedNowMs})
       WHERE session_id = ${sessionId}
     `.pipe(Effect.mapError(mapSqlError));
 
     const updatedState = toSessionState(yield* loadSession(sessionId));
     yield* syncExecutionLedgerModes(updatedState, resolvedNowMs);
     return updatedState;
-  });
+  }, atomic);
 
   const setYeet: YoloYeetModeService["Service"]["setYeet"] = Effect.fn(
     "YoloYeetModeService.setYeet",
   )(function* (sessionId, on, actorId, nowMs) {
     const resolvedNowMs = nowMs ?? (yield* Clock.currentTimeMillis);
-    if (actorId.trim().length === 0) {
+    if (actorId.trim().length === 0 || typeof on !== "boolean") {
       return yield* new YoloYeetError({
         reason: "invalid_input",
-        message: "actorId must be non-empty.",
+        message: "Provide an actor and an explicit on or off value.",
       });
     }
     const row = yield* loadSession(sessionId);
+    yield* requireSteering(row, actorId);
     const nextEnabled = on ? 1 : 0;
     // Sticky yeet_built: turning YEET on during a build stage permanently records provenance;
     // turning YEET off NEVER erases yeet_built!
+    if (actorId !== row.owner_actor_id) {
+      return yield* new YoloYeetError({
+        reason: "not_permitted",
+        message: "Only the session owner can change YEET.",
+      });
+    }
     const nextBuilt = on && BUILD_PROVENANCE_STAGES.has(row.stage) ? 1 : row.yeet_built;
 
     yield* sql`
@@ -590,14 +650,14 @@ const make = Effect.gen(function* () {
       SET
         yeet_enabled = ${nextEnabled},
         yeet_built = ${nextBuilt},
-        updated_at_ms = ${resolvedNowMs}
+        updated_at_ms = MAX(updated_at_ms + 1, ${resolvedNowMs})
       WHERE session_id = ${sessionId}
     `.pipe(Effect.mapError(mapSqlError));
 
     const updatedState = toSessionState(yield* loadSession(sessionId));
     yield* syncExecutionLedgerModes(updatedState, resolvedNowMs);
     return updatedState;
-  });
+  }, atomic);
 
   const markBuildProvenance: YoloYeetModeService["Service"]["markBuildProvenance"] = Effect.fn(
     "YoloYeetModeService.markBuildProvenance",
@@ -619,7 +679,7 @@ const make = Effect.gen(function* () {
     const updatedState = toSessionState(yield* loadSession(sessionId));
     yield* syncExecutionLedgerModes(updatedState, resolvedNowMs);
     return updatedState;
-  });
+  }, atomic);
 
   const applyYoloYeetAutoAnswers: YoloYeetModeService["Service"]["applyYoloYeetAutoAnswers"] =
     Effect.fn("YoloYeetModeService.applyYoloYeetAutoAnswers")(function* (sessionId, nowMs) {
@@ -647,9 +707,13 @@ const make = Effect.gen(function* () {
         SELECT
           question_id, session_id, stage, text, audience, owner_decides, is_setup,
           recommended, status, answer_text, answered_by, answered_role, answered_by_mode,
-          answer_seq
+          answer_seq, updated_at_ms
         FROM factory_ideation_questions
         WHERE session_id = ${sessionId} AND status = 'open'
+          AND lower(question_id) NOT GLOB 'edit-*'
+          AND lower(question_id) NOT GLOB 'visible-web-[0-9]*'
+          AND lower(question_id) NOT GLOB 'visible-ios-[0-9]*'
+          AND lower(question_id) NOT GLOB 'visible-android-[0-9]*'
         ORDER BY created_at_ms ASC, question_id ASC
       `.pipe(Effect.mapError(mapSqlError));
 
@@ -698,11 +762,9 @@ const make = Effect.gen(function* () {
       // 2. YOLO mode: technical questions, routine product questions, owner-wait product questions,
       // open engineer notes, and revised build drafts after UPDATE_WAIT_MS.
       if (yoloOn) {
-        // 2a. Open engineer questions (skipping criteria edit-* fingerprints and Setup without recommendation)
         for (const q of openQuestions) {
           if (answeredInThisPass.has(q.question_id)) continue;
-          if (q.audience !== "engineer") continue;
-          if (q.question_id.toLowerCase().startsWith("edit-")) continue;
+          if (q.audience !== "engineer" || q.owner_decides === 1) continue;
 
           const rec = (q.recommended ?? "").trim();
           if (rec.length > 0) {
@@ -732,19 +794,23 @@ const make = Effect.gen(function* () {
             q.owner_decides === 1 &&
             (q.recommended ?? "").trim().length > 0,
         );
-        if (waitingOwnerQuestions.length === 0) {
-          nextOwnerWait = null;
-        } else if (nextOwnerWait === null) {
-          nextOwnerWait = nowMs;
-        } else if (nowMs - nextOwnerWait >= OWNER_WAIT_MS) {
-          for (const q of waitingOwnerQuestions) {
-            const rec = (q.recommended ?? "").trim();
-            yield* persistAutoAnswer(q, rec, FACTORY_YEET_ACTOR, "pm", "wait");
+        const waitStart = nextOwnerWait ?? nowMs;
+        nextOwnerWait = null;
+        for (const q of waitingOwnerQuestions) {
+          const eligibleFrom = Math.max(waitStart, q.updated_at_ms);
+          if (nowMs - eligibleFrom < OWNER_WAIT_MS) {
+            nextOwnerWait = Math.min(nextOwnerWait ?? eligibleFrom, eligibleFrom);
+            continue;
           }
-          nextOwnerWait = null;
+          yield* persistAutoAnswer(
+            q,
+            (q.recommended ?? "").trim(),
+            FACTORY_YEET_ACTOR,
+            "pm",
+            "wait",
+          );
         }
 
-        // 2d. Auto-accept open engineer notes in YOLO mode
         const openNotes = yield* sql<EngineerNoteRow>`
           SELECT note_id, text, status
           FROM factory_ideation_engineer_notes
@@ -760,7 +826,7 @@ const make = Effect.gen(function* () {
               accepted_by = ${FACTORY_YOLO_ACTOR},
               accepted_by_mode = 'yolo',
               accepted_at_ms = ${nowMs}
-            WHERE note_id = ${note.note_id} AND status = 'open'
+            WHERE session_id = ${sessionId} AND note_id = ${note.note_id} AND status = 'open'
           `.pipe(Effect.mapError(mapSqlError));
           acceptedNoteIds.push(note.note_id);
         }
@@ -768,17 +834,14 @@ const make = Effect.gen(function* () {
         // 2e. Auto-accept revised build drafts after UPDATE_WAIT_MS (300s) in `revise` stage
         if (session.stage === "revise") {
           const latestRevised = yield* sql<VersionRow>`
-            SELECT version_id, version_number, accepted_at_ms
+            SELECT version_id, version_number, accepted_at_ms, created_at_ms
             FROM factory_ideation_versions
-            WHERE session_id = ${sessionId} AND stage = 'revise'
-            ORDER BY version_number DESC
-            LIMIT 1
+            WHERE session_id = ${sessionId} AND stage = 'revise' AND version_number = ${session.current_version}
           `.pipe(Effect.mapError(mapSqlError));
           const draft = latestRevised[0];
           if (draft !== undefined && draft.accepted_at_ms === null) {
-            if (nextUpdateWait === null) {
-              nextUpdateWait = nowMs;
-            } else if (nowMs - nextUpdateWait >= UPDATE_WAIT_MS) {
+            nextUpdateWait = Math.max(nextUpdateWait ?? nowMs, draft.created_at_ms);
+            if (nowMs - nextUpdateWait >= UPDATE_WAIT_MS) {
               yield* sql`
                 UPDATE factory_ideation_versions
                 SET
@@ -790,6 +853,7 @@ const make = Effect.gen(function* () {
                 UPDATE factory_ideation_sessions
                 SET
                   stage = 'spec_review',
+                  current_version = 0,
                   yolo_built = 1,
                   update_wait_started_at_ms = NULL,
                   updated_at_ms = ${nowMs}
@@ -841,7 +905,7 @@ const make = Effect.gen(function* () {
         ownerWaitStartedAtMs: nextOwnerWait,
         updateWaitStartedAtMs: nextUpdateWait,
       };
-    });
+    }, atomic);
 
   const applyCarryAnswers: YoloYeetModeService["Service"]["applyCarryAnswers"] = Effect.fn(
     "YoloYeetModeService.applyCarryAnswers",
@@ -855,11 +919,12 @@ const make = Effect.gen(function* () {
       });
     }
 
+    yield* requireSteering(session, actorId);
     const openProductQuestions = yield* sql<QuestionRow>`
       SELECT
         question_id, session_id, stage, text, audience, owner_decides, is_setup,
         recommended, status, answer_text, answered_by, answered_role, answered_by_mode,
-        answer_seq
+        answer_seq, updated_at_ms
       FROM factory_ideation_questions
       WHERE session_id = ${sessionId} AND status = 'open' AND audience = 'product'
       ORDER BY created_at_ms ASC, question_id ASC
@@ -899,7 +964,7 @@ const make = Effect.gen(function* () {
     }
 
     return carried;
-  });
+  }, atomic);
 
   const overrideAnswer: YoloYeetModeService["Service"]["overrideAnswer"] = Effect.fn(
     "YoloYeetModeService.overrideAnswer",
@@ -919,7 +984,7 @@ const make = Effect.gen(function* () {
       SELECT
         question_id, session_id, stage, text, audience, owner_decides, is_setup,
         recommended, status, answer_text, answered_by, answered_role, answered_by_mode,
-        answer_seq
+        answer_seq, updated_at_ms
       FROM factory_ideation_questions
       WHERE session_id = ${input.sessionId}
     `.pipe(Effect.mapError(mapSqlError));
@@ -932,24 +997,29 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const isOwner = input.actorId === session.owner_actor_id || input.actorRole === "owner";
-    const isEngineerOrOwner = isOwner || input.actorRole === "engineer" || input.actorRole === "pm";
+    if (question.status !== "answered" || question.answered_by_mode === null) {
+      return yield* new YoloYeetError({
+        reason: "not_overridable",
+        message: "Only automated answers can be overridden. Refresh the questions.",
+      });
+    }
+    const isOwner = input.actorId === session.owner_actor_id;
+    const isEngineerOrOwner =
+      isOwner || (input.actorRole === "engineer" && input.actorId.trim().length > 0);
 
-    // Strict override authorization:
-    // - Product / YEET / routine / wait / carry answers: OWNER ONLY!
-    // - Technical / YOLO answers: engineers or owner!
-    const isYeetFamily =
+    const ownerOnly =
+      question.owner_decides === 1 ||
       question.audience === "product" ||
       question.answered_by_mode === "yeet" ||
       question.answered_by_mode === "routine" ||
       question.answered_by_mode === "wait" ||
       question.answered_by_mode === "carry";
 
-    if (isYeetFamily) {
+    if (ownerOnly) {
       if (!isOwner) {
         return yield* new YoloYeetError({
           reason: "not_permitted",
-          message: `Only the owning PM can override product/YEET question "${question.question_id}".`,
+          message: `Only the request owner can override question "${question.question_id}".`,
         });
       }
     } else if (!isEngineerOrOwner) {
@@ -959,6 +1029,7 @@ const make = Effect.gen(function* () {
       });
     }
 
+    yield* requireSteering(session, input.actorId, true);
     const nextSeq = question.answer_seq + 1;
     yield* sql`
       UPDATE factory_ideation_questions
@@ -983,6 +1054,8 @@ const make = Effect.gen(function* () {
       UPDATE factory_ideation_sessions
       SET
         stage = ${nextStage},
+        current_version = CASE WHEN ${nextStage} = 'revise' THEN 0 ELSE current_version END,
+        owner_wait_started_at_ms = NULL,
         intent_revision = ${nextIntentRevision},
         update_wait_started_at_ms = NULL,
         updated_at_ms = ${nowMs}
@@ -1001,7 +1074,7 @@ const make = Effect.gen(function* () {
       newStage: nextStage,
       intentRevision: nextIntentRevision,
     };
-  });
+  }, atomic);
 
   const overrideAnswersFromMessage: YoloYeetModeService["Service"]["overrideAnswersFromMessage"] =
     Effect.fn("YoloYeetModeService.overrideAnswersFromMessage")(function* (input) {
@@ -1020,7 +1093,83 @@ const make = Effect.gen(function* () {
         results.push(res);
       }
       return results;
-    });
+    }, atomic);
+
+  // Git inspection runs outside the transaction. Recheck consent and revision before recording.
+  const recordClearance = Effect.fn("YoloYeetModeService.recordClearance")(function* (
+    original: SessionRow,
+    headSha: string,
+    diffHash: string,
+    decision: YoloSafeDecision,
+    nowMs: number,
+  ) {
+    const session = yield* loadSession(original.session_id);
+    if (
+      session.yolo_enabled !== 1 ||
+      session.updated_at_ms !== original.updated_at_ms ||
+      session.stage !== original.stage ||
+      session.intent_revision !== original.intent_revision ||
+      session.request_id !== original.request_id ||
+      session.project_id !== original.project_id ||
+      session.current_version !== original.current_version ||
+      !headSha.trim() ||
+      !diffHash.trim()
+    ) {
+      return {
+        cleared: false,
+        decision: {
+          ok: false,
+          note: "Clearance could not be confirmed. Request engineer review.",
+          paths: decision.paths,
+        },
+        recordedEntry: null,
+      };
+    }
+    const existing = parseSensitiveJson(session.yolo_sensitive_json);
+    const alreadyRecorded = existing.find((e) => e.sha === headSha && e.diffHash === diffHash);
+    if (alreadyRecorded) {
+      const recordedPaths = new Set(alreadyRecorded.paths);
+      if (
+        recordedPaths.size !== decision.paths.length ||
+        decision.paths.some((path) => !recordedPaths.has(path))
+      ) {
+        return {
+          cleared: false,
+          decision: {
+            ok: false,
+            note: "The recorded paths differ. Request engineer review.",
+            paths: decision.paths,
+          },
+          recordedEntry: null,
+        };
+      }
+      return { cleared: true, decision, recordedEntry: alreadyRecorded };
+    }
+    const entry: YoloClearedEntry = {
+      sha: headSha,
+      diffHash: diffHash,
+      paths: [...decision.paths],
+      by: "YOLO mode",
+    };
+    const updated = [...existing, entry];
+
+    yield* sql`
+        UPDATE factory_ideation_sessions
+        SET
+          yolo_built = 1,
+          yolo_sensitive_json = ${encodeUnknownJson(updated)},
+          updated_at_ms = ${nowMs}
+        WHERE session_id = ${session.session_id}
+      `.pipe(Effect.mapError(mapSqlError));
+
+    yield* syncExecutionLedgerModes(toSessionState(yield* loadSession(session.session_id)), nowMs);
+
+    return {
+      cleared: true,
+      decision,
+      recordedEntry: entry,
+    };
+  }, atomic);
 
   const evaluatePartialYoloClearance: YoloYeetModeService["Service"]["evaluatePartialYoloClearance"] =
     Effect.fn("YoloYeetModeService.evaluatePartialYoloClearance")(function* (input) {
@@ -1054,34 +1203,7 @@ const make = Effect.gen(function* () {
         };
       }
 
-      const existing = parseSensitiveJson(session.yolo_sensitive_json);
-      const alreadyRecorded = existing.some(
-        (e) => e.sha === input.headSha && e.diffHash === input.diffHash,
-      );
-      const entry: YoloClearedEntry = {
-        sha: input.headSha,
-        diffHash: input.diffHash,
-        paths: [...decision.paths],
-        by: "YOLO mode",
-      };
-      const updated = alreadyRecorded ? existing : [...existing, entry];
-
-      yield* sql`
-        UPDATE factory_ideation_sessions
-        SET
-          yolo_built = 1,
-          yolo_sensitive_json = ${encodeUnknownJson(updated)},
-          updated_at_ms = ${nowMs}
-        WHERE session_id = ${input.sessionId}
-      `.pipe(Effect.mapError(mapSqlError));
-
-      yield* syncExecutionLedgerModes(toSessionState(yield* loadSession(input.sessionId)), nowMs);
-
-      return {
-        cleared: true,
-        decision,
-        recordedEntry: entry,
-      };
+      return yield* recordClearance(session, input.headSha, input.diffHash, decision, nowMs);
     });
 
   const evaluatePartialYoloClearanceFromGit: YoloYeetModeService["Service"]["evaluatePartialYoloClearanceFromGit"] =
@@ -1116,34 +1238,13 @@ const make = Effect.gen(function* () {
         };
       }
 
-      const existing = parseSensitiveJson(session.yolo_sensitive_json);
-      const alreadyRecorded = existing.some(
-        (e) => e.sha === input.headSha && e.diffHash === gitCheck.diffHash,
+      return yield* recordClearance(
+        session,
+        input.headSha,
+        gitCheck.diffHash,
+        gitCheck.decision,
+        nowMs,
       );
-      const entry: YoloClearedEntry = {
-        sha: input.headSha,
-        diffHash: gitCheck.diffHash,
-        paths: [...gitCheck.decision.paths],
-        by: "YOLO mode",
-      };
-      const updated = alreadyRecorded ? existing : [...existing, entry];
-
-      yield* sql`
-        UPDATE factory_ideation_sessions
-        SET
-          yolo_built = 1,
-          yolo_sensitive_json = ${encodeUnknownJson(updated)},
-          updated_at_ms = ${nowMs}
-        WHERE session_id = ${input.sessionId}
-      `.pipe(Effect.mapError(mapSqlError));
-
-      yield* syncExecutionLedgerModes(toSessionState(yield* loadSession(input.sessionId)), nowMs);
-
-      return {
-        cleared: true,
-        decision: gitCheck.decision,
-        recordedEntry: entry,
-      };
     });
 
   return YoloYeetModeService.of({

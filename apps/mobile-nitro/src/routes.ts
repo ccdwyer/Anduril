@@ -3,6 +3,7 @@ import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/sta
 import type {
   AssetResource,
   EnvironmentId,
+  FactoryRequestId,
   ProjectId,
   PullRequestActor,
   PullRequestListEntry,
@@ -279,6 +280,18 @@ export type DetailRoutes = AddProjectRoutes & {
   };
   /** Standalone Workflows runs list across connected environments. */
   Workflows: undefined;
+  /** Factory requests on one environment, those waiting on people first; one project or all. */
+  FactoryInbox: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId?: ProjectId;
+  };
+  /** One Factory request: its decision cards and the chat that holds its evidence. */
+  FactoryRequest: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly requestId: FactoryRequestId;
+    readonly title: string;
+  };
   /** apps/mobile's WorkflowRun: one workflow run; `title` names it until the run loads. */
   WorkflowRun: {
     readonly environmentId: EnvironmentId;

@@ -115,6 +115,7 @@ it.effect("refuses a client's stock Send to every thread of a running factory re
     for (const target of ["root", "child", "idle-child"]) {
       for (const type of [
         "message.dispatch",
+        "queue.resume",
         "queued-run.edit",
         "queued-run.start",
         "queued-message.promote-to-steer",
@@ -134,6 +135,86 @@ it.effect("refuses a client's stock Send to every thread of a running factory re
     ).pipe(Effect.flip);
     assert.equal(refusal.detail, FactoryStockSendGate.STOCK_SEND_REFUSED);
   }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect.each(["running", "held", "frozen"] as const)(
+  "checks the parent of a client delegation on a %s request",
+  (state) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const gate = yield* FactoryStockSendGate.FactoryStockSendGate;
+      yield* thread("root");
+      yield* thread("stock");
+      yield* sql`INSERT INTO factory_stock_threads (thread_id, refused_at) VALUES ('stock', 0)`;
+      if (state === "running") yield* run("root", "running");
+      if (state === "held") yield* holdStep("root", "root");
+      if (state === "frozen")
+        yield* sql`INSERT INTO factory_steering_control_changes
+          (mode, previous_mode, set_by, role, set_at, reason)
+          VALUES ('freeze', 'open', 'owner', 'owner', '0', 'review')`;
+      const started: string[] = [];
+      const delegate = (parentThreadId: string) => {
+        const task = {
+          commandId: CommandId.make(`delegate:${parentThreadId}`),
+          type: "delegated_task.request",
+          parentThreadId,
+          task: "Review the preview",
+        };
+        return gate.guard(task, session)(Effect.sync(() => started.push(parentThreadId)));
+      };
+      yield* delegate("stock");
+      assert.isTrue(yield* Effect.isFailure(delegate("root")));
+      assert.deepEqual(started, ["stock"]);
+    }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect.each(["running", "held", "frozen"] as const)(
+  "admits only receipt replays that cannot launch work on a %s request",
+  (state) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* thread("root");
+      if (state === "running") yield* run("root", "queued");
+      if (state === "held") yield* holdStep("root", "root");
+      if (state === "frozen")
+        yield* sql`INSERT INTO factory_steering_control_changes
+          (mode, previous_mode, set_by, role, set_at, reason)
+          VALUES ('freeze', 'open', 'owner', 'owner', '0', 'review')`;
+      for (const type of [
+        "message.dispatch",
+        "queued-run.start",
+        "queue.resume",
+        "prepared-run.retry",
+      ]) {
+        const accepted = command(type, "root");
+        yield* sql`INSERT INTO orchestration_v2_command_receipts (
+          command_id, thread_id, command_type, accepted_at, result_sequence, status
+        ) VALUES (${accepted.commandId}, 'root', ${type}, '2026-12-06', 1, 'accepted')`;
+        assert.equal(yield* admits(accepted), type === "message.dispatch", type);
+      }
+    }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect.each(["pm", "builder", "child"])(
+  "blocks stock sends across the metered request while its %s is running",
+  (running) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* thread("pm");
+      yield* thread("builder");
+      yield* thread("child", { root: "builder" });
+      yield* thread("other");
+      yield* sql`INSERT INTO factory_thread_roles
+        (thread_id,role,request_key,root_thread_id,creation_path,written_by,written_at)
+        VALUES ('pm','builder','pm','pm','web/root','test',0),
+          ('builder','builder','pm','builder','server/root','test',0)`;
+      yield* run(running, "running");
+      for (const target of ["pm", "builder", "child"]) {
+        assert.isFalse(yield* admits(command("message.dispatch", target)), target);
+      }
+      assert.isTrue(yield* admits(command("message.dispatch", "other")));
+      assert.isTrue(yield* admits(command("run.interrupt", "builder")));
+    }).pipe(Effect.provide(layerWith())),
 );
 
 it.effect("keeps Stop, answers to the agent and queue cancels open", () =>
@@ -414,6 +495,7 @@ it.effect("refuses a stock Send to a held step until a person lifts the Stop, ru
       ) VALUES (${accepted.commandId}, 'quiet', 'message.dispatch', '2026-12-06', 1, 'accepted')
     `;
     assert.isTrue(yield* admits(accepted));
+    assert.isFalse(yield* admits({ ...accepted, type: "prepared-run.retry" }));
     // Another step of the request is not held, and Stop stays open on the held one.
     assert.isTrue(yield* admits(command("message.dispatch", "quiet-child")));
     assert.isTrue(yield* admits(command("run.interrupt", "quiet")));
@@ -421,4 +503,41 @@ it.effect("refuses a stock Send to a held step until a person lifts the Stop, ru
     yield* sql`UPDATE factory_steering_stop_holds SET state = 'released'`;
     assert.isTrue(yield* admits(retried));
   }).pipe(Effect.provide(layerWith())),
+);
+
+it.effect(
+  "freeze blocks new work on idle Factory threads without blocking stock threads or cancellation",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const gate = yield* FactoryStockSendGate.FactoryStockSendGate;
+      yield* thread("quiet");
+      yield* thread("stock");
+      yield* sql`INSERT INTO factory_stock_threads (thread_id, refused_at) VALUES ('stock', 0)`;
+      yield* sql`INSERT INTO factory_steering_control_changes
+      (mode, previous_mode, set_by, role, set_at, reason)
+      VALUES ('freeze', 'open', 'owner', 'owner', '0', 'review')`;
+      let dispatched = 0;
+      const dispatch = Effect.sync(() => dispatched++);
+      for (const type of [
+        "message.dispatch",
+        "queue.resume",
+        "queued-run.edit",
+        "queued-run.start",
+        "queued-message.promote-to-steer",
+        "prepared-run.retry",
+      ]) {
+        const result = yield* Effect.exit(gate.guard(command(type, "quiet"), session)(dispatch));
+        assert.isTrue(Exit.isFailure(result));
+      }
+      assert.equal(dispatched, 0);
+      assert.isTrue(yield* admits(command("run.interrupt", "quiet")));
+      assert.isTrue(yield* admits(command("queued-run.cancel", "quiet")));
+      assert.isTrue(yield* admits(command("message.dispatch", "stock")));
+      assert.isTrue(yield* admits(command("queue.resume", "stock")));
+      yield* sql`INSERT INTO factory_steering_control_changes
+      (mode, previous_mode, set_by, role, set_at, reason)
+      VALUES ('drain', 'freeze', 'owner', 'owner', '1', 'resume')`;
+      assert.isTrue(yield* admits(command("message.dispatch", "quiet")));
+    }).pipe(Effect.provide(layerWith())),
 );

@@ -2,6 +2,7 @@ import {
   CaptureSourceId,
   EnvironmentId,
   FactoryRunId,
+  FactoryRequestId,
   type LiveViewingFrameMeta,
   type LiveViewingProjectSetting,
   LiveViewingSessionId,
@@ -42,6 +43,9 @@ const queryState = vi.hoisted(() => {
     },
   };
 });
+
+const http = vi.hoisted(() => vi.fn<typeof import("./ui/liveViewingHttp").fetchLiveViewing>());
+vi.mock(import("./ui/liveViewingHttp"), () => ({ fetchLiveViewing: http }));
 
 const rpcMocks = vi.hoisted(() => ({
   setLiveViewingProjectEnabled: vi.fn(),
@@ -187,6 +191,22 @@ const resetState = () => {
 };
 
 describe("FactoryLiveViewingSlot (Wave 2 integration)", () => {
+  it("does not treat a chat ID as a run when correlation has not been established", async () => {
+    resetState();
+    await using screen = await render(
+      <FactoryLiveViewingSlot
+        environmentId={ENV_ID}
+        projectId={PROJECT_ID}
+        requestId={FactoryRequestId.make("root-chat")}
+        defaultOpen
+      />,
+    );
+    await expect
+      .element(screen.getByTestId("factory-live-viewing-body"))
+      .toHaveTextContent("No linked workflow run is available for this request.");
+    expect(queryState.settingQueryCalls).toBe(0);
+  });
+
   it("stays collapsed with zero RPC queries on mount and opens to LV-5 off-by-default state", async () => {
     resetState();
     await using screen = await render(
@@ -217,14 +237,28 @@ describe("FactoryLiveViewingSlot (Wave 2 integration)", () => {
   });
 
   it("toggles project enablement via live RPC and renders active viewer and LV-4 fallback panels", async () => {
-    class StubEventSource {
-      readonly close = vi.fn();
-      addEventListener() {}
-      removeEventListener() {}
-    }
-    const eventSourceSpy = vi
-      .spyOn(window, "EventSource")
-      .mockImplementation(StubEventSource as never);
+    const canvas = new OffscreenCanvas(SAMPLE_FRAME.width, SAMPLE_FRAME.height);
+    canvas.getContext("2d")?.fillRect(0, 0, 1280, 720);
+    const image = await canvas.convertToBlob({ type: "image/jpeg" });
+    const hash = await crypto.subtle.digest("SHA-256", await image.arrayBuffer());
+    const frame = {
+      ...SAMPLE_FRAME,
+      byteLength: NonNegativeInt.make(image.size),
+      contentSha256: Sha256Hex.make(
+        Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join(""),
+      ),
+    };
+    http.mockImplementation(async (_, path, init) => {
+      if (path.includes("/last-frame")) return new Response(image);
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    });
     try {
       resetState();
       queryState.settingData = {
@@ -236,7 +270,7 @@ describe("FactoryLiveViewingSlot (Wave 2 integration)", () => {
         },
       };
       queryState.sessionData = {
-        session: makeSession("active"),
+        session: makeSession("active", { lastFrame: frame }),
       };
 
       rpcMocks.setLiveViewingProjectEnabled.mockImplementation(async () => {
@@ -262,7 +296,7 @@ describe("FactoryLiveViewingSlot (Wave 2 integration)", () => {
           sessionId={SESSION_ID}
           actorRoles={["owner"]}
           activityEntries={SAMPLE_ACTIVITY}
-          baseUrl="http://127.0.0.1:4040"
+          nowMs={frame.receivedAtMs}
         />,
       );
 
@@ -287,11 +321,12 @@ describe("FactoryLiveViewingSlot (Wave 2 integration)", () => {
       await expect.element(screen.getByTestId("lv-activity-panel")).toBeVisible();
       expect(queryState.sessionQueryCalls).toBeGreaterThan(0);
 
+      await expect.element(screen.getByTestId("lv-live-frame-image")).toBeVisible();
       // Simulate stream drop into LV-4 disconnected_fallback and verify last timestamped frame + activity panel.
       queryState.sessionData = {
         session: makeSession("disconnected_fallback", {
           lastFrame: {
-            ...SAMPLE_FRAME,
+            ...frame,
             isFallbackFrame: true,
           },
         }),
@@ -307,7 +342,7 @@ describe("FactoryLiveViewingSlot (Wave 2 integration)", () => {
       await expect.element(screen.getByTestId("lv-activity-panel")).toBeVisible();
       await expect.element(screen.getByTestId("lv-activity-entry-slot-act-1")).toBeVisible();
     } finally {
-      eventSourceSpy.mockRestore();
+      http.mockReset();
     }
   });
 });

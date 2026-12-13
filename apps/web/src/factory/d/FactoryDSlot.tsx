@@ -13,7 +13,11 @@ export interface FactoryDSlotProps {
 
 function FactoryDSlotWithResolvedRoles(props: Omit<FactoryDSlotProps, "actorRoles">) {
   const { environmentId, projectId, defaultOpen } = props;
-  const resolvedRoles = useResolvedFactoryProjectRoles({ environmentId, projectId });
+  const resolvedRoles = useResolvedFactoryProjectRoles({
+    environmentId,
+    projectId,
+    forAuthoring: true,
+  });
 
   if (!isWorkflowAuthoringAdmin(resolvedRoles)) {
     return null;

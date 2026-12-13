@@ -28,7 +28,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../../config.ts";
 import { hasPendingMigrations, runMigrations } from "../../persistence/Migrations.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
-import { parseCanonicalWorkflow } from "../authoring/registry/CanonicalSerializer.ts";
+import {
+  canonicalDefinitionSha256,
+  parseCanonicalWorkflow,
+} from "../authoring/registry/CanonicalSerializer.ts";
 import * as B2Runtime from "../b2/B2Runtime.ts";
 import * as C1Runtime from "../c1/C1Runtime.ts";
 import * as C2Runtime from "../c2/C2Runtime.ts";
@@ -387,7 +390,10 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
         }>`
           SELECT migration_id, name FROM factory_authoring_sql_migrations ORDER BY migration_id ASC
         `;
-        assert.strictEqual(authoringLedger.length, 4);
+        assert.deepStrictEqual(
+          authoringLedger.map((row) => row.migration_id),
+          [1, 2, 3, 4, 5, 6],
+        );
 
         const interpreterLedger = yield* sql<{
           readonly migration_id: number;
@@ -395,7 +401,10 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
         }>`
           SELECT migration_id, name FROM factory_interpreter_sql_migrations ORDER BY migration_id ASC
         `;
-        assert.strictEqual(interpreterLedger.length, 2);
+        assert.deepStrictEqual(
+          interpreterLedger.map((row) => row.migration_id),
+          [1, 2, 3, 4, 5, 6],
+        );
 
         const tables = yield* sql<{ readonly name: string }>`
           SELECT name FROM sqlite_master
@@ -492,6 +501,16 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
           {
             projectId: PROJECT_A,
             draftId: saved.draft.draftId,
+            reviewedDryRunId: (yield* rpc.runDryRun(
+              {
+                projectId: saved.draft.projectId,
+                workflowId: saved.draft.workflowId,
+                draftId: saved.draft.draftId,
+                expectedDraftRevision: saved.draft.draftRevision,
+              },
+              ADMIN1_SESSION,
+            )).report.dryRunId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(saved.draft.definition),
             expectedBaseVersion: 0,
           },
           ADMIN1_SESSION,
@@ -662,6 +681,16 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
           {
             projectId: PROJECT_A,
             draftId: initialDraft.draft.draftId,
+            reviewedDryRunId: (yield* rpc.runDryRun(
+              {
+                projectId: initialDraft.draft.projectId,
+                workflowId: initialDraft.draft.workflowId,
+                draftId: initialDraft.draft.draftId,
+                expectedDraftRevision: initialDraft.draft.draftRevision,
+              },
+              ADMIN1_SESSION,
+            )).report.dryRunId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(initialDraft.draft.definition),
             expectedBaseVersion: 0,
           },
           ADMIN1_SESSION,
@@ -775,6 +804,16 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
           {
             projectId: PROJECT_A,
             draftId: d1.draft.draftId,
+            reviewedDryRunId: (yield* rpc.runDryRun(
+              {
+                projectId: d1.draft.projectId,
+                workflowId: d1.draft.workflowId,
+                draftId: d1.draft.draftId,
+                expectedDraftRevision: d1.draft.draftRevision,
+              },
+              ADMIN1_SESSION,
+            )).report.dryRunId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(d1.draft.definition),
             expectedBaseVersion: 0,
           },
           ADMIN1_SESSION,
@@ -822,6 +861,16 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
           {
             projectId: PROJECT_A,
             draftId: ownerDraft.draft.draftId,
+            reviewedDryRunId: (yield* rpc.runDryRun(
+              {
+                projectId: ownerDraft.draft.projectId,
+                workflowId: ownerDraft.draft.workflowId,
+                draftId: ownerDraft.draft.draftId,
+                expectedDraftRevision: ownerDraft.draft.draftRevision,
+              },
+              OWNER_SESSION,
+            )).report.dryRunId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(ownerDraft.draft.definition),
             expectedBaseVersion: 1,
           },
           OWNER_SESSION,
@@ -888,6 +937,16 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
           {
             projectId: PROJECT_A,
             draftId: d1.draft.draftId,
+            reviewedDryRunId: (yield* rpc.runDryRun(
+              {
+                projectId: d1.draft.projectId,
+                workflowId: d1.draft.workflowId,
+                draftId: d1.draft.draftId,
+                expectedDraftRevision: d1.draft.draftRevision,
+              },
+              ADMIN1_SESSION,
+            )).report.dryRunId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(d1.draft.definition),
             expectedBaseVersion: 0,
           },
           ADMIN1_SESSION,
@@ -949,6 +1008,16 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
           {
             projectId: PROJECT_A,
             draftId: d2.draft.draftId,
+            reviewedDryRunId: (yield* rpc.runDryRun(
+              {
+                projectId: d2.draft.projectId,
+                workflowId: d2.draft.workflowId,
+                draftId: d2.draft.draftId,
+                expectedDraftRevision: d2.draft.draftRevision,
+              },
+              OWNER_SESSION,
+            )).report.dryRunId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(d2.draft.definition),
             expectedBaseVersion: 1,
           },
           OWNER_SESSION,
@@ -977,6 +1046,7 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
           {
             projectId: PROJECT_A,
             workflowId: WF_ID,
+            expectedActiveVersion: 2,
             targetVersion: 1,
             reason: TrimmedNonEmptyString.make("Revert to gated v1 pipeline"),
           },

@@ -147,31 +147,6 @@ export const makeObserver = Effect.gen(function* () {
         : { kind: "late", reason: observation.reason }),
     } satisfies SteerObservation);
 
-  // Moves a tie on only from the state it expects, so each finding is reported once.
-  const advance = (uuid: string, from: ReadonlyArray<string>, to: string) =>
-    sql<Tie>`
-      UPDATE factory_steering_claude_ties SET state = ${to}
-      WHERE prompt_uuid = ${uuid} AND state IN ${sql.in(from)}
-      RETURNING prompt_uuid, command_id, delivery_id, provider_turn_id, state
-    `.pipe(Effect.map(([tie]) => tie));
-
-  const readOfferedTie = (uuid: string) =>
-    sql<Tie>`
-      SELECT prompt_uuid, command_id, delivery_id, provider_turn_id, state
-      FROM factory_steering_claude_ties
-      WHERE prompt_uuid = ${uuid} AND state = 'offered'
-    `.pipe(Effect.map(([tie]) => tie));
-
-  /** Moves this query's ties on, all at once. */
-  const advanceAll = (uuids: ReadonlySet<string>, from: ReadonlyArray<string>, to: string) =>
-    uuids.size === 0
-      ? Effect.succeed([] as ReadonlyArray<Tie>)
-      : sql<Tie>`
-          UPDATE factory_steering_claude_ties SET state = ${to}
-          WHERE prompt_uuid IN ${sql.in([...uuids])} AND state IN ${sql.in(from)}
-          RETURNING prompt_uuid, command_id, delivery_id, provider_turn_id, state
-        `;
-
   /** The factory hand-off a command names, if it is in flight to this thread and untied. */
   const inFlight = Effect.fn("ClaudeSteerObserver.inFlight")(function* (
     threadId: string,
@@ -282,6 +257,31 @@ export const makeObserver = Effect.gen(function* () {
     owner: object,
     session: ClaudeAdapterV2.ClaudeAgentSdkQuerySession,
   ): ClaudeAdapterV2.ClaudeAgentSdkQuerySession => {
+    // Moves a tie on only from the state it expects, so each finding is reported once.
+    const advance = (uuid: string, from: ReadonlyArray<string>, to: string) =>
+      sql<Tie>`
+      UPDATE factory_steering_claude_ties SET state = ${to}
+      WHERE thread_id = ${threadId} AND prompt_uuid = ${uuid} AND state IN ${sql.in(from)}
+      RETURNING prompt_uuid, command_id, delivery_id, provider_turn_id, state
+    `.pipe(Effect.map(([tie]) => tie));
+
+    const readOfferedTie = (uuid: string) =>
+      sql<Tie>`
+      SELECT prompt_uuid, command_id, delivery_id, provider_turn_id, state
+      FROM factory_steering_claude_ties
+      WHERE thread_id = ${threadId} AND prompt_uuid = ${uuid} AND state = 'offered'
+    `.pipe(Effect.map(([tie]) => tie));
+
+    /** Moves this query's ties on, all at once. */
+    const advanceAll = (uuids: ReadonlySet<string>, from: ReadonlyArray<string>, to: string) =>
+      uuids.size === 0
+        ? Effect.succeed([] as ReadonlyArray<Tie>)
+        : sql<Tie>`
+          UPDATE factory_steering_claude_ties SET state = ${to}
+          WHERE thread_id = ${threadId} AND prompt_uuid IN ${sql.in([...uuids])} AND state IN ${sql.in(from)}
+          RETURNING prompt_uuid, command_id, delivery_id, provider_turn_id, state
+        `;
+
     // Offers, frames and the session's end take turns, so no result lands between a turn check
     // and the tie it allows (Sol S2).
     const lock = Semaphore.makeUnsafe(1);
@@ -336,6 +336,30 @@ export const makeObserver = Effect.gen(function* () {
           ),
         );
 
+    // A persisted prompt can outlive its attempt. Check the original recipient at both
+    // boundaries, in the same statement that claims the prompt or accepts its echo.
+    const liveOriginal = (
+      commandId: string,
+      deliveryId: string,
+      providerTurnId: string,
+      phase: "offer" | "echo",
+    ) => sql`
+      SELECT c.command_id, c.delivery_id FROM factory_steering_commands c
+      JOIN factory_attempts a ON a.attempt_id = c.target_attempt_id
+      JOIN factory_turns t ON t.attempt_id = a.attempt_id AND t.turn_epoch = c.delivery_turn_epoch
+      WHERE c.command_id = ${commandId} AND c.delivery_id = ${deliveryId}
+        AND c.request_id = a.request_id AND c.step_id = a.step_id
+        AND a.step_id = ${`step:${threadId}`} AND a.active = 1
+        AND a.turn_open = 1 AND a.turn_epoch = t.turn_epoch
+        AND t.native_turn_ref = ${providerTurnId}
+        AND c.delivered_at IS NULL
+        AND (${phase} = 'echo' OR c.delivery_state IN ('routed', 'waiting_on_tool'))
+        AND NOT EXISTS (
+          SELECT 1 FROM factory_steering_turn_ends te
+          WHERE te.attempt_id = a.attempt_id AND te.turn_epoch = t.turn_epoch
+        )
+    `;
+
     const tie = Effect.fn("ClaudeSteerObserver.tie")(function* (
       uuid: string,
       handOff: {
@@ -345,6 +369,8 @@ export const makeObserver = Effect.gen(function* () {
       },
     ) {
       // Only a query that has itself echoed a prompt it sends anyway (Sol S9).
+      if ((yield* Ref.get(sessions.proven)).get(threadId)?.owner !== owner)
+        return "untied" as const;
       if (!turnOpen || held || !echoes) return "closed" as const;
       const nowUtc = yield* DateTime.now;
       const now = DateTime.formatIso(nowUtc);
@@ -359,9 +385,7 @@ export const makeObserver = Effect.gen(function* () {
         SELECT ${uuid}, ${threadId}, h.command_id, h.delivery_id, ${handOff.provider_turn_id},
           'offered', ${now}
         FROM (
-          SELECT c.command_id, c.delivery_id FROM factory_steering_commands c
-          WHERE c.command_id = ${handOff.commandId} AND c.delivery_id = ${handOff.delivery_id}
-            AND c.delivered_at IS NULL AND c.delivery_state IN ('routed', 'waiting_on_tool')
+          ${liveOriginal(handOff.commandId, handOff.delivery_id, handOff.provider_turn_id, "offer")}
           UNION ALL
           SELECT f.command_id, f.delivery_id
           FROM factory_steering_revision_followups f
@@ -547,22 +571,22 @@ export const makeObserver = Effect.gen(function* () {
             if (tied.has(uuid)) {
               const offeredTie = yield* readOfferedTie(uuid);
               if (offeredTie !== undefined) {
-                if (followUpRevisionOf(offeredTie.command_id, offeredTie.delivery_id) !== null) {
-                  const received = yield* receiveFollowUp(uuid, offeredTie);
-                  if (received !== undefined) {
-                    yield* report(received, { kind: "receipt" });
-                    continue;
-                  }
-                  // Invalidated after tie creation and before echo: reject rather than accept.
-                  const stale = yield* advance(uuid, ["offered"], "ran");
-                  if (stale !== undefined) yield* report(stale, { reason: "ran_after_turn" });
-                  continue;
-                }
-                const received = yield* advance(uuid, ["offered"], "received");
+                const received =
+                  followUpRevisionOf(offeredTie.command_id, offeredTie.delivery_id) !== null
+                    ? yield* receiveFollowUp(uuid, offeredTie)
+                    : yield* sql<Tie>`
+                    UPDATE factory_steering_claude_ties SET state = 'received'
+                    WHERE thread_id = ${threadId} AND prompt_uuid = ${uuid} AND state = 'offered'
+                      AND EXISTS (${liveOriginal(offeredTie.command_id, offeredTie.delivery_id, offeredTie.provider_turn_id, "echo")})
+                    RETURNING prompt_uuid, command_id, delivery_id, provider_turn_id, state
+                  `.pipe(Effect.map(([tie]) => tie));
                 if (received !== undefined) {
                   yield* report(received, { kind: "receipt" });
-                  continue;
+                } else {
+                  const stale = yield* advance(uuid, ["offered"], "ran");
+                  if (stale !== undefined) yield* report(stale, { reason: "ran_after_turn" });
                 }
+                continue;
               }
             }
             // Seen running after its turn ended, here or in a later query (condition 1).

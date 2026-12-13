@@ -1,4 +1,5 @@
 import {
+  type ArtifactId,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   FactoryEvidenceError,
@@ -14,14 +15,17 @@ import {
   type FactoryEvidenceListArtifactsResult,
   type FactoryEvidenceOpenWaiverDecisionInput,
   type FactoryEvidenceOpenWaiverDecisionResult,
+  ProjectId,
   type SteeringAuthorId,
+  type VerificationArtifact,
   type SteeringDecisionCard,
-  SteeringDecisionId,
+  waiverDecisionId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -29,11 +33,16 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { ArtifactStorePort, type ArtifactStoreError } from "../b2/ports/ArtifactStorePort.ts";
+import { isReadableProof } from "./artifacts/ReadableProof.ts";
 import type { B2RpcSession } from "../b2/ports/B2Gateways.ts";
 import { VerdictPort, type VerdictPortError } from "../b2/ports/VerdictPort.ts";
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
+import { hasGateRole } from "../roles/GatePolicy.ts";
+import { currentVerifiedPreview } from "../preview/CandidatePreviewTurn.ts";
 import * as SteeringDecisions from "../steering/SteeringDecisions.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
+import { criterionFailureReason } from "./verdicts/VerdictStore.ts";
 
 export type { FactoryEvidenceOpenWaiverDecisionInput, FactoryEvidenceOpenWaiverDecisionResult };
 
@@ -63,6 +72,15 @@ export class EvidenceRpc extends Context.Service<
     ) => Effect.Effect<FactoryEvidenceGrantExceptionResult, FactoryEvidenceError>;
   }
 >()("t3/factory/evidence/EvidenceRpc") {}
+
+// The RPC only needs to confirm the caller's access. Keep other viewers private.
+const forViewer = (
+  artifact: VerificationArtifact,
+  viewer: SteeringAuthorId,
+): VerificationArtifact => ({
+  ...artifact,
+  binding: { ...artifact.binding, viewers: [viewer] },
+});
 
 const mapArtifactError = (error: ArtifactStoreError): FactoryEvidenceError => {
   switch (error.reason) {
@@ -112,6 +130,7 @@ const make = Effect.gen(function* () {
   const decisions = yield* Effect.serviceOption(SteeringDecisions.SteeringDecisions);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const constructedCoordinator = yield* Effect.serviceOption(FactoryCoordinator.FactoryCoordinator);
+  const constructedLedger = yield* Effect.serviceOption(ExecutionLedgerStore);
   const constructedSql = yield* Effect.serviceOption(SqlClient.SqlClient);
 
   const resolveProjectRoles = () =>
@@ -268,7 +287,39 @@ const make = Effect.gen(function* () {
         input.runId === undefined ? undefined : { runId: input.runId },
       )
       .pipe(Effect.mapError(mapArtifactError));
-    return { artifacts: [...list] };
+    yield* requireRequestReadAccess(input.requestId, session, "read_artifact");
+    const listed = new Set<string>(list.map((artifact) => artifact.artifactId));
+    const unavailableArtifactIds: ArtifactId[] = [];
+    for (const artifact of list) {
+      const proof = yield* artifacts.readBytes(artifact.artifactId, viewer).pipe(Effect.result);
+      if (
+        proof._tag === "Failure" &&
+        (proof.failure.reason === "not_found" || proof.failure.reason === "sha256_mismatch")
+      )
+        unavailableArtifactIds.push(artifact.artifactId);
+    }
+    const expected = yield* resolveExpectedIntentRevision(input.requestId);
+    const report =
+      input.runId === undefined
+        ? Option.none()
+        : yield* verdicts
+            .evaluateRun({
+              requestId: input.requestId,
+              runId: input.runId,
+              ...(Option.isSome(expected) ? { expectedIntentRevision: expected.value } : {}),
+            })
+            .pipe(Effect.option);
+    return {
+      artifacts: list.map((artifact) => forViewer(artifact, viewer)),
+      ...(Option.isSome(report)
+        ? {
+            currentArtifactIds: [
+              ...new Set(report.value.verdicts.flatMap((record) => record.artifactIds)),
+            ].filter((id) => listed.has(id)),
+          }
+        : {}),
+      unavailableArtifactIds,
+    };
   });
 
   const getArtifact: EvidenceRpc["Service"]["getArtifact"] = Effect.fn("EvidenceRpc.getArtifact")(
@@ -285,7 +336,7 @@ const make = Effect.gen(function* () {
       }
       yield* requireRequestReadAccess(found.value.requestId, session, "read_artifact");
       return {
-        artifact: found.value,
+        artifact: forViewer(found.value, viewer),
         contentPath: TrimmedNonEmptyString.make(
           `/api/factory/evidence/${encodeURIComponent(found.value.artifactId)}/content`,
         ),
@@ -293,23 +344,159 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const matchesCurrentCandidate = Effect.fn("EvidenceRpc.matchesCurrentCandidate")(function* (
+    report: FactoryEvidenceGetRunReportResult,
+  ) {
+    const ledger = Option.getOrUndefined(
+      Option.orElse(yield* Effect.serviceOption(ExecutionLedgerStore), () => constructedLedger),
+    );
+    if (!ledger) return true;
+    const { requestId, runId, intentRevision } = report.acceptance;
+    const corr = Option.getOrUndefined(yield* ledger.getCorrelationByRequest(requestId));
+    if (!corr) return true;
+    if (!corr.pmThreadId) {
+      // Board and intake tickets have no release preview, but proof still binds to the latest build.
+      const latest = Option.getOrUndefined(
+        yield* ledger.getLatestCandidateManifest(corr.correlationId),
+      );
+      return (
+        !latest ||
+        latest.runId !== runId ||
+        report.verdicts.every(
+          (record) =>
+            record.attemptId === latest.attemptId &&
+            record.headRevision === latest.headSha &&
+            record.buildId === latest.buildId,
+        )
+      );
+    }
+    if (corr.interpretedRunId !== runId) return false;
+    const current = yield* currentVerifiedPreview(ledger, requestId);
+    if (!current || current.revision !== intentRevision || current.manifest.runId !== runId)
+      return false;
+    const { manifest } = current;
+    return report.verdicts.every(
+      (record) =>
+        record.attemptId === manifest.attemptId &&
+        record.headRevision === manifest.headSha &&
+        record.buildId === manifest.buildId,
+    );
+  });
+
   const getRunReport: EvidenceRpc["Service"]["getRunReport"] = Effect.fn(
     "EvidenceRpc.getRunReport",
   )(function* (input, session) {
     yield* requireRequestReadAccess(input.requestId, session, "read_request");
     const expectedRevOpt = yield* resolveExpectedIntentRevision(input.requestId);
-    const report = yield* verdicts
+    const evaluate = verdicts
       .evaluateRun({
         requestId: input.requestId,
         runId: input.runId,
         ...(Option.isSome(expectedRevOpt) ? { expectedIntentRevision: expectedRevOpt.value } : {}),
       })
       .pipe(Effect.mapError(mapVerdictError));
+    const report = yield* evaluate;
+    const visible = new Set<string>();
+    const unavailable = new Set<string>();
+    const hasArtifacts = report.verdicts.some((record) => record.artifactIds.length > 0);
+    if (hasArtifacts) {
+      const viewer = yield* requireViewer(session);
+      yield* requireRequestReadAccess(input.requestId, session, "read_artifact");
+      const list = yield* artifacts
+        .listByRequest(input.requestId, viewer, { runId: input.runId })
+        .pipe(Effect.mapError(mapArtifactError));
+      for (const artifact of list) visible.add(artifact.artifactId);
+      for (const record of report.verdicts) {
+        if (record.verdict === "blocked") continue;
+        for (const id of record.artifactIds) {
+          if (!visible.has(id)) continue;
+          const proof = yield* artifacts.readBytes(id, viewer).pipe(Effect.result);
+          if (proof._tag === "Failure" || !(yield* isReadableProof(proof.success))) {
+            visible.delete(id);
+            unavailable.add(id);
+            break;
+          }
+        }
+      }
+    }
+    // A retry can supersede a verdict without changing the request revision while blobs load.
+    const latest = hasArtifacts ? yield* evaluate : report;
+    const current = yield* resolveExpectedIntentRevision(input.requestId);
+    if (
+      Option.getOrUndefined(current) !== Option.getOrUndefined(expectedRevOpt) ||
+      !Equal.equals(latest, report)
+    ) {
+      return yield* new FactoryEvidenceError({
+        reason: "invalid_state",
+        message: `Request ${input.requestId} changed during proof verification.`,
+      });
+    }
+    const accounting = { ...report.accounting };
+    const blockingReasons = [...report.acceptance.blockingReasons];
+    const records = report.verdicts.map((record) => {
+      if (record.artifactIds.every((id) => visible.has(id))) return record;
+      const redacted = {
+        ...record,
+        headRevision: undefined,
+        buildId: undefined,
+        artifactIds: [],
+        expectedSummary: "",
+        observedSummary: "",
+      };
+      if (record.verdict === "pass") {
+        accounting.passed--;
+      } else if (record.verdict === "exception") {
+        accounting.excepted--;
+      } else if (
+        record.verdict === "fail" &&
+        record.artifactIds.some((id) => unavailable.has(id))
+      ) {
+        accounting.failed--;
+        const index = blockingReasons.indexOf(criterionFailureReason(record.criterionId));
+        if (index >= 0) blockingReasons.splice(index, 1);
+      } else {
+        return redacted;
+      }
+      accounting.blocked++;
+      blockingReasons.push(
+        `Criterion ${record.criterionId} blocked (missing_artifact): verification proof is unavailable.`,
+      );
+      return {
+        ...redacted,
+        verdict: "blocked" as const,
+        blockedCause: "missing_artifact" as const,
+      };
+    });
+    // Preserve the historical counts, but a retry in this run needs its own verified job.
+    if (
+      report.acceptance.accepted &&
+      accounting.blocked === 0 &&
+      !(yield* matchesCurrentCandidate(report).pipe(
+        Effect.mapError(
+          (error) => new FactoryEvidenceError({ reason: "store", message: error.message }),
+        ),
+      ))
+    ) {
+      blockingReasons.push(
+        "Only the latest verified build for the current request revision can be approved.",
+      );
+    }
+    yield* requireRequestReadAccess(
+      input.requestId,
+      session,
+      hasArtifacts ? "read_artifact" : "read_request",
+    );
     return {
       criteria: [...report.criteria],
-      verdicts: [...report.verdicts],
-      accounting: report.accounting,
-      acceptance: report.acceptance,
+      verdicts: records,
+      accounting,
+      acceptance: {
+        ...report.acceptance,
+        accepted:
+          report.acceptance.accepted && accounting.blocked === 0 && blockingReasons.length === 0,
+        accounting,
+        blockingReasons,
+      },
     };
   });
 
@@ -407,11 +594,12 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const { actor, expectedProjectId } = yield* resolveApproverAndProject(input.requestId, session);
+    const { actor, expectedProjectId, projectRoles } = yield* resolveApproverAndProject(
+      input.requestId,
+      session,
+    );
 
-    const criteria = yield* verdicts
-      .listCriteria(input.requestId)
-      .pipe(Effect.mapError(mapVerdictError));
+    const { criteria, verdicts: results } = yield* getRunReport(input, session);
     const criterion = criteria.find((item) => item.criterionId === input.criterionId);
     if (criterion === undefined) {
       return yield* new FactoryEvidenceError({
@@ -420,6 +608,13 @@ const make = Effect.gen(function* () {
       });
     }
 
+    const current = yield* resolveExpectedIntentRevision(input.requestId);
+    if (Option.isSome(current) && current.value !== criterion.intentRevision) {
+      return yield* new FactoryEvidenceError({
+        reason: "invalid_state",
+        message: "Refresh the request before opening a waiver for the current revision.",
+      });
+    }
     const resolvedProjectId =
       expectedProjectId ?? input.projectId ?? TrimmedNonEmptyString.make("project:default");
     if (resolvedProjectId === "factory") {
@@ -429,33 +624,55 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const decisionId = SteeringDecisionId.make(`waiver:${input.commandId}`);
+    if (input.verdictId === undefined) {
+      return yield* new FactoryEvidenceError({
+        reason: "invalid_state",
+        message:
+          "A waiver needs the failed or blocked check result it covers. Open it from that result.",
+      });
+    }
+    const result = results.find((item) => item.criterionId === input.criterionId);
+    if (result === undefined) {
+      return yield* new FactoryEvidenceError({
+        reason: "not_found",
+        message: `Run ${input.runId} has no result for this check, so there is nothing to waive.`,
+      });
+    }
+    if (result.verdictId !== input.verdictId || !result.valid) {
+      return yield* new FactoryEvidenceError({
+        reason: "invalid_state",
+        message: "Refresh the request before opening a waiver for the current revision.",
+      });
+    }
+    if (result.verdict !== "fail" && result.verdict !== "blocked") {
+      return yield* new FactoryEvidenceError({
+        reason: "invalid_state",
+        message: "Only a failed or blocked check can be waived.",
+      });
+    }
+
+    const decisionId = waiverDecisionId(input);
     const card: SteeringDecisionCard = {
       decisionId,
       requestId: input.requestId,
       projectId: resolvedProjectId,
       stepId: criterion.scopeStepIds[0],
       sourceThreadId: input.sourceThreadId ?? ThreadId.make(input.requestId),
-      title: input.title ?? TrimmedNonEmptyString.make(`Exception waiver for ${criterion.title}`),
+      title: TrimmedNonEmptyString.make(
+        `${input.title ?? "Exception waiver"} · ${criterion.title} (${criterion.criterionId}, run ${input.runId})`,
+      ),
       owner: actor,
       permittedActions: ["approve", "reject"],
+      ...(Option.isSome(projectRoles) ? { requiredRole: "gate_approver" as const } : {}),
       scopeStepIds: criterion.scopeStepIds,
+      // The waived result names the build; the client's head and build are never trusted.
       binding: {
         intentRevision: criterion.intentRevision,
-        headRevision:
-          input.headRevision !== undefined &&
-          input.headRevision !== null &&
-          input.headRevision.trim().length > 0
-            ? TrimmedNonEmptyString.make(input.headRevision.trim())
-            : null,
-        build:
-          input.build !== undefined && input.build !== null && input.build.trim().length > 0
-            ? TrimmedNonEmptyString.make(input.build.trim())
-            : null,
+        headRevision: result.headRevision ? TrimmedNonEmptyString.make(result.headRevision) : null,
+        build: result.buildId ? TrimmedNonEmptyString.make(result.buildId) : null,
       },
       supersedes: null,
     };
-
     const opened = yield* decisions.value.open(card).pipe(
       Effect.mapError(
         (error) =>
@@ -497,7 +714,7 @@ const make = Effect.gen(function* () {
 
     // S1-09: Deterministic commandId-derived waiver decision ID; require a pre-approved
     // decision record bound to a real project (never self-open & self-approve in one call).
-    const decisionId = SteeringDecisionId.make(`waiver:${input.commandId}`);
+    const decisionId = waiverDecisionId(input);
     const existingDecisionOpt = yield* decisions.value.get(decisionId).pipe(
       Effect.mapError(
         (error) =>
@@ -513,9 +730,27 @@ const make = Effect.gen(function* () {
         message: `Exception waiver requires a pre-approved SteeringDecision record (${decisionId}); single-call self-approval is not permitted.`,
       });
     }
+    const current = yield* resolveExpectedIntentRevision(input.requestId);
     const existingDecision = existingDecisionOpt.value;
     let deciderAllowed: boolean;
     if (Option.isSome(projectRoles)) {
+      const decider = existingDecision.decide?.actor as SteeringAuthorId | undefined;
+      const strongEnough =
+        decider !== undefined &&
+        expectedProjectId !== null &&
+        (yield* hasGateRole(
+          projectRoles.value,
+          ProjectId.make(expectedProjectId),
+          decider,
+          "gate_approver",
+        ).pipe(Effect.orElseSucceed(() => false)));
+      if (existingDecision.action === "approve" && !strongEnough) {
+        return yield* new FactoryEvidenceError({
+          reason: "not_permitted",
+          message:
+            "This waiver was approved without gate approval rights, so it cannot be granted. Ask someone with gate approval rights to approve a new waiver.",
+        });
+      }
       deciderAllowed =
         existingDecision.decide !== null
           ? yield* projectRoles.value
@@ -539,6 +774,7 @@ const make = Effect.gen(function* () {
     }
 
     if (
+      (Option.isSome(current) && current.value !== criterion.intentRevision) ||
       existingDecision.card.requestId !== input.requestId ||
       existingDecision.card.projectId === "factory" ||
       (expectedProjectId !== null && existingDecision.card.projectId !== expectedProjectId) ||

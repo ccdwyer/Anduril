@@ -1,29 +1,43 @@
-import { RegistryContext } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  chatReleaseDecisionId,
   CommandId,
+  type CriterionId,
+  waiverCommandId,
   type EnvironmentId,
+  type FactoryEvidenceGetRunReportResult,
   type FactoryRequestId,
-  type FactoryRunId,
+  FactoryRunId,
+  FactorySnapshotError,
+  isChatReleaseDecisionId,
   type PreviewCardId,
   type ProjectId,
   type ThreadId,
   TrimmedNonEmptyString,
   type VerificationArtifact,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { useContext } from "react";
+import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 
-import { useComposerDraftStore } from "../../composerDraftStore";
+import { Button } from "../../components/ui/button";
+import { clientHostEnvironmentAtom } from "../../state/clientHostEnvironment";
+import { readComposerDraftPrompt, useComposerDraftStore } from "../../composerDraftStore";
 import { randomUUID } from "../../lib/utils";
-import { useEnvironmentQuery } from "../../state/query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { DecisionRecordDrawer, type DecisionActionDraft } from "../decisions/DecisionRecordDrawer";
 import { decideFactoryDecision, factoryDecisionEnvironment } from "../decisions/decisionRpc";
+import { factoryRolesEnvironment } from "../fleet/fleetRpc";
+import { factoryExecutionEnvironment } from "../execution/executionRpc";
+import { CandidateReview } from "../execution/CandidateReview";
 import { AmbientSnapshotsStrip } from "../evidence/AmbientSnapshotsStrip";
 import {
   factoryEvidenceEnvironment,
   factorySnapshotEnvironment,
   grantEvidenceException,
+  openEvidenceWaiver,
   setSnapshotProjectConfig,
 } from "../evidence/evidenceRpc";
 import { VerdictSummaryTable, type GrantExceptionDraft } from "../evidence/VerdictSummaryTable";
@@ -32,15 +46,107 @@ import type { FactoryComposerConnection } from "../steering/FactoryComposerSlot"
 import { PreviewCardList, type PreviewRevisionContext } from "./PreviewCardList";
 import { factoryPreviewEnvironment, reconcileFactoryPreview } from "./previewRpc";
 
+const isSnapshotError = Schema.is(FactorySnapshotError);
+
+function checkReportedProof(
+  report: FactoryEvidenceGetRunReportResult,
+  artifacts: ReadonlyArray<VerificationArtifact> | undefined,
+) {
+  // The artifact list can return a newer invalidation than the server-checked report.
+  const proofById =
+    artifacts && new Map(artifacts.map((artifact) => [artifact.artifactId, artifact]));
+  let changed = false;
+  const verdicts = report.verdicts.map((record) => {
+    if (record.verdict === "blocked") return record;
+    let blockedCause = record.blockedCause;
+    if (!record.valid || record.invalidatedAtMs !== null) blockedCause = "invalidated";
+    else if (!record.executed && record.verdict !== "exception") blockedCause = "no_check_executed";
+    else if (
+      (!record.artifactIds.length && record.verdict !== "exception") ||
+      (proofById &&
+        record.artifactIds.some((id) => {
+          const proof = proofById.get(id);
+          return (
+            !proof?.valid ||
+            proof.invalidatedAtMs !== null ||
+            proof.requestId !== record.requestId ||
+            proof.runId !== record.runId ||
+            proof.binding.intentRevision !== record.intentRevision ||
+            proof.binding.attemptId !== record.attemptId ||
+            proof.binding.criterionId !== record.criterionId ||
+            proof.binding.headRevision !== record.headRevision ||
+            proof.binding.buildId !== record.buildId
+          );
+        }))
+    )
+      blockedCause = "missing_artifact";
+    if (!blockedCause) return record;
+    changed = true;
+    return { ...record, verdict: "blocked" as const, blockedCause, observedSummary: "" };
+  });
+  if (!changed) return report;
+  const accounting = {
+    ...report.accounting,
+    passed: verdicts.filter((record) => record.verdict === "pass").length,
+    failed: verdicts.filter((record) => record.verdict === "fail").length,
+    excepted: verdicts.filter((record) => record.verdict === "exception").length,
+    executed: verdicts.filter(
+      (record) => record.valid && record.invalidatedAtMs === null && record.executed,
+    ).length,
+    blocked: Math.max(
+      report.accounting.blocked,
+      verdicts.filter((record) => record.verdict === "blocked").length,
+    ),
+  };
+  return { ...report, verdicts, accounting };
+}
+
+function matchesAcceptedChecks({
+  criteria,
+  verdicts,
+  acceptance,
+  accounting,
+}: FactoryEvidenceGetRunReportResult) {
+  const reviewed = new Set(verdicts.map((record) => record.criterionId));
+  const passed = verdicts.filter((record) => record.verdict === "pass").length;
+  const executed = verdicts.filter((record) => record.executed).length;
+  return (
+    acceptance.blockingReasons.length === 0 &&
+    reviewed.size > 0 &&
+    reviewed.size === verdicts.length &&
+    reviewed.size === criteria.length &&
+    criteria.every(
+      (criterion) =>
+        criterion.requestId === acceptance.requestId &&
+        criterion.intentRevision === acceptance.intentRevision &&
+        reviewed.delete(criterion.criterionId),
+    ) &&
+    [accounting, acceptance.accounting ?? accounting].every(
+      (counts) =>
+        counts.total === verdicts.length &&
+        counts.failed === 0 &&
+        counts.blocked === 0 &&
+        counts.executed === executed &&
+        counts.passed === passed &&
+        counts.excepted === verdicts.length - passed,
+    )
+  );
+}
+
 export interface FactoryB2PanelsProps {
   readonly environmentId: EnvironmentId;
   readonly requestId: FactoryRequestId;
   readonly activeThreadId: ThreadId;
   readonly composerConnection: FactoryComposerConnection | "checking" | null;
+  readonly reviewOpen?: boolean;
   readonly runId?: FactoryRunId | null;
   readonly projectId?: ProjectId | null;
-  readonly onRequestRevision?: (context: PreviewRevisionContext) => void;
-  readonly onAnnotateScreenshot?: (artifact: VerificationArtifact) => void;
+  readonly onRequestRevision?: (context: PreviewRevisionContext, prefix: string) => void;
+  readonly renderScreenshotAnnotator?: (
+    artifact: VerificationArtifact,
+    userId: string,
+    onClose: () => void,
+  ) => ReactNode;
 }
 
 /**
@@ -60,11 +166,18 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     runId = null,
     projectId = null,
     onRequestRevision,
-    onAnnotateScreenshot,
+    renderScreenshotAnnotator,
   } = props;
 
   const setPrompt = useComposerDraftStore((state) => state.setPrompt);
+  const revisionContext = useRef<{ key: string; prefix: string } | null>(null);
+  const waiverRequests = useRef(new Map<string, CommandId>());
+  const lastDecision = useRef<{ key: string; commandId: CommandId } | null>(null);
 
+  const localHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
+  const reconcileAllowed = useAtomValue(
+    factoryPreviewEnvironment.reconcile.permissionAtom(environmentId),
+  );
   const previewsQuery = useEnvironmentQuery(
     factoryPreviewEnvironment.listByRequest({
       environmentId,
@@ -72,18 +185,56 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     }),
   );
 
+  const currentReview = props.reviewOpen && projectId !== null;
+  const runs = useEnvironmentQuery(
+    currentReview
+      ? factoryExecutionEnvironment.getCorrelation({ environmentId, input: { requestId } })
+      : null,
+  );
+  const correlation = runs.error ? null : runs.data?.correlation;
+  const matchesRequest =
+    correlation?.requestId === requestId && correlation.projectId === projectId;
+  const candidates = useEnvironmentQuery(
+    matchesRequest
+      ? factoryExecutionEnvironment.getCandidateManifest({
+          environmentId,
+          input: { correlationId: correlation.correlationId },
+        })
+      : null,
+  );
+  const candidate = candidates.error ? null : candidates.data?.manifest;
+  const selectedRun =
+    runId ??
+    (matchesRequest && correlation.interpretedRunId
+      ? FactoryRunId.make(correlation.interpretedRunId)
+      : null);
+  const awaitingRun = currentReview && selectedRun === null;
   const artifactsQuery = useEnvironmentQuery(
-    factoryEvidenceEnvironment.listArtifacts({
-      environmentId,
-      input: runId === null ? { requestId } : { requestId, runId },
-    }),
+    awaitingRun
+      ? null
+      : factoryEvidenceEnvironment.listArtifacts({
+          environmentId,
+          input: selectedRun === null ? { requestId } : { requestId, runId: selectedRun },
+        }),
   );
 
+  const cards =
+    previewsQuery.error || awaitingRun
+      ? []
+      : (previewsQuery.data?.cards.filter(
+          (card) =>
+            card.requestId === requestId && (selectedRun === null || card.runId === selectedRun),
+        ) ?? []);
+  const artifacts =
+    artifactsQuery.error || awaitingRun
+      ? []
+      : (artifactsQuery.data?.artifacts.filter(
+          (artifact) =>
+            artifact.requestId === requestId &&
+            (selectedRun === null || artifact.runId === selectedRun),
+        ) ?? []);
   const effectiveRunId: FactoryRunId | null =
-    runId ??
-    previewsQuery.data?.cards[previewsQuery.data.cards.length - 1]?.runId ??
-    artifactsQuery.data?.artifacts[artifactsQuery.data.artifacts.length - 1]?.runId ??
-    null;
+    selectedRun ?? cards.at(-1)?.runId ?? artifacts.at(-1)?.runId ?? null;
 
   const reportQuery = useEnvironmentQuery(
     effectiveRunId === null
@@ -93,13 +244,43 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           input: { requestId, runId: effectiveRunId },
         }),
   );
+  const verificationJob = candidates.data?.verification;
+  const job = verificationJob?.status;
+  // A rerun can finish between polls, leaving only its cleared reason or detail as the change.
+  const proofKey =
+    candidate && verificationJob
+      ? JSON.stringify([
+          candidate.candidateId,
+          job,
+          verificationJob.reverify ?? null,
+          verificationJob.detail,
+        ])
+      : null;
+  const proofFetching = reportQuery.isPending || artifactsQuery.isPending;
+  const [proofRead, setProofRead] = useState<{ requested: string | null; read: string | null }>({
+    requested: null,
+    read: null,
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- No stream announces a finished verification, so proof is reread when the polled job changes.
+  useEffect(() => {
+    if (proofKey === null) return;
+    if (proofRead.requested !== proofKey) {
+      // oxlint-disable-next-line react/set-state-in-effect -- Records the reread this effect starts next.
+      setProofRead({ requested: proofKey, read: proofRead.read });
+      artifactsQuery.refresh();
+      reportQuery.refresh();
+    } else if (proofRead.read !== proofKey && !proofFetching)
+      setProofRead({ requested: proofKey, read: proofKey });
+  }, [proofKey, proofRead, proofFetching, artifactsQuery, reportQuery]);
+  const proofSettling = proofKey !== null && proofRead.read !== proofKey;
 
   const snapshotsQuery = useEnvironmentQuery(
     effectiveRunId === null
       ? null
       : factorySnapshotEnvironment.listByRun({
           environmentId,
-          input: { runId: effectiveRunId },
+          input:
+            projectId === null ? { runId: effectiveRunId } : { runId: effectiveRunId, projectId },
         }),
   );
 
@@ -110,14 +291,213 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     }),
   );
 
-  const cards = previewsQuery.data?.cards ?? [];
-  const artifacts = artifactsQuery.data?.artifacts ?? [];
-  const report = reportQuery.data ?? null;
-  const snapshots = snapshotsQuery.data ?? null;
-  const decisions = decisionsQuery.data?.decisions ?? [];
+  const actor = useEnvironmentQuery(
+    props.reviewOpen || snapshotsQuery.data || decisionsQuery.data?.decisions.length
+      ? factoryRolesEnvironment.whoami({ environmentId, input: {} })
+      : null,
+  );
+  const viewer = actor.error ? null : actor.data?.principal;
+  const principal = props.reviewOpen ? viewer : null;
+  const snapshotAllowed = useAtomValue(
+    factorySnapshotEnvironment.setProjectConfig.permissionAtom(environmentId),
+  );
+  const roles = projectId ? (principal?.rolesByProject[projectId] ?? []) : [];
+  const projectAccess = useEnvironmentQuery(
+    props.reviewOpen && projectId && principal?.actorId
+      ? factoryRolesEnvironment.listProjectMembers({
+          environmentId,
+          input: { projectId, readinessFor: principal.actorId },
+        })
+      : null,
+  );
+  const setup = projectAccess.error ? null : projectAccess.data?.readiness;
+  const permissions =
+    setup && setup.actorId === principal?.actorId && setup.projectId === projectId
+      ? (setup.actions ?? null)
+      : null;
+  const openAllowed = useAtomValue(
+    factoryExecutionEnvironment.openPr.permissionAtom(environmentId),
+  );
+  const operateAllowed = useAtomValue(
+    factoryExecutionEnvironment.deliverMergedPr.permissionAtom(environmentId),
+  );
+  const canApprove =
+    operateAllowed &&
+    permissions !== null &&
+    (projectAccess.data?.requestAccess?.approve ?? permissions.deliverPr) === "allowed" &&
+    // An org policy lets a global operator approve without a project role; requestAccess still gates it.
+    (principal?.globalOperator ||
+      roles.includes("pm") ||
+      roles.includes("gate_approver") ||
+      roles.includes("owner"));
+
+  const viewerRoles = projectId ? (viewer?.rolesByProject[projectId] ?? []) : [];
+  // "Read only" is a claim about this viewer, so it waits until the viewer is known.
+  const readOnlyNote = !viewer
+    ? null
+    : !props.reviewOpen &&
+        (viewer.globalOperator ||
+          viewerRoles.includes("owner") ||
+          viewerRoles.includes("pm") ||
+          viewerRoles.includes("gate_approver"))
+      ? gt`Open Review build to approve or reject this revision.`
+      : undefined;
+
+  const releaseOwner =
+    principal?.globalOperator ||
+    (roles.includes("owner") &&
+      projectAccess.data?.members?.some(
+        (member) =>
+          member.actorId === principal?.actorId &&
+          member.projectId === projectId &&
+          member.roles.includes("owner"),
+      ));
+
+  // Snapshots someone may not read are left out rather than offered for retry.
+  const snapshotsRefused =
+    isSnapshotError(snapshotsQuery.failure) && snapshotsQuery.failure.reason === "not_permitted";
+  const failedQueries = [
+    artifactsQuery,
+    reportQuery,
+    ...(snapshotsRefused ? [] : [snapshotsQuery]),
+    decisionsQuery,
+    actor,
+    projectAccess,
+  ].filter((query) => query.error);
+  const source =
+    !reportQuery.error &&
+    reportQuery.data?.acceptance.requestId === requestId &&
+    reportQuery.data.acceptance.runId === effectiveRunId
+      ? reportQuery.data
+      : null;
+  const recorded =
+    source &&
+    checkReportedProof(source, artifactsQuery.error ? [] : artifactsQuery.data?.artifacts);
+  const proofUnavailable = (
+    run: string,
+    revision: number,
+    head: string | null | undefined,
+    build: string | null | undefined,
+  ) =>
+    cards.some(
+      (card) =>
+        card.state === "blocked" &&
+        card.blockedReason === "proof_unavailable" &&
+        card.runId === run &&
+        card.intentRevision === revision &&
+        card.testedHead === head &&
+        card.buildId === build,
+    );
+  const proofAction = gt`Ask the project owner to check access to this build’s proof or run verification again.`;
+  const currentCandidate =
+    matchesRequest &&
+    correlation.interpretedRunId === effectiveRunId &&
+    !["cancelled", "failed", "timed_out", "budget_exceeded", "superseded"].includes(
+      correlation.status,
+    ) &&
+    candidate?.status === "committed" &&
+    candidate.correlationId === correlation.correlationId &&
+    candidate.requestId === requestId &&
+    candidate.projectId === projectId &&
+    candidate.runId === effectiveRunId;
+  const verifiedReport =
+    currentCandidate &&
+    correlation.intentRevision === recorded?.acceptance.intentRevision &&
+    candidates.data?.verification?.status === "verified" &&
+    recorded?.verdicts.every(
+      (record) =>
+        record.attemptId === candidate.attemptId &&
+        record.headRevision === candidate.headSha &&
+        record.buildId === candidate.buildId,
+    );
+  const proofWithdrawn =
+    recorded?.acceptance.accepted &&
+    ((currentReview && runs.error) ||
+      !matchesAcceptedChecks(recorded) ||
+      recorded.verdicts.some(
+        (record) =>
+          record.requestId !== requestId ||
+          record.runId !== effectiveRunId ||
+          record.intentRevision !== recorded.acceptance.intentRevision ||
+          !record.valid ||
+          record.invalidatedAtMs !== null ||
+          ((currentReview || record.verdict !== "exception") &&
+            (!record.executed || record.artifactIds.length === 0)) ||
+          (record.verdict !== "pass" && record.verdict !== "exception"),
+      ) ||
+      (correlation?.interpretedRunId && !verifiedReport) ||
+      recorded.verdicts.some((record) =>
+        proofUnavailable(record.runId, record.intentRevision, record.headRevision, record.buildId),
+      ));
+  const report = proofWithdrawn
+    ? {
+        ...recorded,
+        acceptance: {
+          ...recorded.acceptance,
+          accepted: false,
+          blockingReasons: [proofAction],
+        },
+      }
+    : recorded;
+  const acceptedBuild = (revision: number, head: string | null, build: string | null) =>
+    report?.acceptance.accepted === true &&
+    report.acceptance.requestId === requestId &&
+    report.acceptance.runId === effectiveRunId &&
+    report.acceptance.intentRevision === revision &&
+    report.verdicts.length > 0 &&
+    report.verdicts.every(
+      (record) =>
+        record.executed &&
+        record.artifactIds.length > 0 &&
+        record.headRevision === head &&
+        record.buildId === build,
+    );
+  const reviewedCards = cards.map((card) =>
+    card.state === "ready" &&
+    card.artifactKind !== "ios_simulator_build" &&
+    (card.runId !== effectiveRunId ||
+      !report?.criteria.some(({ platform }) =>
+        card.artifactKind === "web_preview" ? platform === "web" : platform === "ios",
+      ) ||
+      (currentReview &&
+        card.artifactKind === "web_preview" &&
+        card.stepId.startsWith("preview:") &&
+        (!verifiedReport || card.stepId !== `preview:${candidate?.candidateId}`)) ||
+      !acceptedBuild(card.intentRevision, card.testedHead, card.buildId))
+      ? {
+          ...card,
+          state: "blocked" as const,
+          previewUrl: null,
+          edgeDetail: gt`Refresh previews to confirm the destination, build and expiry before opening.`,
+        }
+      : card,
+  );
+  const batch = snapshotsQuery.error ? null : snapshotsQuery.data;
+  const snapshots =
+    batch &&
+    batch.usage.runId === effectiveRunId &&
+    (projectId === null || batch.config.projectId === projectId) &&
+    batch.snapshots.every((snapshot) => snapshot.requestId === requestId)
+      ? batch
+      : null;
+  const snapshotRoles = snapshots ? viewer?.rolesByProject[snapshots.config.projectId] : undefined;
+  const canManageCapture =
+    snapshotAllowed &&
+    (viewer?.globalOperator ||
+      snapshotRoles?.includes("owner") ||
+      snapshotRoles?.includes("operator"));
+  const decisions = decisionsQuery.error
+    ? []
+    : (decisionsQuery.data?.decisions.filter(
+        (decision) =>
+          decision.requestId === requestId &&
+          (projectId === null || decision.project === projectId),
+      ) ?? []);
 
   // Hide completely when no B2 data is present yet (keeps stock/B1 threads uncluttered).
   if (
+    !props.reviewOpen &&
+    failedQueries.length === 0 &&
     cards.length === 0 &&
     artifacts.length === 0 &&
     report === null &&
@@ -128,25 +508,104 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   }
 
   const handleRequestRevision = (context: PreviewRevisionContext) => {
-    if (onRequestRevision) {
-      onRequestRevision(context);
-      return;
-    }
     const target = scopeThreadRef(environmentId, activeThreadId);
     const prefix = `Revision for ${context.artifactKind} (${context.artifactIdentity}, head ${context.testedHead}, intent rev ${context.intentRevision}): `;
-    setPrompt(target, prefix);
+    const current = readComposerDraftPrompt(target);
+    if (current === null) return;
+    const key = scopedThreadKey(target);
+    const previous = revisionContext.current;
+    if (!current.startsWith(prefix)) {
+      const draft =
+        previous?.key === key && current.startsWith(previous.prefix)
+          ? current.slice(previous.prefix.length)
+          : current;
+      setPrompt(target, prefix + draft);
+      revisionContext.current = { key, prefix };
+    }
+    onRequestRevision?.(context, prefix);
   };
 
   const handleReconcile = async (cardId: PreviewCardId) => {
-    await reconcileFactoryPreview(registry, environmentId, { cardId }).finally(
+    const result = await reconcileFactoryPreview(registry, environmentId, { cardId }).finally(
       previewsQuery.refresh,
     );
+    if (!AsyncResult.isSuccess(result)) throw new Error("Preview reconciliation failed");
+  };
+
+  const waiverFor = (criterionId: CriterionId) => {
+    const record = source?.verdicts.find((item) => item.criterionId === criterionId);
+    if (
+      decisionsQuery.error ||
+      reportQuery.error ||
+      !decisionsQuery.data ||
+      !record ||
+      record.requestId !== requestId ||
+      record.runId !== effectiveRunId ||
+      record.intentRevision !== report?.acceptance.intentRevision ||
+      !record.valid ||
+      record.invalidatedAtMs !== null ||
+      (record.verdict !== "fail" && record.verdict !== "blocked") ||
+      record.headRevision === undefined ||
+      record.buildId === undefined
+    )
+      return { status: "unavailable" } as const;
+    let pending = false;
+    for (const decision of decisions) {
+      if (
+        decision.requestId !== requestId ||
+        (projectId && decision.project !== projectId) ||
+        decision.intentRevision !== record.intentRevision ||
+        decision.supersededBy !== null ||
+        decision.headRevision !== record.headRevision ||
+        decision.build !== record.buildId
+      )
+        continue;
+      const commandId = waiverCommandId(record, decision.decisionId);
+      if (!commandId) continue;
+      if (decision.state === "closed" && decision.action === "approve" && decision.approvalValid)
+        return { status: "approved", commandId, verdictId: record.verdictId } as const;
+      if (decision.state === "open") pending = true;
+    }
+    return pending ? ({ status: "pending" } as const) : ({ status: "request", record } as const);
+  };
+
+  const handleRequestWaiver = async (criterionId: CriterionId) => {
+    const target = waiverFor(criterionId);
+    if (target.status !== "request") return;
+    // An open may have committed even if its reply was lost. A rejected request can be renewed.
+    const key = JSON.stringify([
+      reviewerKey,
+      activeThreadId,
+      target.record.runId,
+      criterionId,
+      target.record.verdictId,
+    ]);
+    const previous = waiverRequests.current.get(key);
+    const commandId =
+      previous && !decisions.some((d) => waiverCommandId(target.record, d.decisionId) === previous)
+        ? previous
+        : CommandId.make(`request-waiver:${randomUUID()}`);
+    waiverRequests.current.set(key, commandId);
+    await openEvidenceWaiver(registry, environmentId, {
+      commandId,
+      verdictId: target.record.verdictId,
+      requestId,
+      criterionId,
+      sourceThreadId: activeThreadId,
+      runId: target.record.runId,
+      headRevision: target.record.headRevision ?? null,
+      build: target.record.buildId ?? null,
+      ...(projectId ? { projectId } : {}),
+    }).finally(decisionsQuery.refresh);
   };
 
   const handleGrantException = async (draft: GrantExceptionDraft) => {
-    if (effectiveRunId === null) return;
+    const target = waiverFor(draft.criterionId);
+    if (effectiveRunId === null || target.status !== "approved")
+      throw new Error("Approval unavailable");
     await grantEvidenceException(registry, environmentId, {
-      commandId: CommandId.make(`waiver:${randomUUID()}`),
+      commandId: target.commandId,
+      verdictId: target.verdictId,
       requestId,
       runId: effectiveRunId,
       criterionId: draft.criterionId,
@@ -159,17 +618,23 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   };
 
   const handleToggleSnapshots = async (enabled: boolean) => {
-    const resolvedProjectId = projectId ?? snapshots?.config.projectId ?? null;
-    if (resolvedProjectId === null) return;
-    await setSnapshotProjectConfig(registry, environmentId, {
-      projectId: resolvedProjectId,
+    if (!snapshots || !canManageCapture) return;
+    const result = await setSnapshotProjectConfig(registry, environmentId, {
+      projectId: snapshots.config.projectId,
       enabled,
     }).finally(snapshotsQuery.refresh);
+    if (!AsyncResult.isSuccess(result)) throw new Error("Snapshot change was not confirmed.");
   };
 
   const handleDecide = async (draft: DecisionActionDraft) => {
-    await decideFactoryDecision(registry, environmentId, {
-      commandId: CommandId.make(`decide:${randomUUID()}`),
+    const key = JSON.stringify([reviewerKey, draft]);
+    const commandId =
+      lastDecision.current?.key === key
+        ? lastDecision.current.commandId
+        : CommandId.make(`decide:${randomUUID()}`);
+    lastDecision.current = { key, commandId };
+    const result = await decideFactoryDecision(registry, environmentId, {
+      commandId,
       decisionId: draft.decisionId,
       action: draft.action,
       seenBinding: draft.seenBinding,
@@ -179,12 +644,31 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       decisionsQuery.refresh();
       reportQuery.refresh();
     });
+    if (AsyncResult.isSuccess(result)) return;
+    return {
+      error: AsyncResult.isFailure(result)
+        ? formatEnvironmentQueryError(result.cause)
+        : gt`Action failed`,
+    };
   };
 
   const canOperate =
     composerConnection !== null &&
     composerConnection !== "checking" &&
     composerConnection.author !== null;
+  const reviewer = props.reviewOpen
+    ? principal?.actorId
+    : canOperate
+      ? composerConnection.author
+      : null;
+  const reviewerKey = JSON.stringify([environmentId, projectId, requestId, reviewer]);
+  const canPublish = permissions?.publishPreview === "allowed";
+  const canReconcile = props.reviewOpen ? canPublish : canOperate;
+  const canAnnotate =
+    operateAllowed &&
+    (props.reviewOpen
+      ? permissions !== null && projectAccess.data?.requestAccess?.steer === "allowed"
+      : canOperate);
 
   return (
     <div
@@ -192,45 +676,204 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       aria-label={gt`Verification and preview panels`}
       className="mb-2 space-y-2"
     >
-      {cards.length > 0 ? (
+      {props.reviewOpen && projectId ? (
+        <CandidateReview
+          key={principal?.actorId}
+          environmentId={environmentId}
+          projectId={projectId}
+          requestId={requestId}
+          decisions={decisions}
+          canOpen={openAllowed && permissions?.openPr === "allowed"}
+          canApprove={operateAllowed && permissions?.deliverPr === "allowed"}
+          canPublish={canPublish}
+          proofBlock={(candidate, revision) => {
+            if (effectiveRunId !== candidate.runId)
+              return {
+                detail: gt`Check the run evidence and latest build before deciding. The listed owner routes the review.`,
+              };
+            const checks = report?.verdicts.filter(
+              (record) =>
+                record.requestId === candidate.requestId &&
+                record.runId === candidate.runId &&
+                record.intentRevision === revision &&
+                record.attemptId === candidate.attemptId,
+            );
+            if (proofUnavailable(candidate.runId, revision, candidate.headSha, candidate.buildId))
+              return { status: "blocked", detail: proofAction, proofUnavailable: true };
+            if (
+              !report?.verdicts.length ||
+              proofWithdrawn ||
+              checks?.some(
+                (record) =>
+                  record.verdict === "blocked" && record.blockedCause === "missing_artifact",
+              )
+            )
+              return { status: "blocked", detail: proofAction };
+            if (checks?.some((record) => record.verdict === "blocked"))
+              return {
+                status: "blocked",
+                detail: gt`Check the verifier setup.`,
+              };
+            if (
+              checks?.some(
+                (record) =>
+                  record.verdict === "fail" &&
+                  record.executed &&
+                  record.valid &&
+                  record.headRevision === candidate.headSha &&
+                  record.buildId === candidate.buildId,
+              )
+            )
+              return {
+                status: "failed",
+                detail: gt`Check the failed step and its evidence before retrying.`,
+              };
+            // A previous attempt or a cached pass cannot replace the current job's failure.
+            if (!checks?.length || candidates.data?.verification?.status === "failed")
+              return { detail: proofAction };
+            if (!acceptedBuild(revision, candidate.headSha, candidate.buildId))
+              return { status: "blocked", detail: proofAction };
+            return null;
+          }}
+          canRevert={permissions?.revertRun === "allowed"}
+          canRerun={permissions !== null && projectAccess.data?.requestAccess?.steer === "allowed"}
+          refreshReview={() => {
+            actor.refresh();
+            projectAccess.refresh();
+            previewsQuery.refresh();
+            decisionsQuery.refresh();
+            artifactsQuery.refresh();
+            reportQuery.refresh();
+          }}
+          proofRefreshing={proofSettling}
+        />
+      ) : null}
+      {previewsQuery.error ? (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
+          {gt`Preview access could not be confirmed. Links are hidden.`}
+          <Button
+            size="compact"
+            variant="outline"
+            onClick={() => previewsQuery.refresh()}
+          >{gt`Retry`}</Button>
+        </div>
+      ) : cards.length > 0 ? (
         <PreviewCardList
-          cards={cards}
+          key={JSON.stringify([reviewerKey, effectiveRunId])}
+          cards={reviewedCards}
+          localHost={localHost}
+          onRefresh={() => {
+            if (currentReview) runs.refresh();
+            if (matchesRequest) candidates.refresh();
+            previewsQuery.refresh();
+            artifactsQuery.refresh();
+            reportQuery.refresh();
+          }}
           onRequestRevision={handleRequestRevision}
-          {...(canOperate ? { onReconcile: handleReconcile } : {})}
+          {...(canReconcile && reconcileAllowed ? { onReconcile: handleReconcile } : {})}
         />
       ) : null}
 
-      {report !== null ? (
+      {failedQueries.length > 0 ? (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
+          {failedQueries[0]?.error}
+          <Button
+            size="compact"
+            variant="outline"
+            onClick={() => failedQueries.forEach((query) => query.refresh())}
+          >{gt`Retry`}</Button>
+        </div>
+      ) : null}
+
+      {report !== null &&
+      !(
+        currentCandidate &&
+        (job === "pending" || job === "running" || (proofSettling && !report.acceptance.accepted))
+      ) ? (
         <VerdictSummaryTable
+          key={JSON.stringify([reviewerKey, effectiveRunId, report.acceptance.intentRevision])}
           criteria={report.criteria}
           verdicts={report.verdicts}
           accounting={report.accounting}
           acceptance={report.acceptance}
-          canGrantException={canOperate}
-          {...(canOperate ? { onGrantException: handleGrantException } : {})}
+          canGrantException={props.reviewOpen ? canApprove : canOperate}
+          waiverStatus={(criterionId) => waiverFor(criterionId).status}
+          onRequestWaiver={handleRequestWaiver}
+          onGrantException={handleGrantException}
         />
       ) : null}
 
       {artifacts.length > 0 ? (
         <VerificationArtifactViewer
+          key={`artifacts:${reviewerKey}`}
           artifacts={artifacts}
-          {...(onAnnotateScreenshot !== undefined ? { onAnnotateScreenshot } : {})}
+          {...(artifactsQuery.data?.currentArtifactIds
+            ? { currentArtifactIds: new Set(artifactsQuery.data.currentArtifactIds) }
+            : {})}
+          unavailableArtifactIds={new Set(artifactsQuery.data?.unavailableArtifactIds)}
+          canAnnotate={({ binding }) =>
+            !currentReview ||
+            (currentCandidate &&
+              correlation.intentRevision === binding.intentRevision &&
+              candidate.attemptId === binding.attemptId &&
+              candidate.headSha === binding.headRevision &&
+              candidate.buildId === binding.buildId)
+          }
+          {...(canAnnotate && renderScreenshotAnnotator
+            ? {
+                renderAnnotation: (artifact, close) =>
+                  renderScreenshotAnnotator(
+                    artifact,
+                    reviewer?.trim() && reviewer !== "anonymous" ? reviewerKey : "anonymous",
+                    close,
+                  ),
+              }
+            : {})}
         />
       ) : null}
 
       {snapshots !== null ? (
         <AmbientSnapshotsStrip
+          key={JSON.stringify(["snapshots", reviewerKey, effectiveRunId])}
           snapshots={snapshots.snapshots}
           usage={snapshots.usage}
           config={snapshots.config}
-          {...(canOperate ? { onToggleCapture: handleToggleSnapshots } : {})}
+          {...(canManageCapture ? { onToggleCapture: handleToggleSnapshots } : {})}
         />
       ) : null}
 
       {decisions.length > 0 ? (
         <DecisionRecordDrawer
+          key={reviewerKey}
           decisions={decisions}
-          {...(canOperate ? { onDecide: handleDecide } : {})}
+          readOnlyNote={readOnlyNote}
+          canDecide={(decision, action) => {
+            const namedRelease = isChatReleaseDecisionId(decision.decisionId);
+            // Approving a card that binds a build approves that build; a waiver approves an exception.
+            if (
+              decision.decisionId.startsWith("waiver-") ||
+              (!namedRelease && decision.build === null)
+            )
+              return true;
+            // Only a PM-chat release is reserved for an owner.
+            if (
+              namedRelease &&
+              String(decision.sourceThreadId) === String(decision.requestId) &&
+              !releaseOwner
+            )
+              return false;
+            if (action === "reject") return true;
+            return (
+              !!verifiedReport &&
+              decision.project === projectId &&
+              decision.requestId === requestId &&
+              (!namedRelease ||
+                (effectiveRunId !== null &&
+                  decision.decisionId === chatReleaseDecisionId(effectiveRunId))) &&
+              acceptedBuild(decision.intentRevision, decision.headRevision, decision.build)
+            );
+          }}
+          {...((props.reviewOpen ? canApprove : canOperate) ? { onDecide: handleDecide } : {})}
         />
       ) : null}
     </div>

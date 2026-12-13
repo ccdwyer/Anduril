@@ -70,6 +70,7 @@ import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { isNetworkPath } from "@t3tools/shared/path";
+import { holdsFactorySession } from "./factory/execution/FactoryThreadGuards.ts";
 
 const decodeCleanupThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
@@ -1525,6 +1526,7 @@ const make = Effect.gen(function* () {
           ),
         );
         if (!exists) return;
+        if (holdsFactorySession(worktreePath)) return keep("Factory keeps this checkout");
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
         if (members.length > 1 && worktreeOwner(members) === undefined)
           return keep(`shared by ${members.length} threads`);

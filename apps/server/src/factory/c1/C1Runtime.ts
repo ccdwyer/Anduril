@@ -60,8 +60,13 @@ const layerRpcGateway = Layer.effect(
       enrollWorker: fleetRegistry.enrollWorker,
       updateLabels: fleetRegistry.updateLabels,
       drainWorker: fleetRegistry.drainWorker,
+      resumeWorker: fleetRegistry.resumeWorker,
       revokeWorker: fleetRegistry.revokeWorker,
       listLeases: fleetRegistry.listLeases,
+      registerCheck: fleetRegistry.registerCheck,
+      reissueWorkerSetup: fleetRegistry.reissueWorkerSetup,
+      removeCheck: fleetRegistry.removeCheck,
+      setCheckRoute: fleetRegistry.setCheckRoute,
       getSchedulerState: scheduler.getSchedulerState,
       getRequestPlacement: scheduler.getRequestPlacement,
       whoami: roles.whoami,
@@ -215,7 +220,9 @@ export const layerWith = (options: C1RuntimeOptions = {}) => {
 
   const layerProjectAccessGuard = ProjectAccessGuard.layer.pipe(Layer.provide(layerProjectRoles));
 
-  const layerScheduler = FleetScheduler.liveLayer.pipe(
+  const staleQueueTtlMs =
+    options.leaseReaper?.staleQueueTtlMs ?? FleetScheduler.DEFAULT_STALE_QUEUE_TTL_MS;
+  const layerScheduler = FleetScheduler.liveLayerWith({ staleQueueTtlMs }).pipe(
     Layer.provide(Layer.mergeAll(layerWorkerRegistry, forwardAmbientFactoryCoordinator)),
   );
 
@@ -277,7 +284,7 @@ export const layerWith = (options: C1RuntimeOptions = {}) => {
   );
 
   const layerRolesRpc = RolesRpc.layer.pipe(
-    Layer.provide(Layer.mergeAll(layerProjectRoles, layerProjectAccessGuard)),
+    Layer.provide(Layer.mergeAll(layerProjectRoles, layerProjectAccessGuard, layerWorkerRegistry)),
   );
 
   const layerSchedulerRpc = SchedulerRpc.layer.pipe(
@@ -300,16 +307,12 @@ export const layerWith = (options: C1RuntimeOptions = {}) => {
   // R2-S2-12 & N-4: Periodic background reaper for expired leases, orphaned slots, and stale queue entries (every 30 s).
   const reaperEnabled = options.leaseReaper?.enabled ?? true;
   const reaperIntervalMs = Math.max(100, Math.trunc(options.leaseReaper?.intervalMs ?? 30_000));
-  const reaperStaleQueueTtlMs =
-    options.leaseReaper?.staleQueueTtlMs ?? FleetScheduler.DEFAULT_STALE_QUEUE_TTL_MS;
   const layerLeaseReaper = reaperEnabled
     ? Layer.effectDiscard(
         Effect.gen(function* () {
           const reapLoop = Effect.sleep(Duration.millis(reaperIntervalMs)).pipe(
             Effect.andThen(
-              FleetScheduler.reapExpiredLeasesAndSlots({
-                staleQueueTtlMs: reaperStaleQueueTtlMs,
-              }).pipe(
+              FleetScheduler.reapExpiredLeasesAndSlots({ staleQueueTtlMs }).pipe(
                 Effect.asVoid,
                 Effect.catchCause((cause) =>
                   Effect.logWarning("factory.c1.periodic-lease-reaper-failed", { cause }),
@@ -320,7 +323,7 @@ export const layerWith = (options: C1RuntimeOptions = {}) => {
           );
           yield* Effect.forkScoped(reapLoop);
         }),
-      )
+      ).pipe(Layer.provide(forwardAmbientFactoryCoordinator))
     : Layer.empty;
 
   return Layer.mergeAll(

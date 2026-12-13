@@ -16,7 +16,7 @@ export interface ThreadRequest {
 }
 
 /**
- * From upstream's projection, which commits with each command; never the factory's ingest.
+ * From upstream's projection and immutable roles, which commit with each command.
  * The request: the thread's subagent chain up to its first non-subagent thread (or a workflow
  * step's whole run), and every subagent below. A fork or side chat starts its own request.
  */
@@ -38,14 +38,18 @@ export const makeRequestOf = Effect.gen(function* () {
         WHERE json_extract(up.payload_json, '$.lineage.relationshipToParent') = 'subagent'
       ),
       root AS (
-        SELECT thread_id,
+        SELECT up.thread_id, role.request_key,
           CASE WHEN json_extract(payload_json, '$.lineage.workflowStep') = 1
             THEN json_extract(payload_json, '$.workflowRun.runId') END AS workflow_run_id
-        FROM up
+        FROM up LEFT JOIN factory_thread_roles role ON role.thread_id = up.thread_id
         WHERE json_extract(payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
       ),
       request_roots AS (
         SELECT thread_id FROM root
+        UNION
+        -- Metered work and its PM chat have separate upstream roots.
+        SELECT r.thread_id FROM factory_thread_roles r JOIN root ON r.request_key = root.request_key
+        WHERE r.creation_path = 'server/root' OR r.thread_id = r.request_key
         UNION
         SELECT t.thread_id FROM orchestration_v2_projection_threads t JOIN root
           ON root.workflow_run_id IS NOT NULL
@@ -62,7 +66,7 @@ export const makeRequestOf = Effect.gen(function* () {
         WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
       )
       SELECT
-        COALESCE('workflow:' || root.workflow_run_id, root.thread_id) AS request_id,
+        COALESCE('workflow:' || root.workflow_run_id, root.request_key, root.thread_id) AS request_id,
         EXISTS (
           SELECT 1 FROM orchestration_v2_projection_runs r
           WHERE r.thread_id IN (SELECT thread_id FROM request_threads)

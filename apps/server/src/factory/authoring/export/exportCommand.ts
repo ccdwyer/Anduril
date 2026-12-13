@@ -6,6 +6,10 @@ import {
   type WorkflowExportFormat,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import {
+  canonicalDefinitionSha256,
+  parseCanonicalWorkflow,
+} from "../registry/CanonicalSerializer.ts";
 
 import {
   WorkflowDefinitionStorePort,
@@ -30,7 +34,11 @@ export const filenameForWorkflowExport = (
   version: number,
   format: WorkflowExportFormat,
 ): string => {
-  const safeId = workflowId.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const safeId =
+    workflowId
+      .replace(/[^a-zA-Z0-9._-]/g, "_")
+      .replace(/^\.+/, "")
+      .slice(0, 128) || "workflow";
   return `${safeId}-v${version}.${format}`;
 };
 
@@ -42,6 +50,31 @@ export const exportWorkflowCanonical = Effect.fn("exportCommand.exportWorkflowCa
   function* (input: ExportCanonicalInput) {
     const store = yield* WorkflowDefinitionStorePort;
     const exported = yield* store.exportCanonical(input);
+    if (Buffer.byteLength(exported.content, "utf8") > 1024 * 1024) {
+      return yield* new FactoryAuthoringError({
+        reason: "invalid_input",
+        message:
+          "Export exceeds the 1 MiB import limit. Try the other format or reduce embedded metadata.",
+      });
+    }
+    const mismatch = new FactoryAuthoringError({
+      reason: "store",
+      message: "The exported definition does not match the requested publication.",
+    });
+    const definition = yield* parseCanonicalWorkflow(exported.content, input.format).pipe(
+      Effect.mapError(() => mismatch),
+    );
+    if (
+      exported.workflowId !== input.workflowId ||
+      exported.version !== input.version ||
+      exported.format !== input.format ||
+      definition.projectId !== input.projectId ||
+      definition.workflowId !== input.workflowId ||
+      definition.version !== input.version ||
+      canonicalDefinitionSha256(definition) !== exported.canonicalSha256
+    ) {
+      return yield* mismatch;
+    }
     const payload: WorkflowExportPayload = {
       workflowId: exported.workflowId,
       version: exported.version,
@@ -65,44 +98,34 @@ export const parseExportCommandArgs = Effect.fn("exportCommand.parseExportComman
   let projectRaw: string | undefined;
   let workflowRaw: string | undefined;
   let versionRaw: string | undefined;
-  let formatRaw = "json";
+  let formatRaw: string | undefined;
 
-  for (let i = 0; i < argv.length; i += 1) {
+  for (let i = 0; i < argv.length; i += 2) {
     const arg = argv[i];
-    const next = argv[i + 1];
-    switch (arg) {
-      case "--project":
-      case "-p":
-        projectRaw = next;
-        i += 1;
-        break;
-      case "--workflow":
-      case "-w":
-        workflowRaw = next;
-        i += 1;
-        break;
-      case "--version":
-      case "-v":
-        versionRaw = next;
-        i += 1;
-        break;
-      case "--format":
-      case "-f":
-        formatRaw = next ?? "";
-        i += 1;
-        break;
-      default:
-        return yield* new FactoryAuthoringError({
-          reason: "invalid_input",
-          message: `Unknown flag for factory workflow export: ${arg ?? ""}`,
-        });
+    const next = argv[i + 1]?.trim();
+    if (!next || next.startsWith("-")) {
+      return yield* new FactoryAuthoringError({
+        reason: "invalid_input",
+        message: "Each export flag requires a value.",
+      });
+    }
+    if ((arg === "--project" || arg === "-p") && projectRaw === undefined) projectRaw = next;
+    else if ((arg === "--workflow" || arg === "-w") && workflowRaw === undefined)
+      workflowRaw = next;
+    else if ((arg === "--version" || arg === "-v") && versionRaw === undefined) versionRaw = next;
+    else if ((arg === "--format" || arg === "-f") && formatRaw === undefined) formatRaw = next;
+    else {
+      return yield* new FactoryAuthoringError({
+        reason: "invalid_input",
+        message: "Use --project, --workflow, --version and optional --format only once each.",
+      });
     }
   }
 
-  const projectTrimmed = projectRaw?.trim() ?? "";
-  const workflowTrimmed = workflowRaw?.trim() ?? "";
-  const versionTrimmed = versionRaw?.trim() ?? "";
-  const format = formatRaw.trim().toLowerCase();
+  const projectTrimmed = projectRaw ?? "";
+  const workflowTrimmed = workflowRaw ?? "";
+  const versionTrimmed = versionRaw ?? "";
+  const format = (formatRaw ?? "json").toLowerCase();
 
   if (projectTrimmed.length === 0) {
     return yield* new FactoryAuthoringError({
@@ -116,16 +139,16 @@ export const parseExportCommandArgs = Effect.fn("exportCommand.parseExportComman
       message: "Missing required --workflow <workflowId> option.",
     });
   }
-  if (!/^[1-9]\d*$/.test(versionTrimmed)) {
+  if (!/^[1-9]\d*$/.test(versionTrimmed) || !Number.isSafeInteger(Number(versionTrimmed))) {
     return yield* new FactoryAuthoringError({
       reason: "invalid_input",
-      message: `Invalid --version value "${versionTrimmed}"; expected a positive integer.`,
+      message: "Use a positive safe integer for --version.",
     });
   }
   if (format !== "json" && format !== "yaml") {
     return yield* new FactoryAuthoringError({
       reason: "invalid_input",
-      message: `Invalid --format value "${formatRaw}"; expected "json" or "yaml".`,
+      message: "Use json or yaml for --format.",
     });
   }
 

@@ -1,0 +1,369 @@
+import "../index.css";
+import { createMemoryHistory } from "@tanstack/react-router";
+import {
+  FACTORY_IDEATION_WS_METHODS,
+  FACTORY_PROVIDERS_WS_METHODS,
+  FACTORY_ROLES_WS_METHODS,
+  FactoryIdeationError,
+} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { AppRoot } from "~/AppRoot";
+// The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
+import "~/components/ChatView";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import {
+  answerRpc,
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  PROJECT_ID,
+  threadWithHistory,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
+import { render } from "../../test/render";
+
+vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
+  const [actual, { fakeDriver }, Layer] = await Promise.all([
+    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../test/fakeEnvironment"),
+    import("effect/Layer"),
+  ]);
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
+  ...(await original()),
+  trackRpcRequestSent: () => {},
+}));
+
+/** Shown controls inside `root` that, scrolled to, sit off screen or under another element. */
+function unreachableControls(root: Element) {
+  const controls = [
+    ...root.querySelectorAll<HTMLElement>("a[href], button, input, select, summary, textarea"),
+  ].filter((control) => control.checkVisibility());
+  expect(controls.length).toBeGreaterThan(0);
+  return controls.flatMap((control) => {
+    control.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const rect = control.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    const onScreen =
+      rect.left >= 0 &&
+      rect.top >= 0 &&
+      rect.right <= window.innerWidth &&
+      rect.bottom <= window.innerHeight;
+    // A disabled button takes no pointer events, so the hit lands on its own container.
+    const uncovered =
+      hit && (control.contains(hit) || (control.matches(":disabled") && hit.contains(control)));
+    return onScreen && uncovered
+      ? []
+      : [
+          `${control.dataset.testid ?? control.outerHTML.slice(0, 80)} under ${hit?.outerHTML.slice(0, 80)}`,
+        ];
+  });
+}
+
+// One file for these app tests: the app's shell subscription outlives a test, so every test
+// installs the same threads and the first install lists them all.
+const phoneThread = threadWithHistory("thread-factory-phone", 0);
+const chatA = { ...threadWithHistory("thread-request-a", 0), title: "New request" };
+const chatB = { ...threadWithHistory("thread-request-b", 0), title: "New request" };
+const builderThread = { ...threadWithHistory("thread-request-builder", 6), title: "Builder" };
+
+/** The fake environment with an owner who sees every Factory tool, including the organization's. */
+function ownerEnvironment(): Disposable {
+  const held = [
+    installFakeEnvironment([phoneThread, chatA, chatB, builderThread], { acceptCommands: true }),
+    answerRpc(FACTORY_ROLES_WS_METHODS.whoami, () =>
+      Effect.succeed({
+        principal: {
+          actorId: "olga",
+          displayName: "Olga Owner",
+          globalOperator: false,
+          rolesByProject: { [PROJECT_ID]: ["owner"] },
+        },
+      }),
+    ),
+    answerRpc(FACTORY_ROLES_WS_METHODS.listProjectMembers, () =>
+      Effect.succeed({
+        members: [],
+        submission: { actorId: "olga", projectId: PROJECT_ID, access: "allowed" },
+        requestAccess: { steer: "allowed", approve: "allowed" },
+      }),
+    ),
+    answerRpc(FACTORY_PROVIDERS_WS_METHODS.listCompatibilityMatrix, () =>
+      Effect.succeed({
+        generatedAtMs: 0,
+        rows: ["anthropic_claude_code", "openai_codex", "meta_muse_code"].flatMap((family) =>
+          ["linux", "macos", "windows"].map((os) => ({
+            family,
+            harnessName: family,
+            os,
+            status: "untested",
+            enabledForDeployment: false,
+            profile: null,
+            updatedAtMs: null,
+          })),
+        ),
+      }),
+    ),
+  ];
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  return { [Symbol.dispose]: () => held.reverse().forEach((item) => item[Symbol.dispose]()) };
+}
+
+it("keeps every control of a first request reachable and uncovered on a phone in German", async () => {
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(390, 844);
+  const thread = phoneThread;
+  using _environment = ownerEnvironment();
+  const base = {
+    sessionId: "session-phone",
+    projectId: PROJECT_ID,
+    requestId: thread.id,
+    ownerActorId: "olga",
+    intentRevision: 1,
+    annotations: [],
+    engineerNotes: [],
+    yoloSensitive: [],
+  };
+  const brief = "Willkommenstext über der Anmeldeschaltfläche anzeigen.";
+  const question = (status: "open" | "answered") => ({
+    questionId: "visible-web-1",
+    text: "Welcher genaue Text soll auf dem Startbildschirm erscheinen?",
+    whyItMatters: brief,
+    answerText: status === "answered" ? "Sicher bezahlen" : null,
+    status,
+    audience: "product",
+    ownerDecides: true,
+  });
+  let session: Record<string, unknown> | null = null;
+  let updates = 0;
+  const step = (next: Record<string, unknown>) => {
+    session = { ...base, updatedAtMs: (updates += 1), ...next };
+    return Effect.succeed({ session });
+  };
+  using _session = answerRpc(FACTORY_IDEATION_WS_METHODS.getSession, () =>
+    session
+      ? Effect.succeed({ session })
+      : Effect.fail(new FactoryIdeationError({ reason: "not_found", message: "No session" })),
+  );
+  using _start = answerRpc(FACTORY_IDEATION_WS_METHODS.startSession, () =>
+    step({ stage: "discuss", currentVersion: 0, versions: [], questions: [question("open")] }),
+  );
+  using _answers = answerRpc(FACTORY_IDEATION_WS_METHODS.submitAnswers, () =>
+    step({
+      stage: "discuss",
+      currentVersion: 1,
+      questions: [question("answered")],
+      versions: [
+        {
+          sessionId: base.sessionId,
+          stage: "discuss",
+          versionNumber: 1,
+          versionId: "discussion-v1",
+          content: { summary: "Zeige „Sicher bezahlen“ auf dem Web-Startbildschirm." },
+        },
+      ],
+    }),
+  );
+  const accepted: unknown[] = [];
+  // Like the server: the guided change is accepted and frozen exactly as shown, in one step.
+  using _accept = answerRpc(
+    FACTORY_IDEATION_WS_METHODS.acceptVersion,
+    (input: { shownCriterion: Record<string, unknown> }) => {
+      accepted.push(input.shownCriterion);
+      return step({
+        stage: "ready_for_build",
+        currentVersion: 2,
+        questions: [question("answered")],
+        versions: [],
+        frozenCriteriaSha256: "a".repeat(64),
+        frozenCriteria: [{ criterionId: "change", ...input.shownCriterion }],
+      });
+    },
+  );
+
+  try {
+    const router = getRouter(
+      createMemoryHistory({
+        initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}#factory-plan-change`],
+      }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false, locale: "de" });
+    const slot = page.getByTestId("factory-ideation-slot");
+    const briefBox = page.getByTestId("factory-ideation-brief");
+    await expect.element(briefBox).toBeVisible();
+    const panel = slot.element().parentElement!;
+
+    // The organization's provider matrix is an owner tool, not part of the request.
+    expect(document.querySelector('[data-testid="compat-matrix-table"]')).toBeNull();
+    // With no conversation yet, the Factory panel takes the room instead of leaving it empty.
+    const header = document.querySelector("[data-chat-header]")!.getBoundingClientRect();
+    expect(panel.getBoundingClientRect().top - header.bottom).toBeLessThan(80);
+
+    expect(unreachableControls(slot.element())).toEqual([]);
+    await briefBox.fill(brief);
+    await userEvent.click(page.getByTestId("factory-ideation-start-btn"));
+
+    const answer = page.getByTestId("question-input-visible-web-1");
+    await expect.element(answer).toBeVisible();
+    expect(unreachableControls(slot.element())).toEqual([]);
+    await answer.fill("Sicher bezahlen");
+    await expect
+      .element(page.getByTestId("guided-criterion"))
+      .toHaveTextContent(`${brief} · web · Displays "Sicher bezahlen"`);
+    expect(unreachableControls(slot.element())).toEqual([]);
+    await userEvent.click(page.getByTestId("submit-answers-btn"));
+
+    // One deliberate click freezes the criterion shown, which leaves the brief ready for a build.
+    await vi.waitFor(() => expect(session?.stage).toBe("ready_for_build"));
+    expect(accepted).toEqual([
+      {
+        platform: "web",
+        title: brief,
+        steps: ["Inspect the start screen."],
+        expectedObservations: ['Displays "Sicher bezahlen"'],
+      },
+    ]);
+    await expect.element(page.getByTestId("accept-version-btn")).not.toBeInTheDocument();
+    expect(unreachableControls(slot.element())).toEqual([]);
+    expect(unreachableControls(panel)).toEqual([]);
+
+    // Opened on request, the matrix scrolls sideways in its own box rather than widening the panel.
+    await userEvent.click(page.getByTestId("factory-compat-toggle"));
+    await expect.element(page.getByTestId("compat-matrix-table")).toBeInTheDocument();
+    expect(panel.scrollWidth).toBe(panel.clientWidth);
+  } finally {
+    await page.viewport(innerWidth, innerHeight);
+  }
+});
+
+it("keeps two same-title request chats apart when switching between them", async () => {
+  using _environment = ownerEnvironment();
+  const sessions = new Map<string, Record<string, unknown>>();
+  const questionStage = (requestId: string, brief: string, text: string) => ({
+    sessionId: `session-${requestId}`,
+    projectId: PROJECT_ID,
+    requestId,
+    ownerActorId: "olga",
+    intentRevision: 1,
+    updatedAtMs: 1,
+    annotations: [],
+    engineerNotes: [],
+    yoloSensitive: [],
+    stage: "discuss",
+    currentVersion: 0,
+    versions: [],
+    questions: [
+      {
+        questionId: "visible-web-1",
+        text,
+        whyItMatters: brief,
+        answerText: null,
+        status: "open",
+        audience: "product",
+        ownerDecides: true,
+      },
+    ],
+  });
+  sessions.set(chatA.id, questionStage(chatA.id, "Greet returning customers", "Alpha wording?"));
+  const starts: Array<{ readonly requestId: string; readonly brief: string }> = [];
+  using _session = answerRpc(
+    FACTORY_IDEATION_WS_METHODS.getSession,
+    (input: { readonly requestId: string }) => {
+      const session = sessions.get(input.requestId);
+      return session
+        ? Effect.succeed({ session })
+        : Effect.fail(new FactoryIdeationError({ reason: "not_found", message: "No session" }));
+    },
+  );
+  using _start = answerRpc(
+    FACTORY_IDEATION_WS_METHODS.startSession,
+    (input: { readonly requestId: string; readonly brief: string }) => {
+      starts.push({ requestId: input.requestId, brief: input.brief });
+      const session = questionStage(input.requestId, input.brief, "Bravo wording?");
+      sessions.set(input.requestId, session);
+      return Effect.succeed({ session });
+    },
+  );
+
+  const chat = (id: string) => `/${ENVIRONMENT_ID}/${id}#factory-plan-change`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [chat(chatA.id)] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const answer = page.getByTestId("question-input-visible-web-1");
+  await expect.element(page.getByText("Alpha wording?")).toBeVisible();
+  await answer.fill("Welcome back");
+
+  // Same title, other request: its own empty brief, nothing from the first chat.
+  router.history.push(chat(chatB.id));
+  const brief = page.getByTestId("factory-ideation-brief");
+  await expect.element(brief).toHaveValue("");
+  await expect.element(page.getByText("Alpha wording?")).not.toBeInTheDocument();
+  await brief.fill("Show the store hours");
+  await userEvent.click(page.getByTestId("factory-ideation-start-btn"));
+  await expect.element(page.getByText("Bravo wording?")).toBeVisible();
+
+  router.history.push(chat(chatA.id));
+  await expect.element(page.getByText("Alpha wording?")).toBeVisible();
+  await expect.element(page.getByText("Bravo wording?")).not.toBeInTheDocument();
+  await expect.element(answer).toHaveValue("Welcome back");
+  router.history.push(chat(chatB.id));
+  await expect.element(page.getByText("Bravo wording?")).toBeVisible();
+  expect(starts).toEqual([{ requestId: chatB.id, brief: "Show the store hours" }]);
+});
+
+it.each([
+  [1280, 800],
+  [390, 844],
+])("keeps the last message above the Factory panel at %ix%i", async (width, height) => {
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(width, height);
+  using _environment = ownerEnvironment();
+  try {
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${builderThread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    await expect.element(page.getByRole("button", { name: "Review build" })).toBeVisible();
+    const overlay = document.querySelector<HTMLElement>('[data-chat-composer-overlay="true"]')!;
+    const lastBubble = () =>
+      [...document.querySelectorAll<HTMLElement>("[data-message-id]")].at(-1);
+    await expect
+      .poll(() => lastBubble()?.textContent)
+      .toContain("Answer 5 for thread-request-builder");
+    const clear = () => {
+      const bubble = lastBubble()!.getBoundingClientRect();
+      const panel = overlay.querySelector<HTMLElement>("[data-chat-composer-stack]")!;
+      return Math.ceil(bubble.bottom) <= Math.floor(panel.getBoundingClientRect().top);
+    };
+    await expect.poll(clear).toBe(true);
+    // A board card that loads after the conversation grows the panel; the last message stays clear.
+    const card = document.createElement("div");
+    card.style.height = "240px";
+    page.getByRole("button", { name: "Review build" }).element().parentElement!.append(card);
+    await expect.poll(clear).toBe(true);
+    // Sending pins the new turn near the top with end space below it.
+    await userEvent.click(
+      page.getByRole("button", { name: "Expand composer" }).or(page.getByRole("textbox").last()),
+    );
+    await userEvent.keyboard("Also check the footer");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => lastBubble()?.textContent).toContain("Also check the footer");
+    await expect.poll(clear).toBe(true);
+    card.style.height = "320px";
+    await expect.poll(clear).toBe(true);
+  } finally {
+    await page.viewport(innerWidth, innerHeight);
+  }
+});

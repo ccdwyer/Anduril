@@ -20,6 +20,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { makeFakeWorkflowComposition, makeFakeWorkflowStarter } from "../c2/fakes/FakeC2Ports.ts";
 import { makeFakeTrustedActionRegistry } from "../d/fakes/FakeDPorts.ts";
+import * as ExecutionLedgerStore from "../execution/ExecutionLedgerStore.ts";
+import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import * as SteeringDecisions from "../steering/SteeringDecisions.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import * as FakeSteeringCoordinator from "../steering/testing/FakeSteeringCoordinator.ts";
@@ -342,6 +344,57 @@ describe("ControlFlowExecutor (D-5)", () => {
     },
   );
 
+  it.effect("fails the run when a trusted action reports a failure a retry would replay", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* harness.trustedRegistry.service.register({
+        actionId: SIGN_ACTION,
+        version: 1,
+        scriptRelPath: "scripts/trusted/signPkg.ts",
+        contentSha256: GOOD_SHA,
+        displayLabel: "Sign Package",
+      });
+      const executor = yield* ControlFlowExecutor.ControlFlowExecutor;
+      const result = yield* executor.executeGraph({
+        runId: FactoryRunId.make("run-trusted-failed"),
+        definition: {
+          schemaVersion: 1,
+          workflowId: WorkflowDefId.make("wf-trusted-failed"),
+          version: 1,
+          projectId: PROJECT_A,
+          entryNodeId: nodeId("n-trusted"),
+          pinnedTemplates: {},
+          nodes: [
+            {
+              nodeId: nodeId("n-trusted"),
+              kind: "trusted_action",
+              label: "Remote check",
+              trustedAction: {
+                actionId: SIGN_ACTION,
+                version: 1,
+                contentSha256: GOOD_SHA,
+                displayLabel: "Sign Package",
+                editable: false,
+              },
+            },
+          ],
+          edges: [],
+          layout: {},
+        },
+        input: {},
+        trustedActionHandler: () =>
+          Effect.fail(
+            new ControlFlowExecutor.StepFailed({
+              reason: "store",
+              message: "Remote check job did not run. Start a new run.",
+            }),
+          ),
+      });
+      assert.strictEqual(result.status, "failed");
+      assert.strictEqual(result.failureReason, "Remote check job did not run. Start a new run.");
+    }).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect(
     "re-verifies trusted_action SHA-256 before execution and refuses tampered hashes without invoking handler",
     () => {
@@ -466,6 +519,200 @@ describe("ControlFlowExecutor (D-5)", () => {
       assert.strictEqual(res.budgetExceededEvent?.type, "step_budget_exceeded");
       assert.strictEqual(res.budgetExceededEvent?.exceededMetric, "max_turns");
       assert.isFalse(res.completedNodeIds.includes(nodeId("n-after")));
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect(
+    "rejects an orphan join, forged saved route and duplicate branch before dispatch",
+    () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const executor = yield* ControlFlowExecutor.ControlFlowExecutor;
+        const source = makeAll8NodeWorkflow();
+        const fork = nodeId("n-fanout"),
+          route = nodeId("n-branch");
+        const calls: string[] = [];
+        for (const startNodeId of [nodeId("n-join"), route, fork]) {
+          const error = yield* Effect.flip(
+            executor.executeGraph({
+              runId: FactoryRunId.make("invalid-" + startNodeId),
+              startNodeId,
+              definition: {
+                ...source,
+                edges: [
+                  ...source.edges,
+                  { edgeId: "duplicate", fromNodeId: fork, toNodeId: nodeId("n-step-3") },
+                ],
+              },
+              input: {},
+              initialCompletedNodeIds: [route],
+              initialOutputs: { [route]: { selectedTarget: "n-step-3" } },
+              stepHandler: ({ node }) =>
+                Effect.sync(() => {
+                  calls.push(node.nodeId);
+                  return { output: null };
+                }),
+            }),
+          );
+          assert.strictEqual(error.reason, "validation_failed");
+          assert.include(error.message, startNodeId);
+        }
+        assert.deepStrictEqual(calls, []);
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
+
+  it.effect("does not complete a join when a conditional branch takes an early exit", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const executor = yield* ControlFlowExecutor.ControlFlowExecutor;
+      const fork = nodeId("n-fanout"),
+        route = nodeId("n-branch"),
+        exit = nodeId("n-step-3"),
+        join = nodeId("n-join"),
+        ship = nodeId("n-step");
+      const source = makeAll8NodeWorkflow();
+      const definition: WorkflowDefinitionV1 = {
+        ...source,
+        entryNodeId: fork,
+        nodes: source.nodes
+          .filter((n) => [fork, route, exit, join, ship].includes(n.nodeId))
+          .map((n) => (n.kind === "branch" ? { ...n, defaultEdgeTarget: exit } : n)),
+        edges: [
+          { edgeId: "split", fromNodeId: fork, toNodeId: route },
+          { edgeId: "complete", fromNodeId: route, toNodeId: join, condition: "true" },
+          { edgeId: "abandon", fromNodeId: route, toNodeId: exit, condition: "false" },
+          { edgeId: "ship", fromNodeId: join, toNodeId: ship },
+        ],
+      };
+      const result = yield* executor.executeGraph({
+        runId: FactoryRunId.make("run-short-branch"),
+        definition,
+        input: { severity: "low" },
+        stepHandler: () => Effect.succeed({ output: null }),
+      });
+      assert.strictEqual(result.status, "failed");
+      assert.include(result.failureReason ?? "", "n-join");
+      assert.isFalse(result.completedNodeIds.includes(join));
+      assert.isFalse(result.completedNodeIds.includes(ship));
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect(
+    "an approval binding given to the executor cannot release a gate for an older build",
+    () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        yield* runFactoryExecutionMigrations();
+        const executor = yield* ControlFlowExecutor.ControlFlowExecutor;
+        const decisions = yield* SteeringDecisions.SteeringDecisions;
+        const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+        const source = makeAll8NodeWorkflow();
+        const gate = nodeId("n-gate");
+        const definition: WorkflowDefinitionV1 = {
+          ...source,
+          entryNodeId: gate,
+          nodes: source.nodes.filter((n) => n.nodeId === gate),
+          edges: [],
+        };
+        const runId = FactoryRunId.make("run-old-build");
+        const requestId = FactoryRequestId.make("req-old-build");
+        const old = {
+          intentRevision: FactoryIntentRevision.make(0),
+          headRevision: "head-1",
+          build: "build-1",
+        };
+        const run = (resume: boolean, opened?: { completed: ReadonlyArray<WorkflowNodeId> }) =>
+          executor.executeGraph({
+            runId,
+            definition,
+            input: {},
+            requestId,
+            approvalOwner: OWNER_ACTOR,
+            approvalBinding: old,
+            ...(resume
+              ? { startNodeId: gate, initialCompletedNodeIds: opened?.completed ?? [] }
+              : {}),
+          });
+        const first = yield* run(false);
+        assert.strictEqual(first.status, "waiting_approval");
+        yield* decisions.decide({
+          commandId: CommandId.make("cmd-old-build"),
+          decisionId: first.pendingDecisionId!,
+          actor: OWNER_ACTOR,
+          action: "approve",
+          seenBinding: old,
+          rationale: "Looked at build-1.",
+          alternativesConsidered: [],
+        });
+        const { correlationId } = yield* ledger.createCorrelation({
+          pmThreadId: null,
+          projectId: PROJECT_A,
+          requestId,
+          interpretedRunId: runId,
+          status: "running",
+        });
+        yield* ledger.recordCandidateManifest({
+          correlationId,
+          projectId: PROJECT_A,
+          requestId,
+          runId,
+          stepId: "build",
+          attemptId: "attempt-2",
+          workerId: "worker",
+          leaseId: "lease",
+          leaseFence: 1,
+          baseSha: "base",
+          headSha: "head-2",
+          branchName: "factory/review",
+          workspacePath: "/workspace",
+          buildId: "build-2",
+          buildDigest: "digest-2",
+          changedPaths: ["index.html"],
+        });
+        const resumed = yield* run(true, { completed: first.completedNodeIds });
+        assert.notStrictEqual(resumed.status, "completed");
+        assert.isFalse(resumed.completedNodeIds.includes(gate));
+      }).pipe(Effect.provide(ExecutionLedgerStore.layer.pipe(Layer.provideMerge(harness.layer))));
+    },
+  );
+
+  it.effect("a waiting sibling cannot mask a budget stop or authorize a later retry", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const executor = yield* ControlFlowExecutor.ControlFlowExecutor;
+      const source = makeAll8NodeWorkflow();
+      const fork = nodeId("n-fanout"),
+        gate = nodeId("n-gate"),
+        step = nodeId("n-step"),
+        join = nodeId("n-join");
+      const definition: WorkflowDefinitionV1 = {
+        ...source,
+        entryNodeId: fork,
+        nodes: source.nodes.filter((n) => [fork, gate, step, join].includes(n.nodeId)),
+        edges: [gate, step].flatMap((id) => [
+          { edgeId: "to-" + id, fromNodeId: fork, toNodeId: id },
+          { edgeId: "from-" + id, fromNodeId: id, toNodeId: join },
+        ]),
+      };
+      const result = yield* executor.executeGraph({
+        runId: FactoryRunId.make("run-mixed-stop"),
+        definition,
+        input: {},
+        requestId: FactoryRequestId.make("req-mixed-stop"),
+        approvalOwner: OWNER_ACTOR,
+        approvalBinding: {
+          intentRevision: FactoryIntentRevision.make(0),
+          headRevision: "head",
+          build: "build",
+        },
+        stepHandler: () => Effect.succeed({ output: null, turnsUsed: 6 }),
+      });
+      assert.strictEqual(result.status, "budget_exceeded");
+      assert.strictEqual(result.currentNodeId, step);
+      assert.strictEqual(result.pendingDecisionId, null);
+      assert.strictEqual(result.budgetExceededEvent?.exceededMetric, "max_turns");
+      assert.isFalse(result.completedNodeIds.includes(join));
     }).pipe(Effect.provide(harness.layer));
   });
 

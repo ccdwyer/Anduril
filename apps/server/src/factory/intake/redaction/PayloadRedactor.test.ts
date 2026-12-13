@@ -11,6 +11,25 @@ import {
 } from "./PayloadRedactor.ts";
 
 describe("C2-8 PayloadRedactor", () => {
+  it("removes long secret tails, truncated private keys and unsafe source links", () => {
+    const input = {
+      summary: `GET /?token=${"a".repeat(650)}hidden-tail\nPASSWORD=${"b".repeat(600)}hidden-tail\n-----BEGIN PRIVATE KEY-----\nhidden-material`,
+      sourceRecordUrl: "https://example.test/issues/7#access_token=hidden",
+      vendorEventId: null,
+      rawPayload: {},
+    };
+    const result = redactPayload(input);
+    assert.notInclude(result.redactedSummary, "hidden");
+    assert.strictEqual(result.sourceRecordUrl, "https://example.test/issues/7");
+    for (const sourceRecordUrl of [
+      "javascript:alert(1)",
+      "https://user:password@example.test",
+      "//example.test",
+    ]) {
+      assert.isNull(redactPayload({ ...input, sourceRecordUrl }).sourceRecordUrl);
+    }
+  });
+
   it("redacts emails, vendor/API/bearer tokens, auth headers, cookies, query secrets, and IPv4/IPv6 addresses", () => {
     const summary = [
       "User alice.smith@example.com failed checkout from 192.168.10.42 and 2001:db8:85a3::8a2e:370:7334",

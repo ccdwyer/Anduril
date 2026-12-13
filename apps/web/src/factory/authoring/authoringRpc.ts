@@ -22,8 +22,7 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 const authoringLabel = (name: string) => `environment-data:factory:authoring-${name}`;
 const templateLabel = (name: string) => `environment-data:factory:templates-${name}`;
 
-/** Typed WS RPC queries and commands for `FACTORY_AUTHORING_WS_METHODS`. */
-export const factoryAuthoringEnvironment = {
+export const createAuthoringQueries = () => ({
   listDefinitions: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: authoringLabel("list-definitions"),
     tag: FACTORY_AUTHORING_WS_METHODS.listDefinitions,
@@ -44,6 +43,11 @@ export const factoryAuthoringEnvironment = {
     label: authoringLabel("list-editor-roles"),
     tag: FACTORY_AUTHORING_WS_METHODS.listEditorRoles,
   }),
+});
+
+/** Typed WS RPC queries and commands for `FACTORY_AUTHORING_WS_METHODS`. */
+export const factoryAuthoringEnvironment = {
+  ...createAuthoringQueries(),
   exportDefinition: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: authoringLabel("export-definition"),
     tag: FACTORY_AUTHORING_WS_METHODS.exportDefinition,
@@ -70,8 +74,7 @@ export const factoryAuthoringEnvironment = {
   }),
 };
 
-/** Typed WS RPC queries and commands for `FACTORY_TEMPLATE_WS_METHODS`. */
-export const factoryTemplateEnvironment = {
+export const createTemplateQueries = () => ({
   listTemplates: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: templateLabel("list-templates"),
     tag: FACTORY_TEMPLATE_WS_METHODS.listTemplates,
@@ -80,6 +83,11 @@ export const factoryTemplateEnvironment = {
     label: templateLabel("get-template-version"),
     tag: FACTORY_TEMPLATE_WS_METHODS.getTemplateVersion,
   }),
+});
+
+/** Typed WS RPC queries and commands for `FACTORY_TEMPLATE_WS_METHODS`. */
+export const factoryTemplateEnvironment = {
+  ...createTemplateQueries(),
   createTemplateVersion: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: templateLabel("create-template-version"),
     tag: FACTORY_TEMPLATE_WS_METHODS.createTemplateVersion,

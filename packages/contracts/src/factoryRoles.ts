@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { FactoryProjectRole } from "./factoryProjectRole.ts";
 import { SteeringAuthorId } from "./factorySteering.ts";
 
 /**
@@ -8,15 +9,21 @@ import { SteeringAuthorId } from "./factorySteering.ts";
  * Enforces strict project scoping so simultaneous PMs only access their own project's work.
  */
 
-export const FactoryProjectRole = Schema.Literals([
-  "pm",
-  "developer",
-  "operator",
-  "owner",
-  "workflow_admin",
-  "gate_approver",
-]);
-export type FactoryProjectRole = typeof FactoryProjectRole.Type;
+export {
+  CHAT_RELEASE_DECISION_SUFFIX,
+  CHAT_RELEASE_GATE_ID,
+  CHAT_RELEASE_NODE_ID,
+  CHAT_RELEASE_STEP_ID,
+  chatReleaseDecisionId,
+  chatReleaseProblem,
+  isChatReleaseDecisionId,
+  decisionGateRole,
+  FactoryProjectRole,
+  isReleaseGateRole,
+  meetsGateRole,
+  RELEASE_GATE_MIN_ROLE,
+  STRICT_ROLE_STRENGTH,
+} from "./factoryProjectRole.ts";
 
 export const ProjectAccessAction = Schema.Literals([
   "read_request",
@@ -25,6 +32,7 @@ export const ProjectAccessAction = Schema.Literals([
   "read_artifact",
   "read_snapshot",
   "publish_preview",
+  "open_pr",
   "manage_fleet",
   "manage_intake",
   "author_workflow",
@@ -54,6 +62,10 @@ export const ProjectMemberEntry = Schema.Struct({
   displayName: TrimmedNonEmptyString,
   projectId: ProjectId,
   roles: Schema.Array(FactoryProjectRole),
+  expiresAtMsByRole: Schema.optionalKey(
+    Schema.Record(FactoryProjectRole, Schema.optionalKey(NonNegativeInt)),
+  ),
+  submitWork: Schema.optionalKey(Schema.Boolean),
   updatedAtMs: NonNegativeInt,
 });
 export type ProjectMemberEntry = typeof ProjectMemberEntry.Type;
@@ -75,11 +87,114 @@ export type FactoryRolesWhoamiResult = typeof FactoryRolesWhoamiResult.Type;
 
 export const FactoryRolesListProjectMembersInput = Schema.Struct({
   projectId: ProjectId,
+  readinessFor: Schema.optionalKey(SteeringAuthorId),
+  submissionFor: Schema.optionalKey(SteeringAuthorId),
 });
 export type FactoryRolesListProjectMembersInput = typeof FactoryRolesListProjectMembersInput.Type;
 
+export const FactoryVerifierHold = Schema.Literals([
+  "server",
+  "missing",
+  "disabled",
+  "review",
+  "invalid",
+  "unavailable",
+]);
+
+const SetupPermission = Schema.Literals(["allowed", "read_only", "role_required", "unavailable"]);
+
 export const FactoryRolesListProjectMembersResult = Schema.Struct({
   members: Schema.Array(ProjectMemberEntry),
+  requestAccess: Schema.optionalKey(
+    Schema.Struct({ steer: SetupPermission, approve: SetupPermission }),
+  ),
+  mobileVerifiers: Schema.optionalKey(
+    Schema.Struct({
+      ios: Schema.NullOr(FactoryVerifierHold),
+      android: Schema.NullOr(FactoryVerifierHold),
+    }),
+  ),
+  submission: Schema.optionalKey(
+    Schema.Struct({ actorId: SteeringAuthorId, projectId: ProjectId, access: SetupPermission }),
+  ),
+  submitterId: Schema.optionalKey(Schema.NullOr(SteeringAuthorId)),
+  canBecomeOwner: Schema.optionalKey(Schema.Boolean),
+  readiness: Schema.optionalKey(
+    Schema.Struct({
+      actorId: SteeringAuthorId,
+      projectId: ProjectId,
+      mobileVerifierBindings: Schema.optionalKey(Schema.Array(Schema.Literals(["ios", "android"]))),
+      workflowVersion: Schema.optionalKey(
+        Schema.NullOr(Schema.Union([PositiveInt, Schema.Literal("unavailable")])),
+      ),
+      webBuild: Schema.optionalKey(
+        Schema.Literals(["missing", "disabled", "review", "invalid", "configured", "unavailable"]),
+      ),
+      defaultProvider: Schema.optionalKey(
+        Schema.Literals([
+          "configured",
+          "unassigned",
+          "ambiguous",
+          "unsupported",
+          "unavailable",
+          "checking",
+        ]),
+      ),
+      defaultModelProblem: Schema.optionalKey(
+        Schema.Union([
+          Schema.Struct({ reason: Schema.Literal("unset") }),
+          Schema.Struct({ reason: Schema.Literal("not_offered"), model: Schema.String }),
+        ]),
+      ),
+      defaultPricing: Schema.optionalKey(
+        Schema.NullOr(
+          Schema.Struct({
+            inputUsdPer1M: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+            outputUsdPer1M: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+            cachedInputUsdPer1M: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+          }),
+        ),
+      ),
+      localWorker: Schema.optionalKey(
+        Schema.Literals([
+          "on_demand",
+          "available",
+          "busy",
+          "inactive",
+          "restricted",
+          "unavailable",
+        ]),
+      ),
+      execution: Schema.Boolean,
+      repository: Schema.Boolean,
+      repositoryManaged: Schema.optionalKey(Schema.Boolean),
+      repositoryIssue: Schema.optionalKey(Schema.Literals(["branch", "origin"])),
+      worktree: Schema.Boolean,
+      webVerifier: Schema.Boolean,
+      webBindingUpdatedAtMs: Schema.optionalKey(NonNegativeInt),
+      webBuildIssue: Schema.optionalKey(Schema.Literals(["preset", "command", "url"])),
+      webVerifierDisabledBy: Schema.optionalKey(Schema.Literals(["all", "web", "both"])),
+      webBuildCommand: Schema.optionalKey(
+        Schema.Literals(["node build.mjs", "npm run build", "npm ci && npm run build"]),
+      ),
+      webPreview: Schema.Boolean,
+      proofStorage: Schema.optionalKey(
+        Schema.Literals(["protected", "permissions", "inaccessible", "unavailable"]),
+      ),
+      previewHost: Schema.optionalKey(Schema.Literals(["local", "external", "invalid"])),
+      pullRequests: Schema.Boolean,
+      pullRequestTarget: Schema.optionalKey(Schema.Boolean),
+      actions: Schema.optionalKey(
+        Schema.Struct({
+          queueBuild: SetupPermission,
+          publishPreview: SetupPermission,
+          openPr: Schema.optionalKey(SetupPermission),
+          deliverPr: SetupPermission,
+          revertRun: Schema.optionalKey(SetupPermission),
+        }),
+      ),
+    }),
+  ),
 });
 export type FactoryRolesListProjectMembersResult = typeof FactoryRolesListProjectMembersResult.Type;
 
@@ -88,6 +203,15 @@ export const FactoryRolesSetProjectRoleInput = Schema.Struct({
   actorId: SteeringAuthorId,
   displayName: Schema.optional(TrimmedNonEmptyString),
   role: FactoryProjectRole,
+  submitWork: Schema.optionalKey(Schema.Boolean),
+  expectedSubmitWork: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  expectedExpiresAtMs: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  becomeOwner: Schema.optionalKey(Schema.Boolean),
+  permanent: Schema.optionalKey(Schema.Literal(true)),
+  replaceRoles: Schema.optionalKey(Schema.Literal(true)),
+  expectedRoles: Schema.optionalKey(
+    Schema.Array(FactoryProjectRole).check(Schema.isMaxLength(FactoryProjectRole.literals.length)),
+  ),
 });
 export type FactoryRolesSetProjectRoleInput = typeof FactoryRolesSetProjectRoleInput.Type;
 
@@ -100,6 +224,10 @@ export const FactoryRolesRevokeProjectRoleInput = Schema.Struct({
   projectId: ProjectId,
   actorId: SteeringAuthorId,
   role: Schema.optional(FactoryProjectRole),
+  expectedRoles: Schema.optionalKey(
+    Schema.Array(FactoryProjectRole).check(Schema.isMaxLength(FactoryProjectRole.literals.length)),
+  ),
+  expectedExpiresAtMs: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
 });
 export type FactoryRolesRevokeProjectRoleInput = typeof FactoryRolesRevokeProjectRoleInput.Type;
 
@@ -120,6 +248,14 @@ export class FactoryRolesError extends Schema.TaggedError<FactoryRolesError>()(
       "store",
       "unimplemented",
     ]),
+    initialOwnerRequired: Schema.optionalKey(Schema.Literal(true)),
+    /** This session opened the server's own startup link and may claim first ownership. */
+    initialOwnerClaim: Schema.optionalKey(Schema.Literal(true)),
+    /** T3CODE_FACTORY_INITIAL_OWNER_SUBJECT was set but refused at startup. */
+    initialOwnerRefused: Schema.optionalKey(Schema.Literal(true)),
+    /** The server runs inside the desktop app, which claims first ownership; it prints no startup link. */
+    initialOwnerOnDesktopHost: Schema.optionalKey(Schema.Literal(true)),
+    signInRequired: Schema.optionalKey(Schema.Literal(true)),
     message: Schema.String,
   },
 ) {}

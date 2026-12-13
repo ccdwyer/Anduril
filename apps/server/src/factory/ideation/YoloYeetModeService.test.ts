@@ -1,10 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
+import { FactoryRequestId, ProjectId, SteeringAuthorId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
+import { runRolesMigrations } from "../roles/RolesMigrations.ts";
 import { runFactoryIdeationMigrations } from "./IdeationMigrations.ts";
 import type { BaseFileEntry } from "./YoloSafePaths.ts";
 import {
@@ -25,7 +29,7 @@ import {
 
 const testLayer = Layer.provideMerge(
   YoloYeetLayer,
-  NodeSqliteClient.layer({ filename: ":memory:" }),
+  ProjectRoleStore.layer.pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
 
 const SHA_1 = "1".repeat(64);
@@ -34,7 +38,24 @@ const seedSession = (
   sql: SqlClient.SqlClient,
   opts?: { readonly sessionId?: string; readonly stage?: string; readonly owner?: string },
 ) =>
-  sql`
+  Effect.gen(function* () {
+    yield* runRolesMigrations();
+    const roles = yield* ProjectRolePort;
+    const projectId = ProjectId.make("proj:1");
+    for (const name of ["pm-owner", "eng-1", "eng-bob"]) {
+      yield* sql`INSERT INTO factory_project_principals (actor_id,subject,display_name,global_operator,updated_at_ms)
+    VALUES (${name},${name},${name},0,1000)`;
+      yield* roles.setRole({
+        projectId,
+        actorId: SteeringAuthorId.make(name),
+        role: name === "pm-owner" ? "owner" : "developer",
+      });
+    }
+    yield* roles.bindRequestProject(
+      FactoryRequestId.make(`req:${opts?.sessionId ?? "sess:1"}`),
+      projectId,
+    );
+    yield* sql`
     INSERT INTO factory_ideation_sessions (
       session_id, project_id, request_id, owner_actor_id, stage, current_version,
       created_at_ms, updated_at_ms
@@ -49,6 +70,7 @@ const seedSession = (
       1000
     )
   `;
+  });
 
 describe("YoloYeetModeService", () => {
   it("normalizes question IDs and parses <id>: <answer> message segments", () => {
@@ -115,7 +137,8 @@ describe("YoloYeetModeService", () => {
         ) VALUES ('ver:r1', 'sess:1', 'revise', 2, '{"draft":"v2"}', ${SHA_1}, 1000)
       `;
 
-        // Insert 5 questions covering every YOLO rule
+        yield* sql`UPDATE factory_ideation_sessions SET current_version = 2 WHERE session_id = 'sess:1'`;
+
         yield* sql`
         INSERT INTO factory_ideation_questions (
           question_id, session_id, stage, text, audience, owner_decides, is_setup,
@@ -126,7 +149,8 @@ describe("YoloYeetModeService", () => {
           ('3', 'sess:1', 'spec_review', 'Which setup fixture seeds 10 wines?', 'engineer', 0, 1, NULL, 'open', 1002, 1002),
           ('4', 'sess:1', 'spec_review', 'Use standard button radius?', 'product', 0, 0, 'Yes, 8px', 'open', 1003, 1003),
           ('5', 'sess:1', 'spec_review', 'Allow deleting shared lists?', 'product', 1, 0, 'No, owner only', 'open', 1004, 1004),
-          ('6', 'sess:1', 'spec_review', 'What copy for legal banner?', 'product', 1, 0, NULL, 'open', 1005, 1005)
+          ('6', 'sess:1', 'spec_review', 'What copy for legal banner?', 'product', 1, 0, NULL, 'open', 1005, 1005),
+          ('7', 'sess:1', 'spec_review', 'Enable the paid cache?', 'engineer', 1, 0, 'Yes', 'open', 1006, 1006)
       `;
 
         // Insert open engineer note
@@ -155,14 +179,13 @@ describe("YoloYeetModeService", () => {
         assert.strictEqual(t1.updateWaitStartedAtMs, 10_000);
         assert.isNull(t1.autoAcceptedRevisedVersion);
 
-        // Setup question '3' and owner questions '5','6' remain open!
         const stillOpen1 = yield* sql<{ readonly question_id: string }>`
         SELECT question_id FROM factory_ideation_questions
         WHERE session_id = 'sess:1' AND status = 'open' ORDER BY question_id
       `;
         assert.deepStrictEqual(
           stillOpen1.map((r) => r.question_id),
-          ["3", "5", "6"],
+          ["3", "5", "6", "7"],
         );
 
         // Tick 2 at t = 10_000 + UPDATE_WAIT_MS (300s): revised draft auto-accepted, owner wait not yet due
@@ -184,7 +207,7 @@ describe("YoloYeetModeService", () => {
       `;
         assert.deepStrictEqual(
           stillOpen3.map((r) => r.question_id),
-          ["3", "6"],
+          ["3", "6", "7"],
         );
       }).pipe(Effect.provide(testLayer)),
   );
@@ -256,7 +279,8 @@ describe("YoloYeetModeService", () => {
           answer_seq, created_at_ms, updated_at_ms
         ) VALUES
           ('i1', 'sess:1', 'discuss', 'Show toast?', 'product', 1, 0, 'Yes', 'open', NULL, NULL, NULL, NULL, 0, 1000, 1000),
-          ('i2', 'sess:1', 'spec_review', 'Use Redis?', 'engineer', 0, 0, 'No', 'answered', ${FACTORY_YOLO_ACTOR}, 'engineer', 'yolo', 'No', 1, 1001, 1001)
+          ('i2', 'sess:1', 'spec_review', 'Use Redis?', 'engineer', 0, 0, 'No', 'answered', ${FACTORY_YOLO_ACTOR}, 'engineer', 'yolo', 'No', 1, 1001, 1001),
+          ('i3', 'sess:1', 'spec_review', 'Enable paid cache?', 'engineer', 1, 0, 'No', 'answered', ${FACTORY_YOLO_ACTOR}, 'engineer', 'yolo', 'No', 1, 1002, 1002)
       `;
 
         // Carry answers open recommended product question 'i1'
@@ -276,6 +300,18 @@ describe("YoloYeetModeService", () => {
           }),
         );
         assert.isTrue(Exit.isFailure(engYeetOverrideExit));
+
+        const reserved = yield* Effect.flip(
+          svc.overrideAnswer({
+            sessionId: "sess:1",
+            questionId: "i3",
+            answerText: "Yes",
+            actorId: "eng-bob",
+            actorRole: "engineer",
+            nowMs: 4050,
+          }),
+        );
+        assert.strictEqual(reserved.reason, "not_permitted");
 
         // Engineer CAN override YOLO technical answer 'i2' -> bumps seq and triggers revision!
         const engYoloOverride = yield* svc.overrideAnswer({
@@ -345,6 +381,18 @@ describe("YoloYeetModeService", () => {
       assert.isTrue(cleared.cleared);
       assert.deepStrictEqual(cleared.recordedEntry?.paths, ["src/App.tsx", "src/Theme.ts"]);
 
+      const conflicting = yield* svc.evaluatePartialYoloClearance({
+        sessionId: "sess:1",
+        headSha: "aaaa1111",
+        diffHash: "diff-1",
+        changedPaths: ["src/Other.ts"],
+        linkPaths: [],
+        safePaths: ["src/**"],
+        baseFiles: cleanBase,
+      });
+      assert.isFalse(conflicting.cleared);
+      assert.isNull(conflicting.recordedEntry);
+
       // Turn modes OFF -> provenance MUST still render in PR body!
       yield* svc.setYolo("sess:1", false, "eng-1", 5200);
       yield* svc.setYeet("sess:1", false, "pm-owner", 5300);
@@ -365,6 +413,117 @@ describe("YoloYeetModeService", () => {
         "  - ` src/Theme.ts `",
         "",
       ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("requires the session owner for YEET and prevents replacing human answers", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const svc = yield* YoloYeetModeService;
+      yield* runFactoryIdeationMigrations();
+      yield* seedSession(sql);
+      assert.strictEqual(
+        (yield* Effect.flip(svc.setYolo("sess:1", true, "another-pm"))).reason,
+        "not_permitted",
+      );
+      assert.strictEqual(
+        (yield* Effect.flip(svc.setYeet("sess:1", true, "eng-1"))).reason,
+        "not_permitted",
+      );
+      yield* sql`INSERT INTO factory_ideation_questions
+        (session_id,question_id,stage,text,audience,recommended,created_at_ms,updated_at_ms)
+        VALUES ('sess:1','i1','discuss','Choice?','product','Yes',1000,1000)`;
+      yield* svc.setYeet("sess:1", true, "pm-owner");
+      yield* svc.applyYoloYeetAutoAnswers("sess:1", 2000);
+      const input = {
+        sessionId: "sess:1",
+        questionId: "i1",
+        actorId: "another-pm",
+        actorRole: "owner" as const,
+        answerText: "No",
+      };
+      assert.strictEqual((yield* Effect.flip(svc.overrideAnswer(input))).reason, "not_permitted");
+      const owner = { ...input, actorId: "pm-owner" };
+      yield* svc.overrideAnswer(owner);
+      assert.strictEqual(
+        (yield* Effect.flip(svc.overrideAnswer({ ...owner, answerText: "Yes" }))).reason,
+        "not_overridable",
+      );
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("does not transfer waits to new decisions or across withdrawal", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const svc = yield* YoloYeetModeService;
+      yield* runFactoryIdeationMigrations();
+      yield* seedSession(sql, { stage: "revise" });
+      const addRound = (n: number, at: number) =>
+        Effect.gen(function* () {
+          yield* sql`INSERT INTO factory_ideation_questions
+          (session_id,question_id,stage,text,audience,recommended,created_at_ms,updated_at_ms)
+          VALUES ('sess:1',${"i" + n},'revise','Choice?','product','Yes',${at},${at})`;
+          yield* sql`INSERT INTO factory_ideation_versions
+          (version_id,session_id,stage,version_number,content_json,content_sha256,created_at_ms)
+          VALUES (${"v" + n},'sess:1','revise',${n},'{}',${SHA_1},${at})`;
+        });
+      yield* addRound(1, 1000);
+      yield* svc.setYolo("sess:1", true, "eng-1", 1500);
+      yield* svc.applyYoloYeetAutoAnswers("sess:1", 2000);
+      const due = 2000 + OWNER_WAIT_MS;
+      yield* addRound(2, due - 1);
+      yield* sql`UPDATE factory_ideation_sessions SET current_version = 2 WHERE session_id = 'sess:1'`;
+      const tick = yield* svc.applyYoloYeetAutoAnswers("sess:1", due);
+      assert.deepStrictEqual(
+        tick.answeredQuestions.map((q) => q.questionId),
+        ["i1"],
+      );
+      assert.isNull(tick.autoAcceptedRevisedVersion);
+      const off = yield* svc.setYolo("sess:1", false, "eng-1", due + 1);
+      assert.isNull(off.ownerWaitStartedAtMs);
+      assert.isNull(off.updateWaitStartedAtMs);
+      yield* svc.setYolo("sess:1", true, "eng-1", due + OWNER_WAIT_MS);
+      const resumed = yield* svc.applyYoloYeetAutoAnswers("sess:1", due + OWNER_WAIT_MS + 1);
+      assert.deepStrictEqual(resumed.answeredQuestions, []);
+      assert.isNull(resumed.autoAcceptedRevisedVersion);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("rolls back a failed automation pass and leaves protected decisions for humans", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const svc = yield* YoloYeetModeService;
+      yield* runFactoryIdeationMigrations();
+      yield* seedSession(sql);
+      yield* sql`INSERT INTO factory_ideation_questions
+        (session_id,question_id,stage,text,audience,recommended,created_at_ms,updated_at_ms)
+        VALUES ('sess:1','i1','discuss','Choice?','product','Yes',1000,1000),
+               ('sess:1','edit-123456','discuss','Edit?','product','Yes',1000,1000),
+               ('sess:1','visible-web-1','discuss','Approve?','product','Yes',1000,1000),
+               ('sess:1','i2','discuss','Second?','product','Yes',1000,1000)`;
+      yield* svc.setYeet("sess:1", true, "pm-owner");
+      yield* sql`CREATE TEMP TRIGGER interrupt_pass BEFORE UPDATE ON factory_ideation_questions
+        WHEN OLD.question_id = 'i2' BEGIN SELECT RAISE(ABORT, 'fixture failure'); END`;
+      assert.strictEqual(
+        (yield* Effect.flip(svc.applyYoloYeetAutoAnswers("sess:1", 2000))).reason,
+        "store",
+      );
+      const partial =
+        yield* sql`SELECT question_id FROM factory_ideation_questions WHERE status != 'open'`;
+      assert.strictEqual(partial.length, 0);
+      yield* sql`DROP TRIGGER interrupt_pass`;
+      yield* svc.setYeet("sess:1", false, "pm-owner");
+      assert.deepStrictEqual(
+        (yield* svc.applyYoloYeetAutoAnswers("sess:1", 3000)).answeredQuestions,
+        [],
+      );
+      yield* svc.setYeet("sess:1", true, "pm-owner");
+      assert.deepStrictEqual(
+        (yield* svc.applyYoloYeetAutoAnswers("sess:1", 4000)).answeredQuestions.map(
+          (q) => q.questionId,
+        ),
+        ["i1", "i2"],
+      );
     }).pipe(Effect.provide(testLayer)),
   );
 });

@@ -140,6 +140,7 @@ const mapIdeationRpcError = (err: IdeationRpc.FactoryIdeationRpcError): FactoryI
   new FactoryIdeationError({
     reason: err.reason,
     message: err.message,
+    ...(err.stoppedChat ? { stoppedChat: err.stoppedChat } : {}),
   });
 
 const layerGateway = Layer.effect(
@@ -180,6 +181,9 @@ const layerGateway = Layer.effect(
               ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
               projectId: input.projectId,
               requestId: input.requestId,
+              ...(input.brief !== undefined ? { brief: input.brief } : {}),
+              ...(input.platform !== undefined ? { platform: input.platform } : {}),
+              ...(input.reviseFrom !== undefined ? { reviseFrom: input.reviseFrom } : {}),
               ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
             },
             session,
@@ -223,6 +227,9 @@ const layerGateway = Layer.effect(
                 ? { carryRecommended: input.carryRecommended }
                 : {}),
               ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
+              ...(input.shownCriterion !== undefined
+                ? { shownCriterion: input.shownCriterion }
+                : {}),
             },
             session,
           )

@@ -194,8 +194,50 @@ const migration0001 = Effect.gen(function* () {
   `;
 });
 
+// One row per metered recipe round, keyed by the client's round key so a resend never re-records.
+const migration0002 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`
+    CREATE TABLE factory_ideation_rounds (
+      session_id TEXT NOT NULL CHECK (length(trim(session_id)) > 0),
+      round_key TEXT NOT NULL CHECK (length(trim(round_key)) > 0),
+      stage TEXT NOT NULL CHECK (length(trim(stage)) > 0),
+      node_id TEXT NOT NULL CHECK (length(trim(node_id)) > 0),
+      status TEXT NOT NULL CHECK (
+        status IN ('running', 'recorded', 'escalated', 'malformed', 'failed')
+      ),
+      brief TEXT,
+      revision_reason TEXT,
+      correlation_id TEXT,
+      dispatch_id TEXT,
+      repair_dispatch_id TEXT,
+      version_number INTEGER CHECK (version_number IS NULL OR version_number > 0),
+      turns_used INTEGER NOT NULL DEFAULT 0 CHECK (turns_used >= 0),
+      cost_usd REAL NOT NULL DEFAULT 0 CHECK (cost_usd >= 0),
+      errors_json TEXT NOT NULL DEFAULT '[]',
+      created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
+      updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms >= 0),
+      PRIMARY KEY (session_id, round_key)
+    ) WITHOUT ROWID
+  `;
+
+  yield* sql`
+    CREATE UNIQUE INDEX factory_ideation_rounds_one_running
+    ON factory_ideation_rounds (session_id) WHERE status = 'running'
+  `;
+});
+
+// A resent round must reach the dispatcher with the exact prompt of its first attempt.
+const migration0003 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE factory_ideation_rounds ADD COLUMN prompt TEXT`;
+});
+
 const IDEATION_MIGRATIONS = {
   "1_FactoryIdeationSchema": migration0001,
+  "2_FactoryIdeationRounds": migration0002,
+  "3_FactoryIdeationRoundPrompt": migration0003,
 };
 
 const loader = Migrator.fromRecord(IDEATION_MIGRATIONS);

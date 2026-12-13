@@ -7,11 +7,22 @@ import { useFactoryComposerConnection } from "./useFactoryComposerConnection";
 
 // Both queries answer with `answer.data`: null for a composer state that never answers (each
 // activity frame rerenders with a fresh pending fetch), or one object read as both answers.
-const answer = vi.hoisted(() => ({ data: null as unknown, refresh: () => {} }));
+const answer = vi.hoisted(() => ({
+  data: null as unknown,
+  failures: new Map<string, unknown>(),
+  refresh: () => {},
+}));
+vi.mock(import("./steeringRpc"), async (original) => ({
+  ...(await original()),
+  factorySteeringEnvironment: {
+    composerState: ({ input }: { input: { requestId: string } }) => input.requestId,
+  } as never,
+}));
 vi.mock(import("../../state/query"), () => ({
-  useEnvironmentQuery: (() => ({
-    data: answer.data,
-    failure: null,
+  useEnvironmentQuery: ((key: string) => ({
+    data: key === null ? null : answer.data,
+    failure: answer.failures.get(key) ?? null,
+    isSuccess: key !== null && !answer.failures.has(key),
     error: null,
     refresh: answer.refresh,
   })) as never,
@@ -33,6 +44,50 @@ function Probe(props: { readonly frame: number }) {
     </output>
   );
 }
+
+it.each(["viewed", "parent"] as const)(
+  "hides cached steering after the %s request loses access and restores it on a fresh grant",
+  async (scope) => {
+    const parent = FactoryRequestId.make("parent");
+    const key = scope === "viewed" ? input.requestId : parent;
+    answer.data = {
+      requestId: parent,
+      active: true,
+      author: "alice",
+      targets: [],
+      receipts: [],
+      liftIncomplete: null,
+      unconfirmedContinuations: null,
+    };
+    await using screen = await render(<Probe frame={0} />);
+    const status = () => screen.container.querySelector("output")?.textContent;
+    expect(status()).toBe("factory");
+    try {
+      answer.failures.set(key, { _tag: "FactorySteeringStateError", message: "Store unavailable" });
+      await screen.rerender(<Probe frame={1} />);
+      expect(status()).toBe("factory");
+      answer.failures.set(
+        key,
+        scope === "viewed"
+          ? { _tag: "FactorySteeringStateError", message: "not_permitted: request access revoked" }
+          : { _tag: "EnvironmentAuthorizationError" },
+      );
+      await screen.rerender(<Probe frame={2} />);
+      expect(status()).toBe("stock");
+      answer.failures.set(key, { _tag: "EnvironmentRpcUnavailableError" });
+      await screen.rerender(<Probe key="reopened" frame={3} />);
+      expect(status()).toBe("stock");
+      answer.failures.clear();
+      await screen.rerender(<Probe frame={4} />);
+      expect(status()).toBe("factory");
+      answer.failures.set(key, { _tag: "EnvironmentRpcUnavailableError" });
+      await screen.rerender(<Probe frame={5} />);
+      expect(status()).toBe("factory");
+    } finally {
+      answer.failures.clear();
+    }
+  },
+);
 
 // Sol W6: activity frames refetch the composer state but never restart the first-answer
 // deadline, so a server that keeps sending activity but never answers hands the stock composer

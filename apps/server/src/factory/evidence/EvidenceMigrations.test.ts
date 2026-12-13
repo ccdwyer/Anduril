@@ -59,6 +59,7 @@ it.effect("runs evidence migrations cleanly and stays idempotent under query_onl
       [2, "FactoryEvidenceVerdicts"],
       [3, "AndroidCriteriaPlatform"],
       [4, "VerdictBuildHeadBinding"],
+      [5, "ArtifactRestrictedViewers"],
     ]);
     assert.isFalse(yield* hasPendingFactoryEvidenceMigrations());
 
@@ -195,6 +196,7 @@ it.effect("3_AndroidCriteriaPlatform preserves existing web/ios rows when upgrad
     assert.deepStrictEqual(applied, [
       [3, "AndroidCriteriaPlatform"],
       [4, "VerdictBuildHeadBinding"],
+      [5, "ArtifactRestrictedViewers"],
     ]);
     assert.isFalse(yield* hasPendingFactoryEvidenceMigrations());
 
@@ -217,6 +219,49 @@ it.effect("3_AndroidCriteriaPlatform preserves existing web/ios rows when upgrad
         ["crit:legacy-web", "web"],
         ["crit:new-android", "android"],
       ],
+    );
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("keeps recorded viewers as a restriction unless a verifier plugin recorded the row", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFactoryEvidenceMigrations();
+    yield* sql`ALTER TABLE factory_evidence_artifacts DROP COLUMN restricted_viewers_json`;
+    yield* sql`DELETE FROM factory_evidence_sql_migrations WHERE migration_id >= 5`;
+    const hex = "0123456789abcdef";
+    const rows = {
+      web: `web-verifier:${hex}`,
+      ios: `ios-verifier:${hex}`,
+      android: `android-verifier:${hex}`,
+      pilot: "tool:fixture:crit:1",
+      longer: `web-verifier:${hex}0`,
+      nonHex: `web-verifier:${hex.slice(0, 15)}g`,
+      upper: `web-verifier:${hex.toUpperCase()}`,
+      suffixed: `web-verifier:${hex}/x`,
+      bare: "web-verifier:",
+    };
+    for (const [id, toolCallId] of Object.entries(rows)) {
+      yield* insertArtifact(sql, { artifactId: `art:${id}`, toolCallId });
+    }
+    yield* runFactoryEvidenceMigrations();
+    const restricted = yield* sql<{ artifact_id: string; restricted_viewers_json: string | null }>`
+      SELECT artifact_id, restricted_viewers_json FROM factory_evidence_artifacts
+      ORDER BY artifact_id
+    `;
+    assert.deepStrictEqual(
+      Object.fromEntries(restricted.map((row) => [row.artifact_id, row.restricted_viewers_json])),
+      {
+        "art:android": null,
+        "art:bare": validArtifactParams.viewersJson,
+        "art:ios": null,
+        "art:longer": validArtifactParams.viewersJson,
+        "art:nonHex": validArtifactParams.viewersJson,
+        "art:pilot": validArtifactParams.viewersJson,
+        "art:suffixed": validArtifactParams.viewersJson,
+        "art:upper": validArtifactParams.viewersJson,
+        "art:web": null,
+      },
     );
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

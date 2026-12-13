@@ -32,6 +32,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
@@ -108,6 +109,7 @@ const runGit = (cwd: string, args: ReadonlyArray<string>) =>
 const makeC1IntegrationLayer = (input: {
   readonly stateDir: string;
   readonly now: () => number;
+  readonly leaseReaper?: C1Runtime.C1LeaseReaperOptions;
 }) => {
   const baseLayer = Layer.mergeAll(
     NodeSqliteClient.layer({ filename: ":memory:" }),
@@ -115,6 +117,7 @@ const makeC1IntegrationLayer = (input: {
   ).pipe(Layer.provideMerge(NodeServices.layer));
 
   const c1 = C1Runtime.layerWith({
+    ...(input.leaseReaper ? { leaseReaper: input.leaseReaper } : {}),
     workerRegistry: { signingSecret: "c1-e2e-signing-secret", now: input.now },
     leaseStore: { now: input.now },
     leaseFenceVerifier: { now: input.now },
@@ -147,6 +150,40 @@ const makeC1IntegrationLayer = (input: {
 };
 
 describe("Milestone C1 Wave 2 end-to-end integration on real SQLite", () => {
+  it.effect("uses the configured queue timeout before the next background sweep", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-c1-e2e-queue-" });
+        const layer = makeC1IntegrationLayer({
+          stateDir,
+          now: () => 0,
+          leaseReaper: { staleQueueTtlMs: 1_000, intervalMs: 30_000 },
+        });
+        yield* Effect.gen(function* () {
+          yield* runMigrations();
+          const scheduler = yield* SchedulerPort;
+          const request = (id: string, nowMs: number) =>
+            scheduler.requestSlot({
+              requestId: FactoryRequestId.make(id),
+              projectId: PROJECT_ALPHA,
+              runId: FactoryRunId.make("run:waiting"),
+              stepId: FactoryStepId.make("step:waiting"),
+              requiredPool: "headless",
+              requiredCapabilities: ["os.linux"],
+              nowMs,
+            });
+          yield* request("req:expired", 0);
+          yield* request("req:current", 1_000);
+          assert.deepStrictEqual(
+            (yield* scheduler.getQueueState()).map((entry) => entry.requestId),
+            ["req:current"],
+          );
+        }).pipe(Effect.provide(layer));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "1. runs full runMigrations() including all 4 C1 ledgers idempotently and read-only under PRAGMA query_only",
     () =>
@@ -206,6 +243,7 @@ describe("Milestone C1 Wave 2 end-to-end integration on real SQLite", () => {
           const tmpRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-c1-e2e-sched-" });
           let nowMs = 1_700_000_000_000;
 
+          yield* TestClock.setTime(nowMs);
           const layer = makeC1IntegrationLayer({ stateDir: tmpRoot, now: () => nowMs });
           yield* Effect.gen(function* () {
             yield* runMigrations();
@@ -222,7 +260,7 @@ describe("Milestone C1 Wave 2 end-to-end integration on real SQLite", () => {
             });
 
             // Enroll 2 Mac workers (1 interactive + 2 headless each) and 1 Linux React-Web worker.
-            yield* rpc.enrollWorker(
+            const mac1 = yield* rpc.enrollWorker(
               {
                 workerId: WorkerId.make("mac-1"),
                 hostName: TrimmedNonEmptyString.make("mac-1.local"),
@@ -233,7 +271,7 @@ describe("Milestone C1 Wave 2 end-to-end integration on real SQLite", () => {
               },
               OPERATOR_SESSION,
             );
-            yield* rpc.enrollWorker(
+            const mac2 = yield* rpc.enrollWorker(
               {
                 workerId: WorkerId.make("mac-2"),
                 hostName: TrimmedNonEmptyString.make("mac-2.local"),
@@ -244,7 +282,7 @@ describe("Milestone C1 Wave 2 end-to-end integration on real SQLite", () => {
               },
               OPERATOR_SESSION,
             );
-            yield* rpc.enrollWorker(
+            const linux1 = yield* rpc.enrollWorker(
               {
                 workerId: WorkerId.make("linux-1"),
                 hostName: TrimmedNonEmptyString.make("linux-1.local"),
@@ -255,6 +293,13 @@ describe("Milestone C1 Wave 2 end-to-end integration on real SQLite", () => {
               },
               OPERATOR_SESSION,
             );
+
+            for (const enrolled of [mac1, mac2, linux1]) {
+              yield* registry.checkIn({
+                workerId: enrolled.worker.workerId,
+                bearerToken: enrolled.enrollmentToken,
+              });
+            }
 
             // Occupy all headless slots on mac-1 and mac-2 — interactive slots must stay completely untouched!
             for (let i = 1; i <= 4; i++) {
@@ -350,10 +395,30 @@ describe("Milestone C1 Wave 2 end-to-end integration on real SQLite", () => {
               OPERATOR_SESSION,
             );
             assert.strictEqual(state.interactiveOccupied, 2);
-            assert.strictEqual(state.interactiveTotal, 3);
+            assert.strictEqual(state.interactiveTotal, 2);
             assert.strictEqual(state.headlessOccupied, 4);
-            assert.strictEqual(state.headlessTotal, 6);
+            assert.strictEqual(state.headlessTotal, 4);
             assert.strictEqual(state.queues.length, 3);
+
+            yield* rpc.resumeWorker({ workerId: WorkerId.make("linux-1") }, OPERATOR_SESSION);
+            const resumed = yield* rpc.getSchedulerState(
+              { projectId: PROJECT_ALPHA },
+              OPERATOR_SESSION,
+            );
+            assert.strictEqual(resumed.interactiveTotal, 3);
+            assert.strictEqual(resumed.headlessTotal, 6);
+            assert.strictEqual(resumed.interactiveOccupied, 2);
+            const retried = yield* scheduler.requestSlot({
+              requestId: FactoryRequestId.make("req:web-linux-only"),
+              runId: FactoryRunId.make("run:web-linux-only"),
+              stepId: FactoryStepId.make("step:web-linux-only"),
+              projectId: PROJECT_ALPHA,
+              requiredPool: "interactive",
+              requiredCapabilities: ["os.linux", "browser.chromium"],
+              nowMs: (nowMs += 100),
+            });
+            if (retried._tag !== "Assigned") return assert.fail("queued work must resume");
+            assert.strictEqual(retried.slot.workerId, "linux-1");
           }).pipe(Effect.provide(layer));
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
@@ -428,6 +493,13 @@ describe("Milestone C1 Wave 2 end-to-end integration on real SQLite", () => {
               interactiveSlotsTotal: 1,
               headlessSlotsTotal: 1,
             });
+
+            for (const enrolled of [mac1, mac2]) {
+              yield* registry.checkIn({
+                workerId: enrolled.worker.workerId,
+                bearerToken: enrolled.enrollmentToken,
+              });
+            }
 
             const requestId = FactoryRequestId.make("req:move-1");
             const runId = FactoryRunId.make("run:move-1");
@@ -1073,7 +1145,7 @@ describe("Milestone C1 Wave 2 end-to-end integration on real SQLite", () => {
             yield* roleStore.bindRequestProject(reqBeta, PROJECT_BETA);
 
             // Enroll workers & seed placement, leases, and checkpoints for both projects.
-            yield* rpc.enrollWorker(
+            const alpha = yield* rpc.enrollWorker(
               {
                 workerId: WorkerId.make("mac-alpha"),
                 hostName: TrimmedNonEmptyString.make("mac-alpha.local"),
@@ -1085,7 +1157,7 @@ describe("Milestone C1 Wave 2 end-to-end integration on real SQLite", () => {
               },
               OPERATOR_SESSION,
             );
-            yield* rpc.enrollWorker(
+            const beta = yield* rpc.enrollWorker(
               {
                 workerId: WorkerId.make("mac-beta"),
                 hostName: TrimmedNonEmptyString.make("mac-beta.local"),
@@ -1097,6 +1169,14 @@ describe("Milestone C1 Wave 2 end-to-end integration on real SQLite", () => {
               },
               OPERATOR_SESSION,
             );
+
+            const registry = yield* WorkerRegistryPort;
+            for (const enrolled of [alpha, beta]) {
+              yield* registry.checkIn({
+                workerId: enrolled.worker.workerId,
+                bearerToken: enrolled.enrollmentToken,
+              });
+            }
 
             const slotAlpha = yield* scheduler.requestSlot({
               requestId: reqAlpha,

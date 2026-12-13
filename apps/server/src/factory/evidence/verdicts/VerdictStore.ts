@@ -22,6 +22,7 @@ import {
   TrimmedNonEmptyString,
   VerdictId,
   type VerdictRecord,
+  waiverCommandId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -35,6 +36,8 @@ import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
 import * as SteeringDecisions from "../../steering/SteeringDecisions.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { isAmbientSnapshotId } from "../artifacts/ArtifactStore.ts";
+
+export const criterionFailureReason = (id: CriterionId) => `Criterion ${id} failed.`;
 
 const stepIdsJsonSchema = Schema.fromJsonString(Schema.NonEmptyArray(FactoryStepId));
 const encodeStepIdsJson = Schema.encodeSync(stepIdsJsonSchema);
@@ -130,6 +133,8 @@ const waiverOfRow = (row: VerdictRow): ExceptionWaiver | null => {
 
 const verdictOfRow = (row: VerdictRow): VerdictRecord => ({
   verdictId: VerdictId.make(row.verdict_id),
+  headRevision: row.head_revision,
+  buildId: row.build_id,
   criterionId: CriterionId.make(row.criterion_id),
   requestId: FactoryRequestId.make(row.request_id),
   runId: FactoryRunId.make(row.run_id),
@@ -195,15 +200,33 @@ const make = Effect.gen(function* () {
   const verifyWaiverDecision = Effect.fn("VerdictStore.verifyWaiverDecision")(function* (input: {
     readonly requestId: FactoryRequestId;
     readonly decisionId: SteeringDecisionId;
+    readonly verdictId: VerdictId | undefined;
+    readonly commandId?: CommandId;
+    readonly runId: FactoryRunId;
+    readonly criterionId: CriterionId;
     readonly expectedIntentRevision: FactoryIntentRevision;
+    readonly scopeStepIds: CriterionSpec["scopeStepIds"];
+    readonly headRevision: string | null;
+    readonly buildId: string | null;
   }) {
     // S1-09: fail closed when SteeringDecisions is absent.
-    if (Option.isNone(decisions)) return false;
+    const commandId = waiverCommandId(input, input.decisionId);
+    if (
+      Option.isNone(decisions) ||
+      commandId === null ||
+      (input.commandId !== undefined && commandId !== input.commandId)
+    )
+      return false;
     const recordOpt = yield* decisions.value.get(input.decisionId);
     if (Option.isNone(recordOpt)) return false;
     const record = recordOpt.value;
     if (
       record.card.requestId !== input.requestId ||
+      record.card.stepId !== input.scopeStepIds[0] ||
+      record.card.scopeStepIds.length !== input.scopeStepIds.length ||
+      input.scopeStepIds.some((step, index) => record.card.scopeStepIds[index] !== step) ||
+      record.card.binding.headRevision !== input.headRevision ||
+      record.card.binding.build !== input.buildId ||
       record.action !== "approve" ||
       record.supersededBy !== null ||
       record.card.binding.intentRevision !== input.expectedIntentRevision
@@ -245,10 +268,23 @@ const make = Effect.gen(function* () {
           `;
           if (existingRows.length > 0) {
             const existing = existingRows.map(criterionOfRow);
-            const existingById = new Map(existing.map((c) => [c.criterionId, c.textSha256]));
+            const unmatched = new Map(existing.map((c) => [c.criterionId, c]));
             const same =
               existing.length === criteria.length &&
-              criteria.every((c) => existingById.get(c.criterionId) === c.textSha256);
+              criteria.every((c) => {
+                const frozen = unmatched.get(c.criterionId);
+                unmatched.delete(c.criterionId);
+                return (
+                  frozen !== undefined &&
+                  frozen.requestId === c.requestId &&
+                  frozen.intentRevision === c.intentRevision &&
+                  frozen.platform === c.platform &&
+                  frozen.title === c.title &&
+                  frozen.expectationText === c.expectationText &&
+                  frozen.textSha256 === c.textSha256 &&
+                  encodeStepIdsJson(frozen.scopeStepIds) === encodeStepIdsJson(c.scopeStepIds)
+                );
+              });
             if (!same) {
               return yield* new VerdictPortError({
                 reason: "criteria_already_frozen",
@@ -323,6 +359,23 @@ const make = Effect.gen(function* () {
               });
             }
 
+            if (criterionRow.intent_revision !== input.intentRevision) {
+              return yield* new VerdictPortError({
+                reason: "invalid_artifact_binding",
+                message: "Verdict revision does not match the frozen criterion.",
+              });
+            }
+            // The verifier host checks this too; the store holds for any other caller.
+            const pluginPlatform = /^factory\.verifier\.(web|ios|android)$/.exec(
+              input.pluginName.trim(),
+            )?.[1];
+            if (pluginPlatform !== undefined && pluginPlatform !== criterionRow.platform) {
+              return yield* new VerdictPortError({
+                reason: "invalid_state",
+                message: `The ${pluginPlatform} verifier cannot record a verdict for the ${criterionRow.platform} criterion ${input.criterionId}.`,
+              });
+            }
+
             // Every referenced proof artifact MUST exist in the verification store (never ambient)
             // and match request, criterion, intentRevision, attemptId, headRevision, and buildId.
             let resolvedHeadRevision: string | null =
@@ -347,6 +400,8 @@ const make = Effect.gen(function* () {
               }
               const [art] = yield* sql<{
                 readonly artifact_id: string;
+                readonly run_id: string;
+                readonly bytes: number;
                 readonly request_id: string;
                 readonly criterion_id: string;
                 readonly attempt_id: string;
@@ -355,7 +410,7 @@ const make = Effect.gen(function* () {
                 readonly intent_revision: number;
                 readonly invalidated_at_ms: number | null;
               }>`
-                SELECT artifact_id, request_id, criterion_id, attempt_id, head_revision,
+                SELECT artifact_id, run_id, bytes, request_id, criterion_id, attempt_id, head_revision,
                        build_id, intent_revision, invalidated_at_ms
                 FROM factory_evidence_artifacts
                 WHERE artifact_id = ${artifactId}
@@ -368,6 +423,8 @@ const make = Effect.gen(function* () {
               }
               if (
                 art.request_id !== input.requestId ||
+                art.run_id !== input.runId ||
+                art.bytes <= 0 ||
                 art.criterion_id !== input.criterionId ||
                 art.intent_revision !== input.intentRevision ||
                 art.attempt_id !== input.attemptId
@@ -531,18 +588,6 @@ const make = Effect.gen(function* () {
             });
           }
 
-          const decisionOk = yield* verifyWaiverDecision({
-            requestId: input.requestId,
-            decisionId: input.decisionId,
-            expectedIntentRevision: criterion.intentRevision,
-          });
-          if (!decisionOk) {
-            return yield* new VerdictPortError({
-              reason: "invalid_state",
-              message: `Waiver decision ${input.decisionId} is missing, superseded, stale, or not an owner approval for revision ${criterion.intentRevision}.`,
-            });
-          }
-
           const [existingRow] = yield* sql<VerdictRow>`
             SELECT verdict_id, criterion_id, request_id, run_id, attempt_id, intent_revision,
                    head_revision, build_id, generation,
@@ -557,6 +602,40 @@ const make = Effect.gen(function* () {
             LIMIT 1
           `;
           const existing = existingRow === undefined ? undefined : verdictOfRow(existingRow);
+          const decisionOk = yield* verifyWaiverDecision({
+            commandId: input.commandId,
+            verdictId: existing?.verdictId,
+            runId: input.runId,
+            criterionId: input.criterionId,
+            requestId: input.requestId,
+            decisionId: input.decisionId,
+            expectedIntentRevision: criterion.intentRevision,
+            scopeStepIds: criterion.scopeStepIds,
+            headRevision: input.headRevision ?? null,
+            buildId: input.buildId ?? null,
+          });
+          if (!decisionOk) {
+            return yield* new VerdictPortError({
+              reason: "invalid_state",
+              message: `Waiver decision ${input.decisionId} is missing, superseded, stale, or not an owner approval for revision ${criterion.intentRevision}.`,
+            });
+          }
+
+          if (
+            existingRow &&
+            (existingRow.invalidated_at_ms !== null ||
+              existingRow.verdict === "pass" ||
+              existingRow.verdict === "exception" ||
+              (existingRow.head_revision !== null &&
+                existingRow.head_revision !== input.headRevision) ||
+              (existingRow.build_id !== null && existingRow.build_id !== input.buildId) ||
+              (input.attemptId !== undefined && input.attemptId !== existingRow.attempt_id))
+          ) {
+            return yield* new VerdictPortError({
+              reason: "invalid_state",
+              message: "This check changed. Review the current result before granting a waiver.",
+            });
+          }
           const at = input.grantedAtMs ?? (yield* Clock.currentTimeMillis);
           const waiver: ExceptionWaiver = {
             waiverId: ExceptionWaiverId.make(`waiver:${NodeCrypto.randomUUID()}`),
@@ -678,7 +757,12 @@ const make = Effect.gen(function* () {
         `;
         const verdictsByCriterion = new Map<string, VerdictRecord>();
         const verdictRowByCriterion = new Map<string, VerdictRow>();
+        const waivedVerdicts = new Map<string, VerdictId>();
         for (const row of verdictRows) {
+          if (row.verdict === "exception") {
+            const prior = verdictsByCriterion.get(row.criterion_id);
+            if (prior) waivedVerdicts.set(row.criterion_id, prior.verdictId);
+          }
           verdictsByCriterion.set(row.criterion_id, verdictOfRow(row));
           verdictRowByCriterion.set(row.criterion_id, row);
         }
@@ -727,9 +811,12 @@ const make = Effect.gen(function* () {
             continue;
           }
 
-          verdicts.push(recorded);
-          if (!recorded.valid) {
+          const block = (cause: BlockedCause) => {
             blocked += 1;
+            verdicts.push({ ...recorded, verdict: "blocked", blockedCause: cause });
+          };
+          if (!recorded.valid) {
+            block("invalidated");
             blockingReasons.push(
               `Criterion ${criterion.criterionId} blocked (invalidated): verdict invalidated.`,
             );
@@ -739,13 +826,14 @@ const make = Effect.gen(function* () {
           if (recorded.executed) executed += 1;
 
           switch (recorded.verdict) {
+            case "fail":
             case "pass": {
               if (
                 recorded.intentRevision !== criterion.intentRevision ||
                 (expectedIntentRevision !== undefined &&
                   recorded.intentRevision !== expectedIntentRevision)
               ) {
-                blocked += 1;
+                block("invalidated");
                 blockingReasons.push(
                   `Criterion ${criterion.criterionId} blocked (intent_revision_mismatch): verdict recorded at revision ${recorded.intentRevision}, expected revision ${expectedIntentRevision ?? criterion.intentRevision}.`,
                 );
@@ -755,14 +843,14 @@ const make = Effect.gen(function* () {
                 expectedHeadRevision !== undefined &&
                 recordedRow?.head_revision !== expectedHeadRevision
               ) {
-                blocked += 1;
+                block("head_mismatch");
                 blockingReasons.push(
                   `Criterion ${criterion.criterionId} blocked (head_mismatch): expected head ${expectedHeadRevision}, verdict bound to ${recordedRow?.head_revision ?? "none"}.`,
                 );
                 break;
               }
               if (expectedBuildId !== undefined && recordedRow?.build_id !== expectedBuildId) {
-                blocked += 1;
+                block("build_mismatch");
                 blockingReasons.push(
                   `Criterion ${criterion.criterionId} blocked (build_mismatch): expected build ${expectedBuildId}, verdict bound to ${recordedRow?.build_id ?? "none"}.`,
                 );
@@ -785,20 +873,16 @@ const make = Effect.gen(function* () {
                     SELECT invalidated_at_ms, head_revision, build_id, attempt_id
                     FROM factory_evidence_artifacts
                     WHERE artifact_id = ${artifactId}
+                      AND request_id = ${requestId} AND run_id = ${runId}
+                      AND criterion_id = ${criterion.criterionId} AND intent_revision = ${criterion.intentRevision}
+                      AND bytes > 0
                   `;
                   if (
                     art === undefined ||
                     art.invalidated_at_ms !== null ||
                     art.attempt_id !== recorded.attemptId ||
-                    (recordedRow?.head_revision !== null &&
-                      recordedRow?.head_revision !== undefined &&
-                      art.head_revision !== recordedRow.head_revision) ||
-                    (recordedRow?.build_id !== null &&
-                      recordedRow?.build_id !== undefined &&
-                      art.build_id !== recordedRow.build_id) ||
-                    (expectedHeadRevision !== undefined &&
-                      art.head_revision !== expectedHeadRevision) ||
-                    (expectedBuildId !== undefined && art.build_id !== expectedBuildId)
+                    art.head_revision !== recordedRow?.head_revision ||
+                    art.build_id !== recordedRow.build_id
                   ) {
                     artifactsValid = false;
                     break;
@@ -806,20 +890,22 @@ const make = Effect.gen(function* () {
                 }
               }
               if (!artifactsValid) {
-                blocked += 1;
+                block("missing_artifact");
                 blockingReasons.push(
-                  `Criterion ${criterion.criterionId} blocked (missing_artifact): pass verdict lacks executed check or valid bound verification artifact.`,
+                  `Criterion ${criterion.criterionId} blocked (missing_artifact): ${recorded.verdict} verdict lacks executed check or valid bound verification artifact.`,
                 );
               } else {
-                passed += 1;
+                verdicts.push(recorded);
+                if (recorded.verdict === "pass") passed += 1;
+                else {
+                  failed += 1;
+                  blockingReasons.push(criterionFailureReason(criterion.criterionId));
+                }
               }
               break;
             }
-            case "fail":
-              failed += 1;
-              blockingReasons.push(`Criterion ${criterion.criterionId} failed.`);
-              break;
             case "blocked":
+              verdicts.push(recorded);
               blocked += 1;
               blockingReasons.push(
                 `Criterion ${criterion.criterionId} blocked (${recorded.blockedCause ?? "other"}).`,
@@ -834,32 +920,35 @@ const make = Effect.gen(function* () {
                 grantorAllowed &&
                 waiver.intentRevision === criterion.intentRevision &&
                 (expectedHeadRevision === undefined ||
-                  recordedRow?.head_revision === null ||
-                  recordedRow?.head_revision === undefined ||
-                  recordedRow.head_revision === expectedHeadRevision) &&
-                (expectedBuildId === undefined ||
-                  recordedRow?.build_id === null ||
-                  recordedRow?.build_id === undefined ||
-                  recordedRow.build_id === expectedBuildId);
+                  recordedRow?.head_revision === expectedHeadRevision) &&
+                (expectedBuildId === undefined || recordedRow?.build_id === expectedBuildId);
               const decisionStillValid = baseValid
                 ? yield* verifyWaiverDecision({
                     requestId,
+                    runId,
+                    criterionId: criterion.criterionId,
                     decisionId: waiver.decisionId,
+                    verdictId: waivedVerdicts.get(criterion.criterionId),
                     expectedIntentRevision: criterion.intentRevision,
+                    scopeStepIds: criterion.scopeStepIds,
+                    headRevision: recordedRow?.head_revision ?? null,
+                    buildId: recordedRow?.build_id ?? null,
                   })
                 : false;
 
               if (disallowExceptions === true) {
+                verdicts.push(recorded);
                 excepted += 1;
                 blockingReasons.push(
                   `Criterion ${criterion.criterionId} exception is disallowed in scored runs.`,
                 );
               } else if (!decisionStillValid) {
-                blocked += 1;
+                block("invalidated");
                 blockingReasons.push(
                   `Criterion ${criterion.criterionId} blocked: invalid, superseded, or stale exception waiver.`,
                 );
               } else {
+                verdicts.push(recorded);
                 excepted += 1;
               }
               break;

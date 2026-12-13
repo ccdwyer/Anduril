@@ -12,6 +12,8 @@ import type {
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
 
+import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
 import { useEnvironmentQuery } from "../../state/query";
 import { factoryProvidersEnvironment, setDeploymentProviderEnabled } from "./compatibilityRpc";
 
@@ -22,6 +24,8 @@ export interface CompatibilityMatrixPanelProps {
   readonly generatedAtMs?: number | null;
   readonly canToggleDeployment?: boolean;
   readonly pendingToggleKeys?: ReadonlySet<string>;
+  readonly refreshing?: boolean;
+  readonly onRefresh?: () => void;
   readonly errorMessage?: string | null;
   readonly onToggleEnabled?: (
     row: CompatibilityMatrixRow,
@@ -131,12 +135,31 @@ export function CompatibilityMatrixPanel(props: CompatibilityMatrixPanelProps) {
   const [selectedOs, setSelectedOs] = useState<"all" | WorkerOs>("all");
   const [showUntested, setShowUntested] = useState(true);
 
+  const [search, setSearch] = useState("");
+  const term = search.trim().toLowerCase();
   const filteredRows = rows.filter((row) => {
     if (selectedOs !== "all" && row.os !== selectedOs) return false;
     if (!showUntested && (row.status === "untested" || row.profile === null)) return false;
-    return true;
+    return (
+      !term ||
+      [
+        row.family,
+        familyDisplayName(row.family, gt),
+        row.harnessName,
+        row.profile?.modelId,
+        row.status,
+        row.profile?.track,
+        ...(row.profile?.supportedRoles ?? []),
+        ...(row.profile?.unsupportedNotes ?? []),
+      ].some((value) => value?.toLowerCase().includes(term))
+    );
   });
 
+  const pendingScopes = new Set(
+    rows
+      .filter((row) => pendingToggleKeys?.has(compatibilityRowKey(row)))
+      .map((row) => `${row.family}:${row.os}`),
+  );
   const testedCount = rows.filter((r) => r.status !== "untested" && r.profile !== null).length;
   const untestedCount = rows.length - testedCount;
   const enabledCount = rows.filter((r) => r.enabledForDeployment).length;
@@ -161,11 +184,19 @@ export function CompatibilityMatrixPanel(props: CompatibilityMatrixPanelProps) {
             </span>
           </div>
           <p className="text-2xs text-muted-foreground">
-            {gt`Tested-only qualification matrix. Unexecuted (harness, OS) cells remain untested; noninteractive harnesses cannot accept interactive builder assignments.`}
+            {gt`Records may come from simulations. Production requires live qualification. Deployment changes affect every harness in the provider family on that OS.`}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <Input
+            type="search"
+            size="compact"
+            aria-label={gt`Search compatibility`}
+            placeholder={gt`Find a model, harness, role or limitation`}
+            value={search}
+            onChange={(event) => setSearch(event.currentTarget.value)}
+          />
           <div
             role="group"
             aria-label={gt`Filter by operating system`}
@@ -200,6 +231,35 @@ export function CompatibilityMatrixPanel(props: CompatibilityMatrixPanelProps) {
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+        <span role="status">
+          {props.refreshing
+            ? gt`Loading compatibility records…`
+            : gt`Showing ${filteredRows.length} of ${rows.length}`}
+        </span>
+        {props.generatedAtMs != null && (
+          <span>{gt`Snapshot ${new Date(props.generatedAtMs).toLocaleString()}`}</span>
+        )}
+        {(search || selectedOs !== "all" || !showUntested) && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setSearch("");
+              setSelectedOs("all");
+              setShowUntested(true);
+            }}
+          >{gt`Reset filters`}</Button>
+        )}
+        {props.onRefresh && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={props.refreshing}
+            onClick={props.onRefresh}
+          >{gt`Refresh records`}</Button>
+        )}
+      </div>
       {errorMessage !== null ? (
         <div
           role="alert"
@@ -210,15 +270,18 @@ export function CompatibilityMatrixPanel(props: CompatibilityMatrixPanelProps) {
         </div>
       ) : null}
 
-      {filteredRows.length === 0 ? (
+      {rows.length === 0 && (props.refreshing || errorMessage) ? null : filteredRows.length ===
+        0 ? (
         <p data-testid="compat-empty-state" className="text-2xs text-muted-foreground">
-          {gt`No compatibility matrix rows match the current filter.`}
+          {rows.length
+            ? gt`No compatibility matrix rows match the current filter.`
+            : gt`No compatibility records received. Refresh to check again.`}
         </p>
       ) : (
         <div className="overflow-x-auto">
           <table
             data-testid="compat-matrix-table"
-            className="w-full border-collapse text-left text-2xs"
+            className="w-full min-w-180 border-collapse text-left text-xs"
           >
             <thead>
               <tr className="border-b border-border text-muted-foreground">
@@ -235,7 +298,7 @@ export function CompatibilityMatrixPanel(props: CompatibilityMatrixPanelProps) {
               {filteredRows.map((row) => {
                 const rowKey = compatibilityRowKey(row);
                 const isUntested = row.status === "untested" || row.profile === null;
-                const isPending = pendingToggleKeys?.has(rowKey) ?? false;
+                const isPending = pendingScopes.has(`${row.family}:${row.os}`);
                 const profile = row.profile;
 
                 return (
@@ -245,25 +308,38 @@ export function CompatibilityMatrixPanel(props: CompatibilityMatrixPanelProps) {
                     data-status={row.status}
                     className={isUntested ? "bg-muted/30" : undefined}
                   >
-                    <td className="py-2 pr-2 align-top">
+                    <td className="min-w-40 py-2 pr-2 align-top [overflow-wrap:anywhere]">
                       <div className="font-semibold text-foreground">
                         {familyDisplayName(row.family, gt)}
                       </div>
-                      <div className="font-mono text-3xs text-muted-foreground">
+                      <div className="font-mono text-2xs text-muted-foreground">
                         {row.harnessName}
                         {profile?.modelId !== undefined && profile?.modelId !== null ? (
                           <span
                             data-testid={`compat-model-${row.family}-${row.os}`}
-                            className="ml-1.5 rounded border border-border bg-muted/50 px-1 py-0.25 text-foreground"
+                            className="mt-1 block w-fit rounded border border-border bg-muted/50 px-1 py-0.25 text-foreground"
                           >
                             {profile.modelId}
                           </span>
+                        ) : profile ? (
+                          <span className="block text-warning-foreground">{gt`Model not recorded`}</span>
                         ) : null}
                       </div>
+                      {!isUntested && profile && (
+                        <details className="mt-1 max-w-52">
+                          <summary className="cursor-pointer text-info">{gt`Qualification evidence`}</summary>
+                          <p>{gt`Tested ${new Date(profile.qualifiedAtMs).toLocaleString()}`}</p>
+                          <p>{gt`This record does not identify whether the test was live or simulated.`}</p>
+                          <p>{gt`Evidence SHA-256`}</p>
+                          <code className="block select-all break-all">
+                            {profile.evidenceDigestSha256}
+                          </code>
+                        </details>
+                      )}
                     </td>
 
                     <td className="py-2 pr-2 align-top">
-                      <span className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-3xs uppercase text-muted-foreground">
+                      <span className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-2xs uppercase text-muted-foreground">
                         {row.os}
                       </span>
                     </td>
@@ -271,7 +347,7 @@ export function CompatibilityMatrixPanel(props: CompatibilityMatrixPanelProps) {
                     <td className="py-2 pr-2 align-top">
                       <span
                         data-testid={`compat-status-${row.family}-${row.os}`}
-                        className={`inline-block rounded border px-1.5 py-0.5 font-mono text-3xs font-medium ${statusBadgeClass(row.status)}`}
+                        className={`inline-block rounded border px-1.5 py-0.5 font-mono text-2xs font-medium ${statusBadgeClass(row.status)}`}
                       >
                         {statusLabel(row.status, gt)}
                       </span>
@@ -290,7 +366,7 @@ export function CompatibilityMatrixPanel(props: CompatibilityMatrixPanelProps) {
                           <div className="flex flex-wrap items-center gap-1">
                             <span
                               data-testid={`compat-track-${row.family}-${row.os}`}
-                              className={`rounded border px-1 py-0.5 font-mono text-3xs ${
+                              className={`rounded border px-1 py-0.5 font-mono text-2xs ${
                                 profile.track === "interactive"
                                   ? "border-info/35 bg-info/10 text-info"
                                   : "border-warning/40 bg-warning-surface text-warning-foreground"
@@ -301,13 +377,13 @@ export function CompatibilityMatrixPanel(props: CompatibilityMatrixPanelProps) {
                             {profile.track === "noninteractive" ? (
                               <span
                                 data-testid={`compat-no-builder-badge-${row.family}-${row.os}`}
-                                className="rounded border border-destructive/35 bg-destructive/10 px-1 py-0.5 text-3xs text-destructive"
+                                className="rounded border border-destructive/35 bg-destructive/10 px-1 py-0.5 text-2xs text-destructive"
                               >
-                                {gt`builder forbidden`}
+                                {gt`interactive builder forbidden`}
                               </span>
                             ) : null}
                           </div>
-                          <div className="font-mono text-3xs text-muted-foreground">
+                          <div className="font-mono text-2xs text-muted-foreground">
                             {profile.supportedRoles.length > 0
                               ? profile.supportedRoles.join(", ")
                               : gt`no roles`}
@@ -320,13 +396,15 @@ export function CompatibilityMatrixPanel(props: CompatibilityMatrixPanelProps) {
                       {isUntested || profile === null ? (
                         <span className="font-mono text-muted-foreground">-</span>
                       ) : (
-                        <dl className="space-y-0.5 font-mono text-3xs text-muted-foreground">
+                        <dl className="space-y-0.5 font-mono text-2xs text-muted-foreground">
                           <div>
                             {gt`Steering:`}{" "}
                             <span className="text-foreground">
                               {steeringLabel(profile.nativeSteering, gt)}
                             </span>
-                            {profile.safeFallback ? ` (${gt`safe fallback`})` : ""}
+                            {profile.safeFallback
+                              ? ` (${gt`safe fallback`})`
+                              : ` (${gt`no safe fallback`})`}
                           </div>
                           <div>
                             {gt`Interrupt:`}{" "}
@@ -349,17 +427,22 @@ export function CompatibilityMatrixPanel(props: CompatibilityMatrixPanelProps) {
                       )}
                     </td>
 
-                    <td className="max-w-xs py-2 pr-2 align-top">
+                    <td className="max-w-xs py-2 pr-2 align-top [overflow-wrap:anywhere]">
                       {isUntested || profile === null ? (
-                        <span className="text-3xs text-muted-foreground">
+                        <span className="text-2xs text-muted-foreground">
                           {gt`Run qualification on ${row.os} before enabling.`}
                         </span>
+                      ) : row.status === "failed" || !profile.modelId ? (
+                        <div className="text-destructive">
+                          {gt`Blocked. Qualify the exact model again.`}{" "}
+                          {profile.unsupportedNotes.join(" ")}
+                        </div>
                       ) : profile.unsupportedNotes.length === 0 ? (
-                        <span className="text-3xs text-muted-foreground">{gt`None`}</span>
+                        <span className="text-2xs text-muted-foreground">{gt`No notes recorded`}</span>
                       ) : (
                         <ul
                           data-testid={`compat-unsupported-${row.family}-${row.os}`}
-                          className="list-disc space-y-0.5 pl-3.5 text-3xs text-warning-foreground"
+                          className="list-disc space-y-0.5 pl-3.5 text-2xs text-warning-foreground"
                         >
                           {profile.unsupportedNotes.map((note) => (
                             <li key={note}>{note}</li>
@@ -374,9 +457,15 @@ export function CompatibilityMatrixPanel(props: CompatibilityMatrixPanelProps) {
                           type="button"
                           data-testid={`compat-toggle-enabled-${row.family}-${row.os}`}
                           aria-pressed={row.enabledForDeployment}
-                          disabled={isPending}
+                          aria-label={gt`Deployment for all ${familyDisplayName(row.family, gt)} harnesses on ${osFilterLabel(row.os, gt)}`}
+                          disabled={
+                            isPending ||
+                            props.refreshing ||
+                            (!row.enabledForDeployment &&
+                              (isUntested || row.status === "failed" || !profile?.modelId))
+                          }
                           onClick={() => void onToggleEnabled(row, !row.enabledForDeployment)}
-                          className={`rounded border px-2 py-0.5 font-mono text-3xs font-medium disabled:opacity-50 ${
+                          className={`rounded border px-2 py-0.5 font-mono text-2xs font-medium disabled:opacity-50 ${
                             row.enabledForDeployment
                               ? "border-success/40 bg-success/12 text-success hover:bg-success/20"
                               : "border-border bg-muted text-muted-foreground hover:text-foreground"
@@ -391,7 +480,7 @@ export function CompatibilityMatrixPanel(props: CompatibilityMatrixPanelProps) {
                       ) : (
                         <span
                           data-testid={`compat-enabled-badge-${row.family}-${row.os}`}
-                          className={`inline-block rounded border px-1.5 py-0.5 font-mono text-3xs ${
+                          className={`inline-block rounded border px-1.5 py-0.5 font-mono text-2xs ${
                             row.enabledForDeployment
                               ? "border-success/35 bg-success/12 text-success"
                               : "border-border bg-muted text-muted-foreground"
@@ -450,10 +539,11 @@ export function ConnectedCompatibilityMatrixPanel(props: ConnectedCompatibilityM
         enabled: nextEnabled,
       });
       matrixQuery.refresh();
-    } catch (error) {
+    } catch {
       setErrorMessage(
-        error instanceof Error ? error.message : gt`Failed to update deployment provider toggle.`,
+        gt`Could not confirm the change. Refresh records before retrying. Only global operators can change deployment settings.`,
       );
+      matrixQuery.refresh();
     } finally {
       setPendingKeys((prev) => {
         const next = new Set(prev);
@@ -467,9 +557,18 @@ export function ConnectedCompatibilityMatrixPanel(props: ConnectedCompatibilityM
     <CompatibilityMatrixPanel
       rows={rows}
       generatedAtMs={matrixQuery.data?.generatedAtMs ?? null}
-      canToggleDeployment={canToggleDeployment}
+      refreshing={matrixQuery.isPending}
+      onRefresh={() => {
+        setErrorMessage(null);
+        matrixQuery.refresh();
+      }}
+      canToggleDeployment={canToggleDeployment && matrixQuery.isSuccess}
       pendingToggleKeys={pendingKeys}
-      errorMessage={errorMessage}
+      errorMessage={
+        matrixQuery.error
+          ? gt`Could not load compatibility records. Check your connection and refresh.`
+          : errorMessage
+      }
       onToggleEnabled={handleToggleEnabled}
     />
   );

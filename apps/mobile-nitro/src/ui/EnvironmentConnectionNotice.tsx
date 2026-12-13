@@ -1,5 +1,6 @@
 import {
   connectionErrorText,
+  credentialRefusedNotice,
   type EnvironmentConnectionPhase,
   type EnvironmentConnectionPresentation,
 } from "@t3tools/client-runtime/connection";
@@ -109,6 +110,7 @@ export function EnvironmentConnectionNotice(props: {
   const awaitingApproval = connection.awaitingApproval === true;
   const retrying = connection.phase === "connecting" || connection.phase === "reconnecting";
   const traceId = connection.traceId;
+  const refused = connection.credentialRefused ? credentialRefusedNotice(m) : null;
   return (
     <View
       layout={{
@@ -132,16 +134,18 @@ export function EnvironmentConnectionNotice(props: {
           color={theme.iconMuted}
         />
         <Text fontSize={18} fontWeight="bold" color={theme.foreground} numberOfLines={0}>
-          {noticeTitle(connection.phase, props.environmentLabel, awaitingApproval, m)}
+          {refused?.title ??
+            noticeTitle(connection.phase, props.environmentLabel, awaitingApproval, m)}
         </Text>
         <Text fontSize={14} lineHeight={20} color={theme.secondary} numberOfLines={0}>
-          {noticeDetail(
-            connection.phase,
-            props.resource,
-            connectionErrorText(connection, m),
-            awaitingApproval,
-            m,
-          )}
+          {refused?.detail ??
+            noticeDetail(
+              connection.phase,
+              props.resource,
+              connectionErrorText(connection, m),
+              awaitingApproval,
+              m,
+            )}
         </Text>
         {traceId === null ? null : (
           <Pressable onPress={() => copyText(traceId)}>

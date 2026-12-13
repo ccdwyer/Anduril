@@ -1,5 +1,7 @@
 import type {
   DryRunReport,
+  DryRunId,
+  ProjectId,
   DryRunTarget,
   FactoryAuthoringError,
   WorkflowDefinitionV1,
@@ -30,6 +32,10 @@ export interface ExecuteDryRunInput {
 export class DryRunSandboxPort extends Context.Service<
   DryRunSandboxPort,
   {
+    readonly getDraftReview: (
+      projectId: ProjectId,
+      dryRunId: DryRunId,
+    ) => Effect.Effect<DryRunReport | undefined, FactoryAuthoringError>;
     readonly executeDryRun: (
       input: ExecuteDryRunInput,
     ) => Effect.Effect<DryRunReport, FactoryAuthoringError>;

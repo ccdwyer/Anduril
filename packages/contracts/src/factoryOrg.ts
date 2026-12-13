@@ -8,6 +8,18 @@ import { ProviderFamily } from "./factoryProviders.ts";
 import { FactoryProjectRole, ProjectAccessAction } from "./factoryRoles.ts";
 import { SteeringAuthorId } from "./factorySteering.ts";
 
+const memberCap = Schema.NullOr(
+  Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1_000_000_000 })),
+);
+// Null means unlimited. Zero pauses dispatch and is a distinct concurrency precondition.
+export const FactoryMemberCapChange = Schema.Struct({
+  action: Schema.Literal("cap"),
+  actorId: SteeringAuthorId,
+  expectedMaxCostUsd: memberCap,
+  maxCostUsd: memberCap,
+});
+export type FactoryMemberCapChange = typeof FactoryMemberCapChange.Type;
+
 /**
  * Milestone E (`E-5`, `E-6`, `E-7`): Organization deployment policies, credential metadata
  * (never plaintext secrets), per-request/per-project budget caps, and immutable attributable run
@@ -145,6 +157,7 @@ export const FactoryOrgSetProjectPolicyInput = Schema.Struct({
   projectId: ProjectId,
   role: FactoryProjectRole,
   allowedActions: Schema.Array(ProjectAccessAction),
+  expectedActions: Schema.optionalKey(Schema.Array(ProjectAccessAction)),
 });
 export type FactoryOrgSetProjectPolicyInput = typeof FactoryOrgSetProjectPolicyInput.Type;
 

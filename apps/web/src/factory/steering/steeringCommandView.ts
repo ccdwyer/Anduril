@@ -328,7 +328,8 @@ const blockedActions = (
     ...stop,
     ...(reason === "adapter_refused" ||
     reason === "no_open_turn" ||
-    reason === "target_kept_changing"
+    reason === "target_kept_changing" ||
+    reason === "routing_failed"
       ? (["resend"] as const)
       : []),
     // Queue sends it again too, so not after a hand-off that may have reached the provider.

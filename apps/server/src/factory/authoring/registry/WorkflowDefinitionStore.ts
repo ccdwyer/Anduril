@@ -1,4 +1,5 @@
 import {
+  DryRunId,
   FactoryAuthoringError,
   ProjectId,
   type PublishedWorkflowRecord,
@@ -57,17 +58,10 @@ interface DefinitionJoinRow {
   readonly name: string | null;
   readonly canonical_json: string;
   readonly canonical_sha256: string;
+  readonly reviewed_dry_run_id: string | null;
   readonly published_by: string;
   readonly published_at_ms: number;
   readonly active_version: number | null;
-}
-
-interface DraftRow {
-  readonly draft_id: string;
-  readonly workflow_id: string;
-  readonly base_version: number;
-  readonly draft_revision: number;
-  readonly definition_json: string;
 }
 
 interface PointerAuditRow {
@@ -146,9 +140,24 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
           }),
       ),
     );
+    const canonicalSha256 = canonicalDefinitionSha256(definition);
+    if (
+      definition.projectId !== row.project_id ||
+      definition.workflowId !== row.workflow_id ||
+      definition.version !== row.version ||
+      canonicalSha256 !== row.canonical_sha256
+    ) {
+      return yield* new FactoryAuthoringError({
+        reason: "store",
+        message: `Stored workflow identity or digest mismatch for ${row.workflow_id}@${row.version}. Ask the project owner to check the saved version.`,
+      });
+    }
     const record: PublishedWorkflowRecord = {
       definition,
-      canonicalSha256: row.canonical_sha256 as Sha256Hex,
+      canonicalSha256,
+      ...(row.reviewed_dry_run_id === null
+        ? {}
+        : { reviewedDryRunId: DryRunId.make(row.reviewed_dry_run_id) }),
       publishedBy: SteeringAuthorId.make(row.published_by),
       publishedAtMs: row.published_at_ms,
       isActive: row.active_version === row.version,
@@ -167,6 +176,7 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
         d.name,
         d.canonical_json,
         d.canonical_sha256,
+        d.reviewed_dry_run_id,
         d.published_by,
         d.published_at_ms,
         p.active_version
@@ -194,6 +204,7 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
         d.name,
         d.canonical_json,
         d.canonical_sha256,
+        d.reviewed_dry_run_id,
         d.published_by,
         d.published_at_ms,
         p.active_version
@@ -224,6 +235,7 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
               d.name,
               d.canonical_json,
               d.canonical_sha256,
+              d.reviewed_dry_run_id,
               d.published_by,
               d.published_at_ms,
               p.active_version
@@ -242,6 +254,7 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
               d.name,
               d.canonical_json,
               d.canonical_sha256,
+              d.reviewed_dry_run_id,
               d.published_by,
               d.published_at_ms,
               p.active_version
@@ -348,30 +361,15 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
     return yield* sql
       .withTransaction(
         Effect.gen(function* () {
-          const draftRows = yield* sql<DraftRow>`
-            SELECT draft_id, workflow_id, base_version, draft_revision, definition_json
-            FROM factory_workflow_drafts
-            WHERE project_id = ${input.projectId} AND draft_id = ${input.draftId}
-            LIMIT 1
-          `;
-          const draftRow = draftRows[0];
-          if (draftRow === undefined) {
+          const draft = yield* draftStore.getDraft(input.projectId, input.draftId);
+          if (Option.isNone(draft)) {
             return yield* new FactoryAuthoringError({
               reason: "not_found",
               message: `Draft ${input.draftId} not found in project ${input.projectId}.`,
             });
           }
 
-          const draftDef = yield* decodeWorkflowDefinitionJson(draftRow.definition_json).pipe(
-            Effect.mapError(
-              (cause) =>
-                new FactoryAuthoringError({
-                  reason: "store",
-                  message: `Corrupt workflow draft JSON for ${input.draftId}: ${String(cause)}`,
-                }),
-            ),
-          );
-          const workflowId = WorkflowDefId.make(draftRow.workflow_id);
+          const { workflowId, definition: draftDef, draftRevision, baseVersion } = draft.value;
 
           const latestRows = yield* sql<{
             readonly version: number;
@@ -388,17 +386,17 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
           // S3-08: Reject publish if draft changed between validation and commit transaction (TOCTOU guard).
           if (
             input.expectedDraftRevision !== undefined &&
-            draftRow.draft_revision !== input.expectedDraftRevision
+            draftRevision !== input.expectedDraftRevision
           ) {
             return yield* new FactoryAuthoringError({
               reason: "draft_conflict",
-              message: `Cannot publish draft ${input.draftId}: draft revision changed from validated revision ${input.expectedDraftRevision} to ${draftRow.draft_revision}.`,
+              message: `Cannot publish draft ${input.draftId}: draft revision changed from validated revision ${input.expectedDraftRevision} to ${draftRevision}.`,
               conflict: {
                 draftId: input.draftId,
                 expectedBaseVersion: input.expectedBaseVersion,
                 currentLatestVersion,
                 expectedDraftRevision: input.expectedDraftRevision,
-                currentDraftRevision: draftRow.draft_revision,
+                currentDraftRevision: draftRevision,
                 diffEntries: [],
               },
             });
@@ -406,10 +404,13 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
 
           if (input.expectedCanonicalSha256 !== undefined) {
             const actualDraftSha = canonicalDefinitionSha256(draftDef);
-            if (actualDraftSha !== input.expectedCanonicalSha256) {
+            if (
+              actualDraftSha !== input.expectedCanonicalSha256 ||
+              draftDef.version !== baseVersion + 1
+            ) {
               return yield* new FactoryAuthoringError({
                 reason: "draft_conflict",
-                message: `Cannot publish draft ${input.draftId}: draft content changed after validation (expected SHA-256 ${input.expectedCanonicalSha256}, found ${actualDraftSha}).`,
+                message: `Cannot publish draft ${input.draftId}: the content or publication version changed after validation. Save and review the current draft.`,
                 conflict: {
                   draftId: input.draftId,
                   expectedBaseVersion: input.expectedBaseVersion,
@@ -417,7 +418,7 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
                   ...(input.expectedDraftRevision !== undefined
                     ? { expectedDraftRevision: input.expectedDraftRevision }
                     : {}),
-                  currentDraftRevision: draftRow.draft_revision,
+                  currentDraftRevision: draftRevision,
                   diffEntries: [],
                 },
               });
@@ -426,7 +427,7 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
 
           if (
             input.expectedBaseVersion !== currentLatestVersion ||
-            draftRow.base_version !== currentLatestVersion
+            baseVersion !== currentLatestVersion
           ) {
             const latestDef =
               latestRows[0] !== undefined
@@ -443,12 +444,12 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
             const diffEntries = latestDef ? computeStructuralDiff(latestDef, draftDef) : [];
             return yield* new FactoryAuthoringError({
               reason: "draft_conflict",
-              message: `Cannot publish draft ${input.draftId}: expected baseVersion ${input.expectedBaseVersion}, draft baseVersion ${draftRow.base_version}, current latest is ${currentLatestVersion}.`,
+              message: `Cannot publish draft ${input.draftId}: expected baseVersion ${input.expectedBaseVersion}, draft baseVersion ${baseVersion}, current latest is ${currentLatestVersion}.`,
               conflict: {
                 draftId: input.draftId,
                 expectedBaseVersion: input.expectedBaseVersion,
                 currentLatestVersion,
-                currentDraftRevision: draftRow.draft_revision,
+                currentDraftRevision: draftRevision,
                 diffEntries: [...diffEntries],
               },
             });
@@ -457,8 +458,6 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
           const nextVersion = currentLatestVersion + 1;
           const publishedDef: WorkflowDefinitionV1 = {
             ...draftDef,
-            projectId: input.projectId,
-            workflowId,
             version: nextVersion,
           };
           const canonicalJson = canonicalSerializeJson(publishedDef);
@@ -472,10 +471,10 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
           yield* sql`
             INSERT INTO factory_workflow_definitions (
               project_id, workflow_id, version, name, canonical_json, canonical_sha256,
-              node_ids_json, published_by, published_at_ms
+              node_ids_json, published_by, published_at_ms, reviewed_dry_run_id
             ) VALUES (
               ${input.projectId}, ${workflowId}, ${nextVersion}, ${defName}, ${canonicalJson},
-              ${canonicalSha256}, ${nodeIdsJson}, ${input.authorId}, ${nowMs}
+              ${canonicalSha256}, ${nodeIdsJson}, ${input.authorId}, ${nowMs}, ${input.reviewedDryRunId ?? null}
             )
           `;
 
@@ -512,6 +511,9 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
           const record: PublishedWorkflowRecord = {
             definition: publishedDef,
             canonicalSha256,
+            ...(input.reviewedDryRunId !== undefined
+              ? { reviewedDryRunId: input.reviewedDryRunId }
+              : {}),
             publishedBy: input.authorId,
             publishedAtMs: nowMs,
             isActive: true,
@@ -545,6 +547,7 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
               d.name,
               d.canonical_json,
               d.canonical_sha256,
+              d.reviewed_dry_run_id,
               d.published_by,
               d.published_at_ms,
               p.active_version
@@ -565,19 +568,26 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
             });
           }
 
-          const previousVersion = targetRow.active_version ?? input.targetVersion;
-
-          yield* sql`
-            INSERT INTO factory_workflow_published_pointers (
-              project_id, workflow_id, active_version, updated_by, updated_at_ms
-            ) VALUES (
-              ${input.projectId}, ${input.workflowId}, ${input.targetVersion}, ${input.authorId}, ${nowMs}
-            )
-            ON CONFLICT (project_id, workflow_id) DO UPDATE SET
-              active_version = excluded.active_version,
-              updated_by = excluded.updated_by,
-              updated_at_ms = excluded.updated_at_ms
+          const activeRecord = yield* decodeDefinitionRow({
+            ...targetRow,
+            active_version: input.targetVersion,
+          });
+          const previousVersion = input.expectedActiveVersion;
+          const updated = yield* sql<{ active_version: number }>`
+            UPDATE factory_workflow_published_pointers
+            SET active_version = ${input.targetVersion}, updated_by = ${input.authorId}, updated_at_ms = ${nowMs}
+            WHERE project_id = ${input.projectId}
+              AND workflow_id = ${input.workflowId}
+              AND active_version = ${previousVersion}
+            RETURNING active_version
           `;
+          if (updated.length !== 1) {
+            return yield* new FactoryAuthoringError({
+              reason: "active_version_conflict",
+              message:
+                "The active workflow version changed. Compare against the current active version before retrying.",
+            });
+          }
 
           yield* sql`
             INSERT INTO factory_workflow_pointer_audit (
@@ -589,10 +599,6 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
             )
           `;
 
-          const activeRecord = yield* decodeDefinitionRow({
-            ...targetRow,
-            active_version: input.targetVersion,
-          });
           return {
             active: activeRecord,
             previousVersion,
@@ -614,13 +620,6 @@ const make = Effect.fn("WorkflowDefinitionStore.make")(function* (
     }
     const record = versionOpt.value;
     const content = canonicalSerialize(record.definition, input.format);
-    const computedSha = canonicalDefinitionSha256(record.definition);
-    if (computedSha !== record.canonicalSha256) {
-      return yield* new FactoryAuthoringError({
-        reason: "store",
-        message: `Stored canonical digest mismatch for ${input.workflowId}@${input.version}.`,
-      });
-    }
     return {
       workflowId: input.workflowId,
       version: input.version,

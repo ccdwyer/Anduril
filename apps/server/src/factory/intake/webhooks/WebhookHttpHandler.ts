@@ -1,13 +1,17 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 hashing of raw webhook delivery bytes for audit receipts.
 import * as NodeCrypto from "node:crypto";
 
-import { TrimmedNonEmptyString, formatIntakeIdempotencyKey } from "@t3tools/contracts";
 import type { IntakeWebhookRequest } from "@t3tools/factory-intake-sdk";
+import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
 import {
@@ -16,14 +20,20 @@ import {
   type C2WebhookHttpResult,
 } from "../../c2/ports/C2Gateways.ts";
 import { IntakePluginRegistryPort } from "../../c2/ports/IntakePluginRegistryPort.ts";
-import { IntakeStorePort, type IntakeBatchItemInput } from "../../c2/ports/IntakeStorePort.ts";
+import { IntakeStorePort } from "../../c2/ports/IntakeStorePort.ts";
+import { prepareIntakeBatch } from "../core/IntakeBatch.ts";
 import {
-  ALLOWED_INTAKE_SECRET_ENV_PREFIX,
+  GLOBAL_SECRET_REF_APPROVED_CONFIG_KEY,
+  isProjectScopedIntakeSecretEnvRef,
   isAllowedIntakeSecretEnvRef,
   type ResolveIntakeSecretsInput,
 } from "../core/IntakePollerScheduler.ts";
 import { PayloadRedactor } from "../redaction/PayloadRedactor.ts";
 import { SignatureVerifier, lookupHeaderCaseInsensitive } from "./SignatureVerifier.ts";
+import {
+  VerifiedDeliveryObservers,
+  type VerifiedDeliveryReply,
+} from "./VerifiedDeliveryObservers.ts";
 
 export interface WebhookHttpHandlerOptions {
   readonly installationId?: string;
@@ -54,6 +64,19 @@ const defaultResolveSecrets = Effect.fn("WebhookHttpHandler.defaultResolveSecret
   return resolved;
 });
 
+// Observers run under the payload lock, so one that hangs must not hold other deliveries.
+const OBSERVER_TIMEOUT = "5 seconds";
+
+// Observers are code, but only a 200 with string values may leave the entrance.
+const isObserverReply = Schema.is(
+  Schema.Struct({
+    reply: Schema.Struct({
+      status: Schema.Literal(200),
+      body: Schema.Record(Schema.String, Schema.String),
+    }),
+  }),
+);
+
 const sha256BytesHex = (bytes: Uint8Array): string =>
   NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
@@ -78,6 +101,7 @@ const make = Effect.fn("WebhookHttpHandler.make")(function* (
   const redactor = yield* PayloadRedactor;
   const verifier = yield* SignatureVerifier;
   const constructedPluginHost = yield* Effect.serviceOption(PluginHostPort);
+  const observers = yield* Effect.serviceOption(VerifiedDeliveryObservers);
 
   const installationId = options.installationId?.trim() || "inst-local";
   const resolveSecrets = options.resolveSecrets ?? defaultResolveSecrets;
@@ -87,6 +111,8 @@ const make = Effect.fn("WebhookHttpHandler.make")(function* (
       Effect.map((current) => Option.orElse(current, () => constructedPluginHost)),
     );
 
+  // Serialize receipt checks and writes for the same payload within this handler.
+  const locks = Array.from({ length: 32 }, () => Semaphore.makeUnsafe(1));
   const handleWebhook: WebhookHttpHandler["Service"]["handleWebhook"] = Effect.fn(
     "WebhookHttpHandler.handleWebhook",
   )(function* (input: C2WebhookHttpInput): Effect.fn.Return<C2WebhookHttpResult> {
@@ -104,41 +130,51 @@ const make = Effect.fn("WebhookHttpHandler.make")(function* (
     }
     const adapter = adapterOpt.value;
 
-    let pluginConfig: Readonly<Record<string, unknown>> = {};
-    let secretBindings: Readonly<Record<string, string>> = {};
-    let isDisabledInHost = false;
-
     const pluginHostOpt = yield* resolvePluginHost();
-    if (Option.isSome(pluginHostOpt)) {
-      const bindingOpt = yield* pluginHostOpt.value
-        .getBinding(input.projectId, pluginName)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isSome(bindingOpt)) {
-        pluginConfig = bindingOpt.value.config;
-        secretBindings = bindingOpt.value.secretBindings;
-        isDisabledInHost = !bindingOpt.value.enabled;
-      }
-    }
+    const readBinding = Option.isSome(pluginHostOpt)
+      ? pluginHostOpt.value.getBinding(input.projectId, pluginName).pipe(
+          Effect.map(Option.getOrUndefined),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : Effect.undefined;
+    const binding = yield* readBinding;
+    const bindingUnavailable = {
+      _tag: "Error",
+      status: 403,
+      code: "binding_unavailable",
+      message: "Webhook binding unavailable.",
+    } as const;
+    if (Option.isSome(pluginHostOpt) && !binding) return bindingUnavailable;
+    const pluginConfig = binding?.config ?? {};
+    const secretBindings = binding?.secretBindings ?? {};
+    const isDisabledInHost = binding?.enabled === false;
 
     // S2-14: When using default env secret resolution, reject bindings referencing env vars outside FACTORY_INTAKE_*.
     if (options.resolveSecrets === undefined) {
-      for (const [secretName, envRef] of Object.entries(secretBindings)) {
-        if (!isAllowedIntakeSecretEnvRef(envRef)) {
+      for (const envRef of Object.values(secretBindings)) {
+        if (
+          !isAllowedIntakeSecretEnvRef(envRef) ||
+          (pluginConfig[GLOBAL_SECRET_REF_APPROVED_CONFIG_KEY] !== true &&
+            !isProjectScopedIntakeSecretEnvRef(input.projectId, envRef))
+        ) {
           return {
             _tag: "Error",
             status: 403,
             code: "disallowed_secret_ref",
-            message: `Secret binding "${secretName}" references disallowed env var "${envRef}"; references must match ${ALLOWED_INTAKE_SECRET_ENV_PREFIX}*.`,
+            message: "Webhook secret reference is outside the approved scope.",
           };
         }
       }
     }
 
+    const scheme = adapter.signatureScheme;
+    const signingKey = scheme.kind === "none" ? undefined : scheme.secretName;
+    const signingRef = signingKey && secretBindings[signingKey];
     const secrets = yield* resolveSecrets({
       projectId: input.projectId,
       pluginName,
-      secretBindings,
-      declaredSecretNames: adapter.manifest.secretNames,
+      secretBindings: signingKey && signingRef ? { [signingKey]: signingRef } : {},
+      declaredSecretNames: signingKey ? [signingKey] : [],
     });
 
     const webhookRequest: IntakeWebhookRequest = {
@@ -165,7 +201,22 @@ const make = Effect.fn("WebhookHttpHandler.make")(function* (
       };
     }
 
-    if (isDisabledInHost) {
+    const testHeaders = Object.entries(input.headers).filter(
+      ([key]) => key.toLowerCase() === "x-factory-intake-test",
+    );
+    const testing = testHeaders.length > 0;
+    if (
+      testing &&
+      (testHeaders.length !== 1 || testHeaders[0]?.[1]?.trim() !== "1" || !isDisabledInHost)
+    ) {
+      return {
+        _tag: "Error",
+        status: 400,
+        code: "invalid_test",
+        message: "Pause intake and set X-Factory-Intake-Test to 1.",
+      };
+    }
+    if (isDisabledInHost && !testing) {
       return {
         _tag: "Error",
         status: 403,
@@ -183,129 +234,169 @@ const make = Effect.fn("WebhookHttpHandler.make")(function* (
       };
     }
 
-    // S2-23: Deduplicate verified deliveries by real delivery ID BEFORE ingesting so replayed
-    // deliveries leave work-item occurrence_count unchanged.
-    const deliveryId =
-      lookupHeaderCaseInsensitive(input.headers, "x-webhook-delivery-id") ??
-      lookupHeaderCaseInsensitive(input.headers, "x-github-delivery") ??
-      lookupHeaderCaseInsensitive(input.headers, "request-id") ??
-      lookupHeaderCaseInsensitive(input.headers, "x-request-id") ??
-      null;
+    // Delivery headers are unsigned and can change on retry. Bind replay identity to verified bytes.
+    const payloadSha256 = sha256BytesHex(input.rawBody);
+    const deliveryId = `sha256:${payloadSha256}`;
+    const lock = locks[Number.parseInt(payloadSha256.slice(0, 2), 16) % locks.length]!;
+    return yield* lock.withPermits(1)(
+      Effect.gen(function* (): Effect.fn.Return<C2WebhookHttpResult> {
+        if (!testing && store.findWebhookReceiptByDeliveryId !== undefined) {
+          // Older receipts used a transport ID. Trust a match only when the signed bytes agree.
+          const legacyId = [
+            "x-webhook-delivery-id",
+            "x-github-delivery",
+            "request-id",
+            "x-request-id",
+          ]
+            .map((name) => lookupHeaderCaseInsensitive(input.headers, name))
+            .find(Boolean);
+          for (const id of legacyId && legacyId.length <= 256
+            ? [deliveryId, legacyId]
+            : [deliveryId]) {
+            const receipt = yield* store
+              .findWebhookReceiptByDeliveryId(input.projectId, pluginName, id)
+              .pipe(Effect.orElseSucceed(() => null));
+            if (receipt === null)
+              return {
+                _tag: "Error",
+                status: 503,
+                code: "receipt_unavailable",
+                message: "Could not check previous deliveries. Retry later.",
+              };
+            if (
+              Option.isNone(receipt) ||
+              !receipt.value.verified ||
+              receipt.value.payloadSha256 !== payloadSha256
+            )
+              continue;
+            return {
+              _tag: "Json",
+              status: 202,
+              body: {
+                accepted: true,
+                replayedDelivery: true,
+                createdCount: 0,
+                deduplicatedCount: receipt.value.workItemIds.length,
+                workItemIds: [...receipt.value.workItemIds],
+              },
+            };
+          }
+        }
 
-    if (
-      deliveryId !== null &&
-      deliveryId.trim().length > 0 &&
-      store.findWebhookReceiptByDeliveryId !== undefined
-    ) {
-      const existingReceiptOpt = yield* store
-        .findWebhookReceiptByDeliveryId(input.projectId, pluginName, deliveryId)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isSome(existingReceiptOpt)) {
+        const parsedEvents = yield* Effect.tryPromise({
+          try: () => Promise.resolve(adapter.parseWebhook!(webhookRequest)),
+          catch: () => null,
+        }).pipe(
+          Effect.orElseSucceed(() => null),
+          Effect.timeoutOption("15 seconds"),
+        );
+        if (Option.isNone(parsedEvents)) {
+          return {
+            _tag: "Error",
+            status: 503,
+            code: "parser_timeout",
+            message: "Could not parse the signed webhook payload.",
+          };
+        }
+        const batchItems =
+          parsedEvents.value === null
+            ? null
+            : prepareIntakeBatch(
+                parsedEvents.value,
+                input.projectId,
+                installationId,
+                redactor,
+                options,
+              );
+        if (!batchItems) {
+          return {
+            _tag: "Error",
+            status: 400,
+            code: "invalid_webhook_payload",
+            message: "Could not parse the signed webhook payload.",
+          };
+        }
+
+        if (testing) {
+          return {
+            _tag: "Json",
+            status: 200,
+            body: { test: true, verified: true, matchedCount: batchItems.length, createdCount: 0 },
+          };
+        }
+
+        if (binding && !Equal.equals(binding, yield* readBinding)) return bindingUnavailable;
+        // Observers run before the receipt is written, so a refused delivery is redelivered whole.
+        let reply: VerifiedDeliveryReply | undefined;
+        for (const observer of Option.isSome(observers) ? observers.value.observers : []) {
+          const outcome = yield* observer
+            .observe({
+              projectId: input.projectId,
+              pluginName,
+              rawBody: input.rawBody,
+              payloadSha256,
+              receivedAtMs: input.receivedAtMs,
+              events: parsedEvents.value ?? [],
+              config: pluginConfig,
+            })
+            .pipe(Effect.timeoutOption(OBSERVER_TIMEOUT), Effect.exit);
+          const reason = Exit.isFailure(outcome)
+            ? Cause.pretty(outcome.cause)
+            : Option.isNone(outcome.value)
+              ? `No answer within ${OBSERVER_TIMEOUT}.`
+              : null;
+          if (reason !== null) {
+            yield* Effect.logWarning("A delivery observer refused a webhook delivery", {
+              observer: observer.name,
+              projectId: input.projectId,
+              pluginName,
+              reason,
+            });
+            return {
+              _tag: "Error",
+              status: 503,
+              code: "observer_unavailable",
+              message: "Could not record the delivery. Retry later.",
+            };
+          }
+          if (reply === undefined && Exit.isSuccess(outcome) && Option.isSome(outcome.value)) {
+            const answer = outcome.value.value;
+            if (isObserverReply(answer)) reply = answer.reply;
+          }
+        }
+        const ingested = yield* store
+          .ingestBatchAtomic({
+            projectId: input.projectId,
+            pluginName,
+            items: batchItems,
+            webhookReceipt: { deliveryId, payloadSha256 },
+            advanceCursor: false,
+            nowMs: input.receivedAtMs,
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (ingested === null) {
+          return {
+            _tag: "Error",
+            status: 503,
+            code: "store_error",
+            message: "Could not store the delivery.",
+          };
+        }
+
+        if (reply !== undefined)
+          return { _tag: "Json", status: reply.status, body: { ...reply.body } };
         return {
           _tag: "Json",
           status: 202,
           body: {
             accepted: true,
-            replayedDelivery: true,
-            createdCount: 0,
-            deduplicatedCount: existingReceiptOpt.value.workItemIds.length,
-            workItemIds: [...existingReceiptOpt.value.workItemIds],
+            createdCount: ingested.createdCount,
+            deduplicatedCount: ingested.deduplicatedCount,
+            workItemIds: ingested.workItems.map((item) => item.workItemId),
           },
         };
-      }
-    }
-
-    const parsedEvents = yield* Effect.tryPromise({
-      try: () => Promise.resolve(adapter.parseWebhook!(webhookRequest)),
-      catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
-    }).pipe(
-      Effect.map((events) => ({ ok: true as const, events })),
-      Effect.catch((message) => Effect.succeed({ ok: false as const, message })),
+      }),
     );
-    if (!parsedEvents.ok) {
-      return {
-        _tag: "Error",
-        status: 400,
-        code: "invalid_webhook_payload",
-        message: parsedEvents.message,
-      };
-    }
-
-    const batchItems: Array<IntakeBatchItemInput> = parsedEvents.events.map((event) => {
-      const redacted = redactor.redactEvent(event);
-      const idempotencyKey = formatIntakeIdempotencyKey({
-        installationId: TrimmedNonEmptyString.make(installationId),
-        projectId: input.projectId,
-        source: TrimmedNonEmptyString.make(event.source),
-        incidentKey: TrimmedNonEmptyString.make(event.incidentKey),
-        occurrenceKey: TrimmedNonEmptyString.make(event.occurrenceKey),
-        trigger: event.trigger,
-      });
-      return {
-        projectId: input.projectId,
-        source: event.source,
-        incidentKey: event.incidentKey,
-        occurrenceKey: event.occurrenceKey,
-        trigger: event.trigger,
-        idempotencyKey,
-        redactedSummary: redacted.redactedSummary,
-        sourceRecordUrl: redacted.sourceRecordUrl,
-        externalPayloadRef: redacted.externalPayloadRef,
-        severity: event.severity,
-        observedAtMs: event.observedAtMs,
-        ...(event.firstSeenAtMs === undefined ? {} : { firstSeenAtMs: event.firstSeenAtMs }),
-        ...(options.defaultWorkflowName === undefined
-          ? {}
-          : { workflowName: options.defaultWorkflowName }),
-        ...(options.defaultWorkflowVersion === undefined
-          ? {}
-          : { workflowVersion: options.defaultWorkflowVersion }),
-      };
-    });
-
-    const ingested = yield* store
-      .ingestBatchAtomic({
-        projectId: input.projectId,
-        pluginName,
-        items: batchItems,
-        advanceCursor: false,
-        nowMs: input.receivedAtMs,
-      })
-      .pipe(
-        Effect.map((result) => ({ ok: true as const, result })),
-        Effect.catch((error) => Effect.succeed({ ok: false as const, message: error.message })),
-      );
-    if (!ingested.ok) {
-      return {
-        _tag: "Error",
-        status: 500,
-        code: "store_error",
-        message: ingested.message,
-      };
-    }
-
-    yield* store
-      .recordWebhookReceipt({
-        projectId: input.projectId,
-        pluginName,
-        deliveryId,
-        payloadSha256: sha256BytesHex(input.rawBody),
-        verified: true,
-        workItemIds: ingested.result.workItems.map((item) => item.workItemId),
-        receivedAtMs: input.receivedAtMs,
-      })
-      .pipe(Effect.ignore);
-
-    return {
-      _tag: "Json",
-      status: 202,
-      body: {
-        accepted: true,
-        createdCount: ingested.result.createdCount,
-        deduplicatedCount: ingested.result.deduplicatedCount,
-        workItemIds: ingested.result.workItems.map((item) => item.workItemId),
-      },
-    };
   });
 
   return WebhookHttpHandler.of({

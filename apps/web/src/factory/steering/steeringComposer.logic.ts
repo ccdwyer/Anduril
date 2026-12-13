@@ -34,10 +34,11 @@ export type SteeringComposerState<T extends SteeringComposerTarget = SteeringCom
       readonly options: ReadonlyArray<T>;
       /** The chosen child, when it is no longer active. Never replaced by another child. */
       readonly ended: SteeringComposerSelection | null;
+      readonly restarted?: SteeringComposerSelection;
     };
 
 /**
- * With several children and no choice made, the only default is `defaultStepId`: the child whose
+ * With no choice made, the only default is `defaultStepId`: the child whose
  * thread the author is viewing (Fable, 2026-12-06). Anything else waits for a pick.
  */
 export const resolveSteeringComposer = <T extends SteeringComposerTarget>(input: {
@@ -49,18 +50,16 @@ export const resolveSteeringComposer = <T extends SteeringComposerTarget>(input:
   if (selection !== null) {
     const target = targets.find((candidate) => candidate.stepId === selection.stepId);
     if (target === undefined) return { kind: "pick", options: targets, ended: selection };
+    if (target.attemptId !== selection.attemptId) {
+      return { kind: "pick", options: targets, ended: null, restarted: selection };
+    }
     return { kind: "ready", target, seenAttemptId: selection.attemptId };
   }
-  const [only, ...others] = targets;
-  if (only === undefined) return { kind: "idle" };
-  if (others.length > 0) {
-    const viewed = targets.find((candidate) => candidate.stepId === input.defaultStepId);
-    if (viewed !== undefined) {
-      return { kind: "ready", target: viewed, seenAttemptId: viewed.attemptId };
-    }
-    return { kind: "pick", options: targets, ended: null };
-  }
-  return { kind: "ready", target: only, seenAttemptId: only.attemptId };
+  if (targets.length === 0) return { kind: "idle" };
+  const viewed = targets.find((candidate) => candidate.stepId === input.defaultStepId);
+  return viewed === undefined
+    ? { kind: "pick", options: targets, ended: null }
+    : { kind: "ready", target: viewed, seenAttemptId: viewed.attemptId };
 };
 
 export const selectSteeringTarget = (
@@ -87,7 +86,12 @@ export const buildSteeringSend = <T extends SteeringComposerTarget>(input: {
   /** The Stop holding the step, which this Send lets run again (Fable 02:44 UTC). */
   readonly releasesStop?: CommandId | null;
 }): SteeringSend | null => {
-  if (input.state.kind !== "ready") return null;
+  if (
+    input.state.kind !== "ready" ||
+    input.state.target.attemptId !== input.state.seenAttemptId ||
+    input.content.trim().length === 0
+  )
+    return null;
   return {
     commandId: input.commandId,
     author: input.author,

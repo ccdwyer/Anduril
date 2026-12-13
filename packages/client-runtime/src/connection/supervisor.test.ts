@@ -210,7 +210,9 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   readonly preflight?: (route: ConnectionRoute) => Effect.Effect<ConnectionDriver.RoutePreflight>;
   readonly inboundFrames?: Effect.Effect<number>;
   readonly awaitingReply?: (attempt: number) => Effect.Effect<boolean>;
+  readonly visible?: boolean;
 }) {
+  const applicationVisible = yield* Ref.make(options?.visible ?? false);
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>(
     options?.networkStatus ?? "online",
   );
@@ -313,6 +315,9 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
           Stream.drop(1),
           Stream.map((event) => event.reason),
         ),
+        ...(options?.visible === undefined
+          ? {}
+          : { isApplicationVisible: Ref.get(applicationVisible) }),
       }),
     ),
     Layer.succeed(
@@ -339,6 +344,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
     sessionCount,
     releaseCount,
     setNetworkStatus: (status: NetworkStatus) => SubscriptionRef.set(networkStatus, status),
+    setVisible: (visible: boolean) => Ref.set(applicationVisible, visible),
     wake: (reason: ConnectionWakeups.ConnectionWakeup) =>
       SubscriptionRef.update(wakeups, (event) => ({
         sequence: event.sequence + 1,
@@ -554,6 +560,80 @@ describe("EnvironmentSupervisor", () => {
       yield* TestClock.adjust("3 seconds");
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
       expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("a focus wakeup ends a long backoff wait without resetting the ladder", () =>
+    Effect.gen(function* () {
+      let up = false;
+      const harness = yield* makeHarness({
+        prepare: () => (up ? Effect.succeed(PREPARED_CONNECTION) : Effect.fail(transient())),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      const waitLeft = Effect.gen(function* () {
+        const state = yield* SubscriptionRef.get(supervisor.state);
+        return state.phase === "backoff" && state.retryAt !== null
+          ? state.retryAt - (yield* Clock.currentTimeMillis)
+          : null;
+      });
+      yield* TestClock.adjust("15 minutes");
+      yield* TestClock.adjust("10 seconds");
+      const attempts = yield* Ref.get(harness.prepareCount);
+
+      yield* harness.wake("application-focused");
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "backoff" && state.attempt > attempts,
+      );
+      expect(yield* Ref.get(harness.prepareCount)).toBe(attempts + 1);
+      expect(yield* waitLeft).toBe(300_000);
+
+      // Focus right after an attempt does not start another one.
+      yield* harness.wake("application-focused");
+      yield* TestClock.adjust("1 second");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(attempts + 1);
+
+      up = true;
+      yield* TestClock.adjust("10 seconds");
+      yield* harness.wake("application-focused");
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("caps the retry wait at 30 seconds while the application is visible", () =>
+    Effect.gen(function* () {
+      let up = false;
+      const harness = yield* makeHarness({
+        visible: true,
+        prepare: () => (up ? Effect.succeed(PREPARED_CONNECTION) : Effect.fail(transient())),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      const waitLeft = Effect.gen(function* () {
+        const state = yield* awaitState(supervisor.state, (next) => next.phase === "backoff");
+        return (state.retryAt ?? 0) - (yield* Clock.currentTimeMillis);
+      });
+      // Runs the pending attempt, which fails, and returns the whole wait it schedules.
+      const nextWait = Effect.gen(function* () {
+        yield* TestClock.adjust(yield* waitLeft);
+        return yield* waitLeft;
+      });
+      yield* TestClock.adjust("15 minutes");
+      expect(yield* waitLeft).toBeLessThanOrEqual(30_000);
+      expect(yield* nextWait).toBe(30_000);
+
+      yield* harness.setVisible(false);
+      expect(yield* nextWait).toBe(300_000);
+
+      yield* harness.setVisible(true);
+      yield* harness.wake("application-active");
+      yield* TestClock.adjust("1 second");
+      up = true;
+      yield* TestClock.adjust("30 seconds");
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
     }).pipe(Effect.provide(TestClock.layer())),
   );
 

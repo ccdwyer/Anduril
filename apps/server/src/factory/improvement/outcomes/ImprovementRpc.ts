@@ -270,7 +270,7 @@ const makeImprovementRpcHandlersWith = Effect.fn("ImprovementRpc.make")(function
   const createDataSplit: ImprovementRpcShape["createDataSplit"] = Effect.fn(
     "ImprovementRpc.createDataSplit",
   )(function* (input, session) {
-    yield* requireProjectRoles(session, input.projectId, MUTATION_ROLES, "create a data split");
+    yield* requireProjectRoles(session, input.projectId, OWNER_ONLY_ROLES, "create a data split");
     const manifest = yield* dataSplit.createDisjointSplit({
       projectId: input.projectId,
       proposalFormationRunIds: input.proposalFormationRunIds,
@@ -337,7 +337,8 @@ const makeImprovementRpcHandlersWith = Effect.fn("ImprovementRpc.make")(function
       proposalId: input.proposalId,
       minRequiredCases: effectiveMinRequiredCases,
     });
-    return { report };
+    // Keep case identifiers, ground truth and runner notes inside the evaluator.
+    return { report: { ...report, caseDiffs: [] } };
   });
 
   const recordOwnerDecision: ImprovementRpcShape["recordOwnerDecision"] = Effect.fn(

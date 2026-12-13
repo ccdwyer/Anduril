@@ -35,6 +35,7 @@ export const WEB_VERIFIER_MANIFEST: PluginManifest = {
       platform: { const: "web" },
       description: { type: "string" },
       buildCommand: { type: "string", minLength: 1 },
+      buildOutputDir: { type: "string", minLength: 1 },
       previewCommand: { type: "string", minLength: 1 },
       targetUrl: { type: "string", pattern: "^https?://" },
       browserDriver: { enum: ["chromium", "playwright", "argent"] },

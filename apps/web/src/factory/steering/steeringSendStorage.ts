@@ -1,3 +1,6 @@
+import { EnvironmentId, FactoryRequestId, SteeringSend } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
 import type { SteeringOutboxEntry } from "./steeringCommandView";
 import type { SteeringOutbox } from "./steeringOutbox";
 
@@ -34,6 +37,10 @@ const isPending = (entry: SteeringOutboxEntry) =>
 
 const itemKey = (entry: SteeringOutboxEntry) => PREFIX + entry.send.commandId;
 
+// A reload loses the pending reply, so an in-flight withdrawal also needs the warning.
+const withdrawalUnconfirmed = (entry: SteeringOutboxEntry) =>
+  entry.withdrawing !== undefined || entry.withdrawUnconfirmed === true;
+
 const pendingById = (outboxes: Readonly<Record<string, SteeringOutbox>>) => {
   const pending = new Map<string, StoredSend>();
   for (const [outboxKey, outbox] of Object.entries(outboxes)) {
@@ -53,6 +60,76 @@ const attempt = (write: () => void) => {
   }
 };
 
+const decodeStored = Schema.decodeUnknownSync(
+  Schema.Struct({
+    outboxKey: Schema.String,
+    attempted: Schema.optionalKey(Schema.Boolean),
+    entry: Schema.Struct({
+      send: SteeringSend,
+      targetLabel: Schema.String,
+      createdAt: Schema.Finite,
+      transport: Schema.Literals(["unsent", "parked"]),
+      record: Schema.Null,
+      withdrawUnconfirmed: Schema.optionalKey(Schema.Literal(true)),
+    }),
+  }),
+);
+const decodeAddress = Schema.decodeUnknownSync(Schema.Tuple([EnvironmentId, FactoryRequestId]));
+
+const readPendingSend = (key: string, value: string | null) => {
+  if (value === null) return;
+  const stored = decodeStored(JSON.parse(value));
+  const [environmentId, requestId] = decodeAddress(JSON.parse(stored.outboxKey));
+  if (
+    key === PREFIX + stored.entry.send.commandId &&
+    requestId === stored.entry.send.requestId &&
+    stored.outboxKey === JSON.stringify([environmentId, requestId])
+  )
+    return stored;
+};
+
+/** A Stop or withdrawal in another tab must also stop this tab's automatic retry. */
+export const pendingSendChange = (event: StorageEvent) => {
+  const { key, oldValue, newValue, storageArea } = event;
+  if (!key?.startsWith(PREFIX) || !storageArea || storageArea !== browserSendStorage()) return;
+  try {
+    if (storageArea.getItem(key) !== newValue) return;
+    const stored = readPendingSend(key, newValue ?? oldValue);
+    if (!stored) return;
+    const { send } = stored.entry;
+    return {
+      key: stored.outboxKey,
+      change: (outbox: SteeringOutbox): SteeringOutbox => {
+        const current = outbox.find((entry) => entry.send.commandId === send.commandId);
+        if (
+          !current ||
+          !isPending(current) ||
+          current.send.author !== send.author ||
+          current.send.requestId !== send.requestId
+        )
+          return outbox;
+        if (newValue === null) return outbox.filter((entry) => entry !== current);
+        const parked = stored.entry.transport === "parked" && current.transport !== "parked";
+        // An attempted Send may already be on the server, even if this tab never sent it.
+        const attempted = stored.attempted !== false && current.attempt === 0;
+        if (!parked && !attempted) return outbox;
+        return outbox.map((entry) =>
+          entry !== current
+            ? entry
+            : {
+                ...entry,
+                transport: parked ? "parked" : entry.transport,
+                attempt: attempted ? 1 : entry.attempt,
+                ...(stored.entry.withdrawUnconfirmed ? { withdrawUnconfirmed: true } : {}),
+              },
+        );
+      },
+    };
+  } catch {
+    return;
+  }
+};
+
 /** The Sends stored by any tab, each waiting to go again under its own command id. */
 export const loadPendingSends = (storage: SendStorage | null): Record<string, SteeringOutbox> => {
   const outboxes: Record<string, Array<SteeringOutboxEntry>> = {};
@@ -61,15 +138,15 @@ export const loadPendingSends = (storage: SendStorage | null): Record<string, St
     for (let index = 0; index < storage.length; index++) {
       const key = storage.key(index);
       if (key === null || !key.startsWith(PREFIX)) continue;
-      const stored = JSON.parse(storage.getItem(key) ?? "null") as StoredSend | null;
-      if (stored === null) continue;
-      // A withdrawal under way died with the page that sent it (Sol S8).
-      const { withdrawing: _, ...entry } = stored.entry;
-      (outboxes[stored.outboxKey] ??= []).push({
-        ...entry,
-        transport: stored.entry.transport === "parked" ? "parked" : "unsent",
-        rejection: null,
-        attempt: stored.attempted === false ? 0 : 1,
+      // A corrupt item must not hide later commands or redirect another request's retry.
+      attempt(() => {
+        const stored = readPendingSend(key, storage.getItem(key));
+        if (!stored) return;
+        (outboxes[stored.outboxKey] ??= []).push({
+          ...stored.entry,
+          rejection: null,
+          attempt: stored.attempted === false ? 0 : 1,
+        });
       });
     }
   });
@@ -95,6 +172,7 @@ export const syncPendingSends = (
     if (
       earlier !== undefined &&
       (earlier.transport === "parked") === (stored.entry.transport === "parked") &&
+      withdrawalUnconfirmed(earlier) === withdrawalUnconfirmed(stored.entry) &&
       earlier.send === stored.entry.send &&
       earlier.attempt > 0 === stored.entry.attempt > 0
     ) {
@@ -107,7 +185,13 @@ export const syncPendingSends = (
         key,
         JSON.stringify({
           outboxKey,
-          entry: { ...entry, transport, rejection: null, attempt: 0 },
+          entry: {
+            ...entry,
+            transport,
+            rejection: null,
+            attempt: 0,
+            ...(withdrawalUnconfirmed(entry) ? { withdrawUnconfirmed: true } : {}),
+          },
           attempted: entry.attempt > 0,
         } satisfies StoredSend),
       ),

@@ -70,6 +70,17 @@ it.effect(
       const after = yield* registry.sender.readback(effect);
       assert.deepStrictEqual(after, { _tag: "Sent", remoteRef: sent.remoteRef });
 
+      for (const mismatch of [
+        { ...effect, requestId: FactoryRequestId.make("req:other") },
+        { ...effect, stepId: FactoryStepId.make("step:other") },
+      ]) {
+        const stale = yield* Effect.flip(registry.sender.readback(mismatch));
+        assert.strictEqual(stale.operation, "preview.web.decode_payload");
+        const rejected = yield* Effect.flip(registry.sender.send(mismatch));
+        assert.strictEqual(rejected.operation, "preview.web.decode_payload");
+      }
+      assert.strictEqual(loopback.deployCount(), 2);
+
       assert.isAbove(DEFAULT_WEB_PREVIEW_TTL_MS, 0);
       assert.strictEqual(
         makeWebPreviewHandler(loopback.transport).effectType,
@@ -87,6 +98,16 @@ it.effect(
       );
       assert.strictEqual(clean, "https://preview.example.test/app?x=1");
       assert.notInclude(clean, "hunter2");
+
+      const unsafe = yield* Effect.flip(
+        sanitizeWebPreviewUrl("http://preview.example.test/?token=private"),
+      );
+      assert.strictEqual(unsafe.operation, "preview.web.invalid_url");
+      assert.notInclude(String(unsafe.cause), "private");
+      assert.strictEqual(
+        yield* sanitizeWebPreviewUrl("http://127.0.0.1:4200"),
+        "http://127.0.0.1:4200/",
+      );
 
       const fileErr = yield* Effect.flip(sanitizeWebPreviewUrl("file:///etc/passwd"));
       assert.strictEqual(fileErr.operation, "preview.web.invalid_url");

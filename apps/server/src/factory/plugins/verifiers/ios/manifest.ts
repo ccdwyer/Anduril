@@ -1,7 +1,9 @@
 import { TrimmedNonEmptyString, type PluginManifest } from "@t3tools/contracts";
 
+import { BUILD_PATH_PATTERN, RELATIVE_PATH_PATTERN } from "../MobileBuild.ts";
+
 export const IOS_VERIFIER_PLUGIN_NAME = TrimmedNonEmptyString.make("factory.verifier.ios");
-export const IOS_VERIFIER_PLUGIN_VERSION = TrimmedNonEmptyString.make("1.0.0");
+export const IOS_VERIFIER_PLUGIN_VERSION = TrimmedNonEmptyString.make("1.1.0");
 
 /**
  * B2-6 plugin manifest for the independent Expo / iOS Simulator verifier.
@@ -39,12 +41,18 @@ export const IOS_VERIFIER_MANIFEST: PluginManifest = {
       bundleId: { type: "string", minLength: 1 },
       appLinkSchemes: { type: "array", items: { type: "string", minLength: 1 } },
       launchUrl: { type: "string", minLength: 1 },
-      appPath: { type: "string", minLength: 1 },
+      appPath: { type: "string", minLength: 1, pattern: BUILD_PATH_PATTERN },
+      sourcePaths: {
+        type: "array",
+        items: { type: "string", minLength: 1, pattern: RELATIVE_PATH_PATTERN },
+      },
       simulatorDriver: { enum: ["simctl", "argent"] },
       simulatorDeviceName: { type: "string", minLength: 1 },
       simulatorUdid: { type: "string", minLength: 1 },
+      // WebDriverAgent on this host, reached at 127.0.0.1 only.
+      wdaPort: { type: "integer", minimum: 1024, maximum: 65535 },
       resetMode: { enum: ["uninstall_reinstall", "erase_boot"] },
-      derivedDataDir: { type: "string", minLength: 1 },
+      derivedDataDir: { type: "string", minLength: 1, pattern: BUILD_PATH_PATTERN },
       agentHome: { type: "string", minLength: 1 },
       toolPaths: {
         type: "object",

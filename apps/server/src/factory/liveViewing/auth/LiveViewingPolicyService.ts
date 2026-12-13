@@ -712,7 +712,7 @@ export const makeLiveViewingPolicyService = Effect.fn("LiveViewingPolicyService.
     const accessToken = TrimmedNonEmptyString.make(`${TOKEN_PREFIX}${nonce}.${signature}`);
     const tokenHashSha256 = computeTokenHashSha256(hmacKey, grantId, accessToken);
 
-    yield* sql`
+    const inserted = yield* sql<{ readonly grant_id: string }>`
       INSERT INTO factory_live_viewing_media_grants (
         grant_id,
         project_id,
@@ -724,7 +724,7 @@ export const makeLiveViewingPolicyService = Effect.fn("LiveViewingPolicyService.
         expires_at_ms,
         used_at_ms,
         revoked_at_ms
-      ) VALUES (
+      ) SELECT
         ${grantId},
         ${input.projectId},
         ${input.runId},
@@ -735,8 +735,25 @@ export const makeLiveViewingPolicyService = Effect.fn("LiveViewingPolicyService.
         ${expiresAtMs},
         NULL,
         NULL
-      )
+      FROM factory_live_viewing_run_viewers AS viewer
+      JOIN factory_live_viewing_project_settings AS project ON project.project_id = viewer.project_id
+      WHERE viewer.project_id = ${input.projectId}
+        AND viewer.run_id = ${input.runId}
+        AND viewer.viewer_id = ${input.viewerId}
+        AND viewer.revoked_at_ms IS NULL
+        AND project.enabled = 1
+      RETURNING grant_id
     `.pipe(Effect.mapError(mapStorageError("Persist short-lived media grant", input.projectId)));
+    if (inserted.length === 0) {
+      const current = yield* getProjectSetting(input.projectId);
+      return yield* new FactoryLiveViewingError({
+        reason: current.enabled ? "viewer_not_authorized_for_run" : "disabled_by_project",
+        projectId: input.projectId,
+        message: current.enabled
+          ? `Viewer ${input.viewerId} is not authorized to view run ${input.runId} in project ${input.projectId}.`
+          : `Live viewing is disabled for project ${input.projectId} (off by default).`,
+      });
+    }
 
     return {
       grantId,
@@ -844,15 +861,6 @@ export const makeLiveViewingPolicyService = Effect.fn("LiveViewingPolicyService.
         });
       }
 
-      const nowMs = yield* resolveTimestampMs(input.nowMs, projectId);
-      if (nowMs >= row.expires_at_ms) {
-        return yield* new FactoryLiveViewingError({
-          reason: "grant_expired",
-          projectId,
-          message: `Media grant ${row.grant_id} expired at ${row.expires_at_ms}.`,
-        });
-      }
-
       const stillAuthorized = yield* isViewerAuthorizedForRun({
         projectId,
         runId,
@@ -866,14 +874,29 @@ export const makeLiveViewingPolicyService = Effect.fn("LiveViewingPolicyService.
         });
       }
 
-      const consumedRows = yield* sql<{ readonly grant_id: string }>`
-        UPDATE factory_live_viewing_media_grants
-        SET used_at_ms = ${nowMs}
-        WHERE grant_id = ${row.grant_id}
-          AND used_at_ms IS NULL
-          AND revoked_at_ms IS NULL
-        RETURNING grant_id
-      `.pipe(Effect.mapError(mapStorageError("Atomically consume media grant", projectId)));
+      const { nowMs, consumedRows } = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const nowMs = yield* resolveTimestampMs(input.nowMs, projectId);
+            if (nowMs >= row.expires_at_ms) {
+              return yield* new FactoryLiveViewingError({
+                reason: "grant_expired",
+                projectId,
+                message: `Media grant ${row.grant_id} expired at ${row.expires_at_ms}.`,
+              });
+            }
+            const consumedRows = yield* sql<{ readonly grant_id: string }>`
+            UPDATE factory_live_viewing_media_grants
+            SET used_at_ms = ${nowMs}
+            WHERE grant_id = ${row.grant_id}
+              AND used_at_ms IS NULL
+              AND revoked_at_ms IS NULL
+            RETURNING grant_id
+          `;
+            return { nowMs, consumedRows };
+          }),
+        )
+        .pipe(Effect.mapError(mapStorageError("Atomically consume media grant", projectId)));
 
       if (consumedRows.length !== 1) {
         const [rechecked] = yield* sql<{

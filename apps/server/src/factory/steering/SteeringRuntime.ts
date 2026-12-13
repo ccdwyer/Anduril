@@ -280,10 +280,34 @@ export const layerWorkers = Layer.effectDiscard(
           Effect.repeat(Schedule.spaced(KEPT_CHANGING_SWEEP)),
         ),
     );
+    // F1: a hand-off that waited for a restart continuation ending unregistered goes on. An owed
+    // lift still starts first: the gate leaves continuations to it.
     yield* forkParked(
       routing
-        .carryReleased()
-        .pipe(logFailure("carryReleased"), Effect.repeat(Schedule.spaced(KEPT_CHANGING_SWEEP))),
+        .resumeContinuations()
+        .pipe(
+          logFailure("resumeContinuations"),
+          Effect.repeat(Schedule.spaced(KEPT_CHANGING_SWEEP)),
+          Effect.delay(KEPT_CHANGING_SWEEP),
+        ),
+    );
+    // A hard crash skips each Claude session's end. Any tie from before this process started
+    // belongs to a dead session; ending it lets the sweep carry its Send on (RUN-04).
+    const processStartedAt = DateTime.makeUnsafe(Math.floor(performance.timeOrigin));
+    yield* forkParked(
+      routing
+        .endDeadSessionTies(processStartedAt)
+        .pipe(
+          logFailure("endDeadSessionTies"),
+          Effect.andThen(
+            routing
+              .carryReleased()
+              .pipe(
+                logFailure("carryReleased"),
+                Effect.repeat(Schedule.spaced(KEPT_CHANGING_SWEEP)),
+              ),
+          ),
+        ),
     );
     yield* forkParked(
       routing

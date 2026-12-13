@@ -7,8 +7,11 @@ import {
   type FactoryCheckpointsListForRequestResult,
   type FactoryFleetDrainWorkerInput,
   type FactoryFleetDrainWorkerResult,
+  type FactoryFleetResumeWorkerInput,
+  type FactoryFleetResumeWorkerResult,
   type FactoryFleetEnrollWorkerInput,
   type FactoryFleetEnrollWorkerResult,
+  type FactoryFleetReissueWorkerSetupInput,
   FactoryFleetError,
   type FactoryFleetGetRequestPlacementInput,
   type FactoryFleetGetRequestPlacementResult,
@@ -16,6 +19,12 @@ import {
   type FactoryFleetGetSchedulerStateResult,
   type FactoryFleetListLeasesInput,
   type FactoryFleetListLeasesResult,
+  type FactoryFleetRegisterCheckInput,
+  type FactoryFleetRegisterCheckResult,
+  type FactoryFleetRemoveCheckInput,
+  type FactoryFleetRemoveCheckResult,
+  type FactoryFleetSetCheckRouteInput,
+  type FactoryFleetSetCheckRouteResult,
   type FactoryFleetListWorkersInput,
   type FactoryFleetListWorkersResult,
   type FactoryFleetRevokeWorkerInput,
@@ -61,6 +70,10 @@ export class C1RpcGateway extends Context.Service<
       input: FactoryFleetDrainWorkerInput,
       session: C1RpcSession,
     ) => Effect.Effect<FactoryFleetDrainWorkerResult, FactoryFleetError>;
+    readonly resumeWorker: (
+      input: FactoryFleetResumeWorkerInput,
+      session: C1RpcSession,
+    ) => Effect.Effect<FactoryFleetResumeWorkerResult, FactoryFleetError>;
     readonly revokeWorker: (
       input: FactoryFleetRevokeWorkerInput,
       session: C1RpcSession,
@@ -69,6 +82,22 @@ export class C1RpcGateway extends Context.Service<
       input: FactoryFleetListLeasesInput,
       session: C1RpcSession,
     ) => Effect.Effect<FactoryFleetListLeasesResult, FactoryFleetError>;
+    readonly reissueWorkerSetup: (
+      input: FactoryFleetReissueWorkerSetupInput,
+      session: C1RpcSession,
+    ) => Effect.Effect<FactoryFleetEnrollWorkerResult, FactoryFleetError>;
+    readonly registerCheck: (
+      input: FactoryFleetRegisterCheckInput,
+      session: C1RpcSession,
+    ) => Effect.Effect<FactoryFleetRegisterCheckResult, FactoryFleetError>;
+    readonly removeCheck: (
+      input: FactoryFleetRemoveCheckInput,
+      session: C1RpcSession,
+    ) => Effect.Effect<FactoryFleetRemoveCheckResult, FactoryFleetError>;
+    readonly setCheckRoute: (
+      input: FactoryFleetSetCheckRouteInput,
+      session: C1RpcSession,
+    ) => Effect.Effect<FactoryFleetSetCheckRouteResult, FactoryFleetError>;
     readonly getSchedulerState: (
       input: FactoryFleetGetSchedulerStateInput,
       session: C1RpcSession,
@@ -256,11 +285,26 @@ export const layerRpcStub = Layer.succeed(
     drainWorker: Effect.fn("C1RpcGateway.drainWorker")(() =>
       unimplementedFleet("factory.fleet.drainWorker"),
     ),
+    resumeWorker: Effect.fn("C1RpcGateway.resumeWorker")(() =>
+      unimplementedFleet("factory.fleet.resumeWorker"),
+    ),
     revokeWorker: Effect.fn("C1RpcGateway.revokeWorker")(() =>
       unimplementedFleet("factory.fleet.revokeWorker"),
     ),
     listLeases: Effect.fn("C1RpcGateway.listLeases")(() =>
       unimplementedFleet("factory.fleet.listLeases"),
+    ),
+    reissueWorkerSetup: Effect.fn("C1RpcGateway.reissueWorkerSetup")(() =>
+      unimplementedFleet("factory.fleet.reissueWorkerSetup"),
+    ),
+    registerCheck: Effect.fn("C1RpcGateway.registerCheck")(() =>
+      unimplementedFleet("factory.fleet.registerCheck"),
+    ),
+    removeCheck: Effect.fn("C1RpcGateway.removeCheck")(() =>
+      unimplementedFleet("factory.fleet.removeCheck"),
+    ),
+    setCheckRoute: Effect.fn("C1RpcGateway.setCheckRoute")(() =>
+      unimplementedFleet("factory.fleet.setCheckRoute"),
     ),
     getSchedulerState: Effect.fn("C1RpcGateway.getSchedulerState")(() =>
       unimplementedFleet("factory.fleet.getSchedulerState"),

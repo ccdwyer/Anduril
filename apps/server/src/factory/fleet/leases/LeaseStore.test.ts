@@ -11,8 +11,10 @@ import {
   WorkerId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -33,6 +35,47 @@ const makeTestLayer = (now: () => number) => {
   );
   return Layer.mergeAll(sqlite, registry, leases);
 };
+
+it.effect("restoring project access does not revive an old worker lease", () =>
+  Effect.gen(function* () {
+    yield* runFleetMigrations();
+    const registry = yield* WorkerRegistryPort;
+    const leases = yield* LeasePort;
+    const workerId = WorkerId.make("shared");
+    const alpha = ProjectId.make("alpha");
+    const beta = ProjectId.make("beta");
+    yield* registry.enroll({
+      workerId,
+      hostName: "shared.local",
+      os: "linux",
+      capabilities: ["os.linux"],
+      interactiveSlotsTotal: 0,
+      headlessSlotsTotal: 2,
+    });
+    const acquire = (projectId: ProjectId) =>
+      leases.acquire({
+        workerId,
+        projectId,
+        requestId: FactoryRequestId.make("request-" + projectId),
+        runId: FactoryRunId.make("run-" + projectId),
+        stepId: FactoryStepId.make("step"),
+        attemptId: FactoryAttemptId.make("attempt"),
+        slotId: SlotId.make("slot-" + projectId),
+        poolKind: "headless",
+        emitterId: FactoryEmitterId.make("emitter"),
+        emitterEpoch: FactoryEmitterEpoch.make(1),
+        ttlMs: 30_000,
+      });
+    const removed = yield* acquire(alpha);
+    const kept = yield* acquire(beta);
+    yield* registry.updateLabels({ workerId, labels: {}, allowedProjectIds: [beta] });
+    assert.isFalse((yield* leases.verifyActiveFence(removed)).valid);
+    yield* registry.updateLabels({ workerId, labels: {}, allowedProjectIds: [alpha, beta] });
+    assert.isFalse((yield* leases.verifyActiveFence(removed)).valid);
+    assert.isTrue((yield* leases.verifyActiveFence(kept)).valid);
+    assert.isAbove((yield* acquire(alpha)).fenceToken, removed.fenceToken);
+  }).pipe(Effect.provide(makeTestLayer(() => 1_000))),
+);
 
 it.effect(
   "concurrent racers for the same step produce strictly 1 active lease with fence 1",
@@ -101,6 +144,39 @@ it.effect(
       const activeOpt = yield* leases.getActiveLease(stepId);
       assert.isTrue(Option.isSome(activeOpt));
       assert.strictEqual(Option.getOrThrow(activeOpt).leaseId, winners[0]!.value.leaseId);
+
+      // Neither the denied owner before the handoff nor the released lease after it is eligible.
+      const lease = Option.getOrThrow(activeOpt);
+      yield* sql`UPDATE factory_fleet_workers SET allowed_project_ids_json = '[]' WHERE worker_id = ${lease.workerId}`;
+      const locked = yield* Deferred.make<void>();
+      const unlock = yield* Deferred.make<void>();
+      const holder = yield* sql
+        .withTransaction(
+          Deferred.succeed(locked, undefined).pipe(Effect.andThen(Deferred.await(unlock))),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(locked);
+      const checking = yield* Effect.forkChild(
+        leases.verifyActiveFence({
+          requestId: lease.requestId,
+          stepId,
+          fenceToken: lease.fenceToken,
+        }),
+        { startImmediately: true },
+      );
+      const handoff = yield* Effect.forkChild(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            yield* leases.release(lease);
+            yield* sql`UPDATE factory_fleet_workers SET allowed_project_ids_json = NULL WHERE worker_id = ${lease.workerId}`;
+          }),
+        ),
+        { startImmediately: true },
+      );
+      yield* Deferred.succeed(unlock, undefined);
+      yield* Fiber.join(holder);
+      yield* Fiber.join(handoff);
+      assert.isFalse((yield* Fiber.join(checking)).valid);
     }).pipe(Effect.provide(makeTestLayer(() => currentMs)));
   },
 );
@@ -150,6 +226,11 @@ it.effect(
       });
       assert.strictEqual(l1.fenceToken, 1);
 
+      const premature = yield* leases
+        .acquire({ ...l1, ttlMs: 10_000, nowMs: currentMs + 20_000 })
+        .pipe(Effect.flip);
+      assert.strictEqual(premature.reason, "lease_conflict");
+
       // Draining w1 prevents new leases on another step, while letting l1 renew & release!
       yield* registry.drain(w1.worker.workerId, "upgrade");
       const drainNewErr = yield* leases
@@ -178,8 +259,50 @@ it.effect(
       });
       assert.strictEqual(renewed.expiresAtMs, currentMs + 10_000);
 
+      // Requests can enter the store before expiry but reach the database after it.
+      const sql = yield* SqlClient.SqlClient;
+      const locked = yield* Deferred.make<void>();
+      const unlock = yield* Deferred.make<void>();
+      const holder = yield* sql
+        .withTransaction(
+          Deferred.succeed(locked, undefined).pipe(Effect.andThen(Deferred.await(unlock))),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(locked);
+      currentMs = renewed.expiresAtMs - 1;
+      const verify = yield* Effect.forkChild(leases.verifyActiveFence(renewed), {
+        startImmediately: true,
+      });
+      const lookup = yield* Effect.forkChild(leases.getActiveLease(stepId, renewed.requestId), {
+        startImmediately: true,
+      });
+      const list = yield* Effect.forkChild(leases.listLeases({ activeOnly: true }), {
+        startImmediately: true,
+      });
+      const renewal = yield* Effect.forkChild(
+        leases.renew({ ...renewed, extendTtlMs: 10_000 }).pipe(Effect.result),
+        { startImmediately: true },
+      );
+      currentMs = renewed.expiresAtMs;
+      yield* Deferred.succeed(unlock, undefined);
+      yield* Fiber.join(holder);
+      const result = yield* Fiber.join(renewal);
+      assert.deepStrictEqual(
+        {
+          fence: (yield* Fiber.join(verify)).valid,
+          active: Option.isSome(yield* Fiber.join(lookup)),
+          listed: (yield* Fiber.join(list)).length,
+          renewal: result._tag === "Failure" ? result.failure.reason : "renewed",
+        },
+        { fence: false, active: false, listed: 0, renewal: "lease_expired" },
+      );
+
       // Expire l1 -> verifyActiveFence reports lease_expired; w2 takes over with fence 2.
-      currentMs += 15_000;
+      const lateRelease = yield* leases
+        .release({ ...renewed, nowMs: renewed.acquiredAtMs })
+        .pipe(Effect.flip);
+      assert.strictEqual(lateRelease.reason, "lease_expired");
+      assert.isFalse((yield* leases.verifyActiveFence({ ...l1, nowMs: l1.acquiredAtMs })).valid);
       const expiredCheck = yield* leases.verifyActiveFence({
         stepId,
         fenceToken: l1.fenceToken,
@@ -335,6 +458,12 @@ it.effect(
       assert.strictEqual(leaseA.fenceToken, 1);
       assert.strictEqual(leaseB.fenceToken, 1);
       assert.notStrictEqual(leaseA.leaseId, leaseB.leaseId);
+
+      assert.isFalse(
+        (yield* leases.verifyActiveFence({ stepId: sharedStepId, fenceToken: leaseA.fenceToken }))
+          .valid,
+      );
+      assert.isTrue(Option.isNone(yield* leases.getActiveLease(sharedStepId)));
 
       // Same request still enforces at-most-1 active lease on step:implement.
       const dupA = yield* leases

@@ -114,13 +114,20 @@ export const evaluateBudgetBreach = (
   if (cap.maxDurationMs !== undefined && spent.durationMs >= cap.maxDurationMs) {
     return "max_duration_ms";
   }
-  if (spent.costUsd >= cap.maxCostUsd && (cap.maxCostUsd > 0 || spent.costUsd > 0)) {
+  if (spent.costUsd >= cap.maxCostUsd) {
     return "max_cost_usd";
   }
   return null;
 };
 
 const roundUsd = (value: number): number => Number(value.toFixed(6));
+
+// Older rows allowed one turn at a zero cap. Enforce the cap even before the next write.
+function enforceZeroCap<T extends ProjectBudgetRow>(row: T | undefined) {
+  return row?.max_cost_usd === 0 && !row.exceeded
+    ? { ...row, exceeded: 1, exceeded_reason: "max_cost_usd" as const }
+    : row;
+}
 
 const projectRowToView = (row: ProjectBudgetRow): BudgetUsageView => ({
   budgetId: OrgBudgetId.make(row.budget_id),
@@ -160,16 +167,19 @@ const requestRowToView = (row: RequestBudgetRow): BudgetUsageView => ({
   updatedAtMs: row.updated_at_ms,
 });
 
+const isValidUsd = (value: number): boolean =>
+  Number.isSafeInteger(Math.round(value * 1e6)) && value >= 0 && roundUsd(value) === value;
+
 const validateCapSpec = (cap: BudgetCapSpec): string | null => {
-  if (!Number.isFinite(cap.maxCostUsd) || cap.maxCostUsd < 0) {
-    return "cap.maxCostUsd must be a finite non-negative number.";
+  if (!isValidUsd(cap.maxCostUsd)) {
+    return "cap.maxCostUsd must be a non-negative USD amount with up to six decimal places.";
   }
-  if (cap.maxTurns !== undefined && (!Number.isInteger(cap.maxTurns) || cap.maxTurns < 1)) {
+  if (cap.maxTurns !== undefined && (!Number.isSafeInteger(cap.maxTurns) || cap.maxTurns < 1)) {
     return "cap.maxTurns must be a positive integer.";
   }
   if (
     cap.maxDurationMs !== undefined &&
-    (!Number.isInteger(cap.maxDurationMs) || cap.maxDurationMs < 1)
+    (!Number.isSafeInteger(cap.maxDurationMs) || cap.maxDurationMs < 1)
   ) {
     return "cap.maxDurationMs must be a positive integer.";
   }
@@ -245,7 +255,7 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
       WHERE project_id = ${projectId}
       LIMIT 1
     `.pipe(
-      Effect.map(([row]) => row),
+      Effect.map(([row]) => enforceZeroCap(row)),
       Effect.mapError(mapBudgetStoreError("Load project budget")),
     );
 
@@ -257,7 +267,7 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
       WHERE request_id = ${requestId}
       LIMIT 1
     `.pipe(
-      Effect.map(([row]) => row),
+      Effect.map(([row]) => enforceZeroCap(row)),
       Effect.mapError(mapBudgetStoreError("Load request budget")),
     );
 
@@ -290,10 +300,30 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
     yield* options.onBudgetBreached(notification).pipe(Effect.ignore);
   });
 
+  const resolveBudgetProject = Effect.fn("BudgetTracker.resolveBudgetProject")(function* (
+    requestId: FactoryRequestId,
+    projectId: ProjectId | null | undefined,
+    request: RequestBudgetRow | undefined,
+  ) {
+    const bound = Option.getOrNull(yield* resolveRequestProject(requestId));
+    const effective = bound ?? projectId ?? (request ? ProjectId.make(request.project_id) : null);
+    if (
+      (projectId != null && projectId !== effective) ||
+      (request && request.project_id !== effective)
+    ) {
+      return yield* new BudgetEnforcementPortError({
+        reason: "invalid_input",
+        message: "Request and budget project do not match.",
+      });
+    }
+    return effective;
+  });
+
   const checkCanProceed: BudgetEnforcementPort["Service"]["checkCanProceed"] = Effect.fn(
     "BudgetTracker.checkCanProceed",
   )(function* ({ projectId, requestId }) {
     const reqRow = yield* loadRequestBudget(requestId);
+    const effectiveProjectId = yield* resolveBudgetProject(requestId, projectId, reqRow);
     if (reqRow !== undefined && reqRow.exceeded === 1 && reqRow.exceeded_reason !== null) {
       const usage = requestRowToView(reqRow);
       return {
@@ -306,14 +336,6 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
       } satisfies BudgetProceedDecision;
     }
 
-    let effectiveProjectId =
-      projectId ?? (reqRow !== undefined ? ProjectId.make(reqRow.project_id) : null);
-    if (effectiveProjectId === null) {
-      const boundOpt = yield* resolveRequestProject(requestId);
-      if (Option.isSome(boundOpt)) {
-        effectiveProjectId = boundOpt.value;
-      }
-    }
     if (effectiveProjectId !== null) {
       const projRow = yield* loadProjectBudget(effectiveProjectId);
       if (projRow !== undefined && projRow.exceeded === 1 && projRow.exceeded_reason !== null) {
@@ -355,19 +377,15 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
       });
     }
     const scopeId = input.scopeId.trim();
-    if (scopeId.length === 0) {
+    if (
+      scopeId !== (input.scopeKind === "project" ? input.projectId : input.requestId) ||
+      (input.scopeKind === "project" && input.requestId !== undefined)
+    ) {
       return yield* new BudgetEnforcementPortError({
         reason: "invalid_input",
-        message: "scopeId must be non-empty.",
+        message: "Budget scope must match the selected project or request.",
       });
     }
-    if (input.scopeKind === "request" && input.requestId === undefined) {
-      return yield* new BudgetEnforcementPortError({
-        reason: "invalid_input",
-        message: "requestId is required when scopeKind is 'request'.",
-      });
-    }
-
     const nowMs = yield* currentTimeMs(input.nowMs);
     let newlyBreached: BudgetBreachNotification | null = null;
 
@@ -653,16 +671,16 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
     const costUsdDelta = delta.costUsdDelta ?? 0;
 
     if (
-      !Number.isInteger(turnsDelta) ||
+      !Number.isSafeInteger(turnsDelta) ||
       turnsDelta < 0 ||
-      !Number.isInteger(durationMsDelta) ||
+      !Number.isSafeInteger(durationMsDelta) ||
       durationMsDelta < 0 ||
-      !Number.isFinite(costUsdDelta) ||
-      costUsdDelta < 0
+      !isValidUsd(costUsdDelta)
     ) {
       return yield* new BudgetEnforcementPortError({
         reason: "invalid_input",
-        message: "Budget usage deltas must be non-negative finite numbers.",
+        message:
+          "Usage requires non-negative integer turns and milliseconds and non-negative USD with up to six decimal places.",
       });
     }
 
@@ -675,6 +693,8 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
           let nextProjectBudget: BudgetUsageView | null = null;
           let nextRequestBudget: BudgetUsageView | null = null;
 
+          const req = yield* loadRequestBudget(delta.requestId);
+          yield* resolveBudgetProject(delta.requestId, delta.projectId, req);
           const projRows = yield* sql<ProjectBudgetRow>`
             SELECT project_id, budget_id, scope_id, max_turns, max_duration_ms, max_cost_usd,
                    spent_turns, spent_duration_ms, spent_cost_usd, exceeded, exceeded_reason, updated_at_ms
@@ -773,14 +793,6 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
             });
           }
 
-          const reqRows = yield* sql<RequestBudgetRow>`
-            SELECT request_id, project_id, budget_id, scope_id, max_turns, max_duration_ms, max_cost_usd,
-                   spent_turns, spent_duration_ms, spent_cost_usd, exceeded, exceeded_reason, updated_at_ms
-            FROM factory_org_request_budgets
-            WHERE request_id = ${delta.requestId} AND project_id = ${delta.projectId}
-            LIMIT 1
-          `;
-          const req = reqRows[0];
           if (req !== undefined) {
             const spentTurns = req.spent_turns + turnsDelta;
             const spentDurationMs = req.spent_duration_ms + durationMsDelta;

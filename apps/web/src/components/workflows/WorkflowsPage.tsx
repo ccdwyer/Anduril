@@ -1,8 +1,9 @@
+import type { FactoryLocation } from "../../factory/workspace/factoryLocation";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { FileCode2Icon } from "lucide-react";
+import { FactoryIcon, FileCode2Icon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 
 import { isElectron } from "~/env";
@@ -28,6 +29,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { FactoryProjects } from "./WorkflowsPage.factory";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import { WorkflowInbox } from "./WorkflowInbox";
 import {
@@ -41,7 +43,8 @@ const COPY_PATH = "copy-path";
 // The editor brings the code view's highlighter with it, which the run list has no use for.
 const WorkflowDefinitionEditor = lazy(() => import("./WorkflowDefinitionEditor"));
 
-export interface WorkflowsSearch extends WorkflowPaneState {
+export interface WorkflowsSearch extends WorkflowPaneState, FactoryLocation {
+  readonly factory?: "projects" | "invalid" | undefined;
   readonly env?: string | undefined;
   readonly run?: string | undefined;
   /** Show the definition files instead of the runs: all of them, or `file` in the editor. */
@@ -53,7 +56,33 @@ export interface WorkflowsSearch extends WorkflowPaneState {
   readonly detail?: "run";
 }
 
+const FactoryWorkspace = lazy(() => import("../../factory/workspace/FactoryWorkspace"));
 export function WorkflowsPage() {
+  const search = useSearch({ from: "/_chat/workflows" });
+  const gt = useGT();
+  if (search.factoryProject && search.env) {
+    return (
+      <Suspense
+        fallback={
+          <p role="status" className="p-5 text-sm text-muted-foreground">{gt`Opening Factory…`}</p>
+        }
+      >
+        <FactoryWorkspace
+          key={JSON.stringify([search.env, search.factoryProject])}
+          env={search.env}
+          project={search.factoryProject}
+          location={search}
+        />
+      </Suspense>
+    );
+  }
+  if (search.factory === "projects" || search.factory === "invalid") {
+    return <FactoryProjects env={search.env} invalid={search.factory === "invalid"} />;
+  }
+  return <WorkflowFilesAndRuns />;
+}
+
+function WorkflowFilesAndRuns() {
   const search = useSearch({ from: "/_chat/workflows" });
   const navigate = useNavigate();
   const gt = useGT();
@@ -324,6 +353,21 @@ export function WorkflowsPage() {
                 <FileCode2Icon />
                 <span className="hidden sm:inline">
                   <T context="workflow definition files">Definitions</T>
+                </span>
+              </Button>
+            )}
+            {!editing && (
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={gt`Open Factory workspace`}
+                onClick={() =>
+                  void navigate({ to: "/workflows", search: { factory: "projects", env: pinned } })
+                }
+              >
+                <FactoryIcon />
+                <span className="hidden sm:inline">
+                  <T>Factory</T>
                 </span>
               </Button>
             )}

@@ -20,6 +20,7 @@ export class IsolationProbeError extends Schema.TaggedError<IsolationProbeError>
       "store",
     ]),
     message: Schema.String,
+    pendingWorkspaceDir: Schema.optionalKey(Schema.String),
   },
 ) {}
 

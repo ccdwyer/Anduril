@@ -833,6 +833,8 @@ describe("factory HTTP route security (S1-02, S1-08, S4-01)", () => {
     try {
       for (const [method, path] of [
         ["GET", "/api/factory/live-viewing"],
+        ["GET", "/api/factory/live-viewing/publishable?projectId=p&runId=r"],
+        ["POST", "/api/factory/live-viewing/sessions/lv-1/stop"],
         ["GET", "/api/factory/live-viewing/sessions/lv-1/state"],
         ["GET", "/api/factory/live-viewing/sessions/lv-1/last-frame"],
         ["GET", "/api/factory/live-viewing/sessions/lv-1/stream"],
@@ -862,7 +864,20 @@ describe("factory HTTP route security (S1-02, S1-08, S4-01)", () => {
       );
       expect(authGet.status).toBe(200);
       expect(await authGet.json()).toEqual({ subject: "user:reader" });
-      expect(gatewayCalls).toBe(1);
+      for (const [action, status] of [
+        ["leave", 200],
+        ["stop", 403],
+        ["leave/frames", 403],
+      ] as const) {
+        const result = await handler(
+          new Request("http://localhost/api/factory/live-viewing/sessions/lv-1/" + action, {
+            method: "POST",
+            headers: { authorization: "Bearer read-token" },
+          }),
+        );
+        expect(result.status).toBe(status);
+      }
+      expect(gatewayCalls).toBe(2);
     } finally {
       await dispose();
     }

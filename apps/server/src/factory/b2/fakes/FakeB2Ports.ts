@@ -1095,6 +1095,15 @@ export function makeFakeDecisionReadPort(options?: {
               }),
             );
           }
+          if (!command.rationale.trim()) {
+            return Effect.fail(
+              new DecisionReadPortError({
+                decisionId: command.decisionId,
+                reason: "rationale_required",
+                message: "Explain your decision before submitting it.",
+              }),
+            );
+          }
           if (
             command.seenBinding.intentRevision !== record.intentRevision ||
             command.seenBinding.headRevision !== record.headRevision ||

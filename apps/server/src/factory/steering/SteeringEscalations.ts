@@ -121,7 +121,11 @@ const make = Effect.gen(function* () {
       const owner = yield* coordinator.projectOwner(stop.requestId);
       // Fable 20:42 UTC: the PM may escalate it, whoever stopped the step (Sol R2-7).
       const pm = yield* coordinator.requestPm(stop.requestId);
-      if (stop.actor !== actor && owner !== actor && pm !== actor) {
+      if (
+        stop.actor !== actor &&
+        pm !== actor &&
+        !(yield* coordinator.isProjectOwner(stop.requestId, actor))
+      ) {
         return yield* refuse("not_permitted");
       }
       if (
@@ -191,7 +195,7 @@ const make = Effect.gen(function* () {
           if (command === undefined) return yield* escalateStop();
           const requestId = FactoryRequestId.make(command.request_id);
           const owner = yield* coordinator.projectOwner(requestId);
-          if (command.author !== actor && owner !== actor) {
+          if (command.author !== actor && !(yield* coordinator.isProjectOwner(requestId, actor))) {
             return yield* refuse("not_permitted");
           }
           const [existing] = yield* sql<EscalationRow>`

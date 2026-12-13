@@ -35,6 +35,7 @@ export const factoryMediaResponseHeaders = (
   return {
     ...extraHeaders,
     "Cache-Control": "private, no-store",
+    "Cross-Origin-Resource-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",
     "Content-Type": contentType,
     ...(allowInline
@@ -49,6 +50,7 @@ export const factoryMediaResponseHeaders = (
 const SNAPSHOT_MEDIA_HEADERS = {
   "X-Factory-Evidence-Store": "ambient",
   "Cache-Control": "private, no-store",
+  "Cross-Origin-Resource-Policy": "same-origin",
   "X-Content-Type-Options": "nosniff",
 } as const;
 
@@ -114,8 +116,11 @@ const make = Effect.gen(function* () {
     const loaded = yield* store.readBytes(snapshotId).pipe(
       Effect.map((value) => ({ _tag: "Loaded" as const, ...value })),
       Effect.catchTags({
-        SnapshotStoreError: (error) =>
-          Effect.succeed({ _tag: "NotFound" as const, message: error.message }),
+        SnapshotStoreError: () =>
+          Effect.succeed({
+            _tag: "NotFound" as const,
+            message: "Snapshot unavailable or expired.",
+          }),
       }),
     );
     if (loaded._tag === "NotFound") {
@@ -127,13 +132,13 @@ const make = Effect.gen(function* () {
         .canAccessProject({
           actorId,
           projectId: loaded.snapshot.projectId,
-          action: "read_request",
+          action: "read_snapshot",
         })
         .pipe(Effect.orElseSucceed(() => false));
       if (!allowed) {
         return {
           _tag: "Forbidden",
-          message: `Principal ${actorId} is not permitted to read snapshots for project ${loaded.snapshot.projectId}.`,
+          message: "Snapshot access denied.",
         } as const;
       }
     }

@@ -3,20 +3,49 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
 
-const state = vi.hoisted(() => ({ connect: vi.fn() }));
+const state = vi.hoisted(() => ({
+  connect: vi.fn(),
+  urlCredential: null as string | null,
+  submit: vi.fn((_credential: string) => Promise.resolve()),
+}));
 
 vi.mock("../../connection/onboarding", () => ({ connectPairing: {} }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.connect }));
 vi.mock("../../environments/primary", () => ({
-  peekPairingTokenFromUrl: () => null,
+  peekPairingTokenFromUrl: () => state.urlCredential,
   stripPairingTokenFromUrl: () => undefined,
-  submitServerAuthCredential: () => Promise.resolve(),
+  submitServerAuthCredential: (credential: string) => state.submit(credential),
 }));
 vi.mock("../../hostedPairing", () => ({
   readHostedPairingRequest: () => ({ host: "backend.example.com", token: "one-time", label: "" }),
 }));
 
-import { HostedPairingRouteSurface } from "./PairingRouteSurface";
+import { HostedPairingRouteSurface, PairingRouteSurface } from "./PairingRouteSurface";
+
+it("pairs with a new link opened in the same tab without a reload", async () => {
+  state.urlCredential = "first-link";
+  state.submit.mockReset().mockRejectedValueOnce(new Error("Invalid pairing token"));
+  state.submit.mockResolvedValue(undefined);
+  const authenticated = vi.fn();
+  await using screen = await render(
+    <PairingRouteSurface
+      auth={{
+        policy: "remote-reachable",
+        bootstrapMethods: ["one-time-token"],
+        sessionMethods: ["browser-session-cookie"],
+        sessionCookieName: "session",
+      }}
+      onAuthenticated={authenticated}
+    />,
+  );
+  await vi.waitFor(() => expect(state.submit).toHaveBeenCalledExactlyOnceWith("first-link"));
+  state.urlCredential = "second-link";
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  await vi.waitFor(() => expect(state.submit).toHaveBeenLastCalledWith("second-link"));
+  await expect.element(screen.getByLabelText("Pairing token")).toHaveValue("second-link");
+  await vi.waitFor(() => expect(authenticated).toHaveBeenCalledOnce());
+  state.urlCredential = null;
+});
 
 it("sends a link's pairing token only after the user confirms the backend", async () => {
   state.connect.mockReset();

@@ -328,7 +328,8 @@ export const applyCaptureSourceAuthorization = (
   }
 
   if (
-    session.pendingCaptureSourceId !== null &&
+    !locked ||
+    session.pendingCaptureSourceId === null ||
     input.captureSourceId !== session.pendingCaptureSourceId
   ) {
     return {
@@ -339,7 +340,7 @@ export const applyCaptureSourceAuthorization = (
         reason: "source_change_requires_authorization",
         projectId: session.projectId,
         sessionId: session.sessionId,
-        message: `Capture source authorization for ${input.captureSourceId} does not match pending capture source ${session.pendingCaptureSourceId}.`,
+        message: "Only the currently pending capture source can be approved.",
       }),
     };
   }
@@ -357,7 +358,12 @@ export const applyCaptureSourceAuthorization = (
       stateLabel: STREAM_STATE_LABELS[nextState],
       isFrozen: keepFrozen,
       repeatedFrameCount: switchingSource ? 0 : session.repeatedFrameCount,
-      lastFrame: keepFrozen ? session.lastFrame : clearFallbackFrame(session.lastFrame),
+      lastChangedFrameAtMs: switchingSource ? null : session.lastChangedFrameAtMs,
+      lastFrame: switchingSource
+        ? null
+        : keepFrozen
+          ? session.lastFrame
+          : clearFallbackFrame(session.lastFrame),
       activityPanelPreserved: true,
       updatedAtMs: input.nowMs,
     },
@@ -566,6 +572,7 @@ export const applySessionTermination = (
   session: LiveViewingSessionView,
   input: TerminateSessionTransitionInput,
 ): LiveViewingSessionView => {
+  if (isTerminalStreamState(session.state)) return session;
   const trimmedDetail = input.detail?.trim();
   const endReason = TrimmedNonEmptyString.make(
     trimmedDetail !== undefined && trimmedDetail.length > 0 ? trimmedDetail : input.reason,
@@ -574,7 +581,8 @@ export const applySessionTermination = (
     ...session,
     state: input.reason,
     stateLabel: STREAM_STATE_LABELS[input.reason],
-    lastFrame: preserveFallbackFrame(session.lastFrame),
+    lastFrame: null,
+    pendingCaptureSourceId: null,
     activityPanelPreserved: true,
     updatedAtMs: input.nowMs,
     endedAtMs: session.endedAtMs ?? input.nowMs,

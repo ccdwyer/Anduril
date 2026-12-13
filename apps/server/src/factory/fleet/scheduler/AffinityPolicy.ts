@@ -82,7 +82,7 @@ export const formatReassignmentMessage = (
 ): string => {
   switch (reason) {
     case "preferred_worker_draining":
-      return `Moved from ${fromWorkerId} to ${toWorkerId} (${fromWorkerId} is draining).`;
+      return `Moved from ${fromWorkerId} to ${toWorkerId} (${fromWorkerId} is paused).`;
     case "preferred_worker_revoked":
       return `Moved from ${fromWorkerId} to ${toWorkerId} (${fromWorkerId} was revoked).`;
     case "preferred_worker_offline":

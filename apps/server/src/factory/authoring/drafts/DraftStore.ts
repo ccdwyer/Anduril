@@ -1,6 +1,6 @@
+import { STRICT_ROLE_STRENGTH as ROLE_STRENGTH } from "../../roles/GatePolicy.ts";
 import {
   FactoryAuthoringError,
-  type FactoryProjectRole,
   ProjectId,
   SteeringAuthorId,
   WorkflowDefId,
@@ -24,19 +24,6 @@ const isAuthoringError = Schema.is(FactoryAuthoringError);
 const decodeWorkflowDefinitionJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(WorkflowDefinitionV1),
 );
-
-// S3-10: Strict total ordering: owner > gate_approver > operator > workflow_admin > developer > pm
-// workflow_admin MUST be strictly weaker than gate_approver (preventing self-approval downgrade).
-export const STRICT_ROLE_STRENGTH: Readonly<Record<FactoryProjectRole, number>> = {
-  pm: 1,
-  developer: 2,
-  workflow_admin: 3,
-  operator: 4,
-  gate_approver: 5,
-  owner: 6,
-};
-
-const ROLE_STRENGTH = STRICT_ROLE_STRENGTH;
 
 const buildEffectiveOutgoing = (
   definition: WorkflowDefinitionV1,
@@ -438,6 +425,12 @@ const make = Effect.fn("DraftStore.make")(function* (options: DraftStoreOptions 
           }),
       ),
     );
+    if (definition.projectId !== row.project_id || definition.workflowId !== row.workflow_id) {
+      return yield* new FactoryAuthoringError({
+        reason: "store",
+        message: `Stored workflow identity mismatch for draft ${row.draft_id}. Ask the project owner to check the saved draft.`,
+      });
+    }
     const record: WorkflowDraftRecord = {
       draftId: WorkflowDraftId.make(row.draft_id),
       workflowId: WorkflowDefId.make(row.workflow_id),
@@ -491,6 +484,12 @@ const make = Effect.fn("DraftStore.make")(function* (options: DraftStoreOptions 
 
   const saveDraftCas: DraftStore["Service"]["saveDraftCas"] = Effect.fn("DraftStore.saveDraftCas")(
     function* (input) {
+      if (input.definition.projectId !== input.projectId) {
+        return yield* new FactoryAuthoringError({
+          reason: "invalid_input",
+          message: "The draft definition belongs to a different project.",
+        });
+      }
       if (!Number.isSafeInteger(input.expectedBaseVersion) || input.expectedBaseVersion < 0) {
         return yield* new FactoryAuthoringError({
           reason: "invalid_input",
@@ -579,19 +578,16 @@ const make = Effect.fn("DraftStore.make")(function* (options: DraftStoreOptions 
             }
 
             if (existing !== undefined) {
-              if (
-                input.expectedDraftRevision !== undefined &&
-                existing.draftRevision !== input.expectedDraftRevision
-              ) {
+              if (existing.draftRevision !== input.expectedDraftRevision) {
                 const diffEntries = computeStructuralDiff(existing.definition, input.definition);
                 return yield* new FactoryAuthoringError({
                   reason: "draft_conflict",
-                  message: `Draft revision ${input.expectedDraftRevision} is stale; current draft revision is ${existing.draftRevision}.`,
+                  message: `Draft revision ${input.expectedDraftRevision ?? 0} is stale; current draft revision is ${existing.draftRevision}.`,
                   conflict: {
                     draftId,
                     expectedBaseVersion: input.expectedBaseVersion,
                     currentLatestVersion,
-                    expectedDraftRevision: input.expectedDraftRevision,
+                    expectedDraftRevision: input.expectedDraftRevision ?? 0,
                     currentDraftRevision: existing.draftRevision,
                     diffEntries: [...diffEntries],
                   },

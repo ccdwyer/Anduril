@@ -3,6 +3,9 @@ import {
   TrimmedNonEmptyString,
   WorkflowNodeId,
   type DryRunReport,
+  type Sha256Hex,
+  type DryRunId,
+  type EnvironmentId,
   type FactoryTemplatesCreateVersionInput,
   type ManagedPromptTemplateId,
   type PromptTemplateVersionRecord,
@@ -14,9 +17,11 @@ import {
   type WorkflowNodeKind,
   type WorkflowValidationResult,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { useState } from "react";
+import { Activity, useState } from "react";
 
+import { decodeDryRunInput, WorkflowFileError } from "./workflowFilesValidation";
 import { DraftConflictModal } from "./DraftConflictModal";
 import {
   addCanvasEdge,
@@ -31,8 +36,10 @@ import {
   type CanvasWorkflowModel,
 } from "./GraphSerializer";
 import { NodeInspectorDrawer } from "./NodeInspectorDrawer";
+import { PipelineEditor } from "./PipelineEditor";
 import { PromptTemplateEditor } from "./PromptTemplateEditor";
-import { TrustedActionNodeCard } from "./TrustedActionNodeCard";
+import { WorkflowCanvasStage } from "./WorkflowCanvasStage";
+import { nextFreePosition, routedEdge, type Connection } from "./WorkflowCanvasLayout";
 import { VersionPublishBar } from "./VersionPublishBar";
 
 const PALETTE_NODE_KINDS: ReadonlyArray<Exclude<WorkflowNodeKind, "trusted_action">> = [
@@ -45,8 +52,8 @@ const PALETTE_NODE_KINDS: ReadonlyArray<Exclude<WorkflowNodeKind, "trusted_actio
   "approval_gate",
 ];
 
-const NODE_CARD_WIDTH = 216;
-const NODE_CARD_HEIGHT = 96;
+const HISTORY_LIMIT = 80;
+const isWorkflowFileError = Schema.is(WorkflowFileError);
 
 export interface SaveOrPublishOutcome {
   readonly conflict?: WorkflowDraftConflict;
@@ -55,6 +62,7 @@ export interface SaveOrPublishOutcome {
 }
 
 export interface WorkflowCanvasEditorProps {
+  readonly environmentId?: EnvironmentId;
   readonly definition: WorkflowDefinitionV1;
   readonly activeVersion?: number | null;
   readonly baseVersion?: number;
@@ -64,6 +72,7 @@ export interface WorkflowCanvasEditorProps {
   readonly templates?: ReadonlyArray<PromptTemplateVersionRecord>;
   readonly canRemoveApprovalGate?: boolean;
   readonly conflict?: WorkflowDraftConflict | null;
+  readonly onEdit?: (dirty: boolean) => void;
   readonly onSaveDraft?: (
     definition: WorkflowDefinitionV1,
   ) => void | SaveOrPublishOutcome | Promise<void | SaveOrPublishOutcome>;
@@ -76,9 +85,12 @@ export interface WorkflowCanvasEditorProps {
     | Promise<void | WorkflowValidationResult | undefined>;
   readonly onDryRun?: (
     definition: WorkflowDefinitionV1,
+    sampleInput?: Schema.Json,
   ) => void | DryRunReport | undefined | Promise<void | DryRunReport | undefined>;
   readonly onPublish?: (
     definition: WorkflowDefinitionV1,
+    expectedCanonicalSha256: Sha256Hex,
+    reviewedDryRunId: DryRunId,
   ) => void | SaveOrPublishOutcome | Promise<void | SaveOrPublishOutcome>;
   readonly onRollback?: (targetVersion: number, reason: string) => void | Promise<void>;
   readonly onExport?: (
@@ -105,6 +117,7 @@ function createPaletteNode(
         kind: "step",
         label: TrimmedNonEmptyString.make(`Step ${nodeId}`),
         templateId: "builder",
+        role: "builder",
       };
     case "call":
       return {
@@ -140,7 +153,7 @@ function createPaletteNode(
         nodeId,
         kind: "branch",
         label: TrimmedNonEmptyString.make(`Branch ${nodeId}`),
-        conditionExpr: TrimmedNonEmptyString.make("verdict == 'pass'"),
+        conditionExpr: TrimmedNonEmptyString.make("input.status"),
       };
     case "fanout":
       return {
@@ -173,25 +186,6 @@ function createPaletteNode(
           removableOnlyWithPermission: "remove_approval_gate",
         },
       };
-  }
-}
-
-function kindBadgeStyle(kind: WorkflowNodeKind): string {
-  switch (kind) {
-    case "step":
-      return "border-border bg-muted text-foreground";
-    case "call":
-      return "border-info/40 bg-info/10 text-info";
-    case "send_task":
-      return "border-success/40 bg-success/10 text-success";
-    case "branch":
-    case "fanout":
-    case "join":
-      return "border-border bg-background text-muted-foreground";
-    case "approval_gate":
-      return "border-destructive/40 bg-destructive/10 text-destructive";
-    case "trusted_action":
-      return "border-warning/40 bg-warning-surface text-warning-foreground";
   }
 }
 
@@ -228,10 +222,16 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
   const [selectedNodeId, setSelectedNodeId] = useState<WorkflowNodeId | null>(
     definition.entryNodeId,
   );
-  const [activeTab, setActiveTab] = useState<"canvas" | "templates">("canvas");
-  const [dirty, setDirty] = useState(false);
+  const [activeTab, setActiveTab] = useState<"canvas" | "templates" | "pipeline">("canvas");
+  const [templateDirty, setTemplateDirty] = useState(false);
+  const [renamePending, setRenamePending] = useState(false);
+  const [saved, setSaved] = useState(model);
+  const dirty = saved !== model;
+  const [past, setPast] = useState<CanvasWorkflowModel[]>([]);
+  const [future, setFuture] = useState<CanvasWorkflowModel[]>([]);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [validationResult, setValidationResult] = useState<WorkflowValidationResult | null>(null);
+  const [sampleInput, setSampleInput] = useState("");
   const [dryRunReport, setDryRunReport] = useState<DryRunReport | null>(null);
   const [exportedPreview, setExportedPreview] = useState<{
     readonly format: WorkflowExportFormat;
@@ -242,23 +242,67 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
   const [selectedTrustedActionId, setSelectedTrustedActionId] = useState<string>(
     trustedActions[0]?.actionId ?? "",
   );
-  const [edgeFromId, setEdgeFromId] = useState<string>(definition.entryNodeId);
-  const [edgeToId, setEdgeToId] = useState<string>(
-    definition.nodes[1]?.nodeId ?? definition.entryNodeId,
-  );
-
+  const paletteLabels = {
+    step: gt`Agent step`,
+    call: gt`Call workflow`,
+    send_task: gt`Send task`,
+    branch: gt`Branch`,
+    fanout: gt`Fan out`,
+    join: gt`Join`,
+    approval_gate: gt`Approval gate`,
+  };
   const activeConflict = controlledConflict ?? internalConflict;
   const allNodeIds = model.nodes.map((entry) => entry.nodeId);
   const selectedCanvasNode = model.nodes.find((entry) => entry.nodeId === selectedNodeId) ?? null;
 
+  const showModel = (next: CanvasWorkflowModel) => {
+    setModel(next);
+    setValidationResult(null);
+    setDryRunReport(null);
+    setExportedPreview(null);
+    setCanvasNotice(null);
+    setSelectedNodeId((id) => (next.nodes.some((n) => n.nodeId === id) ? id : next.entryNodeId));
+    props.onEdit?.(next !== saved || templateDirty);
+  };
+
   const mutateModel = (updater: (current: CanvasWorkflowModel) => CanvasWorkflowModel) => {
     try {
-      setModel((current) => updater(current));
-      setDirty(true);
-      setCanvasNotice(null);
+      if (busyAction !== null) return;
+      const next = updater(model);
+      if (next === model) return;
+      setPast([...past.slice(1 - HISTORY_LIMIT), model]);
+      setFuture([]);
+      showModel(next);
     } catch (error) {
       setCanvasNotice(error instanceof Error ? error.message : String(error));
     }
+  };
+  const canRestore = (snapshot: CanvasWorkflowModel) => {
+    if (canRemoveApprovalGate) return true;
+    const gates = new Set(
+      snapshot.nodes.filter((n) => n.node.kind === "approval_gate").map((n) => n.nodeId),
+    );
+    if (saved.nodes.some((n) => n.node.kind === "approval_gate" && !gates.has(n.nodeId))) {
+      setCanvasNotice(
+        gt`This change would remove a saved approval gate. Ask an administrator with permission to remove it.`,
+      );
+      return false;
+    }
+    return true;
+  };
+  const undo = () => {
+    const previous = past.at(-1);
+    if (busyAction || !previous || !canRestore(previous)) return;
+    setPast(past.slice(0, -1));
+    setFuture([...future, model]);
+    showModel(previous);
+  };
+  const redo = () => {
+    const next = future.at(-1);
+    if (busyAction || !next || !canRestore(next)) return;
+    setFuture(future.slice(0, -1));
+    setPast([...past, model]);
+    showModel(next);
   };
 
   const generateUniqueNodeId = (prefix: string): WorkflowNodeId => {
@@ -275,11 +319,13 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
   const handleAddPaletteNode = (kind: Exclude<WorkflowNodeKind, "trusted_action">) => {
     const nodeId = generateUniqueNodeId(kind);
     const node = createPaletteNode(kind, nodeId, allNodeIds);
-    const position = {
-      x: 60 + (model.nodes.length % 3) * 240,
-      y: 60 + Math.floor(model.nodes.length / 3) * 140,
-    };
-    mutateModel((current) => addCanvasNode(current, node, position));
+    const position = nextFreePosition(model);
+    mutateModel((current) => {
+      const next = addCanvasNode(current, node, position);
+      return node.kind === "step" && !current.pinnedTemplates.builder
+        ? { ...next, pinnedTemplates: { ...next.pinnedTemplates, builder: 1 } }
+        : next;
+    });
     setSelectedNodeId(nodeId);
   };
 
@@ -301,26 +347,36 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
         editable: false,
       },
     };
-    const position = {
-      x: 60 + (model.nodes.length % 3) * 240,
-      y: 60 + Math.floor(model.nodes.length / 3) * 140,
-    };
+    const position = nextFreePosition(model);
     mutateModel((current) => addCanvasNode(current, node, position));
     setSelectedNodeId(nodeId);
   };
 
-  const handleAddEdge = () => {
-    if (!edgeFromId || !edgeToId || edgeFromId === edgeToId) return;
-    const edgeId = TrimmedNonEmptyString.make(
-      `edge:${edgeFromId}->${edgeToId}:${model.edges.length + 1}`,
-    );
-    mutateModel((current) =>
-      addCanvasEdge(current, {
-        edgeId,
-        fromNodeId: WorkflowNodeId.make(edgeFromId),
-        toNodeId: WorkflowNodeId.make(edgeToId),
-      }),
-    );
+  const connect = (connection: Connection) => {
+    const { fromNodeId, toNodeId } = connection;
+    if (
+      fromNodeId === toNodeId ||
+      !allNodeIds.includes(fromNodeId) ||
+      !allNodeIds.includes(toNodeId)
+    )
+      return;
+    mutateModel((current) => {
+      const prior = routedEdge(current, connection);
+      if (prior) {
+        if (prior.toNodeId === toNodeId) return current;
+        return {
+          ...current,
+          edges: current.edges.map((edge) => (edge === prior ? { ...edge, toNodeId } : edge)),
+        };
+      }
+      let index = current.edges.length + 1;
+      const prefix = `edge:${fromNodeId}->${toNodeId}:`;
+      while (current.edges.some((e) => e.edgeId === prefix + index)) index++;
+      return addCanvasEdge(current, {
+        ...connection,
+        edgeId: TrimmedNonEmptyString.make(prefix + index),
+      });
+    });
   };
 
   const handlePinTemplateVersion = (templateId: ManagedPromptTemplateId, version: number) => {
@@ -341,10 +397,15 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
       const outcome = await onSaveDraft(serialized);
       if (outcome && outcome.conflict) {
         setInternalConflict(outcome.conflict);
-      } else {
+      } else if (outcome && outcome.draftRevision !== undefined) {
         setInternalConflict(null);
-        setDirty(false);
+        setCanvasNotice(null);
+        setSaved(model);
+      } else {
+        setCanvasNotice(gt`Could not save`);
       }
+    } catch (error) {
+      setCanvasNotice(error instanceof Error ? error.message : gt`Could not save`);
     } finally {
       setBusyAction(null);
     }
@@ -353,12 +414,20 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
   const handleValidate = async () => {
     if (!onValidate) return;
     setBusyAction("validate");
+    setValidationResult((previous) => (previous?.valid === false ? previous : null));
+    setCanvasNotice(null);
     try {
       const serialized = serializeCanvasToDefinition(model);
       const result = await onValidate(serialized);
       if (result) {
         setValidationResult(result);
-      }
+      } else setCanvasNotice(gt`Validation failed. Try again before publishing.`);
+    } catch (error) {
+      setCanvasNotice(
+        error instanceof Error
+          ? error.message
+          : gt`Validation failed. Try again before publishing.`,
+      );
     } finally {
       setBusyAction(null);
     }
@@ -367,29 +436,71 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
   const handleDryRun = async () => {
     if (!onDryRun) return;
     setBusyAction("dry_run");
+    setDryRunReport(null);
     try {
       const serialized = serializeCanvasToDefinition(model);
-      const report = await onDryRun(serialized);
-      if (report) {
-        setDryRunReport(report);
+      let sample: Schema.Json | undefined;
+      if (sampleInput.trim()) {
+        try {
+          sample = decodeDryRunInput(sampleInput);
+          if (sample && typeof sample === "object" && "outputs" in sample) {
+            const outputs = sample.outputs;
+            if (!outputs || typeof outputs !== "object" || Array.isArray(outputs)) {
+              setCanvasNotice(gt`Use a JSON object keyed by node ID for outputs.`);
+              return;
+            }
+          }
+        } catch (cause) {
+          const reason = isWorkflowFileError(cause) ? cause.reason : null;
+          setCanvasNotice(
+            reason === "duplicate"
+              ? gt`Each field in the dry run input must appear only once per object.`
+              : reason === "metadata"
+                ? gt`Remove __proto__ keys, use finite numbers and quote large integers.`
+                : gt`Enter valid JSON for the dry run.`,
+          );
+          return;
+        }
       }
+      const report =
+        sample === undefined ? await onDryRun(serialized) : await onDryRun(serialized, sample);
+      setDryRunReport(report ?? null);
+      setCanvasNotice(report ? null : gt`Action failed`);
+    } catch (error) {
+      setDryRunReport(null);
+      setCanvasNotice(error instanceof Error ? error.message : gt`Action failed`);
     } finally {
       setBusyAction(null);
     }
   };
 
   const handlePublish = async () => {
-    if (!onPublish) return;
+    if (
+      !onPublish ||
+      dryRunReport?.status !== "passed" ||
+      !dryRunReport.sandboxIsolationVerified ||
+      !dryRunReport.canonicalSha256
+    )
+      return;
     setBusyAction("publish");
     try {
       const serialized = serializeCanvasToDefinition(model);
-      const outcome = await onPublish(serialized);
+      const outcome = await onPublish(
+        serialized,
+        dryRunReport.canonicalSha256,
+        dryRunReport.dryRunId,
+      );
       if (outcome && outcome.conflict) {
         setInternalConflict(outcome.conflict);
-      } else {
+      } else if (outcome && outcome.activeVersion !== undefined) {
         setInternalConflict(null);
-        setDirty(false);
+        setCanvasNotice(null);
+        setSaved(model);
+      } else {
+        setCanvasNotice(gt`Publish failed`);
       }
+    } catch (error) {
+      setCanvasNotice(error instanceof Error ? error.message : gt`Publish failed`);
     } finally {
       setBusyAction(null);
     }
@@ -407,6 +518,8 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
 
   const handleExport = async (format: WorkflowExportFormat) => {
     setBusyAction("export");
+    setExportedPreview(null);
+    setCanvasNotice(null);
     try {
       const serialized = serializeCanvasToDefinition(model);
       const remoteContent = onExport ? await onExport(serialized, format) : undefined;
@@ -415,24 +528,39 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
           ? remoteContent
           : formatDefinitionExport(serialized, format);
       setExportedPreview({ format, content });
+    } catch (error) {
+      setCanvasNotice(
+        isWorkflowFileError(error) && error.reason === "size"
+          ? gt`Could not export this workflow. The file exceeds the 1 MiB import limit. Try the other format or reduce embedded metadata.`
+          : gt`Could not export this workflow. Your edits are still here. Try again.`,
+      );
     } finally {
       setBusyAction(null);
     }
   };
 
-  const stageWidth = Math.max(
-    720,
-    ...model.nodes.map((entry) => entry.position.x + NODE_CARD_WIDTH + 60),
-  );
-  const stageHeight = Math.max(
-    320,
-    ...model.nodes.map((entry) => entry.position.y + NODE_CARD_HEIGHT + 80),
-  );
-  const nodePositions = new Map(model.nodes.map((entry) => [entry.nodeId, entry.position]));
-
   return (
     <section
       data-testid="workflow-canvas-editor"
+      onKeyDown={(event) => {
+        if (
+          activeTab === "templates" ||
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          !(event.metaKey || event.ctrlKey) ||
+          event.altKey ||
+          (event.key.toLowerCase() !== "z" &&
+            !(event.ctrlKey && event.key.toLowerCase() === "y")) ||
+          (event.target instanceof HTMLElement &&
+            event.target.closest("input,textarea,select,[contenteditable],[role=alertdialog]"))
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        if (event.shiftKey || event.key.toLowerCase() === "y") redo();
+        else undo();
+      }}
       aria-label={gt`Declarative workflow canvas editor`}
       className="space-y-3 rounded-lg border border-border bg-background p-3 text-xs"
     >
@@ -442,7 +570,8 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
         baseVersion={baseVersion}
         {...(draftRevision !== undefined ? { draftRevision } : {})}
         publishedVersions={publishedVersions}
-        dirty={dirty}
+        dirty={dirty || templateDirty || renamePending}
+        templateDirty={templateDirty}
         busyAction={busyAction}
         validationResult={validationResult}
         dryRunReport={dryRunReport}
@@ -455,6 +584,32 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
         onExport={handleExport}
       />
 
+      {templateDirty && (
+        <p
+          role="status"
+          className="text-muted-foreground"
+        >{gt`Save or discard your edits in Prompt Templates before saving or publishing this workflow.`}</p>
+      )}
+      {onDryRun ? (
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer">{gt`Dry run input`}</summary>
+          <p className="mt-2">{gt`Enter sample JSON. Use outputs to provide simulated results keyed by node ID.`}</p>
+          <textarea
+            data-testid="canvas-sample-input"
+            aria-label={gt`Dry run input`}
+            disabled={!!busyAction}
+            className="mt-1 w-full rounded-md border border-border bg-muted/10 p-2 font-mono text-xs text-foreground"
+            rows={3}
+            placeholder={'{"status":"success","outputs":{"build":{"passed":true}}}'}
+            value={sampleInput}
+            onChange={(event) => {
+              setSampleInput(event.target.value);
+              setDryRunReport(null);
+              setCanvasNotice(null);
+            }}
+          />
+        </details>
+      ) : null}
       <DraftConflictModal
         conflict={activeConflict}
         {...(onReloadLatest ? { onReloadLatest } : {})}
@@ -466,7 +621,7 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
 
       {/* Mode tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
-        <div className="flex items-center gap-1.5" role="tablist">
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist">
           <button
             type="button"
             role="tab"
@@ -479,7 +634,21 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
                 : "border-border bg-muted/20 text-muted-foreground hover:bg-muted/40"
             }`}
           >
-            {gt`Visual Canvas (${model.nodes.length} nodes · ${model.edges.length} edges)`}
+            {gt`Visual Canvas · Nodes ${{ nodes: model.nodes.length }} · Routes ${{ routes: model.edges.length }}`}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "pipeline"}
+            data-testid="canvas-tab-pipeline"
+            onClick={() => setActiveTab("pipeline")}
+            className={`rounded border px-2.5 py-1 text-2xs font-medium ${
+              activeTab === "pipeline"
+                ? "border-info/50 bg-info/15 text-info"
+                : "border-border bg-muted/20 text-muted-foreground hover:bg-muted/40"
+            }`}
+          >
+            {gt`Pipeline`}
           </button>
           <button
             type="button"
@@ -509,6 +678,7 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
 
       {canvasNotice !== null ? (
         <div
+          role="alert"
           data-testid="canvas-notice"
           className="rounded border border-warning/40 bg-warning-surface p-2 text-3xs text-warning-foreground"
         >
@@ -516,15 +686,51 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
         </div>
       ) : null}
 
-      {activeTab === "templates" ? (
-        <PromptTemplateEditor
-          projectId={model.projectId}
-          templates={templates}
-          pinnedTemplates={model.pinnedTemplates}
-          {...(onCreateTemplateVersion ? { onCreateTemplateVersion } : {})}
-          onPinTemplateVersion={handlePinTemplateVersion}
-        />
-      ) : (
+      <Activity mode={activeTab === "templates" ? "visible" : "hidden"}>
+        <fieldset disabled={busyAction !== null} className="min-w-0">
+          <PromptTemplateEditor
+            projectId={model.projectId}
+            templates={templates}
+            pinnedTemplates={model.pinnedTemplates}
+            onDirtyChange={(changed) => {
+              setTemplateDirty(changed);
+              props.onEdit?.(dirty || changed);
+            }}
+            {...(onCreateTemplateVersion
+              ? {
+                  onCreateTemplateVersion: async (input) => {
+                    setBusyAction("save_template");
+                    try {
+                      return (await onCreateTemplateVersion(input)) ?? undefined;
+                    } finally {
+                      setBusyAction(null);
+                    }
+                  },
+                }
+              : {})}
+            onPinTemplateVersion={handlePinTemplateVersion}
+          />
+        </fieldset>
+      </Activity>
+      {activeTab === "pipeline" ? (
+        <fieldset disabled={busyAction !== null} className="min-w-0">
+          <PipelineEditor
+            model={model}
+            onRenamePending={(pending) => {
+              setRenamePending(pending);
+              props.onEdit?.(dirty || templateDirty || pending);
+            }}
+            onChange={(next) => {
+              setRenamePending(false);
+              mutateModel(() => next);
+            }}
+            onInspect={(id) => {
+              setSelectedNodeId(id);
+              setActiveTab("canvas");
+            }}
+          />
+        </fieldset>
+      ) : activeTab === "templates" ? null : (
         <div className="space-y-3">
           {/* Node palette */}
           <div
@@ -537,10 +743,14 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
                 key={kind}
                 type="button"
                 data-testid={`palette-add-${kind}`}
+                disabled={busyAction !== null}
                 onClick={() => handleAddPaletteNode(kind)}
-                className="rounded border border-border bg-background px-2 py-0.5 font-mono text-3xs text-foreground hover:bg-muted"
+                className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground hover:bg-muted disabled:opacity-50"
               >
-                {`+ ${kind}`}
+                <span aria-hidden="true" className="mr-1 text-muted-foreground">
+                  +
+                </span>
+                {paletteLabels[kind]}
               </button>
             ))}
 
@@ -561,275 +771,70 @@ export function WorkflowCanvasEditor(props: WorkflowCanvasEditorProps) {
                 <button
                   type="button"
                   data-testid="palette-add-trusted_action"
+                  disabled={busyAction !== null}
                   onClick={handleAddTrustedActionNode}
                   className="rounded border border-warning/40 bg-warning-surface px-2 py-0.5 font-mono text-3xs font-medium text-warning-foreground hover:bg-warning/20"
                 >
-                  {gt`+ trusted_action`}
+                  {gt`+ Trusted action`}
                 </button>
               </div>
             ) : null}
           </div>
 
-          {/* Edge builder */}
-          <div
-            data-testid="canvas-edge-toolbar"
-            className="flex flex-wrap items-center gap-2 rounded border border-border bg-muted/10 p-2 text-3xs"
-          >
-            <span className="font-medium text-muted-foreground">{gt`Connect edge:`}</span>
-            <select
-              data-testid="edge-from-select"
-              value={edgeFromId}
-              onChange={(event) => setEdgeFromId(event.target.value)}
-              className="rounded border border-border bg-background px-1.5 py-0.5 font-mono"
-            >
-              {allNodeIds.map((id) => (
-                <option key={id} value={id}>
-                  {id}
-                </option>
-              ))}
-            </select>
-            <span aria-hidden="true">→</span>
-            <select
-              data-testid="edge-to-select"
-              value={edgeToId}
-              onChange={(event) => setEdgeToId(event.target.value)}
-              className="rounded border border-border bg-background px-1.5 py-0.5 font-mono"
-            >
-              {allNodeIds.map((id) => (
-                <option key={id} value={id}>
-                  {id}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              data-testid="edge-add-button"
-              onClick={handleAddEdge}
-              className="rounded border border-border bg-background px-2 py-0.5 font-medium text-foreground hover:bg-muted"
-            >
-              {gt`Add edge`}
-            </button>
-
-            {model.edges.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1">
-                {model.edges.map((edge) => (
-                  <span
-                    key={edge.edgeId}
-                    data-testid={`canvas-edge-pill-${edge.edgeId}`}
-                    className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 font-mono"
-                  >
-                    <span>{`${edge.fromNodeId}→${edge.toNodeId}`}</span>
-                    <button
-                      type="button"
-                      aria-label={gt`Remove edge ${edge.edgeId}`}
-                      onClick={() =>
-                        mutateModel((current) => removeCanvasEdge(current, edge.edgeId))
-                      }
-                      className="text-muted-foreground hover:text-destructive"
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
-              </div>
-            ) : null}
-          </div>
-
-          {/* Canvas stage + Inspector */}
-          <div className="grid gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(240px,1fr)]">
-            <div
-              className="min-w-0 overflow-auto rounded-md border border-border bg-muted/10"
-              style={{ overflow: "auto", minWidth: 0 }}
-            >
-              <div
-                data-testid="workflow-canvas-stage"
-                className="relative"
-                style={{ position: "relative", width: stageWidth, height: stageHeight }}
-              >
-                {/* SVG directed edges */}
-                <svg
-                  data-testid="workflow-canvas-edges-svg"
-                  width={stageWidth}
-                  height={stageHeight}
-                  className="pointer-events-none absolute inset-0"
-                  style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
-                >
-                  <defs>
-                    <marker
-                      id="factory-canvas-arrow"
-                      viewBox="0 0 10 10"
-                      refX="9"
-                      refY="5"
-                      markerWidth="6"
-                      markerHeight="6"
-                      orient="auto-start-reverse"
-                    >
-                      <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor" />
-                    </marker>
-                  </defs>
-                  {model.edges.map((edge) => {
-                    const from = nodePositions.get(edge.fromNodeId);
-                    const to = nodePositions.get(edge.toNodeId);
-                    if (!from || !to) return null;
-                    const x1 = from.x + NODE_CARD_WIDTH / 2;
-                    const y1 = from.y + NODE_CARD_HEIGHT / 2;
-                    const x2 = to.x + NODE_CARD_WIDTH / 2;
-                    const y2 = to.y + NODE_CARD_HEIGHT / 2;
-                    return (
-                      <g key={edge.edgeId} className="text-muted-foreground">
-                        <line
-                          data-testid={`canvas-svg-edge-${edge.edgeId}`}
-                          x1={x1}
-                          y1={y1}
-                          x2={x2}
-                          y2={y2}
-                          stroke="currentColor"
-                          strokeWidth="1.5"
-                          markerEnd="url(#factory-canvas-arrow)"
-                        />
-                        {edge.label ? (
-                          <text
-                            x={(x1 + x2) / 2}
-                            y={(y1 + y2) / 2 - 4}
-                            fontSize="10"
-                            fill="currentColor"
-                            textAnchor="middle"
-                          >
-                            {edge.label}
-                          </text>
-                        ) : null}
-                      </g>
-                    );
-                  })}
-                </svg>
-
-                {/* Positioned node cards */}
-                {model.nodes.map((entry) => {
-                  const selected = entry.nodeId === selectedNodeId;
-                  const isEntry = entry.nodeId === model.entryNodeId;
-                  return (
-                    <div
-                      key={entry.nodeId}
-                      data-testid={`canvas-node-${entry.nodeId}`}
-                      data-pos-x={entry.position.x}
-                      data-pos-y={entry.position.y}
-                      className="absolute"
-                      style={{
-                        position: "absolute",
-                        left: entry.position.x,
-                        top: entry.position.y,
-                        width: NODE_CARD_WIDTH,
-                      }}
-                    >
-                      {entry.node.kind === "trusted_action" ? (
-                        <TrustedActionNodeCard
-                          node={entry.node}
-                          selected={selected}
-                          variant="canvas"
-                          onSelect={() => setSelectedNodeId(entry.nodeId)}
-                        />
-                      ) : (
-                        <button
-                          type="button"
-                          data-testid={`canvas-node-select-${entry.nodeId}`}
-                          onClick={() => setSelectedNodeId(entry.nodeId)}
-                          className={`w-full cursor-pointer space-y-1 rounded-md border bg-background p-2 text-left text-xs shadow-xs ${
-                            selected
-                              ? "border-info ring-1 ring-info"
-                              : "border-border hover:border-foreground/30"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span
-                              className={`rounded border px-1.5 py-0.5 font-mono text-3xs font-medium ${kindBadgeStyle(entry.node.kind)}`}
-                            >
-                              {entry.node.kind}
-                            </span>
-                            {isEntry ? (
-                              <span className="rounded bg-info/15 px-1 py-0.5 font-mono text-3xs text-info">
-                                {gt`entry`}
-                              </span>
-                            ) : null}
-                          </div>
-
-                          <div className="truncate font-semibold text-foreground">
-                            {entry.node.label}
-                          </div>
-
-                          <div className="truncate font-mono text-3xs text-muted-foreground">
-                            {entry.node.nodeId}
-                          </div>
-
-                          {entry.node.budget ? (
-                            <div className="font-mono text-3xs text-muted-foreground">
-                              {`${entry.node.budget.maxTurns}t · $${entry.node.budget.maxCostUsd.toFixed(2)}`}
-                            </div>
-                          ) : null}
-                        </button>
-                      )}
-
-                      {selected ? (
-                        <div className="mt-1 flex items-center justify-end gap-1">
-                          <button
-                            type="button"
-                            data-testid={`canvas-nudge-right-${entry.nodeId}`}
-                            aria-label={gt`Move node right`}
-                            onClick={() =>
-                              mutateModel((current) =>
-                                updateCanvasNodePosition(current, entry.nodeId, {
-                                  x: entry.position.x + 20,
-                                  y: entry.position.y,
-                                }),
-                              )
-                            }
-                            className="rounded border border-border bg-background px-1 text-3xs text-muted-foreground hover:bg-muted"
-                          >
-                            +20x
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`canvas-nudge-down-${entry.nodeId}`}
-                            aria-label={gt`Move node down`}
-                            onClick={() =>
-                              mutateModel((current) =>
-                                updateCanvasNodePosition(current, entry.nodeId, {
-                                  x: entry.position.x,
-                                  y: entry.position.y + 20,
-                                }),
-                              )
-                            }
-                            className="rounded border border-border bg-background px-1 text-3xs text-muted-foreground hover:bg-muted"
-                          >
-                            +20y
-                          </button>
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <NodeInspectorDrawer
-              node={selectedCanvasNode?.node ?? null}
-              isEntryNode={selectedNodeId === model.entryNodeId}
-              allNodeIds={allNodeIds}
-              canRemoveApprovalGate={canRemoveApprovalGate}
-              onUpdateNode={(nodeId, updater) =>
-                mutateModel((current) => updateCanvasNode(current, nodeId, updater))
+          <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(270px,320px)]">
+            <WorkflowCanvasStage
+              model={model}
+              selectedNodeId={selectedNodeId}
+              disabled={busyAction !== null}
+              onSelect={setSelectedNodeId}
+              onConnect={connect}
+              onRemoveEdge={(id) => mutateModel((current) => removeCanvasEdge(current, id))}
+              onArrange={(next) => mutateModel(() => next)}
+              onMove={(id, position) =>
+                mutateModel((current) => updateCanvasNodePosition(current, id, position))
               }
-              onRemoveNode={(nodeId) => {
-                mutateModel((current) =>
-                  removeCanvasNode(current, nodeId, { canRemoveApprovalGate }),
-                );
-                if (selectedNodeId === nodeId) {
-                  setSelectedNodeId(model.entryNodeId);
-                }
-              }}
-              onSetEntryNode={(nodeId) =>
-                mutateModel((current) => ({ ...current, entryNodeId: nodeId }))
-              }
+              undo={past.length ? undo : undefined}
+              redo={future.length ? redo : undefined}
             />
+            <fieldset
+              disabled={busyAction !== null}
+              className="min-w-0 xl:max-h-[76vh] xl:overflow-y-auto"
+            >
+              <NodeInspectorDrawer
+                key={selectedNodeId ?? "empty"}
+                {...(props.environmentId ? { environmentId: props.environmentId } : {})}
+                pinnedTemplates={model.pinnedTemplates}
+                templates={templates}
+                onPinTemplate={handlePinTemplateVersion}
+                onSetStepTemplate={(nodeId, templateId, version) =>
+                  mutateModel((current) => ({
+                    ...updateCanvasNode(current, nodeId, (node) =>
+                      node.kind === "step" ? { ...node, templateId } : node,
+                    ),
+                    pinnedTemplates: {
+                      ...current.pinnedTemplates,
+                      [templateId]: PositiveInt.make(version),
+                    },
+                  }))
+                }
+                outgoingEdges={model.edges.filter((edge) => edge.fromNodeId === selectedNodeId)}
+                node={selectedCanvasNode?.node ?? null}
+                isEntryNode={selectedNodeId === model.entryNodeId}
+                allNodeIds={allNodeIds}
+                canRemoveApprovalGate={canRemoveApprovalGate}
+                onUpdateNode={(nodeId, updater) =>
+                  mutateModel((current) => updateCanvasNode(current, nodeId, updater))
+                }
+                onRemoveNode={(nodeId) => {
+                  mutateModel((current) =>
+                    removeCanvasNode(current, nodeId, { canRemoveApprovalGate }),
+                  );
+                }}
+                onSetEntryNode={(nodeId) =>
+                  mutateModel((current) => ({ ...current, entryNodeId: nodeId }))
+                }
+              />
+            </fieldset>
           </div>
         </div>
       )}

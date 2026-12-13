@@ -3,7 +3,7 @@ import type {
   RequestPlacementView,
   SlotPoolKind,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 
 type Translate = ReturnType<typeof useGT>;
 
@@ -24,7 +24,7 @@ function poolKindBadgeClass(poolKind: SlotPoolKind): string {
 function reassignmentReasonLabel(reason: AffinityReassignmentReason, gt: Translate): string {
   switch (reason) {
     case "preferred_worker_draining":
-      return gt`preferred worker draining`;
+      return gt`preferred worker paused`;
     case "preferred_worker_revoked":
       return gt`preferred worker revoked`;
     case "preferred_worker_offline":
@@ -40,25 +40,24 @@ function reassignmentReasonLabel(reason: AffinityReassignmentReason, gt: Transla
   }
 }
 
-/**
- * C1-2 / C1-8 PM UI: displays the request's assigned worker, strict pool kind
- * (`interactive` vs `headless`), affinity reassignment reason, and live scheduler queue waits
- * (e.g., `"Waiting for an iOS simulator. Both Mac slots are occupied."`).
- */
 export function PlacementBadge(props: PlacementBadgeProps) {
   const gt = useGT();
   const { placement } = props;
+  const assigned = placement.activeWorkerId !== null;
+  const previousPlacement = assigned ? undefined : placement.history.at(-1);
+  const wait = placement.queueWait;
+  const queuedAt = wait === null ? null : new Date(wait.enqueuedAtMs);
 
   return (
     <section
       aria-label={gt`Worker placement`}
       data-testid="fleet-placement-badge"
-      className="space-y-2 rounded-lg border border-border bg-background p-3 text-xs"
+      className="min-w-0 space-y-2 [overflow-wrap:anywhere] rounded-lg border border-border bg-background p-3 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-foreground">{gt`Placement`}</span>
-          {placement.activeWorkerId !== null ? (
+          {assigned ? (
             <span
               data-testid="placement-active-worker"
               className="rounded border border-success/35 bg-success/12 px-1.5 py-0.5 font-mono text-2xs text-success"
@@ -74,7 +73,7 @@ export function PlacementBadge(props: PlacementBadgeProps) {
             </span>
           )}
 
-          {placement.activePoolKind !== null ? (
+          {assigned && placement.activePoolKind !== null ? (
             <span
               data-testid="placement-pool-kind"
               className={`rounded border px-1.5 py-0.5 font-mono text-2xs ${poolKindBadgeClass(placement.activePoolKind)}`}
@@ -83,7 +82,7 @@ export function PlacementBadge(props: PlacementBadgeProps) {
             </span>
           ) : null}
 
-          {placement.activeSlotId !== null ? (
+          {assigned && placement.activeSlotId !== null ? (
             <span
               data-testid="placement-slot-id"
               className="font-mono text-2xs text-muted-foreground"
@@ -95,11 +94,17 @@ export function PlacementBadge(props: PlacementBadgeProps) {
 
         {placement.preferredWorkerId !== null ? (
           <span data-testid="placement-preferred-worker" className="text-2xs text-muted-foreground">
-            {gt`Affinity:`}{" "}
+            {gt`Preferred worker`}{" "}
             <span className="font-mono text-foreground">{placement.preferredWorkerId}</span>
           </span>
         ) : null}
       </div>
+
+      {previousPlacement ? (
+        <p className="text-muted-foreground">
+          <T>Previous worker</T> <span className="font-mono">{previousPlacement.workerId}</span>
+        </p>
+      ) : null}
 
       {placement.lastReassignmentReason !== null ? (
         <div
@@ -107,12 +112,9 @@ export function PlacementBadge(props: PlacementBadgeProps) {
           className="rounded-md border border-info/35 bg-info/10 px-2.5 py-1.5 text-info"
         >
           <span className="font-semibold">
-            {gt`Host move`}{" "}
-            <span className="font-mono text-2xs">
-              ({reassignmentReasonLabel(placement.lastReassignmentReason, gt)})
-            </span>
-            {": "}
+            <T>Last move</T>
           </span>
+          {" · "}
           <span>
             {placement.lastReassignmentMessage ??
               reassignmentReasonLabel(placement.lastReassignmentReason, gt)}
@@ -120,35 +122,62 @@ export function PlacementBadge(props: PlacementBadgeProps) {
         </div>
       ) : null}
 
-      {placement.queueWait !== null ? (
+      {wait !== null ? (
         <div
           data-testid="placement-queue-wait"
-          className="rounded-md border border-warning/40 bg-warning-surface px-2.5 py-1.5 text-warning-foreground"
+          className="space-y-1.5 rounded-md border border-warning/40 bg-warning-surface px-2.5 py-2 text-warning-foreground"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span data-testid="placement-waiting-reason" className="font-medium">
-              {placement.queueWait.waitingReason}
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+            <span className="font-semibold">
+              <T>Queued</T>
             </span>
+            {queuedAt !== null && Number.isFinite(queuedAt.getTime()) ? (
+              <time className="text-2xs tabular-nums" dateTime={queuedAt.toISOString()}>
+                {queuedAt.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+              </time>
+            ) : null}
+          </div>
+          <p role="status" data-testid="placement-waiting-reason" className="font-medium">
+            {wait.waitingReason}
+          </p>
+          <div className="flex flex-wrap items-center gap-1">
             <span
               data-testid="placement-queue-occupancy"
-              className="rounded bg-background/70 px-1.5 py-0.5 font-mono text-2xs"
+              className="rounded bg-background/70 px-1.5 py-0.5 text-2xs tabular-nums"
             >
-              {placement.queueWait.requiredPool}{" "}
-              {`${placement.queueWait.occupiedCount}/${placement.queueWait.totalMatchingSlots}`}
+              {poolKindLabel(wait.requiredPool, gt)}{" "}
+              {wait.totalMatchingSlots === 0 ? (
+                <T>· No matching slots</T>
+              ) : (
+                <>
+                  {wait.occupiedCount}/{wait.totalMatchingSlots} <T>occupied at last check</T>
+                </>
+              )}
             </span>
+            {Array.from(new Set(wait.requiredCapabilities)).map((cap) => (
+              <span
+                key={cap}
+                className="rounded border border-warning/35 bg-background/60 px-1 py-0.5 font-mono text-2xs"
+              >
+                {cap}
+              </span>
+            ))}
           </div>
-          {placement.queueWait.requiredCapabilities.length > 0 ? (
-            <div className="mt-1 flex flex-wrap gap-1">
-              {placement.queueWait.requiredCapabilities.map((cap) => (
-                <span
-                  key={cap}
-                  className="rounded border border-warning/35 bg-background/60 px-1 py-0.5 font-mono text-3xs"
-                >
-                  {cap}
-                </span>
-              ))}
-            </div>
-          ) : null}
+          <p>
+            {wait.totalMatchingSlots === 0 ? (
+              <T>
+                Ask a fleet admin to check worker availability, project access and required
+                capabilities.
+              </T>
+            ) : wait.occupiedCount === wait.totalMatchingSlots ? (
+              <T>Wait for a slot to free up or ask a fleet admin to add capacity.</T>
+            ) : (
+              <T>
+                Open slots may be reserved for earlier requests or a preferred worker. Check the
+                queue before retrying.
+              </T>
+            )}
+          </p>
         </div>
       ) : null}
     </section>

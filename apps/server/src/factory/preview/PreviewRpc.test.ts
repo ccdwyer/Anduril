@@ -20,6 +20,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import { vi } from "vite-plus/test";
 
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
 import { makeFakeOutboundSenderRegistry, makeFakeVerdictPort } from "../b2/fakes/FakeB2Ports.ts";
@@ -38,7 +39,10 @@ import * as FakeSteeringCoordinator from "../steering/testing/FakeSteeringCoordi
 import { makeLoopbackEasTransport, registerEasPreviewSenders } from "./EasPreviewSender.ts";
 import { layer as nativeChangeDetectorLayer } from "./NativeChangeDetector.ts";
 import { runFactoryPreviewMigrations } from "./PreviewMigrations.ts";
-import { layerWith as previewPublisherLayerWith } from "./PreviewPublisherService.ts";
+import {
+  PreviewPublisherService,
+  layerWith as previewPublisherLayerWith,
+} from "./PreviewPublisherService.ts";
 import * as PreviewRpc from "./PreviewRpc.ts";
 import * as PreviewStore from "./PreviewStore.ts";
 import { makeLoopbackWebPreviewTransport, registerWebPreviewSender } from "./WebPreviewSender.ts";
@@ -107,7 +111,7 @@ function makeRpcTestLayer() {
     Layer.provideMerge(SteeringIdentity.layer),
   );
 
-  return { rpcLayer, eas };
+  return { rpcLayer, eas, web };
 }
 
 const samplePublishInput = (
@@ -185,7 +189,7 @@ it.effect("enforces auth scopes and handles publish, listByRequest, and reconcil
 it.effect(
   "R2-S1-03: PreviewRpc enforces per-project access on listByRequest, publish, and reconcile",
   () => {
-    const { rpcLayer, eas } = makeRpcTestLayer();
+    const { rpcLayer, eas, web } = makeRpcTestLayer();
     const roleSqlite = NodeSqliteClient.layer({ filename: ":memory:" });
     const roleLayer = Layer.effectDiscard(runRolesMigrations()).pipe(
       Layer.provideMerge(ProjectRoleStore.layer),
@@ -242,6 +246,12 @@ it.effect(
       );
       assert.strictEqual(betaPublishErr.reason, "not_permitted");
 
+      // An authorized worker payload still needs readable proof for this project.
+      const unverified = yield* Effect.flip(
+        rpc.publish(samplePublishInput("web_preview"), alphaSession),
+      );
+      assert.strictEqual(unverified.reason, "not_accepted");
+
       // Project-alpha PM CAN publish and list.
       eas.setFailureMode("timeout_after_accept");
       const ambig = yield* rpc.publish(samplePublishInput("ios_device_build"), alphaSession);
@@ -260,6 +270,88 @@ it.effect(
       const settled = yield* rpc.reconcile({ cardId: ambig.card.cardId }, alphaSession);
       assert.isTrue(settled.reconciled);
       assert.strictEqual(settled.card.state, "ready");
+
+      const publisher = yield* PreviewPublisherService;
+      const { cardId } = yield* publisher.publish(samplePublishInput("web_preview"));
+      const lookup = web.transport.lookupByReadbackKey!;
+      const readback = vi.spyOn(web.transport, "lookupByReadbackKey");
+      const denied = yield* Effect.flip(rpc.reconcile({ cardId }, betaSession));
+      assert.strictEqual(denied.reason, "not_permitted");
+      assert.strictEqual(readback.mock.calls.length, 0);
+      const current = yield* rpc.reconcile({ cardId }, alphaSession);
+      assert.strictEqual(current.card.state, "ready");
+      assert.strictEqual(readback.mock.calls.length, 1);
+      const revokeAccess = rolePort
+        .revokeRole({ projectId: projectA, actorId: pmAlpha })
+        .pipe(Effect.orDie);
+      const restoreAccess = rolePort.setRole({ projectId: projectA, actorId: pmAlpha, role: "pm" });
+      const revokeOnReadback = () =>
+        readback.mockImplementationOnce((query) =>
+          lookup(query).pipe(Effect.tap(() => revokeAccess)),
+        );
+      revokeOnReadback();
+      const lostList = yield* Effect.result(rpc.listByRequest({ requestId }, alphaSession));
+      yield* restoreAccess;
+      revokeOnReadback();
+      const lostReconcile = yield* Effect.result(rpc.reconcile({ cardId }, alphaSession));
+      yield* restoreAccess;
+      eas.setFailureMode("none");
+      const submit = eas.transport.submitBuild;
+      vi.spyOn(eas.transport, "submitBuild").mockImplementationOnce((query) =>
+        submit(query).pipe(Effect.tap(() => revokeAccess)),
+      );
+      const nextBuild = {
+        ...samplePublishInput("ios_device_build"),
+        buildId: TrimmedNonEmptyString.make("next-device"),
+      };
+      const lostPublish = yield* Effect.result(rpc.publish(nextBuild, alphaSession));
+      assert.deepStrictEqual(
+        [lostList, lostReconcile, lostPublish].map((result) =>
+          result._tag === "Failure" ? result.failure.reason : "returned",
+        ),
+        ["not_permitted", "not_permitted", "not_permitted"],
+      );
+      yield* restoreAccess;
+      assert.strictEqual((yield* rpc.publish(nextBuild, alphaSession)).card.state, "ready");
+      assert.strictEqual(eas.submissionCount(), 2);
+
+      eas.setFailureMode("timeout_before_accept");
+      const pending = yield* rpc.publish(
+        {
+          ...nextBuild,
+          buildId: TrimmedNonEmptyString.make("interrupted-device"),
+        },
+        alphaSession,
+      );
+      assert.strictEqual(pending.card.state, "submission_ambiguous");
+      const beforeRetry = eas.submissionCount();
+      const lookupBuild = eas.transport.lookupByReadbackKey;
+      vi.spyOn(eas.transport, "lookupByReadbackKey").mockImplementationOnce((query) =>
+        lookupBuild(query).pipe(Effect.tap(() => revokeAccess)),
+      );
+      eas.setFailureMode("none");
+      const recover = rpc.reconcile({ cardId: pending.card.cardId }, alphaSession);
+      assert.strictEqual((yield* Effect.flip(recover)).reason, "not_permitted");
+      assert.strictEqual(eas.submissionCount(), beforeRetry);
+      yield* restoreAccess;
+      assert.strictEqual((yield* recover).card.state, "ready");
+      assert.strictEqual(eas.submissionCount(), beforeRetry + 1);
+
+      const verdicts = yield* VerdictPort;
+      const evaluate = verdicts.evaluateRun;
+      vi.spyOn(verdicts, "evaluateRun").mockImplementationOnce((query) =>
+        evaluate(query).pipe(Effect.tap(() => revokeAccess)),
+      );
+      const beforeCheck = eas.submissionCount();
+      const revokedDuringCheck = rpc.publish(
+        { ...nextBuild, buildId: TrimmedNonEmptyString.make("revoked-during-check") },
+        alphaSession,
+      );
+      assert.strictEqual((yield* Effect.flip(revokedDuringCheck)).reason, "not_permitted");
+      assert.strictEqual(eas.submissionCount(), beforeCheck);
+      yield* restoreAccess;
+      assert.strictEqual((yield* revokedDuringCheck).card.state, "ready");
+      assert.strictEqual(eas.submissionCount(), beforeCheck + 1);
     }).pipe(Effect.provide(fullLayer));
   },
 );

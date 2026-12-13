@@ -54,7 +54,11 @@ const props = (
 ): FactorySteeringComposerViewProps => {
   const targets = overrides.targets ?? [ios];
   return {
-    state: resolveSteeringComposer({ targets, selection: null }),
+    state: resolveSteeringComposer({
+      targets,
+      selection: null,
+      defaultStepId: targets.length === 1 ? (targets[0]?.stepId ?? null) : null,
+    }),
     targets,
     rootTargetable: true,
     controlMode: "open",
@@ -170,6 +174,28 @@ const stopHold = (overrides: Partial<SteeringStopHoldView> = {}): SteeringStopHo
 });
 
 describe("FactorySteeringComposerView", () => {
+  it("keeps drafts and receipts readable without offering Stop or correction actions to a viewer", async () => {
+    const viewer = (targets: FactoryComposerTarget[]) => (
+      <FactorySteeringComposerView
+        {...props({
+          targets,
+          text: "Use the new icon.",
+          canSend: false,
+          author: null,
+          entries: [entry({ deliveryState: "blocked" }, { blockedReason: "ran_after_turn" })],
+        })}
+      />
+    );
+    await using screen = await render(viewer([ios]));
+    await expect.element(screen.getByRole("textbox")).toBeEnabled();
+    await expect.element(screen.getByRole("button", { name: "Steer iOS build" })).toBeDisabled();
+    await expect.element(screen.getByTestId("factory-command-status")).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Stop / }).elements()).toHaveLength(0);
+    await screen.rerender(viewer([ios, android]));
+    await expect.element(screen.getByRole("radio", { name: /Android build/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Stop / }).elements()).toHaveLength(0);
+  });
+
   it("names the single target beside Steer and sends Steer on Enter", async () => {
     const onSend = vi.fn();
     await using screen = await render(
@@ -193,7 +219,7 @@ describe("FactorySteeringComposerView", () => {
     await userEvent.type(screen.getByRole("textbox"), "{Enter}");
     expect(onSend).not.toHaveBeenCalled();
     // The unstyled test page gives the radio no size, so press it from the keyboard.
-    (screen.getByRole("radio", { name: "Android build" }).element() as HTMLElement).focus();
+    (screen.getByRole("radio", { name: /Android build/ }).element() as HTMLElement).focus();
     await userEvent.keyboard(" ");
     expect(onPick).toHaveBeenCalledWith(android);
   });
@@ -246,6 +272,17 @@ describe("FactorySteeringComposerView", () => {
     await expect.element(screen.getByRole("button", { name: "Steer Claude build" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Stop Claude build" }));
     expect(onStop).toHaveBeenCalledWith(claude.stepId);
+
+    await screen.rerender(
+      <FactorySteeringComposerView {...props({ targets: [claude], canStop: false })} />,
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Stop Claude build" }))
+      .not.toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "Factory steering" }).element().textContent,
+    ).not.toContain("Stop is still available.");
+    await expect.element(screen.getByText("Claude · Unavailable")).toBeVisible();
   });
 
   it("says a step can't take a correction when its capabilities are both off", async () => {
@@ -417,7 +454,7 @@ describe("FactorySteeringComposerView", () => {
     );
     await expect
       .element(screen.getByTestId("factory-command-status"))
-      .toHaveTextContent("Unsent: the factory has not received this yet");
+      .toHaveTextContent("No receipt yet. The factory may already have this correction.");
     await expect
       .element(
         screen.getByText("You are offline. Unsent corrections are sent again when you reconnect."),
@@ -439,6 +476,55 @@ describe("FactorySteeringComposerView", () => {
         ),
       )
       .toBeVisible();
+  });
+
+  it("binds resend consent to the displayed attempt and distinguishes the receipt from it", async () => {
+    const blocked = entry(
+      { deliveryState: "blocked", receiptOrder: 42 },
+      { blockedReason: "no_open_turn" },
+    );
+    const onResend = vi.fn();
+    const show = (attempt: string) => (
+      <FactorySteeringComposerView
+        {...props({
+          targets: [{ ...ios, attemptId: FactoryAttemptId.make(attempt) }],
+          entries: [blocked],
+          onResend,
+        })}
+      />
+    );
+    await using screen = await render(show("attempt:second"));
+    await userEvent.click(screen.getByText(/Factory receipt/));
+    expect(screen.getByText(/Receipt attempt/).element().textContent).toContain(ios.attemptId);
+    const resend = screen.getByRole("button", { name: "Send again" });
+    await expect.element(resend).toBeDisabled();
+    const review = screen.getByRole("checkbox");
+    (review.element() as HTMLElement).focus();
+    await userEvent.keyboard(" ");
+    await expect.element(resend).toBeEnabled();
+    await screen.rerender(show("attempt:third"));
+    await expect.element(resend).toBeDisabled();
+    expect(onResend).not.toHaveBeenCalled();
+  });
+
+  it("does not offer another author's draft or a refused retry for recovery", async () => {
+    const rejected = { ...entry(null, {}, "rejected"), rejection: "not_permitted" as const };
+    await using screen = await render(
+      <FactorySteeringComposerView
+        {...props({ entries: [rejected], author: SteeringAuthorId.make("other") })}
+      />,
+    );
+    const restore = screen.getByRole("button", { name: "Restore to draft" });
+    await expect.element(restore).not.toBeInTheDocument();
+    await screen.rerender(
+      <FactorySteeringComposerView
+        {...props({
+          author: rejected.send.author,
+          entries: [{ ...rejected, send: { ...rejected.send, resendOf: CommandId.make("old") } }],
+        })}
+      />,
+    );
+    await expect.element(restore).not.toBeInTheDocument();
   });
 
   it("confirms a stale expectation against the current revision", async () => {
@@ -677,7 +763,7 @@ describe("FactorySteeringComposerView", () => {
       return { text: line.element().textContent, linked: earlier !== null };
     };
     expect(await resentLine(pending)).toEqual({
-      text: "Sending it again. The new one: Unsent: the factory has not received this yet",
+      text: "Sending it again. The new one: No receipt yet. The factory may already have this correction.",
       linked: false,
     });
     expect(await resentLine(refused)).toEqual({ text: "It was already sent again", linked: false });
@@ -693,6 +779,20 @@ describe("FactorySteeringComposerView", () => {
     await expect
       .element(screen.getByTestId("factory-command-status"))
       .toHaveTextContent("Blocked: loading the reason");
+  });
+
+  // A Send whose routing kept failing never reached the agent, so it may be sent again.
+  it("offers Send again for a correction that could not be routed", async () => {
+    const blocked = entry({ deliveryState: "blocked" }, { blockedReason: "routing_failed" });
+    await using screen = await render(
+      <FactorySteeringComposerView {...props({ entries: [blocked] })} />,
+    );
+    const status = screen.getByTestId("factory-command-status");
+    await expect.element(status).toBeVisible();
+    expect(status.element().textContent).toBe(
+      "Blocked, not sent: it could not be routed to the agent",
+    );
+    await expect.element(screen.getByRole("button", { name: "Send again" })).toBeVisible();
   });
 
   // Sol B4: once it was sent again the button is gone, so the copy must not ask for it.

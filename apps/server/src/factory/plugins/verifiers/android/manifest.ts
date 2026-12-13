@@ -1,7 +1,9 @@
 import { TrimmedNonEmptyString, type PluginManifest } from "@t3tools/contracts";
 
+import { BUILD_PATH_PATTERN, RELATIVE_PATH_PATTERN } from "../MobileBuild.ts";
+
 export const ANDROID_VERIFIER_PLUGIN_NAME = TrimmedNonEmptyString.make("factory.verifier.android");
-export const ANDROID_VERIFIER_PLUGIN_VERSION = TrimmedNonEmptyString.make("1.0.0");
+export const ANDROID_VERIFIER_PLUGIN_VERSION = TrimmedNonEmptyString.make("1.1.0");
 
 /**
  * Milestone E (`E-4`) plugin manifest for the independent Android Emulator verifier.
@@ -44,7 +46,11 @@ export const ANDROID_VERIFIER_MANIFEST: PluginManifest = {
       },
       appLinkSchemes: { type: "array", items: { type: "string", minLength: 1 } },
       launchUrl: { type: "string", minLength: 1 },
-      apkPath: { type: "string", minLength: 1 },
+      apkPath: { type: "string", minLength: 1, pattern: BUILD_PATH_PATTERN },
+      sourcePaths: {
+        type: "array",
+        items: { type: "string", minLength: 1, pattern: RELATIVE_PATH_PATTERN },
+      },
       emulatorDriver: { enum: ["adb", "agent_device"] },
       emulatorAvdName: { type: "string", minLength: 1 },
       emulatorSerial: { type: "string", minLength: 1 },

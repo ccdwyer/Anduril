@@ -43,7 +43,10 @@ import * as ArtifactHttpHandler from "../evidence/artifacts/ArtifactHttpHandler.
 import * as DecisionRpc from "../evidence/decisions/DecisionRpc.ts";
 import { ANDROID_VERIFIER_PLUGIN_NAME } from "../plugins/verifiers/android/manifest.ts";
 import { IOS_VERIFIER_PLUGIN_NAME } from "../plugins/verifiers/ios/manifest.ts";
-import { WEB_VERIFIER_PLUGIN_NAME } from "../plugins/verifiers/web/manifest.ts";
+import {
+  WEB_VERIFIER_MANIFEST,
+  WEB_VERIFIER_PLUGIN_NAME,
+} from "../plugins/verifiers/web/manifest.ts";
 import { layerLiveWebAccountProvider } from "../plugins/verifiers/web/WebAccountProvider.ts";
 import { layerHttpDomWebBrowserDriver } from "../plugins/verifiers/web/WebBrowserDriver.ts";
 import * as WebVerifierPlugin from "../plugins/verifiers/web/WebVerifierPlugin.ts";
@@ -107,7 +110,7 @@ const makeWebCriterion = (input: {
   createdAtMs: 1_700_000_000_000,
 });
 
-const PUBLIC_WEB_PRESET: WebVerifierPresetConfig = {
+const PUBLIC_WEB_PRESET = {
   schemaVersion: 1,
   presetId: TrimmedNonEmptyString.make("react-web-vite"),
   platform: "web",
@@ -120,7 +123,7 @@ const PUBLIC_WEB_PRESET: WebVerifierPresetConfig = {
   accountProvider: { mode: "none" },
   login: { mode: "none" },
   timeoutMs: 15_000,
-};
+} satisfies WebVerifierPresetConfig;
 
 const makeServerConfigLayer = (stateDir: string) =>
   Layer.succeed(ServerConfig.ServerConfig, {
@@ -384,6 +387,50 @@ describe("Milestone B2 Wave 2 end-to-end integration", () => {
             intentRevision: initialRev,
             criteria: [critVerify, critUnaffected],
           });
+
+          yield* plugins.bindProject({
+            projectId,
+            pluginName: WEB_VERIFIER_PLUGIN_NAME,
+            enabled: true,
+            config: PUBLIC_WEB_PRESET,
+          });
+          yield* sql`CREATE TRIGGER pause_verifier AFTER INSERT ON factory_steering_template_uses
+            BEGIN INSERT INTO factory_steering_control_changes (mode,previous_mode,set_by,role,set_at,reason)
+            VALUES ('freeze','open','owner','owner','now','test'); END`;
+          let launches = 0;
+          const pipeline = yield* B2Runtime.FactoryVerificationPipeline;
+          const held = yield* pipeline.runVerificationForAttempt({
+            requestId,
+            runId,
+            projectId,
+            stepId: stepVerify,
+            attemptId: attemptVerify,
+            intentRevision: initialRev,
+            headRevision: HEAD_REV,
+            buildId: BUILD_ID,
+            repoPath: "/workspace/b2-e2e",
+            viewers: [OWNER],
+            runners: [
+              {
+                manifest: WEB_VERIFIER_MANIFEST,
+                run: () => {
+                  launches++;
+                  return Effect.die("Unexpected verifier launch during freeze");
+                },
+              },
+            ],
+          });
+          assert.strictEqual(launches, 0);
+          assert.isTrue(held.skipped);
+          assert.strictEqual(held.reason, "frozen");
+          assert.isEmpty(held.launchedPlugins);
+          assert.isNull(held.evaluation);
+          assert.isEmpty(
+            yield* sql`SELECT 1 FROM factory_evidence_verdicts WHERE run_id = ${runId}`,
+          );
+          yield* sql`DROP TRIGGER pause_verifier`;
+          yield* sql`INSERT INTO factory_steering_control_changes (mode,previous_mode,set_by,role,set_at,reason)
+            VALUES ('open','freeze','owner','owner','later','test')`;
 
           const verifyOutput = yield* webVerifier.verify({
             requestId,
@@ -747,10 +794,11 @@ describe("Milestone B2 Wave 2 end-to-end integration", () => {
 
           // 7. DecisionRpc.listForRequest returns reason-bearing decisions
           const decisionId = SteeringDecisionId.make("dec:b2-e2e-1");
+          // A scope decision binds no build; approving a build-bound card needs a verified build.
           const decisionBinding = {
             intentRevision: FactoryIntentRevision.make(1),
-            headRevision: HEAD_REV,
-            build: BUILD_ID,
+            headRevision: null,
+            build: null,
           };
           yield* decisions.open({
             decisionId,

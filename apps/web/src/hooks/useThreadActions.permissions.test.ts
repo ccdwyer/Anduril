@@ -405,4 +405,16 @@ describe("thread action permissions", () => {
       "refreshStatus",
     ]);
   });
+
+  it("never offers to delete a Factory builder's checkout", async () => {
+    state.scopes
+      .get(secondary)!
+      .add(AuthOrchestrationOperateScope)
+      .add(AuthSourceControlWriteScope);
+    const builder = { environmentId: secondary, threadId: ThreadId.make("factory:build") };
+    state.threads[0] = { ...state.threads[0]!, id: builder.threadId, worktreePath: "/worktrees/b" };
+    expect((await useThreadActions().deleteThread(builder))._tag).toBe("Success");
+    expect(state.confirm).not.toHaveBeenCalled();
+    expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
+  });
 });

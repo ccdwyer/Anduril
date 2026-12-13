@@ -14,6 +14,7 @@ import type * as Option from "effect/Option";
 export interface CreateTemplateVersionInput {
   readonly projectId: ProjectId;
   readonly templateId: ManagedPromptTemplateId;
+  readonly expectedBaseVersion?: number;
   readonly body: string;
   readonly authorId: SteeringAuthorId;
   readonly note?: string;

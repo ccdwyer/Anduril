@@ -12,6 +12,7 @@ import {
   type WorkflowDefinitionV1,
   WorkflowNodeId,
 } from "@t3tools/contracts";
+import { canonicalDefinitionSha256 } from "../../authoring/registry/CanonicalSerializer.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -499,6 +500,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           {
             projectId: PROJECT_CANARY,
             draftId: draftCanaryV1.draftId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(draftCanaryV1.definition),
             expectedBaseVersion: 0,
           },
           OWNER_SESSION,
@@ -516,6 +518,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           {
             projectId: PROJECT_CANARY,
             draftId: draftCanaryV2.draftId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(draftCanaryV2.definition),
             expectedBaseVersion: 1,
           },
           OWNER_SESSION,
@@ -533,6 +536,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           {
             projectId: PROJECT_CONTROL,
             draftId: draftControlV1.draftId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(draftControlV1.definition),
             expectedBaseVersion: 0,
           },
           OWNER_SESSION,
@@ -1080,7 +1084,12 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           OWNER_SESSION,
         );
         const wfV1 = yield* publish.publishDraft(
-          { projectId: PROJECT_CANARY, draftId: d1.draftId, expectedBaseVersion: 0 },
+          {
+            projectId: PROJECT_CANARY,
+            draftId: d1.draftId,
+            expectedCanonicalSha256: canonicalDefinitionSha256(d1.definition),
+            expectedBaseVersion: 0,
+          },
           OWNER_SESSION,
         );
         const wfProposal = yield* proposalStore.createProposal({
@@ -1317,6 +1326,63 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           actorId: OWNER,
           nowMs: 7_000,
         });
+        const promote = controller.promoteCanary({
+          rolloutId: rollout2.rolloutId,
+          actorId: OWNER,
+          nowMs: 7500,
+        });
+        assert.strictEqual((yield* Effect.flip(promote)).reason, "eval_not_passed");
+        yield* controller.recordCanaryVerdict({
+          rolloutId: rollout2.rolloutId,
+          runId: FactoryRunId.make("canary-run"),
+          isFalsePass: false,
+          nowMs: 7600,
+        });
+        const review = {
+          projectId: PROJECT_MAIN,
+          proposalId: prop1.proposalId,
+          evalId: eval1.evalId,
+          ownerId: OWNER,
+          allowedScope: "cross_project_sanitized",
+          rationale: "Reconsider rollout",
+        } as const;
+        yield* controller.recordOwnerDecision({ ...review, decision: "reject", nowMs: 7700 });
+        assert.strictEqual((yield* Effect.flip(promote)).reason, "owner_decision_required");
+        yield* controller.recordOwnerDecision({ ...review, decision: "approve", nowMs: 7800 });
+        orgPolicy.setActorRoles(PROJECT_MAIN, OWNER, ["operator"]);
+        assert.strictEqual((yield* Effect.flip(promote)).reason, "not_permitted");
+        orgPolicy.setActorRoles(PROJECT_MAIN, canaryOnlyOwner, ["owner"]);
+        const revoked = yield* Effect.flip(
+          controller.promoteCanary({
+            rolloutId: rollout2.rolloutId,
+            actorId: canaryOnlyOwner,
+            nowMs: 7850,
+          }),
+        );
+        assert.strictEqual(revoked.reason, "not_permitted");
+        orgPolicy.setActorRoles(PROJECT_MAIN, OWNER, ["owner"]);
+        const replacementEval = yield* evaluator.evaluateProposal({
+          proposalId: prop1.proposalId,
+          nowMs: 7900,
+        });
+        assert.strictEqual((yield* Effect.flip(promote)).reason, "eval_not_passed");
+        yield* controller.recordOwnerDecision({
+          ...review,
+          evalId: replacementEval.evalId,
+          decision: "approve",
+          nowMs: 7950,
+        });
+        for (const versions of [[v4], [{ ...v3, contentSha256: v2.contentSha256 }, v4]]) {
+          const error = yield* promote.pipe(
+            Effect.provideService(PromptTemplateStorePort, {
+              ...templateStore,
+              listVersions: () => Effect.succeed(versions),
+            }),
+            Effect.flip,
+          );
+          assert.strictEqual(error.reason, "invalid_input");
+          assert.match(error.message, /rollbackPointer/);
+        }
         const promoted = yield* controller.promoteCanary({
           rolloutId: rollout2.rolloutId,
           actorId: OWNER,

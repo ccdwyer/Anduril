@@ -1,0 +1,364 @@
+import * as NodePath from "@effect/platform-node/NodePath";
+import {
+  type ProjectId,
+  type ProviderInstanceId,
+  type ServerProvider,
+  type SteeringAuthorId,
+  WebVerifierPresetConfig,
+  WorkflowDefId,
+} from "@t3tools/contracts";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import type * as SqlClient from "effect/sql/SqlClient";
+import { ServerConfig } from "../../config.ts";
+import { isWithinRoot } from "../../workspace/KnownWorkspaces.ts";
+import { isFilesystemRoot } from "../../worktreesDirectory.ts";
+import type { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
+import { DEFAULT_WORKFLOW_NAME } from "../c2/ports/IntakeStorePort.ts";
+import type { WorkflowExecutionDelegate } from "../c2/ports/WorkflowStarterPort.ts";
+import { BlobStorageBackendPort } from "../e/ports/BlobStorageBackendPort.ts";
+import { LOCAL_COORDINATOR_WORKER_ID } from "../execution/LocalCoordinatorWorker.ts";
+import {
+  awaitsFirstCheck,
+  defaultModelProblem,
+  executionDefaults,
+  matchLocalProvider,
+  memberProviderPins,
+  supportsMeteredModel,
+} from "../execution/MemberProviders.ts";
+import { lookupModelTariff } from "../execution/ProviderMeteredDispatcher.ts";
+import {
+  readAdminProjectRepository,
+  resolveServerProjectWorkspaceBinding,
+} from "../execution/ProjectWorkspaceBinding.ts";
+import type { validateRepository } from "../intake/core/RepositorySetup.ts";
+import { parseWebBuildCommand } from "../plugins/verifiers/VerifierRunnerFactory.ts";
+import { WEB_VERIFIER_PLUGIN_NAME } from "../plugins/verifiers/web/manifest.ts";
+import { sanitizeWebPreviewUrl } from "../preview/WebPreviewSender.ts";
+
+const setting = (name: string) => Config.String(name).pipe(Effect.orElseSucceed(() => ""));
+
+const lstatIfPresent = (fs: FileSystem.FileSystem, path: string) =>
+  fs.lstat(path).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.undefined,
+    ),
+  );
+
+// Delivery accepts [host/]owner/repository, not a clone URL or a local path.
+export const pullRequestTarget = /^(?:[\w-]+(?:\.[\w-]+)*\/)?[\w-]+\/(?!\.+$)[\w.-]+$/;
+
+export const makeProofStorageCheck = Effect.gen(function* () {
+  const config = yield* Effect.serviceOption(ServerConfig);
+  const fs = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
+  const path = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
+  const backend = yield* Effect.serviceOption(BlobStorageBackendPort);
+  if (!fs || !path || Option.isNone(config) || Option.isSome(backend))
+    return Effect.succeed("unavailable" as const);
+  const { stateDir } = config.value;
+  return Effect.gen(function* () {
+    const root = yield* fs.lstat(stateDir);
+    if (root.type !== "Directory" || !(root.mode & 0o100)) return "inaccessible" as const;
+    if ((root.mode & 0o077) !== 0) return "permissions" as const;
+    // ArtifactStore creates missing descendants on first use. Probe only the
+    // nearest existing directory and never follow links out of private state.
+    let dir = stateDir;
+    for (const child of ["factory", "evidence"]) {
+      const next = path.join(dir, child);
+      const info = yield* lstatIfPresent(fs, next);
+      if (!info) break;
+      if (info.type !== "Directory" || !(info.mode & 0o100)) return "inaccessible" as const;
+      dir = next;
+    }
+    yield* fs.access(dir, { readable: true, writable: true });
+    return "protected" as const;
+  }).pipe(Effect.orElseSucceed(() => "inaccessible" as const));
+});
+
+const readPreviewHost = Effect.fn("ProjectReadiness.readPreviewHost")(function* () {
+  const raw = (yield* setting("T3CODE_FACTORY_WEB_PREVIEW_BASE_URL")).trim();
+  if (!raw) return "local" as const;
+  const url = yield* Effect.option(sanitizeWebPreviewUrl(raw));
+  if (Option.isNone(url) || /[?#]/.test(url.value)) return "invalid" as const;
+  return isLocalLoopbackHost(new URL(url.value).hostname)
+    ? ("local" as const)
+    : ("external" as const);
+});
+
+const readLocalWorker = Effect.fn("ProjectReadiness.readLocalWorker")(
+  function* (
+    projectId: ProjectId,
+    sql: SqlClient.SqlClient,
+    workers: WorkerRegistryPort["Service"],
+  ) {
+    const local = yield* workers.getWorker(LOCAL_COORDINATOR_WORKER_ID);
+    if (Option.isNone(local)) return "on_demand" as const;
+    const worker = local.value;
+    if (worker.allowedProjectIds !== null && !worker.allowedProjectIds.includes(projectId))
+      return "restricted" as const;
+    if (
+      worker.status !== "active" ||
+      worker.labels.dispatch === "distributed" ||
+      !worker.headlessSlotsTotal ||
+      worker.blockedPools?.includes("headless")
+    )
+      return "inactive" as const;
+    const now = yield* Clock.currentTimeMillis;
+    const [scheduler] = yield* sql`
+      SELECT 1 FROM sqlite_schema WHERE type='table' AND name='factory_scheduler_slots'`;
+    // A placement consumes capacity before acquisition. Its lease occupies the same slot.
+    const reservations = scheduler
+      ? sql`UNION SELECT slot_id FROM factory_scheduler_slots
+          WHERE worker_id=${LOCAL_COORDINATOR_WORKER_ID} AND pool_kind='headless' AND occupied_by_request_id IS NOT NULL`
+      : sql``;
+    const [row] = yield* sql<{ occupied: number }>`
+      SELECT COUNT(*) AS occupied FROM (
+        SELECT slot_id FROM factory_fleet_leases
+        WHERE worker_id=${LOCAL_COORDINATOR_WORKER_ID} AND pool_kind='headless' AND active=1
+          AND released_at_ms IS NULL AND revoked_at_ms IS NULL AND expires_at_ms>${now}
+        ${reservations}
+      )`;
+    return row && row.occupied < worker.headlessSlotsTotal
+      ? ("available" as const)
+      : ("busy" as const);
+  },
+  Effect.orElseSucceed(() => "unavailable" as const),
+);
+
+const decodeWebPreset = Schema.decodeUnknownOption(Schema.fromJsonString(WebVerifierPresetConfig));
+
+const webVerifierDisabledBy = Effect.gen(function* () {
+  const all = (yield* setting("T3CODE_FACTORY_VERIFIERS_ENABLED")) !== "1";
+  const web = (yield* setting("T3CODE_FACTORY_WEB_VERIFIER")) === "0";
+  if (all) return web ? ("both" as const) : ("all" as const);
+  return web ? ("web" as const) : undefined;
+});
+
+export const webVerifierEnabled = webVerifierDisabledBy.pipe(Effect.map((reason) => !reason));
+
+const buildManifest = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ scripts: Schema.Struct({ build: Schema.String }) })),
+);
+
+// Return only fixed recipes. A project's script text can contain private configuration.
+const detectWebBuild = Effect.fn("ProjectReadiness.detectWebBuild")(
+  function* (fs: FileSystem.FileSystem, path: Path.Path, repo: string) {
+    const root = yield* fs.realPath(repo);
+    const file = (name: string) => lstatIfPresent(fs, path.join(root, name));
+    const manifest = yield* file("package.json");
+    if (manifest?.type === "File" && manifest.size <= 512 * 1024) {
+      const decoded = buildManifest(yield* fs.readFileString(path.join(root, "package.json")));
+      if (Option.isSome(decoded) && decoded.value.scripts.build.trim()) {
+        if ((yield* file("package-lock.json"))?.type === "File")
+          return "npm ci && npm run build" as const;
+        return "npm run build" as const;
+      }
+    }
+    if ((yield* file("build.mjs"))?.type === "File") return "node build.mjs" as const;
+  },
+  Effect.orElseSucceed(() => undefined),
+);
+
+function webBuildIssue(config: string) {
+  const preset = decodeWebPreset(config);
+  if (Option.isNone(preset)) return "preset" as const;
+  const url = URL.parse(preset.value.targetUrl);
+  const validUrl = url?.protocol === "http:" || url?.protocol === "https:";
+  if (!parseWebBuildCommand(preset.value.buildCommand))
+    return validUrl ? ("command" as const) : ("preset" as const);
+  return validUrl ? undefined : ("url" as const);
+}
+
+const readWebBinding = Effect.fn("ProjectReadiness.readWebBinding")(function* (
+  projectId: ProjectId,
+  sql: SqlClient.SqlClient,
+) {
+  const rows = yield* sql<{
+    enabled: number;
+    requires_review: number;
+    config_json: string;
+    updated_at_ms: number;
+  }>`
+    SELECT enabled, requires_review, config_json, updated_at_ms FROM factory_plugin_project_bindings
+    WHERE project_id = ${projectId} AND plugin_name = ${WEB_VERIFIER_PLUGIN_NAME}
+  `.pipe(Effect.orElseSucceed(() => null));
+  if (!rows) return { webBuild: "unavailable" } as const;
+  const binding = rows[0];
+  if (!binding) return { webBuild: "missing" } as const;
+  const issue = webBuildIssue(binding.config_json);
+  return {
+    webBuild: binding.requires_review
+      ? "review"
+      : !binding.enabled
+        ? "disabled"
+        : issue
+          ? "invalid"
+          : "configured",
+    webBindingUpdatedAtMs: binding.updated_at_ms,
+    ...(issue ? { webBuildIssue: issue } : {}),
+  } as const;
+});
+
+export const readWebBuild = Effect.fn("ProjectReadiness.readWebBuild")(function* (
+  projectId: ProjectId,
+  sql: SqlClient.SqlClient,
+) {
+  return (yield* readWebBinding(projectId, sql)).webBuild;
+});
+
+const readDefaultWorkflowVersion = Effect.fn("ProjectReadiness.readDefaultWorkflowVersion")(
+  function* (projectId: ProjectId, delegate: WorkflowExecutionDelegate | null | undefined) {
+    if (!delegate) return "unavailable" as const;
+    const workflowId = WorkflowDefId.make(DEFAULT_WORKFLOW_NAME);
+    const result = yield* Effect.result(delegate.resolveEffectiveVersion(projectId, workflowId));
+    if (result._tag === "Failure") return "unavailable" as const;
+    if (Option.isNone(result.success)) return null;
+    const { definition } = result.success.value;
+    return definition.projectId === projectId && definition.workflowId === workflowId
+      ? definition.version
+      : ("unavailable" as const);
+  },
+);
+
+export const writableDirectory = Effect.fn("ProjectReadiness.writableDirectory")(
+  function* (fs: FileSystem.FileSystem, path: Path.Path, target: string, worktree: boolean) {
+    // Both publishers and the worktree runner create missing parents on first use.
+    let dir = path.resolve(target);
+    while (!(yield* lstatIfPresent(fs, dir))) {
+      if (isFilesystemRoot(dir, path)) return false;
+      dir = path.dirname(dir);
+    }
+    const real = yield* fs.realPath(dir);
+    const info = yield* fs.stat(real);
+    if (info.type !== "Directory" || !(info.mode & 0o111)) return false;
+    // Resolving "." also checks that the server can traverse the directory.
+    yield* fs.access(`${real}${path.sep}.`, { readable: true, writable: true });
+    if (worktree) {
+      if (dir === target && isFilesystemRoot(real, path)) return false;
+      for (let parent = real; ; parent = path.dirname(parent)) {
+        if (yield* lstatIfPresent(fs, path.join(parent, ".git"))) return false;
+        if (isFilesystemRoot(parent, path)) break;
+      }
+    } else if (dir === path.resolve(target)) {
+      // LiveWebPreviewTransport stores verification receipts and publication records here.
+      for (const child of [".verified", ".preview-index"]) {
+        const subdir = path.join(real, child);
+        if (yield* lstatIfPresent(fs, subdir))
+          yield* fs.access(`${subdir}${path.sep}.`, { readable: true, writable: true });
+      }
+    }
+    return true;
+  },
+  Effect.orElseSucceed(() => false),
+);
+
+// Report only the switches and bindings the runtime can resolve without launching
+// a worker. Paths, provider identities and configuration values stay on the host.
+export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(function* (
+  projectId: ProjectId,
+  actorId: SteeringAuthorId,
+  sql: SqlClient.SqlClient,
+  workers: WorkerRegistryPort["Service"],
+  delegate: WorkflowExecutionDelegate | null | undefined,
+  providers: readonly ServerProvider[] | undefined,
+  fs: FileSystem.FileSystem | undefined,
+  checkRepository: typeof validateRepository,
+  awaitingFirstCheck: readonly ProviderInstanceId[] = [],
+) {
+  const binding = yield* resolveServerProjectWorkspaceBinding(projectId, Option.some(sql));
+  const path = yield* Path.Path.pipe(Effect.provide(NodePath.layer));
+  const absoluteDirectory = (value: string | undefined) =>
+    value && !value.includes("\0") && path.isAbsolute(value) ? path.resolve(value) : null;
+  const repo = absoluteDirectory(binding?.repoPath);
+  const base = binding?.baseBranch;
+  const root = absoluteDirectory(binding?.worktreeRoot);
+  const repositoryIssue =
+    fs && binding && !binding.requiresConfirmation && repo && base
+      ? yield* checkRepository({ ...binding, repo: binding.repo ?? "" }).pipe(
+          Effect.match({
+            onSuccess: () => undefined,
+            onFailure: (error) => error.repositoryIssue ?? ("checkout" as const),
+          }),
+          Effect.timeout("3 seconds"),
+          Effect.orElseSucceed(() => "checkout" as const),
+        )
+      : undefined;
+  const preview = (yield* setting("T3CODE_FACTORY_WEB_PREVIEW_DIR")).trim();
+  const { providerFamily, model } = executionDefaults(
+    yield* setting("T3CODE_FACTORY_DEFAULT_PROVIDER"),
+    yield* setting("T3CODE_FACTORY_DEFAULT_MODEL"),
+  );
+  const pins = yield* memberProviderPins;
+  const request = providerFamily && { projectId, providerFamily, model };
+  const matched = !request
+    ? ("unsupported" as const)
+    : providers
+      ? matchLocalProvider(pins, actorId, request, providers)
+      : ("unavailable" as const);
+  // A placeholder before the first check is not a verdict; it must never read as configured.
+  const provider =
+    matched === "unsupported" &&
+    request &&
+    providers &&
+    awaitsFirstCheck(pins, actorId, request, providers, awaitingFirstCheck)
+      ? ("checking" as const)
+      : matched;
+  const modelProblem = request ? defaultModelProblem(pins, actorId, request, providers) : undefined;
+  const tariff =
+    providerFamily && (typeof provider === "string" || supportsMeteredModel(provider, model))
+      ? lookupModelTariff(providerFamily, model)
+      : null;
+  const disabledBy = yield* webVerifierDisabledBy;
+  const web = yield* readWebBinding(projectId, sql);
+  const webBuildCommand =
+    !disabledBy &&
+    (web.webBuild === "missing" || ("webBuildIssue" in web && web.webBuildIssue)) &&
+    repo &&
+    fs
+      ? yield* detectWebBuild(fs, path, repo)
+      : undefined;
+  return {
+    actorId,
+    projectId,
+    localWorker: yield* readLocalWorker(projectId, sql, workers),
+    defaultProvider: typeof provider === "string" ? provider : ("configured" as const),
+    ...(modelProblem ? { defaultModelProblem: modelProblem } : {}),
+    defaultPricing: tariff && {
+      inputUsdPer1M: tariff.inputUsdPer1M,
+      outputUsdPer1M: tariff.outputUsdPer1M,
+      cachedInputUsdPer1M: tariff.cachedInputUsdPer1M,
+    },
+    workflowVersion: yield* readDefaultWorkflowVersion(projectId, delegate),
+    ...web,
+    ...(webBuildCommand ? { webBuildCommand } : {}),
+    execution: (yield* setting("T3CODE_FACTORY_EXECUTION_ENABLED")) === "1",
+    ...((yield* readAdminProjectRepository(projectId)) ? { repositoryManaged: true } : {}),
+    repository:
+      !binding?.requiresConfirmation &&
+      !!repo &&
+      !!base &&
+      !base.includes("\0") &&
+      (!repositoryIssue || repositoryIssue === "worktree"),
+    ...(repositoryIssue === "branch" || repositoryIssue === "origin" ? { repositoryIssue } : {}),
+    worktree:
+      !binding?.requiresConfirmation &&
+      repositoryIssue !== "worktree" &&
+      !!root &&
+      !isFilesystemRoot(root, path) &&
+      (!repo || !isWithinRoot(path, root, repo)) &&
+      (!fs || (yield* writableDirectory(fs, path, root, true))),
+    webVerifier: !disabledBy,
+    ...(disabledBy ? { webVerifierDisabledBy: disabledBy } : {}),
+    webPreview: !!preview && (!fs || (yield* writableDirectory(fs, path, preview, false))),
+    previewHost: yield* readPreviewHost(),
+    pullRequests: (yield* setting("T3CODE_FACTORY_GITHUB_PR_ENABLED")) === "1",
+    pullRequestTarget: !!binding?.baseBranch && pullRequestTarget.test(binding.repo ?? ""),
+  };
+});

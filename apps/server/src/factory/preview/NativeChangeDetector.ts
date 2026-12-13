@@ -31,6 +31,8 @@ export interface NativeFingerprintInputs {
   readonly podfileLockSha256: string | null;
   /** Precomputed Expo fingerprint digest (e.g. `.expo-fingerprint` or `expo-fingerprint.json`) if present. */
   readonly expoFingerprint: string | null;
+  /** `android/**` and local Expo module native sources (`modules/<name>/{ios,android}/**`, config) -> SHA-256. */
+  readonly localNativeFiles?: Readonly<Record<string, string>>;
 }
 
 export interface NativeFingerprintSnapshot {
@@ -59,6 +61,8 @@ const NATIVE_DEP_PREFIXES = [
   "react-native-",
   "@react-native/",
   "@react-native-community/",
+  "@react-native-firebase/",
+  "@react-native-async-storage/",
   "@expo/",
   "@shopify/react-native-",
   "@sentry/react-native",
@@ -78,8 +82,13 @@ const NATIVE_DEP_EXACT = new Set([
 
 export function isNativeDependencyName(name: string): boolean {
   if (NATIVE_DEP_EXACT.has(name)) return true;
-  return NATIVE_DEP_PREFIXES.some((prefix) => name.startsWith(prefix));
+  if (NATIVE_DEP_PREFIXES.some((prefix) => name.startsWith(prefix))) return true;
+  // Unsure means native: a JS update must never ship for a change that might be native.
+  return /react-native|expo|nitro/.test(name);
 }
+
+/** A specifier whose resolved package the name and version cannot pin (the lockfile does). */
+const UNPINNED_SPECIFIER_RE = /^(?:file|link|workspace|catalog|portal|git|github|https?):/;
 
 const sha256Text = (content: string | Uint8Array): string =>
   NodeCrypto.createHash("sha256").update(content).digest("hex");
@@ -91,12 +100,15 @@ const sortedEntries = (
 
 /** Computes a deterministic SHA-256 native runtime fingerprint from normalized native inputs. */
 export function computeNativeFingerprint(inputs: NativeFingerprintInputs): string {
+  const localNativeFiles = sortedEntries(inputs.localNativeFiles ?? {});
   const canonical = JSON.stringify({
     iosFiles: sortedEntries(inputs.iosFiles),
     appConfigNative: sortedEntries(inputs.appConfigNative),
     nativeDependencies: sortedEntries(inputs.nativeDependencies),
     podfileLockSha256: inputs.podfileLockSha256,
     expoFingerprint: inputs.expoFingerprint,
+    // Omitted when empty so fingerprints of projects without these inputs do not change.
+    ...(localNativeFiles.length > 0 ? { localNativeFiles } : {}),
   });
   return sha256Text(canonical);
 }
@@ -118,9 +130,10 @@ export function detectNativeChanges(input: {
     input.currentFingerprint ??
     (input.currentInputs ? computeNativeFingerprint(input.currentInputs) : null);
 
-  if (baseFp === null || currentFp === null) {
-    const missing =
-      baseFp === null ? "base runtime native fingerprint" : "current head native fingerprint";
+  if (!baseFp?.trim() || !currentFp?.trim()) {
+    const missing = !baseFp?.trim()
+      ? "base runtime native fingerprint"
+      : "current head native fingerprint";
     return {
       compatible: false,
       baseFingerprint: baseFp ?? "unknown",
@@ -170,6 +183,13 @@ export function detectNativeChanges(input: {
     if (base.expoFingerprint !== current.expoFingerprint) {
       changedInputs.push("expo-fingerprint");
     }
+
+    const baseLocal = base.localNativeFiles ?? {};
+    const currentLocal = current.localNativeFiles ?? {};
+    const localKeys = new Set([...Object.keys(baseLocal), ...Object.keys(currentLocal)]);
+    for (const key of [...localKeys].sort((a, b) => a.localeCompare(b))) {
+      if (baseLocal[key] !== currentLocal[key]) changedInputs.push(key);
+    }
   }
 
   const fingerprintsMatch = baseFp === currentFp;
@@ -192,39 +212,176 @@ export function detectNativeChanges(input: {
     baseFingerprint: baseFp,
     currentFingerprint: currentFp,
     changedInputs,
-    summary: `Native inputs changed (${changedInputs.join(", ")}); OTA update refused. Build a fresh iOS binary.`,
+    summary: `Native inputs changed (${changedInputs.join(", ")}); OTA update refused. Build and install a new iOS development client, then open the update on that device.`,
   };
 }
 
 const IGNORED_IOS_DIRS = new Set(["Pods", "build", "DerivedData", ".xcode.env.local"]);
+const IGNORED_ANDROID_ENTRIES = new Set([
+  "build",
+  ".gradle",
+  ".cxx",
+  ".idea",
+  ".externalNativeBuild",
+  "local.properties",
+]);
 
-async function collectIosFiles(
+export interface NativeScanLimits {
+  readonly maxFiles: number;
+  readonly maxBytes: number;
+}
+
+/** A repository can hold or point at a huge tree; past these the scan refuses rather than guesses. */
+export const DEFAULT_NATIVE_SCAN_LIMITS: NativeScanLimits = {
+  maxFiles: 20_000,
+  maxBytes: 512 * 1024 * 1024,
+};
+
+interface NativeScanBudget {
+  readonly limits: NativeScanLimits;
+  files: number;
+  bytes: number;
+}
+
+const spend = (budget: NativeScanBudget, rel: string, size: number) => {
+  budget.files += 1;
+  budget.bytes += size;
+  if (budget.files > budget.limits.maxFiles || budget.bytes > budget.limits.maxBytes) {
+    throw new Error(
+      `Too many native inputs to verify (over ${budget.limits.maxFiles} files or ${budget.limits.maxBytes} bytes) at ${rel}`,
+    );
+  }
+};
+
+const linkedInput = (rel: string) => new Error("Cannot verify linked native input " + rel);
+
+/** Lists a directory without following links: a link anywhere, the root included, is refused. */
+async function readOwnDirectory(rootDir: string, relDir: string) {
+  try {
+    const stat = await NodeFSP.lstat(NodePath.join(rootDir, relDir));
+    if (stat.isSymbolicLink()) throw linkedInput(relDir);
+    if (!stat.isDirectory()) return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  const entries = await NodeFSP.readdir(NodePath.join(rootDir, relDir), { withFileTypes: true });
+  return entries.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function collectNativeFiles(
   rootDir: string,
   relDir: string,
   out: Record<string, string>,
+  budget: NativeScanBudget,
+  ignored: ReadonlySet<string> = IGNORED_IOS_DIRS,
 ): Promise<void> {
-  let entries;
-  try {
-    entries = await NodeFSP.readdir(NodePath.join(rootDir, relDir), { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-    if (IGNORED_IOS_DIRS.has(entry.name)) continue;
+  const entries = await readOwnDirectory(rootDir, relDir);
+  if (entries === null) return;
+  for (const entry of entries) {
+    if (ignored.has(entry.name)) continue;
     const childRel = NodePath.posix.join(relDir, entry.name);
+    if (entry.isSymbolicLink()) throw linkedInput(childRel);
     if (entry.isDirectory()) {
-      await collectIosFiles(rootDir, childRel, out);
+      await collectNativeFiles(rootDir, childRel, out, budget, ignored);
     } else if (entry.isFile()) {
-      const bytes = await NodeFSP.readFile(NodePath.join(rootDir, childRel));
-      out[childRel] = sha256Text(bytes);
+      const childPath = NodePath.join(rootDir, childRel);
+      spend(budget, childRel, (await NodeFSP.lstat(childPath)).size);
+      out[childRel] = sha256Text(await NodeFSP.readFile(childPath));
     }
+  }
+}
+
+const LOCAL_MODULE_DIRS = new Set(["modules", "Modules"]);
+const IGNORED_MODULE_ENTRIES = new Set([
+  ...IGNORED_IOS_DIRS,
+  ...IGNORED_ANDROID_ENTRIES,
+  "node_modules",
+]);
+const MODULE_JS_DIRS = new Set(["src", "tests", "__tests__"]);
+export const LOCKFILES = [
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "package-lock.json",
+  "bun.lock",
+  "bun.lockb",
+];
+
+/**
+ * Everything in a local module but its JS and docs: native sources, cpp/, nitrogen/, nitro.json,
+ * podspecs, Package.swift, config. A Nitro spec (`*.nitro.ts`) generates native code, so it counts.
+ */
+async function collectModuleNativeFiles(
+  rootDir: string,
+  relDir: string,
+  out: Record<string, string>,
+  budget: NativeScanBudget,
+  inJsDir = false,
+): Promise<void> {
+  const entries = await readOwnDirectory(rootDir, relDir);
+  if (entries === null) return;
+  const atModuleRoot = relDir.split("/").length === 2;
+  for (const entry of entries) {
+    if (IGNORED_MODULE_ENTRIES.has(entry.name)) continue;
+    const childRel = NodePath.posix.join(relDir, entry.name);
+    if (entry.isSymbolicLink()) throw linkedInput(childRel);
+    if (entry.isDirectory()) {
+      const jsDir = inJsDir || (atModuleRoot && MODULE_JS_DIRS.has(entry.name));
+      await collectModuleNativeFiles(rootDir, childRel, out, budget, jsDir);
+    } else if (entry.isFile()) {
+      const jsOnly = inJsDir
+        ? !entry.name.endsWith(".nitro.ts")
+        : /\.(?:md|[cm]?[jt]sx?)$/.test(entry.name) && !entry.name.endsWith(".nitro.ts");
+      if (jsOnly) continue;
+      const childPath = NodePath.join(rootDir, childRel);
+      spend(budget, childRel, (await NodeFSP.lstat(childPath)).size);
+      out[childRel] = sha256Text(await NodeFSP.readFile(childPath));
+    }
+  }
+}
+
+/**
+ * The install root's lockfile, workspace catalog and patches: they pin which native package
+ * versions a `catalog:` / `file:` / unchanged specifier resolves to. Searched upward from the
+ * workspace to the repository root (`.git`), so an app inside a monorepo finds them.
+ */
+async function collectRepositoryInstallInputs(
+  workspaceDir: string,
+  out: Record<string, string>,
+  budget: NativeScanBudget,
+): Promise<void> {
+  let dir = NodePath.resolve(workspaceDir);
+  for (;;) {
+    // Only named files are read from these directories, each refused if it is a link; a linked
+    // ancestor (macOS /var -> /private/var) is not a native input.
+    const names = new Set(await NodeFSP.readdir(dir).catch(() => []));
+    const lockfile = LOCKFILES.find((name) => names.has(name));
+    if (lockfile !== undefined) {
+      const prefix = NodePath.relative(workspaceDir, dir).split(NodePath.sep).join("/");
+      const key = (rel: string) => (prefix === "" ? rel : `${prefix}/${rel}`);
+      for (const name of [lockfile, "pnpm-workspace.yaml"]) {
+        if (!names.has(name)) continue;
+        const stat = await NodeFSP.lstat(NodePath.join(dir, name));
+        if (stat.isSymbolicLink()) throw linkedInput(key(name));
+        if (!stat.isFile()) continue;
+        out[key(name)] = sha256Text(await NodeFSP.readFile(NodePath.join(dir, name)));
+      }
+      const patches: Record<string, string> = {};
+      await collectNativeFiles(dir, "patches", patches, budget, IGNORED_MODULE_ENTRIES);
+      for (const [rel, digest] of Object.entries(patches)) out[key(rel)] = digest;
+      return;
+    }
+    const parent = NodePath.dirname(dir);
+    if (names.has(".git") || parent === dir) return;
+    dir = parent;
   }
 }
 
 async function readIfExists(filePath: string): Promise<string | null> {
   try {
     return await NodeFSP.readFile(filePath, "utf8");
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return null;
   }
 }
@@ -245,26 +402,24 @@ function stableJson(value: unknown): string {
 /** Scans a repository directory for native iOS/Expo inputs and computes its native fingerprint. */
 export async function scanWorkspaceNativeInputs(
   workspaceDir: string,
+  limits: NativeScanLimits = DEFAULT_NATIVE_SCAN_LIMITS,
 ): Promise<NativeFingerprintSnapshot> {
+  const budget: NativeScanBudget = { limits, files: 0, bytes: 0 };
   const iosFiles: Record<string, string> = {};
-  await collectIosFiles(workspaceDir, "ios", iosFiles);
+  await collectNativeFiles(workspaceDir, "ios", iosFiles, budget);
 
   const appConfigNative: Record<string, string> = {};
   const appJsonRaw = await readIfExists(NodePath.join(workspaceDir, "app.json"));
   if (appJsonRaw !== null) {
     try {
-      const parsed = JSON.parse(appJsonRaw) as {
+      const parsed = JSON.parse(appJsonRaw) as Record<string, unknown> & {
         readonly expo?: Record<string, unknown>;
-        readonly plugins?: unknown;
-        readonly ios?: unknown;
-        readonly runtimeVersion?: unknown;
-        readonly scheme?: unknown;
-        readonly sdkVersion?: unknown;
       };
       const target = parsed.expo ?? parsed;
-      for (const field of ["plugins", "ios", "runtimeVersion", "scheme", "sdkVersion"] as const) {
-        if (target[field] !== undefined) {
-          appConfigNative[`app.json:${field}`] = sha256Text(stableJson(target[field]));
+      // Every Expo setting can reach the binary (android, ios, plugins, icons...), so all count.
+      for (const [field, value] of Object.entries(target)) {
+        if (value !== undefined) {
+          appConfigNative[`app.json:${field}`] = sha256Text(stableJson(value));
         }
       }
     } catch {
@@ -273,10 +428,13 @@ export async function scanWorkspaceNativeInputs(
   }
 
   for (const configName of [
+    "eas.json",
     "app.config.ts",
     "app.config.js",
     "app.config.mjs",
     "app.config.cjs",
+    "fingerprint.config.js",
+    "react-native.config.js",
   ] as const) {
     const content = await readIfExists(NodePath.join(workspaceDir, configName));
     if (content !== null) {
@@ -291,11 +449,12 @@ export async function scanWorkspaceNativeInputs(
       const pkg = JSON.parse(packageJsonRaw) as {
         readonly dependencies?: Record<string, string>;
         readonly optionalDependencies?: Record<string, string>;
+        readonly devDependencies?: Record<string, string>;
       };
-      for (const section of [pkg.dependencies, pkg.optionalDependencies]) {
+      for (const section of [pkg.dependencies, pkg.optionalDependencies, pkg.devDependencies]) {
         if (!section) continue;
         for (const [depName, version] of Object.entries(section)) {
-          if (isNativeDependencyName(depName)) {
+          if (isNativeDependencyName(depName) || UNPINNED_SPECIFIER_RE.test(String(version))) {
             nativeDependencies[depName] = String(version);
           }
         }
@@ -318,12 +477,38 @@ export async function scanWorkspaceNativeInputs(
       ? null
       : expoFingerprintFile.trim() || sha256Text(expoFingerprintFile);
 
+  const localNativeFiles: Record<string, string> = {};
+  await collectNativeFiles(
+    workspaceDir,
+    "android",
+    localNativeFiles,
+    budget,
+    IGNORED_ANDROID_ENTRIES,
+  );
+  // Config plugins and assets reach the binary through app.config; unsure means native.
+  for (const dir of ["plugins", "assets"]) {
+    await collectNativeFiles(workspaceDir, dir, localNativeFiles, budget, IGNORED_MODULE_ENTRIES);
+  }
+  // apps/mobile keeps Expo modules in `modules/`, apps/mobile-nitro its Nitro modules in `Modules/`.
+  const rootEntries = (await readOwnDirectory(workspaceDir, ".")) ?? [];
+  for (const modulesDir of rootEntries.filter((entry) => LOCAL_MODULE_DIRS.has(entry.name))) {
+    if (modulesDir.isSymbolicLink()) throw linkedInput(modulesDir.name);
+    for (const module of (await readOwnDirectory(workspaceDir, modulesDir.name)) ?? []) {
+      const moduleRel = `${modulesDir.name}/${module.name}`;
+      if (module.isSymbolicLink()) throw linkedInput(moduleRel);
+      if (!module.isDirectory()) continue;
+      await collectModuleNativeFiles(workspaceDir, moduleRel, localNativeFiles, budget);
+    }
+  }
+  await collectRepositoryInstallInputs(workspaceDir, localNativeFiles, budget);
+
   const inputs: NativeFingerprintInputs = {
     iosFiles,
     appConfigNative,
     nativeDependencies,
     podfileLockSha256,
     expoFingerprint,
+    ...(Object.keys(localNativeFiles).length > 0 ? { localNativeFiles } : {}),
   };
 
   return {

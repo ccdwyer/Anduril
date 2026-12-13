@@ -26,7 +26,10 @@ export type WorkflowPin = typeof WorkflowPin.Type;
 export const DetachedCancellationPolicy = Schema.Literals(["independent", "cancel_with_parent"]);
 export type DetachedCancellationPolicy = typeof DetachedCancellationPolicy.Type;
 
-/** Independent budget limits enforced on detached `Send Task` runs (C2-10). */
+/**
+ * Independent budget limits on detached `Send Task` runs (C2-10). The turn limit is checked
+ * before each turn; spending and time are checked after it, so the turn that crosses them finishes.
+ */
 export const WorkflowBudget = Schema.Struct({
   maxTurns: Schema.optional(PositiveInt),
   maxDurationMs: Schema.optional(PositiveInt),
@@ -137,6 +140,7 @@ export type FactoryWorkflowsGetCompositionTreeResult =
 export const FactoryWorkflowsCancelNodeInput = Schema.Struct({
   runId: FactoryRunId,
   reason: TrimmedNonEmptyString,
+  reviewedDescendantIds: Schema.optionalKey(Schema.Array(FactoryRunId)),
 });
 export type FactoryWorkflowsCancelNodeInput = typeof FactoryWorkflowsCancelNodeInput.Type;
 

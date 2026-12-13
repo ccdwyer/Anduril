@@ -233,6 +233,7 @@ export type WorkflowDefinitionV1 = typeof WorkflowDefinitionV1.Type;
 export const PublishedWorkflowRecord = Schema.Struct({
   definition: WorkflowDefinitionV1,
   canonicalSha256: Sha256Hex,
+  reviewedDryRunId: Schema.optionalKey(DryRunId),
   publishedBy: SteeringAuthorId,
   publishedAtMs: NonNegativeInt,
   isActive: Schema.Boolean,
@@ -366,6 +367,7 @@ export const DryRunTarget = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("draft"),
     draftId: WorkflowDraftId,
+    draftRevision: Schema.optional(PositiveInt),
   }),
   Schema.Struct({
     kind: Schema.Literal("version"),
@@ -376,6 +378,8 @@ export type DryRunTarget = typeof DryRunTarget.Type;
 
 /** D-8: Sandboxed dry-run execution report with fake effect receipts and isolation proof. */
 export const DryRunReport = Schema.Struct({
+  /** Absent on historical reports, which cannot be used to publish a draft. */
+  canonicalSha256: Schema.optional(Sha256Hex),
   dryRunId: DryRunId,
   workflowId: WorkflowDefId,
   draftOrVersion: DryRunTarget,
@@ -502,6 +506,9 @@ export type FactoryAuthoringValidateDefinitionResult =
   typeof FactoryAuthoringValidateDefinitionResult.Type;
 
 export const FactoryAuthoringPublishDraftInput = Schema.Struct({
+  reviewedDryRunId: DryRunId,
+  expectedCanonicalSha256: Sha256Hex,
+  expectedDraftRevision: Schema.optional(PositiveInt),
   projectId: ProjectId,
   draftId: WorkflowDraftId,
   expectedBaseVersion: NonNegativeInt,
@@ -516,6 +523,7 @@ export type FactoryAuthoringPublishDraftResult = typeof FactoryAuthoringPublishD
 export const FactoryAuthoringRollbackVersionInput = Schema.Struct({
   projectId: ProjectId,
   workflowId: WorkflowDefId,
+  expectedActiveVersion: PositiveInt,
   targetVersion: PositiveInt,
   reason: TrimmedNonEmptyString,
 });
@@ -529,6 +537,7 @@ export type FactoryAuthoringRollbackVersionResult =
   typeof FactoryAuthoringRollbackVersionResult.Type;
 
 export const FactoryAuthoringRunDryRunInput = Schema.Struct({
+  expectedDraftRevision: Schema.optional(PositiveInt),
   projectId: ProjectId,
   workflowId: WorkflowDefId,
   draftId: Schema.optional(WorkflowDraftId),
@@ -574,6 +583,7 @@ export class FactoryAuthoringError extends Schema.TaggedError<FactoryAuthoringEr
       "not_found",
       "authoring_forbidden",
       "approval_gate_removal_forbidden",
+      "active_version_conflict",
       "draft_conflict",
       "validation_failed",
       "immutable_version",
@@ -588,3 +598,40 @@ export class FactoryAuthoringError extends Schema.TaggedError<FactoryAuthoringEr
     validation: Schema.optional(WorkflowValidationResult),
   },
 ) {}
+
+/** A draft until explicitly published by a project administrator. */
+export function createIntakeWorkflow(projectId: ProjectId): WorkflowDefinitionV1 {
+  const build = WorkflowNodeId.make("build");
+  const review = WorkflowNodeId.make("review");
+  return {
+    schemaVersion: 1,
+    workflowId: WorkflowDefId.make("factory.intake.triage"),
+    name: "Build and review an approved change",
+    projectId,
+    version: 1,
+    pinnedTemplates: { builder: 1 },
+    entryNodeId: build,
+    nodes: [
+      {
+        nodeId: build,
+        kind: "step",
+        label: "Build the accepted change",
+        role: "builder",
+        templateId: "builder",
+      },
+      {
+        nodeId: review,
+        kind: "approval_gate",
+        label: "Review tested build",
+        approvalGate: {
+          gateId: "release",
+          requiredRole: "owner",
+          promptTitle: "Approve this verified build for delivery?",
+          removableOnlyWithPermission: "remove_approval_gate",
+        },
+      },
+    ],
+    edges: [{ edgeId: "build-review", fromNodeId: build, toNodeId: review }],
+    layout: { [build]: { x: 80, y: 80 }, [review]: { x: 360, y: 80 } },
+  };
+}

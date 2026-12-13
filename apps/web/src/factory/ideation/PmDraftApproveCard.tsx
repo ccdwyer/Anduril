@@ -1,3 +1,5 @@
+import { Checkbox } from "~/components/ui/checkbox";
+import { Button } from "~/components/ui/button";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
@@ -16,11 +18,11 @@ export interface PmDraftApproveCardProps {
   readonly onRequestChanges?: () => void;
 }
 
-/**
- * Port of `sample-app/web/src/cards/ApproveDraftsBody.tsx`: lets the owning PM select which
- * drafted build tickets to approve and freeze criteria for, or approve engineer-notes-only versions.
- */
 export function PmDraftApproveCard(props: PmDraftApproveCardProps) {
+  return <DraftSelection key={JSON.stringify([props.versionNumber, props.drafts])} {...props} />;
+}
+
+function DraftSelection(props: PmDraftApproveCardProps) {
   const gt = useGT();
   const {
     versionNumber,
@@ -35,7 +37,6 @@ export function PmDraftApproveCard(props: PmDraftApproveCardProps) {
   const [skippedIds, setSkippedIds] = useState<ReadonlyArray<string>>([]);
   const selectedIds = drafts.map((d) => d.id).filter((id) => !skippedIds.includes(id));
   const missingSelection = drafts.length > 0 && selectedIds.length === 0;
-
   const toggleDraft = (id: string) => {
     setSkippedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
@@ -52,17 +53,14 @@ export function PmDraftApproveCard(props: PmDraftApproveCardProps) {
         <h3 className="font-semibold text-foreground">
           {gt`Approve drafts (v${{ version: versionNumber }})`}
         </h3>
-        {drafts.length === 0 ? (
-          <p className="text-muted-foreground">
-            {gt`This version has no Build tickets. It has only engineer tasks.`}
-          </p>
-        ) : (
-          <p className="text-muted-foreground">
-            {drafts.length === 1
-              ? gt`1 Build ticket. Clear the box to leave a ticket out.`
-              : gt`${{ count: drafts.length }} Build tickets. Clear the box of a ticket to leave it out.`}
-          </p>
-        )}
+        <p role="status" className="text-muted-foreground [overflow-wrap:anywhere]">
+          {drafts.length === 0
+            ? gt`No build tickets are listed. Review the engineer notes in the thread.`
+            : gt`${{ selected: selectedIds.length }} of ${{ total: drafts.length }} tickets selected`}
+          {skippedIds.length > 0 && <> · {gt`Excluded · ${{ ids: skippedIds.join(", ") }}`}</>}
+        </p>
+        {!isOwner && <p>{gt`Only the owning PM can approve drafts.`}</p>}
+        {hold && <p>{gt`Answer the open questions above before approving.`}</p>}
       </div>
 
       {drafts.length > 0 && (
@@ -75,15 +73,13 @@ export function PmDraftApproveCard(props: PmDraftApproveCardProps) {
                 className="rounded border border-border/80 bg-muted/20 px-2.5 py-1.5"
               >
                 <label className="flex cursor-pointer items-start gap-2">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     data-testid={`draft-checkbox-${draft.id}`}
                     checked={checked}
                     disabled={!isOwner || busy}
-                    onChange={() => toggleDraft(draft.id)}
-                    className="mt-0.5"
+                    onCheckedChange={() => toggleDraft(draft.id)}
                   />
-                  <span className="space-y-0.5">
+                  <span className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
                     <span className="block font-medium text-foreground">
                       <span className="mr-1.5 font-mono text-2xs text-muted-foreground">
                         {draft.id}
@@ -91,10 +87,15 @@ export function PmDraftApproveCard(props: PmDraftApproveCardProps) {
                       {draft.title}
                     </span>
                     {draft.summary && (
-                      <span className="block text-2xs text-muted-foreground">{draft.summary}</span>
+                      <span className="block whitespace-pre-wrap text-muted-foreground">
+                        {draft.summary}
+                      </span>
                     )}
                   </span>
                 </label>
+                {draft.dependsOn?.length ? (
+                  <p className="mt-1 pl-6 text-muted-foreground [overflow-wrap:anywhere]">{gt`Requires · ${{ ids: draft.dependsOn.join(", ") }}`}</p>
+                ) : null}
               </li>
             );
           })}
@@ -108,25 +109,28 @@ export function PmDraftApproveCard(props: PmDraftApproveCardProps) {
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <button
+        <Button
+          size="compact"
           type="button"
           data-testid="approve-drafts-btn"
           disabled={busy || hold || !isOwner || missingSelection}
           onClick={() => void onApproveDrafts(selectedIds, versionNumber)}
-          className="rounded bg-primary px-3 py-1.5 font-medium text-primary-foreground disabled:opacity-50"
         >
-          {gt`Approve & freeze criteria (${{ count: selectedIds.length }})`}
-        </button>
+          {drafts.length === 0
+            ? gt`Approve engineer notes`
+            : gt`Approve selected tickets (${{ count: selectedIds.length }})`}
+        </Button>
         {onRequestChanges && (
-          <button
+          <Button
+            size="compact"
             type="button"
             data-testid="drafts-request-changes-btn"
-            disabled={busy}
+            disabled={busy || !isOwner}
             onClick={onRequestChanges}
-            className="rounded border border-border bg-background px-3 py-1.5 font-medium hover:bg-muted disabled:opacity-50"
+            variant="outline"
           >
             {gt`Request changes`}
-          </button>
+          </Button>
         )}
       </div>
     </section>

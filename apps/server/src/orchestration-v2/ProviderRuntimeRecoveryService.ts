@@ -18,7 +18,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import { isBuilderThread } from "../factory/builder/BuilderSessions.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -173,12 +175,17 @@ const cancelledItem = (
         updatedAt: now,
       };
 
+/** What the person a factory builder asked sees; a person's new start of the step is a priced dispatch. */
+export const BUILDER_QUESTION_LOST =
+  "This question was lost when the server went down, so the factory step ended here. Start the step again from Factory to retry it.";
+
 export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const factoryDatabase = yield* Effect.serviceOption(SqlClient.SqlClient);
   type RecoverySession = ProjectionStore.ProjectionRuntimeRecoveryState["providerSessions"][number];
   /** Shared sessions stop on their first recovered thread; later threads still decide wakes from pre-recovery liveness. */
   const sessionsLiveAtStart = (
@@ -289,6 +296,13 @@ export const make = Effect.gen(function* () {
       const pendingRequests = projection.runtimeRequests.filter(
         (request) => request.status === "pending",
       );
+      // A builder's answer by message would start a turn no factory dispatch priced; its run ends
+      // instead and the factory dispatches the step again.
+      const builder = Option.isSome(factoryDatabase)
+        ? yield* isBuilderThread(projection.thread.id).pipe(
+            Effect.provideService(SqlClient.SqlClient, factoryDatabase.value),
+          )
+        : false;
       const questionItems = new Map(
         (projection.turnItems ?? []).flatMap((item) =>
           item.type === "user_input_request" ? [[item.requestId, item] as const] : [],
@@ -304,7 +318,8 @@ export const make = Effect.gen(function* () {
           item?.nodeId === request.nodeId &&
           item.questions.length > 0 &&
           item.questions.every((question) => question.question.trim().length > 0) &&
-          !isProviderNativeSubagentThread(projection.thread)
+          !isProviderNativeSubagentThread(projection.thread) &&
+          !builder
         );
       });
       const recoveredRequestIds = new Set(questions.map((request) => request.id));
@@ -685,7 +700,10 @@ export const make = Effect.gen(function* () {
             status: trigger === "startup" ? "expired" : "cancelled",
             responseCapability: {
               type: "not_resumable",
-              reason: `The server ${trigger === "startup" ? "restarted" : "shut down"} before this runtime request was resolved.`,
+              reason:
+                builder && request.kind === "user_input"
+                  ? BUILDER_QUESTION_LOST
+                  : `The server ${trigger === "startup" ? "restarted" : "shut down"} before this runtime request was resolved.`,
             },
             resolvedAt: now,
           },

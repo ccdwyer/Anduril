@@ -1,0 +1,665 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Temporary Git checkout, local executable and deterministic receipt hash.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
+import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
+import * as Clock from "effect/Clock";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as SqlClient from "effect/sql/SqlClient";
+import type { DispatchOutboxRecord } from "../execution/ExecutionLedgerStore.ts";
+import {
+  AgentTurnTransportError,
+  type AgentTurnDispatchRequest,
+  type AgentTurnTransportPort,
+} from "../execution/ProviderMeteredDispatcher.ts";
+import * as Jobs from "./JobStore.ts";
+import * as Snapshot from "./Snapshot.ts";
+import * as SnapshotObjects from "./SnapshotObjects.ts";
+import { distributedEventsMigration } from "./EventsMigration.ts";
+import { distributedMigration } from "./Migration.ts";
+import { distributedReasonMigration } from "./ReasonMigration.ts";
+import { reviewMigration } from "./ReviewMigration.ts";
+import { makeReviewTransport } from "./ReviewTransport.ts";
+import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
+
+const route = {
+  projectId: "demo",
+  workerId: "worker",
+  model: "gpt-5.3-codex",
+  capability: "node.build",
+  contentSha256: "a".repeat(64),
+};
+const offer = {
+  workerId: route.workerId,
+  slots: 1,
+  actions: [
+    {
+      projectId: route.projectId,
+      model: route.model,
+      actionId: "review.codex",
+      version: 1,
+      contentSha256: route.contentSha256,
+      capabilities: [route.capability],
+    },
+  ],
+};
+const local: AgentTurnTransportPort["Service"] = {
+  dispatchTurn: () => Effect.die("Unexpected local provider launch"),
+  readAcceptedTurn: () => Effect.die("Unexpected local readback"),
+  findReservation: () => Effect.die("Unexpected local lookup"),
+};
+const db = NodeSqliteClient.layer({ filename: ":memory:" });
+const config = Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({}));
+const exec = NodeUtil.promisify(NodeChildProcess.execFile);
+const fixture = Effect.gen(function* () {
+  yield* distributedMigration;
+  yield* reviewMigration;
+  yield* distributedEventsMigration;
+  yield* distributedReasonMigration;
+  const sql = yield* SqlClient.SqlClient;
+  const workspacePath = yield* Effect.acquireRelease(
+    Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "factory-review-"))),
+    (cwd) => Effect.promise(() => NodeFSP.rm(cwd, { recursive: true, force: true })),
+  );
+  const git = (...args: string[]) =>
+    exec("git", args, {
+      cwd: workspacePath,
+      env: { PATH: process.env.PATH, HOME: workspacePath, GIT_CONFIG_NOSYSTEM: "1" },
+    });
+  const revision = yield* Effect.promise(async () => {
+    await git("init", "--template=", "-q");
+    await git(
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "test",
+    );
+    return (await git("rev-parse", "HEAD")).stdout.trim();
+  });
+  const request: AgentTurnDispatchRequest = {
+    dispatchId: "disp:test",
+    correlationId: "corr",
+    projectId: route.projectId,
+    requestId: "request",
+    nodeId: "node",
+    stepId: "node",
+    attemptId: "attempt",
+    providerFamily: "codex",
+    model: route.model,
+    prompt: "Review this",
+    workspacePath,
+    timeoutMs: 30000,
+    role: "reviewer",
+  };
+  const transport = makeReviewTransport(local, sql, [route]);
+  return { transport, request, revision, sql, workspacePath, git };
+});
+
+it.effect("waits before polling a review when the coordinator clock is ahead of the queue", () =>
+  Effect.gen(function* () {
+    const { transport, request } = yield* fixture;
+    const clock = yield* Clock.Clock;
+    const enqueue = Jobs.enqueueReview;
+    const spy = vi
+      .spyOn(Jobs, "enqueueReview")
+      .mockImplementationOnce((job, input) =>
+        enqueue(job, input).pipe(
+          Effect.map((view) => ({ ...view, createdAtMs: view.createdAtMs - 60_000 })),
+        ),
+      );
+    const status = vi.spyOn(Jobs, "status").mockReturnValueOnce(Effect.succeed(null));
+    try {
+      const waiter = yield* transport
+        .dispatchTurn(request)
+        .pipe(
+          config,
+          Effect.provideService(Clock.Clock, { ...clock, sleep: () => Effect.interrupt }),
+          Effect.forkChild,
+        );
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiter)));
+      assert.lengthOf(spy.mock.calls, 1);
+      assert.lengthOf(status.mock.calls, 0);
+    } finally {
+      spy.mockRestore();
+      status.mockRestore();
+    }
+  }).pipe(Effect.scoped, Effect.provide(db)),
+);
+
+it.live(
+  "recovers an accepted review after disconnection and route removal without launching again",
+  () =>
+    Effect.gen(function* () {
+      const { transport, request, revision, sql } = yield* fixture;
+      yield* transport.preflight!(request);
+      const accepted = yield* Deferred.make<{ threadId: string; turnId: string }>();
+      const dispatch = yield* transport
+        .dispatchTurn({
+          ...request,
+          onAccepted: (threadId, turnId) =>
+            Deferred.succeed(accepted, { threadId, turnId }).pipe(Effect.asVoid),
+        })
+        .pipe(Effect.forkChild);
+      const identity = yield* Deferred.await(accepted).pipe(Effect.timeout("3 seconds"));
+      const { threadId, turnId } = identity;
+      const pending = yield* Jobs.status(turnId);
+      assert.equal(pending?.state, "queued");
+      assert.equal(pending?.job.revision, revision);
+      yield* Fiber.interrupt(dispatch);
+      const recovered = makeReviewTransport(local, sql, []);
+      const record: DispatchOutboxRecord = {
+        ...request,
+        inputDigest: null,
+        debitPending: false,
+        threadId: null,
+        turnId: null,
+        status: "reserved",
+        structuredOutput: null,
+        usage: null,
+        costUsd: null,
+        durationMs: null,
+        pricingSource: "tariff_estimate",
+        settledAtMs: null,
+        errorMessage: null,
+        createdAtMs: 0,
+        updatedAtMs: 0,
+      };
+      assert.deepEqual(yield* recovered.findReservation!(record), identity);
+      yield* Effect.flip(recovered.findReservation!({ ...record, projectId: "other" }));
+      assert.isNull(yield* recovered.readAcceptedTurn!("demo", threadId, turnId));
+      const claim = yield* Jobs.claim(offer);
+      assert.isNotNull(claim);
+      assert.deepEqual(claim.review, { model: request.model, prompt: request.prompt });
+      const review = {
+        text: "Review result",
+        usage: { inputTokens: 10, outputTokens: 8, cachedInputTokens: 2 },
+      };
+      const finished = yield* Jobs.finish(route.workerId, turnId, claim.leaseToken, {
+        ok: true,
+        exitCode: 0,
+        review,
+        outputSha256: NodeCrypto.createHash("sha256").update(review.text).digest("hex"),
+      });
+      yield* Effect.flip(recovered.readAcceptedTurn!("other", threadId, turnId));
+      yield* Effect.flip(recovered.readAcceptedTurn!("demo", threadId, "wrong"));
+      yield* Effect.flip(recovered.dispatchTurn({ ...request, threadId }));
+      const expected = {
+        ...identity,
+        status: "completed",
+        completedAtMs: finished.updatedAtMs,
+        ...review,
+      } as const;
+      assert.deepEqual(yield* recovered.readAcceptedTurn!("demo", threadId, turnId), expected);
+      assert.deepEqual(
+        yield* recovered.readAcceptedTurn!("demo", threadId, turnId, record),
+        expected,
+      );
+      const stale = yield* Effect.forEach(
+        [
+          { dispatchId: "different-dispatch" },
+          { correlationId: "different-run" },
+          { providerInstanceId: "local-provider" },
+        ],
+        (changed) =>
+          recovered.readAcceptedTurn!("demo", threadId, turnId, { ...record, ...changed }).pipe(
+            Effect.exit,
+            Effect.map(Exit.isFailure),
+          ),
+      );
+      assert.deepEqual(stale, [true, true, true]);
+      assert.deepEqual(yield* transport.dispatchTurn(request), expected);
+      yield* Effect.flip(transport.dispatchTurn({ ...request, prompt: "changed" }));
+      assert.lengthOf(yield* Jobs.list("demo"), 1);
+      assert.isNull(yield* Jobs.claim(offer));
+    }).pipe(Effect.scoped, config, Effect.provide(db)),
+);
+
+it.live(
+  "refuses invalid remote requests before queueing and revalidates the workspace at dispatch",
+  () =>
+    Effect.gen(function* () {
+      const { transport, request, workspacePath } = yield* fixture;
+      const pinned = { ...request, providerInstanceId: "local-provider" };
+      const preflight = yield* Effect.exit(transport.preflight!(pinned));
+      const launch = yield* Effect.flip(
+        transport.dispatchTurn({
+          ...pinned,
+          onAccepted: () =>
+            Effect.fail(
+              new AgentTurnTransportError({
+                reason: "provider_error",
+                message: "Unexpected remote acceptance",
+              }),
+            ),
+        }),
+      );
+      assert.isEmpty(yield* Jobs.list("demo"));
+      assert.isTrue(Exit.isFailure(preflight));
+      assert.strictEqual(launch.rejectedBeforeLaunch, "provider_failed");
+      for (const change of [
+        { model: "other" },
+        { providerFamily: "claude" as const },
+        { threadId: "continuation" },
+        { prompt: "a".repeat(32001) },
+        { timeoutMs: 0 },
+        { workspacePath: null },
+      ]) {
+        const input = { ...request, ...change };
+        yield* Effect.flip(transport.preflight!(input));
+        yield* Effect.flip(transport.dispatchTurn(input));
+      }
+      yield* Effect.flip(transport.preflight!(request)).pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY_MEMBER_PROVIDERS: "[]" }),
+        ),
+      );
+      yield* transport.preflight!(request);
+      yield* Effect.promise(() => NodeFSP.writeFile(NodePath.join(workspacePath, "new"), "dirty"));
+      yield* Effect.flip(transport.dispatchTurn(request));
+      assert.isEmpty(yield* Jobs.list("demo"));
+    }).pipe(Effect.scoped, config, Effect.provide(db)),
+);
+
+it.live(
+  "keeps uncertain worker charges open and releases only unclaimed cancellations at zero cost",
+  () =>
+    Effect.gen(function* () {
+      const { transport, request } = yield* fixture;
+      for (const pickup of [false, true]) {
+        const accepted = yield* Deferred.make<{ threadId: string; turnId: string }>();
+        const dispatch = yield* transport
+          .dispatchTurn({
+            ...request,
+            dispatchId: pickup ? "picked" : "unclaimed",
+            onAccepted: (threadId, turnId) =>
+              Deferred.succeed(accepted, { threadId, turnId }).pipe(Effect.asVoid),
+          })
+          .pipe(Effect.forkChild);
+        const { threadId, turnId } = yield* Deferred.await(accepted).pipe(
+          Effect.timeout("3 seconds"),
+        );
+        if (pickup) assert.isNotNull(yield* Jobs.claim(offer));
+        yield* Jobs.cancel(turnId);
+        const read = transport.readAcceptedTurn!("demo", threadId, turnId);
+        if (pickup) {
+          yield* Effect.flip(read);
+          yield* Effect.flip(Fiber.join(dispatch));
+        } else {
+          const result = yield* read;
+          assert.equal(result?.status, "interrupted");
+          assert.equal(result?.usage?.inputTokens, 0);
+          assert.isTrue(result?.usage?.cancelledBeforePickup);
+          assert.deepEqual(yield* Fiber.join(dispatch), result);
+        }
+      }
+    }).pipe(Effect.scoped, config, Effect.provide(db)),
+);
+
+it.live("ends a job the worker never ran, at zero cost, saying why", () =>
+  Effect.gen(function* () {
+    const { transport, request } = yield* fixture;
+    for (const reason of [
+      "snapshot_integrity",
+      "snapshot_too_large",
+      "snapshot_missing",
+    ] as const) {
+      const accepted = yield* Deferred.make<{ threadId: string; turnId: string }>();
+      const dispatch = yield* transport
+        .dispatchTurn({
+          ...request,
+          dispatchId: reason,
+          onAccepted: (threadId, turnId) =>
+            Deferred.succeed(accepted, { threadId, turnId }).pipe(Effect.asVoid),
+        })
+        .pipe(Effect.forkChild);
+      const { threadId, turnId } = yield* Deferred.await(accepted).pipe(
+        Effect.timeout("3 seconds"),
+      );
+      const claim = yield* Jobs.claim(offer);
+      assert.strictEqual(claim?.job.jobId, turnId);
+      yield* Jobs.abandon(offer.workerId, turnId, claim!.leaseToken, reason);
+      const result = yield* transport.readAcceptedTurn!("demo", threadId, turnId);
+      assert.strictEqual(result?.status, "failed");
+      assert.deepEqual(result?.usage, {
+        inputTokens: 0,
+        outputTokens: 0,
+        cachedInputTokens: 0,
+        cancelledBeforePickup: true,
+      });
+      assert.include(result?.errorMessage, `Remote review did not run (${reason})`);
+      assert.include(result?.errorMessage, "Nothing was charged.");
+      assert.deepEqual(yield* Fiber.join(dispatch), result);
+    }
+  }).pipe(Effect.scoped, config, Effect.provide(db)),
+);
+
+it.effect("keeps unrelated steps local without requiring a migrated queue", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const pass = makeReviewTransport(
+      {
+        dispatchTurn: () =>
+          Effect.succeed({ threadId: "local", turnId: "turn", text: "", status: "completed" }),
+      },
+      sql,
+      [route],
+    );
+    const request: AgentTurnDispatchRequest = {
+      dispatchId: "disp:local",
+      correlationId: "correlation",
+      projectId: route.projectId,
+      requestId: "request",
+      nodeId: "node",
+      stepId: "node",
+      attemptId: "attempt",
+      providerFamily: "claude",
+      model: "model",
+      prompt: "hello",
+      role: "builder",
+      timeoutMs: 1000,
+    };
+    yield* pass.preflight!(request);
+    assert.equal((yield* pass.dispatchTurn(request)).threadId, "local");
+    assert.equal(
+      (yield* pass.dispatchTurn({ ...request, role: "reviewer", projectId: "other" })).threadId,
+      "local",
+    );
+  }).pipe(Effect.provide(db)),
+);
+
+it.live(
+  "keeps builder patches out of provider readback and binds private retrieval to the exact dispatch",
+  () =>
+    Effect.gen(function* () {
+      const { sql, request, workspacePath, revision } = yield* fixture;
+      const transport = makeReviewTransport(local, sql, [], [route]);
+      const build = { ...request, role: "builder" };
+      yield* Effect.flip(transport.preflight!({ ...build, model: "wrong" }));
+      yield* Effect.flip(transport.preflight!(build)).pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY_MEMBER_PROVIDERS: "[]" }),
+        ),
+      );
+      yield* transport.preflight!(build);
+      const accepted = yield* Deferred.make<{ threadId: string; turnId: string }>();
+      const dispatch = yield* transport
+        .dispatchTurn({
+          ...build,
+          onAccepted: (threadId, turnId) =>
+            Deferred.succeed(accepted, { threadId, turnId }).pipe(Effect.asVoid),
+        })
+        .pipe(Effect.forkChild);
+      const identity = yield* Deferred.await(accepted).pipe(Effect.timeout("3 seconds"));
+      yield* Fiber.interrupt(dispatch);
+      assert.match(identity.threadId, /^factory-build:/);
+      assert.isNull(yield* Jobs.claim(offer));
+      const claim = yield* Jobs.claim({
+        ...offer,
+        actions: offer.actions.map((action) => ({ ...action, actionId: "build.codex" })),
+      });
+      assert.isNotNull(claim);
+      const recovered = makeReviewTransport(local, sql, []);
+      const record: DispatchOutboxRecord = {
+        ...build,
+        inputDigest: null,
+        debitPending: false,
+        threadId: null,
+        turnId: null,
+        status: "reserved",
+        structuredOutput: null,
+        usage: null,
+        costUsd: null,
+        durationMs: null,
+        pricingSource: "tariff_estimate",
+        settledAtMs: null,
+        errorMessage: null,
+        createdAtMs: 0,
+        updatedAtMs: 0,
+      };
+      assert.deepEqual(yield* recovered.findReservation!(record), identity);
+      const review = {
+        text: "Built",
+        usage: { inputTokens: 6, outputTokens: 4, cachedInputTokens: 2 },
+        patch:
+          "diff --git a/change b/change\nnew file mode 100644\n--- /dev/null\n+++ b/change\n@@ -0,0 +1 @@\n+new\n",
+      };
+      const receipt = { ...build, ...identity, text: review.text };
+      yield* Effect.flip(recovered.loadBuilderPatch!(receipt));
+      const finished = yield* Jobs.finish(route.workerId, identity.turnId, claim.leaseToken, {
+        ok: true,
+        exitCode: 0,
+        review,
+        outputSha256: NodeCrypto.createHash("sha256").update(review.text).digest("hex"),
+      });
+      const read = yield* recovered.readAcceptedTurn!(
+        build.projectId,
+        identity.threadId,
+        identity.turnId,
+        record,
+      );
+      assert.deepEqual(read, {
+        ...identity,
+        status: "completed",
+        completedAtMs: finished.updatedAtMs,
+        text: review.text,
+        usage: review.usage,
+      });
+      assert.deepEqual(yield* recovered.loadBuilderPatch!(receipt), {
+        revision,
+        patch: review.patch,
+      });
+      for (const field of [
+        "dispatchId",
+        "threadId",
+        "turnId",
+        "projectId",
+        "requestId",
+        "correlationId",
+        "text",
+      ]) {
+        yield* Effect.flip(recovered.loadBuilderPatch!({ ...receipt, [field]: "other" }));
+      }
+      yield* Effect.flip(recovered.dispatchTurn({ ...build, threadId: identity.threadId }));
+      assert.deepEqual(yield* Effect.promise(() => NodeFSP.readdir(workspacePath)), [".git"]);
+    }).pipe(Effect.scoped, config, Effect.provide(db)),
+);
+
+it.live("refuses a clean checkout that advances after builder preflight", () =>
+  Effect.gen(function* () {
+    const { sql, request, git } = yield* fixture;
+    const transport = makeReviewTransport(
+      local,
+      sql,
+      [],
+      [{ ...route, syncFromCoordinator: true }],
+    );
+    const build = { ...request, role: "builder", preparationKey: {} };
+    const revoked = Effect.fail(
+      new AgentTurnTransportError({
+        reason: "invalid_input",
+        message: "revoked",
+        rejectedBeforeLaunch: "workspace_not_leased",
+      }),
+    );
+    yield* Effect.flip(
+      transport.dispatchTurn({ ...build, verifyLaunch: revoked, onAccepted: () => revoked }),
+    );
+    assert.isEmpty(yield* Jobs.list(route.projectId));
+    let leased = true;
+    const upload = vi.spyOn(SnapshotObjects, "uploadSnapshot").mockImplementationOnce(() =>
+      Effect.sync(() => {
+        leased = false;
+        return null;
+      }),
+    );
+    try {
+      const verifyLaunch = Effect.suspend(() => (leased ? Effect.void : revoked));
+      const rejected = yield* Effect.flip(
+        transport.dispatchTurn({ ...build, verifyLaunch, onAccepted: () => revoked }),
+      );
+      assert.strictEqual(upload.mock.calls.length, 1);
+      assert.isEmpty(yield* Jobs.list(route.projectId));
+      assert.strictEqual(rejected.rejectedBeforeLaunch, "workspace_not_leased");
+    } finally {
+      upload.mockRestore();
+    }
+    yield* transport.preflight!(build);
+    yield* Effect.promise(() =>
+      git(
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "new revision",
+      ),
+    );
+    const refused = yield* Effect.flip(transport.dispatchTurn({ ...build }));
+    assert.include(refused.message, "changed after");
+    assert.isEmpty(yield* Jobs.list(route.projectId));
+    assert.strictEqual(refused.rejectedBeforeLaunch, "provider_failed");
+  }).pipe(Effect.scoped, config, Effect.provide(db)),
+);
+
+it.live.each(["draining", "revoked", "active"] as const)(
+  "says why a pinned agent turn never started when its worker is %s",
+  (status) =>
+    Effect.gen(function* () {
+      const { request, sql } = yield* fixture;
+      yield* runFleetMigrations();
+      yield* sql`INSERT INTO factory_fleet_workers (
+        worker_id, host_name, os, labels_json, allowed_project_ids_json, capabilities_json,
+        interactive_slots_total, headless_slots_total, status, isolation_mode, enrolled_at_ms
+      ) VALUES ('worker', 'mac-1.local', 'macos', '{"dispatch":"distributed"}', '["demo"]',
+        '["node.build"]', 0, 1, ${status}, 'one_worker_per_project', 1)`;
+      // The queue and the state database are the same here; production passes both.
+      const transport = makeReviewTransport(local, sql, [route], [], sql);
+      const enqueue = Jobs.enqueueReview;
+      const spy = vi
+        .spyOn(Jobs, "enqueueReview")
+        // The fixture's request carries no launch check.
+        .mockImplementationOnce((job, input, snapshot) =>
+          enqueue(job, input, snapshot).pipe(
+            Effect.tap(() => sql`UPDATE factory_distributed_jobs SET deadline_ms = 1`),
+          ),
+        );
+      try {
+        const result = yield* transport.dispatchTurn(request).pipe(config);
+        assert.strictEqual(result.status, "interrupted");
+        assert.strictEqual(
+          result.errorMessage,
+          {
+            draining:
+              "Remote review did not start: its worker mac-1.local is paused. Resume it in Connections → Workers, then start again. Nothing was charged.",
+            revoked:
+              "Remote review did not start: its worker mac-1.local was removed. Add a worker for this project and set T3CODE_FACTORY_REMOTE_REVIEWS to it on the server, then start again. Nothing was charged.",
+            active:
+              "Remote review did not start: its worker mac-1.local did not take it in time. Check that the worker is running, then start again. Nothing was charged.",
+          }[status],
+        );
+      } finally {
+        spy.mockRestore();
+      }
+    }).pipe(Effect.scoped, Effect.provide(db)),
+);
+
+it.live(
+  "reads back a queued remote turn after Git packs the same revision into different bytes",
+  () =>
+    Effect.gen(function* () {
+      const { request, sql } = yield* fixture;
+      const transport = makeReviewTransport(local, sql, [{ ...route, syncFromCoordinator: true }]);
+      let packs = 0;
+      const pack = vi
+        .spyOn(Snapshot, "packRevision")
+        .mockImplementation(() => Effect.sync(() => new Uint8Array([++packs])));
+      try {
+        const accepted = yield* Deferred.make<string>();
+        const first = yield* transport
+          .dispatchTurn({
+            ...request,
+            onAccepted: (_thread, turnId) => Deferred.succeed(accepted, turnId).pipe(Effect.asVoid),
+          })
+          .pipe(config, Effect.forkChild);
+        const turnId = yield* Deferred.await(accepted).pipe(Effect.timeout("3 seconds"));
+        yield* Fiber.interrupt(first);
+        const replayed = yield* Deferred.make<void>();
+        const replay = yield* transport
+          .dispatchTurn({
+            ...request,
+            onAccepted: () => Deferred.succeed(replayed, undefined).pipe(Effect.asVoid),
+          })
+          .pipe(config, Effect.forkChild);
+        yield* Deferred.await(replayed);
+        yield* Jobs.cancel(turnId);
+        const result = yield* Fiber.join(replay);
+        assert.strictEqual(result.status, "interrupted");
+        assert.lengthOf(yield* Jobs.list("demo"), 1);
+        // A replay with a different prompt is a different request and is still refused.
+        const changed = yield* Effect.flip(
+          transport.dispatchTurn({ ...request, prompt: "Review something else" }).pipe(config),
+        );
+        assert.strictEqual(changed.message, "Remote agent outcome requires reconciliation.");
+      } finally {
+        pack.mockRestore();
+      }
+    }).pipe(Effect.scoped, Effect.provide(db)),
+);
+
+it.live.each(["revoked", "active"] as const)(
+  "says what to do when a running agent turn's worker is removed (%s)",
+  (status) =>
+    Effect.gen(function* () {
+      const { request, sql } = yield* fixture;
+      yield* runFleetMigrations();
+      yield* sql`INSERT INTO factory_fleet_workers (
+        worker_id, host_name, os, labels_json, allowed_project_ids_json, capabilities_json,
+        interactive_slots_total, headless_slots_total, status, isolation_mode, enrolled_at_ms
+      ) VALUES ('worker', 'mac-1.local', 'macos', '{"dispatch":"distributed"}', '["demo"]',
+        '["node.build"]', 0, 1, ${status}, 'one_worker_per_project', 1)`;
+      const transport = makeReviewTransport(local, sql, [route], [], sql);
+      const enqueue = Jobs.enqueueReview;
+      // The worker picked the turn up, then it was removed (or lost) while it ran.
+      const spy = vi
+        .spyOn(Jobs, "enqueueReview")
+        .mockImplementationOnce((job, input, snapshot) =>
+          enqueue(job, input, snapshot).pipe(
+            Effect.tap(
+              () =>
+                sql`UPDATE factory_distributed_jobs SET state = 'indeterminate', worker_id = 'worker'`,
+            ),
+          ),
+        );
+      try {
+        const failure = yield* Effect.flip(transport.dispatchTurn(request).pipe(config));
+        if (status === "revoked") {
+          assert.strictEqual(
+            failure.unresolvedReason,
+            "Remote review stopped: its worker mac-1.local was removed while the turn was running, so Factory cannot tell what the turn used. A project owner can settle it at its estimated cost in the Run explorer (Settle unresolved turn), then start again.",
+          );
+        } else {
+          assert.isUndefined(failure.unresolvedReason);
+          assert.strictEqual(failure.message, "Remote agent outcome requires reconciliation.");
+        }
+      } finally {
+        spy.mockRestore();
+      }
+    }).pipe(Effect.scoped, Effect.provide(db)),
+);

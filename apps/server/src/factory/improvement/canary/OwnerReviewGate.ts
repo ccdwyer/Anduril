@@ -246,7 +246,23 @@ export const makeOwnerReviewGateService = Effect.fn("OwnerReviewGate.make")(func
       `${input.proposalId}:${input.evalId}:${decidedAtMs}:${decisionSeq}:${NodeCrypto.randomUUID()}`,
     ).slice(0, 16)}`;
 
-    yield* sql`
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* assertOwnerAuthority(input.projectId, input.ownerId);
+          const latest = yield* offlineEval.getLatestReportForProposal(input.proposalId);
+          if (
+            Option.isNone(latest) ||
+            latest.value.evalId !== input.evalId ||
+            latest.value.splitManifestId !== proposal.splitManifestId
+          ) {
+            return yield* new FactoryImprovementError({
+              reason: "eval_not_passed",
+              projectId: input.projectId,
+              message: "The evaluation changed. Review the latest report before deciding.",
+            });
+          }
+          yield* sql`
       INSERT INTO factory_proposal_owner_decisions (
         decision_id, project_id, proposal_id, eval_id, owner_id,
         decision, allowed_scope, rationale, decided_at_ms
@@ -254,7 +270,10 @@ export const makeOwnerReviewGateService = Effect.fn("OwnerReviewGate.make")(func
         ${decisionId}, ${input.projectId}, ${input.proposalId}, ${input.evalId},
         ${input.ownerId}, ${input.decision}, ${input.allowedScope}, ${rationale}, ${decidedAtMs}
       )
-    `.pipe(Effect.mapError(mapStoreError("Persist owner proposal decision", input.projectId)));
+    `;
+        }),
+      )
+      .pipe(Effect.mapError(mapStoreError("Persist owner proposal decision", input.projectId)));
 
     const auditLogOpt = Option.orElse(
       yield* Effect.serviceOption(AuditLogPort),

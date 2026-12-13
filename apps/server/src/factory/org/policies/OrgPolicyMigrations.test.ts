@@ -14,7 +14,7 @@ const SHA_A = "a".repeat(64);
 
 describe("OrgPolicyMigrations", () => {
   it.effect(
-    "applies all 3 org policy/credential/budget migrations cleanly and stays read-only under query_only",
+    "applies all org policy/credential/budget migrations cleanly and stays read-only under query_only",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -25,6 +25,7 @@ describe("OrgPolicyMigrations", () => {
           [1, "OrgRolePolicies"],
           [2, "OrgCredentials"],
           [3, "OrgBudgetsAndOutcomes"],
+          [4, "OpenPr"],
         ]);
         assert.isFalse(yield* hasPendingOrgPolicyMigrations());
 
@@ -43,6 +44,17 @@ describe("OrgPolicyMigrations", () => {
           ["developer", "gate_approver", "operator", "owner", "pm", "workflow_admin"],
         );
         assert.isTrue(seededRoles.every((row) => row.project_scoped === 1));
+
+        yield* sql`DELETE FROM factory_org_policy_sql_migrations WHERE migration_id=4`;
+        yield* sql`UPDATE factory_org_role_policies SET allowed_actions_json='["read_request"]' WHERE role='developer'`;
+        yield* sql`INSERT INTO factory_org_project_policy_overrides VALUES ('existing','developer','["read_request"]','owner',1)`;
+        assert.deepStrictEqual(yield* runOrgPolicyMigrations(), [[4, "OpenPr"]]);
+        const [updated] =
+          yield* sql`SELECT allowed_actions_json FROM factory_org_role_policies WHERE role='developer'`;
+        const [custom] =
+          yield* sql`SELECT allowed_actions_json FROM factory_org_project_policy_overrides WHERE project_id='existing'`;
+        assert.strictEqual(updated?.allowed_actions_json, '["read_request","open_pr"]');
+        assert.strictEqual(custom?.allowed_actions_json, '["read_request"]');
 
         // Credential table contains metadata/hashes only — never a plaintext secret column.
         const credCols = yield* sql<{ readonly name: string }>`

@@ -5,8 +5,10 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
+import { Button } from "../../components/ui/button";
 import { useLiveRegion } from "../../hooks/useLiveRegion";
 import {
+  formatDateTimeTimestamp,
   formatElapsedDurationLabel,
   formatRelativeElapsed,
   formatShortTimestamp,
@@ -22,7 +24,19 @@ export interface FactoryActivityPanelViewProps {
   readonly data: FactoryActivityClientState | null;
   readonly now: number;
   readonly offline?: boolean;
+  readonly failed?: boolean;
+  readonly retrying?: boolean;
+  /** The server refused the stream: never had access, or lost it after seeing activity. */
+  readonly refused?: boolean;
+  readonly onRetry?: () => void;
   readonly timestampFormat?: TimestampFormat;
+  /** Open decisions behind "Needs you" that the viewer cannot make, and who makes them. */
+  readonly decidedBy?: {
+    readonly keys: readonly string[];
+    readonly describe: (detail: string) => string;
+    /** The viewer is also allowed to make the decision shown. */
+    readonly alsoYou?: boolean;
+  };
 }
 
 /**
@@ -35,44 +49,96 @@ export function FactoryActivityPanelView({
   data,
   now,
   offline = false,
+  failed = false,
+  retrying = false,
+  refused = false,
+  onRetry,
   timestampFormat = "locale",
+  decidedBy,
 }: FactoryActivityPanelViewProps) {
   const gt = useGT();
   const messages = useMessages();
-  const { regionRef, announce } = useLiveRegion();
+  const { regionRef, announce, clear } = useLiveRegion();
   // The frame held at disconnect stays frozen until a newer one arrives. The marker is set once
   // per disconnect, because the reconnect snapshot can land before the phase reads connected.
-  const [heldFrameAt, setHeldFrameAt] = useState<number | null>(null);
-  if (data !== null) {
-    if (offline && heldFrameAt === null) setHeldFrameAt(data.receivedAt);
-    if (!offline && heldFrameAt !== null && data.receivedAt !== heldFrameAt) setHeldFrameAt(null);
-  }
-  const frozen = offline || (data !== null && data.receivedAt === heldFrameAt);
-  const view =
+  const [heldFrame, setHeldFrame] = useState<FactoryActivityClientState | null>(null);
+  const disconnected = offline || failed;
+  if (disconnected && heldFrame === null && data !== null) setHeldFrame(data);
+  if (!disconnected && heldFrame !== null && data !== heldFrame) setHeldFrame(null);
+  const frozen = disconnected || (data !== null && data === heldFrame);
+  const connectionLine = offline
+    ? gt`You are offline`
+    : refused
+      ? data === null
+        ? gt`You do not have access to this request`
+        : gt`You no longer have access to this request`
+      : failed && !retrying
+        ? gt`Live updates unavailable`
+        : frozen
+          ? gt`Waiting for a fresh update`
+          : null;
+  const full =
     data === null || data.projection.cursor === 0 ? null : activityPanelView(data, now, frozen);
+  const theirs = decidedBy?.keys.filter((key) => data?.projection.needsYou[key] !== undefined);
+  const view =
+    data && full?.state === "needs_you" && theirs?.length
+      ? activityPanelView(
+          {
+            ...data,
+            projection: {
+              ...data.projection,
+              needsYou: Object.fromEntries(
+                Object.entries(data.projection.needsYou).filter(([key]) => !theirs.includes(key)),
+              ),
+            },
+          },
+          now,
+          frozen,
+        )
+      : full;
+  const elsewhere =
+    decidedBy && theirs?.[0] && full?.state === "needs_you" && view?.state !== "needs_you"
+      ? decidedBy.describe(data?.projection.needsYou[theirs[0]] ?? "")
+      : null;
+  const stateText = (shown: FactoryActivityView) => elsewhere ?? stateLabel(shown, gt);
+  const nextText = (shown: FactoryActivityView) =>
+    elsewhere
+      ? decidedBy?.alsoYou
+        ? gt`Next: you can also decide`
+        : gt`Next: nothing is needed from you`
+      : nextActorLabel(shown, gt);
   const modeLine =
     view?.controlMode === "freeze"
       ? gt`Factory frozen: no new work starts`
       : view?.controlMode === "drain"
         ? gt`Factory draining: no new requests start`
         : null;
-  // Spoken text carries no durations, so it changes only with the state, mode or connection.
-  const spoken =
-    view === null
-      ? null
-      : [
-          offline ? gt`You are offline` : null,
-          modeLine,
-          stateLabel(view, gt),
-          nextActorLabel(view, gt),
-        ]
-          .filter((part) => part !== null)
-          .join(". ");
+  const visible = view !== null || (failed && !offline);
+  const spoken = !visible
+    ? null
+    : (connectionLine ??
+      (view === null
+        ? null
+        : [
+            modeLine,
+            stateText(view),
+            nextText(view),
+            view.stopFailures?.length ? gt`Stop failed. Check the runner before retrying.` : null,
+            view.corrections?.some((item) => item.phase === "waiting_on_tool")
+              ? gt`Correction waiting for a tool`
+              : null,
+            view.corrections?.some((item) => item.phase === "delivered")
+              ? gt`Correction delivered, not yet acted on`
+              : null,
+          ]
+            .filter((part) => part !== null)
+            .join(". ")));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the state to the aria-live region after commit
   useEffect(() => {
     if (spoken !== null) announce(spoken);
-  }, [spoken, announce]);
+    return clear;
+  }, [spoken, announce, clear]);
 
   const waitDuration =
     view !== null && view.waitingForMs !== undefined && view.state !== "contact_lost"
@@ -82,45 +148,68 @@ export function FactoryActivityPanelView({
   return (
     <>
       {/* Mounted before any activity, and no role="status": Orca 50 drops its updates in Chromium. */}
-      <div ref={regionRef} aria-live="polite" className="sr-only" />
-      {data === null || view === null ? null : (
+      <div ref={regionRef} aria-live="polite" aria-atomic="true" className="sr-only" />
+      {!visible ? null : (
         <section
           // R3 (Fable, 16:59 UTC): the highest event sequence this render shows, for the display
           // latency harness. A number only.
-          data-factory-rendered-seq={data.projection.cursor}
+          data-factory-rendered-seq={data?.projection.cursor}
           data-testid="factory-activity-panel"
           aria-label={gt`Live progress`}
-          className="mb-2 rounded-lg border border-border bg-background p-3 text-xs"
+          className="mb-2 rounded-lg border border-border bg-background p-3 text-xs wrap-anywhere"
         >
-          {offline ? (
-            <p className="mb-2 font-medium text-warning">
-              {gt`You are offline`}{" "}
-              <span className="font-normal text-muted-foreground">
-                <T>Showing the last update received before the connection dropped.</T>
-              </span>
-            </p>
-          ) : null}
-          {modeLine === null ? null : <p className="mb-2 font-medium text-warning">{modeLine}</p>}
-          <p data-testid="factory-activity-state" className="font-medium">
-            {stateLabel(view, gt)}
-            {waitDuration === null ? null : (
-              <span className="font-normal text-muted-foreground">
-                {" ("}
-                <span data-testid="factory-activity-wait-duration">{waitDuration}</span>
-                {")"}
-              </span>
-            )}
-          </p>
-          <CheckInGap view={view} now={now} />
-          <NextActorCue view={view} />
-          <Corrections view={view} now={now} />
-          <StopFailures view={view} />
-          <LastAction
-            view={view}
-            serverOffsetMs={data.serverOffsetMs}
-            timestampFormat={timestampFormat}
-          />
-          <RecentActions data={data} />
+          {connectionLine === null ? null : (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-medium text-foreground">{connectionLine}</p>
+              {!offline && !refused && onRetry !== undefined ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="compact"
+                  disabled={retrying}
+                  onClick={onRetry}
+                >
+                  <T>Retry live updates</T>
+                </Button>
+              ) : null}
+            </div>
+          )}
+          {view === null || data === null ? null : frozen ? (
+            <>
+              <p className="mt-2 text-muted-foreground">
+                {gt`Last update received ${{ time: formatDateTimeTimestamp(new Date(data.receivedAt).toISOString(), timestampFormat) }}`}
+              </p>
+              {view.lastAction === undefined ? null : (
+                <p className="mt-1 font-medium">{gt`Last recorded action: ${{ label: view.lastAction }}`}</p>
+              )}
+            </>
+          ) : (
+            <>
+              {modeLine === null ? null : (
+                <p className="mb-2 font-medium text-warning">{modeLine}</p>
+              )}
+              <p data-testid="factory-activity-state" className="font-medium">
+                {stateText(view)}
+                {waitDuration === null ? null : (
+                  <span className="font-normal text-muted-foreground">
+                    {" ("}
+                    <span data-testid="factory-activity-wait-duration">{waitDuration}</span>
+                    {")"}
+                  </span>
+                )}
+              </p>
+              <CheckInGap view={view} now={now} />
+              <NextActorCue view={view} label={nextText(view)} quiet={elsewhere !== null} />
+              <Corrections view={view} now={now} />
+              <StopFailures view={view} />
+              <LastAction
+                view={view}
+                serverOffsetMs={data.serverOffsetMs}
+                timestampFormat={timestampFormat}
+              />
+            </>
+          )}
+          {view !== null && data !== null ? <RecentActions data={data} /> : null}
         </section>
       )}
     </>
@@ -140,10 +229,10 @@ function stateLabel(view: FactoryActivityView, gt: Translate): string {
     case "waiting_on":
       return gt`Waiting on ${{ detail }}`;
     case "waiting_unknown":
-      return gt`Waiting, reason unknown`;
+      return gt`No recent action reported`;
     case "longer_than_usual":
       return detail === ""
-        ? gt`Longer than usual`
+        ? gt`Longer than usual without a reported action`
         : gt`Longer than usual: waiting on ${{ detail }}`;
     case "appears_stuck":
       return gt`Appears stuck: ${{ detail }}`;
@@ -154,34 +243,48 @@ function stateLabel(view: FactoryActivityView, gt: Translate): string {
     case "blocked":
       return gt`Blocked: ${{ detail }}`;
     case "idle":
-      return gt`Idle`;
+      return gt`Idle · No active turn or wait reported`;
     case "paused":
       return gt`Paused: the factory is frozen`;
   }
 }
 
 function nextActorLabel(view: FactoryActivityView, gt: Translate): string {
+  if (view.state === "paused") return gt`Next: wait for an operator to resume the factory`;
+  if (view.state === "needs_you") return gt`Next: review the pending request and respond`;
+  if (view.state === "blocked") return gt`Next: resolve the blocker or ask an operator for help`;
+  if (view.state === "appears_stuck")
+    return gt`Next: check the latest output before stopping or escalating`;
   switch (view.nextActor) {
     case "pm_or_operator":
       return gt`Next: PM/operator, intervene (check runner, stop, or escalate)`;
     case "builder":
       return gt`Next: builder, no intervention needed`;
     case "none":
-      return gt`Next: none, no intervention needed`;
+      return gt`Check the request for its outcome`;
   }
 }
 
 /** R17 G3: makes clear at a glance who acts next and whether PM/operator intervention is needed. */
-function NextActorCue({ view }: { readonly view: FactoryActivityView }) {
-  const gt = useGT();
+function NextActorCue({
+  view,
+  label,
+  quiet,
+}: {
+  readonly view: FactoryActivityView;
+  readonly label: string;
+  readonly quiet: boolean;
+}) {
   return (
     <p
       data-testid="factory-activity-next-actor"
       className={
-        view.interventionNeeded ? "mt-1 font-medium text-warning" : "mt-1 text-muted-foreground"
+        view.interventionNeeded && !quiet
+          ? "mt-1 font-medium text-warning"
+          : "mt-1 text-muted-foreground"
       }
     >
-      {nextActorLabel(view, gt)}
+      {label}
     </p>
   );
 }

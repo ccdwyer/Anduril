@@ -574,9 +574,39 @@ describe("C2-5 & C2-7 Sentry Intake Plugin", () => {
       }),
   );
 
+  it("resets pagination and watermarks when the configured project changes", async () => {
+    const requests: string[] = [];
+    const plugin = createSentryIntakePlugin({
+      fetch: async (input) => {
+        requests.push(String(input));
+        return jsonResponse([{ id: "123", lastSeen: "2026-12-08T10:00:00Z" }], {
+          link: '<https://sentry.io/api/0/projects/studio/old/issues/?cursor=older>; rel="next"; results="true"; cursor="older"',
+        });
+      },
+    });
+    const poll = (project: string, cursorToken: string | null) =>
+      plugin.poll!({
+        installationId: "inst",
+        projectId: PROJECT_ID,
+        cursorToken,
+        maxItems: 10,
+        nowMs: BASE_NOW_MS,
+        config: { organizationSlug: "studio", projectSlug: project },
+        secrets: { SENTRY_AUTH_TOKEN: SENTRY_FIXTURE_AUTH_TOKEN },
+      });
+    const first = await poll("old", null);
+    assert.isTrue(first.hasMore);
+    const next = await poll("new", first.nextCursorToken);
+    assert.include(requests[1]!, "/new/");
+    assert.notInclude(requests[1]!, "older");
+    assert.isFalse(next.hasMore);
+  });
+
   it("R2-S2-04, R2-S2-14, R2-S2-20: blocks private/loopback apiBaseUrl, caps response size at 4 MiB, passes redirect:error + timeout signal, and generates distinct keys for 2nd+ regressions", async () => {
     // 1. SSRF host blocks
     for (const blockedUrl of [
+      "https://vendor.test/api?token=injected",
+      "https://vendor.test/api#fragment",
       "https://localhost/api/0",
       "https://127.0.0.1/api/0",
       "https://169.254.169.254/latest",

@@ -10,6 +10,8 @@ import {
   type FactoryIntakeSubmitManualPushResult,
   type FactoryIntakeTriggerPollNowInput,
   type FactoryIntakeTriggerPollNowResult,
+  type FactoryIntakeRestartWorkItemInput,
+  type FactoryIntakeRestartWorkItemResult,
   FactoryWorkflowCompError,
   type FactoryWorkflowsCancelNodeInput,
   type FactoryWorkflowsCancelNodeResult,
@@ -51,6 +53,10 @@ export class C2RpcGateway extends Context.Service<
       input: FactoryIntakeTriggerPollNowInput,
       session: C2RpcSession,
     ) => Effect.Effect<FactoryIntakeTriggerPollNowResult, FactoryIntakeError>;
+    readonly restartWorkItem: (
+      input: FactoryIntakeRestartWorkItemInput,
+      session: C2RpcSession,
+    ) => Effect.Effect<FactoryIntakeRestartWorkItemResult, FactoryIntakeError>;
 
     readonly getCompositionTree: (
       input: FactoryWorkflowsGetCompositionTreeInput,
@@ -161,6 +167,9 @@ export const layerRpcStub = Layer.succeed(
     ),
     triggerPollNow: Effect.fn("C2RpcGateway.triggerPollNow")(() =>
       unimplementedIntake("factory.intake.triggerPollNow"),
+    ),
+    restartWorkItem: Effect.fn("C2RpcGateway.restartWorkItem")(() =>
+      unimplementedIntake("factory.intake.restartWorkItem"),
     ),
     getCompositionTree: Effect.fn("C2RpcGateway.getCompositionTree")(() =>
       unimplementedWorkflowComp("factory.workflows.getCompositionTree"),

@@ -28,7 +28,14 @@ import {
   stopOutcome,
 } from "./steeringConnection";
 import { resendUnsentSteering } from "./steeringDispatch";
-import { claimSteeringResend, enqueueSteeringSend, settleSteeringSend } from "./steeringOutbox";
+import {
+  beginSteeringWithdrawal,
+  claimSteeringResend,
+  endSteeringWithdrawal,
+  enqueueSteeringSend,
+  parkSteeringSends,
+  settleSteeringSend,
+} from "./steeringOutbox";
 import { steeringOutboxKey, useSteeringOutboxStore } from "./steeringOutboxStore";
 import { loadPendingSends, syncPendingSends } from "./steeringSendStorage";
 
@@ -331,6 +338,23 @@ describe("Sends with no receipt (S4)", () => {
       }),
     );
     expect(loadPendingSends(legacy)[key]?.[0]).not.toHaveProperty("withdrawing");
+  });
+
+  it("keeps an unanswered withdrawal visible across reloads without locking the correction", () => {
+    const storage = memoryStorage();
+    const claimed = claimSteeringResend(pending(commandId), commandId).outbox;
+    const lost = settleSteeringSend(claimed, commandId, { type: "unknown" });
+    const parked = parkSteeringSends(lost, new Map([[stepId, CommandId.make("stop")]]));
+    syncPendingSends(storage, {}, { [key]: parked });
+    const trying = beginSteeringWithdrawal(parked, commandId, 1);
+    syncPendingSends(storage, { [key]: parked }, { [key]: trying });
+    const interrupted = loadPendingSends(storage)[key]?.[0];
+    const timedOut = endSteeringWithdrawal(trying, commandId, 1, true);
+    syncPendingSends(storage, { [key]: trying }, { [key]: timedOut });
+    for (const copy of [interrupted, loadPendingSends(storage)[key]?.[0]]) {
+      expect(copy).toMatchObject({ transport: "parked", withdrawUnconfirmed: true });
+      expect(copy).not.toHaveProperty("withdrawing");
+    }
   });
 
   // Sol W3: one tab's change never erases another tab's Send.

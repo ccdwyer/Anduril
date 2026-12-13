@@ -22,6 +22,7 @@ export interface FakeCoordinatorState {
   /** The latest turn, open or ended; defaults to `turnEpoch` (open turn) or 1. */
   latestTurnEpoch?: number | null;
   owner?: SteeringAuthorId | null;
+  otherOwner?: SteeringAuthorId;
   pm?: SteeringAuthorId | null;
   /** Defaults to an open turn with epoch 1; "fail" makes the lookup fail. */
   turnEpoch?: number | null | "fail";
@@ -90,6 +91,8 @@ export const layer = (state: FakeCoordinatorState, initialRevision = 0) =>
             return hook ?? Effect.void;
           }).pipe(Effect.andThen(Effect.sync(() => state.steps?.[stepId] ?? state.step))),
         projectOwner: () => Effect.sync(() => state.owner ?? null),
+        isProjectOwner: (_, actor) =>
+          Effect.sync(() => state.owner === actor || state.otherOwner === actor),
         requestPm: () => Effect.sync(() => state.pm ?? null),
         attemptOfRun: (runId) => Effect.sync(() => state.runAttempts?.[runId] ?? null),
         latestTurnEpoch: () =>

@@ -1,12 +1,13 @@
-import type {
+import {
   FactoryEventKind,
   FactoryEventPayload,
-  FactoryWaitClass,
-  OrchestrationV2StoredEvent,
-  OrchestrationV2TurnItem,
+  type FactoryWaitClass,
+  type OrchestrationV2StoredEvent,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { FACTORY_WAIT_THRESHOLDS } from "@t3tools/shared/factoryActivity";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 
 /**
  * B1-2: upstream orchestration events → factory operations. Pure, so fixtures can check that
@@ -14,53 +15,63 @@ import * as DateTime from "effect/DateTime";
  * sanitized summaries, and an unmapped event keeps only its type and size.
  */
 
-export type FactoryMapOp =
-  | {
-      readonly op: "place_thread";
-      readonly threadId: string;
-      /** The thread whose request this one joins: itself, or a subagent's root. */
-      readonly requestThreadId: string;
-      /** A workflow step joins its workflow run's request instead. */
-      readonly workflowRunId: string | null;
-      readonly parentThreadId: string | null;
-      readonly label: string;
-      readonly projectId?: string;
-    }
-  | {
-      readonly op: "attempt";
-      readonly threadId: string;
-      readonly attemptId: string;
-      readonly runId: string;
-      /** A queued attempt waits behind the running turn; only a running one takes the lease. */
-      readonly phase: "queued" | "running" | "ended";
-    }
-  | { readonly op: "session_attached"; readonly threadId: string; readonly sessionId: string }
-  | {
-      readonly op: "turn";
-      readonly threadId: string;
-      readonly attemptId: string;
-      readonly nativeTurnRef: string;
-      readonly phase: "started" | "ended";
-      readonly label: string;
-      readonly observedAt: number;
-    }
-  | {
-      readonly op: "event";
-      readonly threadId: string;
-      /** The upstream provider turn the event belongs to, when it names one. */
-      readonly nativeTurnRef: string | null;
-      /** Status-transition key: the event is emitted only when this item's status changes. */
-      readonly itemKey: { readonly itemId: string; readonly status: string } | null;
-      readonly kind: FactoryEventKind;
-      readonly label: string;
-      readonly payload: FactoryEventPayload;
-      readonly observedAt: number;
-      /**
-       * A command wait's trimmed text, which the ingestor turns into the request-keyed command key
-       * (Fable 15:55). It never reaches an event.
-       */
-      readonly command?: string;
-    };
+const turn = {
+  op: Schema.Literal("turn"),
+  threadId: Schema.String,
+  attemptId: Schema.String,
+  nativeTurnRef: Schema.String,
+  label: Schema.String,
+  observedAt: Schema.Number,
+};
+
+// Upstream events expire. Quarantine retains only the same sanitized operations
+// that would have reached the coordinator, never the original command or payload.
+const storedOp = Schema.Union([
+  Schema.Struct({
+    op: Schema.Literal("place_thread"),
+    threadId: Schema.String,
+    requestThreadId: Schema.String,
+    workflowRunId: Schema.NullOr(Schema.String),
+    parentThreadId: Schema.NullOr(Schema.String),
+    label: Schema.String,
+    projectId: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("attempt"),
+    threadId: Schema.String,
+    attemptId: Schema.String,
+    runId: Schema.String,
+    phase: Schema.Literals(["queued", "running", "ended"]),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("session_attached"),
+    threadId: Schema.String,
+    sessionId: Schema.String,
+  }),
+  Schema.Struct({ ...turn, phase: Schema.Literal("started") }),
+  Schema.Struct({
+    ...turn,
+    phase: Schema.Literal("ended"),
+    reason: Schema.Literals(["completed", "failed", "interrupted"]),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("event"),
+    threadId: Schema.String,
+    nativeTurnRef: Schema.NullOr(Schema.String),
+    itemKey: Schema.NullOr(Schema.Struct({ itemId: Schema.String, status: Schema.String })),
+    kind: FactoryEventKind,
+    label: Schema.String,
+    payload: FactoryEventPayload,
+    observedAt: Schema.Number,
+  }),
+]);
+const storedOps = Schema.fromJsonString(Schema.NonEmptyArray(storedOp));
+export const encodeIngestBacklog = Schema.encodeEffect(storedOps, { onExcessProperty: "error" });
+export const decodeIngestBacklog = Schema.decodeUnknownEffect(storedOps, {
+  onExcessProperty: "error",
+});
+
+export type FactoryMapOp = typeof storedOp.Type & { readonly command?: string };
 
 const MAX_LABEL = 160;
 
@@ -214,28 +225,52 @@ export function sanitizeCommand(input: string): string {
   return prefix === "" ? name : `${name} ${prefix}`;
 }
 
-const CLASSES: ReadonlyArray<readonly [FactoryWaitClass, RegExp]> = [
-  [
-    "dependency_install",
-    /\b(?:(?:npm|pnpm|yarn|bun|vp)\s+(?:i|install|ci|add)|pod\s+install|bundle\s+install|pip\s+install|cargo\s+fetch)\b/,
-  ],
-  [
-    "test_run",
-    /\b(?:vitest|jest|pytest|mocha|playwright\s+test|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test|vp\s+test|cargo\s+test|go\s+test|swift\s+test|xcodebuild\b.*\btest)\b/,
-  ],
-  [
-    "lint",
-    /\b(?:eslint|oxlint|biome|prettier\s+--check|swiftlint|ktlint|ruff|vp\s+(?:lint|check|fmt)|(?:npm|pnpm|yarn)\s+(?:run\s+)?lint)\b/,
-  ],
-  [
-    "build_link",
-    /\b(?:xcodebuild|gradlew?|tsc|vite\s+build|next\s+build|(?:npm|pnpm|yarn|bun|vp)\s+(?:run\s+)?build|cargo\s+build|swift\s+build|go\s+build|make|cmake|expo\s+(?:run|prebuild))\b/,
-  ],
-];
-
+// Classify the executable and its leading operation only. Quoted messages, file paths and
+// later commands in a shell chain cannot establish what the runner is currently waiting on.
 export function classifyCommand(input: string): FactoryWaitClass {
-  const firstLine = input.split("\n", 1)[0] ?? "";
-  return CLASSES.find(([, pattern]) => pattern.test(firstLine))?.[0] ?? "tool";
+  const first =
+    unwrapShell(input)
+      .trimStart()
+      .split(/[;&|\n]/, 1)[0] ?? "";
+  const [program = "", ...args] = first.split(/\s+/);
+  const name = program.replace(/^.*\//, "");
+  const operation = args[0];
+  if (name === "xcodebuild") return args.includes("test") ? "test_run" : "build_link";
+  if (["npm", "pnpm", "yarn", "bun", "vp", "npx"].includes(name)) {
+    if (["i", "install", "ci", "add"].includes(operation ?? "") && name !== "npx")
+      return "dependency_install";
+    if (operation === "run" || operation === "exec") args.shift();
+    if (
+      ["test", "vitest", "jest", "mocha"].includes(args[0] ?? "") ||
+      (args[0] === "playwright" && args[1] === "test")
+    )
+      return "test_run";
+    if (["lint", "eslint", "oxlint", "check", "fmt"].includes(args[0] ?? "")) return "lint";
+    if (args[0] === "build" || (args[0] === "vite" && args[1] === "build")) return "build_link";
+    return "tool";
+  }
+  if (
+    (["pod", "bundle", "pip"].includes(name) && operation === "install") ||
+    (name === "cargo" && operation === "fetch")
+  )
+    return "dependency_install";
+  if (
+    ["vitest", "jest", "pytest", "mocha"].includes(name) ||
+    (["playwright", "cargo", "go", "swift"].includes(name) && operation === "test")
+  )
+    return "test_run";
+  if (
+    ["eslint", "oxlint", "biome", "swiftlint", "ktlint", "ruff"].includes(name) ||
+    (name === "prettier" && operation === "--check")
+  )
+    return "lint";
+  if (
+    ["gradle", "gradlew", "tsc", "make", "cmake"].includes(name) ||
+    (["vite", "next", "cargo", "swift", "go"].includes(name) && operation === "build") ||
+    (name === "expo" && (operation === "run" || operation === "prebuild"))
+  )
+    return "build_link";
+  return "tool";
 }
 
 const WAIT_UNBLOCKER: Readonly<Record<FactoryWaitClass, string>> = {
@@ -247,6 +282,7 @@ const WAIT_UNBLOCKER: Readonly<Record<FactoryWaitClass, string>> = {
   approval: "you",
   user_input: "you",
   scheduler_slot: "a worker slot",
+  path_overlap: "another request changing the same files",
   unclassified: "unknown work",
 };
 
@@ -343,15 +379,13 @@ function turnItemOps(item: OrchestrationV2TurnItem, observedAt: number): Factory
       );
     }
     case "dynamic_tool":
-      return toolWait(truncate(item.toolName ?? item.title ?? "tool"), "tool");
+      return toolWait("tool", "tool");
     case "web_search":
       return toolWait("web search", "tool");
     case "file_search":
       return toolWait("file search", "tool");
     case "file_change":
-      return item.status === "completed"
-        ? [action(`Edited ${item.fileName.replace(/^.*\//, "")}`)]
-        : [];
+      return item.status === "completed" ? [action("Edited a file")] : [];
     case "assistant_message":
       return item.status === "completed" ? [action("Replied")] : [];
     case "reasoning":
@@ -442,6 +476,7 @@ export function mapUpstreamEvent(stored: OrchestrationV2StoredEvent): FactoryMap
           attemptId: turn.runAttemptId,
           nativeTurnRef: turn.id,
           phase: "ended",
+          reason: turn.status === "cancelled" ? "interrupted" : turn.status,
           label: turn.status === "completed" ? "Turn finished" : `Turn ${turn.status}`,
           observedAt: turn.completedAt === null ? observedAt : ms(turn.completedAt),
         },

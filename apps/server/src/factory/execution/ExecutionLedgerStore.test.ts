@@ -1,10 +1,35 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import {
+  FactoryRequestId,
+  type OrchestrationV2StoredEvent,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import { runMigrations } from "../../persistence/Migrations.ts";
+import * as FactoryAdmission from "../FactoryAdmission.ts";
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import { ingestStoredEvent } from "../FactoryIngestor.ts";
+import * as FactoryTurnHooks from "../FactoryTurnHooks.ts";
+import { sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
+import { recordCreatedThread } from "../builder/ThreadRoles.ts";
+import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+import { runInterpreterMigrations } from "../interpreter/InterpreterMigrations.ts";
+import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
+import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
+import { runOrgPolicyMigrations } from "../org/policies/OrgPolicyMigrations.ts";
+import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "./ExecutionMigrations.ts";
 
@@ -15,6 +40,284 @@ const makeTestLayer = () => {
 };
 
 describe("ExecutionLedgerStore", () => {
+  it.effect.each(["reserved", "accepted", "debited"] as const)(
+    "charges one dispatch when the ingestor sees its turn while %s",
+    (phase) =>
+      Effect.gen(function* () {
+        const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+          directory: "/tmp",
+          prefix: "m2-spend-",
+        });
+        const projectId = ProjectId.make("project");
+        const requestId = FactoryRequestId.make("chat");
+        const dispatchId = "dispatch";
+        const threadId = "factory:" + sha256Hex("factory-exec:dispatch:corr:refine");
+        const reservation = (budget: BudgetEnforcementPort["Service"]) => ({
+          dispatchId,
+          correlationId: "corr",
+          nodeId: "refine",
+          stepId: "refine",
+          attemptId: "attempt",
+          providerFamily: "codex" as const,
+          model: "gpt-5-codex",
+          metering: {
+            projectId,
+            requestId,
+            budget,
+            inputDigest: "a".repeat(64),
+            continuationThreadId: null,
+          },
+        });
+        const event = (sequence: number, type: string, payload: unknown) =>
+          ingestStoredEvent(
+            {
+              sequence,
+              commandId: null,
+              event: { type, threadId, occurredAt: DateTime.makeUnsafe(100), payload },
+            } as unknown as OrchestrationV2StoredEvent,
+            { replayed: true },
+          );
+        const turn = { id: "native", runAttemptId: "attempt", startedAt: null, completedAt: null };
+        const end = event(4, "provider-turn.updated", { ...turn, status: "completed" });
+        const layer = () =>
+          Layer.mergeAll(
+            FactoryCoordinator.layer,
+            Layer.succeed(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromUnknown({ T3CODE_FACTORY: true }),
+            ),
+            FactoryTurnHooks.layerNoop,
+            FactoryAdmission.layerAdmitAll,
+            Layer.mock(ProjectRolePort, {
+              getProjectForRequest: () => Effect.succeedSome(projectId),
+            }),
+            ExecutionLedgerStore.layer,
+            BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
+          ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: dir + "/test.db" })));
+        yield* Effect.gen(function* () {
+          yield* runMigrations();
+          yield* runFactoryExecutionMigrations();
+          yield* runOrgPolicyMigrations();
+          const sql = yield* SqlClient.SqlClient;
+          const budget = yield* BudgetEnforcementPort;
+          const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+          yield* budget.setBudgetCap({
+            projectId,
+            scopeKind: "project",
+            scopeId: projectId,
+            cap: { maxTurns: 1, maxCostUsd: 1 },
+          });
+          yield* ledger.reserveDispatch(reservation(budget));
+          yield* sql`INSERT INTO orchestration_v2_projection_runs
+          (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+          VALUES ('run',${threadId},0,'codex','completed','now',json_object('userMessageId',${threadId}))`;
+          const asRoot = (id: string) => ({
+            id: ThreadId.make(id),
+            projectId,
+            lineage: {
+              rootThreadId: ThreadId.make(id),
+              parentThreadId: null,
+              relationshipToParent: null,
+            },
+          });
+          const builder = {
+            ...asRoot(threadId),
+            createdBy: "system",
+            creationSource: "server",
+          } as const;
+          yield* recordCreatedThread({
+            ...asRoot(requestId),
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* recordCreatedThread(builder);
+          yield* event(1, "thread.created", builder);
+          const [step] = yield* sql<{ request_id: string; parent_step_id: string | null }>`
+            SELECT request_id,parent_step_id FROM factory_threads WHERE thread_id=${threadId}
+          `;
+          assert.deepStrictEqual(
+            [step?.request_id, step?.parent_step_id],
+            [requestId, "step:chat"],
+          );
+          yield* event(2, "run-attempt.created", {
+            id: "attempt",
+            runId: "run",
+            status: "running",
+          });
+          yield* event(3, "provider-turn.updated", { ...turn, status: "running" });
+          if (phase === "reserved") yield* end;
+          yield* ledger.markDispatched({ dispatchId, threadId, turnId: "run" });
+          if (phase === "accepted") yield* end;
+          yield* ledger.settleDispatchOnce({
+            dispatchId,
+            status: "completed",
+            durationMs: 29,
+            costUsd: 0.00015,
+          });
+          if (phase === "debited") yield* ledger.applyDispatchDebit(dispatchId, budget);
+        }).pipe(Effect.provide(layer()), Effect.scoped);
+        yield* Effect.gen(function* () {
+          const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+          const budget = yield* BudgetEnforcementPort;
+          yield* ledger.applyDispatchDebit(dispatchId, budget);
+          yield* end;
+          yield* end;
+          yield* ledger.applyDispatchDebit(dispatchId, budget);
+          const { projectBudget } = yield* budget.getBudgetUsage({ projectId, requestId });
+          assert.strictEqual(projectBudget?.spentCostUsd, 0.00015);
+          assert.strictEqual(projectBudget?.spentTurns, 1);
+          assert.strictEqual(projectBudget?.spentDurationMs, 29);
+          assert.strictEqual(projectBudget?.exceededReason, "max_turns");
+          const denied = yield* Effect.flip(
+            ledger.reserveDispatch({
+              ...reservation(budget),
+              dispatchId: "build",
+              attemptId: "build",
+            }),
+          );
+          assert.strictEqual(denied.reason, "budget_cap_reached");
+          if (phase !== "accepted") return;
+          yield* budget.setBudgetCap({
+            projectId,
+            scopeKind: "project",
+            scopeId: projectId,
+            cap: { maxTurns: 3, maxCostUsd: 1 },
+          });
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO orchestration_v2_projection_runs
+          (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+          VALUES ('restart',${threadId},1,'codex','completed','now',
+            json_object('userMessageId','message:restart-continuation:run','restartContinuationOfRunId','run'))`;
+          for (const [index, runId] of ["restart", "ordinary"].entries()) {
+            const id = "attempt-" + runId;
+            const base = 5 + index * 3;
+            yield* event(base, "run-attempt.created", { id, runId, status: "running" });
+            yield* event(base + 1, "provider-turn.updated", {
+              ...turn,
+              id: runId,
+              runAttemptId: id,
+              status: "running",
+            });
+            yield* event(base + 2, "run-attempt.updated", { id, runId, status: "cancelled" });
+            const usage = yield* budget.getBudgetUsage({ projectId, requestId });
+            assert.strictEqual(usage.projectBudget?.spentTurns, index + 1);
+            assert.strictEqual(usage.projectBudget?.spentCostUsd, 0.00015);
+          }
+        }).pipe(Effect.provide(layer()), Effect.scoped);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "preserves concurrent patches and rejects stale revisions and duplicate run owners",
+    () =>
+      Effect.gen(function* () {
+        yield* runFactoryExecutionMigrations();
+        const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+        const binding = {
+          projectId: "p",
+          requestId: "r",
+          interpretedRunId: "run",
+          intentRevision: 2,
+        };
+        const { correlationId } = yield* store.createCorrelation(binding);
+        yield* Effect.all(
+          [
+            store.updateCorrelation(correlationId, { prNumber: 12 }),
+            store.updateCorrelation(correlationId, { workspacePath: "/workspace" }),
+            store.markBuiltModes({ correlationId, yoloEnabled: true, yoloBuilt: true }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const current = Option.getOrThrow(yield* store.getCorrelationById(correlationId));
+        assert.strictEqual(current.prNumber, 12);
+        assert.strictEqual(current.workspacePath, "/workspace");
+        assert.isTrue(current.yoloEnabled);
+        assert.isTrue(current.yoloBuilt);
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(
+              store.updateCorrelation(correlationId, { intentRevision: 1, status: "merged" }),
+            ),
+          ),
+        );
+        const collision = yield* Effect.flip(
+          store.createCorrelation({ ...binding, requestId: "other" }),
+        );
+        assert.strictEqual(collision.reason, "conflict");
+        const cleared = yield* store.updateCorrelation(correlationId, { workspacePath: null });
+        assert.isNull(cleared.workspacePath);
+        assert.strictEqual(cleared.status, "admitted");
+        assert.strictEqual(cleared.intentRevision, 2);
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect(
+    "rejects changed decision bindings and parks expired final claims without starving eligible work",
+    () =>
+      Effect.gen(function* () {
+        yield* runFactoryExecutionMigrations();
+        const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+        const input = {
+          decisionId: "d",
+          correlationId: "c",
+          interpretedRunId: "run",
+          gateId: "gate",
+          intentRevision: 1,
+          nowMs: 1,
+        };
+        yield* store.createCorrelation({
+          projectId: "p",
+          requestId: "r",
+          correlationId: "c",
+          interpretedRunId: "run",
+        });
+        yield* store.enqueueApprovalWakeup(input);
+        for (const patch of [
+          { correlationId: "other" },
+          { interpretedRunId: "other" },
+          { gateId: "other" },
+          { intentRevision: 2 },
+        ]) {
+          const error = yield* Effect.flip(store.enqueueApprovalWakeup({ ...input, ...patch }));
+          assert.strictEqual(error.reason, "conflict");
+        }
+        yield* store.enqueueApprovalWakeup({
+          ...input,
+          decisionId: "d2",
+          interpretedRunId: "run2",
+          nowMs: 2,
+        });
+        const claim = {
+          claimerId: "worker",
+          nowMs: 10,
+          limit: 1,
+          maxAttempts: 1,
+          staleClaimTtlMs: 1000,
+        };
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(store.claimPendingWakeups({ ...claim, projectId: " " })),
+          ),
+        );
+        const [eligible] = yield* store.claimPendingWakeups({ ...claim, excludeRunIds: ["run"] });
+        assert.strictEqual(eligible?.decisionId, "d2");
+        yield* store.claimPendingWakeups({ ...claim, projectId: "other", nowMs: 2000 });
+        const read = store.getWakeupByDecisionId("d2").pipe(Effect.map(Option.getOrThrow));
+        assert.strictEqual((yield* read).status, "claimed");
+        yield* store.claimPendingWakeups({ ...claim, projectId: "p", nowMs: 2000 });
+        const parked = yield* read;
+        assert.strictEqual(parked.status, "failed");
+        assert.include(parked.lastError ?? "", "checkpoint");
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(
+              store.completeWakeup({ wakeupId: parked.wakeupId, claimerId: "worker" }),
+            ),
+          ),
+        );
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
+
   it.effect("manages correlations and keeps yoloBuilt/yeetBuilt sticky when modes turn off", () =>
     Effect.gen(function* () {
       yield* runFactoryExecutionMigrations();
@@ -170,6 +473,11 @@ describe("ExecutionLedgerStore", () => {
         nowMs: 1_000,
       });
       assert.strictEqual(reserved.status, "reserved");
+      assert.deepStrictEqual(yield* ExecutionLedgerStore.readUnresolvedDispatches(1000), []);
+      assert.deepStrictEqual(
+        (yield* ExecutionLedgerStore.readUnresolvedDispatches(1001)).map((row) => ({ ...row })),
+        [{ dispatchId: "disp-1", recovery: "legacy" }],
+      );
 
       const dispatched = yield* store.markDispatched({
         dispatchId: "disp-1",
@@ -179,6 +487,18 @@ describe("ExecutionLedgerStore", () => {
       });
       assert.strictEqual(dispatched.status, "dispatched");
       assert.strictEqual(dispatched.threadId, "thr-1");
+
+      const replay = yield* store.markDispatched({
+        dispatchId: "disp-1",
+        threadId: "thr-1",
+        turnId: "turn-1",
+        nowMs: 1600,
+      });
+      assert.strictEqual(replay.updatedAtMs, 1500);
+      const conflicting = yield* Effect.flip(
+        store.markDispatched({ dispatchId: "disp-1", threadId: "thr-1", turnId: "other" }),
+      );
+      assert.strictEqual(conflicting.reason, "conflict");
 
       // First settlement succeeds
       const firstSettle = yield* store.settleDispatchOnce({
@@ -192,6 +512,7 @@ describe("ExecutionLedgerStore", () => {
         nowMs: 4_000,
       });
       assert.isTrue(firstSettle.settled);
+      assert.deepStrictEqual(yield* ExecutionLedgerStore.readUnresolvedDispatches(5000), []);
       assert.strictEqual(firstSettle.record.costUsd, 0.0125);
       assert.strictEqual(firstSettle.record.settledAtMs, 4_000);
 
@@ -246,11 +567,31 @@ describe("ExecutionLedgerStore", () => {
       assert.isFalse(dup.created);
       assert.strictEqual(dup.wakeup.wakeupId, first.wakeup.wakeupId);
 
+      yield* runFactorySteeringMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const control = (mode: "freeze" | "drain") =>
+        sql`INSERT INTO factory_steering_control_changes (mode,previous_mode,set_by,role,set_at,reason)
+            VALUES (${mode},${mode === "freeze" ? "drain" : "freeze"},'owner','owner','now','test')`;
+      yield* control("freeze");
+      assert.isEmpty(yield* store.claimPendingWakeups({ claimerId: "paused", nowMs: 1_500 }));
+      assert.strictEqual(
+        Option.getOrThrow(yield* store.getWakeupByDecisionId("dec-1")).attemptCount,
+        0,
+      );
+      yield* control("drain");
       const claimed1 = yield* store.claimPendingWakeups({ claimerId: "worker-A", nowMs: 2_000 });
       assert.strictEqual(claimed1.length, 1);
       assert.strictEqual(claimed1[0]!.claimedBy, "worker-A");
 
-      // Second claimer gets nothing
+      const next = yield* store.enqueueApprovalWakeup({
+        decisionId: "dec-2",
+        correlationId: "corr-1",
+        interpretedRunId: "irun-1",
+        gateId: "gate-merge",
+        intentRevision: 2,
+        nowMs: 2_050,
+      });
+      // The next gate can be approved before the previous resume is acknowledged.
       const claimed2 = yield* store.claimPendingWakeups({ claimerId: "worker-B", nowMs: 2_100 });
       assert.strictEqual(claimed2.length, 0);
 
@@ -264,6 +605,7 @@ describe("ExecutionLedgerStore", () => {
       );
       assert.isTrue(Exit.isFailure(wrongComplete));
 
+      yield* control("freeze");
       const completed = yield* store.completeWakeup({
         wakeupId: first.wakeup.wakeupId,
         claimerId: "worker-A",
@@ -271,7 +613,71 @@ describe("ExecutionLedgerStore", () => {
       });
       assert.strictEqual(completed.status, "completed");
       assert.strictEqual(completed.completedAtMs, 2_300);
+      assert.isEmpty(yield* store.claimPendingWakeups({ claimerId: "paused", nowMs: 2_350 }));
+      yield* runInterpreterMigrations();
+      yield* sql`INSERT INTO factory_interpreter_runs
+        (run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,
+         definition_snapshot_json,input_json,idempotency_key,status,completed_node_ids_json,
+         execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
+        VALUES ('finished','p','wf',1,${"a".repeat(64)},'{}','[]','{}','{}','key','completed','[]','{}',1,1,2)`;
+      yield* store.enqueueApprovalWakeup({
+        decisionId: "ack",
+        correlationId: "corr-finished",
+        interpretedRunId: "finished",
+        gateId: "gate-ack",
+        intentRevision: 1,
+        nowMs: 2_351,
+      });
+      const acks = yield* store.claimPendingWakeups({ claimerId: "paused", nowMs: 2_352 });
+      assert.deepStrictEqual(
+        acks.map((row) => row.decisionId),
+        ["ack"],
+      );
+      yield* control("drain");
+      const [ready] = yield* store.claimPendingWakeups({ claimerId: "worker-B", nowMs: 2_400 });
+      assert.strictEqual(ready?.wakeupId, next.wakeup.wakeupId);
+      assert.strictEqual(ready?.attemptCount, 1);
     }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect.each(["planned", "failed", "published"] as const)(
+    "admits at most one rollback after a %s attempt, even with equal timestamps",
+    (scenario) =>
+      Effect.gen(function* () {
+        yield* runFactoryExecutionMigrations();
+        const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+        const source = {
+          sourceCorrelationId: "corr-1",
+          sourceMergeSha: "landed",
+          sourceMergeMethod: "squash" as const,
+          actorId: "operator",
+          reason: "Rollback",
+          nowMs: 1_000,
+        };
+        yield* store.recordRevertOperation({
+          ...source,
+          revertId: "rev-z",
+          revertBranch: "factory/revert-z",
+          status: scenario === "planned" ? "planned" : "failed",
+          revertPrNumber: scenario === "published" ? 70 : null,
+        });
+        const claim = (id: string) =>
+          store
+            .recordRevertOperation({
+              ...source,
+              revertId: id,
+              revertBranch: "factory/" + id,
+            })
+            .pipe(Effect.result);
+        const claims = yield* Effect.all([claim("rev-a"), claim("rev-b")], { concurrency: 2 });
+        const admitted = claims.filter((result) => result._tag === "Success");
+        const latest = Option.getOrThrow(yield* store.findRevertBySourceCorrelation("corr-1"));
+        assert.strictEqual(admitted.length, scenario === "failed" ? 1 : 0);
+        assert.strictEqual(latest.revertId, admitted[0]?.success.revertId ?? "rev-z");
+        for (const result of claims) {
+          if (result._tag === "Failure") assert.strictEqual(result.failure.reason, "conflict");
+        }
+      }).pipe(Effect.provide(makeTestLayer())),
   );
 
   it.effect("records, updates, and finds revert operations by source correlation", () =>
@@ -304,6 +710,14 @@ describe("ExecutionLedgerStore", () => {
       });
       assert.strictEqual(updated.status, "verified_restored");
       assert.isTrue(updated.exactTreeMatch);
+      const stale = yield* Effect.flip(
+        store.updateRevertOperation("rev-1", {
+          expectedOperation: rev,
+          status: "checking",
+          errorMessage: "late response",
+        }),
+      );
+      assert.strictEqual(stale.reason, "conflict");
 
       const found = yield* store.findRevertBySourceCorrelation("corr-1");
       if (Option.isNone(found)) assert.fail("Expected revert operation");

@@ -1,7 +1,7 @@
 /**
  * Fable 22:52 UTC (drain part 2): unit evidence that a held Send stays held across drain, freeze
- * and lift. The receipt, classification, control and lift services are the real ones; routing and
- * the dispatcher are recorded only, as in `FactoryControlLift.test.ts`, since neither writes a hold.
+ * and lift. The real routing service processes the received Send before the lift can finish.
+ * Only the delivery adapter and outbound dispatcher are stubbed at the point of dispatch.
  * The B1 drain report cites this file in place of a live part 2 result.
  */
 import { assert, it } from "@effect/vitest";
@@ -25,6 +25,7 @@ import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import * as OutboundDispatcher from "./OutboundDispatcher.ts";
 import * as SteeringClassification from "./SteeringClassification.ts";
 import * as SteeringClassifierModel from "./SteeringClassifierModel.ts";
+import { SteeringDeliveryAdapter } from "./SteeringDeliveryAdapter.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
 import * as SteeringReceipts from "./SteeringReceipts.ts";
 import * as SteeringRouting from "./SteeringRouting.ts";
@@ -51,10 +52,19 @@ const layerFor = (
     Layer.provideMerge(Layer.mergeAll(SteeringClassification.layer, SteeringReceipts.layer)),
     Layer.provide(
       Layer.mergeAll(
-        Layer.mock(SteeringRouting.SteeringRouting)({
-          releaseFrozen: () => Effect.succeed(0),
-          resumeContinuations: () => Effect.succeed(0),
-        }),
+        SteeringRouting.layerWith({
+          toolWaitBoundMs: SteeringRouting.DEFAULT_TOOL_WAIT_BOUND_MS,
+          classificationWaitMs: 0,
+          offerHoldBoundMs: 0,
+        }).pipe(
+          Layer.provide(
+            Layer.mock(SteeringDeliveryAdapter)({
+              capabilities: () =>
+                Effect.succeed({ sameTurn: true, nextTurn: true, waitsForTools: false }),
+              deliver: () => Effect.succeed({ _tag: "Pending" } as const),
+            }),
+          ),
+        ),
         Layer.mock(OutboundDispatcher.OutboundDispatcher)({
           releaseFrozen: () => Effect.succeed([]),
           dispatch: () => Effect.die("no effect is dispatched in this test"),
@@ -70,7 +80,10 @@ const layerFor = (
     Layer.provideMerge(FactoryDrainControl.layer),
     Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
     Layer.provideMerge(
-      FakeSteeringCoordinator.layer({ step: { _tag: "Active", currentAttemptId: attempt1 } }),
+      FakeSteeringCoordinator.layer({
+        turnEpoch: 1,
+        step: { _tag: "Active", currentAttemptId: attempt1 },
+      }),
     ),
     Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
   );
@@ -125,7 +138,9 @@ it.effect.each(keptHolds)(
         assert.deepStrictEqual(yield* holds, held, `under ${mode}`);
       }
       yield* setControl("open");
-      assert.strictEqual((yield* lift.liftPending)._tag, "Completed");
+      const outcome = yield* lift.liftPending;
+      assert.strictEqual(outcome._tag, "Completed");
+      if (outcome._tag === "Completed") assert.strictEqual(outcome.report.sends, 1);
       yield* classification.classifyPending;
       assert.deepStrictEqual(yield* holds, held, "after the lift");
       const types = (yield* FakeSteeringCoordinator.events).map((event) => event.type);

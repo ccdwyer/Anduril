@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import { workerMatchesRequirements } from "../../c1/ports/WorkerRegistryPort.ts";
 import {
   WebVerifierPlugin,
   type VerifyWebRunInput,
@@ -228,6 +229,11 @@ export const validateWindowsWorkerCapabilities = (
   return Effect.succeed([...WINDOWS_BROWSER_WORKER_CAPABILITIES]);
 };
 
+const missingChromium = (diagnostics: WindowsSessionDiagnostics) =>
+  !diagnostics.chromiumExecutable?.trim();
+const missingChromiumMessage =
+  "No Chromium/Chrome executable found on Windows browser worker host.";
+
 /** Maps Windows desktop session diagnostics to a fleet `WorkerHealthSignal`. */
 export const deriveHealthSignalFromWindowsDiagnostics = (
   diagnostics: WindowsSessionDiagnostics,
@@ -255,6 +261,9 @@ export const deriveHealthSignalFromWindowsDiagnostics = (
       signal: "lost_capture_permission",
       detail: `Windows desktop capture is unavailable in session ${diagnostics.sessionId} (${diagnostics.sessionName}).`,
     };
+  }
+  if (missingChromium(diagnostics)) {
+    return { signal: "chromium_missing", detail: missingChromiumMessage };
   }
   return { signal: "healthy", detail: null };
 };
@@ -363,14 +372,11 @@ const assertInteractiveSessionReady = (
       }),
     );
   }
-  if (
-    diagnostics.chromiumExecutable === null ||
-    diagnostics.chromiumExecutable.trim().length === 0
-  ) {
+  if (missingChromium(diagnostics)) {
     return Effect.fail(
       new WindowsBrowserWorkerError({
         reason: "chromium_missing",
-        message: "No Chromium/Chrome executable found on Windows browser worker host.",
+        message: missingChromiumMessage,
       }),
     );
   }
@@ -381,6 +387,38 @@ export const makeWindowsBrowserWorker = Effect.fn("WindowsBrowserWorker.make")(f
   const workerAgent = yield* WorkerAgent;
   const sessionProbe = yield* WindowsSessionProbe;
   const webVerifier = yield* WebVerifierPlugin;
+
+  let probeSequence = 0;
+  let appliedProbe = 0;
+  const superseded = () =>
+    new WindowsBrowserWorkerError({
+      reason: "probe_failed",
+      message: "A newer desktop inspection superseded this result.",
+    });
+  const diagnoseAndCheckIn = Effect.fn("WindowsBrowserWorker.diagnoseAndCheckIn")(function* () {
+    const sequence = ++probeSequence;
+    const result = yield* Effect.result(sessionProbe.inspectSession());
+    if (sequence < appliedProbe) return yield* superseded();
+    appliedProbe = sequence;
+    if (result._tag === "Failure") {
+      yield* workerAgent.reportHealthSignal("session_probe_failed");
+      yield* workerAgent.checkIn().pipe(Effect.mapError(mapWorkerError));
+      return yield* result.failure;
+    }
+    const diagnostics = result.success;
+    const mapped = deriveHealthSignalFromWindowsDiagnostics(diagnostics);
+    const healthReport = yield* workerAgent.reportHealthSignal(
+      mapped.signal,
+      mapped.detail ?? undefined,
+    );
+    const checkIn = yield* workerAgent.checkIn().pipe(Effect.mapError(mapWorkerError));
+    if (sequence < appliedProbe) return yield* superseded();
+    return {
+      diagnostics,
+      healthReport,
+      checkIn,
+    };
+  });
 
   return WindowsBrowserWorker.of({
     enroll: Effect.fn("WindowsBrowserWorker.enroll")(function* (
@@ -410,6 +448,9 @@ export const makeWindowsBrowserWorker = Effect.fn("WindowsBrowserWorker.make")(f
         })
         .pipe(Effect.mapError(mapWorkerError));
 
+      // Inspections started under the previous identity cannot check in for its replacement.
+      appliedProbe = ++probeSequence;
+      yield* workerAgent.reportHealthSignal("healthy");
       return {
         worker: enrolled.worker,
         advertisedCapabilities: enrolled.advertisedCapabilities,
@@ -417,27 +458,18 @@ export const makeWindowsBrowserWorker = Effect.fn("WindowsBrowserWorker.make")(f
       } satisfies EnrollWindowsBrowserWorkerOutput;
     }),
 
-    diagnoseAndCheckIn: Effect.fn("WindowsBrowserWorker.diagnoseAndCheckIn")(function* () {
-      const diagnostics = yield* sessionProbe.inspectSession();
-      const mapped = deriveHealthSignalFromWindowsDiagnostics(diagnostics);
-      const healthReport = yield* workerAgent.reportHealthSignal(
-        mapped.signal,
-        mapped.detail ?? undefined,
-      );
-      const checkIn = yield* workerAgent.checkIn().pipe(Effect.mapError(mapWorkerError));
-      return {
-        diagnostics,
-        healthReport,
-        checkIn,
-      };
-    }),
+    diagnoseAndCheckIn,
 
     runWebVerificationPack: Effect.fn("WindowsBrowserWorker.runWebVerificationPack")(function* (
       input: RunWindowsWebPackInput,
     ) {
-      const diagnostics = yield* sessionProbe.inspectSession();
-      const mapped = deriveHealthSignalFromWindowsDiagnostics(diagnostics);
-      yield* workerAgent.reportHealthSignal(mapped.signal, mapped.detail ?? undefined);
+      const { diagnostics, checkIn } = yield* diagnoseAndCheckIn();
+      if (checkIn.revoked || checkIn.checkIn?.worker.status !== "active") {
+        return yield* new WindowsBrowserWorkerError({
+          reason: "worker_error",
+          message: `Windows browser worker is ${checkIn.checkIn?.worker.status ?? "revoked"}.`,
+        });
+      }
       yield* assertInteractiveSessionReady(diagnostics);
 
       const requireHeaded = input.requireHeaded ?? true;
@@ -449,6 +481,19 @@ export const makeWindowsBrowserWorker = Effect.fn("WindowsBrowserWorker.make")(f
         });
       }
       const effectiveHeadless = requireHeaded ? false : (preset.headless ?? false);
+      if (
+        !workerMatchesRequirements(
+          checkIn.checkIn.worker,
+          input.verification.projectId,
+          effectiveHeadless ? "headless" : "interactive",
+          ["browser.chromium"],
+        )
+      ) {
+        return yield* new WindowsBrowserWorkerError({
+          reason: "worker_error",
+          message: "Windows worker is unavailable for this project's browser verification.",
+        });
+      }
       const output = yield* webVerifier
         .verify({
           ...input.verification,

@@ -45,6 +45,24 @@ describe("StepOutputContract", () => {
     });
   });
 
+  it("rejects an unfinished correction, a bare suffix and a truncated contract", () => {
+    const draft = '```json\n{"approved":true}\n```';
+    assert.strictEqual(
+      extractJsonOutputBlock(draft + '\n```json\n{"approved":false').failure,
+      "no_block",
+    );
+    assert.strictEqual(
+      extractJsonOutputBlock("prefix" + " ".repeat(256) + '{"approved":true}', {
+        allowBareJson: true,
+        maxScanChars: 256,
+      }).failure,
+      "no_block",
+    );
+    assert.isNotEmpty(
+      lintContractShape({ fields: { choice: { type: "enum", values: ["a".repeat(4100)] } } }),
+    );
+  });
+
   it("rejects missing blocks, invalid JSON, arrays, and excess/wrong-type fields with zero coercion", () => {
     assert.strictEqual(extractJsonOutputBlock("no fences here").failure, "no_block");
     assert.strictEqual(extractJsonOutputBlock("```json\n{bad json\n```").failure, "parse_error");
@@ -67,6 +85,23 @@ describe("StepOutputContract", () => {
       '```json\n{"summary":"ok","changedFiles":[],"testsPassed":true,"extra":123}\n```',
     );
     assert.isFalse(excess.ok);
+  });
+
+  it("reports nested enum types and the first invalid string array index", () => {
+    const nested = "[".repeat(12_000) + "0" + "]".repeat(12_000);
+    const diagnostic = extractJsonOutputBlock(
+      '```json\n{"status":' + nested + ',"files":["a",null,3]}\n```',
+    );
+    assert.deepStrictEqual(
+      validateStepOutput(
+        { fields: { status: { type: "enum", values: ["ok"] }, files: { type: "string[]" } } },
+        diagnostic,
+      ),
+      [
+        'field "status": expected one of ["ok"], got array',
+        'field "files"[1]: expected string, got null',
+      ],
+    );
   });
 
   it("renders bounded repair prompts and respects strict maxInputChars truncation order", () => {

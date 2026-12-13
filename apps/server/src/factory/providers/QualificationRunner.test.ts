@@ -11,6 +11,43 @@ import * as QualificationRunner from "./QualificationRunner.ts";
 
 describe("QualificationRunner (Two-Track Harness Qualification Suite)", () => {
   it.effect(
+    "refuses missing model identity before probes and binds role grants to the digest",
+    () =>
+      Effect.gen(function* () {
+        const runner = yield* QualificationRunner.QualificationRunner;
+        const adapter = makeMetaMuseCodeAdapter();
+        const enrollment = yield* adapter.verifyEnrollment("linux");
+        const run = { os: "linux", persistToPolicy: false } as const;
+        const result = yield* Effect.result(
+          runner.qualify({
+            ...run,
+            adapter: {
+              ...adapter,
+              verifyEnrollment: () => Effect.succeed({ ...enrollment, modelId: null }),
+              probeTrack1Interactive: () => Effect.die("unexpected probe"),
+            },
+          }),
+        );
+        assert.strictEqual(result._tag, "Failure");
+        if (result._tag === "Failure")
+          assert.strictEqual(result.failure.reason, "missing_model_id");
+        const original = yield* runner.qualify({ ...run, adapter });
+        const restricted = yield* runner.qualify({
+          ...run,
+          adapter: { ...adapter, candidateNoninteractiveRoles: [] },
+        });
+        assert.notStrictEqual(
+          original.profile.evidenceDigestSha256,
+          restricted.profile.evidenceDigestSha256,
+        );
+        assert.strictEqual(
+          HarnessCapabilityPolicy.classifyProfileStatus(restricted.profile),
+          "failed",
+        );
+      }).pipe(Effect.provide(QualificationRunner.layer)),
+  );
+
+  it.effect(
     "qualifies all 5 provider families, stamps Track 2-only harnesses as noninteractive, and persists tested-only rows",
     () => {
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });

@@ -95,7 +95,8 @@ const probeLabel = (
   cpuApplies: boolean,
 ) => {
   if (probe === "progress") return outputGrew ? "Output is still growing" : "Still using CPU";
-  if (probe === "no_progress") return cpuApplies ? "No new output or CPU use" : "No new output";
+  if (probe === "no_progress")
+    return cpuApplies ? "No new output and CPU below threshold" : "No new output";
   return outputGrew === undefined ? "Output not visible yet" : "CPU use not visible";
 };
 
@@ -121,6 +122,8 @@ export const monitorTick = Effect.fn("FactoryMonitor.tick")(function* (
     JOIN factory_emitters e ON e.emitter_id = a.emitter_id
     JOIN factory_threads t ON t.emitter_id = a.emitter_id
     WHERE a.active = 1 AND a.turn_open = 1 AND t.provider_session_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM factory_ingest_quarantine q
+        WHERE q.request_id=a.request_id AND q.released_at_ms IS NULL)
   `;
   const tracked = new Set<string>();
   const cpuSamples =
@@ -132,7 +135,9 @@ export const monitorTick = Effect.fn("FactoryMonitor.tick")(function* (
             threadId: runner.thread_id,
           })),
         );
-  for (const runner of runners) {
+  const checkRunner = Effect.fn("FactoryMonitor.checkRunner")(function* (
+    runner: (typeof runners)[number],
+  ) {
     const requestId = runner.request_id as FactoryRequestId;
     const attribution = {
       requestId,
@@ -144,7 +149,8 @@ export const monitorTick = Effect.fn("FactoryMonitor.tick")(function* (
       kind: "liveness",
     } as const;
     const live = yield* sources.isLive(runner.provider_session_id);
-    if (live) {
+    if (!live) return;
+    {
       const emitterId = runner.emitter_id as FactoryEmitterId;
       const emitterEpoch = runner.epoch as FactoryEmitterEpoch;
       const sourceSeq = yield* coordinator.allocateSourceSeq(emitterId, emitterEpoch);
@@ -162,9 +168,11 @@ export const monitorTick = Effect.fn("FactoryMonitor.tick")(function* (
       });
     }
     const projection = yield* coordinator.readProjection(requestId);
-    for (const [waitId, wait] of Object.entries(projection.openWaits)) {
-      if (wait.deadlineMs === null || wait.attemptId !== runner.attempt_id) continue;
-      if (!waitId.startsWith(COMMAND_WAIT_PREFIX)) continue;
+    const commands = Object.entries(projection.openWaits).filter(
+      ([id, wait]) => wait.attemptId === runner.attempt_id && id.startsWith(COMMAND_WAIT_PREFIX),
+    );
+    for (const [waitId, wait] of commands) {
+      if (wait.deadlineMs === null) continue;
       const key = `${requestId}\u0000${waitId}`;
       tracked.add(key);
       const fresh = yield* sources.track(key, {
@@ -172,27 +180,27 @@ export const monitorTick = Effect.fn("FactoryMonitor.tick")(function* (
         itemId: waitId.slice(COMMAND_WAIT_PREFIX.length),
       });
       const now = yield* coordinator.now;
-      if (!live || now - wait.openedAt < wait.deadlineMs) continue;
+      // Drain each interval, even before the deadline. Old output cannot prove current progress.
+      const grew = fresh ? undefined : yield* sources.takeProgress(key);
+      if (now - wait.openedAt < wait.deadlineMs) continue;
       // Only a started command can hang; a pending one may be waiting on you.
       const [item] = yield* sql<{ readonly status: string }>`
         SELECT status FROM factory_item_state
         WHERE item_key = ${waitId.slice(COMMAND_WAIT_PREFIX.length)}
       `;
       if (item?.status !== "running") continue;
-      // A watch that starts now (e.g. after a restart) has seen no interval, and one that ended
-      // since `track` has nothing to judge: both are unknown, never no progress.
-      const grew = fresh ? undefined : yield* sources.takeProgress(key);
       let cpu = cpuSamples?.get(runner.thread_id) ?? cpuUnknown("harness_pid_unknown");
-      // A shared harness's tree holds other threads' commands too, so attribution would be a guess
-      // whenever another thread's command ran during the interval, even if it has since finished.
-      if (cpu.sharedAcrossThreads === true) {
+      // A sibling can finish between samples while its CPU is still in the delta.
+      if (commands.length > 1) cpu = cpuUnknown("shared_harness_busy");
+      if (cpu.measured || cpu.sharedAcrossThreads === true) {
         const since = cpu.measured ? DateTime.formatIso(DateTime.makeUnsafe(cpu.sinceMs)) : null;
         const [busy] = yield* sql<{ readonly one: number }>`
           SELECT 1 AS one FROM orchestration_v2_projection_turn_items item
           JOIN orchestration_v2_projection_provider_threads provider
             ON provider.provider_thread_id = item.provider_thread_id
           WHERE provider.provider_session_id = ${runner.provider_session_id}
-            AND item.thread_id <> ${runner.thread_id}
+            AND item.turn_item_id <> ${waitId.slice(COMMAND_WAIT_PREFIX.length)}
+            AND (${Number(cpu.sharedAcrossThreads === true)}=1 OR item.thread_id=${runner.thread_id})
             AND item.type = 'command_execution'
             AND (item.status = 'running' OR (${since} IS NOT NULL AND item.updated_at >= ${since}))
           LIMIT 1
@@ -243,6 +251,21 @@ export const monitorTick = Effect.fn("FactoryMonitor.tick")(function* (
         },
       });
     }
+  });
+  for (const runner of runners) {
+    yield* checkRunner(runner).pipe(
+      Effect.catchIf(
+        (error) =>
+          error._tag !== "FactoryCoordinatorError" ||
+          !error.operation.endsWith(":read_only_recovery"),
+        (error) =>
+          Effect.logWarning("Factory runner check failed", {
+            requestId: runner.request_id,
+            attemptId: runner.attempt_id,
+            reason: error._tag,
+          }),
+      ),
+    );
   }
   yield* sources.retain(tracked);
 });
@@ -381,16 +404,16 @@ export const makeLiveSources = Effect.fn("FactoryMonitor.makeLiveSources")(funct
   const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const hub = yield* CommandOutputHub.CommandOutputHub;
   const subscriptions = yield* FiberMap.make<string>();
-  const watches = new Map<string, { progressed: boolean }>();
+  type Watch = { length: number | undefined; progressed: boolean | undefined };
+  const watches = new Map<string, Watch>();
   const sources: FactoryMonitorSources = {
     isLive: (providerSessionId) => sessions.isLive(providerSessionId as ProviderSessionId),
     track: (key, target) =>
       watches.has(key)
         ? Effect.succeed(false)
         : Effect.suspend(() => {
-            const watch = { progressed: false };
+            const watch: Watch = { length: undefined, progressed: false };
             watches.set(key, watch);
-            let lastReplace: string | undefined;
             const frames = hub.subscribe({
               threadId: target.threadId as ThreadId,
               itemId: target.itemId as TurnItemId,
@@ -400,13 +423,17 @@ export const makeLiveSources = Effect.fn("FactoryMonitor.makeLiveSources")(funct
               key,
               Stream.runForEach(frames, (frame) =>
                 Effect.sync(() => {
-                  if (
-                    frame.kind === "append" ||
-                    (lastReplace !== undefined && frame.text !== lastReplace)
-                  ) {
+                  if (frame.kind === "append") {
+                    if (watch.length === undefined || frame.text.length === 0) return;
+                    watch.length += frame.text.length;
                     watch.progressed = true;
+                    return;
                   }
-                  if (frame.kind === "replace") lastReplace = frame.text;
+                  if (watch.length !== undefined && watch.progressed !== true) {
+                    // A rewritten or truncated tail cannot establish silence or growth.
+                    watch.progressed = frame.text.length > watch.length ? true : undefined;
+                  }
+                  watch.length = frame.text.length;
                 }),
               ).pipe(
                 Effect.ignore,
@@ -421,7 +448,7 @@ export const makeLiveSources = Effect.fn("FactoryMonitor.makeLiveSources")(funct
     takeProgress: (key) =>
       Effect.sync(() => {
         const watch = watches.get(key);
-        if (watch === undefined) return undefined;
+        if (watch?.length === undefined) return undefined;
         const progressed = watch.progressed;
         watch.progressed = false;
         return progressed;

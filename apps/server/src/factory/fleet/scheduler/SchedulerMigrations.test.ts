@@ -13,7 +13,16 @@ describe("SchedulerMigrations", () => {
       assert.isTrue(yield* hasPendingSchedulerMigrations());
 
       const applied = yield* runSchedulerMigrations();
-      assert.deepStrictEqual(applied, [[1, "SchedulerSlots"]]);
+      assert.deepStrictEqual(applied, [
+        [1, "SchedulerSlots"],
+        [2, "QueueLiveness"],
+        [3, "SlotLeaseIdentity"],
+        [4, "QueueArrivalOrder"],
+        [5, "QueuePlatforms"],
+        [6, "QueueStep"],
+        [7, "IndependentStepWaits"],
+        [8, "QueueWorkerGrace"],
+      ]);
       assert.isFalse(yield* hasPendingSchedulerMigrations());
 
       // Ledger is isolated to `factory_scheduler_sql_migrations`.
@@ -37,6 +46,40 @@ describe("SchedulerMigrations", () => {
           "factory_scheduler_slots",
           "factory_scheduler_sql_migrations",
         ],
+      );
+
+      yield* sql`DROP INDEX factory_scheduler_queue_by_step`;
+      yield* sql`DROP INDEX factory_scheduler_queue_by_pool`;
+      yield* sql`DROP INDEX factory_scheduler_queue_by_arrival`;
+      yield* sql`ALTER TABLE factory_scheduler_queue DROP COLUMN preferred_worker_id`;
+      yield* sql`ALTER TABLE factory_scheduler_queue DROP COLUMN preferred_until_ms`;
+      yield* sql`ALTER TABLE factory_scheduler_queue DROP COLUMN run_id`;
+      yield* sql`ALTER TABLE factory_scheduler_queue DROP COLUMN step_id`;
+      yield* sql`ALTER TABLE factory_scheduler_queue DROP COLUMN eligible_platforms_json`;
+      yield* sql`ALTER TABLE factory_scheduler_queue DROP COLUMN queue_order`;
+      yield* sql`DELETE FROM factory_scheduler_sql_migrations WHERE migration_id >= 4`;
+      yield* sql`
+        INSERT INTO factory_scheduler_queue (
+          request_id, project_id, required_pool, required_capabilities_json,
+          waiting_reason, occupied_count, total_matching_slots, enqueued_at_ms
+        ) VALUES
+          ('b', 'proj:a', 'interactive', '[]', 'Waiting', 1, 1, 1000),
+          ('a', 'proj:a', 'interactive', '[]', 'Waiting', 1, 1, 1000),
+          ('c', 'proj:a', 'interactive', '[]', 'Waiting', 1, 1, 900)
+      `;
+      assert.deepStrictEqual(yield* runSchedulerMigrations(), [
+        [4, "QueueArrivalOrder"],
+        [5, "QueuePlatforms"],
+        [6, "QueueStep"],
+        [7, "IndependentStepWaits"],
+        [8, "QueueWorkerGrace"],
+      ]);
+      const queue = yield* sql<{ readonly request_id: string }>`
+        SELECT request_id FROM factory_scheduler_queue ORDER BY queue_order
+      `;
+      assert.deepStrictEqual(
+        queue.map((row) => row.request_id),
+        ["c", "a", "b"],
       );
 
       // Re-checking and re-running under read-only PRAGMA stays a pure no-op.

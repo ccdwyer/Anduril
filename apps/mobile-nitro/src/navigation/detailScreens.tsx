@@ -50,6 +50,8 @@ import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
 import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
 import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
 import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.tsx";
+import { FactoryInboxScreen } from "../features/factory/FactoryInboxScreen.tsx";
+import { FactoryRequestScreen } from "../features/factory/FactoryRequestScreen.tsx";
 import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
@@ -272,6 +274,18 @@ export function detailScreens(m: MessageResolver) {
         options={{
           title: m(msg({ context: "navigation tab, durable workflow runs" })`Workflows`),
         }}
+      />
+      <DetailStack.Screen
+        name="FactoryInbox"
+        component={FactoryInboxScreen}
+        getId={({ params }) => `${params.environmentId}:${params.projectId ?? "*"}`}
+        options={{ title: m(msg("Factory inbox")) }}
+      />
+      <DetailStack.Screen
+        name="FactoryRequest"
+        component={FactoryRequestScreen}
+        getId={({ params }) => `${params.environmentId}:${params.requestId}`}
+        options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
         name="WorkflowRun"

@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for durable execution ledger entity identifiers.
 import * as NodeCrypto from "node:crypto";
 
+import { FactoryRequestId, ProjectId, type WorkflowDefinitionV1 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -8,6 +9,24 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { isSqlError } from "effect/sql/SqlError";
+
+import { canonicalDefinitionSha256 } from "../authoring/registry/CanonicalSerializer.ts";
+import { FACTORY_FROZEN, readInstalledControlMode } from "../steering/FactoryDrainControl.ts";
+import { STOCK_SEND_STOPPED } from "../steering/FactoryStockSendGate.ts";
+import { makeHeldThreadOf } from "../steering/SteeringStopHolds.ts";
+import {
+  type BudgetExceededReason,
+  detachedBudgetRefusal,
+  recordDetachedTurn,
+} from "../workflows/DetachedTaskBudget.ts";
+import { featureTurnHold } from "../features/FeatureBudget.ts";
+import { allowsMemberProviderReservation } from "./MemberProviders.ts";
+import { pinCandidatePresets } from "../plugins/host/CandidateVerifierPresets.ts";
+import type { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+
+/** Starts the error of a turn a project owner settled at its estimate. */
+export const OWNER_SETTLED = "Settled by project owner";
 
 export const ExecutionProviderFamilySchema = Schema.Literals(["claude", "codex", "grok", "gemini"]);
 export type ExecutionProviderFamily = typeof ExecutionProviderFamilySchema.Type;
@@ -38,6 +57,7 @@ export const ApprovalWakeupStatusSchema = Schema.Literals([
   "claimed",
   "completed",
   "failed",
+  "cancelled",
 ]);
 export type ApprovalWakeupStatus = typeof ApprovalWakeupStatusSchema.Type;
 
@@ -58,10 +78,39 @@ export type SensitiveClearedBy = typeof SensitiveClearedBySchema.Type;
 export class ExecutionLedgerError extends Schema.TaggedError<ExecutionLedgerError>()(
   "ExecutionLedgerError",
   {
-    reason: Schema.Literals(["not_found", "conflict", "invalid_input", "store"]),
+    reason: Schema.Literals([
+      "not_found",
+      "conflict",
+      "invalid_input",
+      "store",
+      "budget_cap_reached",
+      "frozen",
+      "step_stopped",
+      "workspace_not_leased",
+      "task_limit_reached",
+    ]),
     message: Schema.String,
   },
 ) {}
+
+export const isExecutionStopped = (status: string) =>
+  ["cancelled", "failed", "timed_out", "budget_exceeded", "superseded"].includes(status);
+
+export const matchesWorkflowDefinition = (
+  binding: ExecutionCorrelationRecord,
+  definition: WorkflowDefinitionV1,
+) =>
+  (binding.workflowId === null || binding.workflowId === definition.workflowId) &&
+  (binding.workflowVersion === null || binding.workflowVersion === definition.version) &&
+  (binding.workflowDigest === null ||
+    binding.workflowDigest === canonicalDefinitionSha256(definition));
+
+export type ReviewRequirement =
+  | { readonly status: "known"; readonly approvals: number }
+  | { readonly status: "unprotected" | "unreadable" };
+
+const requiredApprovals = (requirement: ReviewRequirement | undefined) =>
+  requirement?.status === "known" ? requirement.approvals : null;
 
 export interface ExecutionCorrelationRecord {
   readonly correlationId: string;
@@ -81,12 +130,23 @@ export interface ExecutionCorrelationRecord {
   readonly yeetEnabled: boolean;
   readonly yoloBuilt: boolean;
   readonly yeetBuilt: boolean;
+  readonly pendingDelivery?: "create" | "merge" | null;
+  readonly pendingMergeMethod?: "squash" | "merge" | null;
+  readonly pendingMergeBaseSha?: string | null;
+  readonly prDecisionId?: string | null;
+  readonly prHost?: string;
+  /** What review GitHub required of the base branch when the PR opened. Absent on older rows. */
+  readonly reviewRequirement?: ReviewRequirement;
+  readonly repairHeadSha?: string | null;
+  readonly repairReason?: "changes_requested" | "ci_failed" | null;
   readonly prNumber: number | null;
   readonly prUrl: string | null;
   readonly prBranch: string | null;
   readonly prHeadSha: string | null;
   readonly mergeCommitSha: string | null;
   readonly mergeMethod: ExecutionMergeMethod | null;
+  readonly landedBaseSha?: string | null;
+  readonly landedTreeSha?: string | null;
   readonly preRunTreeSha: string | null;
   readonly repo: string | null;
   readonly repoPath: string | null;
@@ -131,6 +191,17 @@ export interface CreateCorrelationInput {
 }
 
 export interface UpdateCorrelationPatch {
+  readonly verifyLease?: Effect.Effect<void, { readonly message: string }>;
+  readonly expectedDelivery?: ExecutionCorrelationRecord;
+  readonly expectedCandidateId?: string;
+  readonly pendingDelivery?: "create" | "merge" | null;
+  readonly pendingMergeMethod?: "squash" | "merge" | null;
+  readonly pendingMergeBaseSha?: string | null;
+  readonly prDecisionId?: string | null;
+  readonly prHost?: string | null;
+  readonly reviewRequirement?: ReviewRequirement;
+  readonly repairHeadSha?: string | null;
+  readonly repairReason?: "changes_requested" | "ci_failed" | null;
   readonly pmThreadId?: string | null;
   readonly pmActorId?: string | null;
   readonly outerRunId?: string | null;
@@ -149,6 +220,8 @@ export interface UpdateCorrelationPatch {
   readonly prHeadSha?: string | null;
   readonly mergeCommitSha?: string | null;
   readonly mergeMethod?: ExecutionMergeMethod | null;
+  readonly landedBaseSha?: string | null;
+  readonly landedTreeSha?: string | null;
   readonly preRunTreeSha?: string | null;
   readonly repo?: string | null;
   readonly repoPath?: string | null;
@@ -196,6 +269,8 @@ export interface CandidateManifestRecord {
 }
 
 export interface RecordCandidateManifestInput {
+  readonly verifyLease?: Effect.Effect<void, { readonly message: string }>;
+  readonly builtModes?: Omit<MarkBuiltModesInput, "correlationId" | "nowMs">;
   readonly candidateId?: string;
   readonly correlationId: string;
   readonly projectId: string;
@@ -221,6 +296,12 @@ export interface RecordCandidateManifestInput {
 }
 
 export interface DispatchOutboxRecord {
+  readonly providerInstanceId?: string;
+  readonly tariff?: Schema.Json;
+  readonly inputDigest: string | null;
+  readonly projectId: string | null;
+  readonly requestId: string | null;
+  readonly debitPending: boolean;
   readonly dispatchId: string;
   readonly correlationId: string;
   readonly nodeId: string;
@@ -243,6 +324,16 @@ export interface DispatchOutboxRecord {
 }
 
 export interface ReserveDispatchInput {
+  readonly metering?: {
+    readonly providerInstanceId?: string;
+    readonly tariff?: Schema.Json;
+    readonly projectId: ProjectId;
+    readonly requestId: FactoryRequestId;
+    readonly inputDigest: string;
+    readonly continuationThreadId: string | null;
+    readonly budget: BudgetEnforcementPort["Service"];
+    readonly verifyLease?: Effect.Effect<void, { readonly message: string }>;
+  };
   readonly dispatchId?: string;
   readonly correlationId: string;
   readonly nodeId: string;
@@ -277,6 +368,30 @@ export interface SettleDispatchInput {
   readonly durationMs?: number | null;
   readonly pricingSource?: PricingSource;
   readonly errorMessage?: string | null;
+  readonly nowMs?: number;
+}
+
+export interface DispatchResolutionRecord {
+  readonly dispatchId: string;
+  readonly projectId: string;
+  readonly requestId: string;
+  readonly actorId: string;
+  readonly reason: string;
+  readonly outcome: "settled_estimate" | "released";
+  readonly costUsd: number;
+  readonly createdAtMs: number;
+}
+
+export interface ResolveUnresolvedDispatchInput {
+  readonly dispatchId: string;
+  readonly actorId: string;
+  readonly reason: string;
+  /** Release only a reservation the provider has no message for. Otherwise charge `costUsd`. */
+  readonly outcome: "settled_estimate" | "released";
+  readonly costUsd: number;
+  readonly budget: BudgetEnforcementPort["Service"];
+  /** The reservation the owner looked at. A newer one under the same id is left alone. */
+  readonly reservation: Pick<DispatchOutboxRecord, "inputDigest" | "createdAtMs">;
   readonly nowMs?: number;
 }
 
@@ -327,6 +442,9 @@ export interface RevertOperationRecord {
   readonly revertCommitSha: string | null;
   readonly revertPrNumber: number | null;
   readonly revertPrUrl: string | null;
+  readonly revertMergeMethod?: "squash" | "merge" | null;
+  readonly revertMergeSha?: string | null;
+  readonly revertMergeBaseSha?: string | null;
   readonly postRevertTreeSha: string | null;
   readonly exactTreeMatch: boolean | null;
   readonly status: RevertOperationStatus;
@@ -335,6 +453,14 @@ export interface RevertOperationRecord {
   readonly errorMessage: string | null;
   readonly createdAtMs: number;
   readonly completedAtMs: number | null;
+  /** An owner published this revert without its blocked build check. Never cleared. */
+  readonly checkSkip?: RevertCheckSkip | null;
+}
+
+export interface RevertCheckSkip {
+  readonly actorId: string;
+  readonly atMs: number;
+  readonly reason: string;
 }
 
 export interface RecordRevertOperationInput {
@@ -358,6 +484,11 @@ export interface RecordRevertOperationInput {
 }
 
 export interface UpdateRevertOperationPatch {
+  readonly expectedOperation?: RevertOperationRecord;
+  readonly expectedSource?: ExecutionCorrelationRecord;
+  readonly revertMergeMethod?: "squash" | "merge";
+  readonly revertMergeSha?: string;
+  readonly revertMergeBaseSha?: string;
   readonly revertCommitSha?: string | null;
   readonly revertPrNumber?: number | null;
   readonly revertPrUrl?: string | null;
@@ -366,6 +497,7 @@ export interface UpdateRevertOperationPatch {
   readonly status?: RevertOperationStatus;
   readonly errorMessage?: string | null;
   readonly completedAtMs?: number | null;
+  readonly checkSkip?: RevertCheckSkip;
 }
 
 export interface ExecutionLedgerStoreOptions {
@@ -387,6 +519,13 @@ export class ExecutionLedgerStore extends Context.Service<
     readonly getCorrelationByInterpretedRun: (
       interpretedRunId: string,
     ) => Effect.Effect<Option.Option<ExecutionCorrelationRecord>, ExecutionLedgerError>;
+    readonly isDeliveryCurrent: (
+      expected: ExecutionCorrelationRecord,
+      candidateId: string,
+    ) => Effect.Effect<boolean, ExecutionLedgerError>;
+    readonly isRevertSourceCurrent: (
+      source: ExecutionCorrelationRecord,
+    ) => Effect.Effect<boolean, ExecutionLedgerError>;
     readonly updateCorrelation: (
       correlationId: string,
       patch: UpdateCorrelationPatch,
@@ -398,6 +537,15 @@ export class ExecutionLedgerStore extends Context.Service<
     readonly recordCandidateManifest: (
       input: RecordCandidateManifestInput,
     ) => Effect.Effect<CandidateManifestRecord, ExecutionLedgerError>;
+    readonly getCandidateVerification: (candidateId: string) => Effect.Effect<
+      | {
+          readonly intentRevision: number | null;
+          readonly status: string;
+          readonly detail: string | null;
+        }
+      | undefined,
+      ExecutionLedgerError
+    >;
     readonly getLatestCandidateManifest: (
       correlationId: string,
     ) => Effect.Effect<Option.Option<CandidateManifestRecord>, ExecutionLedgerError>;
@@ -408,6 +556,19 @@ export class ExecutionLedgerStore extends Context.Service<
     readonly reserveDispatch: (
       input: ReserveDispatchInput,
     ) => Effect.Effect<DispatchOutboxRecord, ExecutionLedgerError>;
+    readonly verifyNewWork: Effect.Effect<void, ExecutionLedgerError>;
+    readonly verifyDispatchStart: (
+      reservation: Pick<DispatchOutboxRecord, "dispatchId" | "inputDigest" | "createdAtMs">,
+      budget: BudgetEnforcementPort["Service"],
+      verifyLease?: Effect.Effect<void, { readonly message: string }>,
+    ) => Effect.Effect<void, ExecutionLedgerError>;
+    readonly releaseUnlaunched: (
+      reservation: DispatchOutboxRecord,
+    ) => Effect.Effect<boolean, ExecutionLedgerError>;
+    /** Put back a reservation another process released, once its turn is known to be sent. */
+    readonly restoreReleased: (
+      reservation: DispatchOutboxRecord,
+    ) => Effect.Effect<void, ExecutionLedgerError>;
     readonly markDispatched: (
       input: MarkDispatchedInput,
     ) => Effect.Effect<DispatchOutboxRecord, ExecutionLedgerError>;
@@ -417,6 +578,25 @@ export class ExecutionLedgerStore extends Context.Service<
     readonly getDispatchById: (
       dispatchId: string,
     ) => Effect.Effect<Option.Option<DispatchOutboxRecord>, ExecutionLedgerError>;
+    /**
+     * Owner-settled turns: one audit row, one charge. A repeat returns the first result, except a
+     * release once a newer reservation exists under its id.
+     */
+    readonly getDispatchResolution: (
+      dispatchId: string,
+    ) => Effect.Effect<Option.Option<DispatchResolutionRecord>, ExecutionLedgerError>;
+    readonly resolveUnresolvedDispatch: (
+      input: ResolveUnresolvedDispatchInput,
+    ) => Effect.Effect<DispatchResolutionRecord, ExecutionLedgerError>;
+
+    readonly listRecoverableDispatches: () => Effect.Effect<
+      ReadonlyArray<DispatchOutboxRecord>,
+      ExecutionLedgerError
+    >;
+    readonly applyDispatchDebit: (
+      dispatchId: string,
+      budget: BudgetEnforcementPort["Service"],
+    ) => Effect.Effect<void, ExecutionLedgerError>;
 
     readonly enqueueApprovalWakeup: (
       input: EnqueueApprovalWakeupInput,
@@ -425,6 +605,7 @@ export class ExecutionLedgerStore extends Context.Service<
       readonly claimerId: string;
       readonly projectId?: string;
       readonly excludeRunIds?: ReadonlyArray<string>;
+      readonly excludeWakeupIds?: ReadonlyArray<string>;
       readonly limit?: number;
       readonly nowMs?: number;
       readonly staleClaimTtlMs?: number;
@@ -437,13 +618,15 @@ export class ExecutionLedgerStore extends Context.Service<
     }) => Effect.Effect<boolean, ExecutionLedgerError>;
     readonly completeWakeup: (input: {
       readonly wakeupId: string;
-      readonly claimerId?: string;
+      readonly claimerId: string;
       readonly nowMs?: number;
     }) => Effect.Effect<ApprovalWakeupRecord, ExecutionLedgerError>;
     readonly failWakeup: (input: {
       readonly wakeupId: string;
-      readonly claimerId?: string;
+      readonly claimerId: string;
       readonly errorMessage?: string | null;
+      readonly held?: boolean;
+      readonly checkpointFailed?: boolean;
       readonly nowMs?: number;
     }) => Effect.Effect<ApprovalWakeupRecord, ExecutionLedgerError>;
     readonly getWakeupByDecisionId: (
@@ -463,6 +646,10 @@ export class ExecutionLedgerStore extends Context.Service<
     readonly findRevertBySourceCorrelation: (
       sourceCorrelationId: string,
     ) => Effect.Effect<Option.Option<RevertOperationRecord>, ExecutionLedgerError>;
+    /** Every rollback attempt for a source, oldest first. */
+    readonly listRevertOperationsBySource: (
+      sourceCorrelationId: string,
+    ) => Effect.Effect<ReadonlyArray<RevertOperationRecord>, ExecutionLedgerError>;
   }
 >()("t3/factory/execution/ExecutionLedgerStore") {}
 
@@ -484,12 +671,23 @@ interface CorrelationRow {
   readonly yeet_enabled: number;
   readonly yolo_built: number;
   readonly yeet_built: number;
+  readonly pending_delivery: "create" | "merge" | null;
+  readonly pending_merge_method: "squash" | "merge" | null;
+  readonly pending_merge_base_sha: string | null;
+  readonly pr_decision_id: string | null;
+  readonly pr_host: string | null;
+  readonly required_approvals: number | null;
+  readonly review_requirement: ReviewRequirement["status"] | null;
+  readonly repair_head_sha: string | null;
+  readonly repair_reason: "changes_requested" | "ci_failed" | null;
   readonly pr_number: number | null;
   readonly pr_url: string | null;
   readonly pr_branch: string | null;
   readonly pr_head_sha: string | null;
   readonly merge_commit_sha: string | null;
   readonly merge_method: ExecutionMergeMethod | null;
+  readonly landed_base_sha: string | null;
+  readonly landed_tree_sha: string | null;
   readonly pre_run_tree_sha: string | null;
   readonly repo: string | null;
   readonly repo_path: string | null;
@@ -529,6 +727,12 @@ interface CandidateManifestRow {
 }
 
 interface DispatchOutboxRow {
+  readonly provider_instance_id: string | null;
+  readonly tariff_json: string | null;
+  readonly input_digest: string | null;
+  readonly project_id: string | null;
+  readonly request_id: string | null;
+  readonly debit_pending: number;
   readonly dispatch_id: string;
   readonly correlation_id: string;
   readonly node_id: string;
@@ -577,6 +781,9 @@ interface RevertOperationRow {
   readonly revert_commit_sha: string | null;
   readonly revert_pr_number: number | null;
   readonly revert_pr_url: string | null;
+  readonly revert_merge_method: "squash" | "merge" | null;
+  readonly revert_merge_sha: string | null;
+  readonly revert_merge_base_sha: string | null;
   readonly post_revert_tree_sha: string | null;
   readonly exact_tree_match: number | null;
   readonly status: RevertOperationStatus;
@@ -585,6 +792,9 @@ interface RevertOperationRow {
   readonly error_message: string | null;
   readonly created_at_ms: number;
   readonly completed_at_ms: number | null;
+  readonly check_skipped_by?: string | null;
+  readonly check_skipped_at_ms?: number | null;
+  readonly check_skipped_reason?: string | null;
 }
 
 const isLedgerError = Schema.is(ExecutionLedgerError);
@@ -593,18 +803,90 @@ const mapStoreError =
   (operation: string) =>
   (cause: unknown): ExecutionLedgerError => {
     if (isLedgerError(cause)) return cause;
-    const message = String(cause);
-    if (message.includes("UNIQUE constraint failed") || message.includes("PRIMARY KEY")) {
-      return new ExecutionLedgerError({
-        reason: "conflict",
-        message: `${operation} conflict: ${message}`,
-      });
+    if (isSqlError(cause)) {
+      if (String(cause.reason.cause).includes("Execution run already bound")) {
+        return new ExecutionLedgerError({
+          reason: "conflict",
+          message:
+            "This workflow run already belongs to a request. Check the existing binding before retrying.",
+        });
+      }
+      if (cause.reason._tag === "UniqueViolation") {
+        return new ExecutionLedgerError({
+          reason: "conflict",
+          message: `${operation} conflicts with an existing ledger record. Refresh before retrying.`,
+        });
+      }
     }
     return new ExecutionLedgerError({
       reason: "store",
-      message: `${operation} failed: ${message}`,
+      message: `Could not complete ${operation}. Check the execution ledger before retrying.`,
     });
   };
+
+export const readMemberBudgetHold = Effect.fn("ExecutionLedgerStore.readMemberBudgetHold")(
+  function* (
+    sql: SqlClient.SqlClient,
+    projectId: string,
+    actor: string | null,
+    excludeDispatchId: string | null = null,
+  ) {
+    if (!actor) {
+      const [capped] = yield* sql`SELECT 1 FROM factory_member_settings
+        WHERE project_id=${projectId} AND max_cost_usd IS NOT NULL LIMIT 1`;
+      return capped ? ("owner" as const) : null;
+    }
+    const [limit] = yield* sql<{ max_cost_usd: number }>`
+      SELECT max_cost_usd FROM factory_member_settings
+      WHERE project_id=${projectId} AND actor_id=${actor} AND max_cost_usd IS NOT NULL
+    `;
+    if (!limit) return null;
+    const [usage] = yield* sql<{ spent: number; pending: number }>`
+      SELECT ROUND(COALESCE(SUM(cost_usd),0),6) AS spent,
+        COUNT(*) FILTER (WHERE settled_at_ms IS NULL OR cost_usd IS NULL OR debit_pending=1) AS pending
+      FROM factory_dispatch_outbox WHERE project_id=${projectId} AND billing_actor_id=${actor}
+        AND input_digest IS NOT NULL AND dispatch_id IS DISTINCT FROM ${excludeDispatchId}
+    `;
+    if (usage?.pending) return "pending" as const;
+    return !usage || usage.spent >= limit.max_cost_usd ? ("limit" as const) : null;
+  },
+);
+
+export const readBudgetReservation = Effect.fn("ExecutionLedgerStore.readBudgetReservation")(
+  function* (
+    sql: SqlClient.SqlClient,
+    projectId: string,
+    requestId: string,
+    projectCapped: boolean,
+    excludeDispatchId: string | null = null,
+  ) {
+    const [other] = yield* sql<{ readonly dispatch_id: string }>`
+      SELECT dispatch_id FROM factory_dispatch_outbox
+      WHERE project_id = ${projectId} AND dispatch_id IS DISTINCT FROM ${excludeDispatchId}
+        AND (${projectCapped ? 1 : 0} = 1 OR request_id = ${requestId})
+        AND (settled_at_ms IS NULL OR debit_pending = 1) LIMIT 1
+    `;
+    return other?.dispatch_id ?? null;
+  },
+);
+
+export const readUnresolvedDispatches = Effect.fn("ExecutionLedgerStore.readUnresolvedDispatches")(
+  function* (bootTime: number) {
+    const sql = yield* SqlClient.SqlClient;
+    // Legacy turns without input digests cannot be automatically replayed or recharged.
+    return yield* sql<{
+      dispatchId: string;
+      recovery: "legacy" | "debit" | "acceptance" | "result";
+    }>`
+    SELECT dispatch_id AS dispatchId,
+      CASE WHEN input_digest IS NULL THEN 'legacy' WHEN debit_pending = 1 THEN 'debit'
+           WHEN status='reserved' THEN 'acceptance' ELSE 'result' END AS recovery
+    FROM factory_dispatch_outbox
+    WHERE created_at_ms < ${bootTime} AND (settled_at_ms IS NULL OR debit_pending=1)
+    ORDER BY created_at_ms,dispatch_id LIMIT 20
+  `.pipe(Effect.mapError(mapStoreError("readUnresolvedDispatches")));
+  },
+);
 
 const encodeJson = (value: unknown): string => JSON.stringify(value);
 
@@ -647,12 +929,26 @@ const rowToCorrelation = (row: CorrelationRow): ExecutionCorrelationRecord => ({
   yeetEnabled: row.yeet_enabled === 1,
   yoloBuilt: row.yolo_built === 1,
   yeetBuilt: row.yeet_built === 1,
+  pendingDelivery: row.pending_delivery,
+  pendingMergeMethod: row.pending_merge_method,
+  pendingMergeBaseSha: row.pending_merge_base_sha,
+  prDecisionId: row.pr_decision_id,
+  ...(row.pr_host != null ? { prHost: row.pr_host } : {}),
+  ...(row.review_requirement === "known" && row.required_approvals != null
+    ? { reviewRequirement: { status: "known" as const, approvals: row.required_approvals } }
+    : row.review_requirement === "unprotected" || row.review_requirement === "unreadable"
+      ? { reviewRequirement: { status: row.review_requirement } }
+      : {}),
+  repairHeadSha: row.repair_head_sha,
+  repairReason: row.repair_reason,
   prNumber: row.pr_number,
   prUrl: row.pr_url,
   prBranch: row.pr_branch,
   prHeadSha: row.pr_head_sha,
   mergeCommitSha: row.merge_commit_sha,
   mergeMethod: row.merge_method,
+  landedBaseSha: row.landed_base_sha,
+  landedTreeSha: row.landed_tree_sha,
   preRunTreeSha: row.pre_run_tree_sha,
   repo: row.repo ?? null,
   repoPath: row.repo_path ?? null,
@@ -695,7 +991,13 @@ const rowToCandidateManifest = (row: CandidateManifestRow): CandidateManifestRec
 });
 
 const rowToDispatch = (row: DispatchOutboxRow): DispatchOutboxRecord => ({
+  ...(row.provider_instance_id == null ? {} : { providerInstanceId: row.provider_instance_id }),
+  ...(row.tariff_json == null ? {} : { tariff: decodeJsonOrNull(row.tariff_json) }),
   dispatchId: row.dispatch_id,
+  inputDigest: row.input_digest,
+  projectId: row.project_id,
+  requestId: row.request_id,
+  debitPending: row.debit_pending === 1,
   correlationId: row.correlation_id,
   nodeId: row.node_id,
   stepId: row.step_id,
@@ -743,6 +1045,9 @@ const rowToRevert = (row: RevertOperationRow): RevertOperationRecord => ({
   revertCommitSha: row.revert_commit_sha,
   revertPrNumber: row.revert_pr_number,
   revertPrUrl: row.revert_pr_url,
+  revertMergeMethod: row.revert_merge_method,
+  revertMergeSha: row.revert_merge_sha,
+  revertMergeBaseSha: row.revert_merge_base_sha,
   postRevertTreeSha: row.post_revert_tree_sha,
   exactTreeMatch: row.exact_tree_match === null ? null : row.exact_tree_match === 1,
   status: row.status,
@@ -751,6 +1056,14 @@ const rowToRevert = (row: RevertOperationRow): RevertOperationRecord => ({
   errorMessage: row.error_message,
   createdAtMs: row.created_at_ms,
   completedAtMs: row.completed_at_ms,
+  checkSkip:
+    row.check_skipped_by && row.check_skipped_at_ms != null && row.check_skipped_reason
+      ? {
+          actorId: row.check_skipped_by,
+          atMs: row.check_skipped_at_ms,
+          reason: row.check_skipped_reason,
+        }
+      : null,
 });
 
 const requireNonEmpty = (
@@ -858,104 +1171,175 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
   const getCorrelationByInterpretedRun: ExecutionLedgerStore["Service"]["getCorrelationByInterpretedRun"] =
     Effect.fn("ExecutionLedgerStore.getCorrelationByInterpretedRun")(function* (interpretedRunId) {
       const rows = yield* sql<CorrelationRow>`
-        SELECT * FROM factory_execution_correlations WHERE interpreted_run_id = ${interpretedRunId} LIMIT 1
+        SELECT * FROM factory_execution_correlations WHERE interpreted_run_id = ${interpretedRunId} LIMIT 2
       `.pipe(Effect.mapError(mapStoreError("getCorrelationByInterpretedRun")));
+      if (rows.length > 1)
+        return yield* new ExecutionLedgerError({
+          reason: "conflict",
+          message:
+            "Multiple requests reference this workflow run. Reconcile the request bindings before resuming.",
+        });
       return rows[0] ? Option.some(rowToCorrelation(rows[0])) : Option.none();
     });
+
+  // A delayed provider reply must not replace another run's target, claim or receipt.
+  const deliveryGuard = (expected: ExecutionCorrelationRecord, candidateId?: string) => {
+    const candidateGuard =
+      candidateId !== undefined
+        ? sql`AND ${candidateId} = (
+          SELECT CASE WHEN status = 'committed' THEN candidate_id END
+          FROM factory_candidate_manifests
+          WHERE correlation_id = ${expected.correlationId}
+          ORDER BY created_at_ms DESC, candidate_id DESC LIMIT 1
+        )`
+        : sql``;
+    return sql`AND intent_revision = ${expected.intentRevision}
+            AND (status = ${expected.status} OR
+              (pr_number IS NULL AND status IN ('running','waiting_approval','completed')))
+            AND pm_thread_id IS NOT DISTINCT FROM ${expected.pmThreadId}
+            AND pm_actor_id IS NOT DISTINCT FROM ${expected.pmActorId}
+            AND interpreted_run_id IS NOT DISTINCT FROM ${expected.interpretedRunId}
+            AND repo IS NOT DISTINCT FROM ${expected.repo}
+            AND base_sha IS NOT DISTINCT FROM ${expected.baseSha}
+            AND pre_run_tree_sha IS NOT DISTINCT FROM ${expected.preRunTreeSha}
+            AND repo_path IS NOT DISTINCT FROM ${expected.repoPath}
+            AND worktree_root IS NOT DISTINCT FROM ${expected.worktreeRoot}
+            AND workspace_path IS NOT DISTINCT FROM ${expected.workspacePath}
+            AND base_branch IS NOT DISTINCT FROM ${expected.baseBranch}
+            AND pr_number IS NOT DISTINCT FROM ${expected.prNumber}
+            AND pr_url IS NOT DISTINCT FROM ${expected.prUrl}
+            AND pr_branch IS NOT DISTINCT FROM ${expected.prBranch}
+            AND pr_head_sha IS NOT DISTINCT FROM ${expected.prHeadSha}
+            AND merge_commit_sha IS NOT DISTINCT FROM ${expected.mergeCommitSha}
+            AND merge_method IS NOT DISTINCT FROM ${expected.mergeMethod}
+            AND landed_base_sha IS NOT DISTINCT FROM ${expected.landedBaseSha ?? null}
+            AND landed_tree_sha IS NOT DISTINCT FROM ${expected.landedTreeSha ?? null}
+            AND pending_delivery IS NOT DISTINCT FROM ${expected.pendingDelivery ?? null}
+            AND pending_merge_method IS NOT DISTINCT FROM ${expected.pendingMergeMethod ?? null}
+            AND pending_merge_base_sha IS NOT DISTINCT FROM ${expected.pendingMergeBaseSha ?? null}
+            AND pr_decision_id IS NOT DISTINCT FROM ${expected.prDecisionId ?? null}
+            AND pr_host IS NOT DISTINCT FROM ${expected.prHost ?? null}
+            AND review_requirement IS NOT DISTINCT FROM ${expected.reviewRequirement?.status ?? null}
+            AND required_approvals IS NOT DISTINCT FROM ${requiredApprovals(expected.reviewRequirement)}
+            AND repair_head_sha IS NOT DISTINCT FROM ${expected.repairHeadSha ?? null}
+            AND repair_reason IS NOT DISTINCT FROM ${expected.repairReason ?? null}
+            ${candidateGuard}`;
+  };
+
+  const isDeliveryCurrent: ExecutionLedgerStore["Service"]["isDeliveryCurrent"] = Effect.fn(
+    "ExecutionLedgerStore.isDeliveryCurrent",
+  )(function* (expected, candidateId) {
+    const rows = yield* sql`
+      SELECT 1 FROM factory_execution_correlations
+      WHERE correlation_id = ${expected.correlationId} AND status <> 'cancelled'
+        ${deliveryGuard(expected, candidateId)}
+    `.pipe(Effect.mapError(mapStoreError("isDeliveryCurrent")));
+    return rows.length === 1;
+  });
+
+  const revertSourceGuard = (source: ExecutionCorrelationRecord) =>
+    sql`correlation_id = ${source.correlationId} AND status = 'merged'
+      AND COALESCE(source_landed_shas_json, '[]') = ${encodeJson(source.sourceLandedShas)}
+      ${deliveryGuard(source)}`;
+
+  const isRevertSourceCurrent: ExecutionLedgerStore["Service"]["isRevertSourceCurrent"] = Effect.fn(
+    "ExecutionLedgerStore.isRevertSourceCurrent",
+  )(function* (source) {
+    const rows = yield* sql`
+      SELECT 1 FROM factory_execution_correlations WHERE ${revertSourceGuard(source)}
+    `.pipe(Effect.mapError(mapStoreError("isRevertSourceCurrent")));
+    return rows.length === 1;
+  });
 
   const updateCorrelation: ExecutionLedgerStore["Service"]["updateCorrelation"] = Effect.fn(
     "ExecutionLedgerStore.updateCorrelation",
   )(function* (correlationId, patch) {
-    const existingOpt = yield* selectCorrelationById(correlationId);
-    if (Option.isNone(existingOpt)) {
-      return yield* new ExecutionLedgerError({
-        reason: "not_found",
-        message: `Execution correlation ${correlationId} not found.`,
-      });
-    }
-    const prev = existingOpt.value;
-    const nowMs = yield* currentTimeMs(patch.nowMs);
-    const pmThreadId = patch.pmThreadId !== undefined ? patch.pmThreadId : prev.pmThreadId;
-    const pmActorId = patch.pmActorId !== undefined ? patch.pmActorId : prev.pmActorId;
-    const outerRunId = patch.outerRunId !== undefined ? patch.outerRunId : prev.outerRunId;
-    const interpretedRunId =
-      patch.interpretedRunId !== undefined ? patch.interpretedRunId : prev.interpretedRunId;
-    const workflowId = patch.workflowId !== undefined ? patch.workflowId : prev.workflowId;
-    const workflowVersion =
-      patch.workflowVersion !== undefined ? patch.workflowVersion : prev.workflowVersion;
-    const workflowDigest =
-      patch.workflowDigest !== undefined ? patch.workflowDigest : prev.workflowDigest;
-    const intentRevision =
-      patch.intentRevision !== undefined ? patch.intentRevision : prev.intentRevision;
-    const specId = patch.specId !== undefined ? patch.specId : prev.specId;
-    const criteriaHash = patch.criteriaHash !== undefined ? patch.criteriaHash : prev.criteriaHash;
-    const yoloEnabled = (patch.yoloEnabled ?? prev.yoloEnabled) ? 1 : 0;
-    const yeetEnabled = (patch.yeetEnabled ?? prev.yeetEnabled) ? 1 : 0;
-    const prNumber = patch.prNumber !== undefined ? patch.prNumber : prev.prNumber;
-    const prUrl = patch.prUrl !== undefined ? patch.prUrl : prev.prUrl;
-    const prBranch = patch.prBranch !== undefined ? patch.prBranch : prev.prBranch;
-    const prHeadSha = patch.prHeadSha !== undefined ? patch.prHeadSha : prev.prHeadSha;
-    const mergeCommitSha =
-      patch.mergeCommitSha !== undefined ? patch.mergeCommitSha : prev.mergeCommitSha;
-    const mergeMethod = patch.mergeMethod !== undefined ? patch.mergeMethod : prev.mergeMethod;
-    const preRunTreeSha =
-      patch.preRunTreeSha !== undefined ? patch.preRunTreeSha : prev.preRunTreeSha;
-    const repo = patch.repo !== undefined ? patch.repo : prev.repo;
-    const repoPath = patch.repoPath !== undefined ? patch.repoPath : prev.repoPath;
-    const worktreeRoot = patch.worktreeRoot !== undefined ? patch.worktreeRoot : prev.worktreeRoot;
-    const baseBranch = patch.baseBranch !== undefined ? patch.baseBranch : prev.baseBranch;
-    const workspacePath =
-      patch.workspacePath !== undefined ? patch.workspacePath : prev.workspacePath;
-    const baseSha = patch.baseSha !== undefined ? patch.baseSha : prev.baseSha;
-    const sourceLandedShasJson =
-      patch.sourceLandedShas !== undefined
-        ? encodeJson([...patch.sourceLandedShas])
-        : prev.sourceLandedShas.length > 0
-          ? encodeJson([...prev.sourceLandedShas])
-          : null;
-    const status = patch.status !== undefined ? patch.status.trim() : prev.status;
-
-    yield* sql`
+    // A successful refresh can leave the PR fields unchanged. Fence older review results
+    // even if both reads finish in the same millisecond.
+    const review =
+      patch.expectedCandidateId !== undefined && patch.expectedDelivery?.prNumber != null
+        ? patch.expectedDelivery
+        : null;
+    const now = yield* currentTimeMs(patch.nowMs);
+    const changes = {
+      pm_thread_id: patch.pmThreadId,
+      pm_actor_id: patch.pmActorId,
+      outer_run_id: patch.outerRunId,
+      interpreted_run_id: patch.interpretedRunId,
+      workflow_id: patch.workflowId,
+      workflow_version: patch.workflowVersion,
+      workflow_digest: patch.workflowDigest,
+      intent_revision: patch.intentRevision,
+      spec_id: patch.specId,
+      criteria_hash: patch.criteriaHash,
+      yolo_enabled: patch.yoloEnabled === undefined ? undefined : Number(patch.yoloEnabled),
+      yeet_enabled: patch.yeetEnabled === undefined ? undefined : Number(patch.yeetEnabled),
+      pending_delivery: patch.pendingDelivery,
+      pending_merge_method: patch.pendingMergeMethod,
+      pending_merge_base_sha: patch.pendingMergeBaseSha,
+      pr_decision_id: patch.prDecisionId,
+      pr_host: patch.prHost,
+      review_requirement: patch.reviewRequirement?.status,
+      required_approvals:
+        patch.reviewRequirement === undefined
+          ? undefined
+          : requiredApprovals(patch.reviewRequirement),
+      repair_head_sha: patch.repairHeadSha,
+      repair_reason: patch.repairReason,
+      pr_number: patch.prNumber,
+      pr_url: patch.prUrl,
+      pr_branch: patch.prBranch,
+      pr_head_sha: patch.prHeadSha,
+      merge_commit_sha: patch.mergeCommitSha,
+      merge_method: patch.mergeMethod,
+      landed_base_sha: patch.landedBaseSha,
+      landed_tree_sha: patch.landedTreeSha,
+      pre_run_tree_sha: patch.preRunTreeSha,
+      repo: patch.repo,
+      repo_path: patch.repoPath,
+      worktree_root: patch.worktreeRoot,
+      base_branch: patch.baseBranch,
+      workspace_path: patch.workspacePath,
+      base_sha: patch.baseSha,
+      source_landed_shas_json:
+        patch.sourceLandedShas === undefined ? undefined : encodeJson(patch.sourceLandedShas),
+      status: patch.status?.trim(),
+    };
+    const fields = Object.fromEntries(
+      Object.entries(changes).filter(([, value]) => value !== undefined),
+    );
+    const update = sql<CorrelationRow>`
       UPDATE factory_execution_correlations
-      SET pm_thread_id = ${pmThreadId},
-          pm_actor_id = ${pmActorId},
-          outer_run_id = ${outerRunId},
-          interpreted_run_id = ${interpretedRunId},
-          workflow_id = ${workflowId},
-          workflow_version = ${workflowVersion},
-          workflow_digest = ${workflowDigest},
-          intent_revision = ${intentRevision},
-          spec_id = ${specId},
-          criteria_hash = ${criteriaHash},
-          yolo_enabled = ${yoloEnabled},
-          yeet_enabled = ${yeetEnabled},
-          pr_number = ${prNumber},
-          pr_url = ${prUrl},
-          pr_branch = ${prBranch},
-          pr_head_sha = ${prHeadSha},
-          merge_commit_sha = ${mergeCommitSha},
-          merge_method = ${mergeMethod},
-          pre_run_tree_sha = ${preRunTreeSha},
-          repo = ${repo},
-          repo_path = ${repoPath},
-          worktree_root = ${worktreeRoot},
-          base_branch = ${baseBranch},
-          workspace_path = ${workspacePath},
-          base_sha = ${baseSha},
-          source_landed_shas_json = ${sourceLandedShasJson},
-          status = ${status},
-          updated_at_ms = ${nowMs}
-      WHERE correlation_id = ${correlationId}
-    `.pipe(Effect.mapError(mapStoreError("updateCorrelation")));
-
-    const updatedOpt = yield* selectCorrelationById(correlationId);
-    if (Option.isNone(updatedOpt)) {
+      SET updated_at_ms = MAX(updated_at_ms + ${review ? 1 : 0}, ${now})
+          ${Object.keys(fields).length ? sql`, ${sql.update(fields)}` : sql``}
+      WHERE correlation_id = ${correlationId} AND intent_revision <= COALESCE(${patch.intentRevision ?? null}, intent_revision)
+      ${patch.expectedDelivery ? deliveryGuard(patch.expectedDelivery, patch.expectedCandidateId) : sql``}
+      ${review ? sql`AND updated_at_ms = ${review.updatedAtMs}` : sql``}
+      RETURNING *
+    `;
+    const [updated] = yield* (
+      patch.verifyLease
+        ? sql.withTransaction(
+            patch.verifyLease.pipe(
+              Effect.mapError(
+                ({ message }) => new ExecutionLedgerError({ reason: "conflict", message }),
+              ),
+              Effect.andThen(update),
+            ),
+          )
+        : update
+    ).pipe(Effect.mapError(mapStoreError("updateCorrelation")));
+    if (updated) return rowToCorrelation(updated);
+    if (Option.isSome(yield* selectCorrelationById(correlationId))) {
       return yield* new ExecutionLedgerError({
-        reason: "not_found",
-        message: `Execution correlation ${correlationId} not found after update.`,
+        reason: "conflict",
+        message: "This request has a newer revision. Refresh the request before retrying.",
       });
     }
-    return updatedOpt.value;
+    return yield* new ExecutionLedgerError({
+      reason: "not_found",
+      message: `Execution correlation ${correlationId} not found.`,
+    });
   });
 
   /**
@@ -965,82 +1349,106 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
   const markBuiltModes: ExecutionLedgerStore["Service"]["markBuiltModes"] = Effect.fn(
     "ExecutionLedgerStore.markBuiltModes",
   )(function* (input) {
-    const existingOpt = yield* selectCorrelationById(input.correlationId);
-    if (Option.isNone(existingOpt)) {
+    const nowMs = yield* currentTimeMs(input.nowMs);
+    const nextYoloEnabled = input.yoloEnabled === undefined ? null : Number(input.yoloEnabled);
+    const nextYeetEnabled = input.yeetEnabled === undefined ? null : Number(input.yeetEnabled);
+    const markYolo = input.yoloBuilt ? 1 : 0;
+    const markYeet = input.yeetBuilt ? 1 : 0;
+
+    const [updated] = yield* sql<CorrelationRow>`
+      UPDATE factory_execution_correlations
+      SET yolo_enabled = COALESCE(${nextYoloEnabled}, yolo_enabled),
+          yeet_enabled = COALESCE(${nextYeetEnabled}, yeet_enabled),
+          yolo_built = MAX(yolo_built, ${markYolo}),
+          yeet_built = MAX(yeet_built, ${markYeet}),
+          updated_at_ms = MAX(updated_at_ms, ${nowMs})
+      WHERE correlation_id = ${input.correlationId}
+      RETURNING *
+    `.pipe(Effect.mapError(mapStoreError("markBuiltModes")));
+    if (!updated)
       return yield* new ExecutionLedgerError({
         reason: "not_found",
         message: `Execution correlation ${input.correlationId} not found.`,
       });
-    }
-    const prev = existingOpt.value;
-    const nowMs = yield* currentTimeMs(input.nowMs);
-    const nextYoloEnabled = (input.yoloEnabled ?? prev.yoloEnabled) ? 1 : 0;
-    const nextYeetEnabled = (input.yeetEnabled ?? prev.yeetEnabled) ? 1 : 0;
-    const markYolo = input.yoloBuilt ? 1 : 0;
-    const markYeet = input.yeetBuilt ? 1 : 0;
-
-    yield* sql`
-      UPDATE factory_execution_correlations
-      SET yolo_enabled = ${nextYoloEnabled},
-          yeet_enabled = ${nextYeetEnabled},
-          yolo_built = CASE WHEN yolo_built = 1 OR ${markYolo} = 1 THEN 1 ELSE 0 END,
-          yeet_built = CASE WHEN yeet_built = 1 OR ${markYeet} = 1 THEN 1 ELSE 0 END,
-          updated_at_ms = ${nowMs}
-      WHERE correlation_id = ${input.correlationId}
-    `.pipe(Effect.mapError(mapStoreError("markBuiltModes")));
-
-    const updatedOpt = yield* selectCorrelationById(input.correlationId);
-    if (Option.isNone(updatedOpt)) {
-      return yield* new ExecutionLedgerError({
-        reason: "not_found",
-        message: `Execution correlation ${input.correlationId} not found after markBuiltModes.`,
-      });
-    }
-    return updatedOpt.value;
+    return rowToCorrelation(updated);
   });
 
   const recordCandidateManifest: ExecutionLedgerStore["Service"]["recordCandidateManifest"] =
-    Effect.fn("ExecutionLedgerStore.recordCandidateManifest")(function* (input) {
-      const candidateId =
-        input.candidateId !== undefined
-          ? yield* requireNonEmpty(input.candidateId, "candidateId")
-          : `cand:${NodeCrypto.randomUUID()}`;
-      const correlationId = yield* requireNonEmpty(input.correlationId, "correlationId");
-      const projectId = yield* requireNonEmpty(input.projectId, "projectId");
-      const requestId = yield* requireNonEmpty(input.requestId, "requestId");
-      const runId = yield* requireNonEmpty(input.runId, "runId");
-      const stepId = yield* requireNonEmpty(input.stepId, "stepId");
-      const attemptId = yield* requireNonEmpty(input.attemptId, "attemptId");
-      const workerId = yield* requireNonEmpty(input.workerId, "workerId");
-      const leaseId = yield* requireNonEmpty(input.leaseId, "leaseId");
-      const baseSha = yield* requireNonEmpty(input.baseSha, "baseSha");
-      const headSha = yield* requireNonEmpty(input.headSha, "headSha");
-      const branchName = yield* requireNonEmpty(input.branchName, "branchName");
-      const workspacePath = yield* requireNonEmpty(input.workspacePath, "workspacePath");
-      const buildId = yield* requireNonEmpty(input.buildId, "buildId");
-      const buildDigest = yield* requireNonEmpty(input.buildDigest, "buildDigest");
-      const status = input.status?.trim() || "committed";
-      const rawNowMs = yield* currentTimeMs(input.nowMs);
-      let nowMs = rawNowMs;
-      if (input.nowMs === undefined) {
-        const prevRows = yield* sql<{ readonly max_ts: number | null }>`
+    Effect.fn("ExecutionLedgerStore.recordCandidateManifest")(
+      function* (input) {
+        const candidateId =
+          input.candidateId !== undefined
+            ? yield* requireNonEmpty(input.candidateId, "candidateId")
+            : `cand:${NodeCrypto.randomUUID()}`;
+        const correlationId = yield* requireNonEmpty(input.correlationId, "correlationId");
+        const projectId = yield* requireNonEmpty(input.projectId, "projectId");
+        const requestId = yield* requireNonEmpty(input.requestId, "requestId");
+        const runId = yield* requireNonEmpty(input.runId, "runId");
+        const stepId = yield* requireNonEmpty(input.stepId, "stepId");
+        const attemptId = yield* requireNonEmpty(input.attemptId, "attemptId");
+        const workerId = yield* requireNonEmpty(input.workerId, "workerId");
+        const leaseId = yield* requireNonEmpty(input.leaseId, "leaseId");
+        const baseSha = yield* requireNonEmpty(input.baseSha, "baseSha");
+        const headSha = yield* requireNonEmpty(input.headSha, "headSha");
+        const branchName = yield* requireNonEmpty(input.branchName, "branchName");
+        const workspacePath = yield* requireNonEmpty(input.workspacePath, "workspacePath");
+        const buildId = yield* requireNonEmpty(input.buildId, "buildId");
+        const buildDigest = yield* requireNonEmpty(input.buildDigest, "buildDigest");
+        const status = input.status?.trim() || "committed";
+        const verifyLease = input.verifyLease?.pipe(
+          Effect.mapError(
+            ({ message }) => new ExecutionLedgerError({ reason: "conflict", message }),
+          ),
+        );
+        // Two workers can read the same paid receipt before either saves the candidate.
+        if (verifyLease && status === "committed") {
+          const [saved] = yield* sql<CandidateManifestRow>`
+            SELECT * FROM factory_candidate_manifests
+            WHERE correlation_id=${correlationId} AND run_id=${runId}
+              AND step_id=${stepId} AND attempt_id=${attemptId} AND status='committed'
+            ORDER BY created_at_ms DESC, candidate_id DESC LIMIT 1
+          `.pipe(Effect.mapError(mapStoreError("recordCandidateManifest")));
+          if (saved) {
+            yield* verifyLease;
+            if (
+              saved.project_id !== projectId ||
+              saved.request_id !== requestId ||
+              saved.workspace_path !== workspacePath ||
+              saved.branch_name !== branchName ||
+              saved.base_sha !== baseSha ||
+              saved.head_sha !== headSha ||
+              saved.build_digest !== buildDigest
+            ) {
+              return yield* new ExecutionLedgerError({
+                reason: "conflict",
+                message:
+                  "Could not save the workflow receipt. Reconcile the existing run before resubmitting.",
+              });
+            }
+            return rowToCandidateManifest(saved);
+          }
+        }
+        const rawNowMs = yield* currentTimeMs(input.nowMs);
+        let nowMs = rawNowMs;
+        if (input.nowMs === undefined) {
+          const prevRows = yield* sql<{ readonly max_ts: number | null }>`
           SELECT MAX(created_at_ms) AS max_ts
           FROM factory_candidate_manifests
           WHERE correlation_id = ${correlationId}
         `.pipe(Effect.mapError(mapStoreError("recordCandidateManifest")));
-        const prevMax = prevRows[0]?.max_ts ?? null;
-        if (prevMax !== null && prevMax >= nowMs) {
-          nowMs = prevMax + 1;
+          const prevMax = prevRows[0]?.max_ts ?? null;
+          if (prevMax !== null && prevMax >= nowMs) {
+            nowMs = prevMax + 1;
+          }
         }
-      }
-      const changedPathsJson = encodeJson([...input.changedPaths]);
-      const testReportJson =
-        input.testReport === undefined || input.testReport === null
-          ? null
-          : encodeJson(input.testReport);
-      const sensitivePathsJson = encodeJson([...(input.sensitivePaths ?? [])]);
+        const changedPathsJson = encodeJson([...input.changedPaths]);
+        const testReportJson =
+          input.testReport === undefined || input.testReport === null
+            ? null
+            : encodeJson(input.testReport);
+        const sensitivePathsJson = encodeJson([...(input.sensitivePaths ?? [])]);
 
-      yield* sql`
+        yield* sql`
         INSERT INTO factory_candidate_manifests (
           candidate_id, correlation_id, project_id, request_id, run_id, step_id, attempt_id,
           worker_id, lease_id, lease_fence, base_sha, head_sha, branch_name, workspace_path,
@@ -1054,17 +1462,30 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
         )
       `.pipe(Effect.mapError(mapStoreError("recordCandidateManifest")));
 
-      const rows = yield* sql<CandidateManifestRow>`
+        const rows = yield* sql<CandidateManifestRow>`
         SELECT * FROM factory_candidate_manifests WHERE candidate_id = ${candidateId} LIMIT 1
       `.pipe(Effect.mapError(mapStoreError("recordCandidateManifest")));
-      if (!rows[0]) {
-        return yield* new ExecutionLedgerError({
-          reason: "store",
-          message: `Candidate manifest ${candidateId} missing after insert.`,
-        });
-      }
-      return rowToCandidateManifest(rows[0]);
-    });
+        if (!rows[0]) {
+          return yield* new ExecutionLedgerError({
+            reason: "store",
+            message: `Candidate manifest ${candidateId} missing after insert.`,
+          });
+        }
+        if (status === "committed") {
+          if (input.builtModes) {
+            yield* markBuiltModes({ ...input.builtModes, correlationId, nowMs });
+          }
+          yield* pinCandidatePresets(sql, projectId, candidateId).pipe(
+            Effect.mapError(mapStoreError("recordCandidateManifest")),
+          );
+        }
+        // The manifest and its verification job must roll back together on lease loss.
+        if (verifyLease) yield* verifyLease;
+        return rowToCandidateManifest(rows[0]);
+      },
+      (effect) =>
+        sql.withTransaction(effect).pipe(Effect.mapError(mapStoreError("recordCandidateManifest"))),
+    );
 
   const getLatestCandidateManifest: ExecutionLedgerStore["Service"]["getLatestCandidateManifest"] =
     Effect.fn("ExecutionLedgerStore.getLatestCandidateManifest")(function* (correlationId) {
@@ -1085,13 +1506,173 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
       return rows[0] ? Option.some(rowToCandidateManifest(rows[0])) : Option.none();
     });
 
+  const checkReceiptOwner = Effect.fn("ExecutionLedgerStore.checkReceiptOwner")(function* (
+    row: DispatchOutboxRow | undefined,
+  ) {
+    if (!row?.turn_id || !row.thread_id) return;
+    const [other] = yield* sql`SELECT 1 FROM factory_dispatch_outbox
+      WHERE thread_id=${row.thread_id} AND turn_id=${row.turn_id} AND dispatch_id!=${row.dispatch_id}
+      LIMIT 1`;
+    if (other) {
+      return yield* new ExecutionLedgerError({
+        reason: "conflict",
+        message:
+          "This dispatch no longer matches the provider receipt. Reconcile the original thread and turn before retrying.",
+      });
+    }
+  });
+
   const selectDispatchById = (dispatchId: string) =>
     sql<DispatchOutboxRow>`
       SELECT * FROM factory_dispatch_outbox WHERE dispatch_id = ${dispatchId} LIMIT 1
     `.pipe(
+      Effect.tap(([row]) => checkReceiptOwner(row)),
       Effect.map((rows) => (rows[0] ? Option.some(rowToDispatch(rows[0])) : Option.none())),
       Effect.mapError(mapStoreError("getDispatchById")),
     );
+
+  const heldThreadOf = yield* makeHeldThreadOf;
+  const verifyNewWork = Effect.gen(function* () {
+    if ((yield* readInstalledControlMode(sql)) === "freeze") {
+      return yield* new ExecutionLedgerError({ reason: "frozen", message: FACTORY_FROZEN });
+    }
+  }).pipe(Effect.mapError(mapStoreError("verifyNewWork")));
+
+  const verifyDispatchStart: ExecutionLedgerStore["Service"]["verifyDispatchStart"] = Effect.fn(
+    "ExecutionLedgerStore.verifyDispatchStart",
+  )(
+    function* ({ dispatchId, inputDigest, createdAtMs }, budget, verifyLease) {
+      const [reservation] = yield* sql<{
+        project_id: string;
+        request_id: string;
+        billing_actor_id: string | null;
+        thread_id: string | null;
+      }>`
+        SELECT project_id, request_id, billing_actor_id, thread_id FROM factory_dispatch_outbox
+        WHERE dispatch_id=${dispatchId} AND input_digest=${inputDigest} AND created_at_ms=${createdAtMs}
+          AND status='reserved' AND turn_id IS NULL AND settled_at_ms IS NULL
+      `;
+      if (!reservation) {
+        return yield* new ExecutionLedgerError({
+          reason: "conflict",
+          message: "Reconcile the request bindings before resuming.",
+        });
+      }
+      const projectId = ProjectId.make(reservation.project_id);
+      const requestId = FactoryRequestId.make(reservation.request_id);
+      const memberHold = yield* readMemberBudgetHold(
+        sql,
+        projectId,
+        reservation.billing_actor_id,
+        dispatchId,
+      );
+      if (memberHold) {
+        return yield* new ExecutionLedgerError({
+          reason: "budget_cap_reached",
+          message: {
+            pending: "Member budget is awaiting settlement of a previous turn.",
+            limit: "Member spending limit reached for this project.",
+            owner: "A project with member limits requires an authenticated request owner.",
+          }[memberHold],
+        });
+      }
+      const decision = yield* budget.checkCanProceed({ projectId, requestId });
+      if (!decision.allowed) {
+        return yield* new ExecutionLedgerError({
+          reason: "budget_cap_reached",
+          message: decision.message,
+        });
+      }
+      // A sent task's turn limit also counts its turns still in flight, under this transaction,
+      // so parallel steps cannot each take the last turn.
+      const [task] = yield* sql<{
+        max_turns: number | null;
+        turns_used: number;
+        exceeded_reason: BudgetExceededReason | null;
+        open_turns: number;
+      }>`
+        SELECT b.max_turns, b.turns_used, b.exceeded_reason,
+          (SELECT COUNT(*) FROM factory_dispatch_outbox o
+            WHERE o.request_id=b.run_id AND o.project_id=b.project_id AND o.dispatch_id<>${dispatchId}
+              AND o.input_digest IS NOT NULL AND (o.settled_at_ms IS NULL OR o.debit_pending=1)
+          ) AS open_turns
+        FROM factory_workflow_budgets b WHERE b.run_id=${requestId} AND b.project_id=${projectId}
+      `;
+      const taskLimit =
+        task?.exceeded_reason ??
+        (task && task.max_turns !== null && task.turns_used + task.open_turns >= task.max_turns
+          ? "max_turns"
+          : null);
+      if (taskLimit !== null) {
+        return yield* new ExecutionLedgerError({
+          reason: "task_limit_reached",
+          message: detachedBudgetRefusal(taskLimit),
+        });
+      }
+      // A feature child is charged to its own request; its PM request's cap covers them all.
+      const featureHold = yield* featureTurnHold(sql, budget, { projectId, requestId });
+      if (featureHold !== undefined) {
+        return yield* new ExecutionLedgerError({
+          reason: "budget_cap_reached",
+          message: featureHold,
+        });
+      }
+      const { projectBudget, requestBudget } = yield* budget.getBudgetUsage({
+        projectId,
+        requestId,
+      });
+      // A turn has no guaranteed upper USD bound. Serialize only within capped scopes.
+      if (projectBudget || requestBudget) {
+        const other = yield* readBudgetReservation(
+          sql,
+          projectId,
+          requestId,
+          !!projectBudget,
+          dispatchId,
+        );
+        if (other) {
+          return yield* new ExecutionLedgerError({
+            reason: "budget_cap_reached",
+            message: `Budget reserved by ${other}. Reconcile that turn before retrying.`,
+          });
+        }
+      }
+      // Budget reads can outlive the lease, and the PM can stop work during either check.
+      if (verifyLease) {
+        yield* verifyLease.pipe(
+          Effect.mapError(
+            ({ message }) => new ExecutionLedgerError({ reason: "workspace_not_leased", message }),
+          ),
+        );
+      }
+      yield* verifyNewWork;
+      // Settle can cancel the request after this turn was reserved, and some callers bring no
+      // lease check: read the binding here, at reservation and again at launch.
+      const [binding] = yield* sql<{ status: string }>`
+        SELECT c.status FROM factory_dispatch_outbox o
+        JOIN factory_execution_correlations c ON c.correlation_id=o.correlation_id
+        WHERE o.dispatch_id=${dispatchId}
+      `;
+      if (binding && isExecutionStopped(binding.status)) {
+        return yield* new ExecutionLedgerError({
+          reason: "step_stopped",
+          message: "This request was stopped, so Factory started no new turn for it.",
+        });
+      }
+      if (reservation.thread_id !== null) {
+        const [steering] = yield* sql`SELECT 1 FROM sqlite_schema WHERE type='table'
+          AND name IN ('factory_steering_sql_migrations','factory_steering_stop_holds') LIMIT 1`;
+        if (steering && (yield* heldThreadOf(reservation.thread_id)) !== null) {
+          return yield* new ExecutionLedgerError({
+            reason: "step_stopped",
+            message: STOCK_SEND_STOPPED,
+          });
+        }
+      }
+    },
+    sql.withTransaction,
+    Effect.mapError(mapStoreError("verifyDispatchStart")),
+  );
 
   const reserveDispatch: ExecutionLedgerStore["Service"]["reserveDispatch"] = Effect.fn(
     "ExecutionLedgerStore.reserveDispatch",
@@ -1108,26 +1689,114 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     const pricingSource = input.pricingSource ?? "unknown";
     const nowMs = yield* currentTimeMs(input.nowMs);
 
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const metering = input.metering;
+          yield* sql`
+            INSERT INTO factory_dispatch_outbox (
+              project_id, request_id, input_digest, thread_id,
+              dispatch_id, correlation_id, node_id, step_id, attempt_id,
+              provider_family, model, provider_instance_id, status, pricing_source, tariff_json,
+              created_at_ms, updated_at_ms
+            ) VALUES (
+              ${metering?.projectId ?? null}, ${metering?.requestId ?? null}, ${metering?.inputDigest ?? null}, ${metering?.continuationThreadId ?? null},
+              ${dispatchId}, ${correlationId}, ${nodeId}, ${stepId}, ${attemptId},
+              ${input.providerFamily}, ${model}, ${metering?.providerInstanceId ?? null}, 'reserved', ${pricingSource}, ${metering?.tariff ? encodeJson(metering.tariff) : null},
+              ${nowMs}, ${nowMs}
+            )
+          `.pipe(Effect.mapError(mapStoreError("reserveDispatch")));
+
+          if (metering) {
+            // The insert takes SQLite's writer lock. Admission sees all outstanding reservations
+            // and settled, unposted debits. A rejected reservation rolls back with this transaction.
+            const { projectId, requestId, budget } = metering;
+            const [binding] = yield* sql<{
+              pm_actor_id: string | null;
+              status: string;
+              matches: number;
+            }>`
+              SELECT pm_actor_id, status,
+                correlation_id = ${correlationId} AND project_id = ${projectId} AND request_id = ${requestId} AS matches
+              FROM factory_execution_correlations
+              WHERE correlation_id = ${correlationId} OR request_id = ${requestId}
+            `;
+            if (binding && !binding.matches) {
+              return yield* new ExecutionLedgerError({
+                reason: "conflict",
+                message: "Reconcile the request bindings before resuming.",
+              });
+            }
+            if (binding && isExecutionStopped(binding.status)) {
+              return yield* new ExecutionLedgerError({
+                reason: binding.status === "budget_exceeded" ? "budget_cap_reached" : "conflict",
+                message: `${binding.status}. Refresh the workflow status before retrying.`,
+              });
+            }
+            const actor = binding?.pm_actor_id;
+            if (!(yield* allowsMemberProviderReservation(projectId, actor, input.providerFamily))) {
+              return yield* new ExecutionLedgerError({
+                reason: "conflict",
+                message:
+                  "No unique provider assignment for this project member. Check T3CODE_FACTORY_MEMBER_PROVIDERS.",
+              });
+            }
+            if (actor) {
+              yield* sql`UPDATE factory_dispatch_outbox SET billing_actor_id=${actor} WHERE dispatch_id=${dispatchId}`;
+            }
+            yield* verifyDispatchStart(
+              { dispatchId, inputDigest: metering.inputDigest, createdAtMs: nowMs },
+              budget,
+              metering.verifyLease,
+            ).pipe(Effect.interruptible);
+          }
+          const created = yield* selectDispatchById(dispatchId);
+          if (Option.isNone(created)) {
+            return yield* new ExecutionLedgerError({
+              reason: "store",
+              message: `Dispatch ${dispatchId} missing after reserve.`,
+            });
+          }
+          return created.value;
+        }),
+      )
+      .pipe(Effect.mapError(mapStoreError("reserveDispatch")));
+  });
+
+  const releaseUnlaunched = Effect.fn("ExecutionLedgerStore.releaseUnlaunched")(function* (
+    reservation: DispatchOutboxRecord,
+  ) {
+    const rows = yield* sql`
+      DELETE FROM factory_dispatch_outbox
+      WHERE dispatch_id=${reservation.dispatchId} AND input_digest=${reservation.inputDigest}
+        AND created_at_ms=${reservation.createdAtMs} AND status='reserved'
+        AND turn_id IS NULL AND settled_at_ms IS NULL
+      RETURNING dispatch_id
+    `.pipe(Effect.mapError(mapStoreError("releaseUnlaunched")));
+    return rows.length === 1;
+  });
+
+  const restoreReleased = Effect.fn("ExecutionLedgerStore.restoreReleased")(function* (
+    reservation: DispatchOutboxRecord,
+  ) {
+    const r = reservation;
     yield* sql`
       INSERT INTO factory_dispatch_outbox (
+        project_id, request_id, input_digest, thread_id,
         dispatch_id, correlation_id, node_id, step_id, attempt_id,
-        provider_family, model, status, pricing_source,
-        created_at_ms, updated_at_ms
+        provider_family, model, provider_instance_id, status, pricing_source, tariff_json,
+        billing_actor_id, created_at_ms, updated_at_ms
       ) VALUES (
-        ${dispatchId}, ${correlationId}, ${nodeId}, ${stepId}, ${attemptId},
-        ${input.providerFamily}, ${model}, 'reserved', ${pricingSource},
-        ${nowMs}, ${nowMs}
+        ${r.projectId}, ${r.requestId}, ${r.inputDigest}, ${r.threadId},
+        ${r.dispatchId}, ${r.correlationId}, ${r.nodeId}, ${r.stepId}, ${r.attemptId},
+        ${r.providerFamily}, ${r.model}, ${r.providerInstanceId ?? null}, 'reserved', ${r.pricingSource},
+        ${r.tariff === undefined ? null : encodeJson(r.tariff)},
+        (SELECT pm_actor_id FROM factory_execution_correlations
+          WHERE correlation_id=${r.correlationId} AND project_id=${r.projectId} AND request_id=${r.requestId}),
+        ${r.createdAtMs}, ${r.updatedAtMs}
       )
-    `.pipe(Effect.mapError(mapStoreError("reserveDispatch")));
-
-    const created = yield* selectDispatchById(dispatchId);
-    if (Option.isNone(created)) {
-      return yield* new ExecutionLedgerError({
-        reason: "store",
-        message: `Dispatch ${dispatchId} missing after reserve.`,
-      });
-    }
-    return created.value;
+      ON CONFLICT(dispatch_id) DO NOTHING
+    `.pipe(Effect.mapError(mapStoreError("restoreReleased")));
   });
 
   const markDispatched: ExecutionLedgerStore["Service"]["markDispatched"] = Effect.fn(
@@ -1137,45 +1806,34 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     const turnId = yield* requireNonEmpty(input.turnId, "turnId");
     const nowMs = yield* currentTimeMs(input.nowMs);
 
-    const existingOpt = yield* selectDispatchById(input.dispatchId);
-    if (Option.isNone(existingOpt)) {
+    const [updated] = yield* sql<DispatchOutboxRow>`
+      UPDATE factory_dispatch_outbox
+      SET status='dispatched', thread_id=${threadId}, turn_id=${turnId}, updated_at_ms=${nowMs}
+      WHERE dispatch_id=${input.dispatchId} AND status='reserved' AND settled_at_ms IS NULL
+        AND (thread_id IS NULL OR thread_id=${threadId}) AND turn_id IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM factory_dispatch_outbox WHERE thread_id=${threadId} AND turn_id=${turnId}
+        )
+      RETURNING *
+    `.pipe(Effect.mapError(mapStoreError("markDispatched")));
+    if (updated) return rowToDispatch(updated);
+    const existing = yield* selectDispatchById(input.dispatchId);
+    if (Option.isNone(existing))
       return yield* new ExecutionLedgerError({
         reason: "not_found",
         message: `Dispatch ${input.dispatchId} not found.`,
       });
-    }
-    const existing = existingOpt.value;
     if (
-      existing.status === "dispatched" &&
-      existing.threadId === threadId &&
-      existing.turnId === turnId
-    ) {
-      return existing;
-    }
-    if (existing.status !== "reserved") {
-      return yield* new ExecutionLedgerError({
-        reason: "conflict",
-        message: `Dispatch ${input.dispatchId} cannot transition from "${existing.status}" to "dispatched".`,
-      });
-    }
-
-    yield* sql`
-      UPDATE factory_dispatch_outbox
-      SET status = 'dispatched',
-          thread_id = ${threadId},
-          turn_id = ${turnId},
-          updated_at_ms = ${nowMs}
-      WHERE dispatch_id = ${input.dispatchId} AND status = 'reserved'
-    `.pipe(Effect.mapError(mapStoreError("markDispatched")));
-
-    const updatedOpt = yield* selectDispatchById(input.dispatchId);
-    if (Option.isNone(updatedOpt)) {
-      return yield* new ExecutionLedgerError({
-        reason: "not_found",
-        message: `Dispatch ${input.dispatchId} not found after markDispatched.`,
-      });
-    }
-    return updatedOpt.value;
+      existing.value.status === "dispatched" &&
+      existing.value.threadId === threadId &&
+      existing.value.turnId === turnId
+    )
+      return existing.value;
+    return yield* new ExecutionLedgerError({
+      reason: "conflict",
+      message:
+        "This dispatch no longer matches the provider receipt. Reconcile the original thread and turn before retrying.",
+    });
   });
 
   const settleDispatchOnce: ExecutionLedgerStore["Service"]["settleDispatchOnce"] = Effect.fn(
@@ -1188,6 +1846,14 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
         : encodeJson(input.structuredOutput);
     const usageJson =
       input.usage === undefined || input.usage === null ? null : encodeJson(input.usage);
+    const unclaimed =
+      (input.status === "interrupted" || input.status === "failed") &&
+      input.costUsd === 0 &&
+      input.durationMs === 0 &&
+      input.usage != null &&
+      typeof input.usage === "object" &&
+      "cancelledBeforePickup" in input.usage &&
+      input.usage.cancelledBeforePickup === true;
 
     return yield* sql
       .withTransaction(
@@ -1203,6 +1869,16 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
           if (before.settledAtMs !== null) {
             return { settled: false, record: before };
           }
+          if (
+            before.inputDigest !== null &&
+            (before.status !== "dispatched" || !before.threadId?.trim() || !before.turnId?.trim())
+          ) {
+            return yield* new ExecutionLedgerError({
+              reason: "conflict",
+              message:
+                "This dispatch no longer matches the provider receipt. Reconcile the original thread and turn before retrying.",
+            });
+          }
 
           const pricingSource = input.pricingSource ?? before.pricingSource;
           const rows = yield* sql<{ readonly dispatch_id: string }>`
@@ -1214,6 +1890,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
               duration_ms = ${input.durationMs ?? null},
               pricing_source = ${pricingSource},
               settled_at_ms = ${nowMs},
+              debit_pending = CASE WHEN input_digest IS NULL OR ${unclaimed ? 1 : 0} THEN 0 ELSE 1 END,
               error_message = ${input.errorMessage ?? null},
               updated_at_ms = ${nowMs}
           WHERE dispatch_id = ${input.dispatchId} AND settled_at_ms IS NULL
@@ -1240,6 +1917,173 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     "ExecutionLedgerStore.getDispatchById",
   )(function* (dispatchId) {
     return yield* selectDispatchById(dispatchId);
+  });
+
+  const selectResolution = (dispatchId: string) =>
+    sql<DispatchResolutionRecord>`
+      SELECT dispatch_id AS dispatchId, project_id AS projectId, request_id AS requestId,
+        actor_id AS actorId, reason, outcome, cost_usd AS costUsd, created_at_ms AS createdAtMs
+      FROM factory_dispatch_resolutions WHERE dispatch_id=${dispatchId}
+    `.pipe(
+      Effect.map((rows) => Option.fromNullishOr(rows[0])),
+      Effect.mapError(mapStoreError("getDispatchResolution")),
+    );
+
+  // A release deleted its reservation, so a row under its id now is a newer one, settled on its own.
+  const releasedEarlier = (resolution: DispatchResolutionRecord) =>
+    resolution.outcome !== "released"
+      ? Effect.succeed(false)
+      : sql`SELECT 1 FROM factory_dispatch_outbox WHERE dispatch_id=${resolution.dispatchId}`.pipe(
+          Effect.map((rows) => rows.length > 0),
+          Effect.mapError(mapStoreError("getDispatchResolution")),
+        );
+  const getDispatchResolution = Effect.fn("ExecutionLedgerStore.getDispatchResolution")(function* (
+    dispatchId: string,
+  ) {
+    const found = yield* selectResolution(dispatchId);
+    return Option.isSome(found) && (yield* releasedEarlier(found.value)) ? Option.none() : found;
+  });
+
+  const resolveUnresolvedDispatch: ExecutionLedgerStore["Service"]["resolveUnresolvedDispatch"] =
+    Effect.fn("ExecutionLedgerStore.resolveUnresolvedDispatch")(function* (input) {
+      const actorId = yield* requireNonEmpty(input.actorId, "actorId");
+      const reason = yield* requireNonEmpty(input.reason, "reason");
+      const nowMs = yield* currentTimeMs(input.nowMs);
+      const costUsd = input.outcome === "released" ? 0 : input.costUsd;
+      if (!Number.isFinite(costUsd) || costUsd < 0) {
+        return yield* new ExecutionLedgerError({
+          reason: "invalid_input",
+          message: `Cannot settle ${input.dispatchId} at ${costUsd} USD.`,
+        });
+      }
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const first = yield* selectResolution(input.dispatchId);
+            if (Option.isSome(first) && !(yield* releasedEarlier(first.value))) return first.value;
+            const { inputDigest, createdAtMs } = input.reservation;
+            const [row] =
+              input.outcome === "released"
+                ? yield* sql<DispatchOutboxRow>`
+                DELETE FROM factory_dispatch_outbox
+                WHERE dispatch_id=${input.dispatchId} AND status='reserved' AND turn_id IS NULL
+                  AND settled_at_ms IS NULL AND input_digest=${inputDigest}
+                  AND created_at_ms=${createdAtMs}
+                RETURNING *
+              `
+                : yield* sql<DispatchOutboxRow>`
+                UPDATE factory_dispatch_outbox
+                SET status='failed', cost_usd=${costUsd}, duration_ms=0,
+                    pricing_source='tariff_estimate', settled_at_ms=${nowMs}, debit_pending=0,
+                    error_message=${`${OWNER_SETTLED} ${actorId} at the tariff estimate: ${reason}`},
+                    updated_at_ms=${nowMs}
+                WHERE dispatch_id=${input.dispatchId} AND status IN ('reserved','dispatched')
+                  AND settled_at_ms IS NULL AND input_digest=${inputDigest}
+                  AND created_at_ms=${createdAtMs}
+                RETURNING *
+              `;
+            if (!row?.project_id || !row.request_id) {
+              return yield* new ExecutionLedgerError({
+                reason: "conflict",
+                message: `Dispatch ${input.dispatchId} has no unresolved metered turn to settle.`,
+              });
+            }
+            const resolution: DispatchResolutionRecord = {
+              dispatchId: input.dispatchId,
+              projectId: row.project_id,
+              requestId: row.request_id,
+              actorId,
+              reason,
+              outcome: input.outcome,
+              costUsd,
+              createdAtMs: nowMs,
+            };
+            yield* sql`
+              INSERT INTO factory_dispatch_resolutions
+                (dispatch_id, project_id, request_id, actor_id, reason, outcome, cost_usd, created_at_ms)
+              VALUES (${resolution.dispatchId}, ${resolution.projectId}, ${resolution.requestId},
+                ${actorId}, ${reason}, ${input.outcome}, ${costUsd}, ${nowMs})
+              ON CONFLICT (dispatch_id) DO UPDATE SET
+                project_id=excluded.project_id, request_id=excluded.request_id,
+                actor_id=excluded.actor_id, reason=excluded.reason, outcome=excluded.outcome,
+                cost_usd=excluded.cost_usd, created_at_ms=excluded.created_at_ms
+              WHERE factory_dispatch_resolutions.outcome='released'
+            `;
+            if (input.outcome === "settled_estimate") {
+              yield* input.budget.recordUsage({
+                projectId: ProjectId.make(row.project_id),
+                requestId: FactoryRequestId.make(row.request_id),
+                turnsDelta: 1,
+                durationMsDelta: 0,
+                costUsdDelta: costUsd,
+                nowMs,
+              });
+              yield* recordDetachedTurn(sql, row.request_id, { turns: 1, costUsd }, nowMs);
+            }
+            return resolution;
+          }),
+        )
+        .pipe(Effect.mapError(mapStoreError("resolveUnresolvedDispatch")));
+    });
+
+  const listRecoverableDispatches = Effect.fn("ExecutionLedgerStore.listRecoverableDispatches")(
+    function* () {
+      const rows = yield* sql<DispatchOutboxRow>`
+      SELECT * FROM factory_dispatch_outbox
+      WHERE input_digest IS NOT NULL AND (debit_pending = 1 OR settled_at_ms IS NULL)
+      ORDER BY debit_pending DESC, created_at_ms, dispatch_id
+    `.pipe(Effect.mapError(mapStoreError("listRecoverableDispatches")));
+      return rows.map(rowToDispatch);
+    },
+  );
+
+  const applyDispatchDebit: ExecutionLedgerStore["Service"]["applyDispatchDebit"] = Effect.fn(
+    "ExecutionLedgerStore.applyDispatchDebit",
+  )(function* (dispatchId, budget) {
+    // The tracker uses the same SQLite client. Its nested writes and our CAS commit
+    // together. A crash or tracker failure leaves the debit pending for replay.
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const [row] = yield* sql<DispatchOutboxRow>`
+        UPDATE factory_dispatch_outbox SET debit_pending = 0
+        WHERE dispatch_id = ${dispatchId} AND debit_pending = 1
+        RETURNING *
+      `;
+          if (!row) return;
+          yield* checkReceiptOwner(row);
+          if (
+            !row.project_id ||
+            !row.request_id ||
+            !row.thread_id?.trim() ||
+            !row.turn_id?.trim() ||
+            row.settled_at_ms === null ||
+            row.duration_ms === null ||
+            row.cost_usd === null
+          ) {
+            return yield* new ExecutionLedgerError({
+              reason: "invalid_input",
+              message: `Incomplete debit for ${dispatchId}.`,
+            });
+          }
+          yield* budget.recordUsage({
+            projectId: ProjectId.make(row.project_id),
+            requestId: FactoryRequestId.make(row.request_id),
+            turnsDelta: 1,
+            durationMsDelta: row.duration_ms,
+            costUsdDelta: row.cost_usd,
+            nowMs: row.settled_at_ms,
+          });
+          // A sent task's own limits move with the request's debit, once.
+          yield* recordDetachedTurn(
+            sql,
+            row.request_id,
+            { turns: 1, durationMs: row.duration_ms, costUsd: row.cost_usd },
+            row.settled_at_ms,
+          );
+        }),
+      )
+      .pipe(Effect.mapError(mapStoreError("applyDispatchDebit")));
   });
 
   const selectWakeupByDecisionId = (decisionId: string) =>
@@ -1275,14 +2119,14 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
       .withTransaction(
         Effect.gen(function* () {
           const inserted = yield* sql<{ readonly wakeup_id: string }>`
-          INSERT OR IGNORE INTO factory_approval_wakeups (
+          INSERT INTO factory_approval_wakeups (
             wakeup_id, decision_id, correlation_id, interpreted_run_id, gate_id,
             intent_revision, status, created_at_ms
           ) VALUES (
             ${wakeupId}, ${decisionId}, ${correlationId}, ${interpretedRunId}, ${gateId},
             ${input.intentRevision}, 'pending', ${nowMs}
           )
-          RETURNING wakeup_id
+          ON CONFLICT(decision_id) DO NOTHING RETURNING wakeup_id
         `.pipe(Effect.mapError(mapStoreError("enqueueApprovalWakeup")));
 
           const recordOpt = yield* selectWakeupByDecisionId(decisionId);
@@ -1290,6 +2134,19 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
             return yield* new ExecutionLedgerError({
               reason: "store",
               message: `Approval wakeup for decision ${decisionId} missing after enqueue.`,
+            });
+          }
+          const existing = recordOpt.value;
+          if (
+            existing.correlationId !== correlationId ||
+            existing.interpretedRunId !== interpretedRunId ||
+            existing.gateId !== gateId ||
+            existing.intentRevision !== input.intentRevision
+          ) {
+            return yield* new ExecutionLedgerError({
+              reason: "conflict",
+              message:
+                "This decision belongs to a different approval. Review the current run and revision before resuming.",
             });
           }
           return {
@@ -1301,6 +2158,30 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
       .pipe(Effect.mapError(mapStoreError("enqueueApprovalWakeup")));
   });
 
+  const interpreterTables = sql<{ localActions: number }>`
+    SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type='table'
+      AND name='factory_interpreter_local_actions') AS localActions
+    FROM sqlite_schema WHERE type='table' AND name='factory_interpreter_runs'`;
+
+  const savedStep = (localActions: number) => {
+    const localResult = localActions
+      ? sql`EXISTS (SELECT 1 FROM factory_interpreter_local_actions a
+          WHERE a.run_id=r.run_id AND a.node_id=r.current_node_id AND a.result_json IS NOT NULL)`
+      : sql`0`;
+    return sql`EXISTS (
+      SELECT 1 FROM factory_execution_correlations c
+      JOIN factory_interpreter_runs r ON r.run_id=c.interpreted_run_id AND r.project_id=c.project_id
+      WHERE c.correlation_id=factory_approval_wakeups.correlation_id
+        AND c.intent_revision=factory_approval_wakeups.intent_revision
+        AND r.run_id=factory_approval_wakeups.interpreted_run_id AND r.status='running'
+        AND c.status IN ('running','waiting_approval')
+        AND (${localResult} OR EXISTS (SELECT 1 FROM factory_dispatch_outbox d
+          WHERE d.correlation_id=c.correlation_id AND d.project_id=c.project_id AND d.request_id=c.request_id
+            AND d.node_id=r.current_node_id AND d.step_id=r.current_node_id
+            AND d.attempt_id=r.run_id || ':' || r.current_node_id AND d.input_digest IS NOT NULL))
+    )`;
+  };
+
   const claimPendingWakeups: ExecutionLedgerStore["Service"]["claimPendingWakeups"] = Effect.fn(
     "ExecutionLedgerStore.claimPendingWakeups",
   )(function* (input) {
@@ -1311,59 +2192,67 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     const maxAttempts = Math.max(1, Math.floor(input.maxAttempts ?? 3));
     const staleCutoffMs = nowMs - staleClaimTtlMs;
     const scopedProjectId =
-      input.projectId !== undefined && input.projectId.trim().length > 0
-        ? input.projectId.trim()
-        : null;
-
+      input.projectId === undefined ? null : yield* requireNonEmpty(input.projectId, "projectId");
+    const excluded = encodeJson((input.excludeRunIds ?? []).map((id) => id.trim()).filter(Boolean));
+    const idleRun = sql`interpreted_run_id NOT IN (
+      SELECT interpreted_run_id FROM factory_approval_wakeups
+      WHERE status='claimed' AND claimed_at_ms >= ${staleCutoffMs}
+    )`;
+    const scope = sql`
+      (${scopedProjectId} IS NULL OR correlation_id IN (
+        SELECT correlation_id FROM factory_execution_correlations WHERE project_id = ${scopedProjectId}
+      ))
+      AND interpreted_run_id NOT IN (SELECT value FROM json_each(${excluded}))
+      AND wakeup_id NOT IN (SELECT value FROM json_each(${encodeJson(input.excludeWakeupIds ?? [])}))
+    `;
     return yield* sql
       .withTransaction(
         Effect.gen(function* () {
-          const pending =
-            scopedProjectId !== null
-              ? yield* sql<ApprovalWakeupRow>`
-                  SELECT w.*
-                  FROM factory_approval_wakeups w
-                  JOIN factory_execution_correlations c
-                    ON c.correlation_id = w.correlation_id
-                  WHERE c.project_id = ${scopedProjectId}
-                    AND w.attempt_count < ${maxAttempts}
-                    AND (
-                      w.status = 'pending'
-                      OR (w.status = 'claimed' AND w.claimed_at_ms IS NOT NULL AND w.claimed_at_ms < ${staleCutoffMs})
-                      OR w.status = 'failed'
-                    )
-                  ORDER BY w.created_at_ms ASC, w.wakeup_id ASC
-                  LIMIT ${limit}
-                `
-              : yield* sql<ApprovalWakeupRow>`
-                  SELECT *
-                  FROM factory_approval_wakeups
-                  WHERE attempt_count < ${maxAttempts}
-                    AND (
-                      status = 'pending'
-                      OR (status = 'claimed' AND claimed_at_ms IS NOT NULL AND claimed_at_ms < ${staleCutoffMs})
-                      OR status = 'failed'
-                    )
-                  ORDER BY created_at_ms ASC, wakeup_id ASC
-                  LIMIT ${limit}
-                `;
-
-          const excludedRuns = new Set(
-            (input.excludeRunIds ?? []).map((id) => id.trim()).filter((id) => id.length > 0),
-          );
+          const [interpreter] = yield* interpreterTables;
+          const terminal = interpreter
+            ? sql`EXISTS (SELECT 1 FROM factory_interpreter_runs r
+                WHERE r.run_id=factory_approval_wakeups.interpreted_run_id
+                  AND r.status IN ('completed','failed','cancelled','budget_exceeded'))`
+            : sql`0`;
+          // Recover an existing receipt after a crash on the last claim. A running
+          // cursor needs its own dispatch or a saved script result, and still respects a freeze.
+          if (interpreter) {
+            yield* sql`
+              UPDATE factory_approval_wakeups
+              SET status='pending', claimed_by=NULL, attempt_count=attempt_count-1
+              WHERE status='claimed' AND claimed_at_ms < ${staleCutoffMs}
+                AND attempt_count = ${maxAttempts} AND ${scope} AND (${terminal} OR ${savedStep(interpreter.localActions)})
+            `;
+          }
+          const expired = yield* sql<{ wakeup_id: string }>`
+            UPDATE factory_approval_wakeups
+            SET status='failed', completed_at_ms=${nowMs},
+              last_error='The final approval claim expired. Check the workflow checkpoint and provider receipts before retrying.'
+            WHERE status='claimed' AND claimed_at_ms < ${staleCutoffMs}
+              AND attempt_count >= ${maxAttempts} AND ${scope}
+            RETURNING wakeup_id
+          `;
+          // Leave new steps queued without consuming their retries during freeze.
+          const eligible = (yield* readInstalledControlMode(sql)) === "freeze" ? terminal : sql`1`;
+          const pending = yield* sql<{ wakeup_id: string }>`
+            SELECT wakeup_id FROM factory_approval_wakeups
+            WHERE attempt_count < ${maxAttempts} AND ${scope} AND ${idleRun} AND ${eligible} AND (
+              status IN ('pending','failed') OR (status='claimed' AND claimed_at_ms < ${staleCutoffMs})
+            )
+            ORDER BY COALESCE(claimed_at_ms, created_at_ms), wakeup_id LIMIT ${limit}
+          `;
           const claimed: Array<ApprovalWakeupRecord> = [];
           for (const row of pending) {
-            if (excludedRuns.has(row.interpreted_run_id)) {
-              continue;
-            }
             const updated = yield* sql<ApprovalWakeupRow>`
               UPDATE factory_approval_wakeups
               SET status = 'claimed',
                   claimed_by = ${claimerId},
                   claimed_at_ms = ${nowMs},
+                  completed_at_ms = NULL,
                   attempt_count = attempt_count + 1
               WHERE wakeup_id = ${row.wakeup_id}
                 AND attempt_count < ${maxAttempts}
+                AND ${idleRun}
                 AND (
                   status = 'pending'
                   OR (status = 'claimed' AND claimed_at_ms IS NOT NULL AND claimed_at_ms < ${staleCutoffMs})
@@ -1375,10 +2264,23 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
               claimed.push(rowToWakeup(updated[0]));
             }
           }
-          return claimed;
+          return { claimed, expired };
         }),
       )
-      .pipe(Effect.mapError(mapStoreError("claimPendingWakeups")));
+      .pipe(
+        Effect.mapError(mapStoreError("claimPendingWakeups")),
+        Effect.tap(({ expired }) =>
+          expired.length
+            ? Effect.logWarning("factory.execution.approval-claims-expired", {
+                count: expired.length,
+                wakeupIds: expired.slice(0, 20).map((row) => row.wakeup_id),
+                action:
+                  "Check workflow checkpoints and provider receipts before retrying expired approvals.",
+              })
+            : Effect.void,
+        ),
+        Effect.map(({ claimed }) => claimed),
+      );
   });
 
   const touchWakeupClaim: ExecutionLedgerStore["Service"]["touchWakeupClaim"] = Effect.fn(
@@ -1396,84 +2298,55 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     return updated.length > 0;
   });
 
-  const completeWakeup: ExecutionLedgerStore["Service"]["completeWakeup"] = Effect.fn(
-    "ExecutionLedgerStore.completeWakeup",
-  )(function* (input) {
+  const finishWakeup = Effect.fn("ExecutionLedgerStore.finishWakeup")(function* (
+    input: { readonly wakeupId: string; readonly claimerId: string; readonly nowMs?: number },
+    status: "completed" | "failed" | "pending",
+    errorMessage: string | null,
+  ) {
+    const claimerId = yield* requireNonEmpty(input.claimerId, "claimerId");
     const nowMs = yield* currentTimeMs(input.nowMs);
-    const existingOpt = yield* selectWakeupById(input.wakeupId);
-    if (Option.isNone(existingOpt)) {
+    const [updated] = yield* sql<ApprovalWakeupRow>`
+      UPDATE factory_approval_wakeups
+      SET status=${status}, completed_at_ms=${status === "pending" ? null : nowMs},
+          last_error=${errorMessage}, attempt_count=attempt_count-${status === "pending" ? 1 : 0}
+      WHERE wakeup_id=${input.wakeupId} AND status='claimed' AND claimed_by=${claimerId}
+      RETURNING *
+    `.pipe(Effect.mapError(mapStoreError("finishWakeup")));
+    if (updated) return rowToWakeup(updated);
+    const existing = yield* selectWakeupById(input.wakeupId);
+    if (Option.isNone(existing))
       return yield* new ExecutionLedgerError({
         reason: "not_found",
         message: `Approval wakeup ${input.wakeupId} not found.`,
       });
-    }
-    const existing = existingOpt.value;
-    if (existing.status === "completed") {
-      return existing;
-    }
-    if (input.claimerId !== undefined && existing.claimedBy !== input.claimerId) {
-      return yield* new ExecutionLedgerError({
-        reason: "conflict",
-        message: `Approval wakeup ${input.wakeupId} is claimed by "${existing.claimedBy}", not "${input.claimerId}".`,
-      });
-    }
-
-    yield* sql`
-      UPDATE factory_approval_wakeups
-      SET status = 'completed',
-          completed_at_ms = ${nowMs}
-      WHERE wakeup_id = ${input.wakeupId} AND status = 'claimed'
-    `.pipe(Effect.mapError(mapStoreError("completeWakeup")));
-
-    const updatedOpt = yield* selectWakeupById(input.wakeupId);
-    if (Option.isNone(updatedOpt)) {
-      return yield* new ExecutionLedgerError({
-        reason: "not_found",
-        message: `Approval wakeup ${input.wakeupId} not found after complete.`,
-      });
-    }
-    return updatedOpt.value;
+    if (existing.value.status === status && existing.value.claimedBy === claimerId)
+      return existing.value;
+    return yield* new ExecutionLedgerError({
+      reason: "conflict",
+      message:
+        "This approval claim is no longer active. Refresh the workflow status before retrying.",
+    });
   });
-
-  const failWakeup: ExecutionLedgerStore["Service"]["failWakeup"] = Effect.fn(
-    "ExecutionLedgerStore.failWakeup",
-  )(function* (input) {
-    const nowMs = yield* currentTimeMs(input.nowMs);
-    const existingOpt = yield* selectWakeupById(input.wakeupId);
-    if (Option.isNone(existingOpt)) {
-      return yield* new ExecutionLedgerError({
-        reason: "not_found",
-        message: `Approval wakeup ${input.wakeupId} not found.`,
-      });
-    }
-    const existing = existingOpt.value;
-    if (existing.status === "failed") {
-      return existing;
-    }
-    if (input.claimerId !== undefined && existing.claimedBy !== input.claimerId) {
-      return yield* new ExecutionLedgerError({
-        reason: "conflict",
-        message: `Approval wakeup ${input.wakeupId} is claimed by "${existing.claimedBy}", not "${input.claimerId}".`,
-      });
-    }
-
-    yield* sql`
-      UPDATE factory_approval_wakeups
-      SET status = 'failed',
-          last_error = ${input.errorMessage ?? null},
-          completed_at_ms = ${nowMs}
-      WHERE wakeup_id = ${input.wakeupId} AND status IN ('pending', 'claimed')
-    `.pipe(Effect.mapError(mapStoreError("failWakeup")));
-
-    const updatedOpt = yield* selectWakeupById(input.wakeupId);
-    if (Option.isNone(updatedOpt)) {
-      return yield* new ExecutionLedgerError({
-        reason: "not_found",
-        message: `Approval wakeup ${input.wakeupId} not found after fail.`,
-      });
-    }
-    return updatedOpt.value;
-  });
+  const completeWakeup: ExecutionLedgerStore["Service"]["completeWakeup"] = (input) =>
+    finishWakeup(input, "completed", null);
+  const failWakeup: ExecutionLedgerStore["Service"]["failWakeup"] = (input) => {
+    const finish = (held: boolean) =>
+      finishWakeup(input, held ? "pending" : "failed", input.errorMessage ?? null);
+    if (!input.checkpointFailed || input.held) return finish(input.held === true);
+    return sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const [interpreter] = yield* interpreterTables;
+          if (!interpreter) return yield* finish(false);
+          const [saved] = yield* sql`
+        SELECT 1 FROM factory_approval_wakeups
+        WHERE wakeup_id=${input.wakeupId} AND ${savedStep(interpreter.localActions)}
+      `;
+          return yield* finish(saved !== undefined);
+        }),
+      )
+      .pipe(Effect.mapError(mapStoreError("failWakeup")));
+  };
 
   const getWakeupByDecisionId: ExecutionLedgerStore["Service"]["getWakeupByDecisionId"] = Effect.fn(
     "ExecutionLedgerStore.getWakeupByDecisionId",
@@ -1513,29 +2386,34 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
           ? 1
           : 0;
 
-    yield* sql`
+    // The in-process service lock cannot serialize two coordinators sharing a ledger.
+    const [created] = yield* sql<RevertOperationRow>`
       INSERT INTO factory_revert_operations (
         revert_id, source_correlation_id, source_pr_number, source_merge_sha, source_merge_method,
         pre_run_tree_sha, revert_branch, revert_commit_sha, revert_pr_number, revert_pr_url,
         post_revert_tree_sha, exact_tree_match, status, actor_id, reason, error_message,
         created_at_ms, completed_at_ms
-      ) VALUES (
+      ) SELECT
         ${revertId}, ${sourceCorrelationId}, ${input.sourcePrNumber ?? null}, ${sourceMergeSha},
         ${input.sourceMergeMethod}, ${input.preRunTreeSha ?? null}, ${revertBranch},
         ${input.revertCommitSha ?? null}, ${input.revertPrNumber ?? null}, ${input.revertPrUrl ?? null},
         ${input.postRevertTreeSha ?? null}, ${exactTreeMatch}, ${status}, ${actorId}, ${reason},
         ${input.errorMessage ?? null}, ${nowMs}, NULL
+      WHERE NOT EXISTS (
+        SELECT 1 FROM factory_revert_operations
+        WHERE source_correlation_id = ${sourceCorrelationId}
+          AND (status NOT IN ('failed', 'conflict_parked') OR revert_pr_number IS NOT NULL)
       )
+      RETURNING *
     `.pipe(Effect.mapError(mapStoreError("recordRevertOperation")));
 
-    const created = yield* selectRevertById(revertId);
-    if (Option.isNone(created)) {
+    if (!created) {
       return yield* new ExecutionLedgerError({
-        reason: "store",
-        message: `Revert operation ${revertId} missing after insert.`,
+        reason: "conflict",
+        message: "Revert already in progress. Wait for the current attempt to finish.",
       });
     }
-    return created.value;
+    return rowToRevert(created);
   });
 
   const getRevertOperation: ExecutionLedgerStore["Service"]["getRevertOperation"] = Effect.fn(
@@ -1547,7 +2425,9 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
   const updateRevertOperation: ExecutionLedgerStore["Service"]["updateRevertOperation"] = Effect.fn(
     "ExecutionLedgerStore.updateRevertOperation",
   )(function* (revertId, patch) {
-    const existingOpt = yield* selectRevertById(revertId);
+    const existingOpt = patch.expectedOperation
+      ? Option.some(patch.expectedOperation)
+      : yield* selectRevertById(revertId);
     if (Option.isNone(existingOpt)) {
       return yield* new ExecutionLedgerError({
         reason: "not_found",
@@ -1569,28 +2449,55 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     const errorMessage = patch.errorMessage !== undefined ? patch.errorMessage : prev.errorMessage;
     const completedAtMs =
       patch.completedAtMs !== undefined ? patch.completedAtMs : prev.completedAtMs;
+    const checkSkip = prev.checkSkip ?? patch.checkSkip ?? null;
 
-    yield* sql`
+    const source = patch.expectedSource;
+    const sourceGuard = source
+      ? sql`AND EXISTS (
+      SELECT 1 FROM factory_execution_correlations
+      WHERE correlation_id = factory_revert_operations.source_correlation_id
+        AND ${revertSourceGuard(source)}
+    )`
+      : sql``;
+    const [updated] = yield* sql<RevertOperationRow>`
       UPDATE factory_revert_operations
       SET revert_commit_sha = ${revertCommitSha},
           revert_pr_number = ${revertPrNumber},
           revert_pr_url = ${revertPrUrl},
+          revert_merge_method = ${patch.revertMergeMethod ?? prev.revertMergeMethod ?? null},
+          revert_merge_sha = ${patch.revertMergeSha ?? prev.revertMergeSha ?? null},
+          revert_merge_base_sha = ${patch.revertMergeBaseSha ?? prev.revertMergeBaseSha ?? null},
           post_revert_tree_sha = ${postRevertTreeSha},
           exact_tree_match = ${exactTreeMatch},
           status = ${status},
           error_message = ${errorMessage},
-          completed_at_ms = ${completedAtMs}
-      WHERE revert_id = ${revertId}
+          completed_at_ms = ${completedAtMs},
+          check_skipped_by = ${checkSkip?.actorId ?? null},
+          check_skipped_at_ms = ${checkSkip?.atMs ?? null},
+          check_skipped_reason = ${checkSkip?.reason ?? null}
+      WHERE revert_id = ${revertId} AND revert_id = ${prev.revertId}
+        AND status = ${prev.status}
+        AND revert_commit_sha IS NOT DISTINCT FROM ${prev.revertCommitSha}
+        AND revert_pr_number IS NOT DISTINCT FROM ${prev.revertPrNumber}
+        AND revert_pr_url IS NOT DISTINCT FROM ${prev.revertPrUrl}
+        AND revert_merge_method IS NOT DISTINCT FROM ${prev.revertMergeMethod ?? null}
+        AND revert_merge_sha IS NOT DISTINCT FROM ${prev.revertMergeSha ?? null}
+        AND revert_merge_base_sha IS NOT DISTINCT FROM ${prev.revertMergeBaseSha ?? null}
+        AND error_message IS NOT DISTINCT FROM ${prev.errorMessage}
+        AND post_revert_tree_sha IS NOT DISTINCT FROM ${prev.postRevertTreeSha}
+        AND completed_at_ms IS NOT DISTINCT FROM ${prev.completedAtMs}
+        AND check_skipped_by IS NOT DISTINCT FROM ${prev.checkSkip?.actorId ?? null}
+        ${sourceGuard}
+      RETURNING *
     `.pipe(Effect.mapError(mapStoreError("updateRevertOperation")));
 
-    const updatedOpt = yield* selectRevertById(revertId);
-    if (Option.isNone(updatedOpt)) {
+    if (!updated) {
       return yield* new ExecutionLedgerError({
-        reason: "not_found",
-        message: `Revert operation ${revertId} missing after update.`,
+        reason: "conflict",
+        message: "The delivery target or recorded PR changed. Refresh before retrying.",
       });
     }
-    return updatedOpt.value;
+    return rowToRevert(updated);
   });
 
   const findRevertBySourceCorrelation: ExecutionLedgerStore["Service"]["findRevertBySourceCorrelation"] =
@@ -1599,27 +2506,57 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
         const rows = yield* sql<RevertOperationRow>`
         SELECT * FROM factory_revert_operations
         WHERE source_correlation_id = ${sourceCorrelationId}
-        ORDER BY created_at_ms DESC, revert_id DESC
+        ORDER BY (status NOT IN ('failed', 'conflict_parked') OR revert_pr_number IS NOT NULL) DESC,
+                 created_at_ms DESC, revert_id DESC
         LIMIT 1
       `.pipe(Effect.mapError(mapStoreError("findRevertBySourceCorrelation")));
         return rows[0] ? Option.some(rowToRevert(rows[0])) : Option.none();
       },
     );
 
+  const listRevertOperationsBySource: ExecutionLedgerStore["Service"]["listRevertOperationsBySource"] =
+    Effect.fn("ExecutionLedgerStore.listRevertOperationsBySource")(function* (sourceCorrelationId) {
+      const rows = yield* sql<RevertOperationRow>`
+        SELECT * FROM factory_revert_operations
+        WHERE source_correlation_id = ${sourceCorrelationId}
+        ORDER BY created_at_ms, revert_id
+      `.pipe(Effect.mapError(mapStoreError("listRevertOperationsBySource")));
+      return rows.map(rowToRevert);
+    });
+
   return ExecutionLedgerStore.of({
     createCorrelation,
     getCorrelationByRequest,
     getCorrelationById,
     getCorrelationByInterpretedRun,
+    isDeliveryCurrent,
+    isRevertSourceCurrent,
     updateCorrelation,
     markBuiltModes,
     recordCandidateManifest,
+    getCandidateVerification: Effect.fn("ExecutionLedgerStore.getCandidateVerification")(
+      (candidateId: string) =>
+        sql<{ intentRevision: number | null; status: string; detail: string | null }>`
+      SELECT intent_revision AS intentRevision,status,detail FROM factory_candidate_jobs WHERE candidate_id=${candidateId}
+    `.pipe(
+          Effect.map((rows) => rows[0]),
+          Effect.mapError(mapStoreError("getCandidateVerification")),
+        ),
+    ),
     getLatestCandidateManifest,
     getCandidateManifestById,
     reserveDispatch,
+    verifyNewWork,
+    verifyDispatchStart,
+    releaseUnlaunched,
+    restoreReleased,
     markDispatched,
     settleDispatchOnce,
     getDispatchById,
+    getDispatchResolution,
+    resolveUnresolvedDispatch,
+    applyDispatchDebit,
+    listRecoverableDispatches,
     enqueueApprovalWakeup,
     claimPendingWakeups,
     touchWakeupClaim,
@@ -1630,6 +2567,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     getRevertOperation,
     updateRevertOperation,
     findRevertBySourceCorrelation,
+    listRevertOperationsBySource,
   });
 });
 

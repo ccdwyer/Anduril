@@ -67,6 +67,10 @@ export interface StopResult {
 export class SteeringStops extends Context.Service<
   SteeringStops,
   {
+    readonly mayStop: (
+      requestId: FactoryRequestId,
+      actor: SteeringAuthorId,
+    ) => Effect.Effect<boolean, SteeringCoordinatorPort.SteeringCoordinatorError>;
     readonly stop: (
       command: SteeringStop,
     ) => Effect.Effect<
@@ -121,7 +125,7 @@ const make = Effect.gen(function* () {
     actor: SteeringAuthorId,
   ) {
     if (actor === (yield* coordinator.requestPm(requestId))) return true;
-    return actor === (yield* coordinator.projectOwner(requestId));
+    return yield* coordinator.isProjectOwner(requestId, actor);
   });
 
   const tryStop = Effect.fn("SteeringStops.tryStop")(function* (
@@ -143,8 +147,9 @@ const make = Effect.gen(function* () {
             readonly attempt_id: string;
             readonly turn_epoch: number | null;
             readonly state: string;
+            readonly failure_cleared_cause: string | null;
           }>`
-              SELECT payload_json, attempt_id, turn_epoch, state FROM factory_steering_stops
+              SELECT payload_json, attempt_id, turn_epoch, state, failure_cleared_cause FROM factory_steering_stops
               WHERE command_id = ${command.commandId}
             `;
           if (existing !== undefined) {
@@ -154,6 +159,12 @@ const make = Effect.gen(function* () {
               turnEpoch: existing.turn_epoch,
             };
             if (existing.state === "delivered") return { ...base, delivered: true, attempt: 0 };
+            if (!(yield* mayStop(command.requestId, command.actor))) {
+              return yield* refuse("not_permitted");
+            }
+            // A lost response may be retried after someone released a newer Stop.
+            if (existing.state === "failed" && existing.failure_cleared_cause === "newer_stop")
+              return { superseded: true };
             // This try now owns the outcome: an earlier one that fails no longer marks the
             // Stop failed, so a turn ending meanwhile still holds the step (Sol C3).
             const [claimed] = yield* sql<{ readonly attempt: number }>`
@@ -240,6 +251,7 @@ const make = Effect.gen(function* () {
         }),
       )
       .pipe(Effect.catchTags({ SqlError: storeError }));
+    if ("superseded" in receipt) return { state: "failed", duplicate: false } satisfies StopResult;
     if ("settled" in receipt) return { state: "delivered", duplicate: false } satisfies StopResult;
     if (receipt.delivered) return { state: "delivered", duplicate: true } satisfies StopResult;
 
@@ -249,7 +261,28 @@ const make = Effect.gen(function* () {
       turnEpoch === null
         ? Exit.void
         : yield* Effect.exit(
-            turns.interrupt({ ...event, attemptId: receipt.attemptId, turnEpoch }),
+            turns.interrupt({
+              ...event,
+              attemptId: receipt.attemptId,
+              turnEpoch,
+              stillWanted: sql`
+                SELECT 1 FROM factory_steering_stops s
+                WHERE s.command_id=${command.commandId} AND s.state='received'
+                  AND s.attempt=${receipt.attempt}
+                  AND NOT EXISTS (
+                    SELECT 1 FROM factory_steering_stop_holds h
+                    JOIN factory_steering_stops n ON n.command_id=h.command_id
+                    WHERE h.request_id=s.request_id AND h.step_id=${command.stepId}
+                      AND (n.received_at,n.command_id) > (s.received_at,s.command_id)
+                  )
+              `.pipe(
+                Effect.flatMap((rows) =>
+                  rows.length ? mayStop(command.requestId, command.actor) : Effect.succeed(false),
+                ),
+                sql.withTransaction,
+                Effect.orElseSucceed(() => false),
+              ),
+            }),
           );
     return yield* sql
       .withTransaction(
@@ -263,7 +296,7 @@ const make = Effect.gen(function* () {
           const nowUtc = yield* DateTime.now;
           // Only a committed transition is reported: one a turn end or another session already
           // delivered wins, and this call reports that instead of its own outcome.
-          if (Exit.isSuccess(interrupted) || ended) {
+          if ((Exit.isSuccess(interrupted) && interrupted.value !== "not_wanted") || ended) {
             // Fable 03:51 and 04:05 UTC: how it settled; its timing sample ends at the turn's real end.
             const settledBy =
               turnEpoch === null
@@ -367,8 +400,8 @@ const make = Effect.gen(function* () {
             }
             const lifted = yield* liftStopHold({
               stopCommandId,
-              requestId: null,
-              stepId: null,
+              requestId: stopped.requestId,
+              stepId: stopped.stepId,
               byCommandId: null,
               actor,
               at: DateTime.formatIso(yield* DateTime.now),
@@ -377,8 +410,12 @@ const make = Effect.gen(function* () {
               yield* recordTransition(sql, stopCommandId, "release_stop", actor);
             }
             const heldBy = yield* heldByOf(sql, stopped.requestId, stopped.stepId);
-            // Asked without a step, the lift never reports another step.
-            const outcome = lifted.outcome === "wrong_step" ? "not_a_stop" : lifted.outcome;
+            const outcome =
+              lifted.outcome === "wrong_step"
+                ? "not_a_stop"
+                : heldBy !== null && lifted.outcome === "already_released"
+                  ? "stale"
+                  : lifted.outcome;
             return { outcome, heldBy } satisfies SteeringReleaseStopResult;
           }),
         )
@@ -391,7 +428,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return SteeringStops.of({ stop, release });
+  return SteeringStops.of({ mayStop, stop, release });
 });
 
 export const layer = Layer.effect(SteeringStops, make);

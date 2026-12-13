@@ -53,10 +53,14 @@ export class SteeringCoordinatorPort extends Context.Service<
       readonly requestId: FactoryRequestId;
       readonly stepId: FactoryStepId;
     }) => Effect.Effect<StepTargetView, SteeringCoordinatorError>;
-    /** Who may act on any command in the request besides its author; null when none is set. */
+    /** A single recipient for escalation, even when the project has multiple owners. */
     readonly projectOwner: (
       requestId: FactoryRequestId,
     ) => Effect.Effect<SteeringAuthorId | null, SteeringCoordinatorError>;
+    readonly isProjectOwner: (
+      requestId: FactoryRequestId,
+      actor: SteeringAuthorId,
+    ) => Effect.Effect<boolean, SteeringCoordinatorError>;
     /** The PM whose thread the request is; with the project owner, may Stop a step. */
     readonly requestPm: (
       requestId: FactoryRequestId,

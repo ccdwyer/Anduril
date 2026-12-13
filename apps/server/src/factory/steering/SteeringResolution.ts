@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
+import { isRequestSettled } from "../collaboration/RequestSettled.ts";
 import * as SteeringClassification from "./SteeringClassification.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import { recordTransition } from "./SteeringAttribution.ts";
@@ -50,7 +51,7 @@ export class SteeringEscalationDeadlinesInvalid extends Schema.TaggedError<Steer
  * The deadlines from the environment, for the abandoned-hold drill (Fable 03:16 UTC): shortened
  * values are written in the run record before the run. Unset, they are register D8's.
  */
-export const escalationDeadlinesConfig = Effect.gen(function* () {
+export const readEscalationDeadlines = Effect.gen(function* () {
   const authorMs = yield* Config.Int("T3CODE_FACTORY_STEERING_ESCALATION_AUTHOR_MS").pipe(
     Config.withDefault(Duration.toMillis(DEFAULT_ESCALATION_DEADLINES.author)),
   );
@@ -60,6 +61,11 @@ export const escalationDeadlinesConfig = Effect.gen(function* () {
   if (authorMs <= 0 || ownerMs <= authorMs) {
     return yield* new SteeringEscalationDeadlinesInvalid({ authorMs, ownerMs });
   }
+  return { authorMs, ownerMs };
+});
+
+export const escalationDeadlinesConfig = Effect.gen(function* () {
+  const { authorMs, ownerMs } = yield* readEscalationDeadlines;
   // An empty variable reads as unset, as for every server setting: the drill checks these.
   yield* Effect.logInfo("factory.steering.escalation-deadlines", { authorMs, ownerMs });
   return { author: Duration.millis(authorMs), owner: Duration.millis(ownerMs) };
@@ -74,6 +80,9 @@ export class SteeringResolutionRefused extends Schema.TaggedError<SteeringResolu
   },
 ) {
   override get message(): string {
+    if (this.reason === "revision_moved") {
+      return "The request changed. Review the latest scope. Confirm the command if prompted, or withdraw it if it no longer applies.";
+    }
     return `Steering command ${this.commandId} cannot be resolved (${this.reason}).`;
   }
 }
@@ -133,6 +142,7 @@ interface CommandRow {
   readonly step_id: string;
   readonly target_attempt_id: string | null;
   readonly delivery_state: string;
+  readonly expected_intent_revision: number;
   readonly confirmed_at: string | null;
   readonly delivered_at: string | null;
   readonly withdrawn_at: string | null;
@@ -159,13 +169,15 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
   const permitted = Effect.fn("SteeringResolution.permitted")(function* (input: Resolution) {
     const [command] = yield* sql<CommandRow>`
         SELECT command_id, request_id, author, step_id, target_attempt_id, delivery_state,
-               confirmed_at, delivered_at, withdrawn_at
+               expected_intent_revision, confirmed_at, delivered_at, withdrawn_at
         FROM factory_steering_commands WHERE command_id = ${input.commandId}
       `;
     if (command === undefined) return yield* refuse(input.commandId, "not_found");
     if (command.author !== input.actor) {
-      const owner = yield* coordinator.projectOwner(FactoryRequestId.make(command.request_id));
-      if (owner !== input.actor) return yield* refuse(input.commandId, "not_permitted");
+      if (
+        !(yield* coordinator.isProjectOwner(FactoryRequestId.make(command.request_id), input.actor))
+      )
+        return yield* refuse(input.commandId, "not_permitted");
     }
     return command;
   });
@@ -380,6 +392,13 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
             const current = yield* coordinator.currentIntentRevision(
               FactoryRequestId.make(command.request_id),
             );
+            // A material clarification still goes through the revision compare-and-set.
+            if (
+              input.classification === "immaterial" &&
+              command.expected_intent_revision !== current
+            ) {
+              return yield* refuse(input.commandId, "revision_moved");
+            }
             const now = DateTime.formatIso(yield* DateTime.now);
             yield* sql`
               INSERT INTO factory_steering_classifications (
@@ -436,7 +455,11 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
             )
             ORDER BY h.created_at, h.hold_id
           `;
-        yield* Effect.forEach(due, (hold) =>
+        // A settled request's holds wait, still held, and escalate again once it is reopened.
+        const live = yield* Effect.filter(due, (hold) =>
+          Effect.map(isRequestSettled(sql, hold.request_id), (settled) => !settled),
+        );
+        yield* Effect.forEach(live, (hold) =>
           Effect.gen(function* () {
             // A late sweep still tells the author before the owner.
             const levels: ReadonlyArray<"author" | "owner"> =
@@ -480,7 +503,7 @@ const makeWith = Effect.fn("SteeringResolution.make")(function* (deadlines: Esca
             );
           }),
         );
-        return due.length;
+        return live.length;
       }),
     );
   }).pipe(

@@ -12,7 +12,7 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   // Commands the agent runs inherit this env; the AppImage mount's libraries would shadow the system's.
   const hostEnv = stripAppImageRuntimeEnv(baseEnv);
   if (!environment || environment.length === 0) {
-    return hostEnv;
+    return HostProcess.withoutFactorySecrets(hostEnv);
   }
 
   const home = yield* HostProcess.HomeDirectory;
@@ -33,5 +33,5 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
     if (typeof variable.value !== "string") delete next[name];
     else next[name] = expandHomeVariable(name, variable.value, home);
   }
-  return next;
+  return HostProcess.withoutFactorySecrets(next);
 });

@@ -36,7 +36,7 @@ import {
   type FactorySnapshotsListByRunResult,
   type FactorySnapshotsSetProjectConfigInput,
   type FactorySnapshotsSetProjectConfigResult,
-  type PreviewPublishInput,
+  type PreviewPublishCommand,
   type SnapshotId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -99,7 +99,7 @@ export class B2RpcGateway extends Context.Service<
       session: B2RpcSession,
     ) => Effect.Effect<FactoryPreviewListByRequestResult, FactoryPreviewError>;
     readonly publishPreview: (
-      input: PreviewPublishInput,
+      input: PreviewPublishCommand,
       session: B2RpcSession,
     ) => Effect.Effect<FactoryPreviewPublishResult, FactoryPreviewError>;
     readonly reconcilePreview: (

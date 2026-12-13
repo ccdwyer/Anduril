@@ -1,5 +1,7 @@
+import "../../index.css";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { PmDraftApproveCard } from "./PmDraftApproveCard";
 import { PmQuestionsCard } from "./PmQuestionsCard";
@@ -38,9 +40,11 @@ describe("PM Ideation Cards & YOLO/YEET Toggle Bar", () => {
       .toHaveTextContent("Built with YEET");
     await expect
       .element(screen.getByTestId("pill-yolo-sensitive-count"))
-      .toHaveTextContent("2 safe paths cleared");
+      .toHaveTextContent("2 clearance records");
 
     await yoloBtn.click();
+    expect(onToggleYolo).not.toHaveBeenCalled();
+    await page.getByRole("button", { name: "Enable YOLO" }).click();
     expect(onToggleYolo).toHaveBeenCalledWith(true);
 
     await yeetBtn.click();
@@ -87,7 +91,7 @@ describe("PM Ideation Cards & YOLO/YEET Toggle Bar", () => {
     await using screen = await render(
       <PmQuestionsCard
         questions={questions}
-        viewerRole="engineer"
+        viewerRole="owner"
         onSubmitAnswers={onSubmitAnswers}
         onOverrideAnswer={onOverrideAnswer}
       />,
@@ -111,7 +115,6 @@ describe("PM Ideation Cards & YOLO/YEET Toggle Bar", () => {
       { questionId: "i1", answerText: "Yes, show modal" },
     ]);
 
-    // Engineer can override YOLO-answered technical question i2
     await expect
       .element(screen.getByTestId("question-provenance-i2"))
       .toHaveTextContent("Answered by Factory (YOLO mode)");
@@ -119,6 +122,104 @@ describe("PM Ideation Cards & YOLO/YEET Toggle Bar", () => {
     await screen.getByTestId("override-input-i2").fill("300s");
     await screen.getByTestId("override-submit-i2").click();
     expect(onOverrideAnswer).toHaveBeenCalledWith("i2", "300s");
+  });
+
+  it("reserves technical replies and YOLO overrides for engineers and the request owner", async () => {
+    const open: IdeationQuestionView = {
+      questionId: "ttl",
+      text: "Which cache TTL?",
+      recommended: null,
+      audience: "engineer",
+      ownerDecides: false,
+      isSetup: false,
+      status: "open",
+      answerText: null,
+      answeredBy: null,
+      answeredRole: null,
+      answeredByMode: null,
+      answerSeq: 0,
+    };
+    const card = (viewerRole: "pm" | "owner" | "engineer", ownerDecides = false) => (
+      <PmQuestionsCard
+        viewerRole={viewerRole}
+        canAnswer
+        questions={[
+          open,
+          {
+            ...open,
+            questionId: "capacity",
+            ownerDecides,
+            text: "How many entries?",
+            status: "answered",
+            answerText: "100",
+            answeredBy: "factory-yolo",
+            answeredRole: "engineer",
+            answeredByMode: "yolo",
+            answerSeq: 1,
+          },
+        ]}
+        onSubmitAnswers={vi.fn()}
+        onOverrideAnswer={vi.fn()}
+      />
+    );
+    await using screen = await render(card("pm"));
+    expect(screen.getByTestId("question-input-ttl").query()).toBeNull();
+    expect(screen.getByTestId("open-override-capacity").query()).toBeNull();
+    await expect
+      .element(screen.getByText("Waiting for an engineer or the request author."))
+      .toBeVisible();
+    for (const role of ["engineer", "owner"] as const) {
+      await screen.rerender(card(role));
+      await expect.element(screen.getByTestId("question-input-ttl")).toBeVisible();
+      await expect.element(screen.getByTestId("open-override-capacity")).toBeVisible();
+    }
+    await screen.rerender(card("engineer", true));
+    expect(screen.getByTestId("open-override-capacity").query()).toBeNull();
+    await screen.rerender(card("owner", true));
+    await expect.element(screen.getByTestId("open-override-capacity")).toBeVisible();
+  });
+
+  it("keeps override drafts independent when editing multiple Factory answers", async () => {
+    const onOverrideAnswer = vi.fn();
+    const questions = ["archive", "delete"].map<IdeationQuestionView>((questionId) => ({
+      questionId,
+      text: `Confirm ${questionId}?`,
+      audience: "product",
+      ownerDecides: true,
+      isSetup: false,
+      recommended: "No",
+      status: "answered",
+      answerText: "No",
+      answeredBy: "factory-yeet",
+      answeredRole: "pm",
+      answeredByMode: "yeet",
+      answerSeq: 1,
+    }));
+    await using screen = await render(
+      <PmQuestionsCard
+        questions={questions}
+        viewerRole="owner"
+        onSubmitAnswers={vi.fn()}
+        onOverrideAnswer={onOverrideAnswer}
+      />,
+    );
+
+    await screen.getByTestId("open-override-archive").click();
+    const archive = screen.getByTestId("override-input-archive");
+    await archive.fill("Allow undo");
+    await screen.getByTestId("open-override-delete").click();
+    const deletion = screen.getByTestId("override-input-delete");
+    await expect.element(deletion).toHaveValue("");
+    await deletion.fill("Require confirmation");
+    await screen
+      .getByTestId("override-form-delete")
+      .getByRole("button", { name: "Cancel" })
+      .click();
+    await screen.getByTestId("open-override-delete").click();
+    await expect.element(deletion).toHaveValue("");
+    await expect.element(archive).toHaveValue("Allow undo");
+    await screen.getByTestId("override-submit-archive").click();
+    expect(onOverrideAnswer).toHaveBeenCalledExactlyOnceWith("archive", "Allow undo");
   });
 
   it("shows Short Path only when 0 open questions remain and lets owning PM pick it", async () => {
@@ -161,6 +262,32 @@ describe("PM Ideation Cards & YOLO/YEET Toggle Bar", () => {
 
     await readyScreen.getByTestId("accept-version-btn").click();
     expect(onAcceptVersion).toHaveBeenCalledWith(2);
+  });
+
+  it("leaves circular and missing ticket dependencies for the server to name", async () => {
+    const approve = vi.fn();
+    await using screen = await render(
+      <PmDraftApproveCard
+        versionNumber={2}
+        drafts={[
+          { id: "ui", title: "Filter chips", dependsOn: ["url"] },
+          { id: "url", title: "URL sync", dependsOn: ["ui"] },
+          { id: "copy", title: "Heading" },
+        ]}
+        isOwner
+        onApproveDrafts={approve}
+      />,
+    );
+    const button = screen.getByTestId("approve-drafts-btn");
+    await button.click();
+    expect(approve).toHaveBeenLastCalledWith(["ui", "url", "copy"], 2);
+    await screen.getByTestId("draft-checkbox-ui").click();
+    expect(screen.getByRole("alert").query()).toBeNull();
+    await button.click();
+    expect(approve).toHaveBeenLastCalledWith(["url", "copy"], 2);
+    await screen.getByTestId("draft-checkbox-url").click();
+    await button.click();
+    expect(approve).toHaveBeenLastCalledWith(["copy"], 2);
   });
 
   it("lets PM deselect drafts and prevents approving zero drafts when drafts exist", async () => {

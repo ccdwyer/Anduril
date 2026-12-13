@@ -23,6 +23,7 @@ import {
 import type { ERpcGateway, ERpcSession } from "../../e/ports/EGateways.ts";
 import { OrgRolePolicyPort, type OrgRolePolicyPortError } from "../../e/ports/OrgRolePolicyPort.ts";
 import {
+  CredentialVaultManager,
   resolveSecretMaterialRef,
   type SecretMaterialRefResolverOptions,
 } from "../credentials/CredentialVaultManager.ts";
@@ -111,6 +112,7 @@ const make = Effect.fn("OrgRpc.make")(function* (options: OrgRpcOptions = {}) {
   const rolePolicy = yield* OrgRolePolicyPort;
   const credentials = yield* CredentialStatusPort;
   const budgets = yield* BudgetEnforcementPort;
+  const vault = Option.getOrUndefined(yield* Effect.serviceOption(CredentialVaultManager));
   const resolveSecretRef =
     options.resolveSecretMaterialRef ??
     makeDefaultResolveSecretMaterialRef(options.secretRefResolverOptions);
@@ -245,6 +247,7 @@ const make = Effect.fn("OrgRpc.make")(function* (options: OrgRpcOptions = {}) {
           projectId: input.projectId,
           role: input.role,
           allowedActions: input.allowedActions,
+          ...(input.expectedActions !== undefined && { expectedActions: input.expectedActions }),
           actorId: principal.actorId,
         })
         .pipe(Effect.mapError((error) => mapPolicyError(error, input.projectId)));
@@ -271,7 +274,17 @@ const make = Effect.fn("OrgRpc.make")(function* (options: OrgRpcOptions = {}) {
   const rotateCredential: OrgRpcShape["rotateCredential"] = Effect.fn("OrgRpc.rotateCredential")(
     function* (input, session) {
       const principal = yield* requireProjectOperatorOrOwner(session, input.projectId);
-      const secretValue = yield* resolveSecretRef(input.secretMaterialRef, input.projectId).pipe(
+      const lookup = vault?.lookupOperatorImport;
+      const resolve =
+        lookup &&
+        !options.resolveSecretMaterialRef &&
+        !options.secretRefResolverOptions?.vaultLookup
+          ? makeDefaultResolveSecretMaterialRef({
+              ...options.secretRefResolverOptions,
+              vaultLookup: (alias) => lookup(input.projectId, principal.actorId, alias),
+            })
+          : resolveSecretRef;
+      const secretValue = yield* resolve(input.secretMaterialRef, input.projectId).pipe(
         Effect.mapError((error) =>
           isFactoryOrgError(error)
             ? error
@@ -282,6 +295,14 @@ const make = Effect.fn("OrgRpc.make")(function* (options: OrgRpcOptions = {}) {
               }),
         ),
       );
+      if (lookup) {
+        const current = yield* requireProjectOperatorOrOwner(session, input.projectId);
+        if (current.actorId !== principal.actorId)
+          return yield* new FactoryOrgError({
+            reason: "not_permitted",
+            message: "Credential operator changed during import.",
+          });
+      }
       const result = yield* credentials
         .rotate({
           projectId: input.projectId,
@@ -383,7 +404,14 @@ const make = Effect.fn("OrgRpc.make")(function* (options: OrgRpcOptions = {}) {
     }
 
     // S3-28: Filter allowed projects directly in SQL instead of loading all org rows first.
-    const visibleProjects = [...visibleProjectIdsFor(principal)].map((pid) => ProjectId.make(pid));
+    const visibleProjects: ProjectId[] = [];
+    for (const id of visibleProjectIdsFor(principal)) {
+      const projectId = ProjectId.make(id);
+      const decision = yield* rolePolicy
+        .authorize({ actorId: principal.actorId, projectId, action: "read_request" })
+        .pipe(Effect.mapError((error) => mapPolicyError(error, projectId)));
+      if (decision.allowed) visibleProjects.push(projectId);
+    }
     if (visibleProjects.length === 0) {
       return { outcomes: [] };
     }

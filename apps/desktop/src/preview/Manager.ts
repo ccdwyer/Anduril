@@ -574,6 +574,10 @@ const isPreviewInputSignal = (value: unknown): value is PreviewInputSignal => {
   );
 };
 
+type DisplayMediaPicker = (
+  request: Electron.DisplayMediaRequestHandlerHandlerRequest,
+) => Promise<Electron.Streams | null>;
+
 const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function* (
   artifactDirectory: string,
   pictureInPicturePreloadPath: string,
@@ -1788,6 +1792,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
 
   const setMainWindow = Effect.fn("PreviewManager.setMainWindow")(function* (
     window: BrowserWindow,
+    picker?: DisplayMediaPicker,
   ) {
     if (mainWindowCleanupFiber) {
       yield* Fiber.join(mainWindowCleanupFiber);
@@ -1802,6 +1807,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }
         yield* Ref.set(mainWindowRef, Option.some(window));
         currentMainWindow = window;
+        if (picker) installDisplayMediaRequestHandler(window.webContents.session, picker);
         frameCaptureWindowOpen = true;
         window.once("closed", () => {
           if (currentMainWindow !== window) return;
@@ -3493,13 +3499,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     );
   });
 
-  // Only serve the tab armed by startRecording; pages must not capture independently.
-  const installDisplayMediaRequestHandler = (session: Session) => {
-    if (displayMediaHandlerSessions.has(session)) return;
+  // Electron has one handler per session. Keep the main window's picker when a
+  // preview arms a one-shot tab capture, and replace it when the window reopens.
+  const installDisplayMediaRequestHandler = (session: Session, picker?: DisplayMediaPicker) => {
+    if (!picker && displayMediaHandlerSessions.has(session)) return;
     displayMediaHandlerSessions.add(session);
     session.setDisplayMediaRequestHandler((request, callback) => {
       const armed = pendingRecording;
       if (!armed) {
+        if (picker) {
+          void picker(request).then(callback, () => callback(null));
+          return;
+        }
         callback({});
         return;
       }
@@ -4103,7 +4114,10 @@ export type PreviewManagerError = typeof PreviewManagerError.Type;
 export class PreviewManager extends Context.Service<
   PreviewManager,
   {
-    readonly setMainWindow: (window: BrowserWindow) => Effect.Effect<void, PreviewManagerError>;
+    readonly setMainWindow: (
+      window: BrowserWindow,
+      picker?: DisplayMediaPicker,
+    ) => Effect.Effect<void, PreviewManagerError>;
     readonly setForwardedShortcuts: (
       shortcuts: ReadonlyArray<PreviewForwardedShortcut>,
     ) => Effect.Effect<void>;

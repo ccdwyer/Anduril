@@ -38,6 +38,8 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
+import { FactorySteerSignals } from "../factory/steering/SteeringSignals.ts";
+import { factorySteerMessageId } from "../factory/steering/SteeringMessageIds.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -78,6 +80,7 @@ const layerEmptyInstances = Layer.mock(ProviderInstanceRegistry.ProviderInstance
 const makeLayerTest = <E>(
   ingestorEventSink: Layer.Layer<EventSink.EventSinkV2, E>,
   instances = layerEmptyInstances,
+  signals = Layer.succeed(FactorySteerSignals, { steerUpdated: () => Effect.void }),
 ) =>
   Layer.mergeAll(
     instances,
@@ -91,6 +94,7 @@ const makeLayerTest = <E>(
       Layer.provide(
         Layer.mergeAll(
           instances,
+          signals,
           layerTestStores,
           ingestorEventSink,
           IdAllocator.layer,
@@ -112,6 +116,7 @@ const lockTimeout = new EventSink.EventSinkWriteError({
 const layerFailingWrites = (
   errors: ReadonlyArray<EventSink.EventSinkWriteError>,
   matches: (events: ReadonlyArray<OrchestrationV2DomainEvent>) => boolean = () => true,
+  signals?: Layer.Layer<never>,
 ) =>
   makeLayerTest(
     Layer.effect(
@@ -132,6 +137,8 @@ const layerFailingWrites = (
         });
       }),
     ).pipe(Layer.provide(layerTestEventSink)),
+    layerEmptyInstances,
+    signals,
   );
 
 const makeSharedWorktree = Effect.gen(function* () {
@@ -1260,6 +1267,204 @@ layer("ProviderEventIngestorV2", (it) => {
         [{ mimeType: "image/png", data: screenshotBase64 }],
       );
     }),
+  );
+
+  it.effect(
+    "only reports native Factory receipts for the committed steer and its provider run",
+    () => {
+      const receipts: MessageId[] = [];
+      const signals = Layer.succeed(FactorySteerSignals, {
+        steerUpdated: (update) =>
+          Effect.sync(() => {
+            receipts.push(update.messageId);
+          }),
+      });
+      return Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const ids = yield* IdAllocator.IdAllocatorV2;
+        const thread = yield* threadCreatedEvent(now);
+        const threadId = thread.threadId;
+        const providerInstanceId = modelSelection.instanceId;
+        const providerSessionId = yield* ids.allocate.providerSession({
+          providerInstanceId,
+          threadId,
+        });
+        const runId = RunId.make("run:steer");
+        const nodeId = NodeId.make("node:steer");
+        const attemptId = RunAttemptId.make("attempt:steer");
+        const providerThreadId = ProviderThreadId.make("thread:steer");
+        const providerTurnId = ProviderTurnId.make("turn:steer");
+        const messageId = factorySteerMessageId({ providerTurnId, deliveryId: "command:steer#1" });
+        const envelope = { threadId, runId, providerInstanceId, providerSessionId };
+        const event = {
+          type: "steer.updated",
+          threadId,
+          runId,
+          messageId,
+          driver: CODEX_DRIVER,
+          status: "completed",
+          nativeReceipt: true,
+        } as const;
+        const receipt = { ...envelope, event };
+        const id = () => ids.allocate.event({ threadId });
+        const common = { threadId, occurredAt: now };
+        const author = {
+          threadId,
+          runId,
+          nodeId,
+          createdBy: "user",
+          creationSource: "server",
+          text: "Use the new icon.",
+          attachments: [],
+          updatedAt: now,
+        } as const;
+        const steer = {
+          ...author,
+          type: "user_message",
+          id: ids.derive.userTurnItem({ messageId }),
+          messageId,
+          inputIntent: "steer",
+          providerThreadId,
+          providerTurnId,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "pending",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+        } as const;
+        const writeItem = Effect.fnUntraced(function* (payload: OrchestrationV2TurnItem) {
+          yield* eventSink.write({
+            events: [{ ...common, id: yield* id(), type: "turn-item.updated", payload }],
+          });
+        });
+        yield* eventSink.write({
+          events: [
+            thread,
+            {
+              ...common,
+              id: yield* id(),
+              type: "run.created",
+              payload: {
+                id: runId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId,
+                modelSelection,
+                providerThreadId,
+                userMessageId: MessageId.make("message:start"),
+                rootNodeId: nodeId,
+                activeAttemptId: attemptId,
+                status: "running",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+            {
+              ...common,
+              id: yield* id(),
+              type: "run-attempt.created",
+              payload: {
+                id: attemptId,
+                runId,
+                attemptOrdinal: 1,
+                rootNodeId: nodeId,
+                providerInstanceId,
+                providerThreadId,
+                providerTurnId,
+                reason: "initial",
+                status: "running",
+                startedAt: now,
+                completedAt: null,
+              },
+            },
+            {
+              ...common,
+              id: yield* id(),
+              type: "provider-turn.updated",
+              payload: {
+                id: providerTurnId,
+                providerThreadId,
+                nodeId,
+                runAttemptId: attemptId,
+                nativeTurnRef: { driver: CODEX_DRIVER, nativeId: "native", strength: "strong" },
+                ordinal: 1,
+                status: "running",
+                startedAt: now,
+                completedAt: null,
+              },
+            },
+          ],
+        });
+        yield* ingestor.ingestNormalized(receipt);
+        yield* writeItem({ ...steer, status: "completed", completedAt: now });
+        yield* ingestor.ingestNormalized(receipt);
+        yield* eventSink.write({
+          events: [
+            {
+              ...common,
+              id: yield* id(),
+              type: "message.updated",
+              payload: {
+                ...author,
+                id: messageId,
+                role: "user",
+                streaming: false,
+                createdAt: now,
+              },
+            },
+          ],
+        });
+        yield* ingestor.ingestNormalized({ ...receipt, runId: RunId.make("wrong") });
+        yield* ingestor.ingestNormalized({
+          ...receipt,
+          event: { ...event, runId: RunId.make("wrong") },
+        });
+        yield* ingestor.ingestNormalized({
+          ...receipt,
+          providerInstanceId: ProviderInstanceId.make("wrong"),
+        });
+        yield* ingestor.ingestNormalized({
+          ...receipt,
+          event: { ...event, driver: ProviderDriverKind.make("claudeAgent") },
+        });
+        for (const changed of [
+          { providerTurnId: ProviderTurnId.make("wrong") },
+          { inputIntent: "turn_start" },
+          { creationSource: "web" },
+          { status: "cancelled" },
+          { messageId: MessageId.make("wrong") },
+        ] as const) {
+          yield* writeItem({ ...steer, status: "completed", completedAt: now, ...changed });
+          yield* ingestor.ingestNormalized(receipt);
+        }
+        yield* writeItem(steer);
+        yield* ingestor.normalize(receipt);
+        yield* Effect.flip(ingestor.ingestNormalized(receipt));
+        assert.deepEqual(receipts, []);
+        assert.lengthOf(yield* ingestor.ingestNormalized(receipt), 1);
+        assert.deepEqual(receipts, [messageId]);
+        // A replay can recover a missed signal without writing another completion.
+        assert.lengthOf(yield* ingestor.ingestNormalized(receipt), 0);
+        assert.deepEqual(receipts, [messageId, messageId]);
+      }).pipe(
+        Effect.provide(
+          Layer.fresh(
+            layerFailingWrites(
+              [new EventSink.EventSinkWriteError({ eventCount: 1, cause: "test write failure" })],
+              () => true,
+              signals,
+            ),
+          ),
+        ),
+      );
+    },
   );
 
   it.effect.each([false, true])("orders a pending steer when read (%s)", (atPromptStart) =>

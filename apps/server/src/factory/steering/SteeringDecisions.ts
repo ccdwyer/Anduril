@@ -1,6 +1,8 @@
+import { approvalProject, hasGateRole } from "../roles/GatePolicy.ts";
 import {
   type DecisionRecordView,
   type FactoryRequestId,
+  FactoryProjectRole,
   NonNegativeInt,
   ProjectId,
   type ScopedDecisionItem,
@@ -21,6 +23,7 @@ import type * as SqlError from "effect/sql/SqlError";
 
 import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
 import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
+import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import { makeRevisionsLeaveSteps } from "./revisionScope.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";
 import { makeAppendSteeringEvent } from "./steeringEvents.ts";
@@ -36,11 +39,19 @@ export class SteeringDecisionRefused extends Schema.TaggedError<SteeringDecision
       "not_open",
       "not_permitted",
       "action_not_permitted",
+      "rationale_required",
       "stale_binding",
     ]),
   },
 ) {
   override get message(): string {
+    if (this.reason === "not_permitted")
+      return "You cannot decide this card. Ask a project approver with the required role to review it.";
+    if (this.reason === "stale_binding")
+      return "This decision no longer matches the request or its approval policy. Refresh and review the latest revision.";
+    if (this.reason === "rationale_required") return "Explain your decision before submitting it.";
+    if (this.reason === "not_open")
+      return "This decision has closed. Refresh to see the outcome or its replacement.";
     return `Decision ${this.decisionId} was refused (${this.reason}).`;
   }
 }
@@ -69,8 +80,8 @@ export interface SteeringDecisionRecord {
 }
 
 /**
- * B1-7: typed, version-bound decisions. Only a SteeringDecide from the card's owner settles a
- * card; no text does. Approval validity is derived from the binding and the revision log.
+ * The owner routes the card. Settlement checks the actor against current project access
+ * and the gate policy, with direct ownership for single-principal environments.
  */
 export class SteeringDecisions extends Context.Service<
   SteeringDecisions,
@@ -81,6 +92,8 @@ export class SteeringDecisions extends Context.Service<
     readonly decide: (
       command: SteeringDecide,
     ) => Effect.Effect<{ readonly duplicate: boolean }, DecisionError>;
+    /** Whether exactly this command, actor included, has already settled its decision. */
+    readonly isCommittedReplay: (command: SteeringDecide) => Effect.Effect<boolean, DecisionError>;
     readonly get: (
       decisionId: SteeringDecisionId,
     ) => Effect.Effect<Option.Option<SteeringDecisionRecord>, DecisionError>;
@@ -108,8 +121,28 @@ const cardJson = Schema.fromJsonString(SteeringDecisionCard);
 const encodeCardJson = Schema.encodeSync(cardJson);
 const decodeCardJson = Schema.decodeSync(cardJson);
 const decideJson = Schema.fromJsonString(SteeringDecide);
+const isGateRole = Schema.is(FactoryProjectRole);
+
+/** Cards opened before requiredRole was persisted keep the role pinned in the run waiting on them. */
+export const pinnedGateRole = Effect.fn("SteeringDecisions.pinnedGateRole")(function* (
+  sql: SqlClient.SqlClient,
+  projectId: string,
+  decisionId: string,
+) {
+  const pins = yield* sql<{ role: string }>`
+    SELECT json_extract(n.value,'$.approvalGate.requiredRole') AS role
+    FROM factory_interpreter_runs r, json_each(r.definition_snapshot_json,'$.nodes') n
+    WHERE r.project_id=${projectId} AND r.pending_decision_id=${decisionId}
+    AND r.status='waiting_approval' AND r.current_node_id=json_extract(n.value,'$.nodeId')
+    AND json_extract(n.value,'$.kind')='approval_gate'
+    AND 'gate:'||r.run_id||':'||r.current_node_id||':'||json_extract(n.value,'$.approvalGate.gateId')=${decisionId}`;
+  const role = pins.length === 1 ? pins[0]?.role : undefined;
+  return isGateRole(role) ? role : undefined;
+});
 const encodeDecideJson = Schema.encodeSync(decideJson);
-const decodeDecideJson = Schema.decodeSync(decideJson);
+const decodeDecideJson = Schema.decodeOption(decideJson);
+const readReceipt = (json: string | null) =>
+  json === null ? null : Option.getOrNull(decodeDecideJson(json));
 
 interface DecisionRow {
   readonly decision_id: string;
@@ -125,11 +158,23 @@ interface DecisionRow {
 const sameBinding = (a: SteeringDecisionBinding, b: SteeringDecisionBinding) =>
   a.intentRevision === b.intentRevision && a.headRevision === b.headRevision && a.build === b.build;
 
+export const matchesDecisionReceipt = (
+  card: SteeringDecisionCard,
+  action: DecisionRow["action"],
+  decide: SteeringDecide | null,
+) =>
+  decide !== null &&
+  decide.decisionId === card.decisionId &&
+  decide.action === action &&
+  card.permittedActions.includes(decide.action) &&
+  sameBinding(decide.seenBinding, card.binding);
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const appendEvent = yield* makeAppendSteeringEvent;
   const constructedDecisionRetrieval = yield* Effect.serviceOption(DecisionRetrievalPort);
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
+  const constructedLedger = yield* Effect.serviceOption(ExecutionLedgerStore);
 
   const resolveProjectRoles = () =>
     Effect.serviceOption(ProjectRolePort).pipe(
@@ -186,7 +231,15 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const [existing] = yield* readRow(card.decisionId);
             if (existing !== undefined) {
-              if (existing.card_json !== json) {
+              // A restart can replay a gate created before role pinning. The old card
+              // remains authoritative and settlement resolves its immutable run snapshot.
+              const prior = decodeCardJson(existing.card_json);
+              const legacy =
+                prior.requiredRole === undefined &&
+                card.requiredRole !== undefined &&
+                card.decisionId.startsWith("gate:") &&
+                encodeCardJson({ ...prior, requiredRole: card.requiredRole }) === json;
+              if (existing.card_json !== json && !legacy) {
                 return yield* refuse(card.decisionId, "card_conflict");
               }
               return { duplicate: true };
@@ -200,54 +253,62 @@ const make = Effect.gen(function* () {
             const event = { requestId: card.requestId, stepId: card.stepId, attemptId: null };
             if (card.supersedes !== null) {
               const [older] = yield* readRow(card.supersedes);
-              if (older !== undefined && older.superseded_by === null) {
-                yield* sql`
+              if (!older || older.superseded_by !== null || card.supersedes === card.decisionId)
+                return yield* refuse(card.decisionId, "card_conflict");
+              const olderCard = decodeCardJson(older.card_json);
+              if (
+                olderCard.requestId !== card.requestId ||
+                olderCard.projectId !== card.projectId ||
+                olderCard.binding.intentRevision > card.binding.intentRevision
+              )
+                return yield* refuse(card.decisionId, "card_conflict");
+
+              yield* sql`
                   UPDATE factory_steering_decisions
                   SET superseded_by = ${card.decisionId},
                       state = 'closed',
                       action = CASE WHEN state = 'open' THEN 'superseded' ELSE action END
                   WHERE decision_id = ${card.supersedes}
                 `;
-                const olderCard = decodeCardJson(older.card_json);
-                if (older.state === "open") {
-                  yield* appendEvent({
-                    requestId: olderCard.requestId,
-                    stepId: olderCard.stepId,
-                    attemptId: null,
-                    payload: {
-                      type: "decision.closed",
-                      decisionId: card.supersedes,
-                      action: "superseded",
-                      commandId: null,
-                    },
-                  });
-                }
-                if (older.decide_json !== null) {
-                  const olderDecide = decodeDecideJson(older.decide_json);
-                  const olderRationale =
-                    olderDecide.rationale.trim().length > 0
-                      ? olderDecide.rationale.trim()
-                      : olderCard.title.trim();
-                  const olderDecidedAtMs =
-                    older.decided_at !== null
-                      ? Math.max(0, epochMillis(older.decided_at))
-                      : Math.max(0, epochMillis(now));
-                  yield* indexDecisionInMemoryAfterCommit({
-                    decisionId: olderCard.decisionId,
-                    projectId: ProjectId.make(olderCard.projectId),
-                    ownerId: olderCard.owner,
-                    rationale: TrimmedNonEmptyString.make(olderRationale),
-                    alternativesConsidered: [...olderDecide.alternativesConsidered],
-                    scopeKeys: [...new Set([olderCard.stepId, ...olderCard.scopeStepIds])],
-                    sourceThreadId: olderCard.sourceThreadId,
-                    intentRevision: olderCard.binding.intentRevision,
-                    protectionLevel: "project_standard",
-                    state: "superseded",
-                    supersededBy: card.decisionId,
-                    conflictGroupKey: null,
-                    decidedAtMs: NonNegativeInt.make(olderDecidedAtMs),
-                  });
-                }
+
+              if (older.state === "open") {
+                yield* appendEvent({
+                  requestId: olderCard.requestId,
+                  stepId: olderCard.stepId,
+                  attemptId: null,
+                  payload: {
+                    type: "decision.closed",
+                    decisionId: card.supersedes,
+                    action: "superseded",
+                    commandId: null,
+                  },
+                });
+              }
+              const olderDecide = readReceipt(older.decide_json);
+              if (olderDecide && matchesDecisionReceipt(olderCard, older.action, olderDecide)) {
+                const olderRationale =
+                  olderDecide.rationale.trim().length > 0
+                    ? olderDecide.rationale.trim()
+                    : olderCard.title.trim();
+                const olderDecidedAtMs =
+                  older.decided_at !== null
+                    ? Math.max(0, epochMillis(older.decided_at))
+                    : Math.max(0, epochMillis(now));
+                yield* indexDecisionInMemoryAfterCommit({
+                  decisionId: olderCard.decisionId,
+                  projectId: ProjectId.make(olderCard.projectId),
+                  ownerId: olderCard.owner,
+                  rationale: TrimmedNonEmptyString.make(olderRationale),
+                  alternativesConsidered: [...olderDecide.alternativesConsidered],
+                  scopeKeys: [...new Set([olderCard.stepId, ...olderCard.scopeStepIds])],
+                  sourceThreadId: olderCard.sourceThreadId,
+                  intentRevision: olderCard.binding.intentRevision,
+                  protectionLevel: "project_standard",
+                  state: "superseded",
+                  supersededBy: card.decisionId,
+                  conflictGroupKey: null,
+                  decidedAtMs: NonNegativeInt.make(olderDecidedAtMs),
+                });
               }
             }
             yield* appendEvent({
@@ -265,6 +326,15 @@ const make = Effect.gen(function* () {
         .pipe(Effect.catchTags({ SqlError: storeError(card.decisionId) }));
     },
   );
+
+  const isCommittedReplay: SteeringDecisions["Service"]["isCommittedReplay"] = Effect.fn(
+    "SteeringDecisions.isCommittedReplay",
+  )(function* (command) {
+    const [used] = yield* sql<{ readonly decide_json: string | null }>`
+      SELECT decide_json FROM factory_steering_decisions WHERE command_id = ${command.commandId}
+    `.pipe(Effect.catchTags({ SqlError: storeError(command.decisionId) }));
+    return used !== undefined && used.decide_json === encodeDecideJson(command);
+  });
 
   const decide: SteeringDecisions["Service"]["decide"] = Effect.fn("SteeringDecisions.decide")(
     function* (command) {
@@ -288,30 +358,43 @@ const make = Effect.gen(function* () {
             if (row.state !== "open") return yield* refuseThis("not_open");
             const projectRoles = yield* resolveProjectRoles();
             if (Option.isSome(projectRoles)) {
-              let allowed = yield* projectRoles.value
-                .canAccessRequest(command.actor, card.requestId, "approve")
-                .pipe(Effect.orElseSucceed(() => false));
-              if (!allowed && card.projectId !== "factory") {
-                const boundProject = yield* projectRoles.value
-                  .getProjectForRequest(card.requestId)
-                  .pipe(Effect.orElseSucceed(() => Option.none<ProjectId>()));
-                if (Option.isNone(boundProject)) {
-                  allowed = yield* projectRoles.value
-                    .canAccessProject({
-                      actorId: command.actor,
-                      projectId: ProjectId.make(card.projectId),
-                      action: "approve",
-                    })
-                    .pipe(Effect.orElseSucceed(() => false));
-                }
+              const roles = projectRoles.value;
+              const projectId = yield* approvalProject(roles, card, command.actor).pipe(
+                Effect.mapError(() => refuseThis("not_permitted")),
+              );
+              if (projectId === null) return yield* refuseThis("not_permitted");
+              let required = card.requiredRole;
+              if (!required && card.decisionId.startsWith("gate:")) {
+                const pinned = yield* pinnedGateRole(sql, projectId, card.decisionId);
+                if (pinned === undefined) return yield* refuseThis("stale_binding");
+                required = pinned;
               }
-              if (!allowed) return yield* refuseThis("not_permitted");
-            } else if (command.actor !== card.owner) {
+              if (!required && card.owner.startsWith("role:")) {
+                const role = card.owner.slice(5);
+                if (!isGateRole(role)) return yield* refuseThis("not_permitted");
+                required = role;
+              }
+              // The PM who asked for a waiver may withdraw it.
+              const withdrawal =
+                (card.decisionId.startsWith("waiver-v2:") ||
+                  card.decisionId.startsWith("waiver-v3:")) &&
+                command.action === "reject" &&
+                command.actor === card.owner;
+              if (
+                required &&
+                !withdrawal &&
+                !(yield* hasGateRole(roles, projectId, command.actor, required).pipe(
+                  Effect.orElseSucceed(() => false),
+                ))
+              )
+                return yield* refuseThis("not_permitted");
+            } else if (command.actor !== card.owner || card.owner.startsWith("role:")) {
               return yield* refuseThis("not_permitted");
             }
             if (!card.permittedActions.includes(command.action)) {
               return yield* refuseThis("action_not_permitted");
             }
+            if (!command.rationale.trim()) return yield* refuseThis("rationale_required");
             if (!sameBinding(command.seenBinding, card.binding) || !(yield* bindingCurrent(card))) {
               return yield* refuseThis("stale_binding");
             }
@@ -334,8 +417,7 @@ const make = Effect.gen(function* () {
               },
             });
             // S4-06: Index committed steering decision into Milestone F scoped decision memory.
-            const rationaleText =
-              command.rationale.trim().length > 0 ? command.rationale.trim() : card.title.trim();
+            const rationaleText = command.rationale.trim();
             yield* indexDecisionInMemoryAfterCommit({
               decisionId: card.decisionId,
               projectId: ProjectId.make(card.projectId),
@@ -368,21 +450,47 @@ const make = Effect.gen(function* () {
         card: decodeCardJson(row.card_json),
         state: row.state,
         action: row.action,
-        decide: row.decide_json === null ? null : decodeDecideJson(row.decide_json),
+        decide: readReceipt(row.decide_json),
         supersededBy:
           row.superseded_by === null ? null : SteeringDecisionId.make(row.superseded_by),
       } satisfies SteeringDecisionRecord);
     },
   );
 
+  // Mirrors StepGovernance.checkApprovalGate: a gate's approval, or one that binds a build,
+  // covers only the request's latest build once one exists. A failed read counts as not covered.
+  const coversLatestBuild = Effect.fn("SteeringDecisions.coversLatestBuild")(
+    function* (card: SteeringDecisionCard) {
+      if (card.binding.build === null && !card.decisionId.startsWith("gate:")) return true;
+      const ledger = Option.getOrUndefined(
+        Option.orElse(yield* Effect.serviceOption(ExecutionLedgerStore), () => constructedLedger),
+      );
+      if (!ledger) return false;
+      const corr = Option.getOrUndefined(yield* ledger.getCorrelationByRequest(card.requestId));
+      if (!corr) return true;
+      const latest = Option.getOrUndefined(
+        yield* ledger.getLatestCandidateManifest(corr.correlationId),
+      );
+      return (
+        !latest ||
+        (card.binding.headRevision === latest.headSha && card.binding.build === latest.buildId)
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const viewOfRow = Effect.fn("SteeringDecisions.viewOfRow")(function* (row: DecisionRow) {
     const card = decodeCardJson(row.card_json);
-    const decide = row.decide_json === null ? null : decodeDecideJson(row.decide_json);
+    const receipt = readReceipt(row.decide_json);
+    const decide = matchesDecisionReceipt(card, row.action, receipt) ? receipt : null;
     const isApprovalValid =
-      row.action === "approve" && row.superseded_by === null
-        ? yield* bindingCurrent(card).pipe(
+      row.state === "closed" &&
+      row.action === "approve" &&
+      row.superseded_by === null &&
+      decide !== null
+        ? (yield* bindingCurrent(card).pipe(
             Effect.catchTags({ SqlError: storeError(card.decisionId) }),
-          )
+          )) && (yield* coversLatestBuild(card))
         : false;
     return {
       decisionId: card.decisionId,
@@ -391,6 +499,7 @@ const make = Effect.gen(function* () {
       stepId: card.stepId,
       title: card.title,
       owner: card.owner,
+      ...(card.requiredRole ? { requiredRole: card.requiredRole } : {}),
       permittedActions: card.permittedActions,
       rationale: decide === null ? null : decide.rationale,
       alternativesConsidered: decide === null ? [] : [...decide.alternativesConsidered],
@@ -405,6 +514,8 @@ const make = Effect.gen(function* () {
       action: row.action,
       openedAtMs: epochMillis(row.opened_at),
       decidedAt: row.decided_at === null ? null : epochMillis(row.decided_at),
+      decidedBy: decide === null ? null : decide.actor,
+      commandId: decide === null ? null : decide.commandId,
       approvalValid: isApprovalValid,
     } satisfies DecisionRecordView;
   });
@@ -444,6 +555,11 @@ const make = Effect.gen(function* () {
     );
     if (row === undefined || row.action !== "approve" || row.superseded_by !== null) return false;
     const card = decodeCardJson(row.card_json);
+    if (
+      row.state !== "closed" ||
+      !matchesDecisionReceipt(card, row.action, readReceipt(row.decide_json))
+    )
+      return false;
     if (card.binding.headRevision !== input.headRevision || card.binding.build !== input.build) {
       return false;
     }
@@ -455,6 +571,7 @@ const make = Effect.gen(function* () {
   return SteeringDecisions.of({
     open,
     decide,
+    isCommittedReplay,
     get,
     listForRequest,
     getDecisionView,

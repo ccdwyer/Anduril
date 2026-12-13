@@ -65,6 +65,7 @@ export const PreviewCard = Schema.Struct({
   binaryProvenance: PreviewBinaryProvenance,
   effectKey: SteeringEffectKey,
   state: PreviewEdgeState,
+  blockedReason: Schema.optional(Schema.Literal("proof_unavailable")),
   remoteRef: Schema.NullOr(TrimmedNonEmptyString),
   previewUrl: Schema.NullOr(TrimmedNonEmptyString),
   expiresAtMs: Schema.NullOr(NonNegativeInt),
@@ -94,6 +95,13 @@ export const PreviewPublishInput = Schema.Struct({
   binaryProvenance: PreviewBinaryProvenance,
 });
 export type PreviewPublishInput = typeof PreviewPublishInput.Type;
+
+/** Operators can publish a verified candidate without assuming a worker identity. */
+export const PreviewPublishCommand = Schema.Union([
+  PreviewPublishInput,
+  Schema.Struct({ requestId: FactoryRequestId, verifiedCandidateId: TrimmedNonEmptyString }),
+]);
+export type PreviewPublishCommand = typeof PreviewPublishCommand.Type;
 
 export const FACTORY_PREVIEW_WS_METHODS = {
   listByRequest: "factory.preview.listByRequest",

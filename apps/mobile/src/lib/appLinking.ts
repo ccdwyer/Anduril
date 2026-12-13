@@ -1,4 +1,5 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
+import { parseFactoryDeliveryTrackingLink } from "@t3tools/contracts";
 
 /**
  * The Expo dev client launches the app via
@@ -13,6 +14,8 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
     !route.includes("://expo-development-client") &&
     !route.includes("://expo-sharing") &&
     !/^t3code(-dev|-preview)?:\/*$/.test(url) &&
+    // A delivery tracking link is only remembered for the next receipt; it opens no screen.
+    parseFactoryDeliveryTrackingLink(url) === null &&
     (cloudConfigured || !CLOUD_ONLY_LINK_PATH.test(route))
   );
 }
