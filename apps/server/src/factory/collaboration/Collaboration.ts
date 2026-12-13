@@ -12,8 +12,8 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 import { sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
-import { ProjectRolePort, type ProjectRoleSession } from "../c1/ports/ProjectRolePort.ts";
-import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
+import { ProjectRolePort, type ProjectRoleSession } from "../roles/ProjectRolePort.ts";
+import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
 import { IngestRelease } from "../FactoryIngestor.ts";
 import {
   activePresence,

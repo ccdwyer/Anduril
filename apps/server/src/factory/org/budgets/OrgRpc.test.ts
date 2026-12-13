@@ -17,7 +17,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import type { ERpcSession } from "../../e/ports/EGateways.ts";
+import type { ERpcSession } from "../../ops/OpsGateways.ts";
 import * as ProjectRoleStore from "../../roles/ProjectRoleStore.ts";
 import { runRolesMigrations } from "../../roles/RolesMigrations.ts";
 import * as CredentialVaultManager from "../credentials/CredentialVaultManager.ts";

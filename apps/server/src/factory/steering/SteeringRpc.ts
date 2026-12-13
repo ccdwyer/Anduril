@@ -57,7 +57,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { type AuthenticatedSession, MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as FactoryAgentSendGate from "./FactoryAgentSendGate.ts";
 import * as FactoryControlLift from "./FactoryControlLift.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";

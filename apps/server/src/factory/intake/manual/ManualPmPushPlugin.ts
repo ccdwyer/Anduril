@@ -26,9 +26,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import {
   WorkflowExecutionBridge,
   type WorkflowExecutionDelegate,
-} from "../../c2/ports/WorkflowStarterPort.ts";
+} from "../../workflows/WorkflowStarterPort.ts";
 
-import { DEFAULT_WORKFLOW_NAME, IntakeStorePort } from "../../c2/ports/IntakeStorePort.ts";
+import { DEFAULT_WORKFLOW_NAME, IntakeStorePort } from "../core/IntakeStorePort.ts";
 import { readWebBuild, webVerifierEnabled } from "../../roles/ProjectReadiness.ts";
 import { resolveServerProjectWorkspaceBinding } from "../../execution/ProjectWorkspaceBinding.ts";
 import { repositoryDigest, repositoryReady } from "../core/RepositorySetup.ts";

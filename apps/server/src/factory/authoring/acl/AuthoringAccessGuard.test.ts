@@ -16,9 +16,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { AuthoringAclPort } from "../../d/ports/AuthoringAclPort.ts";
-import { makeFakeOrgRolePolicyPort } from "../../e/fakes/FakeEPorts.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { AuthoringAclPort } from "./AuthoringAclPort.ts";
+import { makeFakeOrgRolePolicyPort } from "../../ops/fakes/FakeOpsPorts.ts";
 import {
   ProjectRoleStore,
   layer as projectRoleStoreLayer,

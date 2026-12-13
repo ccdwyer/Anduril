@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { MCP_CLIENT_SUBJECT, type AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "./ProjectRolePort.ts";
 import {
   appendRoleAudit,
   invitationRecipient,

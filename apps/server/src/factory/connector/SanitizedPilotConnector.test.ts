@@ -16,9 +16,9 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../../config.ts";
-import { makeFakePreviewStore } from "../b2/fakes/FakeB2Ports.ts";
-import { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
-import { PreviewStorePort } from "../b2/ports/PreviewStorePort.ts";
+import { makeFakePreviewStore } from "../verification/fakes/FakeVerificationPorts.ts";
+import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
+import { PreviewStorePort } from "../preview/PreviewStorePort.ts";
 import * as ArtifactStore from "../evidence/artifacts/ArtifactStore.ts";
 import { runFactoryEvidenceMigrations } from "../evidence/EvidenceMigrations.ts";
 import * as VerdictStore from "../evidence/verdicts/VerdictStore.ts";

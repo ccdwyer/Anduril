@@ -20,7 +20,7 @@ import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { requestPause } from "../collaboration/RequestSettled.ts";
 import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
 import {

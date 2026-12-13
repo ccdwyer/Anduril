@@ -22,9 +22,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { LeasePort } from "../c1/ports/LeasePort.ts";
-import type { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
-import { TrustedActionRegistryPort } from "../d/ports/TrustedActionRegistryPort.ts";
+import type { LeasePort } from "../fleet/leases/LeasePort.ts";
+import type { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
+import { TrustedActionRegistryPort } from "../authoring/registry/TrustedActionRegistryPort.ts";
 import type { TrustedActionHandler } from "../interpreter/ControlFlowExecutor.ts";
 import {
   type ExecutionCorrelationRecord,

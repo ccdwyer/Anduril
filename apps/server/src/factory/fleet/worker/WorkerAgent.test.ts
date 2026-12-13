@@ -21,11 +21,11 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
-import { makeFakeC1Layer } from "../../c1/fakes/FakeC1Ports.ts";
-import { CheckpointPort } from "../../c1/ports/CheckpointPort.ts";
-import { IsolationProbePort } from "../../c1/ports/IsolationProbePort.ts";
-import { LeasePort } from "../../c1/ports/LeasePort.ts";
-import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
+import { makeFakeC1Layer } from "../fakes/FakeFleetPorts.ts";
+import { CheckpointPort } from "../checkpoints/CheckpointPort.ts";
+import { IsolationProbePort } from "../isolation/IsolationProbePort.ts";
+import { LeasePort } from "../leases/LeasePort.ts";
+import { WorkerRegistryPort } from "../registry/WorkerRegistryPort.ts";
 import {
   DEFAULT_WORKER_CHECKIN_INTERVAL_MS,
   LINUX_WEB_ONLY_CAPABILITIES,

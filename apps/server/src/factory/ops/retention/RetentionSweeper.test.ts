@@ -11,11 +11,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
+import { AuditLogPort } from "../audit/AuditLogPort.ts";
 import {
   makeFakeBlobStorageBackendPort,
   makeFakeDeletionHooksPort,
-} from "../../e/fakes/FakeEPorts.ts";
+} from "../fakes/FakeOpsPorts.ts";
 import { runFactoryEvidenceMigrations } from "../../evidence/EvidenceMigrations.ts";
 import { runFactorySnapshotMigrations } from "../../evidence/snapshots/SnapshotMigrations.ts";
 import { layer as auditLogLayer } from "../audit/AuditLogStore.ts";

@@ -9,10 +9,10 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import { makeFakePluginHost } from "../../b2/fakes/FakeB2Ports.ts";
-import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
-import { IntakePluginRegistryPort } from "../../c2/ports/IntakePluginRegistryPort.ts";
-import { IntakeStorePort } from "../../c2/ports/IntakeStorePort.ts";
+import { makeFakePluginHost } from "../../verification/fakes/FakeVerificationPorts.ts";
+import { PluginHostPort } from "../../plugins/host/PluginHostPort.ts";
+import { IntakePluginRegistryPort } from "./IntakePluginRegistryPort.ts";
+import { IntakeStorePort } from "./IntakeStorePort.ts";
 import * as PayloadRedactor from "../redaction/PayloadRedactor.ts";
 import { runIntakeMigrations } from "./IntakeMigrations.ts";
 import * as IntakePluginRegistry from "./IntakePluginRegistry.ts";

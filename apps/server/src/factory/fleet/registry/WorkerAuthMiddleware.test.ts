@@ -16,8 +16,8 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { LeasePort } from "../../c1/ports/LeasePort.ts";
-import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
+import { LeasePort } from "../leases/LeasePort.ts";
+import { WorkerRegistryPort } from "./WorkerRegistryPort.ts";
 import * as LeaseStore from "../leases/LeaseStore.ts";
 import { runFleetMigrations } from "./FleetMigrations.ts";
 import * as WorkerAuthMiddleware from "./WorkerAuthMiddleware.ts";

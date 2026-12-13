@@ -9,8 +9,8 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import { WorkflowStarterError, WorkflowStarterPort } from "../c2/ports/WorkflowStarterPort.ts";
-import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+import { WorkflowStarterError, WorkflowStarterPort } from "../workflows/WorkflowStarterPort.ts";
+import { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 import * as ExecutionLedgerStore from "../execution/ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import * as ProviderMeteredDispatcher from "../execution/ProviderMeteredDispatcher.ts";

@@ -6,7 +6,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import type { VerdictPort } from "../b2/ports/VerdictPort.ts";
+import type { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
 import type {
   CandidateManifestRecord,
   ExecutionCorrelationRecord,
@@ -15,18 +15,18 @@ import type {
 import { ExecutionLedgerError } from "../execution/ExecutionLedgerStore.ts";
 import * as ExecutionLedger from "../execution/ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
-import { makeInProcessWorkflowStarterLayer } from "../c2/C2Runtime.ts";
+import { makeInProcessWorkflowStarterLayer } from "../intake/IntakeRuntime.ts";
 import {
   makeWorkflowExecutionBridgeLayer,
   WorkflowExecutionBridge,
-} from "../c2/ports/WorkflowStarterPort.ts";
+} from "../workflows/WorkflowStarterPort.ts";
 import {
   makeFakeWorkflowDefinitionStore,
   makeFakeWorkflowInterpreter,
-} from "../d/fakes/FakeDPorts.ts";
-import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+} from "../authoring/fakes/FakeAuthoringPorts.ts";
+import { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 import { FactoryCoordinator as FactoryCoordinatorTag } from "../FactoryCoordinator.ts";
-import { VerdictPort as VerdictPortTag } from "../b2/ports/VerdictPort.ts";
+import { VerdictPort as VerdictPortTag } from "../evidence/verdicts/VerdictPort.ts";
 import { runInterpreterMigrations } from "../interpreter/InterpreterMigrations.ts";
 import { runWorkflowCompositionMigrations } from "../workflows/WorkflowCompositionMigrations.ts";
 import { runFactoryFeatureMigrations } from "./FeatureMigrations.ts";

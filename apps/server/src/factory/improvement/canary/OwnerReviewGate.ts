@@ -21,11 +21,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
-import { OrgRolePolicyPort } from "../../e/ports/OrgRolePolicyPort.ts";
-import type { RecordOwnerDecisionInput } from "../../f/ports/CanaryVersionOverridePort.ts";
-import { OfflineEvalPort } from "../../f/ports/OfflineEvalPort.ts";
-import { ProposalStorePort } from "../../f/ports/ProposalStorePort.ts";
+import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
+import { OrgRolePolicyPort } from "../../org/policies/OrgRolePolicyPort.ts";
+import type { RecordOwnerDecisionInput } from "./CanaryVersionOverridePort.ts";
+import { OfflineEvalPort } from "../evaluation/OfflineEvalPort.ts";
+import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 
 const isFactoryImprovementError = Schema.is(FactoryImprovementError);
 

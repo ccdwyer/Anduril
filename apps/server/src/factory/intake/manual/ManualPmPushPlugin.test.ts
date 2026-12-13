@@ -17,30 +17,30 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import * as ProjectRoleStore from "../../roles/ProjectRoleStore.ts";
 import { runRolesMigrations } from "../../roles/RolesMigrations.ts";
 import * as Outbox from "../core/IntakeOutboxWorker.ts";
 import { runFactoryMigrations } from "../../FactoryMigrations.ts";
 import { sha256Hex } from "../../authoring/registry/CanonicalSerializer.ts";
 import { runFactoryEvidenceMigrations } from "../../evidence/EvidenceMigrations.ts";
-import { makeInProcessWorkflowStarterLayer } from "../../c2/C2Runtime.ts";
+import { makeInProcessWorkflowStarterLayer } from "../IntakeRuntime.ts";
 import {
   WorkflowExecutionBridge,
   WorkflowStarterPort,
   makeWorkflowExecutionBridgeLayer,
-} from "../../c2/ports/WorkflowStarterPort.ts";
+} from "../../workflows/WorkflowStarterPort.ts";
 import {
   makeFakeWorkflowDefinitionStore,
   makeFakeWorkflowInterpreter,
-} from "../../d/fakes/FakeDPorts.ts";
+} from "../../authoring/fakes/FakeAuthoringPorts.ts";
 import * as ExecutionLedger from "../../execution/ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
 import { runFactoryIdeationMigrations } from "../../ideation/IdeationMigrations.ts";
 import { runFactoryPluginMigrations } from "../../plugins/host/PluginMigrations.ts";
 import { runWorkflowCompositionMigrations } from "../../workflows/WorkflowCompositionMigrations.ts";
 
-import { IntakeStorePort } from "../../c2/ports/IntakeStorePort.ts";
+import { IntakeStorePort } from "../core/IntakeStorePort.ts";
 import { repositoryChanged } from "../core/RepositorySetup.ts";
 import { projectFolder } from "../core/RepositorySetup.testSupport.ts";
 import { runIntakeMigrations } from "../core/IntakeMigrations.ts";

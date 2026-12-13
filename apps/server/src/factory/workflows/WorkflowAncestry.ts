@@ -7,7 +7,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type { WorkflowStarterPort } from "../c2/ports/WorkflowStarterPort.ts";
+import type { WorkflowStarterPort } from "./WorkflowStarterPort.ts";
 
 export const makeAncestryCheck = (
   sql: SqlClient.SqlClient,

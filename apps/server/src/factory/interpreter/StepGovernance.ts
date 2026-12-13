@@ -30,9 +30,9 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { approvalProject, hasGateRole, meetsGateRole } from "../roles/GatePolicy.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
-import { chatRunDenial } from "../c2/ChatExecutionAccess.ts";
-import { HarnessCapabilityPolicyPort } from "../e/ports/HarnessCapabilityPolicyPort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
+import { chatRunDenial } from "../intake/ChatExecutionAccess.ts";
+import { HarnessCapabilityPolicyPort } from "../providers/HarnessCapabilityPolicyPort.ts";
 import { ExecutionLedgerStore, isExecutionStopped } from "../execution/ExecutionLedgerStore.ts";
 import { matchesDecisionReceipt, SteeringDecisions } from "../steering/SteeringDecisions.ts";
 

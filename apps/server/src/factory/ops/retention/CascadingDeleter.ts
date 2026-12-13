@@ -22,10 +22,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
-import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts";
+import { ArtifactStorePort } from "../../evidence/artifacts/ArtifactStorePort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { AuditLogPort } from "../audit/AuditLogPort.ts";
+import { BlobStorageBackendPort } from "../storage/BlobStorageBackendPort.ts";
 import {
   type DeleteArtifactCascadeInput,
   type DeleteArtifactCascadeResult,
@@ -34,8 +34,8 @@ import {
   type ReleaseLegalHoldInput,
   RetentionDeletionPort,
   RetentionDeletionPortError,
-} from "../../e/ports/RetentionDeletionPort.ts";
-import { MemoryDeletionSubscriberPort } from "../../f/ports/MemoryDeletionSubscriberPort.ts";
+} from "./RetentionDeletionPort.ts";
+import { MemoryDeletionSubscriberPort } from "../../memory/MemoryDeletionSubscriberPort.ts";
 import {
   makeWith as makeRetentionSweeperWith,
   type RetentionSweeperOptions,

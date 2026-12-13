@@ -30,7 +30,7 @@ import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 
 import { layerFactoryDistributedWorkerRoutes } from "../../http.ts";
 import { runAuthoringMigrations } from "../authoring/registry/AuthoringMigrations.ts";
-import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
+import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
 import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
 import * as WorkerRegistry from "../fleet/registry/WorkerRegistry.ts";
 import { runSchedulerMigrations } from "../fleet/scheduler/SchedulerMigrations.ts";

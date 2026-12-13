@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { LeasePort, LeasePortError } from "../c1/ports/LeasePort.ts";
+import { LeasePort, LeasePortError } from "../fleet/leases/LeasePort.ts";
 import * as ExecutionLedgerStore from "../execution/ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import {

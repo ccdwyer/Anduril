@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import * as WorkflowValidator from "../authoring/validator/WorkflowValidator.ts";
-import { WorkflowValidatorPort } from "../d/ports/WorkflowValidatorPort.ts";
+import { WorkflowValidatorPort } from "../authoring/validator/WorkflowValidatorPort.ts";
 import {
   BUNDLED_FACTORY_RECIPES,
   FACTORY_RECIPE_FEATURE_FULL_ID,

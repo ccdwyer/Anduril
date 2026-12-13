@@ -12,7 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { IntakeStorePort, type IntakeBatchItemInput } from "../../c2/ports/IntakeStorePort.ts";
+import { IntakeStorePort, type IntakeBatchItemInput } from "./IntakeStorePort.ts";
 import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
 import { runInterpreterMigrations } from "../../interpreter/InterpreterMigrations.ts";
 import { runWorkflowCompositionMigrations } from "../../workflows/WorkflowCompositionMigrations.ts";

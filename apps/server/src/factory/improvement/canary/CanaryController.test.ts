@@ -28,16 +28,19 @@ import {
 import { layerWith as trustedActionRegistryLayerWith } from "../../authoring/registry/TrustedActionRegistry.ts";
 import { layerWith as definitionStoreLayerWith } from "../../authoring/registry/WorkflowDefinitionStore.ts";
 import { layerWith as promptTemplateStoreLayerWith } from "../../authoring/templates/PromptTemplateStore.ts";
-import { makeFakeAuthoringAcl, makeFakeWorkflowValidator } from "../../d/fakes/FakeDPorts.ts";
-import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.ts";
-import { TrustedActionRegistryPort } from "../../d/ports/TrustedActionRegistryPort.ts";
-import { makeFakeAuditLogPort, makeFakeOrgRolePolicyPort } from "../../e/fakes/FakeEPorts.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
-import { makeFakeFPorts } from "../../f/fakes/FakeFPorts.ts";
-import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
-import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
-import { OfflineEvalPort } from "../../f/ports/OfflineEvalPort.ts";
-import { ProposalStorePort } from "../../f/ports/ProposalStorePort.ts";
+import {
+  makeFakeAuthoringAcl,
+  makeFakeWorkflowValidator,
+} from "../../authoring/fakes/FakeAuthoringPorts.ts";
+import { PromptTemplateStorePort } from "../../authoring/templates/PromptTemplateStorePort.ts";
+import { TrustedActionRegistryPort } from "../../authoring/registry/TrustedActionRegistryPort.ts";
+import { makeFakeAuditLogPort, makeFakeOrgRolePolicyPort } from "../../ops/fakes/FakeOpsPorts.ts";
+import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
+import { makeFakeFPorts } from "../fakes/FakeImprovementPorts.ts";
+import { CanaryVersionOverridePort } from "./CanaryVersionOverridePort.ts";
+import { DataSplitPort } from "../splits/DataSplitPort.ts";
+import { OfflineEvalPort } from "../evaluation/OfflineEvalPort.ts";
+import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 import { runEvaluationMigrations } from "../evaluation/EvaluationMigrations.ts";
 import {
   type MatchedCaseOutcome,

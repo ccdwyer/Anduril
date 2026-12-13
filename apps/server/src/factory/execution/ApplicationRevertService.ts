@@ -21,8 +21,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ProjectRolePort, type ProjectRoleSession } from "../c1/ports/ProjectRolePort.ts";
-import { ReadOnlyRecoveryGuardPort } from "../e/ports/ReadOnlyRecoveryGuardPort.ts";
+import { ProjectRolePort, type ProjectRoleSession } from "../roles/ProjectRolePort.ts";
+import { ReadOnlyRecoveryGuardPort } from "../ops/backup/ReadOnlyRecoveryGuardPort.ts";
 import { runPresetBuildAtRevision } from "../plugins/verifiers/VerifierRunnerFactory.ts";
 import { WEB_VERIFIER_PLUGIN_NAME } from "../plugins/verifiers/web/manifest.ts";
 import {

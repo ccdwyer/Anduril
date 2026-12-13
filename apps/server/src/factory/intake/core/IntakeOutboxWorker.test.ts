@@ -6,15 +6,15 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeInProcessWorkflowStarterLayer } from "../../c2/C2Runtime.ts";
+import { makeInProcessWorkflowStarterLayer } from "../IntakeRuntime.ts";
 import {
   WorkflowStarterPort,
   WorkflowStarterError,
   makeWorkflowExecutionBridgeLayer,
-} from "../../c2/ports/WorkflowStarterPort.ts";
+} from "../../workflows/WorkflowStarterPort.ts";
 import { runWorkflowCompositionMigrations } from "../../workflows/WorkflowCompositionMigrations.ts";
-import { makeFakeWorkflowStarter } from "../../c2/fakes/FakeC2Ports.ts";
-import { IntakeStoreError, IntakeStorePort } from "../../c2/ports/IntakeStorePort.ts";
+import { makeFakeWorkflowStarter } from "../fakes/FakeIntakePorts.ts";
+import { IntakeStoreError, IntakeStorePort } from "./IntakeStorePort.ts";
 import { LOCAL_COORDINATOR_PAUSED } from "../../execution/LocalCoordinatorWorker.ts";
 import { runIntakeMigrations } from "./IntakeMigrations.ts";
 import { IntakeOutboxWorker, layer, layerWith } from "./IntakeOutboxWorker.ts";

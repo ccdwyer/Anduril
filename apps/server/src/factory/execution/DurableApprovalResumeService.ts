@@ -18,7 +18,7 @@ import {
   type InterpretedRunPin,
   type InterpretedRunRecord,
   type InterpretedRunStatus,
-} from "../d/ports/WorkflowInterpreterPort.ts";
+} from "../interpreter/WorkflowInterpreterPort.ts";
 import { FACTORY_FROZEN } from "../steering/FactoryDrainControl.ts";
 import {
   ExecutionLedgerStore,

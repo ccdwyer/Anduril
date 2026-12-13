@@ -32,7 +32,7 @@ import {
   workerPoolHealth,
   type IssuedWorkerCredential,
   type WorkerWorkspaceWipeRecord,
-} from "../../c1/ports/WorkerRegistryPort.ts";
+} from "./WorkerRegistryPort.ts";
 
 /**
  * Explicit honest revocation guarantee stored in `factory_fleet_revocations.audit_note`

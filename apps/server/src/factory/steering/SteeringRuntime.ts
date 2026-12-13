@@ -8,8 +8,8 @@ import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../../serverActivation.ts";
-import { OutboundSenderRegistryPort } from "../b2/ports/OutboundSenderRegistryPort.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { OutboundSenderRegistryPort } from "./OutboundSenderRegistryPort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { FactoryAdmission, FactoryAdmissionError } from "../FactoryAdmission.ts";
 import { FactoryTurnHookError, FactoryTurnHooks } from "../FactoryTurnHooks.ts";
 import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";

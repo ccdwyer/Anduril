@@ -25,8 +25,8 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { configuredVault } from "./VaultKvV2.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
 import {
   type ActiveCredentialSessionRegistration,
   type AssertCredentialForEffectInput,
@@ -38,7 +38,7 @@ import {
   type RevokeCredentialResult,
   type RotateCredentialInput,
   type RotateCredentialResult,
-} from "../../e/ports/CredentialStatusPort.ts";
+} from "./CredentialStatusPort.ts";
 
 const isCredentialStatusPortError = Schema.is(CredentialStatusPortError);
 

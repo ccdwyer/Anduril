@@ -14,7 +14,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
-import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
+import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
 
 import { recordTransition } from "./SteeringAttribution.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";

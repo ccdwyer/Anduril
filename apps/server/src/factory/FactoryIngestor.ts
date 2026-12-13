@@ -37,9 +37,9 @@ import * as Stream from "effect/Stream";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { forkParked } from "../serverActivation.ts";
-import { ProjectRolePort } from "./c1/ports/ProjectRolePort.ts";
-import { BudgetEnforcementPort } from "./e/ports/BudgetEnforcementPort.ts";
-import { ReadOnlyRecoveryGuardPort } from "./e/ports/ReadOnlyRecoveryGuardPort.ts";
+import { ProjectRolePort } from "./roles/ProjectRolePort.ts";
+import { BudgetEnforcementPort } from "./org/budgets/BudgetEnforcementPort.ts";
+import { ReadOnlyRecoveryGuardPort } from "./ops/backup/ReadOnlyRecoveryGuardPort.ts";
 import * as FactoryAdmission from "./FactoryAdmission.ts";
 import * as FactoryCoordinator from "./FactoryCoordinator.ts";
 import * as FactoryTurnHooks from "./FactoryTurnHooks.ts";

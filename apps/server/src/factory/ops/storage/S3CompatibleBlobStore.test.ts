@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 
-import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts";
+import { BlobStorageBackendPort } from "./BlobStorageBackendPort.ts";
 import {
   buildSignedS3Request,
   layerWith as s3BlobStoreLayerWith,

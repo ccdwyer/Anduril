@@ -15,18 +15,18 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { AuditLogPort, type AuditLogPortError } from "../../e/ports/AuditLogPort.ts";
-import { type ERpcGateway, type ERpcSession } from "../../e/ports/EGateways.ts";
-import { OrgRolePolicyPort } from "../../e/ports/OrgRolePolicyPort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { AuditLogPort, type AuditLogPortError } from "./AuditLogPort.ts";
+import { type ERpcGateway, type ERpcSession } from "../OpsGateways.ts";
+import { OrgRolePolicyPort } from "../../org/policies/OrgRolePolicyPort.ts";
 import {
   ReadOnlyRecoveryGuardPort,
   type ReadOnlyRecoveryGuardPortError,
-} from "../../e/ports/ReadOnlyRecoveryGuardPort.ts";
+} from "../backup/ReadOnlyRecoveryGuardPort.ts";
 import {
   RetentionDeletionPort,
   type RetentionDeletionPortError,
-} from "../../e/ports/RetentionDeletionPort.ts";
+} from "../retention/RetentionDeletionPort.ts";
 import { RetentionPolicyActor } from "../retention/CascadingDeleter.ts";
 import { exportAuditLog } from "./AuditLogStore.ts";
 

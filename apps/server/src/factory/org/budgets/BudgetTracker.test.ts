@@ -15,7 +15,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { BudgetEnforcementPort } from "../../e/ports/BudgetEnforcementPort.ts";
+import { BudgetEnforcementPort } from "./BudgetEnforcementPort.ts";
 import * as ExecutionLedgerStore from "../../execution/ExecutionLedgerStore.ts";
 import { runExecutionLedgerMigrations } from "../../execution/testkit/LedgerMigrations.ts";
 import { runOrgPolicyMigrations } from "../policies/OrgPolicyMigrations.ts";

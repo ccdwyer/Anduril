@@ -27,7 +27,7 @@ import {
   AuditLogPortError,
   type AuditHashChainVerification,
   type QueryAuditLogFilter,
-} from "../../e/ports/AuditLogPort.ts";
+} from "./AuditLogPort.ts";
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
 // R2-S3-09: Per-process ephemeral fallback key (never a static public constant) when no env var

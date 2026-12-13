@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
-import type { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import type { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import type {
   VerifiedDelivery,
   VerifiedDeliveryReply,

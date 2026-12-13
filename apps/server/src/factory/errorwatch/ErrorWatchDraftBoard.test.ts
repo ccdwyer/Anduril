@@ -7,9 +7,9 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { ProjectRoleSession } from "../c1/ports/ProjectRolePort.ts";
-import { IntakeStorePort } from "../c2/ports/IntakeStorePort.ts";
-import { makeWorkflowExecutionBridgeLayer } from "../c2/ports/WorkflowStarterPort.ts";
+import type { ProjectRoleSession } from "../roles/ProjectRolePort.ts";
+import { IntakeStorePort } from "../intake/core/IntakeStorePort.ts";
+import { makeWorkflowExecutionBridgeLayer } from "../workflows/WorkflowStarterPort.ts";
 import {
   ExecutionRpc,
   ExecutionRpcError,

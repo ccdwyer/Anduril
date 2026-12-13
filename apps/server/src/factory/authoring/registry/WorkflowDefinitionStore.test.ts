@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { WorkflowDefinitionStorePort } from "../../d/ports/WorkflowDefinitionStorePort.ts";
+import { WorkflowDefinitionStorePort } from "./WorkflowDefinitionStorePort.ts";
 import { layerWith as draftStoreLayerWith } from "../drafts/DraftStore.ts";
 import { runAuthoringMigrations } from "./AuthoringMigrations.ts";
 import {

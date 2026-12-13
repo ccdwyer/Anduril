@@ -21,9 +21,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
-import { type EvaluateProposalInput, OfflineEvalPort } from "../../f/ports/OfflineEvalPort.ts";
-import { ProposalStorePort } from "../../f/ports/ProposalStorePort.ts";
+import { DataSplitPort } from "../splits/DataSplitPort.ts";
+import { type EvaluateProposalInput, OfflineEvalPort } from "./OfflineEvalPort.ts";
+import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 
 export const DEFAULT_MIN_REQUIRED_CASES = 5;
 

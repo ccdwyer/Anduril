@@ -18,8 +18,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeFakeWorkflowComposition, makeFakeWorkflowStarter } from "../c2/fakes/FakeC2Ports.ts";
-import { makeFakeTrustedActionRegistry } from "../d/fakes/FakeDPorts.ts";
+import {
+  makeFakeWorkflowComposition,
+  makeFakeWorkflowStarter,
+} from "../intake/fakes/FakeIntakePorts.ts";
+import { makeFakeTrustedActionRegistry } from "../authoring/fakes/FakeAuthoringPorts.ts";
 import * as ExecutionLedgerStore from "../execution/ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import * as SteeringDecisions from "../steering/SteeringDecisions.ts";

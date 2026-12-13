@@ -18,8 +18,8 @@ import * as Layer from "effect/Layer";
 import {
   makeFakePromptTemplateStore,
   makeFakeTrustedActionRegistry,
-} from "../../d/fakes/FakeDPorts.ts";
-import { WorkflowValidatorPort } from "../../d/ports/WorkflowValidatorPort.ts";
+} from "../fakes/FakeAuthoringPorts.ts";
+import { WorkflowValidatorPort } from "./WorkflowValidatorPort.ts";
 import * as WorkflowValidator from "./WorkflowValidator.ts";
 
 const PROJECT_A = ProjectId.make("proj-validator");

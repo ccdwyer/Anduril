@@ -11,8 +11,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import type { ProjectRoleSession } from "../c1/ports/ProjectRolePort.ts";
-import { makeFakeReadOnlyRecoveryGuardPort } from "../e/fakes/FakeEPorts.ts";
+import type { ProjectRoleSession } from "../roles/ProjectRolePort.ts";
+import { makeFakeReadOnlyRecoveryGuardPort } from "../ops/fakes/FakeOpsPorts.ts";
 import * as ApplicationRevertService from "../execution/ApplicationRevertService.ts";
 import {
   ExecutionRpc,

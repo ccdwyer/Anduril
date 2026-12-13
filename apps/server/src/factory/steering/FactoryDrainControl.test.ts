@@ -5,7 +5,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { AuditLogPort, AuditLogPortError, type AppendAuditEventInput } from "../e/ports/AuditLogPort.ts";
+import {
+  AuditLogPort,
+  AuditLogPortError,
+  type AppendAuditEventInput,
+} from "../ops/audit/AuditLogPort.ts";
 import * as FactoryDrainControl from "./FactoryDrainControl.ts";
 import { runFactorySteeringMigrations } from "./SteeringMigrations.ts";
 import * as FakeSteeringCoordinator from "./testing/FakeSteeringCoordinator.ts";

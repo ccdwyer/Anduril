@@ -28,10 +28,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { makeFakeLeaseStore, makeFakeWorkerRegistry } from "../../c1/fakes/FakeC1Ports.ts";
-import { CheckpointPort } from "../../c1/ports/CheckpointPort.ts";
-import { LeasePort } from "../../c1/ports/LeasePort.ts";
-import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
+import { makeFakeLeaseStore, makeFakeWorkerRegistry } from "../fakes/FakeFleetPorts.ts";
+import { CheckpointPort } from "./CheckpointPort.ts";
+import { LeasePort } from "../leases/LeasePort.ts";
+import { WorkerRegistryPort } from "../registry/WorkerRegistryPort.ts";
 import { runCheckpointMigrations } from "./CheckpointMigrations.ts";
 import * as CheckpointRestorer from "./CheckpointRestorer.ts";
 import * as CheckpointSecretScanner from "./CheckpointSecretScanner.ts";

@@ -12,7 +12,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { PluginHostError, PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
+import { PluginHostError, PluginHostPort } from "./PluginHostPort.ts";
 import { isAllowedToolPath } from "../verifiers/presets/PresetLoader.ts";
 
 const decodeManifest = Schema.decodeUnknownSync(PluginManifest);

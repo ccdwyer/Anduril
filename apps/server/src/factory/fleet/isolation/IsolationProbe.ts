@@ -27,7 +27,7 @@ import {
   type HostIsolationProbeResult,
   type InteractiveSlotTeardownReport,
   type PreparedProjectBoundary,
-} from "../../c1/ports/IsolationProbePort.ts";
+} from "./IsolationProbePort.ts";
 
 const isIsolationProbeError = Schema.is(IsolationProbeError);
 

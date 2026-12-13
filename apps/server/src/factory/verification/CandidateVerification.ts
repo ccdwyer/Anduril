@@ -1,0 +1,276 @@
+import {
+  FactoryAttemptId,
+  FactoryEmitterEpoch,
+  FactoryEmitterId,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
+  ProjectId,
+  SlotId,
+  WorkerId,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
+import * as SqlClient from "effect/sql/SqlClient";
+import { FactoryCoordinator } from "../FactoryCoordinator.ts";
+import { LeasePort } from "../fleet/leases/LeasePort.ts";
+import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
+import { MAX_LEASE_TTL_MS } from "../fleet/leases/LeaseStore.ts";
+import { readInstalledControlMode } from "../steering/FactoryDrainControl.ts";
+import { FactoryVerificationPipeline } from "./VerificationRuntime.ts";
+import { isCurrentCandidate } from "./CandidateRerun.ts";
+import { mobileCoverage } from "../evidence/mobileCoverage.ts";
+
+export const trackCandidateVerdicts = Effect.fn("CandidateVerification.trackCandidateVerdicts")(
+  function* (requestId: FactoryRequestId, runId: FactoryRunId, attemptId: FactoryAttemptId) {
+    const sql = yield* SqlClient.SqlClient;
+    // evaluateRun includes older generations from this run, including a crashed verifier's passes.
+    const generations = sql<{
+      criterion_id: string;
+      attempt_id: string;
+      generation: number;
+      verdict_id: string;
+      invalidated_at_ms: number | null;
+    }>`
+        SELECT criterion_id, attempt_id, generation, verdict_id, invalidated_at_ms
+        FROM factory_evidence_verdicts v
+        WHERE request_id=${requestId} AND run_id=${runId}
+        AND generation=(SELECT MAX(generation) FROM factory_evidence_verdicts
+          WHERE criterion_id=v.criterion_id AND run_id=v.run_id)
+      `;
+    const previous = new Map((yield* generations).map((row) => [row.criterion_id, row.generation]));
+    return Effect.map(
+      generations,
+      (rows) =>
+        new Map(
+          rows
+            .filter(
+              (row) =>
+                row.attempt_id === attemptId &&
+                row.invalidated_at_ms === null &&
+                row.generation > (previous.get(row.criterion_id) ?? 0),
+            )
+            .map((row) => [row.criterion_id, row.verdict_id]),
+        ),
+    );
+  },
+);
+
+// The manifest insert and enqueue are one SQLite transaction. A claim outlives
+// the verifier timeout, so a crashed process leaves recoverable work.
+export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCandidate")(
+  function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const ledger = yield* ExecutionLedgerStore;
+    const pipeline = yield* FactoryVerificationPipeline;
+    const leases = yield* LeasePort;
+    const coordinator = yield* FactoryCoordinator;
+    const now = yield* Clock.currentTimeMillis;
+    const claim = sql<{ candidate_id: string; intent_revision: number | null }>`
+    UPDATE factory_candidate_jobs SET status='running', claimed_at_ms=${now}
+    WHERE candidate_id = (
+      SELECT j.candidate_id FROM factory_candidate_jobs j
+      JOIN factory_candidate_manifests m ON m.candidate_id=j.candidate_id
+      WHERE (j.status='pending' OR (j.status='running' AND j.claimed_at_ms <= ${now - MAX_LEASE_TTL_MS}))
+      AND NOT EXISTS (
+        SELECT 1 FROM factory_fleet_leases l WHERE l.request_id=m.request_id
+        AND l.step_id=m.step_id AND l.active=1 AND l.expires_at_ms > ${now}
+      )
+      ORDER BY COALESCE(j.claimed_at_ms, m.created_at_ms), j.claimed_at_ms, j.candidate_id LIMIT 1
+    ) RETURNING candidate_id, intent_revision
+  `;
+    const [job] = yield* sql.withTransaction(
+      readInstalledControlMode(sql).pipe(
+        Effect.flatMap((mode) => (mode === "freeze" ? Effect.succeed([]) : claim)),
+      ),
+    );
+    if (!job) return null;
+    const finish = (status: string, detail: string | null) =>
+      sql<{ status: string }>`
+    UPDATE factory_candidate_jobs SET status=${status}, detail=${detail}
+    WHERE candidate_id=${job.candidate_id} AND status='running' AND claimed_at_ms=${now}
+    RETURNING status
+  `.pipe(Effect.map(([row]) => row?.status ?? "superseded"));
+    const candidate = Option.getOrUndefined(
+      yield* ledger.getCandidateManifestById(job.candidate_id),
+    );
+    if (!candidate || job.intent_revision === null)
+      return yield* finish("blocked", "missing_correlation");
+    const projectId = ProjectId.make(candidate.projectId);
+    const requestId = FactoryRequestId.make(candidate.requestId);
+    const runId = FactoryRunId.make(candidate.runId);
+    const stepId = FactoryStepId.make(candidate.stepId);
+    const attemptId = FactoryAttemptId.make(candidate.attemptId);
+    const workerId = WorkerId.make(candidate.workerId);
+    const intentRevision = FactoryIntentRevision.make(job.intent_revision);
+    const current = isCurrentCandidate(ledger, coordinator, candidate, intentRevision);
+    if (!(yield* current)) return yield* finish("superseded", "candidate_changed");
+    const acquired = yield* Effect.result(
+      leases.acquire({
+        projectId,
+        requestId,
+        runId,
+        stepId,
+        attemptId,
+        workerId,
+        slotId: SlotId.make(`verify:${candidate.candidateId}`),
+        poolKind: "headless",
+        slotPolicy: "exclusive",
+        emitterId: FactoryEmitterId.make(`verify:${candidate.candidateId}`),
+        emitterEpoch: FactoryEmitterEpoch.make(1),
+        ttlMs: MAX_LEASE_TTL_MS,
+      }),
+    );
+    if (acquired._tag === "Failure") {
+      // Nothing has launched yet, and blocked is final, so retry the refusals that clear on their own.
+      const retry = ["lease_conflict", "worker_draining", "store"].includes(
+        acquired.failure.reason,
+      );
+      return yield* finish(retry ? "pending" : "blocked", acquired.failure.reason);
+    }
+    const lease = acquired.success;
+    const lostLease = finish(
+      "blocked",
+      "Verification lease expired or was revoked. Rerun on an active worker.",
+    );
+    return yield* Effect.gen(function* () {
+      const readFreshVerdicts = yield* trackCandidateVerdicts(requestId, runId, attemptId);
+      if (!(yield* current)) return yield* finish("superseded", "candidate_changed");
+      if (!(yield* leases.verifyActiveFence(lease)).valid) return yield* lostLease;
+      if ((yield* readInstalledControlMode(sql)) === "freeze")
+        return yield* finish("pending", null);
+      const outcome = yield* pipeline
+        .runVerificationForAttempt({
+          projectId,
+          requestId,
+          runId,
+          stepId,
+          attemptId,
+          intentRevision,
+          candidateId: candidate.candidateId,
+          verificationFence: lease.fenceToken,
+        })
+        .pipe(Effect.timeoutOption(MAX_LEASE_TTL_MS - 5000));
+      if (Option.isNone(outcome))
+        return yield* finish(
+          "blocked",
+          "Verification timed out. Check the build and worker logs before retrying.",
+        );
+      return yield* sql.withTransaction(
+        Effect.gen(function* () {
+          if (!(yield* current)) return yield* finish("superseded", "candidate_changed");
+          const result = outcome.value;
+          if (result.skipped && result.reason === "frozen") return yield* finish("pending", null);
+          const evaluation = result.evaluation;
+          if (result.skipped || !evaluation || result.launchedPlugins.length === 0) {
+            return yield* finish(
+              "blocked",
+              result.reason ??
+                "No verifier returned evidence. Check worker availability and the project verifier preset.",
+            );
+          }
+          const { acceptance, accounting, criteria, verdicts } = evaluation;
+          const failed = accounting.failed > 0;
+          if (
+            (!acceptance.accepted && !failed) ||
+            accounting.total === 0 ||
+            accounting.passed + accounting.failed !== accounting.total ||
+            accounting.executed !== accounting.total ||
+            verdicts.filter((v) => v.verdict === "fail").length !== accounting.failed ||
+            accounting.blocked ||
+            accounting.excepted
+          ) {
+            const blocked = verdicts.find((v) => v.verdict === "blocked");
+            const action =
+              blocked?.blockedCause === "build_mismatch"
+                ? "Build verification blocked. Check the preset, committed lockfile and output directory in the verification details."
+                : "Verification needs fresh evidence for every criterion. Check the verifier details and rerun.";
+            return yield* finish(
+              "blocked",
+              [action, ...acceptance.blockingReasons].join(" ").slice(0, 1000),
+            );
+          }
+          const fence = yield* leases.verifyActiveFence(lease);
+          if (!fence.valid) return yield* lostLease;
+          const latest = yield* readFreshVerdicts;
+          const byCriterion = new Map(verdicts.map((v) => [v.criterionId, v]));
+          if (
+            result.candidateBuildDigest !== candidate.buildDigest ||
+            acceptance.requestId !== requestId ||
+            acceptance.runId !== runId ||
+            acceptance.intentRevision !== intentRevision ||
+            criteria.length !== accounting.total ||
+            byCriterion.size !== criteria.length ||
+            !criteria.every(({ criterionId }) => {
+              const v = byCriterion.get(criterionId);
+              return (
+                v &&
+                latest.get(criterionId) === v.verdictId &&
+                v.attemptId === attemptId &&
+                v.headRevision === candidate.headSha &&
+                v.buildId === candidate.buildId &&
+                v.requestId === requestId &&
+                v.runId === runId &&
+                v.intentRevision === intentRevision &&
+                result.launchedPlugins.includes(v.pluginName) &&
+                v.valid &&
+                v.executed &&
+                (v.verdict === "pass" || (failed && v.verdict === "fail")) &&
+                v.artifactIds.length > 0
+              );
+            })
+          ) {
+            return yield* finish(
+              "blocked",
+              "Evidence is stale or incomplete for this candidate. Rerun every required verifier on the current attempt.",
+            );
+          }
+          if (failed) {
+            const action =
+              "A check failed. Review the recorded observations, correct the candidate and rebuild.";
+            return yield* finish(
+              "failed",
+              [action, ...acceptance.blockingReasons].join(" ").slice(0, 1000),
+            );
+          }
+          // A web pass says nothing about a mobile app the change touches; a waiver is not a check.
+          const coverage = yield* mobileCoverage(
+            sql,
+            candidate.projectId,
+            candidate.changedPaths,
+            candidate,
+          );
+          const checked = new Set(criteria.map((criterion) => criterion.platform));
+          const missing = coverage.required.find(
+            (requirement) => requirement.unavailable || !checked.has(requirement.platform),
+          );
+          if (missing) return yield* finish("blocked", missing.detail);
+          return yield* finish("verified", coverage.notes.join(" ") || null);
+        }),
+      );
+    }).pipe(
+      Effect.catchTags({ LeasePortError: (error) => finish("blocked", error.reason) }),
+      Effect.ensuring(leases.release(lease).pipe(Effect.ignore)),
+    );
+  },
+);
+
+export const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Effect.orElseSucceed(() => false));
+    if (!enabled) return;
+    yield* Effect.forkScoped(
+      verifyNextCandidate().pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Factory candidate verification interrupted", { cause }),
+        ),
+        Effect.repeat(Schedule.spaced(1000)),
+      ),
+    );
+  }),
+);

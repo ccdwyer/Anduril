@@ -38,11 +38,11 @@ import {
   type C1WorkerLeaseHeartbeatHttpInput,
   type C1WorkerReleaseLeaseHttpInput,
   type C1WorkerRequestSlotHttpInput,
-} from "../../c1/ports/C1Gateways.ts";
-import { CheckpointPort, type CheckpointPortError } from "../../c1/ports/CheckpointPort.ts";
-import { LeasePort, type LeasePortError } from "../../c1/ports/LeasePort.ts";
-import { SchedulerPort, type SchedulerPortError } from "../../c1/ports/SchedulerPort.ts";
-import { WorkerRegistryPort, type WorkerRegistryError } from "../../c1/ports/WorkerRegistryPort.ts";
+} from "../FleetGateways.ts";
+import { CheckpointPort, type CheckpointPortError } from "../checkpoints/CheckpointPort.ts";
+import { LeasePort, type LeasePortError } from "../leases/LeasePort.ts";
+import { SchedulerPort, type SchedulerPortError } from "../scheduler/SchedulerPort.ts";
+import { WorkerRegistryPort, type WorkerRegistryError } from "./WorkerRegistryPort.ts";
 import {
   WorkerAuthHttpError,
   WorkerAuthMiddleware,

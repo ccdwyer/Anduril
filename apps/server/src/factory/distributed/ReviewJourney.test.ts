@@ -21,8 +21,8 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import { HttpRouter, HttpServer } from "effect/http";
 
 import { layerFactoryDistributedWorkerRoutes } from "../../http.ts";
-import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
-import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
+import { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 import * as Ledger from "../execution/ExecutionLedgerStore.ts";
 import { runExecutionLedgerMigrations } from "../execution/testkit/LedgerMigrations.ts";
 import * as Dispatch from "../execution/ProviderMeteredDispatcher.ts";

@@ -25,7 +25,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
+import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
 
 const DEFAULT_MAX_ARTIFACT_FILES = 500;
 const DEFAULT_MAX_ARTIFACT_FILE_BYTES = 25 * 1024 * 1024;

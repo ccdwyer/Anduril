@@ -26,12 +26,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeFakeLeaseStore, makeFakeProjectRoleStore } from "../c1/fakes/FakeC1Ports.ts";
-import { LeasePort } from "../c1/ports/LeasePort.ts";
-import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
-import { makeFakeWorkflowDefinitionStore } from "../d/fakes/FakeDPorts.ts";
-import { TrustedActionRegistryPort } from "../d/ports/TrustedActionRegistryPort.ts";
-import { WorkflowInterpreterPort } from "../d/ports/WorkflowInterpreterPort.ts";
+import { makeFakeLeaseStore, makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
+import { LeasePort } from "../fleet/leases/LeasePort.ts";
+import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
+import { makeFakeWorkflowDefinitionStore } from "../authoring/fakes/FakeAuthoringPorts.ts";
+import { TrustedActionRegistryPort } from "../authoring/registry/TrustedActionRegistryPort.ts";
+import { WorkflowInterpreterPort } from "../interpreter/WorkflowInterpreterPort.ts";
 import * as LeaseStore from "../fleet/leases/LeaseStore.ts";
 import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
 import * as WorkerRegistry from "../fleet/registry/WorkerRegistry.ts";

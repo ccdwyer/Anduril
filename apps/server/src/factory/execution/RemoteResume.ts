@@ -12,9 +12,9 @@ import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { LeasePort } from "../c1/ports/LeasePort.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
-import { WorkflowInterpreterPort } from "../d/ports/WorkflowInterpreterPort.ts";
+import { LeasePort } from "../fleet/leases/LeasePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
+import { WorkflowInterpreterPort } from "../interpreter/WorkflowInterpreterPort.ts";
 import { queueClient } from "../distributed/QueueClient.ts";
 import { readManualApproval } from "../intake/manual/ManualPmPushPlugin.ts";
 import { canSubmitWork } from "../roles/ProjectAccessGuard.ts";

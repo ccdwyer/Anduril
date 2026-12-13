@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.ts";
+import { PromptTemplateStorePort } from "./PromptTemplateStorePort.ts";
 import { PromptTemplateResolverPort } from "../../steering/templates/promptTemplates.ts";
 import { runAuthoringMigrations } from "../registry/AuthoringMigrations.ts";
 import { sha256Hex } from "../registry/CanonicalSerializer.ts";

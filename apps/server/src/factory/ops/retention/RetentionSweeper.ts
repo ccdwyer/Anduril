@@ -19,15 +19,15 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
-import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts";
+import { ArtifactStorePort } from "../../evidence/artifacts/ArtifactStorePort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { AuditLogPort } from "../audit/AuditLogPort.ts";
+import { BlobStorageBackendPort } from "../storage/BlobStorageBackendPort.ts";
 import {
   DeletionHooksPort,
   RetentionDeletionPortError,
   type SnapshotSweepResult,
-} from "../../e/ports/RetentionDeletionPort.ts";
+} from "./RetentionDeletionPort.ts";
 
 import { storagePath } from "../backup/StoragePath.ts";
 

@@ -17,9 +17,9 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { PluginHostPort } from "../b2/ports/PluginHostPort.ts";
-import { PreviewStorePort } from "../b2/ports/PreviewStorePort.ts";
-import { VerdictPort } from "../b2/ports/VerdictPort.ts";
+import { PluginHostPort } from "../plugins/host/PluginHostPort.ts";
+import { PreviewStorePort } from "../preview/PreviewStorePort.ts";
+import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
 import * as VerifierLauncher from "../plugins/host/VerifierLauncher.ts";
 import { WEB_VERIFIER_MANIFEST } from "../plugins/verifiers/web/manifest.ts";
 import { computeWebPreviewEffectKey } from "../preview/WebPreviewSender.ts";

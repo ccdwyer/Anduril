@@ -16,9 +16,9 @@ import * as Layer from "effect/Layer";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../../config.ts";
-import { SnapshotStorePort } from "../../b2/ports/SnapshotStorePort.ts";
-import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { SnapshotStorePort } from "./SnapshotStorePort.ts";
+import { makeFakeProjectRoleStore } from "../../fleet/fakes/FakeFleetPorts.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import * as ExecutionLedgerStore from "../../execution/ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";

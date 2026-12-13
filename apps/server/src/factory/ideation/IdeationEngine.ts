@@ -24,7 +24,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
-import { VerdictPort } from "../b2/ports/VerdictPort.ts";
+import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import { describePlanProblem, validateFeaturePlan } from "../features/FeaturePlan.ts";
 import { choosePlatformMessage, mobileChoices } from "./IdeationPlatforms.ts";

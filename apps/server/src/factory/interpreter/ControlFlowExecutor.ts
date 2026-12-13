@@ -30,9 +30,9 @@ import {
   MAX_FANOUT_BRANCHES,
   MAX_FANOUT_CONCURRENCY,
 } from "../authoring/validator/WorkflowValidator.ts";
-import { WorkflowCompositionPort } from "../c2/ports/WorkflowCompositionPort.ts";
-import { TrustedActionRegistryPort } from "../d/ports/TrustedActionRegistryPort.ts";
-import type { InterpretedRunStatus } from "../d/ports/WorkflowInterpreterPort.ts";
+import { WorkflowCompositionPort } from "../workflows/WorkflowCompositionPort.ts";
+import { TrustedActionRegistryPort } from "../authoring/registry/TrustedActionRegistryPort.ts";
+import type { InterpretedRunStatus } from "./WorkflowInterpreterPort.ts";
 import {
   StepGovernance,
   type StepBudgetExceededEvent,

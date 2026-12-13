@@ -44,16 +44,16 @@ import {
 import { normalizeClaudeTurnTokenUsage } from "../../provider/ClaudeTurnTokenUsage.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { runFactoryMigrations } from "../FactoryMigrations.ts";
-import { makeFakeProjectRoleStore } from "../c1/fakes/FakeC1Ports.ts";
-import { type AcquireLeaseInput, LeasePort, LeasePortError } from "../c1/ports/LeasePort.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
-import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
-import { WorkflowInterpreterPort } from "../d/ports/WorkflowInterpreterPort.ts";
+import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
+import { type AcquireLeaseInput, LeasePort, LeasePortError } from "../fleet/leases/LeasePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
+import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
+import { WorkflowInterpreterPort } from "../interpreter/WorkflowInterpreterPort.ts";
 import { StepFailed } from "../interpreter/ControlFlowExecutor.ts";
 import {
   BudgetEnforcementPort,
   type RecordBudgetUsageDelta,
-} from "../e/ports/BudgetEnforcementPort.ts";
+} from "../org/budgets/BudgetEnforcementPort.ts";
 import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
 import * as LeaseStore from "../fleet/leases/LeaseStore.ts";
 import * as WorkerRegistry from "../fleet/registry/WorkerRegistry.ts";

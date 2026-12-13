@@ -26,13 +26,13 @@ import * as Stream from "effect/Stream";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as FactoryCoordinator from "./FactoryCoordinator.ts";
-import { AuditLogPort } from "./e/ports/AuditLogPort.ts";
+import { AuditLogPort } from "./ops/audit/AuditLogPort.ts";
 import {
   BudgetEnforcementPort,
   BudgetEnforcementPortError,
-} from "./e/ports/BudgetEnforcementPort.ts";
-import { CredentialStatusPort } from "./e/ports/CredentialStatusPort.ts";
-import { ReadOnlyRecoveryGuardPort } from "./e/ports/ReadOnlyRecoveryGuardPort.ts";
+} from "./org/budgets/BudgetEnforcementPort.ts";
+import { CredentialStatusPort } from "./org/credentials/CredentialStatusPort.ts";
+import { ReadOnlyRecoveryGuardPort } from "./ops/backup/ReadOnlyRecoveryGuardPort.ts";
 import * as AuditLogStore from "./ops/audit/AuditLogStore.ts";
 
 const requestId = FactoryRequestId.make("thread-pm");

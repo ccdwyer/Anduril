@@ -4,7 +4,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { CredentialStatusPortError } from "../../e/ports/CredentialStatusPort.ts";
+import { CredentialStatusPortError } from "./CredentialStatusPort.ts";
 import type { CredentialSecretBackend } from "./CredentialVaultManager.ts";
 
 const key = "T3CODE_FACTORY_VAULT_KV_V2";

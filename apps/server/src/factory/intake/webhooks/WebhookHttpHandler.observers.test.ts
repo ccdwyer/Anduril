@@ -7,10 +7,10 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeFakePluginHost } from "../../b2/fakes/FakeB2Ports.ts";
-import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
-import { layerVerifiedDeliveryObservers } from "../../c2/C2Runtime.ts";
-import { IntakeStorePort } from "../../c2/ports/IntakeStorePort.ts";
+import { makeFakePluginHost } from "../../verification/fakes/FakeVerificationPorts.ts";
+import { PluginHostPort } from "../../plugins/host/PluginHostPort.ts";
+import { layerVerifiedDeliveryObservers } from "../IntakeRuntime.ts";
+import { IntakeStorePort } from "../core/IntakeStorePort.ts";
 import {
   ErrorWatchRecorder,
   layer as errorWatchLayer,

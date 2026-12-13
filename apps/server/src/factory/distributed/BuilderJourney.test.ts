@@ -36,8 +36,8 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import { HttpRouter, HttpServer } from "effect/http";
 
 import { layerFactoryDistributedWorkerRoutes } from "../../http.ts";
-import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
-import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
+import { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 import * as Ledger from "../execution/ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import * as Dispatch from "../execution/ProviderMeteredDispatcher.ts";
@@ -55,15 +55,15 @@ import { makeLiveAgentTurnTransportLayer } from "../execution/ExecutionRuntime.t
 import { eventsSince } from "./Events.ts";
 import { distributedEventsMigration } from "./EventsMigration.ts";
 import * as Leases from "../fleet/leases/LeaseStore.ts";
-import { makeFakeProjectRoleStore } from "../c1/fakes/FakeC1Ports.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
-import { makeFakeWorkflowDefinitionStore } from "../d/fakes/FakeDPorts.ts";
-import { WorkflowInterpreterPort } from "../d/ports/WorkflowInterpreterPort.ts";
+import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
+import { makeFakeWorkflowDefinitionStore } from "../authoring/fakes/FakeAuthoringPorts.ts";
+import { WorkflowInterpreterPort } from "../interpreter/WorkflowInterpreterPort.ts";
 import * as Interpreter from "../interpreter/FactoryWorkflowInterpreter.ts";
 import { runInterpreterMigrations } from "../interpreter/InterpreterMigrations.ts";
 import { runWorkflowCompositionMigrations } from "../workflows/WorkflowCompositionMigrations.ts";
 import { makeRemoteResume } from "../execution/RemoteResume.ts";
-import { LeasePort } from "../c1/ports/LeasePort.ts";
+import { LeasePort } from "../fleet/leases/LeasePort.ts";
 import * as Worktrees from "../execution/WorktreeSessionCoordinator.ts";
 
 const platform = HostProcess.Platform.defaultValue();

@@ -13,11 +13,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
-import { makeFakeProjectRoleStore } from "../c1/fakes/FakeC1Ports.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
-import { makeFakeEPortsBundle } from "../e/fakes/FakeEPorts.ts";
-import type { ERpcSession } from "../e/ports/EGateways.ts";
-import { HarnessCapabilityPolicyPort } from "../e/ports/HarnessCapabilityPolicyPort.ts";
+import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
+import { makeFakeEPortsBundle } from "../ops/fakes/FakeOpsPorts.ts";
+import type { ERpcSession } from "../ops/OpsGateways.ts";
+import { HarnessCapabilityPolicyPort } from "./HarnessCapabilityPolicyPort.ts";
 import * as HarnessCapabilityPolicy from "./HarnessCapabilityPolicy.ts";
 import { runProviderQualMigrations } from "./ProviderQualMigrations.ts";
 import * as ProvidersRpc from "./ProvidersRpc.ts";

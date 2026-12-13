@@ -36,20 +36,20 @@ import {
   CheckpointPort,
   type CheckpointPortError,
   type RestoreCheckpointResult,
-} from "../../c1/ports/CheckpointPort.ts";
+} from "../checkpoints/CheckpointPort.ts";
 import {
   IsolationProbePort,
   type HostIsolationProbeResult,
   type IsolationProbeError,
   type PreparedProjectBoundary,
-} from "../../c1/ports/IsolationProbePort.ts";
-import { LeasePort, type LeasePortError } from "../../c1/ports/LeasePort.ts";
+} from "../isolation/IsolationProbePort.ts";
+import { LeasePort, type LeasePortError } from "../leases/LeasePort.ts";
 import {
   WorkerRegistryPort,
   type WorkerCheckInResult,
   type WorkerRegistryError,
   type WorkerWorkspaceWipeRecord,
-} from "../../c1/ports/WorkerRegistryPort.ts";
+} from "../registry/WorkerRegistryPort.ts";
 
 /** Default 10-second worker heartbeat / check-in interval (C1-6). */
 export const DEFAULT_WORKER_CHECKIN_INTERVAL_MS = 10_000;

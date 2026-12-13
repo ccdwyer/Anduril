@@ -22,7 +22,7 @@ import {
   type PoolOccupancyCounts,
   type SlotRecord,
   type TransferSlotInput,
-} from "../../c1/ports/SchedulerPort.ts";
+} from "./SchedulerPort.ts";
 
 const isSchedulerPortError = Schema.is(SchedulerPortError);
 

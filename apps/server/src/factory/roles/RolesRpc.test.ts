@@ -32,16 +32,16 @@ import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import {
   makeWorkflowExecutionBridgeLayer,
   WorkflowExecutionBridge,
-} from "../c2/ports/WorkflowStarterPort.ts";
-import { makeFakeWorkflowDefinitionStore } from "../d/fakes/FakeDPorts.ts";
-import { OrgRolePolicyPort, OrgRolePolicyPortError } from "../e/ports/OrgRolePolicyPort.ts";
+} from "../workflows/WorkflowStarterPort.ts";
+import { makeFakeWorkflowDefinitionStore } from "../authoring/fakes/FakeAuthoringPorts.ts";
+import { OrgRolePolicyPort, OrgRolePolicyPortError } from "../org/policies/OrgRolePolicyPort.ts";
 import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
 import * as WorkerRegistry from "../fleet/registry/WorkerRegistry.ts";
 import { runSchedulerMigrations } from "../fleet/scheduler/SchedulerMigrations.ts";
 import { projectFolder } from "../intake/core/RepositorySetup.testSupport.ts";
 import { repositoryReady } from "../intake/core/RepositorySetup.ts";
 import { runFactoryPluginMigrations } from "../plugins/host/PluginMigrations.ts";
-import { canExecuteChatRequest } from "../c2/ChatExecutionAccess.ts";
+import { canExecuteChatRequest } from "../intake/ChatExecutionAccess.ts";
 import { runOrgPolicyMigrations } from "../org/policies/OrgPolicyMigrations.ts";
 import * as OrgRolePolicyEngine from "../org/policies/OrgRolePolicyEngine.ts";
 import * as ProjectAccessGuard from "./ProjectAccessGuard.ts";

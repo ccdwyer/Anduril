@@ -15,7 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import { LeasePort, LeasePortError } from "../c1/ports/LeasePort.ts";
+import { LeasePort, LeasePortError } from "../fleet/leases/LeasePort.ts";
 import * as YoloYeetModeService from "../ideation/YoloYeetModeService.ts";
 import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "./ExecutionMigrations.ts";

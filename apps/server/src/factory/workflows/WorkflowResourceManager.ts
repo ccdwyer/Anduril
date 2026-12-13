@@ -20,8 +20,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { LeasePort } from "../c1/ports/LeasePort.ts";
-import { SchedulerPort, type SlotRecord } from "../c1/ports/SchedulerPort.ts";
+import { LeasePort } from "../fleet/leases/LeasePort.ts";
+import { SchedulerPort, type SlotRecord } from "../fleet/scheduler/SchedulerPort.ts";
 
 export interface TrackedWorkflowHold {
   readonly holdId: string;

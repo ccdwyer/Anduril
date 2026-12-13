@@ -27,8 +27,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { runAuthoringMigrations } from "../../authoring/registry/AuthoringMigrations.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { LeasePort } from "../../c1/ports/LeasePort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { LeasePort } from "../leases/LeasePort.ts";
 import * as ProjectRoleStore from "../../roles/ProjectRoleStore.ts";
 import { runRolesMigrations } from "../../roles/RolesMigrations.ts";
 import * as LeaseStore from "../leases/LeaseStore.ts";
