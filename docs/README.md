@@ -1,8 +1,10 @@
-# T3 Code docs
+# Anduril docs
 
-## Using T3 Code
+Anduril is this repository. The guides below cover the coding-agent control plane inherited from T3 Code, and the software factory built on it. Product setup and the factory overview are in the [repository README](../README.md).
 
-New to T3 Code? Start with the **[User Guide & Index](./user/README.md)** for how T3 Code works, prerequisites, expectations, and the complete directory of feature guides.
+## Using the app
+
+The user guides still use the upstream product's name in many places. They describe the control plane this fork runs. Start with the **[User Guide & Index](./user/README.md)**.
 
 ### Essentials
 
@@ -31,7 +33,13 @@ New to T3 Code? Start with the **[User Guide & Index](./user/README.md)** for ho
 
 ---
 
-## Working on T3 Code
+## Software Factory
+
+- [Factory documentation index](./factory/README.md)
+- [Team setup](./factory/team-setup.md) · [Visual workflows](./factory/visual-workflows.md) · [Distributed architecture](./factory/distributed-architecture.md)
+- [Solo](../deploy/factory/BOM-solo.md) and [team](../deploy/factory/BOM-team.md) bills of materials · [Optional Compose stack](../infra/factory/README.md)
+
+## Working on Anduril
 
 Start with the [development runbook](./operations/00_development.md),
 [contribution policy](../CONTRIBUTING.md), and [trademark policy](../TRADEMARK.md).
