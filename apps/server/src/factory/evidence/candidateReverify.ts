@@ -5,8 +5,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
-import type { VerdictPort } from "../b2/ports/VerdictPort.ts";
+import type { ArtifactStorePort } from "./artifacts/ArtifactStorePort.ts";
+import type { VerdictPort } from "./verdicts/VerdictPort.ts";
 import type { CandidateManifestRecord } from "../execution/ExecutionLedgerStore.ts";
 import { candidateVerifierSettings } from "../plugins/host/CandidateVerifierPresets.ts";
 import { checkCandidateProof, hasLostProof } from "./checkCandidateProof.ts";

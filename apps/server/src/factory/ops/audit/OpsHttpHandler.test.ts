@@ -19,16 +19,16 @@ import { FetchHttpClient } from "effect/http";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
-import { EHttpGateway, type ERpcSession } from "../../e/ports/EGateways.ts";
-import { ReadOnlyRecoveryGuardPort } from "../../e/ports/ReadOnlyRecoveryGuardPort.ts";
-import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { AuditLogPort } from "./AuditLogPort.ts";
+import { EHttpGateway, type ERpcSession } from "../OpsGateways.ts";
+import { ReadOnlyRecoveryGuardPort } from "../backup/ReadOnlyRecoveryGuardPort.ts";
+import { makeFakeProjectRoleStore } from "../../fleet/fakes/FakeFleetPorts.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import {
   makeFakeOrgRolePolicyPort,
   makeFakeReadOnlyRecoveryGuardPort,
   makeFakeRetentionDeletionPort,
-} from "../../e/fakes/FakeEPorts.ts";
+} from "../fakes/FakeOpsPorts.ts";
 import { layer as auditLogLayer } from "./AuditLogStore.ts";
 import { runComplianceMigrations } from "./ComplianceMigrations.ts";
 import { ComplianceRpc, layer as complianceRpcLayer } from "./ComplianceRpc.ts";

@@ -27,16 +27,12 @@ import {
   INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
   MCP_CLIENT_SUBJECT,
 } from "../../auth/EnvironmentAuth.ts";
-import {
-  ProjectRoleError,
-  ProjectRolePort,
-  type ProjectRoleSession,
-} from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRoleError, ProjectRolePort, type ProjectRoleSession } from "./ProjectRolePort.ts";
 import { makeMemberIdentity, type MemberIdentity } from "../identity/MemberIdentity.ts";
 import { forkParked } from "../../serverActivation.ts";
 import { fromEnvironmentAuth, MemberSessionRevoker } from "./MemberSessionRevoker.ts";
-import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
-import { OrgRolePolicyPort } from "../e/ports/OrgRolePolicyPort.ts";
+import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
+import { OrgRolePolicyPort } from "../org/policies/OrgRolePolicyPort.ts";
 import type { FactoryControlRole } from "../steering/FactoryDrainControl.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 

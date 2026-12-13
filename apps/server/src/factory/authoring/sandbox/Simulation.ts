@@ -1,6 +1,6 @@
 import type { WorkflowGraphEdge, WorkflowNodeId } from "@t3tools/contracts";
 import type * as Schema from "effect/Schema";
-import type { ExecuteDryRunInput } from "../../d/ports/DryRunSandboxPort.ts";
+import type { ExecuteDryRunInput } from "./DryRunSandboxPort.ts";
 import { resolveBranch } from "../../interpreter/BranchRouting.ts";
 import {
   MAX_FANOUT_BRANCHES,

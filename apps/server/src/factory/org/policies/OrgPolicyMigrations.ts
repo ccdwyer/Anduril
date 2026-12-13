@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { DEFAULT_ORG_ROLE_POLICIES } from "../../e/ports/OrgRolePolicyPort.ts";
+import { DEFAULT_ORG_ROLE_POLICIES } from "./OrgRolePolicyPort.ts";
 
 /**
  * Independent SQLite migration ledger (`factory_org_policy_sql_migrations`) for Milestone E Builder 1.

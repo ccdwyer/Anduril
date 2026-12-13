@@ -15,11 +15,11 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { makeFakeAuditLogPort } from "../../e/fakes/FakeEPorts.ts";
-import { AuditLogPort, AuditLogPortError } from "../../e/ports/AuditLogPort.ts";
-import { makeFakeAuthoringAcl, makeFakeWorkflowValidator } from "../../d/fakes/FakeDPorts.ts";
-import { TrustedActionRegistryPort } from "../../d/ports/TrustedActionRegistryPort.ts";
-import { WorkflowDefinitionStorePort } from "../../d/ports/WorkflowDefinitionStorePort.ts";
+import { makeFakeAuditLogPort } from "../../ops/fakes/FakeOpsPorts.ts";
+import { AuditLogPort, AuditLogPortError } from "../../ops/audit/AuditLogPort.ts";
+import { makeFakeAuthoringAcl, makeFakeWorkflowValidator } from "../fakes/FakeAuthoringPorts.ts";
+import { TrustedActionRegistryPort } from "./TrustedActionRegistryPort.ts";
+import { WorkflowDefinitionStorePort } from "./WorkflowDefinitionStorePort.ts";
 import { layerWith as draftStoreLayerWith } from "../drafts/DraftStore.ts";
 import { runAuthoringMigrations } from "./AuthoringMigrations.ts";
 import {

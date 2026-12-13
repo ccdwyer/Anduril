@@ -20,12 +20,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeFakeAuditLogPort, makeFakeBlobStorageBackendPort } from "../e/fakes/FakeEPorts.ts";
-import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
-import { RetentionDeletionPort } from "../e/ports/RetentionDeletionPort.ts";
+import { makeFakeAuditLogPort, makeFakeBlobStorageBackendPort } from "../ops/fakes/FakeOpsPorts.ts";
+import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
+import { RetentionDeletionPort } from "../ops/retention/RetentionDeletionPort.ts";
 import { runFactoryEvidenceMigrations } from "../evidence/EvidenceMigrations.ts";
-import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
-import { MemoryDeletionSubscriberPort } from "../f/ports/MemoryDeletionSubscriberPort.ts";
+import { DecisionRetrievalPort } from "./DecisionRetrievalPort.ts";
+import { MemoryDeletionSubscriberPort } from "./MemoryDeletionSubscriberPort.ts";
 import { layer as auditLogLayer } from "../ops/audit/AuditLogStore.ts";
 import { runComplianceMigrations } from "../ops/audit/ComplianceMigrations.ts";
 import {

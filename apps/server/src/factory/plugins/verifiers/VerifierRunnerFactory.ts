@@ -25,8 +25,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import type { IdeationEngine, ScreenshotAnnotationRecord } from "../../ideation/IdeationEngine.ts";
-import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
-import { VerdictPort, VerdictPortError } from "../../b2/ports/VerdictPort.ts";
+import { ArtifactStorePort } from "../../evidence/artifacts/ArtifactStorePort.ts";
+import { VerdictPort, VerdictPortError } from "../../evidence/verdicts/VerdictPort.ts";
 import {
   VerifierLauncherError,
   type VerifierExecutionContext,

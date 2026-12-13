@@ -17,9 +17,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
-import { FailureMiningPort } from "../../f/ports/FailureMiningPort.ts";
-import { ProposalStorePort } from "../../f/ports/ProposalStorePort.ts";
+import { DataSplitPort } from "../splits/DataSplitPort.ts";
+import { FailureMiningPort } from "../mining/FailureMiningPort.ts";
+import { ProposalStorePort } from "./ProposalStorePort.ts";
 import {
   RunOutcomeLedger,
   layer as runOutcomeLedgerLayer,

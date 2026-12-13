@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import type { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import type { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import { attachNeedsYou, currentProjectOwner } from "./NeedsYouInbox.ts";
 

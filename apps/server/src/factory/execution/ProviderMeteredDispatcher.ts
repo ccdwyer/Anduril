@@ -24,13 +24,13 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { LeasePort } from "../c1/ports/LeasePort.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
-import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
-import { chatRunDenial } from "../c2/ChatExecutionAccess.ts";
-import type { WorkflowExecutionDelegate } from "../c2/ports/WorkflowStarterPort.ts";
+import { LeasePort } from "../fleet/leases/LeasePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
+import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
+import { chatRunDenial } from "../intake/ChatExecutionAccess.ts";
+import type { WorkflowExecutionDelegate } from "../workflows/WorkflowStarterPort.ts";
 import { applyBuilderPatch } from "../distributed/ApplyBuilderPatch.ts";
-import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+import { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 import {
   requireMobileVerifiers,
   requiresCandidateVerification,

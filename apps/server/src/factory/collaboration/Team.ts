@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { type HttpServerRequest, HttpServerResponse } from "effect/http";
-import { ProjectRolePort, type ProjectRoleSession } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort, type ProjectRoleSession } from "../roles/ProjectRolePort.ts";
 import { activePresence, readSharedPresence } from "./Presence.ts";
 import { ProjectAccessGuard } from "../roles/ProjectAccessGuard.ts";
 import { readEscalationDeadlines } from "../steering/SteeringResolution.ts";

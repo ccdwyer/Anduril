@@ -15,9 +15,9 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { makeFakeAuditLogPort } from "../../e/fakes/FakeEPorts.ts";
+import { makeFakeProjectRoleStore } from "../../fleet/fakes/FakeFleetPorts.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { makeFakeAuditLogPort } from "../../ops/fakes/FakeOpsPorts.ts";
 import { makeFakeLiveViewingPorts } from "../fakes/FakeLiveViewingPorts.ts";
 import { LiveViewingRpcGateway, type LiveViewingRpcSession } from "../ports/LiveViewingGateways.ts";
 import { LiveViewingPolicyPort } from "../ports/LiveViewingPolicyPort.ts";

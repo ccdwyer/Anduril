@@ -12,7 +12,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
+import { AuditLogPort } from "./AuditLogPort.ts";
 import {
   computeAuditRecordHash,
   exportAuditLog,

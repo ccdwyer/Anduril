@@ -13,7 +13,7 @@ import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { OrchestratorCommandRejectedError } from "../../orchestration-v2/Orchestrator.ts";
 import { requestPause } from "../collaboration/RequestSettled.ts";
-import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+import { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 import { BUILDER_UNMETERED_TURN, isBuilderThread } from "../builder/BuilderSessions.ts";
 import { attemptRunOf, meteredRequestOf, reservedDispatch } from "../execution/DispatchIdentity.ts";
 import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";

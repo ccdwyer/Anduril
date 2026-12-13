@@ -5,7 +5,7 @@ import {
 } from "@t3tools/contracts";
 import type { IntakeNormalizedEvent } from "@t3tools/factory-intake-sdk";
 
-import type { IntakeBatchItemInput } from "../../c2/ports/IntakeStorePort.ts";
+import type { IntakeBatchItemInput } from "./IntakeStorePort.ts";
 import type { PayloadRedactor } from "../redaction/PayloadRedactor.ts";
 
 export function prepareIntakeBatch(

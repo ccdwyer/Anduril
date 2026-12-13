@@ -39,16 +39,16 @@ import { runMigrations } from "../../persistence/Migrations.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
-import { LeasePort, LeasePortError } from "../c1/ports/LeasePort.ts";
-import { makeInProcessWorkflowStarterLayer } from "../c2/C2Runtime.ts";
+import { LeasePort, LeasePortError } from "../fleet/leases/LeasePort.ts";
+import { makeInProcessWorkflowStarterLayer } from "../intake/IntakeRuntime.ts";
 import {
   makeWorkflowExecutionBridgeLayer,
   WorkflowExecutionBridge,
   WorkflowStarterPort,
-} from "../c2/ports/WorkflowStarterPort.ts";
-import { makeFakeWorkflowDefinitionStore } from "../d/fakes/FakeDPorts.ts";
-import { WorkflowInterpreterPort } from "../d/ports/WorkflowInterpreterPort.ts";
-import type { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+} from "../workflows/WorkflowStarterPort.ts";
+import { makeFakeWorkflowDefinitionStore } from "../authoring/fakes/FakeAuthoringPorts.ts";
+import { WorkflowInterpreterPort } from "../interpreter/WorkflowInterpreterPort.ts";
+import type { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 import * as ExecutionLedgerStore from "../execution/ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import * as WorktreeSessionCoordinator from "../execution/WorktreeSessionCoordinator.ts";

@@ -23,7 +23,7 @@ import {
   type MarkPreviewEdgeStateInput,
   PreviewStoreError,
   PreviewStorePort,
-} from "../b2/ports/PreviewStorePort.ts";
+} from "./PreviewStorePort.ts";
 
 interface PreviewCardRow {
   readonly card_id: string;

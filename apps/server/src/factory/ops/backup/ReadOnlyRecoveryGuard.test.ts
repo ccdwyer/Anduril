@@ -6,8 +6,8 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
-import { ReadOnlyRecoveryGuardPort } from "../../e/ports/ReadOnlyRecoveryGuardPort.ts";
+import { AuditLogPort } from "../audit/AuditLogPort.ts";
+import { ReadOnlyRecoveryGuardPort } from "./ReadOnlyRecoveryGuardPort.ts";
 import { layer as auditLogLayer } from "../audit/AuditLogStore.ts";
 import { runComplianceMigrations } from "../audit/ComplianceMigrations.ts";
 import {

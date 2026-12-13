@@ -34,7 +34,7 @@ import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 
 import { FactoryTurnHooks } from "../FactoryTurnHooks.ts";
 import { sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { continuationText } from "./SteeringDeliveredText.ts";
 import { SteeringDeliveryAdapter } from "./SteeringDeliveryAdapter.ts";
 import * as SteeringCoordinatorAdapter from "./SteeringCoordinatorAdapter.ts";

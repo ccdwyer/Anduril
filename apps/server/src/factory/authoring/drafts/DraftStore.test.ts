@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import { WorkflowDefinitionStorePort } from "../../d/ports/WorkflowDefinitionStorePort.ts";
+import { WorkflowDefinitionStorePort } from "../registry/WorkflowDefinitionStorePort.ts";
 import { runAuthoringMigrations } from "../registry/AuthoringMigrations.ts";
 import { layerWith as definitionStoreLayerWith } from "../registry/WorkflowDefinitionStore.ts";
 import {

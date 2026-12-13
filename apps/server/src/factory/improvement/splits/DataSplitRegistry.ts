@@ -20,7 +20,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { type CreateDisjointSplitInput, DataSplitPort } from "../../f/ports/DataSplitPort.ts";
+import { type CreateDisjointSplitInput, DataSplitPort } from "./DataSplitPort.ts";
 
 const isImprovementError = Schema.is(FactoryImprovementError);
 

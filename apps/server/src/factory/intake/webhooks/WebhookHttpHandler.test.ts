@@ -11,9 +11,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerHttp from "../../../http.ts";
-import { makeFakePluginHost } from "../../b2/fakes/FakeB2Ports.ts";
-import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
-import { IntakeStorePort } from "../../c2/ports/IntakeStorePort.ts";
+import { makeFakePluginHost } from "../../verification/fakes/FakeVerificationPorts.ts";
+import { PluginHostPort } from "../../plugins/host/PluginHostPort.ts";
+import { IntakeStorePort } from "../core/IntakeStorePort.ts";
 import { runIntakeMigrations } from "../core/IntakeMigrations.ts";
 import * as IntakePluginRegistry from "../core/IntakePluginRegistry.ts";
 import * as IntakePollerScheduler from "../core/IntakePollerScheduler.ts";

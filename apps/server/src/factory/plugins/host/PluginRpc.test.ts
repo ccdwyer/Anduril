@@ -10,13 +10,13 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Schema from "effect/Schema";
-import type { AppendAuditEventInput } from "../../e/ports/AuditLogPort.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
+import type { AppendAuditEventInput } from "../../ops/audit/AuditLogPort.ts";
+import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
-import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { PluginHostPort } from "./PluginHostPort.ts";
+import { makeFakeProjectRoleStore } from "../../fleet/fakes/FakeFleetPorts.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import { formatProjectIntakeSecretEnvPrefix } from "../../intake/core/IntakePollerScheduler.ts";
 import { WEB_VERIFIER_MANIFEST } from "../verifiers/web/manifest.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";

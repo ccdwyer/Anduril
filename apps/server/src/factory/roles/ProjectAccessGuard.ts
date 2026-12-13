@@ -11,11 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
-import {
-  ProjectRoleError,
-  ProjectRolePort,
-  type ProjectRoleSession,
-} from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRoleError, ProjectRolePort, type ProjectRoleSession } from "./ProjectRolePort.ts";
 
 // A PM's individual grant covers submission only. Polling and settlement still require manage_intake.
 export const canSubmitWork = Effect.fn("ProjectAccessGuard.canSubmitWork")(function* (

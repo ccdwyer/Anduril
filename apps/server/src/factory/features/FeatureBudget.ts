@@ -7,7 +7,7 @@ import type {
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
-import type { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+import type { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 import { evaluateBudgetBreach } from "../org/budgets/BudgetTracker.ts";
 
 /**

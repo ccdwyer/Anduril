@@ -15,10 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import {
-  BudgetEnforcementPortError,
-  type ListRunOutcomesFilter,
-} from "../../e/ports/BudgetEnforcementPort.ts";
+import { BudgetEnforcementPortError, type ListRunOutcomesFilter } from "./BudgetEnforcementPort.ts";
 
 const isBudgetError = Schema.is(BudgetEnforcementPortError);
 const decodeOutcome = Schema.decodeUnknownEffect(AttributableRunOutcome);

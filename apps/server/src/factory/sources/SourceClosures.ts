@@ -9,7 +9,7 @@ import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 
 export class SourceClosuresError extends Schema.TaggedError<SourceClosuresError>()(
   "SourceClosuresError",

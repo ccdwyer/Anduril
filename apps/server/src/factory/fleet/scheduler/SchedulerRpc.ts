@@ -15,11 +15,11 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import type { C1RpcSession } from "../../c1/ports/C1Gateways.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { SchedulerPort, type SchedulerPortError } from "../../c1/ports/SchedulerPort.ts";
+import type { C1RpcSession } from "../FleetGateways.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { SchedulerPort, type SchedulerPortError } from "./SchedulerPort.ts";
 import { permittedMemberProjects, readableRequestBinding } from "../../roles/ProjectAccessGuard.ts";
-import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
+import { WorkerRegistryPort } from "../registry/WorkerRegistryPort.ts";
 
 /** C1-2 / C1-8 WS RPC handler implementing `getSchedulerState` and `getRequestPlacement`. */
 export class SchedulerRpc extends Context.Service<

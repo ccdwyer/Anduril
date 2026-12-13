@@ -15,14 +15,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { makeFakeProjectRoleStore } from "../../fleet/fakes/FakeFleetPorts.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 
-import { makeFakeAuditLogPort } from "../../e/fakes/FakeEPorts.ts";
-import {
-  CredentialStatusPort,
-  CredentialStatusPortError,
-} from "../../e/ports/CredentialStatusPort.ts";
+import { makeFakeAuditLogPort } from "../../ops/fakes/FakeOpsPorts.ts";
+import { CredentialStatusPort, CredentialStatusPortError } from "./CredentialStatusPort.ts";
 import { runOrgPolicyMigrations } from "../policies/OrgPolicyMigrations.ts";
 import * as CredentialVaultManager from "./CredentialVaultManager.ts";
 

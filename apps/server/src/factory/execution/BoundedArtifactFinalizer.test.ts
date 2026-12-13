@@ -21,7 +21,10 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import { ArtifactStorePort, type RecordArtifactInput } from "../b2/ports/ArtifactStorePort.ts";
+import {
+  ArtifactStorePort,
+  type RecordArtifactInput,
+} from "../evidence/artifacts/ArtifactStorePort.ts";
 import * as BoundedArtifactFinalizer from "./BoundedArtifactFinalizer.ts";
 
 const makeInMemoryArtifactStore = () => {

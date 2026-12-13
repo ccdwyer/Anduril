@@ -8,12 +8,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
 
-import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
+import { PluginHostPort } from "../../plugins/host/PluginHostPort.ts";
 import {
   IntakePluginRegistryError,
   IntakePluginRegistryPort,
   type IntakePluginAdapter,
-} from "../../c2/ports/IntakePluginRegistryPort.ts";
+} from "./IntakePluginRegistryPort.ts";
 
 export interface IntakePluginRegistryOptions {
   /** Optional built-in or pre-registered adapters loaded when the layer initializes. */

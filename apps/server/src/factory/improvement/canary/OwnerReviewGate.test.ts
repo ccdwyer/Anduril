@@ -11,12 +11,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import { makeFakeAuditLogPort, makeFakeOrgRolePolicyPort } from "../../e/fakes/FakeEPorts.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
-import { makeFakeFPorts } from "../../f/fakes/FakeFPorts.ts";
-import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
-import { OfflineEvalPort } from "../../f/ports/OfflineEvalPort.ts";
-import { ProposalStorePort } from "../../f/ports/ProposalStorePort.ts";
+import { makeFakeAuditLogPort, makeFakeOrgRolePolicyPort } from "../../ops/fakes/FakeOpsPorts.ts";
+import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
+import { makeFakeFPorts } from "../fakes/FakeImprovementPorts.ts";
+import { DataSplitPort } from "../splits/DataSplitPort.ts";
+import { OfflineEvalPort } from "../evaluation/OfflineEvalPort.ts";
+import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 import { runEvaluationMigrations } from "../evaluation/EvaluationMigrations.ts";
 import {
   type MatchedCaseOutcome,

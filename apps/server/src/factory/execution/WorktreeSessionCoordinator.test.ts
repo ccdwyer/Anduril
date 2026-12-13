@@ -24,8 +24,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeFakeProjectRoleStore } from "../c1/fakes/FakeC1Ports.ts";
-import { LeasePort, LeasePortError } from "../c1/ports/LeasePort.ts";
+import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
+import { LeasePort, LeasePortError } from "../fleet/leases/LeasePort.ts";
 import { runFactoryIdeationMigrations } from "../ideation/IdeationMigrations.ts";
 import * as YoloYeetModeService from "../ideation/YoloYeetModeService.ts";
 import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";

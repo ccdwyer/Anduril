@@ -22,16 +22,16 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { canonicalDefinitionSha256 } from "../authoring/registry/CanonicalSerializer.ts";
-import { PromptTemplateStorePort } from "../d/ports/PromptTemplateStorePort.ts";
-import { WorkflowDefinitionStorePort } from "../d/ports/WorkflowDefinitionStorePort.ts";
+import { PromptTemplateStorePort } from "../authoring/templates/PromptTemplateStorePort.ts";
+import { WorkflowDefinitionStorePort } from "../authoring/registry/WorkflowDefinitionStorePort.ts";
 import {
   WorkflowInterpreterPort,
   type InterpretedRunPin,
   type InterpretedRunRecord,
   type InterpretedRunStatus,
   type StartInterpretedRunInput,
-} from "../d/ports/WorkflowInterpreterPort.ts";
-import { WorkflowValidatorPort } from "../d/ports/WorkflowValidatorPort.ts";
+} from "./WorkflowInterpreterPort.ts";
+import { WorkflowValidatorPort } from "../authoring/validator/WorkflowValidatorPort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import * as ControlFlowExecutor from "./ControlFlowExecutor.ts";
 import * as StepGovernance from "./StepGovernance.ts";

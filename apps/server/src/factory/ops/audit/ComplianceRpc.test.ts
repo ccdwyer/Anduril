@@ -17,17 +17,17 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
-import { type ERpcSession } from "../../e/ports/EGateways.ts";
-import { ReadOnlyRecoveryGuardPort } from "../../e/ports/ReadOnlyRecoveryGuardPort.ts";
+import { makeFakeProjectRoleStore } from "../../fleet/fakes/FakeFleetPorts.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { AuditLogPort } from "./AuditLogPort.ts";
+import { type ERpcSession } from "../OpsGateways.ts";
+import { ReadOnlyRecoveryGuardPort } from "../backup/ReadOnlyRecoveryGuardPort.ts";
 import {
   makeFakeBlobStorageBackendPort,
   makeFakeDeletionHooksPort,
   makeFakeOrgRolePolicyPort,
   makeFakeReadOnlyRecoveryGuardPort,
-} from "../../e/fakes/FakeEPorts.ts";
+} from "../fakes/FakeOpsPorts.ts";
 import { runFactoryEvidenceMigrations } from "../../evidence/EvidenceMigrations.ts";
 import { layer as cascadingDeleterLayer } from "../retention/CascadingDeleter.ts";
 import { layer as auditLogLayer } from "./AuditLogStore.ts";

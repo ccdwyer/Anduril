@@ -9,8 +9,8 @@ import { runIntakeConformanceChecks } from "@t3tools/factory-intake-sdk";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import { makeFakeC2Layer } from "../../../c2/fakes/FakeC2Ports.ts";
-import type { C2RpcSession } from "../../../c2/ports/C2Gateways.ts";
+import { makeFakeC2Layer } from "../../../intake/fakes/FakeIntakePorts.ts";
+import type { C2RpcSession } from "../../../intake/IntakeGateways.ts";
 import {
   SENTRY_DEFAULT_API_BASE_URL,
   SENTRY_PLUGIN_NAME,

@@ -7,9 +7,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import {
   LeaseFenceVerifierPort,
   type LeaseFenceVerificationResult,
-} from "../../c1/ports/LeaseFenceVerifierPort.ts";
-import { LeasePort } from "../../c1/ports/LeasePort.ts";
-import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
+} from "./LeaseFenceVerifierPort.ts";
+import { LeasePort } from "./LeasePort.ts";
+import { WorkerRegistryPort } from "../registry/WorkerRegistryPort.ts";
 
 export interface LeaseFenceVerifierOptions {
   /** Optional clock override for deterministic tests. */

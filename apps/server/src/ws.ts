@@ -176,15 +176,15 @@ import {
   clientScheduledTasks,
 } from "./factory/builder/ClientProvenance.ts";
 import * as SteeringRpc from "./factory/steering/SteeringRpc.ts";
-import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
-import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
-import { ProjectRolePort } from "./factory/c1/ports/ProjectRolePort.ts";
-import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
-import * as DGateways from "./factory/d/ports/DGateways.ts";
-import * as EGateways from "./factory/e/ports/EGateways.ts";
+import * as B2Gateways from "./factory/verification/VerificationGateways.ts";
+import * as C1Gateways from "./factory/fleet/FleetGateways.ts";
+import { ProjectRolePort } from "./factory/roles/ProjectRolePort.ts";
+import * as C2Gateways from "./factory/intake/IntakeGateways.ts";
+import * as DGateways from "./factory/authoring/AuthoringGateways.ts";
+import * as EGateways from "./factory/ops/OpsGateways.ts";
 import * as ErrorWatchRpc from "./factory/errorwatch/ErrorWatchRpc.ts";
 import * as ExecutionRuntime from "./factory/execution/ExecutionRuntime.ts";
-import * as FGateways from "./factory/f/ports/FGateways.ts";
+import * as FGateways from "./factory/improvement/ImprovementGateways.ts";
 import * as IdeationRuntime from "./factory/ideation/IdeationRuntime.ts";
 import * as IdeationRoundRunner from "./factory/ideation/IdeationRoundRunner.ts";
 import * as LiveViewingGateways from "./factory/liveViewing/ports/LiveViewingGateways.ts";
@@ -3045,7 +3045,8 @@ export const layerWsRpc = (
             : mobileDeliveryUnavailable,
         // Error watch: every method checks the caller is a project owner through the role store.
         [FACTORY_ERROR_WATCH_WS_METHODS.list]: (input) => errorWatch.list(input, currentSession),
-        [FACTORY_ERROR_WATCH_WS_METHODS.decide]: (input) => errorWatch.decide(input, currentSession),
+        [FACTORY_ERROR_WATCH_WS_METHODS.decide]: (input) =>
+          errorWatch.decide(input, currentSession),
         [FACTORY_ERROR_WATCH_WS_METHODS.listDrafts]: (input) =>
           errorWatch.listDrafts(input, currentSession),
         [FACTORY_ERROR_WATCH_WS_METHODS.approveDraft]: (input) =>

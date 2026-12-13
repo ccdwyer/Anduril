@@ -13,8 +13,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
-import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts";
+import { AuditLogPort } from "../audit/AuditLogPort.ts";
+import { BlobStorageBackendPort } from "../storage/BlobStorageBackendPort.ts";
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const SYSTEM_BACKUP_ACTOR = SteeringAuthorId.make("system:backup-creator");

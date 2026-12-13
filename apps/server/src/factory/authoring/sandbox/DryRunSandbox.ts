@@ -19,7 +19,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { canonicalDefinitionSha256 } from "../registry/CanonicalSerializer.ts";
 import { simulate } from "./Simulation.ts";
-import { DryRunSandboxPort, type ExecuteDryRunInput } from "../../d/ports/DryRunSandboxPort.ts";
+import { DryRunSandboxPort, type ExecuteDryRunInput } from "./DryRunSandboxPort.ts";
 
 export const SANDBOX_EGRESS_BLOCKED_CODE = "ERR_FACTORY_SANDBOX_EGRESS_BLOCKED" as const;
 

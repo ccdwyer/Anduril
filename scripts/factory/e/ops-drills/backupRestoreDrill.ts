@@ -183,7 +183,7 @@ const loadShippedBackupModules = async () => {
     import.meta.url,
   ).href;
   const recoveryGuardPortUrl = new URL(
-    "../../../../apps/server/src/factory/e/ports/ReadOnlyRecoveryGuardPort.ts",
+    "../../../../apps/server/src/factory/ops/backup/ReadOnlyRecoveryGuardPort.ts",
     import.meta.url,
   ).href;
   const opsMigrationsUrl = new URL(

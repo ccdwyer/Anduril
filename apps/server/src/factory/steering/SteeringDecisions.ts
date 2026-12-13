@@ -21,8 +21,8 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
-import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
+import { DecisionRetrievalPort } from "../memory/DecisionRetrievalPort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import { makeRevisionsLeaveSteps } from "./revisionScope.ts";
 import * as SteeringCoordinatorPort from "./SteeringCoordinatorPort.ts";

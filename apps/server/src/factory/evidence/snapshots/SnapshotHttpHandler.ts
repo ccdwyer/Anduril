@@ -4,9 +4,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import type { B2MediaResult, B2RpcSession } from "../../b2/ports/B2Gateways.ts";
-import { SnapshotStorePort } from "../../b2/ports/SnapshotStorePort.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import type { B2MediaResult, B2RpcSession } from "../../verification/VerificationGateways.ts";
+import { SnapshotStorePort } from "./SnapshotStorePort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 
 const INLINE_ALLOWED_MEDIA_MIME_TYPES = new Set<string>([
   "image/png",

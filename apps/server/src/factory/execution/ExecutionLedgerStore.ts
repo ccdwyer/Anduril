@@ -23,7 +23,7 @@ import {
 import { featureTurnHold } from "../features/FeatureBudget.ts";
 import { allowsMemberProviderReservation } from "./MemberProviders.ts";
 import { pinCandidatePresets } from "../plugins/host/CandidateVerifierPresets.ts";
-import type { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
+import type { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 
 /** Starts the error of a turn a project owner settled at its estimate. */
 export const OWNER_SETTLED = "Settled by project owner";

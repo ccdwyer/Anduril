@@ -23,13 +23,10 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
-import type { C2RpcSession } from "../c2/ports/C2Gateways.ts";
-import {
-  WorkflowCompositionPort,
-  type CancelRunCascadeResult,
-} from "../c2/ports/WorkflowCompositionPort.ts";
-import { WorkflowStarterPort } from "../c2/ports/WorkflowStarterPort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
+import type { C2RpcSession } from "../intake/IntakeGateways.ts";
+import { WorkflowCompositionPort, type CancelRunCascadeResult } from "./WorkflowCompositionPort.ts";
+import { WorkflowStarterPort } from "./WorkflowStarterPort.ts";
 import { listPilotWorkflowSummaries } from "./PilotWorkflows.ts";
 import * as WorkflowCall from "./WorkflowCall.ts";
 import * as WorkflowResourceManager from "./WorkflowResourceManager.ts";

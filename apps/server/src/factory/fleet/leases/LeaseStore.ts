@@ -26,13 +26,13 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { LeaseFenceVerificationResult } from "../../c1/ports/LeaseFenceVerifierPort.ts";
-import { LeasePort, LeasePortError } from "../../c1/ports/LeasePort.ts";
+import type { LeaseFenceVerificationResult } from "./LeaseFenceVerifierPort.ts";
+import { LeasePort, LeasePortError } from "./LeasePort.ts";
 import {
   WorkerRegistryPort,
   effectiveWorkerProjects,
   workerPoolHealth,
-} from "../../c1/ports/WorkerRegistryPort.ts";
+} from "../registry/WorkerRegistryPort.ts";
 
 const allowedProjectsJsonSchema = Schema.fromJsonString(Schema.Array(ProjectId));
 const decodeAllowedProjectsJson = Schema.decodeSync(allowedProjectsJsonSchema);

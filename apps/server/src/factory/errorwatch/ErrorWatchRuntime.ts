@@ -1,7 +1,7 @@
 import * as Layer from "effect/Layer";
 import type * as SqlClient from "effect/sql/SqlClient";
 
-import type { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import type { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import type { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import type { ExecutionRpc } from "../execution/ExecutionRpc.ts";
 import * as ErrorWatchDraftBoard from "./ErrorWatchDraftBoard.ts";

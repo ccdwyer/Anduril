@@ -20,14 +20,17 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { runAuthoringMigrations } from "../authoring/registry/AuthoringMigrations.ts";
 import * as PromptTemplateStore from "../authoring/templates/PromptTemplateStore.ts";
 import * as WorkflowValidator from "../authoring/validator/WorkflowValidator.ts";
-import { makeFakeWorkflowComposition, makeFakeWorkflowStarter } from "../c2/fakes/FakeC2Ports.ts";
+import {
+  makeFakeWorkflowComposition,
+  makeFakeWorkflowStarter,
+} from "../intake/fakes/FakeIntakePorts.ts";
 import {
   makeFakePromptTemplateStore,
   makeFakeTrustedActionRegistry,
   makeFakeWorkflowDefinitionStore,
-} from "../d/fakes/FakeDPorts.ts";
-import { PromptTemplateStorePort } from "../d/ports/PromptTemplateStorePort.ts";
-import { WorkflowInterpreterPort } from "../d/ports/WorkflowInterpreterPort.ts";
+} from "../authoring/fakes/FakeAuthoringPorts.ts";
+import { PromptTemplateStorePort } from "../authoring/templates/PromptTemplateStorePort.ts";
+import { WorkflowInterpreterPort } from "./WorkflowInterpreterPort.ts";
 import * as Approval from "../execution/DurableApprovalResumeService.ts";
 import * as Ledger from "../execution/ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";

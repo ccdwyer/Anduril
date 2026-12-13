@@ -1,0 +1,1196 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Mobile coverage reads a real repository's tree.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { assert, it } from "@effect/vitest";
+import {
+  ArtifactId,
+  CriterionId,
+  FactoryAttemptId,
+  FactoryIntentRevision,
+  FactoryStepId,
+  NonNegativeInt,
+  Sha256Hex,
+  TrimmedNonEmptyString,
+  VerdictId,
+  FactoryRequestId,
+  FactoryRunId,
+  LeaseRecord,
+  WorkerId,
+} from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import { FactoryCoordinator } from "../FactoryCoordinator.ts";
+import { LeasePort, LeasePortError } from "../fleet/leases/LeasePort.ts";
+import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
+import { runFactoryEvidenceMigrations } from "../evidence/EvidenceMigrations.ts";
+import * as Ledger from "../execution/ExecutionLedgerStore.ts";
+import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
+import * as LeaseStore from "../fleet/leases/LeaseStore.ts";
+import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
+import {
+  candidatePresetsMatch,
+  candidateVerifierSettings,
+} from "../plugins/host/CandidateVerifierPresets.ts";
+import { runFactoryPluginMigrations } from "../plugins/host/PluginMigrations.ts";
+import * as WorkerRegistry from "../fleet/registry/WorkerRegistry.ts";
+import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
+import { FactoryVerificationPipeline } from "./VerificationRuntime.ts";
+import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
+import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
+import { rerunCandidateVerification } from "./CandidateRerun.ts";
+import { trackCandidateVerdicts, verifyNextCandidate } from "./CandidateVerification.ts";
+
+const decodeLease = Schema.decodeUnknownEffect(LeaseRecord);
+
+const baseCandidate = {
+  candidateId: "candidate",
+  correlationId: "correlation",
+  projectId: "project",
+  requestId: "request",
+  runId: "run",
+  stepId: "build",
+  attemptId: "attempt",
+  workerId: "worker",
+  leaseId: "lease",
+  leaseFence: 1,
+  baseSha: "base",
+  headSha: "head",
+  branchName: "branch",
+  workspacePath: "/fixture",
+  buildId: "build",
+  buildDigest: "digest",
+  changedPaths: ["index.html"],
+};
+
+const enqueueCandidate = (candidate: typeof baseCandidate) =>
+  Effect.gen(function* () {
+    const ledger = yield* Ledger.ExecutionLedgerStore;
+    yield* ledger.createCorrelation({
+      correlationId: candidate.correlationId,
+      projectId: candidate.projectId,
+      requestId: candidate.requestId,
+      interpretedRunId: candidate.runId,
+      intentRevision: 1,
+      status: "running",
+    });
+    yield* ledger.recordCandidateManifest(candidate);
+  });
+
+it.effect.each([
+  "cancelled",
+  "budget_exceeded",
+  "failed",
+  "timed_out",
+  "superseded",
+  "merged",
+  "cancelled while acquiring",
+  "fence lost",
+  "fence unavailable",
+])("does not launch verification after authority changes (%s)", (scenario) =>
+  Effect.gen(function* () {
+    yield* runFleetMigrations();
+    yield* runFactoryExecutionMigrations();
+    yield* runFactoryEvidenceMigrations();
+    const ledger = yield* Ledger.ExecutionLedgerStore;
+    const candidate = baseCandidate;
+    yield* enqueueCandidate(candidate);
+    const cancel = ledger
+      .updateCorrelation(candidate.correlationId, { status: "cancelled" })
+      .pipe(Effect.orDie);
+    const stopped = scenario !== "cancelled while acquiring" && !scenario.startsWith("fence");
+    if (stopped) yield* ledger.updateCorrelation(candidate.correlationId, { status: scenario });
+    let launches = 0;
+    let released = 0;
+    const lease = yield* decodeLease({
+      ...candidate,
+      leaseId: "verify",
+      slotId: "verify:candidate",
+      poolKind: "headless",
+      fenceToken: 2,
+      emitterId: "verify:candidate",
+      emitterEpoch: 1,
+      acquiredAtMs: 0,
+      expiresAtMs: 1000,
+      revokedAtMs: null,
+      releasedAtMs: null,
+    });
+    const result = yield* verifyNextCandidate().pipe(
+      Effect.result,
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(FactoryCoordinator, {
+            currentIntentRevision: () => Effect.succeed(FactoryIntentRevision.make(1)),
+          }),
+          Layer.mock(LeasePort, {
+            acquire: () =>
+              scenario === "cancelled while acquiring"
+                ? cancel.pipe(Effect.as(lease))
+                : Effect.succeed(lease),
+            release: () =>
+              Effect.sync(() => {
+                released++;
+                return lease;
+              }),
+            verifyActiveFence: () => {
+              if (scenario === "fence unavailable") {
+                return Effect.fail(new LeasePortError({ reason: "store", message: "offline" }));
+              }
+              return Effect.succeed(
+                scenario === "fence lost"
+                  ? { valid: false, reason: "stale_fence" }
+                  : { valid: true },
+              );
+            },
+          }),
+          Layer.mock(FactoryVerificationPipeline, {
+            runVerificationForAttempt: () =>
+              Effect.sync(() => {
+                launches++;
+                return { skipped: true, launchedPlugins: [], evaluation: null, reason: null };
+              }),
+          }),
+        ),
+      ),
+    );
+    assert.strictEqual(launches, 0);
+    assert.strictEqual(released, stopped ? 0 : 1);
+    const job = yield* ledger.getCandidateVerification(candidate.candidateId);
+    assert.strictEqual(job?.status, scenario.startsWith("fence") ? "blocked" : "superseded");
+    assert.strictEqual(result._tag === "Success" && result.success, job?.status);
+    if (scenario === "fence unavailable") assert.strictEqual(job?.detail, "store");
+  }).pipe(
+    Effect.provide(
+      Ledger.layer.pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
+    ),
+  ),
+);
+
+const ids = {
+  requestId: FactoryRequestId.make(baseCandidate.requestId),
+  runId: FactoryRunId.make(baseCandidate.runId),
+  attemptId: FactoryAttemptId.make(baseCandidate.attemptId),
+  intentRevision: FactoryIntentRevision.make(1),
+};
+
+const passEvaluation = (verdictId: string, headRevision = "head", buildId = "build") => {
+  const accounting = { total: 1, executed: 1, passed: 1, failed: 0, blocked: 0, excepted: 0 };
+  return {
+    criteria: [
+      {
+        criterionId: CriterionId.make("checkout"),
+        requestId: ids.requestId,
+        intentRevision: ids.intentRevision,
+        platform: "web" as const,
+        title: TrimmedNonEmptyString.make("Checkout"),
+        expectationText: TrimmedNonEmptyString.make("Checkout is visible"),
+        textSha256: Sha256Hex.make("a".repeat(64)),
+        scopeStepIds: [FactoryStepId.make("build")] as const,
+        createdAtMs: NonNegativeInt.make(0),
+      },
+    ],
+    verdicts: [
+      {
+        ...ids,
+        headRevision,
+        buildId,
+        verdictId: VerdictId.make(verdictId),
+        criterionId: CriterionId.make("checkout"),
+        pluginName: TrimmedNonEmptyString.make("web"),
+        pluginVersion: TrimmedNonEmptyString.make("1"),
+        verdict: "pass" as const,
+        executed: true,
+        expectedSummary: "visible",
+        observedSummary: "visible",
+        blockedCause: null,
+        waiver: null,
+        artifactIds: [ArtifactId.make("screenshot")],
+        recordedAtMs: NonNegativeInt.make(1000),
+        invalidatedAtMs: null,
+        invalidatedByCommandId: null,
+        valid: true,
+      },
+    ],
+    accounting,
+    acceptance: { ...ids, accepted: true, accounting, blockingReasons: [] },
+  };
+};
+
+const recordPass = (
+  sql: SqlClient.SqlClient,
+  verdictId: string,
+  generation: number,
+  headRevision = "head",
+  buildId = "build",
+) =>
+  sql`
+      INSERT INTO factory_evidence_verdicts (
+        verdict_id, criterion_id, request_id, run_id, attempt_id, intent_revision,
+        plugin_name, plugin_version, verdict, executed, expected_summary, observed_summary,
+        artifact_ids_json, recorded_at_ms, generation, head_revision, build_id
+      ) VALUES (
+        ${verdictId}, 'checkout', 'request', 'run', 'attempt', 1, 'web', '1', 'pass', 1,
+        'visible', 'visible', '["screenshot"]', 1000, ${generation}, ${headRevision}, ${buildId}
+      )
+    `.pipe(Effect.orDie, Effect.asVoid);
+
+const setupVerifiableCandidate = Effect.gen(function* () {
+  yield* runFleetMigrations();
+  yield* runFactoryExecutionMigrations();
+  yield* runFactoryEvidenceMigrations();
+  const workers = yield* WorkerRegistryPort.pipe(Effect.provide(WorkerRegistry.layer));
+  yield* workers.enroll({
+    workerId: WorkerId.make(baseCandidate.workerId),
+    hostName: "worker",
+    os: "macos",
+    capabilities: [],
+    interactiveSlotsTotal: 1,
+    headlessSlotsTotal: 1,
+  });
+  yield* enqueueCandidate(baseCandidate);
+});
+
+const verifyWith = (
+  runVerificationForAttempt: FactoryVerificationPipeline["Service"]["runVerificationForAttempt"],
+) =>
+  verifyNextCandidate().pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        LeaseStore.layer,
+        Layer.mock(FactoryCoordinator, {
+          currentIntentRevision: () => Effect.succeed(ids.intentRevision),
+        }),
+        Layer.mock(FactoryVerificationPipeline, { runVerificationForAttempt }),
+      ),
+    ),
+  );
+
+const evidenceFrom = (evaluation: ReturnType<typeof passEvaluation>) => ({
+  skipped: false,
+  reason: null,
+  launchedPlugins: ["web"],
+  evaluation,
+  candidateBuildDigest: baseCandidate.buildDigest,
+});
+
+const inMemoryLedger = Ledger.layer.pipe(
+  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+);
+
+it.effect.each([
+  ["the candidate build", "head", "build", "verified"],
+  ["another build", "head", "other-build", "blocked"],
+  ["another commit", "other-head", "build", "blocked"],
+] as const)(
+  "a pass recorded against %s decides whether the candidate verifies",
+  ([, headRevision, buildId, expected]) =>
+    Effect.gen(function* () {
+      yield* setupVerifiableCandidate;
+      const sql = yield* SqlClient.SqlClient;
+      const ledger = yield* Ledger.ExecutionLedgerStore;
+      const result = yield* verifyWith(() =>
+        recordPass(sql, "pass-1", 1, headRevision, buildId).pipe(
+          Effect.as(evidenceFrom(passEvaluation("pass-1", headRevision, buildId))),
+        ),
+      );
+      assert.strictEqual(result, expected);
+      const job = yield* ledger.getCandidateVerification(baseCandidate.candidateId);
+      assert.strictEqual(job?.status, expected);
+    }).pipe(Effect.provide(inMemoryLedger)),
+);
+
+const rerun = (commandId: string, actorId = "pm", platforms: ReadonlyArray<string> = []) =>
+  rerunCandidateVerification({
+    candidateId: baseCandidate.candidateId,
+    commandId,
+    actorId,
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.mock(FactoryCoordinator, {
+          currentIntentRevision: () => Effect.succeed(ids.intentRevision),
+        }),
+        // No criteria is not lost proof, so a verified job stays out of reach of a rerun.
+        Layer.mock(VerdictPort, {
+          evaluateRun: () => {
+            const accounting = {
+              total: 0,
+              executed: 0,
+              passed: 0,
+              failed: 0,
+              blocked: 0,
+              excepted: 0,
+            };
+            return Effect.succeed({
+              criteria: platforms.map((platform) => ({ platform })) as never,
+              verdicts: [],
+              accounting,
+              acceptance: { ...ids, accepted: false, accounting, blockingReasons: [] },
+            });
+          },
+        }),
+        Layer.mock(ArtifactStorePort, {}),
+      ),
+    ),
+  );
+
+const history = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql<{ status: string; detail: string | null; rerun_command_id: string }>`
+    SELECT status, detail, rerun_command_id FROM factory_candidate_job_history ORDER BY history_id
+  `;
+});
+
+it.effect(
+  "a rerun archives the blocked job first, queues a fresh one and replays the same command",
+  () =>
+    Effect.gen(function* () {
+      yield* setupVerifiableCandidate;
+      const ledger = yield* Ledger.ExecutionLedgerStore;
+      assert.strictEqual((yield* Effect.flip(rerun("too-early"))).reason, "not_blocked");
+      assert.strictEqual(
+        yield* verifyWith(() =>
+          Effect.succeed({ skipped: true, launchedPlugins: [], evaluation: null, reason: null }),
+        ),
+        "blocked",
+      );
+      const blocked = yield* ledger.getCandidateVerification(baseCandidate.candidateId);
+      const first = yield* rerun("rerun-1");
+      assert.deepStrictEqual(first, { status: "pending", replayed: false });
+      assert.deepStrictEqual(yield* history, [
+        { status: "blocked", detail: blocked?.detail ?? null, rerun_command_id: "rerun-1" },
+      ]);
+      const queued = yield* ledger.getCandidateVerification(baseCandidate.candidateId);
+      assert.strictEqual(queued?.status, "pending");
+      assert.isNull(queued?.detail);
+      assert.deepStrictEqual(yield* rerun("rerun-1"), { status: "pending", replayed: true });
+      assert.strictEqual((yield* Effect.flip(rerun("rerun-2"))).reason, "not_blocked");
+      assert.strictEqual((yield* history).length, 1);
+    }).pipe(Effect.provide(inMemoryLedger)),
+);
+
+const bindWebVerifier = (sql: SqlClient.SqlClient, preset: string, enabled: 0 | 1, atMs: number) =>
+  sql`
+    INSERT INTO factory_plugin_project_bindings (
+      project_id, plugin_name, enabled, config_json, secret_bindings_json, updated_at_ms
+    ) VALUES (
+      'project', 'web', ${enabled}, json_object('platform', 'web', 'preset', ${preset}), '{}', ${atMs}
+    )
+    ON CONFLICT (project_id, plugin_name) DO UPDATE SET
+      enabled = excluded.enabled, config_json = excluded.config_json,
+      updated_at_ms = excluded.updated_at_ms
+  `.pipe(Effect.orDie, Effect.asVoid);
+
+it.effect.each([
+  ["an edited", 1],
+  ["a newly enabled", 0],
+] as const)("a rerun verifies against %s verifier's current settings", ([, enabledAtCommit]) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFactoryPluginMigrations();
+    yield* sql`
+      INSERT INTO factory_plugins (
+        name, version, kind, capabilities_json, secret_names_json, config_schema_json,
+        registered_at_ms
+      ) VALUES ('web', '1', 'verifier', '[]', '[]', '{}', 0)
+    `;
+    yield* bindWebVerifier(sql, "committed", enabledAtCommit, 1000);
+    yield* setupVerifiableCandidate;
+    const presetsMatch = candidatePresetsMatch(
+      sql,
+      baseCandidate.projectId,
+      baseCandidate.candidateId,
+      new Set(["web"]),
+    );
+    assert.strictEqual(yield* presetsMatch, enabledAtCommit === 1);
+    yield* bindWebVerifier(sql, "owner-edit", 1, 2000);
+    assert.isFalse(yield* presetsMatch);
+    assert.strictEqual((yield* Effect.flip(rerun("too-early"))).reason, "not_blocked");
+    assert.isFalse(yield* presetsMatch);
+    assert.strictEqual(
+      yield* verifyWith(() =>
+        Effect.succeed({ skipped: true, launchedPlugins: [], evaluation: null, reason: null }),
+      ),
+      "blocked",
+    );
+    yield* rerun("rerun-1");
+    assert.isTrue(yield* presetsMatch);
+    const pins = yield* sql<{ platform: string; digest: string }>`
+      SELECT platform, digest FROM factory_candidate_verifier_presets
+    `;
+    const [archived] = yield* sql<{ presets_json: string | null }>`
+      SELECT presets_json FROM factory_candidate_job_history
+    `;
+    const recorded = JSON.parse(archived?.presets_json ?? "null");
+    assert.deepStrictEqual(recorded?.after, { web: pins[0]?.digest });
+    if (enabledAtCommit === 1) {
+      assert.strictEqual(typeof recorded.before.web, "string");
+      assert.notStrictEqual(recorded.before.web, recorded.after.web);
+    } else {
+      assert.deepStrictEqual(recorded.before, {});
+    }
+    // Settings changed after the rerun was asked for still stop that run.
+    yield* bindWebVerifier(sql, "later-edit", 1, 3000);
+    assert.isFalse(yield* presetsMatch);
+  }).pipe(Effect.provide(inMemoryLedger)),
+);
+
+it.effect("a rerun cannot pass on verdicts left by the blocked run", () =>
+  Effect.gen(function* () {
+    yield* setupVerifiableCandidate;
+    const sql = yield* SqlClient.SqlClient;
+    const ledger = yield* Ledger.ExecutionLedgerStore;
+    // The blocked run wrote a pass before it lost its lease.
+    assert.strictEqual(
+      yield* verifyWith(() =>
+        recordPass(sql, "pass-1", 1).pipe(
+          Effect.as({ skipped: true, launchedPlugins: ["web"], evaluation: null, reason: null }),
+        ),
+      ),
+      "blocked",
+    );
+    yield* rerun("rerun-1");
+    assert.strictEqual(
+      yield* verifyWith(() => Effect.succeed(evidenceFrom(passEvaluation("pass-1")))),
+      "blocked",
+    );
+    yield* rerun("rerun-2");
+    assert.strictEqual(
+      yield* verifyWith(() =>
+        recordPass(sql, "pass-2", 2).pipe(Effect.as(evidenceFrom(passEvaluation("pass-2")))),
+      ),
+      "verified",
+    );
+    assert.deepStrictEqual(
+      (yield* history).map((row) => row.rerun_command_id),
+      ["rerun-1", "rerun-2"],
+    );
+    assert.strictEqual(
+      (yield* ledger.getCandidateVerification(baseCandidate.candidateId))?.status,
+      "verified",
+    );
+  }).pipe(Effect.provide(inMemoryLedger)),
+);
+
+it.effect.each(["failed", "verified", "superseded"] as const)(
+  "a %s candidate cannot be rerun",
+  (status) =>
+    Effect.gen(function* () {
+      yield* setupVerifiableCandidate;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE factory_candidate_jobs SET status=${status}`;
+      assert.strictEqual((yield* Effect.flip(rerun("rerun-1"))).reason, "not_blocked");
+      assert.isEmpty(yield* history);
+    }).pipe(Effect.provide(inMemoryLedger)),
+);
+
+it.effect("a rerun refuses a stale candidate and never leaves a queued job without history", () =>
+  Effect.gen(function* () {
+    yield* setupVerifiableCandidate;
+    const sql = yield* SqlClient.SqlClient;
+    const ledger = yield* Ledger.ExecutionLedgerStore;
+    yield* sql`UPDATE factory_candidate_jobs SET status='blocked', detail='lost lease'`;
+    // The schema refuses any move out of blocked that skips the archive, whatever code path tries.
+    for (const next of ["pending", "running", "verified", "failed"]) {
+      const skipped = yield* Effect.flip(
+        sql`UPDATE factory_candidate_jobs SET status=${next}, detail=NULL`,
+      );
+      assert.strictEqual(skipped._tag, "SqlError", next);
+    }
+    assert.strictEqual(
+      (yield* ledger.getCandidateVerification(baseCandidate.candidateId))?.status,
+      "blocked",
+    );
+    // A failure after the archive rolls the archive back with it.
+    yield* sql`CREATE TEMP TRIGGER fail_reset BEFORE UPDATE ON factory_candidate_jobs
+      BEGIN SELECT RAISE(ABORT, 'crash after archive'); END`;
+    yield* Effect.flip(rerun("rerun-1"));
+    yield* sql`DROP TRIGGER fail_reset`;
+    assert.isEmpty(yield* history);
+    assert.strictEqual(
+      (yield* ledger.getCandidateVerification(baseCandidate.candidateId))?.status,
+      "blocked",
+    );
+    yield* ledger.updateCorrelation(baseCandidate.correlationId, { status: "cancelled" });
+    assert.strictEqual((yield* Effect.flip(rerun("rerun-2"))).reason, "stale");
+    assert.isEmpty(yield* history);
+  }).pipe(Effect.provide(inMemoryLedger)),
+);
+
+it.effect("a rerun refuses a merged build in plain words", () =>
+  Effect.gen(function* () {
+    yield* setupVerifiableCandidate;
+    const sql = yield* SqlClient.SqlClient;
+    const ledger = yield* Ledger.ExecutionLedgerStore;
+    yield* sql`UPDATE factory_candidate_jobs SET status='blocked', detail='lost lease'`;
+    yield* ledger.updateCorrelation(baseCandidate.correlationId, { status: "merged" });
+    const refused = yield* Effect.flip(rerun("rerun-1"));
+    assert.strictEqual(refused.reason, "stale");
+    assert.strictEqual(
+      refused.message,
+      "This build is already merged, so it cannot be verified again.",
+    );
+    assert.isEmpty(yield* history);
+  }).pipe(Effect.provide(inMemoryLedger)),
+);
+
+it.effect.each(["worker_draining", "store"] as const)(
+  "a temporary lease refusal (%s) keeps the candidate queued for the next attempt",
+  (reason) =>
+    Effect.gen(function* () {
+      yield* runFleetMigrations();
+      yield* runFactoryExecutionMigrations();
+      yield* runFactoryEvidenceMigrations();
+      const ledger = yield* Ledger.ExecutionLedgerStore;
+      yield* enqueueCandidate(baseCandidate);
+      const lease = yield* decodeLease({
+        ...baseCandidate,
+        leaseId: "verify",
+        slotId: "verify:candidate",
+        poolKind: "headless",
+        fenceToken: 2,
+        emitterId: "verify:candidate",
+        emitterEpoch: 1,
+        acquiredAtMs: 0,
+        expiresAtMs: 1000,
+        revokedAtMs: null,
+        releasedAtMs: null,
+      });
+      let refuse = true;
+      let launches = 0;
+      const verify = verifyNextCandidate().pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(FactoryCoordinator, {
+              currentIntentRevision: () => Effect.succeed(FactoryIntentRevision.make(1)),
+            }),
+            Layer.mock(LeasePort, {
+              acquire: () =>
+                refuse
+                  ? Effect.fail(new LeasePortError({ reason, message: "temporary" }))
+                  : Effect.succeed(lease),
+              release: () => Effect.succeed(lease),
+              verifyActiveFence: () => Effect.succeed({ valid: true }),
+            }),
+            Layer.mock(FactoryVerificationPipeline, {
+              runVerificationForAttempt: () =>
+                Effect.sync(() => {
+                  launches++;
+                  return { skipped: true, launchedPlugins: [], evaluation: null, reason: null };
+                }),
+            }),
+          ),
+        ),
+      );
+      assert.strictEqual(yield* verify, "pending");
+      const waiting = yield* ledger.getCandidateVerification(baseCandidate.candidateId);
+      assert.strictEqual(waiting?.status, "pending");
+      assert.strictEqual(waiting?.detail, reason);
+      refuse = false;
+      yield* verify;
+      assert.strictEqual(launches, 1);
+    }).pipe(
+      Effect.provide(
+        Ledger.layer.pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
+      ),
+    ),
+);
+
+it.effect.each(["before claim", "during acquisition", "during verifier setup"] as const)(
+  "freeze %s leaves verification queued until drain",
+  (phase) =>
+    Effect.gen(function* () {
+      yield* runFleetMigrations();
+      yield* runFactoryExecutionMigrations();
+      yield* runFactoryEvidenceMigrations();
+      yield* runFactorySteeringMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const workers = yield* WorkerRegistryPort.pipe(Effect.provide(WorkerRegistry.layer));
+      yield* workers.enroll({
+        workerId: WorkerId.make(baseCandidate.workerId),
+        hostName: "worker",
+        os: "macos",
+        capabilities: [],
+        interactiveSlotsTotal: 1,
+        headlessSlotsTotal: 1,
+      });
+      yield* enqueueCandidate(baseCandidate);
+      const freeze = sql`INSERT INTO factory_steering_control_changes (mode,previous_mode,set_by,role,set_at,reason)
+        VALUES ('freeze','open','owner','owner','now','test')`;
+      if (phase === "before claim") {
+        yield* freeze;
+      } else if (phase === "during acquisition") {
+        yield* sql`CREATE TRIGGER freeze_verification AFTER INSERT ON factory_fleet_leases
+        BEGIN INSERT INTO factory_steering_control_changes (mode,previous_mode,set_by,role,set_at,reason)
+        VALUES ('freeze','open','owner','owner','now','test'); END`;
+      }
+      let launches = 0;
+      let pauseDuringSetup = phase === "during verifier setup";
+      const verify = verifyNextCandidate().pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            LeaseStore.layer,
+            Layer.mock(FactoryCoordinator, {
+              currentIntentRevision: () => Effect.succeed(FactoryIntentRevision.make(1)),
+            }),
+            Layer.mock(FactoryVerificationPipeline, {
+              runVerificationForAttempt: () =>
+                Effect.gen(function* () {
+                  if (pauseDuringSetup) {
+                    pauseDuringSetup = false;
+                    yield* freeze.pipe(Effect.orDie);
+                    return {
+                      skipped: true,
+                      launchedPlugins: [],
+                      evaluation: null,
+                      reason: "frozen",
+                    };
+                  }
+                  launches++;
+                  return { skipped: true, launchedPlugins: [], evaluation: null, reason: null };
+                }),
+            }),
+          ),
+        ),
+      );
+      const result = yield* verify;
+      assert.strictEqual(launches, 0);
+      assert.strictEqual(result, phase === "before claim" ? null : "pending");
+      const [job] = yield* sql`SELECT status, claimed_at_ms FROM factory_candidate_jobs`;
+      assert.strictEqual(job?.status, "pending");
+      if (phase === "before claim") assert.isNull(job?.claimed_at_ms);
+      assert.isEmpty(yield* sql`SELECT 1 FROM factory_fleet_leases WHERE active=1`);
+      assert.isNull(yield* verify);
+      yield* sql`DROP TRIGGER IF EXISTS freeze_verification`;
+      yield* sql`INSERT INTO factory_steering_control_changes (mode,previous_mode,set_by,role,set_at,reason)
+      VALUES ('drain','freeze','owner','owner','later','test')`;
+      yield* verify;
+      assert.strictEqual(launches, 1);
+      assert.isNull(yield* verify);
+    }).pipe(
+      Effect.provide(
+        Ledger.layer.pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
+      ),
+    ),
+);
+
+it.effect("a worker with no headless slots waits without starving another project", () =>
+  Effect.gen(function* () {
+    yield* runFleetMigrations();
+    yield* runFactoryExecutionMigrations();
+    yield* runFactoryEvidenceMigrations();
+    const ledger = yield* Ledger.ExecutionLedgerStore;
+    const workers = yield* WorkerRegistryPort.pipe(Effect.provide(WorkerRegistry.layer));
+    const next = {
+      ...baseCandidate,
+      candidateId: "next",
+      correlationId: "next-correlation",
+      projectId: "next-project",
+      requestId: "next-request",
+      runId: "next-run",
+      attemptId: "next-attempt",
+      workerId: "next-worker",
+    };
+    for (const candidate of [baseCandidate, next]) {
+      yield* workers.enroll({
+        workerId: WorkerId.make(candidate.workerId),
+        hostName: candidate.workerId,
+        os: "macos",
+        capabilities: [],
+        interactiveSlotsTotal: 1,
+        headlessSlotsTotal: candidate === baseCandidate ? 0 : 1,
+      });
+      yield* enqueueCandidate(candidate);
+    }
+    const launches: string[] = [];
+    const verify = verifyNextCandidate().pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          LeaseStore.layer,
+          Layer.mock(FactoryCoordinator, {
+            currentIntentRevision: () => Effect.succeed(FactoryIntentRevision.make(1)),
+          }),
+          Layer.mock(FactoryVerificationPipeline, {
+            runVerificationForAttempt: (input) =>
+              Effect.sync(() => {
+                launches.push(input.requestId);
+                return { skipped: true, launchedPlugins: [], evaluation: null, reason: null };
+              }),
+          }),
+        ),
+      ),
+    );
+    assert.strictEqual(yield* verify, "pending");
+    assert.deepStrictEqual(launches, []);
+    const waiting = yield* ledger.getCandidateVerification(baseCandidate.candidateId);
+    assert.strictEqual(waiting?.detail, "lease_conflict");
+    yield* verify;
+    assert.deepStrictEqual(launches, [next.requestId]);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE factory_fleet_workers SET headless_slots_total=1 WHERE worker_id=${baseCandidate.workerId}`;
+    yield* verify;
+    assert.deepStrictEqual(launches, [next.requestId, baseCandidate.requestId]);
+    assert.isNull(yield* verify);
+  }).pipe(
+    Effect.provide(
+      Ledger.layer.pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
+    ),
+  ),
+);
+
+it.effect(
+  "a reclaimed candidate needs new passes from this attempt even when timestamps match",
+  () =>
+    Effect.gen(function* () {
+      yield* runFactoryEvidenceMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const record = (generation: number, attempt = "current") => sql`
+      INSERT INTO factory_evidence_verdicts (
+        verdict_id, criterion_id, request_id, run_id, attempt_id, intent_revision,
+        plugin_name, plugin_version, verdict, executed, expected_summary, observed_summary,
+        artifact_ids_json, recorded_at_ms, generation
+      ) VALUES (
+        ${"pass-" + generation}, 'checkout', 'request', 'run', ${attempt}, 1,
+        'web', '1', 'pass', 1, 'visible', 'visible', '["screenshot"]', 1000, ${generation}
+      )
+    `;
+      yield* record(1);
+      const fresh = yield* trackCandidateVerdicts(
+        FactoryRequestId.make("request"),
+        FactoryRunId.make("run"),
+        FactoryAttemptId.make("current"),
+      );
+      assert.strictEqual((yield* fresh).size, 0);
+      yield* record(2);
+      assert.strictEqual((yield* fresh).get("checkout"), "pass-2");
+      yield* sql`UPDATE factory_evidence_verdicts SET invalidated_at_ms=1001 WHERE generation=2`;
+      assert.strictEqual((yield* fresh).size, 0);
+      yield* record(3);
+      yield* record(4, "other");
+      assert.strictEqual((yield* fresh).size, 0);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect(
+  "a verified build needs verifying again only when its own platform's verifier settings change",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runFactoryPluginMigrations();
+      yield* sql`
+      INSERT INTO factory_plugins (
+        name, version, kind, capabilities_json, secret_names_json, config_schema_json,
+        registered_at_ms
+      ) VALUES ('web', '1', 'verifier', '[]', '[]', '{}', 0), ('ios', '1', 'verifier', '[]', '[]', '{}', 0)
+    `;
+      const bind = (plugin: "web" | "ios", preset: string, enabled: 0 | 1, atMs: number) =>
+        sql`
+        INSERT INTO factory_plugin_project_bindings (
+          project_id, plugin_name, enabled, config_json, secret_bindings_json, updated_at_ms
+        ) VALUES (
+          'project', ${plugin}, ${enabled}, json_object('platform', ${plugin}, 'preset', ${preset}),
+          '{}', ${atMs}
+        )
+        ON CONFLICT (project_id, plugin_name) DO UPDATE SET
+          enabled = excluded.enabled, config_json = excluded.config_json,
+          updated_at_ms = excluded.updated_at_ms
+      `.pipe(Effect.orDie, Effect.asVoid);
+      yield* bind("web", "committed", 1, 1000);
+      yield* bind("ios", "committed", 1, 1000);
+      yield* setupVerifiableCandidate;
+      yield* sql`UPDATE factory_candidate_jobs SET status = 'verified', intent_revision = 1`;
+      const settings = candidateVerifierSettings(
+        sql,
+        baseCandidate.projectId,
+        baseCandidate.candidateId,
+        ["web"],
+      );
+      const unchanged = { changed: false, off: [] };
+      const refusal = (commandId: string) =>
+        Effect.flip(rerun(commandId, "pm", ["web"])).pipe(
+          Effect.map(({ reason, message }) => ({ reason, message })),
+        );
+      const intact = {
+        reason: "not_blocked",
+        message:
+          "This build is verified, its proof is intact and its verifier settings are unchanged, so it cannot be rerun.",
+      };
+
+      yield* bind("web", "committed", 1, 2000);
+      assert.deepStrictEqual(yield* settings, unchanged);
+      assert.deepStrictEqual(yield* refusal("resaved"), intact);
+      yield* bind("ios", "owner-edit", 1, 3000);
+      assert.deepStrictEqual(yield* settings, unchanged);
+      assert.deepStrictEqual(yield* refusal("other-platform"), intact);
+
+      yield* bind("web", "committed", 0, 4000);
+      assert.deepStrictEqual(yield* settings, { changed: true, off: ["web"] });
+      // Nobody could verify the build, so the rerun is refused rather than queued to block.
+      assert.deepStrictEqual(yield* refusal("off"), {
+        reason: "not_blocked",
+        message:
+          "Web verification is turned off for this project. Ask a project owner to turn it on, then verify the build again.",
+      });
+      yield* bind("web", "committed", 1, 5000);
+      assert.deepStrictEqual(yield* settings, unchanged);
+
+      yield* bind("web", "owner-edit", 1, 6000);
+      assert.deepStrictEqual(yield* settings, { changed: true, off: [] });
+      assert.deepStrictEqual(yield* rerun("changed", "pm", ["web"]), {
+        status: "pending",
+        replayed: false,
+      });
+      const [archived] = yield* sql<{
+        status: string;
+        detail: string | null;
+        presets_json: string | null;
+      }>`
+      SELECT status, detail, presets_json FROM factory_candidate_job_history
+      WHERE rerun_command_id = 'changed'
+    `;
+      assert.strictEqual(archived?.status, "verified");
+      assert.strictEqual(archived?.detail, "verifier settings changed");
+      const recorded = JSON.parse(archived?.presets_json ?? "null");
+      assert.notStrictEqual(recorded.before.web, recorded.after.web);
+      // The rerun accepts every verifier's settings in force now, including the earlier iOS edit.
+      assert.notStrictEqual(recorded.before.ios, recorded.after.ios);
+      assert.deepStrictEqual(yield* settings, unchanged);
+    }).pipe(Effect.provide(inMemoryLedger)),
+);
+
+const touches = (name: string, why: string) =>
+  `${name} was not checked: ${why}, but the request has no ${name} checks. Add an ${name} acceptance criterion, then verify again.`;
+const folderUnset = (name: string) =>
+  `${name} was not checked: the ${name} app's folder is not set for this project, so every change counts as touching it, and the request has no ${name} checks. Set the build path in ${name} verification settings, or add an ${name} acceptance criterion, then verify again.`;
+const blocks = (name: string, why: string, fix?: string) =>
+  `${name} was not checked: ${why}, so every change counts as touching it, and the request has no ${name} checks. ${fix ? `${fix}, or add` : "Add"} an ${name} acceptance criterion, then verify again.`;
+const monorepoIos = { platform: "ios", appPath: "apps/mobile/ios/build/App.app" };
+it.effect.each([
+  ["a web-only project", null, "on", ["index.html"], "verified", null],
+  [
+    "an iOS app on the default path",
+    { platform: "ios" },
+    "on",
+    ["index.html"],
+    "blocked",
+    folderUnset("iOS"),
+  ],
+  [
+    "a monorepo web change",
+    monorepoIos,
+    "on",
+    ["apps/web/index.html"],
+    "verified",
+    "iOS was not checked: no changed file is under apps/mobile/. Shared code outside it is not covered.",
+  ],
+  [
+    "a monorepo mobile change",
+    monorepoIos,
+    "on",
+    ["apps/web/index.html", "apps/mobile/src/App.tsx"],
+    "blocked",
+    touches("iOS", "this change touches the iOS app in apps/mobile/"),
+  ],
+  [
+    "an Android app change",
+    { platform: "android", apkPath: "apps/mobile/android/app/build/app-release.apk" },
+    "on",
+    ["apps/mobile/App.tsx"],
+    "blocked",
+    touches("Android", "this change touches the Android app in apps/mobile/"),
+  ],
+  [
+    "an app path outside the repository",
+    { platform: "ios", appPath: "/tmp/App.app" },
+    "on",
+    ["web/a.ts"],
+    "blocked",
+    blocks(
+      "iOS",
+      `the iOS app's folder cannot be read from the build path "/tmp/App.app"`,
+      "Fix the build path in iOS verification settings",
+    ),
+  ],
+  ...(
+    [
+      "./apps/mobile/ios/build/App.app",
+      "apps//mobile/ios/build/App.app",
+      "apps/mobile/./ios/build/App.app",
+    ] as const
+  ).map(
+    (appPath) =>
+      [
+        `a mobile change under the build path ${appPath}`,
+        { platform: "ios", appPath },
+        "on",
+        ["apps/mobile/src/App.tsx"],
+        "blocked",
+        touches("iOS", "this change touches the iOS app in apps/mobile/"),
+      ] as const,
+  ),
+  [
+    "a build path whose case differs from the commit",
+    { platform: "ios", appPath: "Apps/Mobile/ios/build/App.app" },
+    "on",
+    ["apps/mobile/src/App.tsx"],
+    "blocked",
+    blocks(
+      "iOS",
+      "the iOS app's folder Apps/Mobile/ was not found at this build's commit",
+      "Fix the build path in iOS verification settings",
+    ),
+  ],
+  [
+    "a build path with a space at the end of a folder",
+    { platform: "ios", appPath: "apps/mobile /ios/build/App.app" },
+    "on",
+    ["apps/mobile/src/App.tsx"],
+    "blocked",
+    blocks(
+      "iOS",
+      `the iOS app's folder cannot be read from the build path "apps/mobile /ios/build/App.app"`,
+      "Fix the build path in iOS verification settings",
+    ),
+  ],
+  [
+    "a build path at the repository root",
+    { platform: "android", apkPath: "android/app/build/app-release.apk" },
+    "on",
+    ["apps/web/index.html"],
+    "blocked",
+    blocks("Android", "the Android app is built from the repository root"),
+  ],
+  ...(
+    [
+      "pnpm-lock.yaml",
+      "package.json",
+      "pnpm-workspace.yaml",
+      "patches/react-native.patch",
+      ".npmrc",
+      ".yarnrc.yml",
+      ".nvmrc",
+    ] as const
+  ).map(
+    (input) =>
+      [
+        `a root ${input} change in a monorepo`,
+        monorepoIos,
+        "on",
+        ["apps/web/index.html", input],
+        "blocked",
+        touches("iOS", `this change edits ${input}, which every app builds from`),
+      ] as const,
+  ),
+  [
+    "a change to an Android app whose binding awaits owner review",
+    { platform: "android", apkPath: "apps/mobile/android/app/build/app-release.apk" },
+    "review",
+    ["apps/mobile/App.tsx"],
+    "blocked",
+    "Android verification needs review by a project owner before this can be verified.",
+  ],
+  [
+    "a web change beside an Android binding awaiting owner review",
+    { platform: "android", apkPath: "apps/mobile/android/app/build/app-release.apk" },
+    "review",
+    ["apps/web/index.html"],
+    "verified",
+    "Android verification needs review by a project owner.",
+  ],
+  [
+    "a change to declared shared source",
+    { ...monorepoIos, sourcePaths: ["packages/shared/"] },
+    "on",
+    ["packages/shared/src/format.ts"],
+    "blocked",
+    touches("iOS", "this change touches the iOS app in packages/shared/"),
+  ],
+  [
+    "a change outside the app and its declared source",
+    { ...monorepoIos, sourcePaths: ["packages/shared"] },
+    "on",
+    ["apps/web/index.html"],
+    "verified",
+    "iOS was not checked: no changed file is under apps/mobile/ or packages/shared/.",
+  ],
+  [
+    "a declared source path outside the repository",
+    { ...monorepoIos, sourcePaths: ["../shared"] },
+    "on",
+    ["apps/web/index.html"],
+    "blocked",
+    blocks(
+      "iOS",
+      `the iOS app builds from "../shared", which is not a clean path inside the repository`,
+      "Fix the shared source folders in iOS verification settings",
+    ),
+  ],
+  [
+    "a declared source folder missing from the commit",
+    { ...monorepoIos, sourcePaths: ["packages/missing"] },
+    "on",
+    ["apps/web/index.html"],
+    "blocked",
+    blocks(
+      "iOS",
+      "the iOS app builds from packages/missing, which was not found at this build's commit",
+      "Fix the shared source folders in iOS verification settings",
+    ),
+  ],
+  [
+    "a change to a declared shared file",
+    { ...monorepoIos, sourcePaths: ["tsconfig.base.json"] },
+    "on",
+    ["tsconfig.base.json"],
+    "blocked",
+    touches("iOS", "this change touches the iOS app in tsconfig.base.json"),
+  ],
+  [
+    "a change beside a declared shared file",
+    { ...monorepoIos, sourcePaths: ["tsconfig.base.json"] },
+    "on",
+    ["apps/web/index.html"],
+    "verified",
+    "iOS was not checked: no changed file is under apps/mobile/ or tsconfig.base.json.",
+  ],
+  [
+    "a build path through a committed symlink",
+    { platform: "ios", appPath: "apps/linked/ios/build/App.app" },
+    "on",
+    ["packages/shared/a"],
+    "blocked",
+    blocks(
+      "iOS",
+      "the iOS app's folder apps/linked/ was not found at this build's commit",
+      "Fix the build path in iOS verification settings",
+    ),
+  ],
+  [
+    "a declared source path through a committed symlink",
+    { ...monorepoIos, sourcePaths: ["apps/linked"] },
+    "on",
+    ["packages/shared/a"],
+    "blocked",
+    blocks(
+      "iOS",
+      "the iOS app builds from apps/linked, which was not found at this build's commit",
+      "Fix the shared source folders in iOS verification settings",
+    ),
+  ],
+  [
+    "an Android binding the owner turned off",
+    { platform: "android", apkPath: "apps/mobile/android/app/build/app-release.apk" },
+    "off",
+    ["apps/mobile/App.tsx"],
+    "verified",
+    "Android verification is turned off for this project.",
+  ],
+] as const)(
+  "web checks alone never verify a change to a bound mobile app: %s",
+  ([, binding, state, changedPaths, expected, detail]) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runFactoryPluginMigrations();
+      if (binding) {
+        yield* sql`
+          INSERT INTO factory_plugins (
+            name, version, kind, capabilities_json, secret_names_json, config_schema_json,
+            registered_at_ms
+          ) VALUES ('mobile', '1', 'verifier', '[]', '[]', '{}', 0)
+        `;
+        yield* sql`
+          INSERT INTO factory_plugin_project_bindings (
+            project_id, plugin_name, enabled, requires_review, config_json, secret_bindings_json,
+            updated_at_ms
+          ) VALUES (
+            'project', 'mobile', ${state === "on" ? 1 : 0}, ${state === "review" ? 1 : 0},
+            ${JSON.stringify(binding)}, '{}', 0
+          )
+        `;
+      }
+      yield* runFleetMigrations();
+      yield* runFactoryExecutionMigrations();
+      yield* runFactoryEvidenceMigrations();
+      const workers = yield* WorkerRegistryPort.pipe(Effect.provide(WorkerRegistry.layer));
+      yield* workers.enroll({
+        workerId: WorkerId.make(baseCandidate.workerId),
+        hostName: "worker",
+        os: "macos",
+        capabilities: [],
+        interactiveSlotsTotal: 1,
+        headlessSlotsTotal: 1,
+      });
+      const workspacePath = yield* Effect.acquireRelease(
+        Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-coverage-"))),
+        (path) => Effect.sync(() => NodeFS.rmSync(path, { recursive: true, force: true })),
+      );
+      const git = (...args: string[]) =>
+        NodeChildProcess.execFileSync("git", args, { cwd: workspacePath, encoding: "utf8" });
+      for (const file of ["apps/mobile/ios/a", "apps/mobile/android/a", "packages/shared/a"]) {
+        NodeFS.mkdirSync(NodePath.join(workspacePath, NodePath.dirname(file)), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(workspacePath, file), "a\n");
+      }
+      NodeFS.writeFileSync(NodePath.join(workspacePath, "tsconfig.base.json"), "{}\n");
+      NodeFS.symlinkSync("../packages/shared", NodePath.join(workspacePath, "apps/linked"));
+      git("init", "-q");
+      git("add", ".");
+      git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "head");
+      git("tag", baseCandidate.headSha);
+      yield* enqueueCandidate({ ...baseCandidate, workspacePath, changedPaths: [...changedPaths] });
+      const result = yield* verifyWith(() =>
+        recordPass(sql, "pass-1", 1).pipe(Effect.as(evidenceFrom(passEvaluation("pass-1")))),
+      );
+      assert.strictEqual(result, expected);
+      const job = yield* (yield* Ledger.ExecutionLedgerStore).getCandidateVerification(
+        baseCandidate.candidateId,
+      );
+      assert.strictEqual(job?.detail ?? null, detail);
+    }).pipe(Effect.provide(inMemoryLedger)),
+);
+
+it.effect("an owner waiver on a touched mobile app is never a route to verified", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFactoryPluginMigrations();
+    yield* sql`
+      INSERT INTO factory_plugins (
+        name, version, kind, capabilities_json, secret_names_json, config_schema_json,
+        registered_at_ms
+      ) VALUES ('mobile', '1', 'verifier', '[]', '[]', '{}', 0)
+    `;
+    yield* sql`
+      INSERT INTO factory_plugin_project_bindings (
+        project_id, plugin_name, enabled, config_json, secret_bindings_json, updated_at_ms
+      ) VALUES ('project', 'mobile', 1, '{"platform":"ios"}', '{}', 0)
+    `;
+    yield* setupVerifiableCandidate;
+    const web = passEvaluation("pass-1");
+    const accounting = { total: 2, executed: 2, passed: 1, failed: 0, blocked: 0, excepted: 1 };
+    const waived = {
+      ...web,
+      criteria: [
+        ...web.criteria,
+        { ...web.criteria[0]!, criterionId: CriterionId.make("ios"), platform: "ios" as const },
+      ],
+      verdicts: [
+        ...web.verdicts,
+        {
+          ...web.verdicts[0]!,
+          verdictId: VerdictId.make("waiver"),
+          criterionId: CriterionId.make("ios"),
+          verdict: "exception" as const,
+        },
+      ],
+      accounting,
+      acceptance: { ...web.acceptance, accounting },
+    };
+    const result = yield* verifyWith(() =>
+      recordPass(sql, "pass-1", 1).pipe(Effect.as({ ...evidenceFrom(web), evaluation: waived })),
+    );
+    assert.strictEqual(result, "blocked");
+  }).pipe(Effect.provide(inMemoryLedger)),
+);

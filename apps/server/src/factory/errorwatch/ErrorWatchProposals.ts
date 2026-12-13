@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ProjectRolePort, type ProjectRoleSession } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort, type ProjectRoleSession } from "../roles/ProjectRolePort.ts";
 import { requireProjectOwner } from "./ErrorWatchAccess.ts";
 import { checkNote, ErrorWatchDrafts, type ErrorWatchDraftRequest } from "./ErrorWatchDrafts.ts";
 import { ErrorWatchError } from "./ErrorWatchRecorder.ts";

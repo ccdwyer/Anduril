@@ -27,7 +27,7 @@ import {
   SnapshotStoreError,
   SnapshotStorePort,
   type RecordSnapshotFrameOutcome,
-} from "../../b2/ports/SnapshotStorePort.ts";
+} from "./SnapshotStorePort.ts";
 
 const DAY_MS = 86_400_000;
 

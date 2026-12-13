@@ -14,7 +14,7 @@ import { it, expect } from "vite-plus/test";
 import * as Auth from "../../auth/EnvironmentAuth.ts";
 import { layerFactoryMemberRoutes } from "../../http.ts";
 import { runFactoryMigrations } from "../FactoryMigrations.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as Guard from "../roles/ProjectAccessGuard.ts";
 import * as Store from "../roles/ProjectRoleStore.ts";
 import { runRolesMigrations } from "../roles/RolesMigrations.ts";

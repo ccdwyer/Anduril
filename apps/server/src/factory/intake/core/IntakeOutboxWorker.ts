@@ -5,8 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { IntakeStorePort, type IntakeStoreError } from "../../c2/ports/IntakeStorePort.ts";
-import { WorkflowStarterPort } from "../../c2/ports/WorkflowStarterPort.ts";
+import { IntakeStorePort, type IntakeStoreError } from "./IntakeStorePort.ts";
+import { WorkflowStarterPort } from "../../workflows/WorkflowStarterPort.ts";
 
 const isRequestId = Schema.is(FactoryRequestId);
 

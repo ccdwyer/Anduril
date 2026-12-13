@@ -11,7 +11,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
-import type { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import type { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { oldestFirst } from "./NeedsYou.ts";
 import { quietUntil, readQuietHours } from "./QuietHours.ts";
 import { readNeedsYou } from "./NeedsYouRead.ts";

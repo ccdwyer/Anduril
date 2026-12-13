@@ -27,9 +27,9 @@ import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../../config.ts";
 import { runMigrations } from "../../persistence/Migrations.ts";
-import * as B2Runtime from "../b2/B2Runtime.ts";
-import { makeFakeOutboundSenderRegistry } from "../b2/fakes/FakeB2Ports.ts";
-import { OutboundSenderRegistryPort } from "../b2/ports/OutboundSenderRegistryPort.ts";
+import * as B2Runtime from "../verification/VerificationRuntime.ts";
+import { makeFakeOutboundSenderRegistry } from "../verification/fakes/FakeVerificationPorts.ts";
+import { OutboundSenderRegistryPort } from "../steering/OutboundSenderRegistryPort.ts";
 import { computeBuildDirectoryDigest } from "../plugins/verifiers/web/WebVerifierPlugin.ts";
 import {
   makeLiveWebPreviewTransport,

@@ -27,14 +27,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
-import { OrgRolePolicyPort } from "../e/ports/OrgRolePolicyPort.ts";
+import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
+import { OrgRolePolicyPort } from "../org/policies/OrgRolePolicyPort.ts";
 import {
   DecisionRetrievalPort,
   type RetrieveDecisionContextInput,
   type SetDecisionProtectionInput,
   type SetProjectMemoryEnabledResult,
-} from "../f/ports/DecisionRetrievalPort.ts";
+} from "./DecisionRetrievalPort.ts";
 
 const isFactoryMemoryError = Schema.is(FactoryMemoryError);
 

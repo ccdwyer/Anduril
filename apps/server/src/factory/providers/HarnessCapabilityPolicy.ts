@@ -24,7 +24,7 @@ import {
   HarnessCapabilityPolicyPortError,
   type ListCompatibilityMatrixFilter,
   type SetDeploymentProviderEnabledInput,
-} from "../e/ports/HarnessCapabilityPolicyPort.ts";
+} from "./HarnessCapabilityPolicyPort.ts";
 
 /** All 5 Milestone E (`R22`) required provider families. */
 export const ALL_PROVIDER_FAMILIES: ReadonlyArray<ProviderFamily> = [

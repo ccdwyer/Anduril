@@ -17,7 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { TrustedActionRegistryPort } from "../../d/ports/TrustedActionRegistryPort.ts";
+import { TrustedActionRegistryPort } from "./TrustedActionRegistryPort.ts";
 
 const isAuthoringError = Schema.is(FactoryAuthoringError);
 

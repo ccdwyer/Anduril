@@ -6,8 +6,8 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import { makeFakeAuditLogPort } from "../../e/fakes/FakeEPorts.ts";
-import { DEFAULT_ORG_ROLE_POLICIES, OrgRolePolicyPort } from "../../e/ports/OrgRolePolicyPort.ts";
+import { makeFakeAuditLogPort } from "../../ops/fakes/FakeOpsPorts.ts";
+import { DEFAULT_ORG_ROLE_POLICIES, OrgRolePolicyPort } from "./OrgRolePolicyPort.ts";
 import * as ProjectRoleStore from "../../roles/ProjectRoleStore.ts";
 import { runRolesMigrations } from "../../roles/RolesMigrations.ts";
 import { runOrgPolicyMigrations } from "./OrgPolicyMigrations.ts";

@@ -20,16 +20,16 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { AuthoringAclPort, type CallerEditorAccess } from "../../d/ports/AuthoringAclPort.ts";
-import type { DRpcSession } from "../../d/ports/DGateways.ts";
-import { TrustedActionRegistryPort } from "../../d/ports/TrustedActionRegistryPort.ts";
+import { AuthoringAclPort, type CallerEditorAccess } from "../acl/AuthoringAclPort.ts";
+import type { DRpcSession } from "../AuthoringGateways.ts";
+import { TrustedActionRegistryPort } from "./TrustedActionRegistryPort.ts";
 import {
   WorkflowDefinitionStorePort,
   type RollbackPointerResult,
-} from "../../d/ports/WorkflowDefinitionStorePort.ts";
-import { WorkflowValidatorPort } from "../../d/ports/WorkflowValidatorPort.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
-import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
+} from "./WorkflowDefinitionStorePort.ts";
+import { WorkflowValidatorPort } from "../validator/WorkflowValidatorPort.ts";
+import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
+import { CanaryVersionOverridePort } from "../../improvement/canary/CanaryVersionOverridePort.ts";
 import { computeStructuralDiff, findApprovalGateRegressions } from "../drafts/DraftStore.ts";
 import { canonicalDefinitionSha256, sha256Hex } from "./CanonicalSerializer.ts";
 import {

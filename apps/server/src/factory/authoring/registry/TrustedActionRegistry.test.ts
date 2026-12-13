@@ -17,7 +17,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { TrustedActionRegistryPort } from "../../d/ports/TrustedActionRegistryPort.ts";
+import { TrustedActionRegistryPort } from "./TrustedActionRegistryPort.ts";
 import { runAuthoringMigrations } from "./AuthoringMigrations.ts";
 import {
   FORBIDDEN_INLINE_CODE_KEYS,

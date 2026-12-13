@@ -8,7 +8,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { ProjectRoleError, ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { ProjectRoleError, ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 
 export const PROJECT = ProjectId.make("project-sources");
 export const OWNER = SteeringAuthorId.make("owner-1");

@@ -13,14 +13,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
+import { PluginHostPort } from "../../plugins/host/PluginHostPort.ts";
 import {
   C2WebhookGateway,
   type C2WebhookHttpInput,
   type C2WebhookHttpResult,
-} from "../../c2/ports/C2Gateways.ts";
-import { IntakePluginRegistryPort } from "../../c2/ports/IntakePluginRegistryPort.ts";
-import { IntakeStorePort } from "../../c2/ports/IntakeStorePort.ts";
+} from "../IntakeGateways.ts";
+import { IntakePluginRegistryPort } from "../core/IntakePluginRegistryPort.ts";
+import { IntakeStorePort } from "../core/IntakeStorePort.ts";
 import { prepareIntakeBatch } from "../core/IntakeBatch.ts";
 import {
   GLOBAL_SECRET_REF_APPROVED_CONFIG_KEY,

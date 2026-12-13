@@ -10,7 +10,7 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { CheckpointPortError } from "../../c1/ports/CheckpointPort.ts";
+import { CheckpointPortError } from "./CheckpointPort.ts";
 import * as CheckpointSecretScanner from "./CheckpointSecretScanner.ts";
 
 const LOCKFILE_CANDIDATES = [
