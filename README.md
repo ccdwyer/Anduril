@@ -1,121 +1,526 @@
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
-  </a>
-</p>
+# Anduril
 
-<h1 align="center">T3 Code</h1>
+Anduril is a software factory for shipping code with coding agents. It is this repository's product name. The workspace is a fork of [T3 Code](https://github.com/pingdotgg/t3code) (`@t3tools/monorepo`): a local server that drives the agent CLIs already signed in on the machine, and web, desktop, and mobile clients that talk to that server.
 
-<p align="center">The open-source control plane for coding agents.</p>
+The factory is the layer on top of that control plane. A person describes a change, or an intake source opens one. Anduril turns the accepted brief into a versioned workflow run, builds it in an isolated Git worktree, checks the result, publishes a preview, and can open or merge a pull request after a release decision. Factory services stay off until the server is started with `T3CODE_FACTORY=1`.
 
-<p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
-  <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
-  <a href="https://app.t3.codes">Web</a> ·
-  <a href="./docs/README.md">Docs</a> ·
-  <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
-</p>
+The command-line package is still named `t3`, and library packages still use the `@t3tools` scope. The web app title is Anduril. User guides under `docs/user/` were written for the upstream product and still describe that control plane.
 
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="T3 Code on desktop with a finished Claude thread, next to the phone app asking to approve a command from Codex" />
-  </a>
-</p>
+## Contents
 
-T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
+- [What the factory does](#what-the-factory-does)
+- [Architecture](#architecture)
+- [Repository layout](#repository-layout)
+- [Key concepts](#key-concepts)
+- [Prerequisites and setup](#prerequisites-and-setup)
+- [Environment](#environment)
+- [Running locally](#running-locally)
+- [Verifiers](#verifiers)
+- [Testing and quality gates](#testing-and-quality-gates)
+- [Configuration and deployment](#configuration-and-deployment)
+- [Current status](#current-status)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License and trademarks](#license-and-trademarks)
+- [Acknowledgements](#acknowledgements)
 
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+## What the factory does
 
-## What you get
+A factory project has an owner, a repository binding, a published workflow, and the people allowed to submit work. The usual path for a product change is:
 
-- **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
-- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
+1. **Open a request.** On the Board, **New request** opens **Plan a change** in a saved chat and does not send a provider message by itself. The request id is the chat's thread id.
+2. **Ideate.** The ideation session moves through `discuss`, `feasibility`, `plan`, `draft`, `spec_review`, `revise`, and `ready_for_build`. Questions are for the product owner or for an engineer. A short path is available only when the session offers one. Screenshot marks can be attached to a reviewed build.
+3. **Answer, or let a mode answer.** **YEET** fills open product questions that already have a recommended answer. Only the ideation session owner can turn YEET on or off. **YOLO** fills engineer questions (using the recommendation, or a recorded fallback when the question is not a setup question), routine product questions, and, after an hour, owner-decides product questions that have a recommendation. YOLO also accepts open engineer notes, and after five minutes in `revise` it can accept the revised draft. Visible-text and `edit-*` questions are left for a person. Turning a mode off leaves the "built in YOLO" or "built in YEET" mark in place once a build stage has recorded it. Neither mode approves a release, skips a verifier, or merges a pull request.
+4. **Queue the work.** **Queue this work** submits the frozen brief through manual intake (`factory.intake.manual`). The same unchanged submission keeps the same work item. Sentry, Bugsnag, and other intake plugins can open work items without that chat. The outbox starts the project's published intake workflow. The reserved default is `factory.intake.triage`: a build step and an owner release gate.
+5. **Run the workflow.** The SQL interpreter (`FactoryWorkflowInterpreter`) executes the published graph on one coordinator. Builder and reviewer steps run on a leased Git worktree through `ProviderMeteredDispatcher`. Live provider turns stay disabled until `T3CODE_FACTORY_EXECUTION_ENABLED=1`. Usage is metered against project budgets. A person can steer a running request; a material steer advances the intent revision and invalidates evidence for the old revision.
+6. **Verify.** When verifiers are enabled, each platform plugin checks the candidate at the reviewed commit against the frozen criteria and stores artifacts and a verdict. A candidate without matching proof cannot be approved for delivery.
+7. **Preview.** A verified web build can be staged for an HTTP preview. Device installs go through the EAS preview transport and, when a link is issued, `GET /api/factory/mobile-install/<token>`. The iOS and Android verifier plugins do not use EAS credentials.
+8. **Deliver.** A person who meets the release gate (`gate_approver` or stronger, on the workflow's `review` / `release` gate) approves the candidate. `GitHubPrDeliveryService` can open the pull request, wait for review and CI, and squash-merge. Repeating the same delivery returns the existing result. **Revert** is a separate checked operation: a stale merge is refused, and a conflicting tree is parked as `conflict_parked`.
 
-## Install
+The Board, Team, Designer, Needs you, and run inspector are the web surfaces for that loop. See [team setup](docs/factory/team-setup.md) and [visual workflows](docs/factory/visual-workflows.md).
 
-### Desktop app
+## Architecture
 
-[Download T3 Code](https://t3.codes/download) for macOS, Windows, or Linux. You can also use a package manager:
+Clients share `@t3tools/client-runtime` and the wire contracts in `@t3tools/contracts`. They connect to one `t3` server over HTTP and WebSocket. The server runs provider CLIs as the OS user it is started as. Factory services are Effect layers in that same process, gated by `T3CODE_FACTORY`. SQLite (`statev2.sqlite`) is the default store for membership, interpreter checkpoints, leases, and the accounting ledger. PostgreSQL, NATS, Redis, and an object store are optional and do not replace the coordinator.
 
-| Platform       | Command                                                              |
-| -------------- | -------------------------------------------------------------------- |
-| macOS          | `brew install --cask t3-code`                                        |
-| Windows        | `winget install T3Tools.T3Code` or `scoop install extras/t3code`     |
-| Arch Linux     | `yay -S t3code-bin`                                                  |
-| Nix            | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`         |
-| Debian, Ubuntu | `.deb` from [Releases](https://github.com/pingdotgg/t3code/releases) |
+```mermaid
+flowchart TB
+  subgraph clients [Clients]
+    web["apps/web"]
+    desktop["apps/desktop"]
+    mobile["apps/mobile"]
+    nitro["apps/mobile-nitro"]
+  end
 
-### Command line
+  contracts["packages/contracts"]
+  clientRuntime["packages/client-runtime"]
 
-This installs the `t3` command. Run `t3` to start the server and open the web app.
+  subgraph server [apps/server]
+    orch["Orchestrator and provider sessions"]
+    factory["Factory services when T3CODE_FACTORY=1"]
+  end
 
-```bash
-curl -fsSL https://t3.codes/install.sh | sh
+  subgraph plane [Factory on the coordinator]
+    intake["Intake, inbox, ideation"]
+    workflows["Authoring and SQL interpreter"]
+    execution["Execution, worktrees, leases"]
+    verify["Verifiers and evidence"]
+    preview["Web and EAS preview"]
+    delivery["Pull request delivery and revert"]
+  end
+
+  providers["Provider CLIs"]
+  git["Git worktrees and GitHub"]
+  optional["Optional Postgres, NATS, Redis, object store, SFU"]
+
+  web --> orch
+  desktop --> orch
+  mobile --> orch
+  nitro --> orch
+  web --- clientRuntime
+  mobile --- clientRuntime
+  nitro --- clientRuntime
+  clientRuntime --- contracts
+  orch --- contracts
+  orch --> factory
+  factory --> intake --> workflows --> execution --> verify --> preview --> delivery
+  execution --> providers
+  execution --> git
+  delivery --> git
+  factory -.-> optional
 ```
 
-On Windows, in PowerShell:
+The interpreter is the workflow runtime for this release. A second coordinator does not take over a live run. Optional queue, event, and snapshot services are described in [Operating the distributed Factory](docs/factory/distributed-architecture.md) and [the workflow runtime decision](docs/factory/workflow-runtime-decision.md).
+
+Control-plane providers with adapters in this repo include Claude Code, Codex, Cursor, OpenCode, Grok, Antigravity, Kiro, Pi, Muse Code, fx, and ACP agents. The factory qualification matrix names Claude Code, Codex, Grok Build, Muse Code, and Gemini. See [Providers](docs/internals/03_providers.md).
+
+## Repository layout
+
+| Path                                                           | What it is                                                                                                                        |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/server`                                                  | The `t3` server and CLI. Factory implementation is `apps/server/src/factory`. Default listen port is `3773` (`DEFAULT_PORT`).     |
+| `apps/web`                                                     | Vite React client. Factory UI is `apps/web/src/factory`. The document title is Anduril.                                           |
+| `apps/desktop`                                                 | Electron shell around the web app and the server runner.                                                                          |
+| `apps/mobile`                                                  | Expo React Native client, branded Anduril, Anduril Dev, and Anduril Preview.                                                      |
+| `apps/mobile-nitro`                                            | Trial Nitro UI port of the mobile client. Its own README still titles the trial as T3 Code on Nitro UI.                           |
+| `apps/marketing`                                               | Astro marketing site.                                                                                                             |
+| `apps/docs`                                                    | Blume docs package (`@t3tools/docs`) consumed by marketing.                                                                       |
+| `packages/contracts`                                           | Effect Schema wire contracts, including factory RPC.                                                                              |
+| `packages/client-runtime`                                      | Connection and domain state shared by web and mobile.                                                                             |
+| `packages/shared`                                              | Shared runtime helpers, including factory submission and activity helpers.                                                        |
+| `packages/factory-intake-sdk`                                  | Contract for an intake plugin that lives outside the server.                                                                      |
+| `packages/provider-*`, `effect-acp`, `effect-codex-app-server` | Provider adapters.                                                                                                                |
+| `packages/source-control-*`                                    | Git hosting adapters (GitHub, GitLab, Bitbucket, Azure DevOps, Forgejo, GitCafe, Cursor Origin, TanStack Source).                 |
+| `packages/secret-provider-*`                                   | Secret provider adapters, including 1Password.                                                                                    |
+| `packages/issue-tracker-*`                                     | Linear and Jira.                                                                                                                  |
+| `packages/ssh`, `packages/tailscale`                           | SSH askpass helper and Tailscale status.                                                                                          |
+| `docs/`                                                        | User guides, internals, operations, and [factory docs](docs/factory/README.md).                                                   |
+| `infra/factory`                                                | Optional Docker Compose stack: PostgreSQL, NATS, Redis, SeaweedFS, OpenTelemetry, Grafana, and an optional MediaMTX profile.      |
+| `infra/relay`                                                  | T3 Connect relay deployment.                                                                                                      |
+| `scripts/factory`                                              | Operator scripts: B2 installer, worker enrollment, distributed worker, drills, and qualification harnesses.                       |
+| `evals/`                                                       | Paid-model evals for agent-facing text. CI runs graders and typecheck only.                                                       |
+| `examples/factory-intake-sample-plugin`                        | Sample intake plugin that imports only `@t3tools/factory-intake-sdk`.                                                             |
+| `deploy/factory`                                               | Solo and team bills of materials, plus branding and upstream-license rules.                                                       |
+| `native/`                                                      | Rust and C helpers for the control plane: resource monitor, Ghostty terminal, browser secret, Linux window capture, Apple speech. |
+| `.repos/`                                                      | Vendored read-only references. Do not edit or import them.                                                                        |
+
+### Factory modules on the server
+
+`apps/server/src/factory` is the factory. The web tree under `apps/web/src/factory` mirrors the same domains for the Board, Designer, inbox, steering composer, and settings.
+
+| Directory                                 | Role                                                                        |
+| ----------------------------------------- | --------------------------------------------------------------------------- |
+| `intake`                                  | Work items, manual push, webhooks, pollers.                                 |
+| `ideation`                                | PM sessions, bundled recipes, YOLO and YEET.                                |
+| `inbox`                                   | Needs-you projection and digests.                                           |
+| `authoring`                               | Workflow drafts, validation, dry run, publish, rollback.                    |
+| `workflows`                               | Child calls, composition, pilot workflow definitions.                       |
+| `interpreter`                             | SQL-backed graph interpreter and control flow.                              |
+| `execution`                               | Provider dispatch, worktrees, PR delivery, revert, acceptance suites.       |
+| `steering`                                | Mid-run send, stop, escalate, drain, and freeze.                            |
+| `verification`, `b2`, `plugins/verifiers` | Verifier pipeline and the web, iOS, and Android plugins.                    |
+| `evidence`                                | Artifacts, verdicts, decisions, and proof checks.                           |
+| `preview`                                 | Web staging and EAS preview transports.                                     |
+| `mobileDelivery`                          | Install-link HTTP route and mobile artifacts.                               |
+| `fleet`, `c1`                             | Worker registry, slots, leases, and fences.                                 |
+| `distributed`                             | PostgreSQL queue cutover and remote checks, reviews, and builders.          |
+| `roles`, `org`, `identity`                | Project roles, invitations, budgets, credential vault, OIDC member mapping. |
+| `c2`, `d`                                 | Intake-triage runtime and declarative workflow runtime wiring.              |
+| `collaboration`, `liveViewing`            | Presence, handoffs, and optional screen sharing.                            |
+| `notifications`, `ops`, `e`               | Alert targets, health, audit export, backup, and retention.                 |
+| `sources`, `connector`, `errorwatch`      | Source ingestion, connector hooks, and post-release error watch.            |
+| `features`, `f`, `memory`, `improvement`  | Multi-ticket features, memory, and the improvement loop.                    |
+| `concurrency`, `builder`                  | Overlap admission and builder session provenance.                           |
+
+`FactoryCoordinator` records the per-request event sequence. `FactoryIngestor` maps orchestration events into that log when the factory is on. Both are wired from `apps/server/src/orchestration-v2/runtimeLayer.ts`.
+
+## Key concepts
+
+| Term                     | Meaning in this repo                                                                                              |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Request                  | The PM's thread. `FactoryRequestId` is a thread id.                                                               |
+| Work item                | The intake record created by a manual push or a plugin.                                                           |
+| Intent revision          | Counter on the request. It advances on a material steer. Delivery and evidence are bound to it.                   |
+| Run, step, attempt, turn | One workflow run, one graph node, one assignment of that node, and one provider turn inside the attempt.          |
+| Workflow                 | A versioned graph (`WorkflowDefinitionV1`). Publish records a digest. Runs pin the version they started with.     |
+| Dry run                  | Simulation of a draft. It does not start a provider. Publish requires a successful dry run of the saved revision. |
+| Candidate                | The commit, build id, and criteria a verifier and a release decision are about.                                   |
+| Evidence                 | Artifacts and verdicts for that candidate. Missing bytes block delivery even if a job was marked verified.        |
+| Steering                 | A person's message into a live run: send, confirm, withdraw, clarify, stop, escalate.                             |
+| Drain and freeze         | Factory control modes. A chat created while the factory is stopped cannot be queued.                              |
+| Lease and fence          | A worker's claim on a step. A stale fence is rejected after reassignment.                                         |
+| Fleet                    | Enrolled workers plus the in-process local coordinator worker. Slot pools are `interactive` or `headless`.        |
+| Needs you                | Inbox of blocked and review items.                                                                                |
+| Release gate             | The `review` node, gate id `release`. The minimum role is `gate_approver`.                                        |
+| Preview                  | A verified web build served for review, or an EAS build or update for a device.                                   |
+
+Project roles, from weaker to stronger: `pm`, `developer`, `workflow_admin`, `operator`, `gate_approver`, `owner`. A higher role is not a substitute for a missing action grant. Submission is a separate choice on the PM, or the `manage_intake` action.
+
+## Prerequisites and setup
+
+The development runbook is [docs/operations/00_development.md](docs/operations/00_development.md). Versions the factory bills of materials require:
+
+| Tool    | Version in this repo                                               |
+| ------- | ------------------------------------------------------------------ |
+| Node.js | `26.13.1` (`engines.node` in the root `package.json`)              |
+| pnpm    | `12.14.0` (`packageManager`), provided by Vite+ (`vp`)             |
+| Git     | `>= 2.45` for isolated worktrees, per `deploy/factory/BOM-solo.md` |
+| SQLite  | Bundled with that Node through `node:sqlite`                       |
+
+`infra/factory/README.md` says its Compose helper runs on Node 24 or newer. The application itself is pinned to Node `26.13.1`.
+
+Install Vite+, which supplies `vp` and the pinned Node, then install the workspace:
+
+```sh
+curl -fsSL https://vite.plus | bash
+# Windows PowerShell: irm https://vite.plus/ps1 | iex
+vp i
+```
+
+On Windows, clone with long paths so `.repos/` checks out:
 
 ```powershell
-irm https://t3.codes/install.ps1 | iex
+git clone -c core.longpaths=true <this-repo-url>
 ```
 
-To try it once without an install, run `npx t3@latest`.
+Optional tools, depending on what you run:
 
-### Phone
+- **Rust** (stable) for `native/resource-monitor`. Dev starts without process telemetry if Cargo is missing.
+- **Playwright Chromium** (`playwright-core` `1.64.1`, already a server dependency) for the web verifier.
+- **Docker Compose** for [infra/factory](infra/factory/README.md).
+- **Xcode 16+** on macOS, `xcrun simctl`, and a WebDriverAgent (or another configured accessibility bridge) for the iOS verifier. The production preset must name a simulator UDID.
+- **Android SDK platform-tools** and a booted emulator whose serial is in the preset, for the Android verifier. `adb` is the driver that can read the screen.
+- **EAS CLI** and `EXPO_TOKEN` only for device preview builds. Verifier child processes do not receive that token.
 
-Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code). Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
+A factory host that runs headed browsers or simulators needs an interactive desktop session. The solo bill of materials calls for macOS 15+ or Ubuntu 24.04 / Debian 12, 4 vCPU, 8 GB RAM, and 40 GB free. Those figures are the BOM's baseline, not a measurement from this checkout.
 
-### Sign in to an agent
+## Environment
 
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
+Copy what you need into a gitignored `.env` at the repo root. `.env.example` is for T3 Connect and mobile traces. It is not a factory configuration, and it says not to put server secrets in that file.
 
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
+### Control plane (from `.env.example`)
 
-## "Wait, what are you selling me?"
+These are the public Connect identifiers baked into upstream release builds. Remove them to build with cloud features disabled.
 
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
+| Variable                                                                                                | Role                                                                          |
+| ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `T3CODE_CLERK_PUBLISHABLE_KEY`                                                                          | Clerk publishable key.                                                        |
+| `T3CODE_CLERK_JWT_TEMPLATE`                                                                             | Clerk JWT template name (`t3-relay` in the example).                          |
+| `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID`                                                                      | CLI OAuth client id.                                                          |
+| `T3CODE_RELAY_URL`                                                                                      | Relay origin (`https://relay.t3.codes` in the example).                       |
+| `T3CODE_HOSTED_APP_URL`                                                                                 | Optional hosted app origin for CLI OAuth. Defaults to `https://app.t3.codes`. |
+| `T3CODE_APPLE_TEAM_ID`, `T3CODE_MACOS_PROVISIONING_PROFILE`, `T3CODE_CLERK_PASSKEY_RP_DOMAINS`          | Optional signed macOS passkey builds.                                         |
+| `T3CODE_MOBILE_OTLP_TRACES_URL`, `T3CODE_MOBILE_OTLP_TRACES_DATASET`, `T3CODE_MOBILE_OTLP_TRACES_TOKEN` | Optional public mobile trace export.                                          |
 
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork the source code and build the tool that you want, under your own name and branding.
+Dev-only, from the [development runbook](docs/operations/00_development.md):
+
+| Variable                                    | Role                                                                                |
+| ------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `T3CODE_DEV_AUTH_TOKEN`                     | Reusable dev pairing secret. Desktop and non-dev servers ignore it.                 |
+| `T3CODE_HOME`                               | State directory override. A linked worktree uses `<worktree>/.t3/userdata` instead. |
+| `T3CODE_PORT_OFFSET`, `T3CODE_DEV_INSTANCE` | Dev port selection.                                                                 |
+| `T3CODE_DEV_SEED`                           | Set to `0` to skip seeding a worktree database.                                     |
+
+Do not set `VITE_HTTP_URL` or `VITE_WS_URL` in dev. Vite proxies `/api`, `/ws`, `/oauth`, and `/.well-known`. Setting those variables bakes a localhost origin into the bundle.
+
+Never point a dev server at `~/.t3/userdata`. That directory is a live install database. Plain clones use `~/.t3/dev`.
+
+### Factory switches
+
+| Variable                                                                                                                      | Role                                                                                                                                                                                                                      |
+| ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `T3CODE_FACTORY`                                                                                                              | Master switch. Off unless set. `T3CODE_FACTORY=1` enables factory services.                                                                                                                                               |
+| `T3CODE_FACTORY_EXECUTION_ENABLED`                                                                                            | `=1` allows live metered provider turns. Otherwise dispatch fails closed.                                                                                                                                                 |
+| `T3CODE_FACTORY_VERIFIERS_ENABLED`                                                                                            | `=1` turns on the verification pipeline.                                                                                                                                                                                  |
+| `T3CODE_FACTORY_WEB_VERIFIER`                                                                                                 | Web runs when verifiers are on, unless this is `0`.                                                                                                                                                                       |
+| `T3CODE_FACTORY_IOS_VERIFIER`                                                                                                 | `=1` required for the iOS runner.                                                                                                                                                                                         |
+| `T3CODE_FACTORY_ANDROID_VERIFIER`                                                                                             | `=1` required for the Android runner.                                                                                                                                                                                     |
+| `T3CODE_FACTORY_WEB_PREVIEW_DIR`                                                                                              | Directory for staged verified web builds.                                                                                                                                                                                 |
+| `T3CODE_FACTORY_EAS_PROJECT_ID`, `T3CODE_FACTORY_EAS_PROJECT_DIR`, `T3CODE_FACTORY_EAS_CHANNEL`, `T3CODE_FACTORY_EAS_PROFILE` | EAS preview project, directory, channel, and profile.                                                                                                                                                                     |
+| `EXPO_TOKEN`                                                                                                                  | Token for the EAS transport. Stripped from verifier child environments.                                                                                                                                                   |
+| `T3CODE_FACTORY_INITIAL_OWNER_SUBJECT`                                                                                        | Pre-assign the first owner. A shared subject such as `administrative-bootstrap` is refused.                                                                                                                               |
+| `T3CODE_FACTORY_MEMBER_PROVIDERS`                                                                                             | JSON array pinning a provider instance to a project, actor, and provider family. Empty or malformed JSON denies metered dispatch.                                                                                         |
+| `T3CODE_FACTORY_NOTIFICATION_TARGETS_JSON`                                                                                    | JSON array of server-managed notification destinations.                                                                                                                                                                   |
+| `T3CODE_FACTORY_OIDC`                                                                                                         | JSON OIDC client: issuer, client id, endpoints, redirect URI, JWKS, and `members` mapping subject to factory actor. The team BOM's `FACTORY_OIDC_*` names are a different prefix and are not what `MemberIdentity` reads. |
+| `T3CODE_FACTORY_QUEUE_POSTGRES_URL`                                                                                           | Dedicated PostgreSQL URL for the job queue. Cutover is one way. See the distributed architecture doc before setting it.                                                                                                   |
+| `T3CODE_FACTORY_NATS_URL`, `T3CODE_FACTORY_NATS_TOKEN`                                                                        | Optional JetStream for `factory.jobs.*`.                                                                                                                                                                                  |
+| `T3CODE_FACTORY_REDIS_URL`                                                                                                    | Optional presence cache. Membership stays in SQLite.                                                                                                                                                                      |
+| `T3CODE_FACTORY_SNAPSHOT_S3`                                                                                                  | JSON for a private S3-compatible snapshot bucket.                                                                                                                                                                         |
+| `T3CODE_FACTORY_WORKSPACE_CLEANUP`                                                                                            | `=1` removes finished clean worktrees.                                                                                                                                                                                    |
+| `T3CODE_FACTORY_WORKSPACE_CLEANUP_GRACE_HOURS`                                                                                | Hours before that cleanup. Default 24.                                                                                                                                                                                    |
+| `T3CODE_FACTORY_REMOTE_CHECKS`                                                                                                | JSON routes for pinned remote check scripts.                                                                                                                                                                              |
+| `FACTORY_WORKER_SIGNING_SECRET`                                                                                               | Optional HMAC for worker enrollment. Otherwise the coordinator keeps a key in its state directory.                                                                                                                        |
+| `FACTORY_WORKER_MANIFEST`                                                                                                     | Path to a preconfigured worker manifest.                                                                                                                                                                                  |
+| `FACTORY_LIVE_SFU_URL`, `FACTORY_LIVE_SFU_TOKEN`                                                                              | Optional WHIP/WHEP screen-sharing signaling.                                                                                                                                                                              |
+| `T3_FACTORY_STATE_DIR`                                                                                                        | Coordinator state root override.                                                                                                                                                                                          |
+| `T3_FACTORY_VAULT_MASTER_KEY_HEX`                                                                                             | 64 hex characters for the file credential vault.                                                                                                                                                                          |
+| `T3_FACTORY_AUDIT_HMAC_KEY`                                                                                                   | HMAC key for the audit hash chain.                                                                                                                                                                                        |
+| `T3_FACTORY_CREDENTIAL_FINGERPRINT_KEY`                                                                                       | HMAC key for credential fingerprints.                                                                                                                                                                                     |
+| `T3_FACTORY_SECRETS_DIR`                                                                                                      | Required before `file:` secret references are accepted.                                                                                                                                                                   |
+
+`infra/factory` can write `.state/app.env` with the queue, NATS, Redis, S3, and metrics settings. Load that file only when you intend the PostgreSQL cutover. The Compose README explains the backup and one-way consequences.
+
+## Running locally
+
+### Server and web
+
+From the repository root, after `vp i`:
+
+```sh
+vp run dev
+```
+
+That starts the server and the web app together. The dev runner binds the server at `13773` and the web app at `5733` on loopback, and shifts both if those ports are taken. Read the actual ports and the pairing URL from the `[dev-runner]` lines. A new browser has to open that pairing URL. The bare origin does not authenticate it.
+
+Other entry points:
+
+```sh
+vp run dev:server
+vp run dev:web
+vp run dev:desktop
+vp run dev:marketing
+vp run dev --share
+```
+
+`vp run dev --share` exposes the web port over Tailscale and prints a pairing URL. Root `npm run dev` calls the same dev runner.
+
+First-time factory, in the same shell as the dev server:
+
+```sh
+export T3CODE_FACTORY=1
+export T3CODE_FACTORY_EXECUTION_ENABLED=1
+export T3CODE_FACTORY_VERIFIERS_ENABLED=1
+vp run dev
+```
+
+Add `T3CODE_FACTORY_IOS_VERIFIER=1` or `T3CODE_FACTORY_ANDROID_VERIFIER=1` only on a host that can actually run that verifier. Open the printed pairing URL, then **Open Factory workspace**. On a server with no members and no pre-assigned owner, the browser that opened the startup link can **Become the first owner of this project** once. After that, owners invite people from **Team**. The steps are in [team setup](docs/factory/team-setup.md).
+
+`Replay (dev)` is registered by `vp run dev` so a thread can stream a recorded transcript without a paid model. Factory execution still needs a real provider when you want a live builder turn.
+
+### Desktop, mobile, and the Nitro trial
+
+Desktop development is `vp run dev:desktop`. Unsigned installers are `vp run dist:desktop:dmg`, `vp run dist:desktop:linux`, and `vp run dist:desktop:win`, with prerequisites in the [development runbook](docs/operations/00_development.md#desktop-artifacts).
+
+For the Expo app, from a booted simulator or a connected device, the mobile README says:
+
+```sh
+vp run mobile:install ios [simulator-udid]
+# or: vp run mobile:install android [emulator-or-phone-serial]
+vp run dev:client
+```
+
+Details, variants, and why Expo Go is not supported: [apps/mobile/README.md](apps/mobile/README.md). The Nitro trial's build and run steps are in [apps/mobile-nitro/README.md](apps/mobile-nitro/README.md).
+
+### Optional Compose stack
+
+From `infra/factory`, on one trusted Linux or macOS host:
+
+```sh
+node verify.mjs
+node bootstrap.mjs
+docker compose up -d
+docker compose ps -a
+```
+
+Expect healthy PostgreSQL, Redis, and NATS, and a finished `init-stream` reporting `FACTORY_JOBS is ready`. Host ports are loopback only:
+
+| Port  | Service                                 |
+| ----- | --------------------------------------- |
+| 15432 | PostgreSQL, role `factory_queue`        |
+| 14222 | NATS JetStream                          |
+| 16379 | Redis presence cache                    |
+| 19000 | SeaweedFS S3 bucket `factory-artifacts` |
+| 14318 | OTLP HTTP metrics                       |
+| 13000 | Grafana, dashboard **Factory queue**    |
+
+`docker compose --profile sfu up -d` adds same-host screen sharing on `127.0.0.1:18889`. Do not publish these ports. The stack is one instance of each service and has no replicated failover. Full steps: [infra/factory/README.md](infra/factory/README.md).
+
+## Verifiers
+
+Plugins live in `apps/server/src/factory/plugins/verifiers`. A project owner binds a preset in the Board. The server flags above have to be on as well. Enabling the server flag does not configure a project, and enabling a project preset does nothing while the server flag is off.
+
+Verifier child processes keep a small environment (`PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, `TZ`, `NODE_ENV`, `TERM`). Publication tokens, including `EXPO_TOKEN`, are removed. Mobile builds may also see `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `JAVA_HOME`, and `DEVELOPER_DIR`.
+
+### Web (`factory.verifier.web`, 1.0.0)
+
+Capabilities: `browser.chromium`, `evidence.write`. The runner checks the git revision and a content-addressed build id, serves the candidate output on `127.0.0.1` with an ephemeral port, and drives the page. The production driver is Playwright Chromium. Preset fields include `buildCommand`, `previewCommand`, and `targetUrl`. Reference preset: [docs/factory/b2/presets/react-web-vite.preset.json](docs/factory/b2/presets/react-web-vite.preset.json).
+
+Board setup looks for a root `package.json` build script or a root `build.mjs`. With a `package-lock.json`, the suggested command installs locked dependencies before building. Linux workers use Chromium under a display such as Xvfb ([docs/factory/c1/linux-web-worker.md](docs/factory/c1/linux-web-worker.md)). A Windows browser worker is documented in [docs/factory/e/platforms/windows-worker.md](docs/factory/e/platforms/windows-worker.md). The compatibility matrix still marks Windows untested.
+
+### iOS (`factory.verifier.ios`, 1.1.0)
+
+Capabilities: `ios.simulator`, `evidence.write`. This plugin builds a local simulator `.app` at the pinned commit. It does not hold EAS or publication credentials. The preset requires a bundle id, link schemes, and, for a production binding, `simulatorUdid`. The driver is `xcrun simctl` (`boot`, `install`, `launch`, screenshot). Inspecting the UI needs an accessibility bridge: WebDriverAgent on `127.0.0.1` at the preset's `wdaPort`, or a configured `agent-device` or `ax_cli` path. The Board's mobile verifier form asks for the UDID. `wdaPort` stays in the preset JSON. Reference preset: [docs/factory/b2/presets/expo-ios-blank.preset.json](docs/factory/b2/presets/expo-ios-blank.preset.json).
+
+### Android (`factory.verifier.android`, 1.1.0)
+
+Capabilities: `android.emulator`, `evidence.write`. The plugin checks an APK digest (`android-apk-build:<24 hex chars>`), installs on the preset's emulator serial, and reads the UI with `adb` (`dumpsys`, `screencap`, UIAutomator, `KEYCODE_BACK`). The preset must name `emulatorSerial` or `deviceId`. There is no default device.
+
+The preset may say `emulatorDriver: "agent_device"`. The adb driver then refuses the session, because that driver cannot read the screen yet, and tells you to use `adb`. `agent-device` `0.21.41` is a `scripts` dependency and is named in the team BOM. It is not a working Android screen reader in `AndroidEmulatorDriver`. Guide: [docs/factory/e/platforms/android-verifier.md](docs/factory/e/platforms/android-verifier.md). That guide's external gate for a real booted emulator is still `PENDING_EXTERNAL`.
+
+iOS verdicts do not satisfy Android criteria, and Android verdicts do not satisfy iOS criteria.
+
+### EAS previews
+
+`LiveEasPreviewTransport` runs the `eas` CLI for device or update previews. Configure `T3CODE_FACTORY_EAS_PROJECT_ID`, `T3CODE_FACTORY_EAS_PROJECT_DIR`, and optionally the channel and profile. `EXPO_TOKEN` is read for that outbound call. A profile used for device builds needs `developmentClient: true` and `distribution: "internal"`. For `apps/mobile`, the transport's error text names `preview:dev` as a profile that meets that shape. Simulator `.app` verification and EAS device preview are different paths.
+
+## Testing and quality gates
+
+Day-to-day tasks go through `vp`. There is no separate `integration` script. Factory integration coverage is the two acceptance files below, plus the unit and browser tests next to the modules.
+
+Run the focused check before pushing. It formats, lints, runs knip, checks i18n catalogs, typechecks affected packages, and runs nearby tests:
+
+```sh
+vp run check:changed
+```
+
+| Gate                           | Command                                                         |
+| ------------------------------ | --------------------------------------------------------------- |
+| Format                         | `vp fmt` or `vp fmt --check`                                    |
+| Lint                           | `vp lint`                                                       |
+| Typecheck                      | `vp run typecheck` or `vp run tc`                               |
+| Knip                           | `vp run knip`, `vp run knip:check`, or `vp run knip:production` |
+| Unit tests, one file or a list | `vp test run <files>`                                           |
+| Unit tests, whole workspace    | `vp run test`                                                   |
+| Changed-branch CI parity       | `vp run check:changed`                                          |
+| Mobile native static check     | `vp run lint:mobile`                                            |
+| i18n catalogs                  | `vp run i18n:check`                                             |
+| Web scenarios                  | `vp run scenarios:prove`                                        |
+
+`vp run test`, `vp run typecheck`, and `vp check` are the full-workspace commands. CI runs those. While iterating, prefer `vp test run` on the files you touched. Add `-t "<name>"` to filter a large file.
+
+### Execution acceptance, T1–T6
+
+`apps/server/src/factory/execution/ExecutionAcceptanceT1toT6.test.ts` is an in-process suite. It uses disposable Git repositories, file or memory SQLite, the production gateways, and a deterministic in-process web driver. Provider turns and GitHub are test doubles. It does not launch Playwright, a simulator, or an emulator.
+
+| Case                     | What it holds                                                                                                                                                    |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T1 Golden Path           | Migrations, a real worktree commit, a candidate manifest, the verifier runner, artifact finalization, an approval, and a merged PR through the delivery service. |
+| T2 Honest Failure        | With the web runner removed, the check is `executed: false` / `driver_unavailable`, and delivery is refused even if older evidence was green.                    |
+| T3 Steering Changes Work | A material steer advances `intentRevision`, invalidates old evidence, and ships the revised verified commit.                                                     |
+| T4 Restart Exactly Once  | A duplicate approval wakeup resumes once, and a crash after PR creation adopts the existing PR.                                                                  |
+| T5 Budget Cap            | A metered turn that hits the USD cap stops the next chargeable step and a competing request. Cleanup still runs.                                                 |
+| T6 Checked Revert        | Revert restores the feature paths, keeps an intervening file, and parks a conflict.                                                                              |
+| YOLO / YEET              | Auto-answers, safe-path clearance, human override, and sticky provenance in the PR body.                                                                         |
+
+A later case in the same file walks a fresh PM request through the governed dispatch path. From `apps/server` (its `test` script is `vp test run`):
+
+```sh
+pnpm test src/factory/execution/ExecutionAcceptanceT1toT6.test.ts -t "fresh PM"
+```
+
+From the repo root:
+
+```sh
+vp test run apps/server/src/factory/execution/ExecutionAcceptanceT1toT6.test.ts
+```
+
+### Public-path acceptance
+
+`apps/server/src/factory/execution/PublicPathAcceptance.test.ts` starts the real server CLI against disposable SQLite and a local Git repository, then drives factory RPC over a WebSocket. Web verification uses Playwright Chromium. GitHub is a fake `gh`. iOS uses a fake `xcrun` and an HTTP WebDriverAgent on loopback. Android uses a fake `adb`. Those mobile cases do not boot a simulator or an emulator.
+
+```sh
+vp test run apps/server/src/factory/execution/PublicPathAcceptance.test.ts
+```
+
+The cases are `it.live` (they spawn processes). Expect this file to take longer than a unit test.
+
+### Evals
+
+Evals call paid models and are not part of CI. From `evals/`, after `vp i` and the keys that eval needs in the root `.env`:
+
+```sh
+pnpm mcp-tool-use --out runs/check
+pnpm thread-titles --out runs/titles
+pnpm pr-content --out runs/pr
+pnpm voice-cleanup --out runs/voice
+pnpm test-signal --out runs/signal
+pnpm workflow-authoring --out runs/workflow
+```
+
+Start with one case. Each eval's README lists models and cost. See [evals/README.md](evals/README.md).
+
+How tests should be written: [docs/internals/15_testing.md](docs/internals/15_testing.md).
+
+## Configuration and deployment
+
+Local development and a deployed coordinator are the same server with different flags and state directories.
+
+- **Default state.** SQLite under the server's state directory. Dev clones use `~/.t3/dev`. `T3_FACTORY_STATE_DIR` overrides the factory state root.
+- **Listen address.** The server default port is `3773` on loopback. The solo BOM treats `127.0.0.1:3773` as the coordinator port and says not to bind that port on a public interface without TLS and session tokens. The dev runner uses `13773` / `5733` instead, so a dev session and a default `t3` process can run side by side.
+- **One writer.** One active coordinator owns requests, leases, and the audit log. A session lock rejects a second writer. There is no replicated failover. Restoring a coordinator means stopping the old process and starting the replacement with the same state, repository paths, secrets, and database.
+- **Queue cutover.** Set `T3CODE_FACTORY_QUEUE_POSTGRES_URL` only after a backup, on an empty dedicated database. Removing the variable later does not safely return the queue to SQLite. [infra/factory](infra/factory/README.md) is the local way to get PostgreSQL, NATS, Redis, and SeaweedFS.
+- **Identity.** Pairing is the control plane's session. Factory project membership is separate. Optional SSO is `T3CODE_FACTORY_OIDC`. The team BOM still says to terminate a proxy-style `FACTORY_OIDC_*` integration outside the server, because that prefix is not parsed.
+- **Secrets.** The file vault is `<stateDir>/factory-vault.enc.json`. Prefer `T3_FACTORY_VAULT_MASTER_KEY_HEX`. Audit HMAC and credential fingerprints have their own keys. Vault KV v2 is documented in [apps/server/src/factory/org/credentials/README.md](apps/server/src/factory/org/credentials/README.md).
+- **Workers.** Remote checks enroll with a one-time command from **Connections → Workers** and keep state under `~/.anduril-workers`. The worker script is `scripts/factory/distributed/worker.mjs`. Guide: [docs/factory/distributed-checks.md](docs/factory/distributed-checks.md).
+- **Bills of materials.** [deploy/factory/BOM-solo.md](deploy/factory/BOM-solo.md), [deploy/factory/BOM-team.md](deploy/factory/BOM-team.md), and the [clean-room install guide](docs/factory/e/deployment/clean-room-install-guide.md). The clean-room guide's `coordinator.json` is a deployment template. The variables the server reads are the ones in [Environment](#environment).
+- **Branding for a deployment.** [deploy/factory/BRANDING-AND-LICENSES.md](deploy/factory/BRANDING-AND-LICENSES.md) says to present the deployment as Software Factory, keep upstream MIT notices (`vp run licenses:sync`), and not use T3 logos as the product mark.
+
+## Current status
+
+`main` contains the factory through the mobile verification, execution, delivery, and public-path work (`67a7d0da1c`), on top of the execution-plane landing (`64628f9b9f`) and the Anduril rebrand (`1cb92601d5`). Factory code is in the tree and covered by the suites above. It is a supervised capability.
+
+The December 2026 factory docs still say to keep general unattended use off, and to treat live landing as something an owner turns on after review and rollback gates. Those docs are the qualification record, not a second source of flags. In particular:
+
+- The [claim ledger](docs/factory/baseline/freeze/rc-claim-ledger.md) leaves live external provider certification at 0 of 15 cells, and leaves milestones B2–F and live viewing `PENDING_EXTERNAL`. The [compatibility matrix](docs/factory/e/platforms/compatibility-matrix.md) records loopback results on macOS only. Linux and Windows cells are `untested`.
+- The [local web journey](docs/factory/journey-2026-12-11.md) exercised two principals, Chromium in its component tests, and a local Git landing with a substituted builder and a local PR transport. It did not establish a paired full client, a paid provider bill, remote review enforcement, a mobile install, or an independent human sign-off.
+- T1–T6 does not open a browser. The public-path file does, for web. Its iOS and Android cases use fixture `xcrun`, fixture `adb`, and a scripted WebDriverAgent. A real simulator, a real emulator, and a production WebDriverAgent have not been the acceptance target.
+- The Android guide's real-emulator gate and the Windows worker's external pack remain `PENDING_EXTERNAL`.
+- The [greenfield audit](docs/factory/greenfield-audit-2026-12-11.md) says it did not certify every line, native mobile behavior, every adapter, credential isolation, or a live deployment.
+- The workflow runtime does not fail over to another host. Remote resume covers a narrow reconciled case. Replaying a step can count node usage twice while the money ledger charges once ([workflow runtime decision](docs/factory/workflow-runtime-decision.md)).
+- `agent_device` is not a functioning Android screen reader in the current driver.
+
+Use a disposable repository and a provider account you can afford to meter before pointing the factory at anything you mean to keep.
 
 ## Documentation
 
-- [Install and first run](./docs/user/install.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Source control](./docs/user/source-control.md)
-- [Connect outside agents over MCP](./docs/user/outside-agents.md)
-- [FAQ](./docs/user/faq.md)
+| Guide                             | Start here                                                             |
+| --------------------------------- | ---------------------------------------------------------------------- |
+| Factory                           | [docs/factory/README.md](docs/factory/README.md)                       |
+| All docs                          | [docs/README.md](docs/README.md)                                       |
+| Development                       | [docs/operations/00_development.md](docs/operations/00_development.md) |
+| Architecture of the control plane | [docs/internals/01_architecture.md](docs/internals/01_architecture.md) |
+| Glossary                          | [docs/internals/00_glossary.md](docs/internals/00_glossary.md)         |
+| User guides                       | [docs/user/README.md](docs/user/README.md)                             |
 
-[All docs](./docs/README.md) has the full list.
+Factory operator entry points: [team setup](docs/factory/team-setup.md), [visual workflows](docs/factory/visual-workflows.md), [distributed architecture](docs/factory/distributed-architecture.md), [roadmap](docs/factory/roadmap-2026-12-11.md).
 
 ## Contributing
 
-We have limited review capacity. Small, focused fixes are the most likely to be merged. Features need an approved discussion first.
+[CONTRIBUTING.md](CONTRIBUTING.md) is the upstream contribution policy and still describes T3 Code. Read it before opening a pull request against that policy. This repository is the Anduril fork. Build from source with the [development runbook](docs/operations/00_development.md).
 
-- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
-- Put feature requests in [Ideas](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-- Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
-- Get help in [Discord](https://discord.gg/jn4EGJjrvv).
+## Security
 
-## License
+[SECURITY.md](SECURITY.md) describes the trust model: an environment is a server running as an OS user, pairing grants a session, and a full-scope session can do what that OS user can do. The factory does not add a sandbox around build scripts or provider turns. Report vulnerabilities the way that file says. It currently names [security@t3.codes](mailto:security@t3.codes).
 
-The source code in this repository is licensed under the [MIT License](./LICENSE).
+## License and trademarks
 
-## Trademarks and forks
+Source code in this repository is under the [MIT License](LICENSE). The copyright holder on that license is T3 Tools Inc.
 
-The MIT license applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, branding, or trade dress, including the **T3 Code** name, wordmark, logos, and application icons.
+[TRADEMARK.md](TRADEMARK.md) applies to the T3 Code name, T3 Connect, the T3 wordmark, logos, and the official `t3.codes` sites and app-store listings. Those marks are not licensed by the MIT grant. This project uses the name Anduril. It is an unofficial fork and is not affiliated with or endorsed by T3 Tools, Inc. Official T3 Code distributions remain the ones listed in TRADEMARK.md.
 
-If you fork, redistribute, or build on T3 Code's source code:
+Deployments that ship the factory should also follow [deploy/factory/BRANDING-AND-LICENSES.md](deploy/factory/BRANDING-AND-LICENSES.md): present the product as Software Factory, and retain the upstream MIT notices in the bundle.
 
-- **Use your own branding.** Replace the T3 Code name, wordmark, logos, and application icons in any public fork, redistributed build, website, package, or app store listing.
-- **Be explicitly clear that your project is unofficial.** Do not use the T3 Code name, wordmark, logo, or branding in your own projects without making it unmistakably clear that your project is unofficial and not affiliated with or endorsed by T3 Tools, Inc.
+## Acknowledgements
 
-Using our name, wordmark, logo, or branding in a way that suggests official status or affiliation is trademark infringement and unlawful. **Any project indicating or implying that it is an official version of T3 Code when it is not will be pursued to the full extent of the law.**
-
-See [TRADEMARK.md](./TRADEMARK.md) for the full trademark and branding policy.
+Anduril is built on T3 Code. Thank you to Theo and the T3 Code team for the open-source control plane this factory runs on: the Effect and SQLite server, the provider harness, the web, desktop, and mobile clients, and the worktree and review flow. The in-app thanks page is at `/thanks` in the web client. Upstream source: [github.com/pingdotgg/t3code](https://github.com/pingdotgg/t3code).
