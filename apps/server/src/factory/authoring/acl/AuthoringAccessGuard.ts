@@ -13,10 +13,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort, type ProjectRoleError } from "../../c1/ports/ProjectRolePort.ts";
-import { AuthoringAclPort, type CallerEditorAccess } from "../../d/ports/AuthoringAclPort.ts";
-import type { DRpcSession } from "../../d/ports/DGateways.ts";
-import { OrgRolePolicyPort, type OrgRolePolicyPortError } from "../../e/ports/OrgRolePolicyPort.ts";
+import { ProjectRolePort, type ProjectRoleError } from "../../roles/ProjectRolePort.ts";
+import { AuthoringAclPort, type CallerEditorAccess } from "./AuthoringAclPort.ts";
+import type { DRpcSession } from "../AuthoringGateways.ts";
+import {
+  OrgRolePolicyPort,
+  type OrgRolePolicyPortError,
+} from "../../org/policies/OrgRolePolicyPort.ts";
 import { computeStructuralDiff, findApprovalGateRegressions } from "../drafts/DraftStore.ts";
 
 type AuthoringAction = Extract<

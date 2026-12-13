@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import {
   checkYoloSafeGitDiff,

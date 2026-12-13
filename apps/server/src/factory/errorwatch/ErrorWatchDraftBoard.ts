@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ProjectRolePort, type ProjectRoleSession } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort, type ProjectRoleSession } from "../roles/ProjectRolePort.ts";
 import {
   ExecutionLedgerStore,
   type RevertOperationRecord,

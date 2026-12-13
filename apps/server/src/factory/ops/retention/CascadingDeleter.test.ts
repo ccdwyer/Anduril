@@ -27,15 +27,15 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../../../config.ts";
-import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
-import { makeFakeProjectRoleStore } from "../../c1/fakes/FakeC1Ports.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
-import { RetentionDeletionPort } from "../../e/ports/RetentionDeletionPort.ts";
+import { ArtifactStorePort } from "../../evidence/artifacts/ArtifactStorePort.ts";
+import { makeFakeProjectRoleStore } from "../../fleet/fakes/FakeFleetPorts.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { AuditLogPort } from "../audit/AuditLogPort.ts";
+import { RetentionDeletionPort } from "./RetentionDeletionPort.ts";
 import {
   makeFakeBlobStorageBackendPort,
   makeFakeDeletionHooksPort,
-} from "../../e/fakes/FakeEPorts.ts";
+} from "../fakes/FakeOpsPorts.ts";
 import * as ArtifactStore from "../../evidence/artifacts/ArtifactStore.ts";
 import { runFactoryEvidenceMigrations } from "../../evidence/EvidenceMigrations.ts";
 import { runFactorySnapshotMigrations } from "../../evidence/snapshots/SnapshotMigrations.ts";

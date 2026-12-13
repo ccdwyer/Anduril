@@ -19,10 +19,10 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import { ServerConfig } from "../../config.ts";
 import { isWithinRoot } from "../../workspace/KnownWorkspaces.ts";
 import { isFilesystemRoot } from "../../worktreesDirectory.ts";
-import type { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
-import { DEFAULT_WORKFLOW_NAME } from "../c2/ports/IntakeStorePort.ts";
-import type { WorkflowExecutionDelegate } from "../c2/ports/WorkflowStarterPort.ts";
-import { BlobStorageBackendPort } from "../e/ports/BlobStorageBackendPort.ts";
+import type { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
+import { DEFAULT_WORKFLOW_NAME } from "../intake/core/IntakeStorePort.ts";
+import type { WorkflowExecutionDelegate } from "../workflows/WorkflowStarterPort.ts";
+import { BlobStorageBackendPort } from "../ops/storage/BlobStorageBackendPort.ts";
 import { LOCAL_COORDINATOR_WORKER_ID } from "../execution/LocalCoordinatorWorker.ts";
 import {
   awaitsFirstCheck,

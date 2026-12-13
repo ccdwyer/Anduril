@@ -22,8 +22,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { WorkflowCallResult } from "../c2/ports/WorkflowCompositionPort.ts";
-import { WorkflowStarterPort } from "../c2/ports/WorkflowStarterPort.ts";
+import type { WorkflowCallResult } from "./WorkflowCompositionPort.ts";
+import { WorkflowStarterPort } from "./WorkflowStarterPort.ts";
 import { mapStarterError, stopWorkflowChild } from "./ChildWorkflowStarter.ts";
 import { makeAncestryCheck } from "./WorkflowAncestry.ts";
 import { WorkflowResourceManager } from "./WorkflowResourceManager.ts";

@@ -3,8 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import { isCurrentCandidate } from "../b2/CandidateRerun.ts";
-import { VerdictPort } from "../b2/ports/VerdictPort.ts";
+import { isCurrentCandidate } from "../verification/CandidateRerun.ts";
+import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
 import {
   ExecutionLedgerStore,
   isExecutionStopped,

@@ -16,7 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { SchedulerPortError, type RecordPlacementInput } from "../../c1/ports/SchedulerPort.ts";
+import { SchedulerPortError, type RecordPlacementInput } from "./SchedulerPort.ts";
 
 interface AffinityRow {
   readonly request_id: string;

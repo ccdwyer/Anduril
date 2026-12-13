@@ -24,12 +24,12 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../../../config.ts";
-import { ArtifactStorePort } from "../../b2/ports/ArtifactStorePort.ts";
-import { SnapshotStorePort } from "../../b2/ports/SnapshotStorePort.ts";
-import { LeaseFenceVerifierPort } from "../../c1/ports/LeaseFenceVerifierPort.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { makeFakeBlobStorageBackendPort } from "../../e/fakes/FakeEPorts.ts";
-import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts";
+import { ArtifactStorePort } from "./ArtifactStorePort.ts";
+import { SnapshotStorePort } from "../snapshots/SnapshotStorePort.ts";
+import { LeaseFenceVerifierPort } from "../../fleet/leases/LeaseFenceVerifierPort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { makeFakeBlobStorageBackendPort } from "../../ops/fakes/FakeOpsPorts.ts";
+import { BlobStorageBackendPort } from "../../ops/storage/BlobStorageBackendPort.ts";
 import { ProjectId } from "@t3tools/contracts";
 import { runFactoryEvidenceMigrations } from "../EvidenceMigrations.ts";
 import { runFactorySnapshotMigrations } from "../snapshots/SnapshotMigrations.ts";
@@ -488,29 +488,32 @@ const readsOf = (artifactId: ArtifactId, viewer: SteeringAuthorId) =>
     return [get._tag, read._tag, listed.length] as const;
   });
 
-it.effect("lets current role holders read role-derived evidence and refuses revoked members", () => {
-  const readers = new Set<string>([OWNER, MEMBER]);
-  return Effect.gen(function* () {
-    const artifact = yield* recordProof("role-derived", true);
-    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, MEMBER), [
-      "Success",
-      "Success",
-      1,
-    ]);
-    readers.add(LATE_OWNER);
-    readers.delete(MEMBER);
-    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, LATE_OWNER), [
-      "Success",
-      "Success",
-      1,
-    ]);
-    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, MEMBER), [
-      "Failure",
-      "Failure",
-      0,
-    ]);
-  }).pipe(Effect.provide(withRoles(readers)));
-});
+it.effect(
+  "lets current role holders read role-derived evidence and refuses revoked members",
+  () => {
+    const readers = new Set<string>([OWNER, MEMBER]);
+    return Effect.gen(function* () {
+      const artifact = yield* recordProof("role-derived", true);
+      assert.deepStrictEqual(yield* readsOf(artifact.artifactId, MEMBER), [
+        "Success",
+        "Success",
+        1,
+      ]);
+      readers.add(LATE_OWNER);
+      readers.delete(MEMBER);
+      assert.deepStrictEqual(yield* readsOf(artifact.artifactId, LATE_OWNER), [
+        "Success",
+        "Success",
+        1,
+      ]);
+      assert.deepStrictEqual(yield* readsOf(artifact.artifactId, MEMBER), [
+        "Failure",
+        "Failure",
+        0,
+      ]);
+    }).pipe(Effect.provide(withRoles(readers)));
+  },
+);
 
 it.effect("keeps an explicit viewer list as a restriction on top of the current role", () => {
   const readers = new Set<string>([OWNER, MEMBER, LATE_OWNER]);
@@ -521,17 +524,9 @@ it.effect("keeps an explicit viewer list as a restriction on top of the current 
       "Failure",
       0,
     ]);
-    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, OWNER), [
-      "Success",
-      "Success",
-      1,
-    ]);
+    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, OWNER), ["Success", "Success", 1]);
     readers.delete(OWNER);
-    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, OWNER), [
-      "Failure",
-      "Failure",
-      0,
-    ]);
+    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, OWNER), ["Failure", "Failure", 0]);
   }).pipe(Effect.provide(withRoles(readers)));
 });
 
@@ -543,11 +538,7 @@ it.effect("without a role check, never lets anyone read beyond the recorded view
       "Failure",
       0,
     ]);
-    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, MEMBER), [
-      "Success",
-      "Success",
-      1,
-    ]);
+    assert.deepStrictEqual(yield* readsOf(artifact.artifactId, MEMBER), ["Success", "Success", 1]);
   }).pipe(Effect.provide(testLayer)),
 );
 

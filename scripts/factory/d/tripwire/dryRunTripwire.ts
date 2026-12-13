@@ -93,7 +93,7 @@ const loadShippedModules = async (): Promise<{
     import.meta.url,
   ).href;
   const portUrl = new URL(
-    "../../../../apps/server/src/factory/d/ports/DryRunSandboxPort.ts",
+    "../../../../apps/server/src/factory/authoring/sandbox/DryRunSandboxPort.ts",
     import.meta.url,
   ).href;
   const migrationsUrl = new URL(

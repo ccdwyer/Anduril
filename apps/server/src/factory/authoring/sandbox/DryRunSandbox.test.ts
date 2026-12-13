@@ -16,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { DryRunSandboxPort } from "../../d/ports/DryRunSandboxPort.ts";
+import { DryRunSandboxPort } from "./DryRunSandboxPort.ts";
 import { runInterpreterMigrations } from "../../interpreter/InterpreterMigrations.ts";
 import * as DryRunSandbox from "./DryRunSandbox.ts";
 

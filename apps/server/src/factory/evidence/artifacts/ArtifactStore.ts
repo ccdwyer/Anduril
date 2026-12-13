@@ -31,11 +31,11 @@ import {
   ArtifactStorePort,
   type DeleteArtifactInput,
   type DeleteArtifactResult,
-} from "../../b2/ports/ArtifactStorePort.ts";
-import { LeaseFenceVerifierPort } from "../../c1/ports/LeaseFenceVerifierPort.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts";
-import { DeletionHooksPort } from "../../e/ports/RetentionDeletionPort.ts";
+} from "./ArtifactStorePort.ts";
+import { LeaseFenceVerifierPort } from "../../fleet/leases/LeaseFenceVerifierPort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { BlobStorageBackendPort } from "../../ops/storage/BlobStorageBackendPort.ts";
+import { DeletionHooksPort } from "../../ops/retention/RetentionDeletionPort.ts";
 
 const AMBIENT_ID_PREFIXES = ["snap:", "snapshot:", "ambient:"] as const;
 

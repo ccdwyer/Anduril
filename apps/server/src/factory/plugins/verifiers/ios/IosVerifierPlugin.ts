@@ -25,8 +25,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { ArtifactStorePort, type ArtifactStoreError } from "../../../b2/ports/ArtifactStorePort.ts";
-import { VerdictPort, type VerdictPortError } from "../../../b2/ports/VerdictPort.ts";
+import {
+  ArtifactStorePort,
+  type ArtifactStoreError,
+} from "../../../evidence/artifacts/ArtifactStorePort.ts";
+import { VerdictPort, type VerdictPortError } from "../../../evidence/verdicts/VerdictPort.ts";
 import { completePng } from "../../../evidence/artifacts/ReadableProof.ts";
 import { B2_TEMPLATE_REFS } from "../../../verification/templates/b2Templates.ts";
 import {

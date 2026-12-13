@@ -15,7 +15,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../../config.ts";
-import { SnapshotStorePort } from "../../b2/ports/SnapshotStorePort.ts";
+import { SnapshotStorePort } from "./SnapshotStorePort.ts";
 import { runFactorySnapshotMigrations } from "./SnapshotMigrations.ts";
 import * as SnapshotStore from "./SnapshotStore.ts";
 

@@ -19,13 +19,13 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpServerResponse } from "effect/http";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
-import { ProjectRoleError, ProjectRolePort } from "./c1/ports/ProjectRolePort.ts";
+import { ProjectRoleError, ProjectRolePort } from "./roles/ProjectRolePort.ts";
 import { collaboration } from "./collaboration/Collaboration.ts";
 import {
   BudgetEnforcementPort,
   BudgetEnforcementPortError,
-} from "./e/ports/BudgetEnforcementPort.ts";
-import { CredentialStatusPort } from "./e/ports/CredentialStatusPort.ts";
+} from "./org/budgets/BudgetEnforcementPort.ts";
+import { CredentialStatusPort } from "./org/credentials/CredentialStatusPort.ts";
 import * as FactoryAdmission from "./FactoryAdmission.ts";
 import * as FactoryCoordinator from "./FactoryCoordinator.ts";
 import {

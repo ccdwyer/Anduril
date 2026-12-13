@@ -9,7 +9,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ExecutionLedgerStore from "../execution/ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import { runFactoryMigrations } from "../FactoryMigrations.ts";
-import { IntakeStorePort } from "../c2/ports/IntakeStorePort.ts";
+import { IntakeStorePort } from "../intake/core/IntakeStorePort.ts";
 import { ExecutionRpc } from "../execution/ExecutionRpc.ts";
 import { runIntakeMigrations } from "../intake/core/IntakeMigrations.ts";
 import * as IntakeStore from "../intake/core/IntakeStore.ts";

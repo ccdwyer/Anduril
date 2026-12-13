@@ -21,7 +21,7 @@ import * as Schema from "effect/Schema";
 import {
   HarnessCapabilityPolicyPort,
   type HarnessCapabilityPolicyPortError,
-} from "../e/ports/HarnessCapabilityPolicyPort.ts";
+} from "./HarnessCapabilityPolicyPort.ts";
 import {
   validateProviderEnrollment,
   type ProviderAdapterError,

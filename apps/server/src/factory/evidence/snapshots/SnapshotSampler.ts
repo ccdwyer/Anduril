@@ -16,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import { SnapshotStorePort, type SnapshotStoreError } from "../../b2/ports/SnapshotStorePort.ts";
+import { SnapshotStorePort, type SnapshotStoreError } from "./SnapshotStorePort.ts";
 import { matchesSensitivePattern } from "./SnapshotStore.ts";
 
 export interface TargetWindowSample {

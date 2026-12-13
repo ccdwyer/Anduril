@@ -19,9 +19,9 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
-import type { ERpcSession } from "../../e/ports/EGateways.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
+import type { ERpcSession } from "../../ops/OpsGateways.ts";
 import {
   type AuthorizeOrgActionInput,
   type AuthorizeOrgActionResult,
@@ -30,7 +30,7 @@ import {
   OrgRolePolicyPort,
   OrgRolePolicyPortError,
   type SetProjectPolicyInput,
-} from "../../e/ports/OrgRolePolicyPort.ts";
+} from "./OrgRolePolicyPort.ts";
 
 const isOrgRolePolicyPortError = Schema.is(OrgRolePolicyPortError);
 const isFactoryProjectRole = Schema.is(FactoryProjectRole);

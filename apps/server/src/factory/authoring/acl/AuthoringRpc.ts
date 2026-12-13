@@ -9,13 +9,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import { AuthoringAclPort } from "../../d/ports/AuthoringAclPort.ts";
-import { DRpcGateway } from "../../d/ports/DGateways.ts";
-import { DryRunSandboxPort } from "../../d/ports/DryRunSandboxPort.ts";
-import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.ts";
-import { TrustedActionRegistryPort } from "../../d/ports/TrustedActionRegistryPort.ts";
-import { WorkflowDefinitionStorePort } from "../../d/ports/WorkflowDefinitionStorePort.ts";
-import { WorkflowValidatorPort } from "../../d/ports/WorkflowValidatorPort.ts";
+import { AuthoringAclPort } from "./AuthoringAclPort.ts";
+import { DRpcGateway } from "../AuthoringGateways.ts";
+import { DryRunSandboxPort } from "../sandbox/DryRunSandboxPort.ts";
+import { PromptTemplateStorePort } from "../templates/PromptTemplateStorePort.ts";
+import { TrustedActionRegistryPort } from "../registry/TrustedActionRegistryPort.ts";
+import { WorkflowDefinitionStorePort } from "../registry/WorkflowDefinitionStorePort.ts";
+import { WorkflowValidatorPort } from "../validator/WorkflowValidatorPort.ts";
 import { actorPermissionsFromAccess, PublishController } from "../registry/PublishController.ts";
 
 const mapAclToTemplateError = (error: FactoryAuthoringError): FactoryTemplateError =>

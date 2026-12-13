@@ -1,7 +1,7 @@
 import { canSubmitWork, permittedMemberProjects } from "../../roles/ProjectAccessGuard.ts";
 import { meetsGateRole } from "../../roles/GatePolicy.ts";
 import { isProjectRoot } from "../../roles/RequestRoot.ts";
-import { chatRequestAdmission } from "../../c2/ChatExecutionAccess.ts";
+import { chatRequestAdmission } from "../ChatExecutionAccess.ts";
 import {
   AuthOrchestrationOperateScope,
   FactoryIntakeError,
@@ -37,11 +37,11 @@ import { attachNeedsYou } from "../../inbox/NeedsYouInbox.ts";
 import { readWaitingRequestIds } from "../../inbox/NeedsYouRead.ts";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
 import { sha256Hex } from "../../authoring/registry/CanonicalSerializer.ts";
-import type { C2RpcSession } from "../../c2/ports/C2Gateways.ts";
-import { IntakeStorePort, type IntakeStoreError } from "../../c2/ports/IntakeStorePort.ts";
+import type { C2RpcSession } from "../IntakeGateways.ts";
+import { IntakeStorePort, type IntakeStoreError } from "./IntakeStorePort.ts";
 import { ManualPmPushService } from "../manual/ManualPmPushPlugin.ts";
 import { IntakePollerScheduler, type IntakePollerError } from "./IntakePollerScheduler.ts";
 

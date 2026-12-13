@@ -25,11 +25,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { WorkflowSendTaskResult } from "../c2/ports/WorkflowCompositionPort.ts";
-import {
-  WorkflowStarterPort,
-  type WorkflowRunStatusRecord,
-} from "../c2/ports/WorkflowStarterPort.ts";
+import type { WorkflowSendTaskResult } from "./WorkflowCompositionPort.ts";
+import { WorkflowStarterPort, type WorkflowRunStatusRecord } from "./WorkflowStarterPort.ts";
 import { mapStarterError, stopWorkflowChild } from "./ChildWorkflowStarter.ts";
 import {
   detachedBudgetExceededMessage as budgetExceededMessage,

@@ -17,8 +17,11 @@ import * as Layer from "effect/Layer";
 
 import * as EnvironmentAuth from "../../../auth/EnvironmentAuth.ts";
 import * as ServerHttp from "../../../http.ts";
-import { makeFakeAuthoringAcl, makeFakeWorkflowDefinitionStore } from "../../d/fakes/FakeDPorts.ts";
-import { WorkflowDefinitionStorePort } from "../../d/ports/WorkflowDefinitionStorePort.ts";
+import {
+  makeFakeAuthoringAcl,
+  makeFakeWorkflowDefinitionStore,
+} from "../fakes/FakeAuthoringPorts.ts";
+import { WorkflowDefinitionStorePort } from "../registry/WorkflowDefinitionStorePort.ts";
 import { layerWith as draftStoreLayerWith } from "../drafts/DraftStore.ts";
 import { runAuthoringMigrations } from "../registry/AuthoringMigrations.ts";
 import {

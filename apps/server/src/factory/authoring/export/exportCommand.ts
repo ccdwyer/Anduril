@@ -14,7 +14,7 @@ import {
 import {
   WorkflowDefinitionStorePort,
   type ExportCanonicalInput,
-} from "../../d/ports/WorkflowDefinitionStorePort.ts";
+} from "../registry/WorkflowDefinitionStorePort.ts";
 
 export interface WorkflowExportPayload {
   readonly workflowId: WorkflowDefId;

@@ -12,7 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { HarnessCapabilityPolicyPort } from "../e/ports/HarnessCapabilityPolicyPort.ts";
+import { HarnessCapabilityPolicyPort } from "./HarnessCapabilityPolicyPort.ts";
 import * as HarnessCapabilityPolicy from "./HarnessCapabilityPolicy.ts";
 import { runProviderQualMigrations } from "./ProviderQualMigrations.ts";
 

@@ -25,10 +25,10 @@ import {
   readMobileVerifierBindings,
 } from "../intake/manual/MobileVerifierReadiness.ts";
 import { makeProofStorageCheck, readProjectSetup } from "./ProjectReadiness.ts";
-import type { C1RpcSession } from "../c1/ports/C1Gateways.ts";
-import { ProjectRoleError } from "../c1/ports/ProjectRolePort.ts";
-import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
-import { WorkflowExecutionBridge } from "../c2/ports/WorkflowStarterPort.ts";
+import type { C1RpcSession } from "../fleet/FleetGateways.ts";
+import { ProjectRoleError } from "./ProjectRolePort.ts";
+import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
+import { WorkflowExecutionBridge } from "../workflows/WorkflowStarterPort.ts";
 import { validateRepository } from "../intake/core/RepositorySetup.ts";
 import { MembershipSession, ProjectRoleStore, roleAllowsAction } from "./ProjectRoleStore.ts";
 import { canSubmitWork, ProjectAccessGuard } from "./ProjectAccessGuard.ts";

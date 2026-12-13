@@ -20,7 +20,7 @@ import * as TestClock from "effect/testing/TestClock";
 import {
   WorkflowInterpreterPort,
   type InterpretedRunRecord,
-} from "../d/ports/WorkflowInterpreterPort.ts";
+} from "../interpreter/WorkflowInterpreterPort.ts";
 import { runInterpreterMigrations } from "../interpreter/InterpreterMigrations.ts";
 import { runWorkflowCompositionMigrations } from "../workflows/WorkflowCompositionMigrations.ts";
 import * as DurableApprovalResumeService from "./DurableApprovalResumeService.ts";

@@ -17,7 +17,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Sqlite from "../../persistence/Sqlite.ts";
-import type { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import type { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { subscribeInboxChanges } from "./InboxChanges.ts";
 

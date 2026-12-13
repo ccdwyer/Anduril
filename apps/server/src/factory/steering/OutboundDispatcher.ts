@@ -37,12 +37,12 @@ import { makeAppendSteeringEvent } from "./steeringEvents.ts";
 import {
   OutboundSenderRegistryPort,
   type RegisteredOutboundEffectHandler,
-} from "../b2/ports/OutboundSenderRegistryPort.ts";
-import { LeaseFenceVerifierPort } from "../c1/ports/LeaseFenceVerifierPort.ts";
-import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
-import { BudgetEnforcementPort } from "../e/ports/BudgetEnforcementPort.ts";
-import { CredentialStatusPort } from "../e/ports/CredentialStatusPort.ts";
-import { ReadOnlyRecoveryGuardPort } from "../e/ports/ReadOnlyRecoveryGuardPort.ts";
+} from "./OutboundSenderRegistryPort.ts";
+import { LeaseFenceVerifierPort } from "../fleet/leases/LeaseFenceVerifierPort.ts";
+import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
+import { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
+import { CredentialStatusPort } from "../org/credentials/CredentialStatusPort.ts";
+import { ReadOnlyRecoveryGuardPort } from "../ops/backup/ReadOnlyRecoveryGuardPort.ts";
 
 /** A send with no answer by then is ambiguous: it may or may not have happened. */
 export const DEFAULT_SEND_TIMEOUT_MS = 60_000;

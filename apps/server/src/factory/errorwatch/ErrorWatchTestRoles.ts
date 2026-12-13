@@ -7,7 +7,7 @@ import {
   ProjectRoleError,
   ProjectRolePort,
   type ProjectRoleSession,
-} from "../c1/ports/ProjectRolePort.ts";
+} from "../roles/ProjectRolePort.ts";
 
 /**
  * Test-only role store. A principal is found by the session object it was issued with, never by

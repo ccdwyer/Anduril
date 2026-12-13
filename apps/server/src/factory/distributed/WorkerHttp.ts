@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 
-import { WorkerRegistryPort } from "../c1/ports/WorkerRegistryPort.ts";
+import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
 import { extractBearerToken } from "../fleet/registry/WorkerAuthMiddleware.ts";
 import { getWorkerRegistryAdmin } from "../fleet/registry/WorkerRegistry.ts";
 import { queueClient } from "./QueueClient.ts";

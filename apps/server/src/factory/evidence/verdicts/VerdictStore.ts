@@ -31,8 +31,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { VerdictPort, VerdictPortError } from "../../b2/ports/VerdictPort.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { VerdictPort, VerdictPortError } from "./VerdictPort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import * as SteeringDecisions from "../../steering/SteeringDecisions.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { isAmbientSnapshotId } from "../artifacts/ArtifactStore.ts";

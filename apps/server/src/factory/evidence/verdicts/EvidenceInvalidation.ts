@@ -10,8 +10,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as SqlError from "effect/sql/SqlError";
 
-import { ArtifactStorePort, type ArtifactStoreError } from "../../b2/ports/ArtifactStorePort.ts";
-import { VerdictPort, type VerdictPortError } from "../../b2/ports/VerdictPort.ts";
+import { ArtifactStorePort, type ArtifactStoreError } from "../artifacts/ArtifactStorePort.ts";
+import { VerdictPort, type VerdictPortError } from "./VerdictPort.ts";
 import { makeRevisionsLeaveSteps } from "../../steering/revisionScope.ts";
 import * as SteeringClassification from "../../steering/SteeringClassification.ts";
 import type * as SteeringCoordinatorPort from "../../steering/SteeringCoordinatorPort.ts";

@@ -23,11 +23,14 @@ import * as Layer from "effect/Layer";
 import { vi } from "vite-plus/test";
 
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
-import { makeFakeOutboundSenderRegistry, makeFakeVerdictPort } from "../b2/fakes/FakeB2Ports.ts";
-import type { B2RpcSession } from "../b2/ports/B2Gateways.ts";
-import { OutboundSenderRegistryPort } from "../b2/ports/OutboundSenderRegistryPort.ts";
-import { VerdictPort } from "../b2/ports/VerdictPort.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import {
+  makeFakeOutboundSenderRegistry,
+  makeFakeVerdictPort,
+} from "../verification/fakes/FakeVerificationPorts.ts";
+import type { B2RpcSession } from "../verification/VerificationGateways.ts";
+import { OutboundSenderRegistryPort } from "../steering/OutboundSenderRegistryPort.ts";
+import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
 import { runRolesMigrations } from "../roles/RolesMigrations.ts";
 import * as FactoryDrainControl from "../steering/FactoryDrainControl.ts";

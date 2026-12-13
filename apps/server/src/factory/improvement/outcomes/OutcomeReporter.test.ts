@@ -17,14 +17,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeFakeOrgRolePolicyPort } from "../../e/fakes/FakeEPorts.ts";
-import { makeFakeFPorts } from "../../f/fakes/FakeFPorts.ts";
-import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
-import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
-import { FailureMiningPort } from "../../f/ports/FailureMiningPort.ts";
-import { OfflineEvalPort } from "../../f/ports/OfflineEvalPort.ts";
-import { OutcomeReportPort } from "../../f/ports/OutcomeReportPort.ts";
-import { ProposalStorePort } from "../../f/ports/ProposalStorePort.ts";
+import { makeFakeOrgRolePolicyPort } from "../../ops/fakes/FakeOpsPorts.ts";
+import { makeFakeFPorts } from "../fakes/FakeImprovementPorts.ts";
+import { CanaryVersionOverridePort } from "../canary/CanaryVersionOverridePort.ts";
+import { DataSplitPort } from "../splits/DataSplitPort.ts";
+import { FailureMiningPort } from "../mining/FailureMiningPort.ts";
+import { OfflineEvalPort } from "../evaluation/OfflineEvalPort.ts";
+import { OutcomeReportPort } from "./OutcomeReportPort.ts";
+import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 import { layer as canaryControllerLayer } from "../canary/CanaryController.ts";
 import { runEvaluationMigrations } from "../evaluation/EvaluationMigrations.ts";
 import {

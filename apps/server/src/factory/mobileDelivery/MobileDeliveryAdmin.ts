@@ -11,7 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { MobileArtifactStore } from "./MobileArtifactStore.ts";
 import { MobileDeliveryProof, MobileDeviceDirectory } from "./MobileDeliveryPorts.ts";
 import { toWireStatus } from "./MobileDeliveryRuntime.ts";

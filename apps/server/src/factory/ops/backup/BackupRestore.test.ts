@@ -16,8 +16,8 @@ import * as Layer from "effect/Layer";
 import {
   makeFakeBlobStorageBackendPort,
   makeFakeReadOnlyRecoveryGuardPort,
-} from "../../e/fakes/FakeEPorts.ts";
-import { ReadOnlyRecoveryGuardPort } from "../../e/ports/ReadOnlyRecoveryGuardPort.ts";
+} from "../fakes/FakeOpsPorts.ts";
+import { ReadOnlyRecoveryGuardPort } from "./ReadOnlyRecoveryGuardPort.ts";
 import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
 import * as Upgrade from "../upgrade/CrashSafeUpgradeRunner.ts";
 import * as Recovery from "./ReadOnlyRecoveryGuard.ts";

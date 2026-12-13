@@ -9,8 +9,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeFakePluginHost } from "../../b2/fakes/FakeB2Ports.ts";
-import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
+import { makeFakePluginHost } from "../../verification/fakes/FakeVerificationPorts.ts";
+import { PluginHostPort } from "../../plugins/host/PluginHostPort.ts";
 import { runIntakeMigrations } from "../core/IntakeMigrations.ts";
 import * as IntakePluginRegistry from "../core/IntakePluginRegistry.ts";
 import * as IntakeStore from "../core/IntakeStore.ts";

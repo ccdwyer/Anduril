@@ -19,8 +19,8 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
-import { IsolationProbePort } from "../../c1/ports/IsolationProbePort.ts";
-import { makeFakeC1Layer } from "../../c1/fakes/FakeC1Ports.ts";
+import { IsolationProbePort } from "./IsolationProbePort.ts";
+import { makeFakeC1Layer } from "../fakes/FakeFleetPorts.ts";
 import { makeWorkerAgent } from "../worker/WorkerAgent.ts";
 import {
   DEFAULT_SCRUBBED_ENV_KEYS,

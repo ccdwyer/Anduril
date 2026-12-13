@@ -2,7 +2,7 @@ import type { ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import type { ProjectRolePort, ProjectRoleSession } from "../c1/ports/ProjectRolePort.ts";
+import type { ProjectRolePort, ProjectRoleSession } from "../roles/ProjectRolePort.ts";
 import { ErrorWatchError } from "./ErrorWatchRecorder.ts";
 
 export const NOT_PROJECT_OWNER = "Only an owner of this project can see or decide its error watch.";

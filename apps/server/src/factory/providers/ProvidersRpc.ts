@@ -35,14 +35,14 @@ const encodeAuditPayloadJson = Schema.encodeSync(
 );
 
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
-import { AuditLogPort } from "../e/ports/AuditLogPort.ts";
-import type { ERpcSession } from "../e/ports/EGateways.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
+import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
+import type { ERpcSession } from "../ops/OpsGateways.ts";
 import {
   HarnessCapabilityPolicyPort,
   type HarnessCapabilityPolicyPortError,
-} from "../e/ports/HarnessCapabilityPolicyPort.ts";
-import { OrgRolePolicyPort } from "../e/ports/OrgRolePolicyPort.ts";
+} from "./HarnessCapabilityPolicyPort.ts";
+import { OrgRolePolicyPort } from "../org/policies/OrgRolePolicyPort.ts";
 
 /**
  * Milestone E (`E-2` / `E-13`) WS RPC handler for `FACTORY_PROVIDERS_WS_METHODS`

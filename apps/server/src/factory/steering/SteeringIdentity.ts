@@ -11,7 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { type AuthenticatedSession, MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import type { FactoryControlRole } from "./FactoryDrainControl.ts";
 
 /**

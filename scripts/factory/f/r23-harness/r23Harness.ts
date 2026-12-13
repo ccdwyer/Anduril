@@ -81,7 +81,7 @@ export interface R23CanaryOverrideResolution {
 }
 
 /**
- * Structural port interfaces assignable from `apps/server/src/factory/f/ports/*` services.
+ * Structural port interfaces assignable from the improvement and memory port services.
  */
 export interface R23HarnessPorts {
   readonly seedRunOutcomes?: (

@@ -13,8 +13,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { BlobStorageBackendPort } from "../../e/ports/BlobStorageBackendPort.ts";
-import { ReadOnlyRecoveryGuardPort } from "../../e/ports/ReadOnlyRecoveryGuardPort.ts";
+import { BlobStorageBackendPort } from "../storage/BlobStorageBackendPort.ts";
+import { ReadOnlyRecoveryGuardPort } from "./ReadOnlyRecoveryGuardPort.ts";
 import { hasPendingUpgradeSidecar } from "../upgrade/CrashSafeUpgradeRunner.ts";
 import {
   type BackupManifest,

@@ -3,7 +3,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { CheckpointPortError } from "../../c1/ports/CheckpointPort.ts";
+import { CheckpointPortError } from "./CheckpointPort.ts";
 
 export type SecretScanSurface =
   | "turn_summary"

@@ -32,8 +32,8 @@ import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../../../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../../../auth/SessionStore.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { OrgRolePolicyPort } from "../../e/ports/OrgRolePolicyPort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { OrgRolePolicyPort } from "../../org/policies/OrgRolePolicyPort.ts";
 import {
   LiveViewingHttpGateway,
   type LiveViewingRpcSession,

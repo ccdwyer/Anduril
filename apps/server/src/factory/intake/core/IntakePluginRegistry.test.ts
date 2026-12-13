@@ -4,9 +4,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import { makeFakePluginHost } from "../../b2/fakes/FakeB2Ports.ts";
-import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
-import { IntakePluginRegistryPort } from "../../c2/ports/IntakePluginRegistryPort.ts";
+import { makeFakePluginHost } from "../../verification/fakes/FakeVerificationPorts.ts";
+import { PluginHostPort } from "../../plugins/host/PluginHostPort.ts";
+import { IntakePluginRegistryPort } from "./IntakePluginRegistryPort.ts";
 import { layer, layerWith } from "./IntakePluginRegistry.ts";
 
 const makeValidAdapter = (name: string) =>

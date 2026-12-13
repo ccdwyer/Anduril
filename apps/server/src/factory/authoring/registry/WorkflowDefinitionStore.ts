@@ -18,7 +18,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { WorkflowDefinitionStorePort } from "../../d/ports/WorkflowDefinitionStorePort.ts";
+import { WorkflowDefinitionStorePort } from "./WorkflowDefinitionStorePort.ts";
 import { computeStructuralDiff, DraftStore } from "../drafts/DraftStore.ts";
 import {
   canonicalDefinitionSha256,

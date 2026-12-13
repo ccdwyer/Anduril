@@ -2,7 +2,7 @@ import { FactoryRequestId, type SteeringAuthorId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import type { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
+import type { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
 import type { IdeationSessionSnapshot, ScreenshotAnnotationRecord } from "./IdeationEngine.ts";
 
 type ArtifactStore = Option.Option<ArtifactStorePort["Service"]>;

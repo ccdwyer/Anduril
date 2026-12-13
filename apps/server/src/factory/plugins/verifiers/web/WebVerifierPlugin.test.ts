@@ -22,9 +22,9 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { makeFakeB2Layer } from "../../../b2/fakes/FakeB2Ports.ts";
-import { ArtifactStorePort } from "../../../b2/ports/ArtifactStorePort.ts";
-import { VerdictPort } from "../../../b2/ports/VerdictPort.ts";
+import { makeFakeB2Layer } from "../../../verification/fakes/FakeVerificationPorts.ts";
+import { ArtifactStorePort } from "../../../evidence/artifacts/ArtifactStorePort.ts";
+import { VerdictPort } from "../../../evidence/verdicts/VerdictPort.ts";
 import { B2_TEMPLATE_REFS } from "../../../verification/templates/b2Templates.ts";
 import { WEB_VERIFIER_MANIFEST } from "./manifest.ts";
 import { decodePng } from "./InkCheck.ts";

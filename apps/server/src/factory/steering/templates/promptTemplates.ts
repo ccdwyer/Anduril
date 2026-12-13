@@ -15,7 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { DecisionRetrievalPort } from "../../f/ports/DecisionRetrievalPort.ts";
+import { DecisionRetrievalPort } from "../../memory/DecisionRetrievalPort.ts";
 import { BUILDER_V1 } from "./builder.v1.ts";
 import { REFINER_V1 } from "./refiner.v1.ts";
 import { STEERING_CLASSIFIER_V1 } from "./steeringClassifier.v1.ts";

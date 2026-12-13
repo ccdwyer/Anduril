@@ -22,10 +22,10 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
-import { makeFakeB2Layer } from "../../b2/fakes/FakeB2Ports.ts";
-import { VerdictPort } from "../../b2/ports/VerdictPort.ts";
-import { makeFakeC1Layer } from "../../c1/fakes/FakeC1Ports.ts";
-import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
+import { makeFakeB2Layer } from "../../verification/fakes/FakeVerificationPorts.ts";
+import { VerdictPort } from "../../evidence/verdicts/VerdictPort.ts";
+import { makeFakeC1Layer } from "../fakes/FakeFleetPorts.ts";
+import { WorkerRegistryPort } from "../registry/WorkerRegistryPort.ts";
 import { WEB_VERIFIER_MANIFEST } from "../../plugins/verifiers/web/manifest.ts";
 import { layerFakeWebAccountProvider } from "../../plugins/verifiers/web/WebAccountProvider.ts";
 import {

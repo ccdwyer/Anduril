@@ -47,10 +47,13 @@ import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
-import * as B2Gateways from "./factory/b2/ports/B2Gateways.ts";
-import * as C1Gateways from "./factory/c1/ports/C1Gateways.ts";
-import { WorkerRegistryError, WorkerRegistryPort } from "./factory/c1/ports/WorkerRegistryPort.ts";
-import * as C2Gateways from "./factory/c2/ports/C2Gateways.ts";
+import * as B2Gateways from "./factory/verification/VerificationGateways.ts";
+import * as C1Gateways from "./factory/fleet/FleetGateways.ts";
+import {
+  WorkerRegistryError,
+  WorkerRegistryPort,
+} from "./factory/fleet/registry/WorkerRegistryPort.ts";
+import * as C2Gateways from "./factory/intake/IntakeGateways.ts";
 import * as LiveViewingGateways from "./factory/liveViewing/ports/LiveViewingGateways.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 

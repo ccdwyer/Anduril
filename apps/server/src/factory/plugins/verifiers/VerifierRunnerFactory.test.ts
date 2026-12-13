@@ -34,14 +34,17 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../../../config.ts";
 import { runMigrations } from "../../../persistence/Migrations.ts";
-import * as B2Runtime from "../../b2/B2Runtime.ts";
+import * as B2Runtime from "../../verification/VerificationRuntime.ts";
 import { FactoryCoordinator } from "../../FactoryCoordinator.ts";
-import { LeasePort } from "../../c1/ports/LeasePort.ts";
+import { LeasePort } from "../../fleet/leases/LeasePort.ts";
 import * as Ledger from "../../execution/ExecutionLedgerStore.ts";
-import { ProjectRoleError, ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { makeFakeB2Layer, makeFakeVerdictPort } from "../../b2/fakes/FakeB2Ports.ts";
-import { PluginHostPort } from "../../b2/ports/PluginHostPort.ts";
-import { VerdictPort, VerdictPortError } from "../../b2/ports/VerdictPort.ts";
+import { ProjectRoleError, ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import {
+  makeFakeB2Layer,
+  makeFakeVerdictPort,
+} from "../../verification/fakes/FakeVerificationPorts.ts";
+import { PluginHostPort } from "../host/PluginHostPort.ts";
+import { VerdictPort, VerdictPortError } from "../../evidence/verdicts/VerdictPort.ts";
 import { SteeringTemplateUses } from "../../steering/templates/SteeringTemplateUses.ts";
 import { runFactoryPluginMigrations } from "../host/PluginMigrations.ts";
 import * as PluginRegistry from "../host/PluginRegistry.ts";

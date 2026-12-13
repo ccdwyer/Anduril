@@ -7,9 +7,9 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import { makeFakePluginHost } from "../b2/fakes/FakeB2Ports.ts";
-import { PluginHostError, PluginHostPort } from "../b2/ports/PluginHostPort.ts";
-import { IntakeStorePort } from "../c2/ports/IntakeStorePort.ts";
+import { makeFakePluginHost } from "../verification/fakes/FakeVerificationPorts.ts";
+import { PluginHostError, PluginHostPort } from "../plugins/host/PluginHostPort.ts";
+import { IntakeStorePort } from "../intake/core/IntakeStorePort.ts";
 import { runFactoryMigrations } from "../FactoryMigrations.ts";
 import { runIntakeMigrations } from "../intake/core/IntakeMigrations.ts";
 import * as IntakePluginRegistry from "../intake/core/IntakePluginRegistry.ts";

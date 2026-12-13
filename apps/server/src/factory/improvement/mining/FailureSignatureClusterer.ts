@@ -21,12 +21,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { BudgetEnforcementPort } from "../../e/ports/BudgetEnforcementPort.ts";
+import { BudgetEnforcementPort } from "../../org/budgets/BudgetEnforcementPort.ts";
 import {
   type ClusterRunsResult,
   FailureMiningPort,
   type ListFailureClustersInput,
-} from "../../f/ports/FailureMiningPort.ts";
+} from "./FailureMiningPort.ts";
 
 const isImprovementError = Schema.is(FactoryImprovementError);
 

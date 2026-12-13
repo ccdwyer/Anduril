@@ -14,9 +14,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.ts";
-import { makeFakeFPorts } from "../../f/fakes/FakeFPorts.ts";
-import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
+import { PromptTemplateStorePort } from "./PromptTemplateStorePort.ts";
+import { makeFakeFPorts } from "../../improvement/fakes/FakeImprovementPorts.ts";
+import { CanaryVersionOverridePort } from "../../improvement/canary/CanaryVersionOverridePort.ts";
 import { runAuthoringMigrations } from "../registry/AuthoringMigrations.ts";
 import {
   layer as promptTemplateStoreLayer,

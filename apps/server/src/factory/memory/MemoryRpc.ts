@@ -12,15 +12,18 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
-import { ProjectRolePort, type ProjectRoleError } from "../c1/ports/ProjectRolePort.ts";
-import { OrgRolePolicyPort, type OrgRolePolicyPortError } from "../e/ports/OrgRolePolicyPort.ts";
+import { ProjectRolePort, type ProjectRoleError } from "../roles/ProjectRolePort.ts";
+import {
+  OrgRolePolicyPort,
+  type OrgRolePolicyPortError,
+} from "../org/policies/OrgRolePolicyPort.ts";
 import {
   RetentionDeletionPort,
   type RetentionDeletionPortError,
-} from "../e/ports/RetentionDeletionPort.ts";
-import { DecisionRetrievalPort } from "../f/ports/DecisionRetrievalPort.ts";
-import type { FRpcGateway, FRpcSession } from "../f/ports/FGateways.ts";
-import { MemoryDeletionSubscriberPort } from "../f/ports/MemoryDeletionSubscriberPort.ts";
+} from "../ops/retention/RetentionDeletionPort.ts";
+import { DecisionRetrievalPort } from "./DecisionRetrievalPort.ts";
+import type { FRpcGateway, FRpcSession } from "../improvement/ImprovementGateways.ts";
+import { MemoryDeletionSubscriberPort } from "./MemoryDeletionSubscriberPort.ts";
 import { canAccessRestrictedMemory } from "./DecisionMemoryStore.ts";
 
 export type MemoryRpcShape = Pick<

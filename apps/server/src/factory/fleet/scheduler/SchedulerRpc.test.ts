@@ -22,11 +22,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
-import { makeFakeProjectRoleStore, makeFakeWorkerRegistry } from "../../c1/fakes/FakeC1Ports.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { SchedulerPort } from "../../c1/ports/SchedulerPort.ts";
-import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
-import { LeasePort } from "../../c1/ports/LeasePort.ts";
+import { makeFakeProjectRoleStore, makeFakeWorkerRegistry } from "../fakes/FakeFleetPorts.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { SchedulerPort } from "./SchedulerPort.ts";
+import { WorkerRegistryPort } from "../registry/WorkerRegistryPort.ts";
+import { LeasePort } from "../leases/LeasePort.ts";
 import * as JobStore from "../../distributed/JobStore.ts";
 import { distributedMigration } from "../../distributed/Migration.ts";
 import { reviewMigration } from "../../distributed/ReviewMigration.ts";

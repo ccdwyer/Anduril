@@ -1,7 +1,7 @@
 import { type FactoryRunId, FactoryWorkflowCompError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import type { WorkflowStarterPort, WorkflowStarterError } from "../c2/ports/WorkflowStarterPort.ts";
+import type { WorkflowStarterPort, WorkflowStarterError } from "./WorkflowStarterPort.ts";
 
 export const mapStarterError = (error: WorkflowStarterError) =>
   new FactoryWorkflowCompError({

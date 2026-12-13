@@ -24,10 +24,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
 
-import type { B2RpcSession } from "../../b2/ports/B2Gateways.ts";
-import { PluginHostPort, type PluginHostError } from "../../b2/ports/PluginHostPort.ts";
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
-import { AuditLogPort } from "../../e/ports/AuditLogPort.ts";
+import type { B2RpcSession } from "../../verification/VerificationGateways.ts";
+import { PluginHostPort, type PluginHostError } from "./PluginHostPort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
+import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
 import {
   checkRepositoryScope,
   readRepositorySetup,

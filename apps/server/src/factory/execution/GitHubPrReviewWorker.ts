@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { isRequestSettled } from "../collaboration/RequestSettled.ts";
 import { ExecutionLedgerStore, type ExecutionCorrelationRecord } from "./ExecutionLedgerStore.ts";
 import { chatTargetChanged, type ExecutionRpcOptions } from "./ExecutionRpc.ts";

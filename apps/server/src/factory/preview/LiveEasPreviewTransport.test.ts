@@ -15,8 +15,8 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { makeFakeOutboundSenderRegistry } from "../b2/fakes/FakeB2Ports.ts";
-import { OutboundSenderRegistryPort } from "../b2/ports/OutboundSenderRegistryPort.ts";
+import { makeFakeOutboundSenderRegistry } from "../verification/fakes/FakeVerificationPorts.ts";
+import { OutboundSenderRegistryPort } from "../steering/OutboundSenderRegistryPort.ts";
 import {
   computeEasReadbackKey,
   EAS_SUBMIT_EFFECT_TYPE,

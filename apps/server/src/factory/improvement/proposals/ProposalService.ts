@@ -22,9 +22,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
-import { FailureMiningPort } from "../../f/ports/FailureMiningPort.ts";
-import { type CreateProposalInput, ProposalStorePort } from "../../f/ports/ProposalStorePort.ts";
+import { DataSplitPort } from "../splits/DataSplitPort.ts";
+import { FailureMiningPort } from "../mining/FailureMiningPort.ts";
+import { type CreateProposalInput, ProposalStorePort } from "./ProposalStorePort.ts";
 import { collectJsonStringLeaves, verifyProposalSanitization } from "./ProposalSanitizer.ts";
 
 const isImprovementError = Schema.is(FactoryImprovementError);

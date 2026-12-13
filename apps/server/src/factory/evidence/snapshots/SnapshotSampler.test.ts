@@ -10,7 +10,7 @@ import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../../config.ts";
-import { SnapshotStorePort } from "../../b2/ports/SnapshotStorePort.ts";
+import { SnapshotStorePort } from "./SnapshotStorePort.ts";
 import { runFactorySnapshotMigrations } from "./SnapshotMigrations.ts";
 import * as SnapshotSampler from "./SnapshotSampler.ts";
 import * as SnapshotStore from "./SnapshotStore.ts";

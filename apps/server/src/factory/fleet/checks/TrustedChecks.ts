@@ -16,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { TrustedActionRegistryPort } from "../../d/ports/TrustedActionRegistryPort.ts";
+import { TrustedActionRegistryPort } from "../../authoring/registry/TrustedActionRegistryPort.ts";
 import { queueClient } from "../../distributed/QueueClient.ts";
 import * as JobStore from "../../distributed/JobStore.ts";
 import { resolveServerProjectWorkspaceBinding } from "../../execution/ProjectWorkspaceBinding.ts";

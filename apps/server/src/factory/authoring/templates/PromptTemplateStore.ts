@@ -15,8 +15,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { PromptTemplateStorePort } from "../../d/ports/PromptTemplateStorePort.ts";
-import { CanaryVersionOverridePort } from "../../f/ports/CanaryVersionOverridePort.ts";
+import { PromptTemplateStorePort } from "./PromptTemplateStorePort.ts";
+import { CanaryVersionOverridePort } from "../../improvement/canary/CanaryVersionOverridePort.ts";
 import {
   contentHash,
   getRegisteredTemplate,

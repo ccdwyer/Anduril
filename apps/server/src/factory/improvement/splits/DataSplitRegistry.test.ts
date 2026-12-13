@@ -13,7 +13,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
+import { DataSplitPort } from "./DataSplitPort.ts";
 import { runFailureMiningMigrations } from "../mining/FailureMiningMigrations.ts";
 import {
   computeSplitManifestSha256,

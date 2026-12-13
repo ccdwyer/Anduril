@@ -16,7 +16,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ProjectRolePort } from "../../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import {
   BudgetEnforcementPort,
   BudgetEnforcementPortError,
@@ -24,7 +24,7 @@ import {
   type RecordBudgetUsageDelta,
   type RecordBudgetUsageResult,
   type SetBudgetCapInput,
-} from "../../e/ports/BudgetEnforcementPort.ts";
+} from "./BudgetEnforcementPort.ts";
 import { RunOutcomeLedger } from "./RunOutcomeLedger.ts";
 
 const isBudgetError = Schema.is(BudgetEnforcementPortError);

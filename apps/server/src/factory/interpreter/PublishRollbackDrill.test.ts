@@ -14,16 +14,19 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import { makeFakeProjectRoleStore } from "../c1/fakes/FakeC1Ports.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as WorkflowValidator from "../authoring/validator/WorkflowValidator.ts";
-import { makeFakeWorkflowComposition, makeFakeWorkflowStarter } from "../c2/fakes/FakeC2Ports.ts";
+import {
+  makeFakeWorkflowComposition,
+  makeFakeWorkflowStarter,
+} from "../intake/fakes/FakeIntakePorts.ts";
 import {
   makeFakePromptTemplateStore,
   makeFakeTrustedActionRegistry,
   makeFakeWorkflowDefinitionStore,
-} from "../d/fakes/FakeDPorts.ts";
-import { WorkflowInterpreterPort } from "../d/ports/WorkflowInterpreterPort.ts";
+} from "../authoring/fakes/FakeAuthoringPorts.ts";
+import { WorkflowInterpreterPort } from "./WorkflowInterpreterPort.ts";
 import * as SteeringDecisions from "../steering/SteeringDecisions.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import * as FakeSteeringCoordinator from "../steering/testing/FakeSteeringCoordinator.ts";

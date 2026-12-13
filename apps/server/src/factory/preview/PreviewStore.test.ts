@@ -15,7 +15,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import { PreviewStorePort } from "../b2/ports/PreviewStorePort.ts";
+import { PreviewStorePort } from "./PreviewStorePort.ts";
 import { runFactoryPreviewMigrations } from "./PreviewMigrations.ts";
 import * as PreviewStore from "./PreviewStore.ts";
 

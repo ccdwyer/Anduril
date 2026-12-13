@@ -20,8 +20,8 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { FactoryCoordinator } from "../FactoryCoordinator.ts";
-import { LeasePort } from "../c1/ports/LeasePort.ts";
-import type { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { LeasePort } from "../fleet/leases/LeasePort.ts";
+import type { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import type { PreviewPublisherService } from "./PreviewPublisherService.ts";
 

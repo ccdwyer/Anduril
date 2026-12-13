@@ -34,11 +34,11 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-import { LeaseFenceVerifierPort } from "./c1/ports/LeaseFenceVerifierPort.ts";
-import { AuditLogPort } from "./e/ports/AuditLogPort.ts";
-import { BudgetEnforcementPort } from "./e/ports/BudgetEnforcementPort.ts";
-import { CredentialStatusPort } from "./e/ports/CredentialStatusPort.ts";
-import { ReadOnlyRecoveryGuardPort } from "./e/ports/ReadOnlyRecoveryGuardPort.ts";
+import { LeaseFenceVerifierPort } from "./fleet/leases/LeaseFenceVerifierPort.ts";
+import { AuditLogPort } from "./ops/audit/AuditLogPort.ts";
+import { BudgetEnforcementPort } from "./org/budgets/BudgetEnforcementPort.ts";
+import { CredentialStatusPort } from "./org/credentials/CredentialStatusPort.ts";
+import { ReadOnlyRecoveryGuardPort } from "./ops/backup/ReadOnlyRecoveryGuardPort.ts";
 
 /**
  * The factory coordinator (B1-1): the durable owner of request, attempt, turn and emitter

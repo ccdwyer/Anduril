@@ -16,8 +16,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeFakeC1Layer } from "../../c1/fakes/FakeC1Ports.ts";
-import { WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
+import { makeFakeC1Layer } from "../fakes/FakeFleetPorts.ts";
+import { WorkerRegistryPort } from "./WorkerRegistryPort.ts";
 import { makeWorkerAgent } from "../worker/WorkerAgent.ts";
 import { runFleetMigrations } from "./FleetMigrations.ts";
 import * as WorkerRegistry from "./WorkerRegistry.ts";

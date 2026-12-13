@@ -24,12 +24,12 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as FactoryCoordinator from "../../FactoryCoordinator.ts";
 import { runFactoryMigrations } from "../../FactoryMigrations.ts";
-import { makeFakeWorkerRegistry } from "../../c1/fakes/FakeC1Ports.ts";
-import { LeasePort } from "../../c1/ports/LeasePort.ts";
-import { SchedulerPort } from "../../c1/ports/SchedulerPort.ts";
-import { type EnrollWorkerInput, WorkerRegistryPort } from "../../c1/ports/WorkerRegistryPort.ts";
-import { makeFakeHarnessCapabilityPolicyPort } from "../../e/fakes/FakeEPorts.ts";
-import { HarnessCapabilityPolicyPort } from "../../e/ports/HarnessCapabilityPolicyPort.ts";
+import { makeFakeWorkerRegistry } from "../fakes/FakeFleetPorts.ts";
+import { LeasePort } from "../leases/LeasePort.ts";
+import { SchedulerPort } from "./SchedulerPort.ts";
+import { type EnrollWorkerInput, WorkerRegistryPort } from "../registry/WorkerRegistryPort.ts";
+import { makeFakeHarnessCapabilityPolicyPort } from "../../ops/fakes/FakeOpsPorts.ts";
+import { HarnessCapabilityPolicyPort } from "../../providers/HarnessCapabilityPolicyPort.ts";
 import * as LeaseStore from "../leases/LeaseStore.ts";
 import * as WorkerRegistry from "../registry/WorkerRegistry.ts";
 import { runFleetMigrations } from "../registry/FleetMigrations.ts";

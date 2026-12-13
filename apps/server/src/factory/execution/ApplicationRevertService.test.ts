@@ -14,9 +14,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as ApplicationRevertService from "./ApplicationRevertService.ts";
-import { makeFakeReadOnlyRecoveryGuardPort } from "../e/fakes/FakeEPorts.ts";
+import { makeFakeReadOnlyRecoveryGuardPort } from "../ops/fakes/FakeOpsPorts.ts";
 import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
 import { runExecutionLedgerMigrations } from "./testkit/LedgerMigrations.ts";
 import { runFactoryPluginMigrations } from "../plugins/host/PluginMigrations.ts";

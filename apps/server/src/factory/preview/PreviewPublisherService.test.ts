@@ -33,13 +33,13 @@ import {
   makeFakeArtifactStore,
   makeFakeOutboundSenderRegistry,
   makeFakeVerdictPort,
-} from "../b2/fakes/FakeB2Ports.ts";
-import { ArtifactStorePort } from "../b2/ports/ArtifactStorePort.ts";
+} from "../verification/fakes/FakeVerificationPorts.ts";
+import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
 import { MINIMAL_PNG_BYTES } from "../plugins/verifiers/web/WebBrowserDriver.ts";
-import { OutboundSenderRegistryPort } from "../b2/ports/OutboundSenderRegistryPort.ts";
-import { VerdictPort } from "../b2/ports/VerdictPort.ts";
-import { makeFakeProjectRoleStore } from "../c1/fakes/FakeC1Ports.ts";
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { OutboundSenderRegistryPort } from "../steering/OutboundSenderRegistryPort.ts";
+import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
+import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import * as PreviewRpc from "./PreviewRpc.ts";
 import * as ExecutionLedgerStore from "../execution/ExecutionLedgerStore.ts";

@@ -24,10 +24,10 @@ import {
   makeFakeAuthoringAcl,
   makeFakeDryRunSandbox,
   makeFakeWorkflowValidator,
-} from "../../d/fakes/FakeDPorts.ts";
-import { DRpcGateway } from "../../d/ports/DGateways.ts";
-import { TrustedActionRegistryPort } from "../../d/ports/TrustedActionRegistryPort.ts";
-import { WorkflowValidatorPort } from "../../d/ports/WorkflowValidatorPort.ts";
+} from "../fakes/FakeAuthoringPorts.ts";
+import { DRpcGateway } from "../AuthoringGateways.ts";
+import { TrustedActionRegistryPort } from "../registry/TrustedActionRegistryPort.ts";
+import { WorkflowValidatorPort } from "../validator/WorkflowValidatorPort.ts";
 import { layerWith as draftStoreLayerWith } from "../drafts/DraftStore.ts";
 import { runAuthoringMigrations } from "../registry/AuthoringMigrations.ts";
 import { canonicalDefinitionSha256 } from "../registry/CanonicalSerializer.ts";

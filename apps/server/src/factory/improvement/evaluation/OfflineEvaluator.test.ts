@@ -12,10 +12,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeFakeFPorts } from "../../f/fakes/FakeFPorts.ts";
-import { DataSplitPort } from "../../f/ports/DataSplitPort.ts";
-import { OfflineEvalPort } from "../../f/ports/OfflineEvalPort.ts";
-import { ProposalStorePort } from "../../f/ports/ProposalStorePort.ts";
+import { makeFakeFPorts } from "../fakes/FakeImprovementPorts.ts";
+import { DataSplitPort } from "../splits/DataSplitPort.ts";
+import { OfflineEvalPort } from "./OfflineEvalPort.ts";
+import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 import { runEvaluationMigrations } from "./EvaluationMigrations.ts";
 import {
   DEFAULT_MIN_REQUIRED_CASES,

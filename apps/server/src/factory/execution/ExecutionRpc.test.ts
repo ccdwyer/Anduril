@@ -21,7 +21,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 
-import { ProjectRolePort } from "../c1/ports/ProjectRolePort.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as ApplicationRevertService from "./ApplicationRevertService.ts";
 import * as DurableApprovalResumeService from "./DurableApprovalResumeService.ts";
 import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
