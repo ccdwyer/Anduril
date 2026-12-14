@@ -337,419 +337,439 @@ describe("Optional Release · Live Viewing Wave 2 real-SQLite + real-HTTP/SSE E2
   it.effect(
     "3. LV-1 end-to-end: per-run auth, hash-only SQLite grants, expiry/reuse/tamper rejection, viewer-only 403, live SSE active-session revocation, and project-disable termination",
     () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(1_765_000_000_000);
-        yield* runMigrations();
+      // Set the clock before the stack's schedulers start. setTime after they are
+      // sleeping replays every tick from epoch to this instant and never finishes.
+      TestClock.setTime(1_765_000_000_000).pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            yield* runMigrations();
 
-        const sql = yield* SqlClient.SqlClient;
-        const roles = yield* ProjectRolePort;
-        const policy = yield* LiveViewingPolicyService;
-        const stream = yield* LiveViewingStreamPort;
-        const manager = yield* LiveViewingSessionManager;
-        const rpc = yield* LiveViewingRpcGateway;
-        const httpGateway = yield* LiveViewingHttpGateway;
+            const sql = yield* SqlClient.SqlClient;
+            const roles = yield* ProjectRolePort;
+            const policy = yield* LiveViewingPolicyService;
+            const stream = yield* LiveViewingStreamPort;
+            const manager = yield* LiveViewingSessionManager;
+            const rpc = yield* LiveViewingRpcGateway;
+            const httpGateway = yield* LiveViewingHttpGateway;
 
-        yield* roles.setRole({ projectId: PROJECT_ALPHA, actorId: OWNER_ALPHA, role: "owner" });
-        yield* roles.setRole({ projectId: PROJECT_ALPHA, actorId: VIEWER_ALPHA, role: "pm" });
-        yield* roles.setRole({ projectId: PROJECT_ALPHA, actorId: DEV_ALPHA, role: "developer" });
-        yield* roles.setRole({ projectId: PROJECT_BETA, actorId: VIEWER_BETA, role: "owner" });
+            yield* roles.setRole({ projectId: PROJECT_ALPHA, actorId: OWNER_ALPHA, role: "owner" });
+            yield* roles.setRole({ projectId: PROJECT_ALPHA, actorId: VIEWER_ALPHA, role: "pm" });
+            yield* roles.setRole({
+              projectId: PROJECT_ALPHA,
+              actorId: DEV_ALPHA,
+              role: "developer",
+            });
+            yield* roles.setRole({ projectId: PROJECT_BETA, actorId: VIEWER_BETA, role: "owner" });
 
-        // Non-admin cannot toggle live viewing.
-        const nonAdminToggleExit = yield* Effect.exit(
-          rpc.setProjectEnabled(
-            { projectId: PROJECT_ALPHA, enabled: true },
-            makeSession(DEV_ALPHA),
-          ),
-        );
-        assertFailureReason(nonAdminToggleExit, "unauthorized");
+            // Non-admin cannot toggle live viewing.
+            const nonAdminToggleExit = yield* Effect.exit(
+              rpc.setProjectEnabled(
+                { projectId: PROJECT_ALPHA, enabled: true },
+                makeSession(DEV_ALPHA),
+              ),
+            );
+            assertFailureReason(nonAdminToggleExit, "unauthorized");
 
-        // Admin enables live viewing for PROJECT_ALPHA.
-        const enabledRes = yield* rpc.setProjectEnabled(
-          { projectId: PROJECT_ALPHA, enabled: true },
-          makeSession(OWNER_ALPHA),
-        );
-        assert.isTrue(enabledRes.setting.enabled);
-        assert.strictEqual(enabledRes.terminatedSessionCount, 0);
+            // Admin enables live viewing for PROJECT_ALPHA.
+            const enabledRes = yield* rpc.setProjectEnabled(
+              { projectId: PROJECT_ALPHA, enabled: true },
+              makeSession(OWNER_ALPHA),
+            );
+            assert.isTrue(enabledRes.setting.enabled);
+            assert.strictEqual(enabledRes.terminatedSessionCount, 0);
 
-        // Unauthorized viewer (no per-run grant) and cross-project viewer are denied.
-        const unauthorizedExit = yield* Effect.exit(
-          rpc.issueViewerGrant(
-            { projectId: PROJECT_ALPHA, runId: RUN_1, viewerId: DEV_ALPHA, networkPath: "local" },
-            makeSession(DEV_ALPHA),
-          ),
-        );
-        assertFailureReason(unauthorizedExit, "viewer_not_authorized_for_run");
+            // Unauthorized viewer (no per-run grant) and cross-project viewer are denied.
+            const unauthorizedExit = yield* Effect.exit(
+              rpc.issueViewerGrant(
+                {
+                  projectId: PROJECT_ALPHA,
+                  runId: RUN_1,
+                  viewerId: DEV_ALPHA,
+                  networkPath: "local",
+                },
+                makeSession(DEV_ALPHA),
+              ),
+            );
+            assertFailureReason(unauthorizedExit, "viewer_not_authorized_for_run");
 
-        yield* policy.grantRunViewerAccess({
-          projectId: PROJECT_ALPHA,
-          runId: RUN_1,
-          viewerId: VIEWER_BETA,
-          grantedBy: OWNER_ALPHA,
-        });
-        const crossProjectExit = yield* Effect.exit(
-          rpc.issueViewerGrant(
-            { projectId: PROJECT_ALPHA, runId: RUN_1, viewerId: VIEWER_BETA, networkPath: "local" },
-            makeSession(VIEWER_BETA),
-          ),
-        );
-        assertFailureReason(crossProjectExit, "viewer_not_authorized_for_run");
+            yield* policy.grantRunViewerAccess({
+              projectId: PROJECT_ALPHA,
+              runId: RUN_1,
+              viewerId: VIEWER_BETA,
+              grantedBy: OWNER_ALPHA,
+            });
+            const crossProjectExit = yield* Effect.exit(
+              rpc.issueViewerGrant(
+                {
+                  projectId: PROJECT_ALPHA,
+                  runId: RUN_1,
+                  viewerId: VIEWER_BETA,
+                  networkPath: "local",
+                },
+                makeSession(VIEWER_BETA),
+              ),
+            );
+            assertFailureReason(crossProjectExit, "viewer_not_authorized_for_run");
 
-        // Authorized viewer receives short-lived single-use HMAC grant; SQLite persists ONLY hash.
-        yield* policy.grantRunViewerAccess({
-          projectId: PROJECT_ALPHA,
-          runId: RUN_1,
-          viewerId: VIEWER_ALPHA,
-          grantedBy: OWNER_ALPHA,
-        });
-        const { grant } = yield* rpc.issueViewerGrant(
-          {
-            projectId: PROJECT_ALPHA,
-            runId: RUN_1,
-            viewerId: VIEWER_ALPHA,
-            networkPath: "local",
-            ttlMs: 30_000,
-          },
-          makeSession(VIEWER_ALPHA),
-        );
-        assert.isTrue(grant.viewerOnly);
-        assert.isAbove(grant.expiresAtMs, grant.issuedAtMs);
+            // Authorized viewer receives short-lived single-use HMAC grant; SQLite persists ONLY hash.
+            yield* policy.grantRunViewerAccess({
+              projectId: PROJECT_ALPHA,
+              runId: RUN_1,
+              viewerId: VIEWER_ALPHA,
+              grantedBy: OWNER_ALPHA,
+            });
+            const { grant } = yield* rpc.issueViewerGrant(
+              {
+                projectId: PROJECT_ALPHA,
+                runId: RUN_1,
+                viewerId: VIEWER_ALPHA,
+                networkPath: "local",
+                ttlMs: 30_000,
+              },
+              makeSession(VIEWER_ALPHA),
+            );
+            assert.isTrue(grant.viewerOnly);
+            assert.isAbove(grant.expiresAtMs, grant.issuedAtMs);
 
-        const [persistedGrant] = yield* sql<{
-          readonly grant_id: string;
-          readonly token_hash_sha256: string;
-        }>`
+            const [persistedGrant] = yield* sql<{
+              readonly grant_id: string;
+              readonly token_hash_sha256: string;
+            }>`
           SELECT grant_id, token_hash_sha256
           FROM factory_live_viewing_media_grants
           WHERE grant_id = ${grant.grantId}
         `;
-        assert.isDefined(persistedGrant);
-        assert.match(persistedGrant!.token_hash_sha256, /^[0-9a-f]{64}$/);
-        assert.notStrictEqual(persistedGrant!.token_hash_sha256, grant.accessToken);
-        const [rawGrantMatch] = yield* sql<{ readonly count: number }>`
+            assert.isDefined(persistedGrant);
+            assert.match(persistedGrant!.token_hash_sha256, /^[0-9a-f]{64}$/);
+            assert.notStrictEqual(persistedGrant!.token_hash_sha256, grant.accessToken);
+            const [rawGrantMatch] = yield* sql<{ readonly count: number }>`
           SELECT COUNT(*) AS count
           FROM factory_live_viewing_media_grants
           WHERE token_hash_sha256 = ${grant.accessToken}
         `;
-        assert.strictEqual(rawGrantMatch?.count, 0);
+            assert.strictEqual(rawGrantMatch?.count, 0);
 
-        // Expired grant rejected (`grant_expired`).
-        const { grant: shortGrant } = yield* rpc.issueViewerGrant(
-          {
-            projectId: PROJECT_ALPHA,
-            runId: RUN_1,
-            viewerId: VIEWER_ALPHA,
-            networkPath: "local",
-            ttlMs: 15,
-          },
-          makeSession(VIEWER_ALPHA),
-        );
-        const locked = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        const holder = yield* sql
-          .withTransaction(
-            Deferred.succeed(locked, undefined).pipe(Effect.andThen(Deferred.await(release))),
-          )
-          .pipe(Effect.forkChild);
-        yield* Deferred.await(locked);
-        const queued = yield* Effect.forkChild(
-          stream
-            .startSession({
-              grantId: shortGrant.grantId,
-              accessToken: shortGrant.accessToken,
-              captureSourceId: SOURCE_PRIMARY,
-              expectedViewerId: VIEWER_ALPHA,
-            })
-            .pipe(Effect.exit),
-          { startImmediately: true },
-        );
-        yield* TestClock.adjust(Duration.millis(15));
-        yield* Deferred.succeed(release, undefined);
-        yield* Fiber.join(holder);
-        assertFailureReason(yield* Fiber.join(queued), "grant_expired");
-        const expiredExit = yield* Effect.exit(
-          rpc.startSession(
-            {
-              grantId: shortGrant.grantId,
-              accessToken: shortGrant.accessToken,
-              captureSourceId: SOURCE_PRIMARY,
-            },
-            makeSession(VIEWER_ALPHA),
-          ),
-        );
-        assertFailureReason(expiredExit, "grant_expired");
-
-        // Tampered token rejected (`grant_invalid`).
-        const tamperedExit = yield* Effect.exit(
-          rpc.startSession(
-            {
-              grantId: grant.grantId,
-              accessToken: TrimmedNonEmptyString.make(`${grant.accessToken}tampered`),
-              captureSourceId: SOURCE_PRIMARY,
-            },
-            makeSession(VIEWER_ALPHA),
-          ),
-        );
-        assertFailureReason(tamperedExit, "grant_invalid");
-
-        // Start session with valid grant, then verify single-use reuse is rejected (`grant_already_used`).
-        const { session } = yield* rpc.startSession(
-          {
-            grantId: grant.grantId,
-            accessToken: grant.accessToken,
-            captureSourceId: SOURCE_PRIMARY,
-          },
-          makeSession(VIEWER_ALPHA),
-        );
-        assert.strictEqual(session.state, "active");
-        assert.isTrue(session.viewerOnly);
-
-        const reusedExit = yield* Effect.exit(
-          rpc.startSession(
-            {
-              grantId: grant.grantId,
-              accessToken: grant.accessToken,
-              captureSourceId: SOURCE_PRIMARY,
-            },
-            makeSession(VIEWER_ALPHA),
-          ),
-        );
-        assertFailureReason(reusedExit, "grant_already_used");
-
-        // Viewer-only enforcement via BOTH LiveViewingStreamPort and real HTTP POST /input.
-        const portInputExit = yield* Effect.exit(
-          stream.rejectViewerInput({
-            sessionId: session.sessionId,
-            viewerId: VIEWER_ALPHA,
-            attemptedInputKind: "keyboard_keydown",
-          }),
-        );
-        assertFailureReason(portInputExit, "viewer_input_forbidden");
-
-        const webHandler = makeWebHandler(httpGateway);
-        try {
-          const httpInputRes = yield* Effect.promise(() =>
-            webHandler.handler(
-              new Request(
-                `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/input`,
+            // Expired grant rejected (`grant_expired`).
+            const { grant: shortGrant } = yield* rpc.issueViewerGrant(
+              {
+                projectId: PROJECT_ALPHA,
+                runId: RUN_1,
+                viewerId: VIEWER_ALPHA,
+                networkPath: "local",
+                ttlMs: 15,
+              },
+              makeSession(VIEWER_ALPHA),
+            );
+            const locked = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            const holder = yield* sql
+              .withTransaction(
+                Deferred.succeed(locked, undefined).pipe(Effect.andThen(Deferred.await(release))),
+              )
+              .pipe(Effect.forkChild);
+            yield* Deferred.await(locked);
+            const queued = yield* Effect.forkChild(
+              stream
+                .startSession({
+                  grantId: shortGrant.grantId,
+                  accessToken: shortGrant.accessToken,
+                  captureSourceId: SOURCE_PRIMARY,
+                  expectedViewerId: VIEWER_ALPHA,
+                })
+                .pipe(Effect.exit),
+              { startImmediately: true },
+            );
+            yield* TestClock.adjust(Duration.millis(15));
+            yield* Deferred.succeed(release, undefined);
+            yield* Fiber.join(holder);
+            assertFailureReason(yield* Fiber.join(queued), "grant_expired");
+            const expiredExit = yield* Effect.exit(
+              rpc.startSession(
                 {
-                  method: "POST",
-                  headers: {
-                    "content-type": "application/json",
-                    "x-test-subject": VIEWER_ALPHA,
-                    "x-test-operate": "true",
-                  },
-                  body: JSON.stringify({
-                    attemptedInputKind: "mouse_click",
-                  }),
+                  grantId: shortGrant.grantId,
+                  accessToken: shortGrant.accessToken,
+                  captureSourceId: SOURCE_PRIMARY,
                 },
+                makeSession(VIEWER_ALPHA),
               ),
-            ),
-          );
-          assert.strictEqual(httpInputRes.status, 403);
-          const httpInputBody = (yield* Effect.promise(() => httpInputRes.json())) as {
-            readonly error: string;
-          };
-          assert.strictEqual(httpInputBody.error, "viewer_input_forbidden");
-          assert.strictEqual(yield* manager.getRejectedViewerInputCount(), 2);
+            );
+            assertFailureReason(expiredExit, "grant_expired");
 
-          // Live active-session revocation over real SSE stream.
-          const sseResponse = yield* Effect.promise(() =>
-            webHandler.handler(
-              new Request(
-                `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/stream`,
-                { method: "GET", headers: { "x-test-subject": VIEWER_ALPHA } },
-              ),
-            ),
-          );
-          assert.strictEqual(sseResponse.status, 200);
-          assert.include(sseResponse.headers.get("content-type") ?? "", "text/event-stream");
-          const reader = sseResponse.body?.getReader();
-          assert.isDefined(reader);
-          if (reader === undefined) return;
-          const decoder = new TextDecoder();
-
-          const initialChunk = yield* Effect.promise(() => reader.read());
-          assert.isFalse(initialChunk.done);
-          let sseText = decoder.decode(initialChunk.value, { stream: true });
-
-          // Push a live frame through HTTP /frames and then immediately revoke via RPC.
-          const liveFrameBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x01, 0x02, 0x03, 0x04]);
-          const pushRes = yield* Effect.promise(() =>
-            webHandler.handler(
-              new Request(
-                `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
+            // Tampered token rejected (`grant_invalid`).
+            const tamperedExit = yield* Effect.exit(
+              rpc.startSession(
                 {
-                  method: "POST",
-                  headers: {
-                    "content-type": "application/json",
-                    "x-test-subject": OWNER_ALPHA,
-                    "x-test-operate": "true",
-                  },
-                  body: JSON.stringify({
-                    frame: makeFrame({
-                      frameSeq: 1,
-                      payloadBytes: liveFrameBytes,
-                      capturedAtMs: 50_000,
-                    }),
-                    publisherId: "00000000-0000-4000-8000-000000000001",
-                    payloadBase64: Buffer.from(liveFrameBytes).toString("base64"),
-                  }),
+                  grantId: grant.grantId,
+                  accessToken: TrimmedNonEmptyString.make(`${grant.accessToken}tampered`),
+                  captureSourceId: SOURCE_PRIMARY,
                 },
+                makeSession(VIEWER_ALPHA),
               ),
-            ),
-          );
-          assert.strictEqual(pushRes.status, 200);
+            );
+            assertFailureReason(tamperedExit, "grant_invalid");
 
-          const frameChunk = yield* Effect.promise(() => reader.read());
-          assert.isFalse(frameChunk.done);
-          sseText += decoder.decode(frameChunk.value, { stream: true });
-          assert.include(sseText, "event: frame\n");
-          const revokeRes = yield* rpc.revokeViewer(
-            {
-              projectId: PROJECT_ALPHA,
-              runId: RUN_1,
-              viewerId: VIEWER_ALPHA,
-              reason: "e2e_mid_stream_revoke",
-            },
-            makeSession(OWNER_ALPHA),
-          );
-          assert.strictEqual(revokeRes.terminatedSessionCount, 1);
+            // Start session with valid grant, then verify single-use reuse is rejected (`grant_already_used`).
+            const { session } = yield* rpc.startSession(
+              {
+                grantId: grant.grantId,
+                accessToken: grant.accessToken,
+                captureSourceId: SOURCE_PRIMARY,
+              },
+              makeSession(VIEWER_ALPHA),
+            );
+            assert.strictEqual(session.state, "active");
+            assert.isTrue(session.viewerOnly);
 
-          // SSE stream delivers frame + revoked termination event and closes immediately.
-          while (true) {
-            const next = yield* Effect.promise(() => reader.read());
-            if (next.done) break;
-            sseText += decoder.decode(next.value, { stream: true });
-          }
-          sseText += decoder.decode();
-          assert.include(sseText, "event: snapshot\n");
-          assert.include(sseText, "event: frame\n");
-          assert.include(sseText, "event: revoked\n");
-          assert.include(sseText, '"state":"revoked"');
-
-          // Session immediately transitioned to revoked; subsequent frame push fails with session_ended.
-          const afterRevoke = yield* rpc.getSessionState(
-            { sessionId: session.sessionId },
-            makeSession(OWNER_ALPHA),
-          );
-          assert.strictEqual(afterRevoke.session.state, "revoked");
-
-          const postRevokePushExit = yield* Effect.exit(
-            stream.pushFrame({
-              sessionId: session.sessionId,
-              frame: makeFrame({ frameSeq: 2, seed: "after-revoke", capturedAtMs: 51_000 }),
-            }),
-          );
-          assertFailureReason(postRevokePushExit, "session_ended");
-
-          const postRevokeFrameBytes = new Uint8Array([
-            0xff, 0xd8, 0xff, 0xe0, 0x05, 0x06, 0x07, 0x08,
-          ]);
-          const postRevokeHttpRes = yield* Effect.promise(() =>
-            webHandler.handler(
-              new Request(
-                `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
+            const reusedExit = yield* Effect.exit(
+              rpc.startSession(
                 {
-                  method: "POST",
-                  headers: {
-                    "content-type": "application/json",
-                    "x-test-subject": OWNER_ALPHA,
-                    "x-test-operate": "true",
-                  },
-                  body: JSON.stringify({
-                    frame: makeFrame({
-                      frameSeq: 2,
-                      payloadBytes: postRevokeFrameBytes,
-                      capturedAtMs: 51_000,
-                    }),
-                    publisherId: "00000000-0000-4000-8000-000000000001",
-                    payloadBase64: Buffer.from(postRevokeFrameBytes).toString("base64"),
-                  }),
+                  grantId: grant.grantId,
+                  accessToken: grant.accessToken,
+                  captureSourceId: SOURCE_PRIMARY,
                 },
+                makeSession(VIEWER_ALPHA),
               ),
-            ),
-          );
-          assert.strictEqual(postRevokeHttpRes.status, 409);
-          const postRevokeBody = (yield* Effect.promise(() => postRevokeHttpRes.json())) as {
-            readonly error: string;
-          };
-          assert.strictEqual(postRevokeBody.error, "session_ended");
+            );
+            assertFailureReason(reusedExit, "grant_already_used");
+            // Viewer-only enforcement via BOTH LiveViewingStreamPort and real HTTP POST /input.
+            const portInputExit = yield* Effect.exit(
+              stream.rejectViewerInput({
+                sessionId: session.sessionId,
+                viewerId: VIEWER_ALPHA,
+                attemptedInputKind: "keyboard_keydown",
+              }),
+            );
+            assertFailureReason(portInputExit, "viewer_input_forbidden");
 
-          // Project disable rollback: start another live session, then disable project -> immediately terminates!
-          yield* policy.grantRunViewerAccess({
-            projectId: PROJECT_ALPHA,
-            runId: RUN_2,
-            viewerId: VIEWER_ALPHA,
-            grantedBy: OWNER_ALPHA,
-          });
-          const { grant: grant2 } = yield* rpc.issueViewerGrant(
-            {
-              projectId: PROJECT_ALPHA,
-              runId: RUN_2,
-              viewerId: VIEWER_ALPHA,
-              networkPath: "local",
-            },
-            makeSession(VIEWER_ALPHA),
-          );
-          const { session: session2 } = yield* rpc.startSession(
-            {
-              grantId: grant2.grantId,
-              accessToken: grant2.accessToken,
-              captureSourceId: SOURCE_PRIMARY,
-            },
-            makeSession(VIEWER_ALPHA),
-          );
-          assert.strictEqual(session2.state, "active");
+            const webHandler = makeWebHandler(httpGateway);
+            try {
+              const httpInputRes = yield* Effect.promise(() =>
+                webHandler.handler(
+                  new Request(
+                    `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/input`,
+                    {
+                      method: "POST",
+                      headers: {
+                        "content-type": "application/json",
+                        "x-test-subject": VIEWER_ALPHA,
+                        "x-test-operate": "true",
+                      },
+                      body: JSON.stringify({
+                        attemptedInputKind: "mouse_click",
+                      }),
+                    },
+                  ),
+                ),
+              );
+              assert.strictEqual(httpInputRes.status, 403);
+              const httpInputBody = (yield* Effect.promise(() => httpInputRes.json())) as {
+                readonly error: string;
+              };
+              assert.strictEqual(httpInputBody.error, "viewer_input_forbidden");
+              assert.strictEqual(yield* manager.getRejectedViewerInputCount(), 2);
 
-          const sse2 = yield* Effect.promise(() =>
-            webHandler.handler(
-              new Request(
-                `http://localhost/api/factory/live-viewing/sessions/${session2.sessionId}/stream`,
-                { method: "GET", headers: { "x-test-subject": VIEWER_ALPHA } },
-              ),
-            ),
-          );
-          const reader2 = sse2.body?.getReader();
-          assert.isDefined(reader2);
-          if (reader2 === undefined) return;
-          const firstChunk2 = yield* Effect.promise(() => reader2.read());
-          assert.isFalse(firstChunk2.done);
-          let sseText2 = decoder.decode(firstChunk2.value, { stream: true });
+              // Live active-session revocation over real SSE stream.
+              const sseResponse = yield* Effect.promise(() =>
+                webHandler.handler(
+                  new Request(
+                    `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/stream`,
+                    { method: "GET", headers: { "x-test-subject": VIEWER_ALPHA } },
+                  ),
+                ),
+              );
+              assert.strictEqual(sseResponse.status, 200);
+              assert.include(sseResponse.headers.get("content-type") ?? "", "text/event-stream");
+              const reader = sseResponse.body?.getReader();
+              assert.isDefined(reader);
+              if (reader === undefined) return;
+              const decoder = new TextDecoder();
 
-          yield* TestClock.adjust(Duration.millis(10));
-          const disableRes = yield* rpc.setProjectEnabled(
-            { projectId: PROJECT_ALPHA, enabled: false },
-            makeSession(OWNER_ALPHA),
-          );
-          assert.isFalse(disableRes.setting.enabled);
-          assert.strictEqual(disableRes.terminatedSessionCount, 1);
+              const initialChunk = yield* Effect.promise(() => reader.read());
+              assert.isFalse(initialChunk.done);
+              let sseText = decoder.decode(initialChunk.value, { stream: true });
 
-          while (true) {
-            const next = yield* Effect.promise(() => reader2.read());
-            if (next.done) break;
-            sseText2 += decoder.decode(next.value, { stream: true });
-          }
-          sseText2 += decoder.decode();
-          assert.include(sseText2, "event: disabled_by_project\n");
-          assert.include(sseText2, '"state":"disabled_by_project"');
+              // Push a live frame through HTTP /frames and then immediately revoke via RPC.
+              const liveFrameBytes = new Uint8Array([
+                0xff, 0xd8, 0xff, 0xe0, 0x01, 0x02, 0x03, 0x04,
+              ]);
+              const pushRes = yield* Effect.promise(() =>
+                webHandler.handler(
+                  new Request(
+                    `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
+                    {
+                      method: "POST",
+                      headers: {
+                        "content-type": "application/json",
+                        "x-test-subject": OWNER_ALPHA,
+                        "x-test-operate": "true",
+                      },
+                      body: JSON.stringify({
+                        frame: makeFrame({
+                          frameSeq: 1,
+                          payloadBytes: liveFrameBytes,
+                          capturedAtMs: 50_000,
+                        }),
+                        publisherId: "00000000-0000-4000-8000-000000000001",
+                        payloadBase64: Buffer.from(liveFrameBytes).toString("base64"),
+                      }),
+                    },
+                  ),
+                ),
+              );
+              assert.strictEqual(pushRes.status, 200);
 
-          const afterDisable = yield* rpc.getSessionState(
-            { sessionId: session2.sessionId },
-            makeSession(OWNER_ALPHA),
-          );
-          assert.strictEqual(afterDisable.session.state, "disabled_by_project");
+              const frameChunk = yield* Effect.promise(() => reader.read());
+              assert.isFalse(frameChunk.done);
+              sseText += decoder.decode(frameChunk.value, { stream: true });
+              assert.include(sseText, "event: frame\n");
+              const revokeRes = yield* rpc.revokeViewer(
+                {
+                  projectId: PROJECT_ALPHA,
+                  runId: RUN_1,
+                  viewerId: VIEWER_ALPHA,
+                  reason: "e2e_mid_stream_revoke",
+                },
+                makeSession(OWNER_ALPHA),
+              );
+              assert.strictEqual(revokeRes.terminatedSessionCount, 1);
 
-          // Audit revocation log persisted both events with exact terminated counts.
-          const revocationLog = yield* policy.listRevocationLog(PROJECT_ALPHA);
-          assert.strictEqual(revocationLog.length, 2);
-          assert.strictEqual(revocationLog[0]!.kind, "viewer_revoked");
-          assert.strictEqual(revocationLog[0]!.terminatedSessionCount, 1);
-          assert.strictEqual(revocationLog[1]!.kind, "project_disabled");
-          assert.strictEqual(revocationLog[1]!.terminatedSessionCount, 1);
-        } finally {
-          yield* Effect.promise(() => webHandler.dispose());
-        }
-      }).pipe(Effect.provide(makeFullLiveStack())),
+              // SSE stream delivers frame + revoked termination event and closes immediately.
+              while (true) {
+                const next = yield* Effect.promise(() => reader.read());
+                if (next.done) break;
+                sseText += decoder.decode(next.value, { stream: true });
+              }
+              sseText += decoder.decode();
+              assert.include(sseText, "event: snapshot\n");
+              assert.include(sseText, "event: frame\n");
+              assert.include(sseText, "event: revoked\n");
+              assert.include(sseText, '"state":"revoked"');
+
+              // Session immediately transitioned to revoked; subsequent frame push fails with session_ended.
+              const afterRevoke = yield* rpc.getSessionState(
+                { sessionId: session.sessionId },
+                makeSession(OWNER_ALPHA),
+              );
+              assert.strictEqual(afterRevoke.session.state, "revoked");
+
+              const postRevokePushExit = yield* Effect.exit(
+                stream.pushFrame({
+                  sessionId: session.sessionId,
+                  frame: makeFrame({ frameSeq: 2, seed: "after-revoke", capturedAtMs: 51_000 }),
+                }),
+              );
+              assertFailureReason(postRevokePushExit, "session_ended");
+
+              const postRevokeFrameBytes = new Uint8Array([
+                0xff, 0xd8, 0xff, 0xe0, 0x05, 0x06, 0x07, 0x08,
+              ]);
+              const postRevokeHttpRes = yield* Effect.promise(() =>
+                webHandler.handler(
+                  new Request(
+                    `http://localhost/api/factory/live-viewing/sessions/${session.sessionId}/frames`,
+                    {
+                      method: "POST",
+                      headers: {
+                        "content-type": "application/json",
+                        "x-test-subject": OWNER_ALPHA,
+                        "x-test-operate": "true",
+                      },
+                      body: JSON.stringify({
+                        frame: makeFrame({
+                          frameSeq: 2,
+                          payloadBytes: postRevokeFrameBytes,
+                          capturedAtMs: 51_000,
+                        }),
+                        publisherId: "00000000-0000-4000-8000-000000000001",
+                        payloadBase64: Buffer.from(postRevokeFrameBytes).toString("base64"),
+                      }),
+                    },
+                  ),
+                ),
+              );
+              assert.strictEqual(postRevokeHttpRes.status, 409);
+              const postRevokeBody = (yield* Effect.promise(() => postRevokeHttpRes.json())) as {
+                readonly error: string;
+              };
+              assert.strictEqual(postRevokeBody.error, "session_ended");
+
+              // Project disable rollback: start another live session, then disable project -> immediately terminates!
+              yield* policy.grantRunViewerAccess({
+                projectId: PROJECT_ALPHA,
+                runId: RUN_2,
+                viewerId: VIEWER_ALPHA,
+                grantedBy: OWNER_ALPHA,
+              });
+              const { grant: grant2 } = yield* rpc.issueViewerGrant(
+                {
+                  projectId: PROJECT_ALPHA,
+                  runId: RUN_2,
+                  viewerId: VIEWER_ALPHA,
+                  networkPath: "local",
+                },
+                makeSession(VIEWER_ALPHA),
+              );
+              const { session: session2 } = yield* rpc.startSession(
+                {
+                  grantId: grant2.grantId,
+                  accessToken: grant2.accessToken,
+                  captureSourceId: SOURCE_PRIMARY,
+                },
+                makeSession(VIEWER_ALPHA),
+              );
+              assert.strictEqual(session2.state, "active");
+
+              const sse2 = yield* Effect.promise(() =>
+                webHandler.handler(
+                  new Request(
+                    `http://localhost/api/factory/live-viewing/sessions/${session2.sessionId}/stream`,
+                    { method: "GET", headers: { "x-test-subject": VIEWER_ALPHA } },
+                  ),
+                ),
+              );
+              const reader2 = sse2.body?.getReader();
+              assert.isDefined(reader2);
+              if (reader2 === undefined) return;
+              const firstChunk2 = yield* Effect.promise(() => reader2.read());
+              assert.isFalse(firstChunk2.done);
+              let sseText2 = decoder.decode(firstChunk2.value, { stream: true });
+
+              yield* TestClock.adjust(Duration.millis(10));
+              const disableRes = yield* rpc.setProjectEnabled(
+                { projectId: PROJECT_ALPHA, enabled: false },
+                makeSession(OWNER_ALPHA),
+              );
+              assert.isFalse(disableRes.setting.enabled);
+              assert.strictEqual(disableRes.terminatedSessionCount, 1);
+
+              while (true) {
+                const next = yield* Effect.promise(() => reader2.read());
+                if (next.done) break;
+                sseText2 += decoder.decode(next.value, { stream: true });
+              }
+              sseText2 += decoder.decode();
+              assert.include(sseText2, "event: disabled_by_project\n");
+              assert.include(sseText2, '"state":"disabled_by_project"');
+
+              const afterDisable = yield* rpc.getSessionState(
+                { sessionId: session2.sessionId },
+                makeSession(OWNER_ALPHA),
+              );
+              assert.strictEqual(afterDisable.session.state, "disabled_by_project");
+
+              // Audit revocation log persisted both events with exact terminated counts.
+              const revocationLog = yield* policy.listRevocationLog(PROJECT_ALPHA);
+              assert.strictEqual(revocationLog.length, 2);
+              assert.strictEqual(revocationLog[0]!.kind, "viewer_revoked");
+              assert.strictEqual(revocationLog[0]!.terminatedSessionCount, 1);
+              assert.strictEqual(revocationLog[1]!.kind, "project_disabled");
+              assert.strictEqual(revocationLog[1]!.terminatedSessionCount, 1);
+            } finally {
+              yield* Effect.promise(() => webHandler.dispose());
+            }
+          }).pipe(Effect.provide(makeFullLiveStack())),
+        ),
+      ),
   );
 
   it.effect(

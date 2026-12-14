@@ -2942,23 +2942,34 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     "features.apps",
     "features.image_generation",
   ];
-  it.effect("switches off subagents, memories, hooks, goals and plugins in a builder's thread", () =>
-    Effect.gen(function* () {
-      const requests: Array<{ readonly config: Record<string, unknown> }> = [];
-      yield* builderMcpScenario("builder-features-off", { result: builderServers }, requests);
-      for (const key of BUILDER_CODEX_FEATURES_OFF) {
-        assert.strictEqual(requests[0]?.config[key], false, key);
-      }
-      const stock: Array<{ readonly config: Record<string, unknown> }> = [];
-      yield* builderMcpScenario("builder-features-stock", { result: builderServers }, stock, null);
-      for (const key of BUILDER_CODEX_FEATURES_OFF) {
-        assert.notProperty(stock[0]?.config ?? {}, key);
-      }
-    }),
+  it.effect(
+    "switches off subagents, memories, hooks, goals and plugins in a builder's thread",
+    () =>
+      Effect.gen(function* () {
+        const requests: Array<{ readonly config: Record<string, unknown> }> = [];
+        yield* builderMcpScenario("builder-features-off", { result: builderServers }, requests);
+        for (const key of BUILDER_CODEX_FEATURES_OFF) {
+          assert.strictEqual(requests[0]?.config[key], false, key);
+        }
+        const stock: Array<{ readonly config: Record<string, unknown> }> = [];
+        yield* builderMcpScenario(
+          "builder-features-stock",
+          { result: builderServers },
+          stock,
+          null,
+        );
+        for (const key of BUILDER_CODEX_FEATURES_OFF) {
+          assert.notProperty(stock[0]?.config ?? {}, key);
+        }
+      }),
   );
 
   it("starts a builder's app-server with the same features off, after its launch arguments", () => {
-    const args = CodexAdapterV2.codexBuilderAppServerArgs(["app-server", "-c", "features.memories=true"]);
+    const args = CodexAdapterV2.codexBuilderAppServerArgs([
+      "app-server",
+      "-c",
+      "features.memories=true",
+    ]);
     assert.deepStrictEqual(args.slice(0, 3), ["app-server", "-c", "features.memories=true"]);
     for (const key of BUILDER_CODEX_FEATURES_OFF) {
       assert.include(args, `${key}=false`);

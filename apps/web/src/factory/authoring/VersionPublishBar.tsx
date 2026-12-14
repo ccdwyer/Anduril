@@ -179,7 +179,9 @@ export function VersionPublishBar(props: VersionPublishBarProps) {
               }}
               className="rounded border border-success/40 bg-success/15 px-2.5 py-1 text-2xs font-semibold text-success hover:bg-success/25 disabled:opacity-50"
             >
-              {busyAction === "publish" ? gt`Publishing…` : gt`Publish v${{ version: nextPublishVersion }}`}
+              {busyAction === "publish"
+                ? gt`Publishing…`
+                : gt`Publish v${{ version: nextPublishVersion }}`}
             </button>
           ) : null}
 
