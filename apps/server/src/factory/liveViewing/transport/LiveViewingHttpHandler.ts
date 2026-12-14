@@ -1000,7 +1000,14 @@ const makeHttpGateway = Effect.fn("LiveViewingHttpHandler.make")(function* (
         ),
         Stream.filter((chunk) => chunk !== null),
         Stream.merge(heartbeatStream, { haltStrategy: "left" }),
-        Stream.takeUntil((chunk) => chunk === accessLost),
+        // Revocation publishes one terminal event and leaves the subscriber queue open.
+        // Stop after that event so the response body closes instead of heartbeating forever.
+        Stream.takeUntil(
+          (chunk) =>
+            chunk === accessLost ||
+            chunk.startsWith("event: revoked\n") ||
+            chunk.startsWith("event: disabled_by_project\n"),
+        ),
         Stream.interruptWhen(revoked),
         Stream.encodeText,
       );

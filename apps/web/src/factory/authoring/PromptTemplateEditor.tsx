@@ -225,7 +225,9 @@ function ProjectTemplates({
       <div className="grid gap-4 @2xl:grid-cols-2">
         <div className="min-w-0 space-y-2">
           <label htmlFor={bodyId} className="block font-semibold">
-            {onCreateTemplateVersion ? gt`New ${{ id }} version` : gt`Latest ${{ id }} instructions`}
+            {onCreateTemplateVersion
+              ? gt`New ${{ id }} version`
+              : gt`Latest ${{ id }} instructions`}
           </label>
           <Textarea
             id={bodyId}

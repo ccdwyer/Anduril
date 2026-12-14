@@ -2,9 +2,12 @@
 import * as NodePath from "node:path";
 
 import {
+  decisionGateRole,
   FactoryExecutionRevertCheckRefusal,
   FactoryExecutionReviewRequirementRefusal,
+  FactoryProjectRole,
   FactoryRequestId,
+  meetsGateRole,
   ProjectId,
   type FactoryCandidateReverifyReason,
   type FactoryIntentRevision,
@@ -17,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { DecisionReadPort } from "../evidence/decisions/DecisionReadPort.ts";
 import { ProjectRolePort, type ProjectRoleSession } from "../roles/ProjectRolePort.ts";
 import { ApplicationRevertService, type RevertRunResult } from "./ApplicationRevertService.ts";
 import {
@@ -217,6 +221,7 @@ export class ExecutionRpc extends Context.Service<
 
 const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOptions = {}) {
   const roles = yield* ProjectRolePort;
+  const decisions = yield* DecisionReadPort;
   const ledger = yield* ExecutionLedgerStore;
   const prDelivery = yield* GitHubPrDeliveryService;
   const revertService = yield* ApplicationRevertService;
@@ -682,10 +687,58 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
     },
   );
 
+  const isFactoryProjectRole = Schema.is(FactoryProjectRole);
+
+  // Merging cites a release decision. The approve action is not enough: the caller has to hold
+  // that decision's role. A PM with approve still cannot land a build an owner must release.
+  const assertMergeRole = Effect.fn("ExecutionRpc.assertMergeRole")(function* (
+    decisionId: SteeringDecisionId,
+    principal: {
+      readonly actorId: string;
+      readonly globalOperator: boolean;
+      readonly rolesByProject: Readonly<Record<string, ReadonlyArray<FactoryProjectRole>>>;
+    },
+    projectId: string,
+  ) {
+    if (principal.globalOperator) return;
+    const card = yield* decisions.getDecision(decisionId).pipe(
+      Effect.mapError(
+        (err) =>
+          new ExecutionRpcError({
+            reason: "execution_failed",
+            message: `Failed loading decision ${decisionId}: ${err.message}`,
+          }),
+      ),
+    );
+    if (Option.isNone(card)) return;
+    const required = decisionGateRole(card.value);
+    if (required === undefined || !isFactoryProjectRole(required)) return;
+    const held = principal.rolesByProject[projectId] ?? [];
+    if (!meetsGateRole(held, required)) {
+      return yield* new ExecutionRpcError({
+        reason: "not_permitted",
+        message: `Actor "${principal.actorId}" does not hold the ${required} role this release decision requires.`,
+      });
+    }
+  });
+
   const deliverMergedPr: ExecutionRpc["Service"]["deliverMergedPr"] = Effect.fn(
     "ExecutionRpc.deliverMergedPr",
   )(function* (input, session) {
     const request = yield* deliveryInput(input, session, "approve");
+    const principal = yield* resolveAuthenticatedActor(session);
+    const correlation = yield* ledger.getCorrelationById(input.correlationId).pipe(
+      Effect.mapError(
+        (err) =>
+          new ExecutionRpcError({
+            reason: "execution_failed",
+            message: `Failed loading correlation: ${err.message}`,
+          }),
+      ),
+    );
+    if (Option.isSome(correlation)) {
+      yield* assertMergeRole(input.decisionId, principal, correlation.value.projectId);
+    }
     const delivery = yield* prDelivery
       .deliverMergedPr(request)
       .pipe(Effect.mapError(deliveryError));
@@ -971,6 +1024,7 @@ export const layerWith = (
   ExecutionRpc,
   never,
   | ProjectRolePort
+  | DecisionReadPort
   | ExecutionLedgerStore
   | GitHubPrDeliveryService
   | ApplicationRevertService
@@ -981,6 +1035,7 @@ export const layer: Layer.Layer<
   ExecutionRpc,
   never,
   | ProjectRolePort
+  | DecisionReadPort
   | ExecutionLedgerStore
   | GitHubPrDeliveryService
   | ApplicationRevertService
