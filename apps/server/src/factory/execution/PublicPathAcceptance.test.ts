@@ -3592,6 +3592,7 @@ it.live.each(["missing", "changed"] as const)(
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
+// A full suite can leave this rerun pending past a minute. The poll below stays inside the 120s project timeout.
 it.live("blocks a build verified again after the web verifier becomes unavailable", ({ task }) =>
   Effect.gen(function* () {
     const { server, admin, binding, submit, requestId } = yield* setup("default", task.meta);
@@ -3633,7 +3634,9 @@ it.live("blocks a build verified again after the web verifier becomes unavailabl
         until: (current) => current?.status !== "pending" && current?.status !== "running",
         // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- Verification has no change stream here.
         schedule: Schedule.spaced("250 millis"),
-        times: 240,
+        // 360 × 250ms stays inside the 120s project timeout. A full suite can leave
+        // this rerun pending longer than the original minute.
+        times: 360,
       }),
     );
     const report = yield* withoutRunner["factory.evidence.getRunReport"]({

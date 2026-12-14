@@ -3919,7 +3919,10 @@ const WsFactoryIdeationRunRoundRpc = Rpc.make(FACTORY_IDEATION_ROUND_WS_METHODS.
   error: Schema.Union([FactoryIdeationRoundError, EnvironmentAuthorizationError]),
 });
 // Error watch (M7-1): every method is owner-only, checked by the handler through the role store.
-const factoryErrorWatchError = Schema.Union([FactoryErrorWatchError, EnvironmentAuthorizationError]);
+const factoryErrorWatchError = Schema.Union([
+  FactoryErrorWatchError,
+  EnvironmentAuthorizationError,
+]);
 const WsFactoryErrorWatchListRpc = Rpc.make(FACTORY_ERROR_WATCH_WS_METHODS.list, {
   payload: FactoryErrorWatchListInput,
   success: FactoryErrorWatchListResult,
