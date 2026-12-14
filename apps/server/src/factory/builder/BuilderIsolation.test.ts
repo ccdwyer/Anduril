@@ -413,7 +413,10 @@ describe("builder repository instructions", () => {
     NodePath.join(worktree, "CLAUDE.md"),
     "# Repo rules\nUse vp test.\n@AGENTS.md\n@../outside.md\n@linked.md\n",
   );
-  NodeFS.writeFileSync(NodePath.join(worktree, "AGENTS.md"), "AGENTS_SENTINEL: run check:changed\n");
+  NodeFS.writeFileSync(
+    NodePath.join(worktree, "AGENTS.md"),
+    "AGENTS_SENTINEL: run check:changed\n",
+  );
   NodeFS.writeFileSync(NodePath.join(root, "outside.md"), "OUTSIDE_SENTINEL\n");
   NodeFS.symlinkSync(NodePath.join(root, "outside.md"), NodePath.join(worktree, "linked.md"));
   // What a hostile builder writes for its next turn; it must never be read.

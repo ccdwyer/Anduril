@@ -21,6 +21,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 
+import { DecisionReadPort } from "../evidence/decisions/DecisionReadPort.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as ApplicationRevertService from "./ApplicationRevertService.ts";
 import * as DurableApprovalResumeService from "./DurableApprovalResumeService.ts";
@@ -227,6 +228,14 @@ const makeTestLayer = (workspace?: () => ExecutionRpc.ServerProjectWorkspaceBind
   const revertChecks: Array<string> = [];
   const proofChecks: Array<string> = [];
   let reverify: FactoryCandidateReverifyReason | undefined;
+  const decisions = Layer.succeed(
+    DecisionReadPort,
+    DecisionReadPort.of({
+      listForRequest: () => Effect.succeed([]),
+      getDecision: () => Effect.succeedNone,
+      decide: () => Effect.die("unused"),
+    }),
+  );
   const rpc = ExecutionRpc.layerWith({
     candidateReverify: (manifest, viewer) => {
       proofChecks.push(`${manifest.candidateId}:${viewer.actorId}:${viewer.intentRevision}`);
@@ -237,10 +246,23 @@ const makeTestLayer = (workspace?: () => ExecutionRpc.ServerProjectWorkspaceBind
       revertChecks.push(`${input.projectId}:${input.workspacePath}:${input.revertCommitSha}`);
       return Effect.succeed({ ok: true });
     },
-  }).pipe(Layer.provide(Layer.mergeAll(roles, ledger, prDelivery, revertService, resumeService)));
+  }).pipe(
+    Layer.provide(
+      Layer.mergeAll(roles, decisions, ledger, prDelivery, revertService, resumeService),
+    ),
+  );
 
   return {
-    layer: Layer.mergeAll(sqlite, ledger, roles, prDelivery, revertService, resumeService, rpc),
+    layer: Layer.mergeAll(
+      sqlite,
+      ledger,
+      roles,
+      decisions,
+      prDelivery,
+      revertService,
+      resumeService,
+      rpc,
+    ),
     setRequestAllowed: (allowed: boolean) => {
       requestAllowed = allowed;
     },

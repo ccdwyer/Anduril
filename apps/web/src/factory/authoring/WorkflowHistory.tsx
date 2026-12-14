@@ -43,7 +43,8 @@ function changeSummary(
     if (from !== to) changes.push(gt`Approval · ${{ id }}: ${{ from }} → ${{ to }}`);
     else if (!left) changes.push(gt`Added step · ${{ id }}`);
     else if (!right) changes.push(gt`Removed step · ${{ id }}`);
-    else if (JSON.stringify(left) !== JSON.stringify(right)) changes.push(gt`Changed step · ${{ id }}`);
+    else if (JSON.stringify(left) !== JSON.stringify(right))
+      changes.push(gt`Changed step · ${{ id }}`);
   }
   for (const key of new Set([
     ...Object.keys(before.pinnedTemplates),
@@ -56,7 +57,9 @@ function changeSummary(
     if (from !== to) changes.push(gt`Template · ${{ key }}: ${{ from }} → ${{ to }}`);
   }
   if (JSON.stringify(before.edges) !== JSON.stringify(after.edges))
-    changes.push(gt`Routing changed · ${{ from: before.edges.length }} → ${{ to: after.edges.length }} connections`);
+    changes.push(
+      gt`Routing changed · ${{ from: before.edges.length }} → ${{ to: after.edges.length }} connections`,
+    );
   if (before.name !== after.name || before.description !== after.description)
     changes.push(gt`Workflow name or description changed`);
   if (JSON.stringify(before.extensions) !== JSON.stringify(after.extensions))
@@ -261,7 +264,9 @@ export function WorkflowHistory({
           value={target}
           onChange={(event) => compare(source, Number(event.target.value))}
         >
-          {draft ? <option value={0}>{gt`Saved draft · r${{ revision: draft.draftRevision }}`}</option> : null}
+          {draft ? (
+            <option value={0}>{gt`Saved draft · r${{ revision: draft.draftRevision }}`}</option>
+          ) : null}
           {versionOptions}
         </select>
         <Button
