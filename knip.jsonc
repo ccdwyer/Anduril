@@ -100,11 +100,6 @@
         "src/factory/liveViewing/LiveViewingRuntime.ts": ["exports"], // relayOptionsFromEnvironment
         "src/factory/mobileDelivery/MobileArtifactStore.ts": ["exports"], // checkEasBuildEntry
         "src/factory/mobileDelivery/MobileInstallLinks.ts": ["exports"], // MAX_INSTALL_LINK_TTL_MS
-        "src/factory/plugins/verifiers/android/AndroidEmulatorDriver.ts": ["exports"], // parseLogcatErrors, parseFocusedWindow
-        "src/factory/plugins/verifiers/android/AndroidVerifierPlugin.ts": ["exports"], // UNREADABLE_APK_PACKAGE, evaluateAndroidMarkDispositions
-        "src/factory/plugins/verifiers/ios/IosSimulatorDriver.ts": ["exports"], // parseLaunchctlAppAlive, parseLaunchctlAppPid
-        "src/factory/plugins/verifiers/ios/IosVerifierPlugin.ts": ["exports"], // UNREADABLE_APP_BUNDLE_ID, IOS_MARK_CHECK_PROVEN_ON
-        "src/factory/plugins/verifiers/web/WebVerifierPlugin.ts": ["exports"], // WEB_TEXT_CHECK_LIMITS
         "src/factory/preview/NativeChangeDetector.ts": ["exports"], // DEFAULT_NATIVE_SCAN_LIMITS
         "src/factory/steering/FactoryStockSendGate.ts": ["exports"], // STOCK_SEND_SETTLED, STOCK_SEND_DEFERRED
       },

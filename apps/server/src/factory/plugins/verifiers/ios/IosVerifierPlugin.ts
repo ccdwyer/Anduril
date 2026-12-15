@@ -270,7 +270,7 @@ export const computeIosAppBuildIdentity = (
   };
 };
 
-export const UNREADABLE_APP_BUNDLE_ID =
+const UNREADABLE_APP_BUNDLE_ID =
   "The built app's bundle id could not be read from its Info.plist, so which app it installs is unknown and nothing was checked.";
 
 export const layerLiveIosAppTargetInspector = Layer.succeed(IosAppTargetInspector, {
@@ -500,7 +500,7 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (
  * and fails unresolved reviews.
  */
 // Until a device session replays a real bridge capture, a changed mark says what it rests on.
-export const IOS_MARK_CHECK_PROVEN_ON =
+const IOS_MARK_CHECK_PROVEN_ON =
   "iOS mark checks are proven against contract-shaped bridge fixtures only, not a live device capture.";
 
 const evaluateIosMarkDispositions: IosMarkEvaluator = (marks, observation, criterion) => {
