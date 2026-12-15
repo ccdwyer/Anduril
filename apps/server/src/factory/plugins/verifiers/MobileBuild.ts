@@ -807,6 +807,8 @@ export const setViteNodeMode = async (vpHome: string, pinned: boolean) => {
 const SWIFTPM_LOCK_SUFFIX = "_workspace-state.json.lock";
 // SwiftPM keeps the end of a lock file's name when the whole would pass the file system's limit.
 const LOCK_NAME_LIMIT = 255;
+// The random characters mkdtemp appends: a cut name must keep them all to name this checkout alone.
+const MKDTEMP_RANDOM_LENGTH = 6;
 
 /** Whether `encoded`, a path under `dir` with each `/` written as `_`, names an existing file. */
 const resolvesUnder = async (dir: string, encoded: string): Promise<boolean> => {
@@ -838,7 +840,7 @@ const resolvesUnder = async (dir: string, encoded: string): Promise<boolean> => 
  * expo-modules-jsi's build-xcframework.sh runs xcodebuild under `env -i`, which drops TMPDIR, so
  * SwiftPM puts its workspace-state.json lock in the Darwin user temp folder. The lock is named for
  * the locked path with `/` as `_`, cut to its last 255 characters. Removes the locks in `tempDir`
- * that lead back to a file under `root`.
+ * that lead back to a file under `root`, a folder mkdtemp made.
  */
 export const removeSwiftPmLocksUnder = async (root: string, tempDir: string) => {
   const roots = [...new Set([root, await NodeFS.promises.realpath(root).catch(() => root)])];
@@ -850,8 +852,10 @@ export const removeSwiftPmLocksUnder = async (root: string, tempDir: string) => 
     let ours = false;
     for (const candidate of roots) {
       const encodedRoot = candidate.split(NodePath.sep).join("_");
-      // Untruncated, the name starts with the whole root; truncated, with some end of it.
-      for (let start = 0; !ours && start < (truncated ? encodedRoot.length : 1); start++) {
+      // Untruncated, the name starts with the whole root; truncated, with an end of it that
+      // keeps the root's random part. A cut into or past that part could be another build's.
+      const lastStart = truncated ? encodedRoot.length - MKDTEMP_RANDOM_LENGTH : 0;
+      for (let start = 0; !ours && start <= lastStart; start++) {
         const prefix = `${encodedRoot.slice(start)}_`;
         if (encoded.startsWith(prefix))
           ours = await resolvesUnder(candidate, encoded.slice(prefix.length));
