@@ -1,0 +1,176 @@
+{
+  "value": {
+    "type": "Application",
+    "label": "Live Fixture",
+    "value": null,
+    "name": "Live Fixture",
+    "rawIdentifier": null,
+    "isVisible": "1",
+    "isEnabled": "1",
+    "frame": "{{0, 0}, {402, 874}}",
+    "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+    "children": [
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "1",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 }
+              }
+            ]
+          },
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "1",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "1",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                "children": [
+                  {
+                    "type": "Other",
+                    "label": null,
+                    "value": null,
+                    "name": null,
+                    "rawIdentifier": null,
+                    "isVisible": "1",
+                    "isEnabled": "1",
+                    "frame": "{{0, 0}, {402, 874}}",
+                    "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                    "children": [
+                      {
+                        "type": "Other",
+                        "label": null,
+                        "value": null,
+                        "name": null,
+                        "rawIdentifier": null,
+                        "isVisible": "1",
+                        "isEnabled": "1",
+                        "frame": "{{0, 0}, {402, 874}}",
+                        "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                        "children": [
+                          {
+                            "type": "StaticText",
+                            "label": "Modal content",
+                            "value": "Modal content",
+                            "name": "Modal content",
+                            "rawIdentifier": null,
+                            "isVisible": "1",
+                            "isEnabled": "1",
+                            "frame": "{{0, 62}, {402, 61}}",
+                            "rect": { "y": 62, "x": 0, "width": 402, "height": 61 },
+                            "children": [
+                              {
+                                "type": "StaticText",
+                                "label": "Modal content",
+                                "value": "Modal content",
+                                "name": "Modal content",
+                                "rawIdentifier": null,
+                                "isVisible": "1",
+                                "isEnabled": "1",
+                                "frame": "{{0, 62}, {402, 61}}",
+                                "rect": { "y": 62, "x": 0, "width": 402, "height": 61 }
+                              }
+                            ]
+                          },
+                          {
+                            "type": "Other",
+                            "label": "Close modal",
+                            "value": null,
+                            "name": "Close modal",
+                            "rawIdentifier": null,
+                            "isVisible": "1",
+                            "isEnabled": "1",
+                            "frame": "{{0, 122}, {402, 52}}",
+                            "rect": { "y": 122, "x": 0, "width": 402, "height": 52 }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

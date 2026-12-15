@@ -429,9 +429,16 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (criterion
   const undecided = checkVisibleText(assertion, visible, failures, observation.visibleTexts, {
     unjudged,
     screen: true,
+    unreadSurface: observation.unreadSurface,
   });
   if (failures.length === 0 && undecided.length > 0) return noCheck(criterion, undecided.join(" "));
+  if (failures.length === 0 && assertion.absent && observation.unreadAbsence !== undefined)
+    return noCheck(
+      criterion,
+      `The screen shows ${observation.unreadAbsence}, so the absence of "${assertion.absent}" was not checked.`,
+    );
   const assertionsExecuted = 1 + Number(!!assertion.absent) + Number(!!assertion.health);
+  const unsettled = observation.unsettled === undefined ? "" : ` ${observation.unsettled}`;
 
   if (failures.length > 0) {
     return {
@@ -439,7 +446,7 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (criterion
       executed: true,
       assertionsExecuted,
       expectedSummary: criterion.expectationText,
-      observedSummary: `Observed iOS Simulator failure on ${observation.bundleId} (${observation.simulatorUdid}): ${failures.join(" | ")}.`,
+      observedSummary: `Observed iOS Simulator failure on ${observation.bundleId} (${observation.simulatorUdid}): ${failures.join(" | ")}.${unsettled}`,
       blockedCause: null,
     };
   }
@@ -458,7 +465,7 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (criterion
     executed: true,
     assertionsExecuted,
     expectedSummary: criterion.expectationText,
-    observedSummary: `Verified on ios_simulator_build ${observation.bundleId} (${observation.simulatorUdid}, visible text, screen="${observation.activeScreen}"${clean.length > 0 ? `; ${clean.join(", ")}` : ""}).${unread.length > 0 ? ` Not read on this run, so not checked: ${unread.join(", ")}.` : ""}`,
+    observedSummary: `Verified on ios_simulator_build ${observation.bundleId} (${observation.simulatorUdid}, visible text, screen="${observation.activeScreen}"${clean.length > 0 ? `; ${clean.join(", ")}` : ""}).${unread.length > 0 ? ` Not read on this run, so not checked: ${unread.join(", ")}.` : ""}${unsettled}`,
     blockedCause: null,
   };
 };
