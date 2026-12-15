@@ -18,7 +18,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
-import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import { AcpMcpBridgeError, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -126,6 +126,7 @@ const runCli = (
       }),
     });
     yield* fs.writeFileString(path.join(baseDir, "criteria.txt"), CRITERIA);
+    yield* fs.writeFileString(path.join(baseDir, "preset.json"), JSON.stringify(WEB_PRESET));
     const calls: Array<{ tool: string; input: Readonly<Record<string, unknown>> }> = [];
     const started = yield* Deferred.make<void>();
     const fiber = yield* Command.runWith(factoryCommand, { version: "0.0.0" })([
@@ -159,7 +160,7 @@ const runCli = (
     const { error } = yield* Fiber.join(fiber);
     return {
       error,
-      calls: calls.filter((entry) => entry.tool === "factory_verify_head").map((e) => e.input),
+      calls: calls.filter((entry) => entry.tool !== "t3_project_list").map((e) => e.input),
       lines: yield* TestConsole.logLines,
       errors: yield* TestConsole.errorLines,
     };
@@ -287,5 +288,161 @@ it.effect("verification --id shows a run's verdicts", () =>
     assert.isUndefined(error);
     assert.deepStrictEqual(calls, [{ action: "status", verificationId: "verify-head:1" }]);
     assert.include(lines.join("\n"), 'FAIL     web      The page shows "Free shipping"');
+  }),
+);
+
+const WEB_PRESET = {
+  schemaVersion: 1,
+  platform: "web",
+  presetId: "web",
+  buildCommand: "npm run build",
+  previewCommand: "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+  targetUrl: "http://127.0.0.1:4173/",
+  accountProvider: { mode: "none" },
+  login: { mode: "none" },
+};
+
+const setupState = (
+  overrides: { preset?: typeof WEB_PRESET | null; change?: string | null } = {},
+) => ({
+  projectId: PROJECT_ID,
+  repository: {
+    projectId: PROJECT_ID,
+    status: "configured",
+    repoPath: "/Users/dev/shop",
+    repo: "",
+    baseBranch: "main",
+    worktreeRoot: "/Users/dev/worktrees",
+    expectedUpdatedAtMs: 1,
+  },
+  verifiers: [
+    {
+      platform: "web",
+      pluginName: "factory.verifier.web",
+      enabled: overrides.preset != null,
+      preset: overrides.preset ?? null,
+      updatedAtMs: overrides.preset ? 2 : null,
+    },
+  ],
+  workflow: { workflowId: "intake-starter", activeVersion: 1, recommended: true },
+  change: overrides.change ?? null,
+});
+
+/** Answers the project list and `factory_setup`, with `before` as the setup it reads first. */
+const servingSetup =
+  (before: ReturnType<typeof setupState>, change: string): McpToolSession["call"] =>
+  (tool, input) =>
+    tool === "t3_project_list"
+      ? serving("verified")(tool, input)
+      : Effect.succeed({
+          structuredContent:
+            input.action === "status" ? before : setupState({ preset: WEB_PRESET, change }),
+        });
+
+it.effect("verifier add saves the preset file only when the platform has none yet", () =>
+  Effect.gen(function* () {
+    const added = yield* runCli(
+      (baseDir) => [
+        "verifier",
+        "add",
+        "--project",
+        PROJECT_ID,
+        "--preset",
+        `${baseDir}/preset.json`,
+      ],
+      servingSetup(setupState(), "The web verifier preset was added and is on."),
+    );
+    assert.isUndefined(added.error);
+    assert.deepStrictEqual(added.calls, [
+      { action: "status", projectId: PROJECT_ID },
+      { action: "set_verifier", preset: WEB_PRESET, enabled: true, projectId: PROJECT_ID },
+    ]);
+    const output = added.lines.slice(
+      added.lines.indexOf("The web verifier preset was added and is on."),
+    );
+    assert.strictEqual(output[1], "Project     project-shop");
+    assert.include(added.lines.join("\n"), "on   preset web");
+
+    const again = yield* runCli(
+      (baseDir) => [
+        "verifier",
+        "add",
+        "--project",
+        PROJECT_ID,
+        "--preset",
+        `${baseDir}/preset.json`,
+      ],
+      servingSetup(setupState({ preset: WEB_PRESET }), "unused"),
+    );
+    assert.strictEqual(again.error?._tag, "ThreadUsageError");
+    assert.include(again.errors.join("\n"), "anduril factory verifier update");
+    assert.deepStrictEqual(
+      again.calls.map((input) => input.action),
+      ["status"],
+    );
+  }),
+);
+
+it.effect("verifier update reads stdin and refuses a preset that names no platform", () =>
+  Effect.gen(function* () {
+    const updated = yield* runCli(
+      () => ["verifier", "update", "--project", PROJECT_ID, "--preset", "-", "--off", "--json"],
+      servingSetup(
+        setupState({ preset: WEB_PRESET }),
+        "The web verifier preset was updated and is off.",
+      ),
+      { stdin: JSON.stringify(WEB_PRESET) },
+    );
+    assert.isUndefined(updated.error);
+    assert.strictEqual(updated.calls.at(-1)?.enabled, false);
+    assert.strictEqual(
+      JSON.parse(updated.lines.join("\n")).change,
+      "The web verifier preset was updated and is off.",
+    );
+
+    const unnamed = yield* runCli(
+      () => ["verifier", "update", "--project", PROJECT_ID, "--preset", "-"],
+      servingSetup(setupState(), "unused"),
+      { stdin: JSON.stringify({ ...WEB_PRESET, platform: "tv" }) },
+    );
+    assert.include(unnamed.errors.join("\n"), 'The preset needs "platform"');
+    assert.deepStrictEqual(unnamed.calls, []);
+  }),
+);
+
+it.effect("repository bind sends only the flags given and prints the setup", () =>
+  Effect.gen(function* () {
+    const { error, calls, lines } = yield* runCli(
+      () => ["repository", "bind", "--project", PROJECT_ID, "--base-branch", "trunk"],
+      servingSetup(setupState(), "Repository /Users/dev/shop confirmed."),
+    );
+    assert.isUndefined(error);
+    assert.deepStrictEqual(calls, [
+      { action: "bind_repository", baseBranch: "trunk", projectId: PROJECT_ID },
+    ]);
+    assert.include(lines.join("\n"), "Repository  confirmed  /Users/dev/shop  (base main");
+    assert.include(lines.join("\n"), "Workflow    intake-starter  version 1 (recommended)");
+  }),
+);
+
+it.effect("a setup command on a server with Factory off says how to turn it on", () =>
+  Effect.gen(function* () {
+    const { error, errors } = yield* runCli(
+      () => ["workflow", "publish", "--project", PROJECT_ID],
+      (tool, input) =>
+        tool === "t3_project_list"
+          ? serving("verified")(tool, input)
+          : Effect.fail(
+              new AcpMcpBridgeError({
+                message: "not found",
+                rpcError: { code: -32602, message: "Tool 'factory_setup' not found" },
+              }),
+            ),
+    );
+    assert.strictEqual(error?._tag, "ThreadUsageError");
+    assert.include(
+      errors.join("\n"),
+      "Factory is off on this server. Start it with ANDURIL_FACTORY=1",
+    );
   }),
 );

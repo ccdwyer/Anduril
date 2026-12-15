@@ -86,6 +86,7 @@ export * from "./factorySteeringRpc.ts";
 export * from "./factoryEvidence.ts";
 export * from "./factorySnapshots.ts";
 export * from "./factoryPlugins.ts";
+export * from "./factorySetup.ts";
 export * from "./factoryPreview.ts";
 export * from "./factoryDecisionsRpc.ts";
 export * from "./factoryConnector.ts";
