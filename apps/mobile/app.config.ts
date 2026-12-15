@@ -1,5 +1,13 @@
 import type { ExpoConfig } from "expo/config";
 
+import {
+  APP_DEV_REVERSE_DNS,
+  APP_DEV_URL_SCHEME,
+  APP_PREVIEW_REVERSE_DNS,
+  APP_PREVIEW_URL_SCHEME,
+  APP_REVERSE_DNS,
+  APP_URL_SCHEME,
+} from "../../packages/contracts/src/appIdentity.ts";
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
@@ -74,25 +82,25 @@ const RELEASE_ASSETS = {
 const VARIANT_CONFIG = {
   development: {
     appName: "Anduril Dev",
-    scheme: "t3code-dev",
-    iosBundleIdentifier: "com.t3tools.t3code.dev",
-    androidPackage: "com.t3tools.t3code.dev",
+    scheme: APP_DEV_URL_SCHEME,
+    iosBundleIdentifier: APP_DEV_REVERSE_DNS,
+    androidPackage: APP_DEV_REVERSE_DNS,
     relyingParty: "clerk.t3.codes",
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
     appName: "Anduril Preview",
-    scheme: "t3code-preview",
-    iosBundleIdentifier: "com.t3tools.t3code.preview",
-    androidPackage: "com.t3tools.t3code.preview",
+    scheme: APP_PREVIEW_URL_SCHEME,
+    iosBundleIdentifier: APP_PREVIEW_REVERSE_DNS,
+    androidPackage: APP_PREVIEW_REVERSE_DNS,
     relyingParty: "clerk.t3.codes",
     assets: PREVIEW_ASSETS,
   },
   production: {
     appName: "Anduril",
-    scheme: "t3code",
-    iosBundleIdentifier: "com.t3tools.t3code",
-    androidPackage: "com.t3tools.t3code",
+    scheme: APP_URL_SCHEME,
+    iosBundleIdentifier: APP_REVERSE_DNS,
+    androidPackage: APP_REVERSE_DNS,
     relyingParty: "clerk.t3.codes",
     assets: RELEASE_ASSETS,
   },
@@ -250,7 +258,8 @@ const config: ExpoConfig = {
   icon: variant.assets.appIcon,
   userInterfaceStyle: "automatic",
   updates: {
-    enabled: repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
+    // The update URL below is T3 Code's EAS project, so over-the-air updates stay off unless asked for.
+    enabled: repoEnv.T3CODE_MOBILE_UPDATES_ENABLED === "1",
     url: "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
     checkAutomatically: "ON_LOAD",
     fallbackToCacheTimeout: 0,

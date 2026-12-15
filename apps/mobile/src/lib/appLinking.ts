@@ -13,7 +13,7 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
   return (
     !route.includes("://expo-development-client") &&
     !route.includes("://expo-sharing") &&
-    !/^t3code(-dev|-preview)?:\/*$/.test(url) &&
+    !/^anduril(-dev|-preview)?:\/*$/.test(url) &&
     // A delivery tracking link is only remembered for the next receipt; it opens no screen.
     parseFactoryDeliveryTrackingLink(url) === null &&
     (cloudConfigured || !CLOUD_ONLY_LINK_PATH.test(route))
