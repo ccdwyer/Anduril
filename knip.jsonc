@@ -142,9 +142,6 @@
         // named subcomponents even before they have callers; the file audit still
         // reports an entire component module when nothing imports it.
         "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"],
-        "src/factory/authoring/workflowFiles.ts": ["exports"], // MAX_WORKFLOW_BYTES
-        // Composer helpers exported for the steering controls that call them next.
-        "src/factory/steering/FactorySteeringComposer.tsx": ["exports"], // newCommandId, sendStop, reportStopOutcome
       },
     },
     "apps/docs": {

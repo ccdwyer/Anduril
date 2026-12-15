@@ -88,13 +88,13 @@ export interface FactorySteeringTransport {
   ) => Promise<"released" | "already_released" | "stale" | "not_a_stop">;
 }
 
-export const newCommandId = () => CommandId.make(randomUUID());
+const newCommandId = () => CommandId.make(randomUUID());
 /** A Stop with no reply by then is aborted and reported as unanswered. */
 const STOP_REPLY_TIMEOUT_MS = 15_000;
 const isSteeringRefusal = Schema.is(SteeringRefusal);
 
 /** Sends a Stop; one with no reply in time is aborted and comes back `unanswered`. */
-export const sendStop = (
+const sendStop = (
   transport: FactorySteeringTransport,
   input: Parameters<FactorySteeringTransport["stop"]>[0],
 ): Promise<SteeringStopOutcome> => {
@@ -104,10 +104,7 @@ export const sendStop = (
 };
 
 /** Tells the PM a Stop did not go through; nothing for one that was delivered. */
-export const reportStopOutcome = (
-  result: SteeringStopOutcome,
-  gt: ReturnType<typeof useGT>,
-): void => {
+const reportStopOutcome = (result: SteeringStopOutcome, gt: ReturnType<typeof useGT>): void => {
   if (result === "delivered") return;
   toastManager.add({
     type: "error",
