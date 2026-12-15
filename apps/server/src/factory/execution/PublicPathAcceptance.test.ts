@@ -8,6 +8,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
+import { appEnvName } from "@t3tools/contracts/appIdentity";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -539,7 +540,13 @@ fs.writeFileSync(out+"/app-release.apk",Buffer.concat([...locals,directory,u32(0
         ],
         {
           cwd: repoPath,
-          env,
+          // The CLI drops inherited T3CODE_* and reads the same settings as ANDURIL_*.
+          env: Object.fromEntries(
+            Object.entries(env).map(([key, value]) => [
+              key.startsWith("T3CODE_") ? appEnvName(key) : key,
+              value,
+            ]),
+          ),
           extendEnv: false,
           stdin: "ignore",
           stdout: "pipe",
