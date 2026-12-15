@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Mobile coverage reads a real repository's tree.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -7,6 +8,7 @@ import { assert, it } from "@effect/vitest";
 import {
   ArtifactId,
   CriterionId,
+  FACTORY_NOTIFICATIONS_PLUGIN,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryStepId,
@@ -20,6 +22,7 @@ import {
   WorkerId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -38,6 +41,7 @@ import {
   candidatePresetsMatch,
   candidateVerifierSettings,
 } from "../plugins/host/CandidateVerifierPresets.ts";
+import { runInterpreterMigrations } from "../interpreter/InterpreterMigrations.ts";
 import { runFactoryPluginMigrations } from "../plugins/host/PluginMigrations.ts";
 import * as WorkerRegistry from "../fleet/registry/WorkerRegistry.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
@@ -372,6 +376,71 @@ it.effect(
       assert.deepStrictEqual(yield* rerun("rerun-1"), { status: "pending", replayed: true });
       assert.strictEqual((yield* Effect.flip(rerun("rerun-2"))).reason, "not_blocked");
       assert.strictEqual((yield* history).length, 1);
+    }).pipe(Effect.provide(inMemoryLedger)),
+);
+
+it.effect(
+  "a blocked verification goes to the operator, once more marked repeated, and never reruns itself",
+  () =>
+    Effect.gen(function* () {
+      yield* setupVerifiableCandidate;
+      yield* runFactoryPluginMigrations();
+      yield* runInterpreterMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const ledger = yield* Ledger.ExecutionLedgerStore;
+      const url = "https://example.invalid/operator";
+      const fingerprint = NodeCrypto.createHash("sha256").update(`generic\n${url}`).digest("hex");
+      yield* sql`INSERT INTO factory_plugins (
+          name, version, kind, capabilities_json, secret_names_json, config_schema_json,
+          registered_at_ms
+        ) VALUES (${FACTORY_NOTIFICATIONS_PLUGIN}, '1', 'action', '[]', '[]', '{}', 0)`;
+      yield* sql`INSERT INTO factory_plugin_project_bindings
+          (project_id, plugin_name, enabled, config_json, secret_bindings_json, updated_at_ms)
+        VALUES ('project', ${FACTORY_NOTIFICATIONS_PLUGIN}, 1, '{}', '{}', 0)`;
+      yield* sql`INSERT INTO factory_notification_policies (project_id, actor, at_ms, enabled, rules_json)
+        VALUES ('project', 'owner', 0, 1, ${JSON.stringify([
+          { trigger: "blocked", target: "ops", enabled: true, fingerprint },
+        ])})`;
+      const block = verifyWith(() =>
+        Effect.succeed({ skipped: true, launchedPlugins: [], evaluation: null, reason: null }),
+      ).pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({
+            T3CODE_FACTORY_NOTIFICATION_TARGETS_JSON: JSON.stringify([
+              { id: "ops", projectId: "project", url, format: "generic" },
+            ]),
+          }),
+        ),
+      );
+      for (const attempt of [1, 2, 3]) {
+        assert.strictEqual(yield* block, "blocked");
+        const job = yield* ledger.getCandidateVerification(baseCandidate.candidateId);
+        assert.strictEqual(job?.status, "blocked");
+        if (attempt < 3) yield* rerun(`rerun-${attempt}`);
+      }
+      const reason =
+        "No verifier returned evidence. Check worker availability and the project verifier preset.";
+      assert.deepStrictEqual(
+        yield* sql`SELECT kind, subject, reason, request_id, run_id, repeated, delivery
+          FROM factory_operator_alerts ORDER BY seq`,
+        [
+          { delivery: "queued", repeated: 0 },
+          { delivery: "queued", repeated: 1 },
+          { delivery: "repeat_suppressed", repeated: 1 },
+        ].map((row) => ({
+          kind: "verify_blocked",
+          subject: baseCandidate.candidateId,
+          reason,
+          request_id: baseCandidate.requestId,
+          run_id: baseCandidate.runId,
+          ...row,
+        })),
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT event, target, state FROM factory_notification_events ORDER BY seq`,
+        [1, 2].map(() => ({ event: "verify_blocked", target: "ops", state: "pending" })),
+      );
     }).pipe(Effect.provide(inMemoryLedger)),
 );
 
