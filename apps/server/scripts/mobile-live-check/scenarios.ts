@@ -321,7 +321,7 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
       {
         criterion: 'The home screen shows "Signed in"',
         expected: ["blocked"],
-        observedIncludes: "Sign-in failed",
+        observedIncludes: '("Wrong username or password")',
         why: "The app rejects the account: not checked, and the reason shows what the app said, with no secret in it.",
       },
     ],
