@@ -189,6 +189,7 @@ describe("runSignIn", () => {
     ids: [],
     textInput: false,
     secure: false,
+    value: "",
     ...fields,
   });
   const SIGN_IN_SCREEN: SignInScreen = {
@@ -216,24 +217,53 @@ describe("runSignIn", () => {
     nodes: [node({ texts: [text], point: { x: 9, y: 9 } })],
   });
 
-  // Shows `first` until the button is tapped, then each screen of `after` in turn.
-  const device = (after: ReadonlyArray<SignInScreen>, first = SIGN_IN_SCREEN) => {
+  // Shows `first`, with what was typed in its fields, until the button is tapped; then each
+  // screen of `after` in turn. `land` is what reaches a field from a given typing attempt.
+  const device = (
+    after: ReadonlyArray<SignInScreen>,
+    first = SIGN_IN_SCREEN,
+    land: (x: number, text: string, attempt: number) => string = (_x, text) => text,
+  ) => {
     const typed: Array<readonly [number, string]> = [];
+    const erased: Array<number | undefined> = [];
     const tapped: Array<number> = [];
+    const held = new Map<number, string>();
     let shown = 0;
+    const filledIn = (screen: SignInScreen): SignInScreen => ({
+      ...screen,
+      nodes: screen.nodes.map((candidate) => {
+        const value = held.get(candidate.point.x) ?? "";
+        return { ...candidate, value: candidate.secure ? "•".repeat(value.length) : value };
+      }),
+    });
     const service: SignInDevice = {
       read: () =>
         Effect.sync(() =>
-          tapped.length === 0 ? first : (after[Math.min(shown++, after.length - 1)] ?? null),
+          tapped.length === 0
+            ? filledIn(first)
+            : (after[Math.min(shown++, after.length - 1)] ?? null),
         ),
       tap: (point) => Effect.sync(() => void tapped.push(point.x)),
-      type: (point, text) => Effect.sync(() => (typed.push([point.x, text]), true)),
+      type: (point, text, erase) =>
+        Effect.sync(() => {
+          const attempt = typed.filter(([x]) => x === point.x).length;
+          typed.push([point.x, text]);
+          erased.push(erase);
+          const kept = held.get(point.x) ?? "";
+          held.set(
+            point.x,
+            kept.slice(0, Math.max(0, kept.length - (erase ?? 0))) + land(point.x, text, attempt),
+          );
+          return true;
+        }),
+      typist: "WebDriverAgent",
       pause: () => Effect.void,
       polls: 3,
       waited: "3 s",
     };
-    return { service, typed, tapped };
+    return { service, typed, erased, tapped };
   };
+  const dropSecond = (text: string) => text.slice(0, 1) + text.slice(2);
   const plan = { screen: SIGN_IN, credentials: ACCOUNT };
 
   it.effect("types the account into its fields, taps the button and waits for the marker", () =>
@@ -245,6 +275,54 @@ describe("runSignIn", () => {
         [3, ACCOUNT.password],
       ]);
       assert.deepStrictEqual(fake.tapped, [4]);
+    }),
+  );
+
+  it.effect("types a field again, erased and more slowly, when characters went missing", () =>
+    Effect.gen(function* () {
+      const fake = device([screenWith("Signed in")], SIGN_IN_SCREEN, (_x, text, attempt) =>
+        attempt === 0 ? dropSecond(text) : text,
+      );
+      assert.isUndefined(yield* runSignIn(fake.service, plan, false));
+      assert.deepStrictEqual(fake.typed, [
+        [2, ACCOUNT.username],
+        [2, ACCOUNT.username],
+        [3, ACCOUNT.password],
+        [3, ACCOUNT.password],
+      ]);
+      assert.deepStrictEqual(fake.erased, [
+        undefined,
+        ACCOUNT.username.length - 1,
+        undefined,
+        ACCOUNT.password.length - 1,
+      ]);
+      assert.deepStrictEqual(fake.tapped, [4]);
+    }),
+  );
+
+  it.effect("blocks on a typing reason, not the app's, when the text still does not land", () =>
+    Effect.gen(function* () {
+      const fake = device([screenWith("Wrong username or password")], SIGN_IN_SCREEN, (x, text) =>
+        x === 2 ? dropSecond(text) : text,
+      );
+      const reason = (yield* runSignIn(fake.service, plan, false)) ?? "";
+      assert.match(
+        reason,
+        /^Sign-in failed: the typed username didn't land in the username field id sign-in-username \(WebDriverAgent dropped or changed characters\), even when typed again more slowly; the app showed: "Sign in to Live Fixture", "Username"/,
+      );
+      assert.notInclude(reason, dropSecond(ACCOUNT.username));
+      assert.notInclude(reason, "refused the account");
+      assert.deepStrictEqual(fake.typed, [
+        [2, ACCOUNT.username],
+        [2, ACCOUNT.username],
+      ]);
+      assert.deepStrictEqual(fake.tapped, []);
+
+      const secure = device([], SIGN_IN_SCREEN, (x, text) => (x === 3 ? dropSecond(text) : text));
+      const secureReason = (yield* runSignIn(secure.service, plan, false)) ?? "";
+      assert.match(secureReason, /^Sign-in failed: the typed password didn't land/);
+      assert.notInclude(secureReason, "•");
+      assert.deepStrictEqual(secure.tapped, []);
     }),
   );
 
@@ -260,6 +338,26 @@ describe("runSignIn", () => {
         /^Sign-in failed: the password field id sign-in-password is not a secure field/,
       );
       assert.deepStrictEqual(fake.typed, []);
+
+      // Nor into one that stops being secure once the username is in, as a re-render can do.
+      const flips = device([], SIGN_IN_SCREEN);
+      const read = flips.service.read;
+      const service: SignInDevice = {
+        ...flips.service,
+        read: () =>
+          Effect.map(read(), (screen) =>
+            screen === null || flips.typed.length === 0
+              ? screen
+              : { ...screen, nodes: screen.nodes.map((shown) => ({ ...shown, secure: false })) },
+          ),
+      };
+      const reason = (yield* runSignIn(service, plan, false)) ?? "";
+      assert.match(
+        reason,
+        /^Sign-in failed: the password field id sign-in-password is not a secure/,
+      );
+      assert.notInclude(reason, ACCOUNT.username);
+      assert.deepStrictEqual(flips.typed, [[2, ACCOUNT.username]]);
     }),
   );
 

@@ -1499,20 +1499,21 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
         `<node index="0" text="" resource-id="" class="android.view.ViewGroup" package="com.example.mobileapp" content-desc="" clickable="false" enabled="true" password="false" ${attrs}>${inner}</node>`;
       const screen = (...nodes: ReadonlyArray<string>) =>
         `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">${node('bounds="[0,0][1080,2400]"', nodes.join(""))}</hierarchy>`;
-      const field = (id: string, secure: boolean, y: number) =>
+      // A field's text is what it holds, masked in a secure field, as uiautomator dumps it.
+      const field = (id: string, secure: boolean, y: number, value: string) =>
         node(
           `resource-id="${id}" class="android.widget.EditText" clickable="true" password="${secure}" bounds="[40,${y}][1040,${y + 100}]"`,
-        ).replace('text=""', `text="${secure ? "••••••••" : "Username"}"`);
+        ).replace('text=""', `text="${value}"`);
       const text = (value: string, y: number) =>
         node(`class="android.widget.TextView" bounds="[40,${y}][1040,${y + 80}]"`).replace(
           'text=""',
           `text="${value}"`,
         );
-      const signInScreen = (secure = true, error = false) =>
+      const signInScreen = (secure = true, error = false, username = "example-tester") =>
         screen(
           text("Sign in to Example", 100),
-          field("sign-in-username", false, 300),
-          field("sign-in-password", secure, 500),
+          field("sign-in-username", false, 300, username),
+          field("sign-in-password", secure, 500, "•".repeat("example-phrase-1".length)),
           ...(error ? [text("Wrong username or password", 620)] : []),
           node(
             'resource-id="sign-in-submit" clickable="true" bounds="[40,700][1040,800]"',
@@ -1548,7 +1549,8 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
           };
         });
 
-      const signedIn = yield* signingIn([...Array.from({ length: 4 }, () => signInScreen()), home]);
+      // Two more reads than before: each field is read back after typing.
+      const signedIn = yield* signingIn([...Array.from({ length: 6 }, () => signInScreen()), home]);
       assert.isUndefined(signedIn.observation.setupBlocked);
       assert.isTrue(signedIn.observation.uiHierarchy.some((shown) => shown.text === "Signed in"));
       const typedUser = signedIn.calls.indexOf("'input' 'text' 'example-tester'");
@@ -1566,6 +1568,36 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       const plain = yield* signingIn([signInScreen(false)]);
       assert.include(plain.observation.setupBlocked, "Sign-in failed");
       assert.notInclude(plain.calls, "'input' 'text'");
+
+      // A dropped character is typed again, erased first and in short pieces, and then blocks
+      // on why, not on the app; nothing is submitted.
+      const dropped = signInScreen(true, false, "exmple-tester");
+      const stillDropped = yield* signingIn([dropped]);
+      assert.include(
+        stillDropped.observation.setupBlocked,
+        "Sign-in failed: the typed username didn't land in the username field id sign-in-username (adb input text dropped or changed characters), even when typed again more slowly",
+      );
+      assert.notInclude(stillDropped.observation.setupBlocked, "exmple-tester");
+      assert.notInclude(stillDropped.observation.setupBlocked, "refused the account");
+      assert.include(stillDropped.calls, "'input' 'keyevent' 'KEYCODE_MOVE_END'");
+      assert.include(stillDropped.calls, `'input' 'keyevent' ${Array(13).fill("'67'").join(" ")}`);
+      assert.include(stillDropped.calls, "'input' 'text' 'exam'");
+      assert.notInclude(stillDropped.calls, "'input' 'tap' '540' '750'");
+
+      // The same, when the second typing lands: the reads before the first typing stay dropped.
+      const readsBeforeTyping = signedIn.calls
+        .slice(0, typedUser)
+        .split("\n")
+        .filter((call) => call.includes("uiautomator")).length;
+      const retried = yield* signingIn([
+        ...Array.from({ length: readsBeforeTyping + 1 }, () => dropped),
+        signInScreen(),
+        signInScreen(),
+        home,
+      ]);
+      assert.isUndefined(retried.observation.setupBlocked);
+      assert.isTrue(retried.observation.uiHierarchy.some((shown) => shown.text === "Signed in"));
+      assert.include(retried.calls, "'input' 'text' 'exam'");
     }).pipe(Effect.scoped),
   );
 
