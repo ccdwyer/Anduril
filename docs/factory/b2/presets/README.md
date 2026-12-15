@@ -45,10 +45,20 @@ Milestone B2 verifiers are strictly **config-only**: onboarding a new web or Exp
 - `appPath` (string, optional): Relative path to the built `.app` bundle inside the repo (or discovered from `derivedDataDir`).
 - `simulatorDriver` (`"simctl" | "argent"`, optional): Simulator driver adapter (defaults to `"simctl"`).
 - `simulatorDeviceName` (string, optional): Preferred simulator device model (for example `"iPhone 16"`).
-- `simulatorUdid` (string, optional): Explicit simulator UDID override (optional; omit to use disposable/booted simulator discovery).
+- `simulatorUdid` (string, optional; required for a production binding): The simulator the verifier uses. Give it a simulator kept for verification only, never one open in T3 Code's Device panel or used by a person: the verifier reinstalls or erases it and drives it. See [Devices for mobile verification](../../../../README.md#devices-for-mobile-verification).
 - `resetMode` (`"uninstall_reinstall" | "erase_boot"`, optional): State reset strategy between verification attempts.
 - `derivedDataDir` (string, optional): Relative Xcode derived data directory (for example `"ios/build"`).
 - `toolPaths` (record of string to string, optional): Explicit tool binary overrides (for example `{ "xcrun": "xcrun" }`). Never hardcode personal user home paths.
+
+### Android-Specific Fields (`platform: "android"`)
+
+- `packageName` (string, required): Application id of the APK the build makes.
+- `apkPath` (string, optional): Relative path of the built APK (defaults to `android/app/build/outputs/apk/release/app-release.apk`).
+- `emulatorSerial` (string, required unless `deviceId` is set): The emulator the verifier uses, for example `emulator-5580`. There is no default device.
+- `emulatorAvdName` (string, optional): The AVD that serial must be. The verifier checks it before it uninstalls or clears anything, and touches nothing if they differ.
+- `emulatorDriver` (`"adb"`, optional): `adb` is the driver that can read the screen.
+
+Like the iOS simulator, the emulator must be kept for verification only. In particular, never open it in T3 Code's Device panel: the panel's helper holds Android's one UI Automator session, so every screen read the verifier makes fails while it does. See [Devices for mobile verification](../../../../README.md#devices-for-mobile-verification).
 
 ## Onboarding a Third Repository (Zero Factory Source Edits)
 
