@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # B1-19 pilot preset: one isolated, factory-enabled T3 runtime in a home this preset creates.
 # Source it from bash (not zsh). The helpers write only inside a home that pilot_setup created
-# (Fable, 2026-12-06 06:18 UTC): never ~/.t3, never a path the operator typed. Servers start under
+# (Fable, 2026-12-06 06:18 UTC): never ~/.anduril, never a path the operator typed. Servers start under
 # `env -i`, so no thread id or parent-agent variable leaks in. Providers keep their own sign-in.
 #
 #   pilot_setup                          prints a new home: workload, provider settings, CPU helper
-#   pilot_serve <home> <port>            foreground server with T3CODE_FACTORY=1 (use a job runner);
-#                                        passes on T3CODE_FACTORY_STEERING_ESCALATION_{AUTHOR,OWNER}_MS
+#   pilot_serve <home> <port>            foreground server with ANDURIL_FACTORY=1 (use a job runner);
+#                                        passes on ANDURIL_FACTORY_STEERING_ESCALATION_{AUTHOR,OWNER}_MS
 #                                        when set, for the abandoned-hold drill, the
-#                                        T3CODE_FACTORY_PUBLISH_FIXTURE* settings when set, and
-#                                        T3CODE_FACTORY_STEERING_CLASSIFIER when set (unset: no
+#                                        ANDURIL_FACTORY_PUBLISH_FIXTURE* settings when set, and
+#                                        ANDURIL_FACTORY_STEERING_CLASSIFIER when set (unset: no
 #                                        classifier, every hold stays ambiguous)
 #   pilot_t3 <home> <args...>            the T3 CLI against that home
 #   pilot_stop <home>                    signals only the PID the server wrote
@@ -22,7 +22,7 @@ PILOT_PATH="${PILOT_PATH:-$HOME/.local/bin:$(dirname "$(command -v node)"):/usr/
 PILOT_MARKER=pilot-marker
 
 # A home pilot_setup made: the exact mktemp pattern, its own realpath, a directory (not a link)
-# the current user owns, not ~/.t3 or around it, and no symlink or hard-linked file inside (one scan
+# the current user owns, not ~/.anduril or around it, and no symlink or hard-linked file inside (one scan
 # that cannot read the whole tree fails; an entry removed mid-scan is skipped, never retried). Every
 # helper also needs its random-token marker.
 pilot_home_shape_ok() {
@@ -111,7 +111,7 @@ EOF
 }
 
 # `sh` writes its own PID and then execs the server, so the PID file names the server process.
-# T3CODE_HOME and --base-dir both name the validated home, so nothing can fall back to ~/.t3.
+# ANDURIL_HOME and --base-dir both name the validated home, so nothing can fall back to ~/.anduril.
 pilot_serve() {
   local home="$1" port="$2" name passed=()
   pilot_home_ok "$home" || return 1
@@ -119,16 +119,16 @@ pilot_serve() {
   # and Steering's disposable publish fixture, its port, its fabricated bearer value and its
   # timing knobs (§ 3.7 drills; the server refuses the knobs outside a pilot home), and the steering
   # classifier's instance and model (Q2, Fable 20:13 UTC).
-  for name in T3CODE_FACTORY_STEERING_ESCALATION_AUTHOR_MS T3CODE_FACTORY_STEERING_ESCALATION_OWNER_MS \
-    T3CODE_FACTORY_STEERING_CLASSIFIER \
-    T3CODE_FACTORY_PUBLISH_FIXTURE T3CODE_FACTORY_PUBLISH_FIXTURE_PORT \
-    T3CODE_FACTORY_PUBLISH_FIXTURE_TOKEN T3CODE_FACTORY_PUBLISH_FIXTURE_DELAY_MS \
-    T3CODE_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS T3CODE_FACTORY_PUBLISH_FIXTURE_BIND_DELAY_MS; do
+  for name in ANDURIL_FACTORY_STEERING_ESCALATION_AUTHOR_MS ANDURIL_FACTORY_STEERING_ESCALATION_OWNER_MS \
+    ANDURIL_FACTORY_STEERING_CLASSIFIER \
+    ANDURIL_FACTORY_PUBLISH_FIXTURE ANDURIL_FACTORY_PUBLISH_FIXTURE_PORT \
+    ANDURIL_FACTORY_PUBLISH_FIXTURE_TOKEN ANDURIL_FACTORY_PUBLISH_FIXTURE_DELAY_MS \
+    ANDURIL_FACTORY_PUBLISH_FIXTURE_CLAIM_DELAY_MS ANDURIL_FACTORY_PUBLISH_FIXTURE_BIND_DELAY_MS; do
     [ -n "${!name}" ] && passed+=("$name=${!name}")
   done
   exec env -i HOME="$HOME" USER="$USER" LANG="${LANG:-en_US.UTF-8}" PATH="$PILOT_PATH" \
-    DO_NOT_TRACK=1 T3CODE_FACTORY=1 T3CODE_HOME="$home" \
-    T3CODE_FACTORY_CPU_HELPER="$home/bin/factory-cpu-helper" \
+    DO_NOT_TRACK=1 ANDURIL_FACTORY=1 ANDURIL_HOME="$home" \
+    ANDURIL_FACTORY_CPU_HELPER="$home/bin/factory-cpu-helper" \
     GH_CONFIG_DIR="$home/gh" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
     ${passed[@]+"${passed[@]}"} \
     sh -c 'echo "$$" >"$1/server.pid" || exit 1; exec node --no-warnings "$2" serve --base-dir "$1" \
@@ -139,7 +139,7 @@ pilot_t3() {
   local home="$1"; shift
   pilot_home_ok "$home" || return 1
   env -i HOME="$HOME" USER="$USER" LANG="${LANG:-en_US.UTF-8}" PATH="$PILOT_PATH" \
-    DO_NOT_TRACK=1 T3CODE_HOME="$home" node --no-warnings "$PILOT_BIN" "$@" --base-dir "$home"
+    DO_NOT_TRACK=1 ANDURIL_HOME="$home" node --no-warnings "$PILOT_BIN" "$@" --base-dir "$home"
 }
 
 pilot_stop() {

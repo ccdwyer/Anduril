@@ -1,8 +1,9 @@
+import { APP_DEV_REVERSE_DNS } from "@t3tools/contracts/appIdentity";
 import { describe, expect, it } from "@effect/vitest";
 
 import { layoutChecks, type Snapshot, type SnapshotNode } from "./checks.ts";
 
-const APP = "com.t3tools.t3code.dev";
+const APP = APP_DEV_REVERSE_DNS;
 const node = (index: number, fields: Omit<SnapshotNode, "index">): SnapshotNode => ({
   index,
   hittable: true,

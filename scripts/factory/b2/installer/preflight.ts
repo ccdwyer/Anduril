@@ -578,7 +578,12 @@ function checkStateDirAndPortability(
   // Verify zero reliance on foreign/hardcoded host-specific user paths in env or stateDir.
   const suspicious: Array<string> = [];
   const homeNorm = NodePath.resolve(probe.homeDir);
-  const inspectVars = ["FACTORY_STATE_DIR", "FACTORY_TOOL_DIR", "T3CODE_HOME", "CLAUDE_CONFIG_DIR"];
+  const inspectVars = [
+    "FACTORY_STATE_DIR",
+    "FACTORY_TOOL_DIR",
+    "ANDURIL_HOME",
+    "CLAUDE_CONFIG_DIR",
+  ];
   for (const key of inspectVars) {
     const val = probe.env[key]?.trim();
     if (!val) continue;

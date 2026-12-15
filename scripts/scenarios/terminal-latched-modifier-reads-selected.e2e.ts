@@ -1,3 +1,4 @@
+import { APP_DEV_REVERSE_DNS, APP_DEV_URL_SCHEME } from "@t3tools/contracts/appIdentity";
 import { expect } from "e2e";
 
 import { MOBILE } from "../e2e.config.ts";
@@ -16,8 +17,8 @@ test(
     const environment = await runPromise(
       environmentId(`http://${MOBILE.host}:${MOBILE.serverPort}`),
     );
-    await device.openLink(`t3code-dev://threads/${environment}/${threadId}/terminal`, {
-      app: "com.t3tools.t3code.dev",
+    await device.openLink(`${APP_DEV_URL_SCHEME}://threads/${environment}/${threadId}/terminal`, {
+      app: APP_DEV_REVERSE_DNS,
     });
     await device.alert("accept").catch(() => {});
 
