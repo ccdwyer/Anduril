@@ -5,7 +5,11 @@ import * as Layer from "effect/Layer";
 
 import { GITHUB_ISSUES_PLUGIN_NAME, SLACK_PLUGIN_NAME } from "./SourceEvents.ts";
 import { SourceIdentity, layer as identityLayer } from "./SourceIdentity.ts";
-import type { VerifiedDelivery } from "../intake/webhooks/VerifiedDeliveryObservers.ts";
+import { layerVerifiedDeliveryObservers } from "../intake/IntakeRuntime.ts";
+import {
+  VerifiedDeliveryObservers,
+  type VerifiedDelivery,
+} from "../intake/webhooks/VerifiedDeliveryObservers.ts";
 import { SourceIntake, layer as intakeLayer } from "./SourceIntake.ts";
 import { SourceIntakeStore, layer as storeLayer, sourceRequestIdFor } from "./SourceIntakeStore.ts";
 import { layer as closuresLayer } from "./SourceClosures.ts";
@@ -236,4 +240,31 @@ describe("SourceIntake observer", () => {
       }).pipe(Effect.provide(setup(roles, requests)));
     },
   );
+
+  it.effect("the intake runtime's observers hand a GitHub Issues delivery to sources", () => {
+    const roles = makeRoles();
+    const deps = Layer.mergeAll(NodeSqliteClient.layer({ filename: ":memory:" }), roles.layer);
+    return Effect.gen(function* () {
+      yield* linkAlice;
+      const { observers } = yield* VerifiedDeliveryObservers;
+      assert.deepStrictEqual(
+        observers.map((observer) => observer.name),
+        ["error-watch", "factory.sources"],
+      );
+      const signed = delivery(GITHUB_ISSUES_PLUGIN_NAME, githubIssueEvent());
+      for (const observer of observers) yield* observer.observe(signed);
+      const store = yield* SourceIntakeStore;
+      const events = yield* store.listEvents(PROJECT, GITHUB_THREAD);
+      assert.deepStrictEqual(
+        events.map((e) => e.outcome),
+        ["opened_thread"],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(layerVerifiedDeliveryObservers, storeLayer, identityLayer).pipe(
+          Layer.provideMerge(deps),
+        ),
+      ),
+    );
+  });
 });
