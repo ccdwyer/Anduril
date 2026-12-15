@@ -2643,6 +2643,96 @@ it.effect(
 );
 
 it.effect(
+  "installs every folder with the registry token before any repository script, and ends each step's children",
+  () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const tools = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-tools-"));
+      const dirs: Array<string> = [tools];
+      const [calls, pids, tokens] = ["calls", "pids", "tokens"].map((name) =>
+        NodePath.join(tools, name),
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          vi.unstubAllEnvs();
+          for (const pid of NodeFS.readFileSync(pids ?? "", "utf8")
+            .split("\n")
+            .filter(Boolean))
+            try {
+              process.kill(Number(pid), "SIGKILL");
+            } catch {
+              // Already ended, as it should be.
+            }
+          for (const dir of dirs) NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+      );
+      NodeFS.writeFileSync(pids ?? "", "");
+      NodeFS.writeFileSync(tokens ?? "", "");
+      // A stand-in pnpm. Every call fails if a child of an earlier step or an install's npmrc is
+      // still there, then leaves a child of its own behind.
+      NodeFS.writeFileSync(
+        NodePath.join(tools, "pnpm"),
+        `#!/bin/sh\ncase "$PWD" in */apps/mobile) at=app ;; *) at=root ;; esac\necho "$1 $at" >> "${calls}"\nfor pid in $(cat "${pids}"); do kill -0 "$pid" 2>/dev/null && exit 11; done\nfor file in $(cat "${tokens}"); do [ -e "$file" ] && exit 12; done\nif [ "$1" = install ]; then [ -f "$npm_config_userconfig" ] || exit 13; echo "$npm_config_userconfig" >> "${tokens}"; mkdir -p node_modules; fi\nsleep 300 >/dev/null 2>&1 &\necho $! >> "${pids}"\n`,
+        { mode: 0o755 },
+      );
+      vi.stubEnv(
+        "PATH",
+        tools + NodePath.delimiter + ((yield* HostProcess.Environment)["PATH"] ?? ""),
+      );
+      const apk = "apps/mobile/android/app/build/outputs/apk/release/app-release.apk";
+      const manifest = '{"packageManager":"pnpm@10.0.0","scripts":{"postinstall":"true"}}';
+      const repo = mobileRepo({
+        "package.json": manifest,
+        "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+        "pnpm-workspace.yaml": "onlyBuiltDependencies:\n  - fixture-greeting\n",
+        "apps/mobile/package.json": manifest,
+        "apps/mobile/pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+        // The build too finds no child of a restore step and no npmrc.
+        "build.mjs": `${writeApk.replaceAll("android/app/build", "apps/mobile/android/app/build")}for (const pid of fs.readFileSync(${JSON.stringify(pids)}, "utf8").split("\\n").filter(Boolean)) { try { process.kill(Number(pid), 0); process.exit(4); } catch {} }\nfor (const file of fs.readFileSync(${JSON.stringify(tokens)}, "utf8").split("\\n").filter(Boolean)) if (fs.existsSync(file)) process.exit(5);\n`,
+      });
+      dirs.push(repo.dir);
+      const built = yield* buildMobileAtHead(
+        makeValidWebInput({
+          headRevision: TrimmedNonEmptyString.make(repo.head),
+          repoPath: TrimmedNonEmptyString.make(repo.dir),
+          preset: {
+            schemaVersion: 1,
+            presetId: TrimmedNonEmptyString.make("fixture-android"),
+            platform: "android",
+            buildCommand: TrimmedNonEmptyString.make("node build.mjs"),
+            packageName: TrimmedNonEmptyString.make("com.example.mobileapp"),
+            appLinkSchemes: [],
+            accountProvider: { mode: "none" },
+            login: { mode: "none" },
+            privateRegistry: { url: "http://127.0.0.1:4873", scope: "example" },
+          },
+        }),
+        "android",
+        apk,
+        undefined,
+        { registryToken: ["fake", "registry", "value", NodePath.basename(tools)].join("-") },
+      );
+      assert.ok("freshBuild" in built, "detail" in built ? built.detail : "");
+      assert.deepStrictEqual(
+        NodeFS.readFileSync(calls ?? "", "utf8")
+          .trim()
+          .split("\n"),
+        ["install root", "install app", "rebuild root", "run root", "rebuild app", "run app"],
+      );
+      const left = NodeFS.readFileSync(pids ?? "", "utf8")
+        .split("\n")
+        .filter(Boolean);
+      assert.lengthOf(left, 6);
+      for (const pid of left)
+        assert.throws(
+          () => process.kill(Number(pid), 0),
+          /ESRCH/,
+          `process ${pid} outlived its step`,
+        );
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
   "builds an Expo app with the recipe: prebuild into an uncommitted native folder, then Gradle",
   () =>
     Effect.gen(function* () {
