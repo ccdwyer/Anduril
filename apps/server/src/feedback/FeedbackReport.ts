@@ -1,3 +1,4 @@
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { AgentFeedbackKind, AgentFeedbackTrace } from "@t3tools/contracts";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as Effect from "effect/Effect";
@@ -220,7 +221,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 connect request cancel",
   "t3 connect status",
   "t3 connect unlink",
-];
+].map((command) => command.replace(/^t3\b/, APP_CLI_NAME));
 
 export type FeedbackInput = typeof FeedbackInput.Type;
 export type FeedbackReport = typeof FeedbackReport.Type;

@@ -1,3 +1,4 @@
+import { appEnvName } from "@t3tools/contracts/appIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -397,7 +398,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     const shellHost = (yield* HostProcess.Environment).T3CODE_HOST;
     if (shellHost !== undefined) {
       yield* Console.warn(
-        `T3CODE_HOST=${shellHost} in this shell overrides that choice. Unset it before you run the command.`,
+        `${appEnvName("T3CODE_HOST")}=${shellHost} in this shell overrides that choice. Unset it before you run the command.`,
       );
     }
   });

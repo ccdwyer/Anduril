@@ -4,6 +4,8 @@ import * as NodeModule from "node:module";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
+import { adoptAppEnvironment, APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
+
 import { isEntrypoint } from "./entrypoint.ts";
 
 // Loads the CLI outside the launcher's module graph. Packaged builds embed it as a raw asset.
@@ -52,12 +54,13 @@ if (
     runtimeMain: import.meta.main,
   })
 ) {
+  adoptAppEnvironment(process.env);
   // oxlint-disable-next-line t3code/no-global-process-runtime -- The bootstrap runs before the CLI runtime.
   if (process.platform === "linux") {
     // Write /proc/self/comm instead of setting process.title so /proc/self/cmdline and
     // `ps -ww -o args=` keep the full command line for SSH tunnel checks and monitors.
     try {
-      NodeFS.writeFileSync("/proc/self/comm", "t3");
+      NodeFS.writeFileSync("/proc/self/comm", APP_CLI_NAME);
     } catch {}
   }
 

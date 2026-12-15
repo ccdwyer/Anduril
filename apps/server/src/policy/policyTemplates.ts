@@ -1,3 +1,4 @@
+import { APP_DISPLAY_NAME, APP_REVERSE_DNS, APP_SLUG } from "@t3tools/contracts/appIdentity";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import {
   WINDOWS_POLICY_KEY,
@@ -257,7 +258,7 @@ export function windowsAdmx(): string {
   return `<?xml version="1.0" encoding="utf-8"?>
 <policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
   <policyNamespaces>
-    <target prefix="t3code" namespace="T3Tools.Policies.T3Code" />
+    <target prefix="${APP_SLUG}" namespace="${APP_DISPLAY_NAME}.Policies.${APP_DISPLAY_NAME}" />
   </policyNamespaces>
   <resources minRequiredRevision="1.0" />
   <supportedOn>
@@ -357,7 +358,7 @@ const nullPath = (
   return undefined;
 };
 
-/** A device configuration profile that installs `document` for `com.t3tools.t3code`. */
+/** A device configuration profile that installs `document` for `APP_REVERSE_DNS`. */
 export function macosProfile(
   document: ManagedPolicyDocument,
   uuids: { readonly profile: string; readonly payload: string },
@@ -378,8 +379,8 @@ export function macosProfile(
     PayloadContent: [
       {
         PayloadDisplayName: "Anduril policy",
-        PayloadIdentifier: `com.t3tools.t3code.policy.${uuids.payload}`,
-        PayloadType: "com.t3tools.t3code",
+        PayloadIdentifier: `${APP_REVERSE_DNS}.policy.${uuids.payload}`,
+        PayloadType: APP_REVERSE_DNS,
         PayloadUUID: uuids.payload,
         PayloadVersion: 1,
         ...document,
@@ -387,7 +388,7 @@ export function macosProfile(
     ],
     PayloadDescription: "Configures Anduril for every user on this Mac.",
     PayloadDisplayName: `Anduril policy for ${document.organization}`,
-    PayloadIdentifier: `com.t3tools.t3code.policy`,
+    PayloadIdentifier: `${APP_REVERSE_DNS}.policy`,
     PayloadOrganization: document.organization,
     PayloadScope: "System",
     PayloadType: "Configuration",
