@@ -1244,6 +1244,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     return refuse(
       `The build did not run: no one process listens on WebDriverAgent's port ${wdaPort}. Start WebDriverAgent before verification, so the screen cannot come from something the build started.`,
     );
+  let registryConfig: string | undefined;
   if (preset.privateRegistry) {
     if (!registryToken)
       return refuse(
@@ -1259,9 +1260,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
       return refuse(
         `The build did not run: the private registry ${preset.privateRegistry.url} is not an http or https URL.`,
       );
-    yield* Effect.promise(() =>
-      NodeFS.promises.writeFile(NodePath.join(home, ".npmrc"), npmrc, { mode: 0o600 }),
-    );
+    registryConfig = npmrc;
   }
   // Dependencies are restored at the clone root and at the app's own package in a monorepo: the
   // nearest folder holding package.json at or above the build output.
@@ -1276,13 +1275,28 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     binary: string,
     args: ReadonlyArray<string>,
     local: ReadonlyArray<string> = [],
+    env: NodeJS.ProcessEnv = {},
   ) => {
     restores.push(`${dir}: ${[binary, ...args].join(" ")}`);
     return runMobileBuildCommand(NodePath.join(snapshot, dir), binary, [...args, ...local], {
       ...buildStep,
+      env: { ...buildStep.env, ...env },
       step: "restore",
     });
   };
+  // The registry's npmrc exists only while the locked install runs with scripts off. It is gone
+  // before any allowed install script or postinstall runs, and on every way out of the install.
+  const registryFile = NodePath.join(NodePath.dirname(home), "registry.npmrc");
+  const withRegistry = <A, E, R>(install: Effect.Effect<A, E, R>) =>
+    registryConfig === undefined
+      ? install
+      : Effect.acquireUseRelease(
+          Effect.promise(() =>
+            NodeFS.promises.writeFile(registryFile, registryConfig, { mode: 0o600 }),
+          ),
+          () => install,
+          () => Effect.promise(() => NodeFS.promises.rm(registryFile, { force: true })),
+        );
   for (const dir of restoreDir === "." ? ["."] : [".", restoreDir]) {
     const manifestPath = dir === "." ? "package.json" : `${dir}/package.json`;
     if (!(yield* isFile(manifestPath))) continue;
@@ -1327,18 +1341,21 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     const pnpm = locked.binary === "pnpm";
     // pnpm's store lives in the tool cache. Packages are cloned or copied out of it, never
     // hard-linked, so a postinstall that patches node_modules cannot change the store.
-    const installFailure = yield* restore(
-      dir,
-      locked.binary,
-      locked.args,
-      pnpm
-        ? [
-            "--store-dir",
-            NodePath.join(cacheDir, "pnpm-store"),
-            "--package-import-method",
-            "clone-or-copy",
-          ]
-        : [],
+    const installFailure = yield* withRegistry(
+      restore(
+        dir,
+        locked.binary,
+        locked.args,
+        pnpm
+          ? [
+              "--store-dir",
+              NodePath.join(cacheDir, "pnpm-store"),
+              "--package-import-method",
+              "clone-or-copy",
+            ]
+          : [],
+        registryConfig === undefined ? {} : { npm_config_userconfig: registryFile },
+      ),
     );
     if (installFailure) return failed(installFailure);
     // Install scripts the repository allows by name, then its own postinstall; nothing else.
@@ -1357,8 +1374,6 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
       if (postinstallFailure) return failed(postinstallFailure);
     }
   }
-  if (preset.privateRegistry)
-    yield* Effect.promise(() => NodeFS.promises.rm(NodePath.join(home, ".npmrc"), { force: true }));
   if (restores.length > 0) {
     recipe = { ...recipe, restore: restores };
     const artifact = artifactPath ? outputOf(artifactPath) : null;
