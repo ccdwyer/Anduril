@@ -479,6 +479,10 @@ export const REGISTRY_INSTALL_ENV = {
   npm_config_proxy: "",
   npm_config_https_proxy: "",
   npm_config_strict_ssl: "true",
+  npm_config_ca: "",
+  npm_config_cafile: "",
+  npm_config_cert: "",
+  npm_config_key: "",
   HTTP_PROXY: undefined,
   HTTPS_PROXY: undefined,
   ALL_PROXY: undefined,
@@ -488,6 +492,28 @@ export const REGISTRY_INSTALL_ENV = {
   NODE_EXTRA_CA_CERTS: undefined,
   NODE_TLS_REJECT_UNAUTHORIZED: undefined,
 } satisfies NodeJS.ProcessEnv;
+
+// .npmrc keys that could send the token elsewhere, through a proxy, or under another certificate.
+const TOKEN_GUARDED_NPMRC_KEY =
+  /^(?:@[^:=\s]+:)?registry$|^(?:https?-)?proxy$|^no-?proxy$|^strict-ssl$|^ca(?:file)?$|^cert$|^key$|^\/\/|^_auth/;
+
+/** What in a repository's .npmrc or lockfile could expose the registry token, if anything. */
+export const registryTokenExposure = (
+  npmrc: string | undefined,
+  lockfile: string | undefined,
+  registryUrl: string,
+) => {
+  for (const line of (npmrc ?? "").split(/\r?\n/)) {
+    const key = line.split("=")[0]?.trim().toLowerCase() ?? "";
+    if (key && !/^[#;[]/.test(key) && TOKEN_GUARDED_NPMRC_KEY.test(key)) return `sets ${key}`;
+  }
+  const registry = URL.parse(registryUrl);
+  // The token is keyed by host and path, not scheme, so an http URL for the host would carry it.
+  const downgrade =
+    registry?.protocol === "https:" ? `http://${registry.host.toLowerCase()}` : null;
+  if (downgrade && lockfile?.toLowerCase().includes(downgrade)) return `fetches from ${downgrade}`;
+  return undefined;
+};
 
 /** Gradle's ABI for this host, so an emulator build compiles native code once. */
 export const hostAndroidAbi = (arch: string) => (arch === "x64" ? "x86_64" : "arm64-v8a");
