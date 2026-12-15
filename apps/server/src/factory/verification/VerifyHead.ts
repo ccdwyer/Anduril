@@ -69,7 +69,7 @@ const PULL_REQUEST_REF = /^(?:pr:|#)(\d+)$/i;
 const MAX_CRITERIA = 50;
 const MAX_CRITERION_LENGTH = 1000;
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-export const VERIFY_HEAD_STEP_ID = "verify-head";
+const VERIFY_HEAD_STEP_ID = "verify-head";
 const VERIFY_HEAD_REVISION = FactoryIntentRevision.make(1);
 const FINAL_STATUSES = new Set(["verified", "failed", "blocked", "superseded"]);
 
@@ -214,7 +214,7 @@ const resolvePullRequest = Effect.fn("VerifyHead.resolvePullRequest")(function* 
 });
 
 /** A commit id, a branch (local, then the primary remote's), or `pr:N`. */
-export const resolveHead = Effect.fn("VerifyHead.resolveHead")(function* (
+const resolveHead = Effect.fn("VerifyHead.resolveHead")(function* (
   repoPath: string,
   ref: string,
   baseBranch: string | undefined,
@@ -660,13 +660,4 @@ export const readVerifyHead = Effect.fn("VerifyHead.readVerifyHead")(function* (
     acceptance: report?.acceptance ?? null,
     warnings: [] as Array<string>,
   } satisfies FactoryVerifyHeadRun;
-});
-
-export const readVerifyHeadProject = Effect.fn("VerifyHead.readVerifyHeadProject")(function* (
-  verificationId: string,
-) {
-  const sql = yield* SqlClient.SqlClient;
-  const row = yield* selectRun(sql, "candidate", verificationId);
-  if (!row) return yield* fail("not_found", "No verification of a head has that id.");
-  return { projectId: row.project_id, requestId: row.request_id };
 });
