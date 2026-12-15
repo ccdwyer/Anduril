@@ -289,9 +289,10 @@ export interface ScanIosCrashReportsInput {
 }
 
 const extractCrashSummary = (fileName: string, content: string): string => {
-  // Handle Apple JSON `.ips` (line 1 header JSON + line 2 payload JSON) or legacy `.crash` text.
+  // Handle Apple JSON `.ips` (line 1 header JSON, then the payload JSON, which iOS pretty-prints
+  // over many lines) or legacy `.crash` text.
   const lines = content.split(/\r?\n/);
-  for (const line of lines.slice(0, 6)) {
+  for (const line of [content.slice(content.indexOf("\n") + 1), ...lines.slice(0, 6)]) {
     const trimmed = line.trim();
     if (!trimmed.startsWith("{")) continue;
     try {

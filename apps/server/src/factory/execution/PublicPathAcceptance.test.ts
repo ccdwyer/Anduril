@@ -124,52 +124,97 @@ const sentrySigningValue = "fixture-sentry-signing";
 const iosApp = "apps/mobile/ios/build/Build/Products/Release-iphonesimulator/Checkout.app";
 const simulatorUdid = "6F1C2A3B-5D4E-4F60-8A71-92B3C4D5E6F7";
 const checkoutPlist = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.checkout</string><key>CFBundleExecutable</key><string>Checkout</string><key>CFBundleShortVersionString</key><string>1.0</string></dict></plist>`;
-// WebDriverAgent on loopback over the scripted simulator's state. `foreign`: it is attached to
-// another simulator running the same app, so it reports that launch's process.
+// Real output captured from devices, shared with the verifiers' own tests.
+const androidFixtures = NodePath.join(import.meta.dirname, "../plugins/verifiers/android/fixtures");
+const iosFixtures = NodePath.join(import.meta.dirname, "../plugins/verifiers/ios/fixtures");
+// WebDriverAgent over the scripted simulator, answering with real iOS 27 trees renamed to the
+// checkout app. The app opens on its first screen; checkout://home raises iOS's open prompt, and
+// "Open" shows the list whose first row is the heading. `foreign`: it is attached to another
+// simulator running the same app, so it reports that launch's process.
 const startWebDriverAgent = (simulator: string, foreign: boolean) =>
   new Promise<NodeHttp.Server>((resolve) => {
     const read = (name: string) => {
       const path = NodePath.join(simulator, name);
       return NodeFS.existsSync(path) ? NodeFS.readFileSync(path, "utf8") : null;
     };
+    const captured = (name: string) =>
+      NodeFS.readFileSync(NodePath.join(iosFixtures, name), "utf8")
+        .replaceAll("dev.anduril.livefixture", "com.example.checkout")
+        .replaceAll("Live Fixture", "Checkout");
+    const sessionId = "8D9E1F2A-3B4C-4D5E-8F60-718293A4B5C6";
     const server = NodeHttp.createServer((request, response) => {
       NodeFS.mkdirSync(simulator, { recursive: true });
       NodeFS.appendFileSync(
         NodePath.join(simulator, "wda.log"),
         `${request.method} ${request.url}\n`,
       );
-      const pid = read("pid");
-      const running = pid !== null && read("crashed") === null;
-      const heading = /<h1>([^<]*)<\/h1>/.exec(read("installed-page.html") ?? "")?.[1] ?? "";
-      const value =
-        request.url === "/wda/activeAppInfo"
-          ? running
+      const chunks: Array<Buffer> = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => {
+        const pid = read("pid");
+        const screen = pid !== null && read("crashed") === null ? read("screen") : null;
+        const heading = /<h1>([^<]*)<\/h1>/.exec(read("installed-page.html") ?? "")?.[1] ?? "";
+        const reply = (status: number, value: unknown, session: string | null = null) => {
+          response.writeHead(status, { "content-type": "application/json" });
+          response.end(JSON.stringify({ value, sessionId: session }));
+        };
+        const inApp = screen === "first" || screen === "linked";
+        if (request.method === "POST" && request.url === "/session")
+          return reply(
+            200,
+            { sessionId, capabilities: { device: "iphone", sdkVersion: "27.0" } },
+            sessionId,
+          );
+        if (request.method === "DELETE" && request.url === `/session/${sessionId}`)
+          return reply(200, null, sessionId);
+        if (request.method === "POST" && request.url === `/session/${sessionId}/wda/tap`) {
+          const { x, y } = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+            x: number;
+            y: number;
+          };
+          // The prompt's "Open" button, {{205, 450}, {140, 48}} in wda-open-url-prompt.source.json.
+          if (screen === "prompt" && x >= 205 && x <= 345 && y >= 450 && y <= 498)
+            NodeFS.writeFileSync(NodePath.join(simulator, "screen"), "linked");
+          return reply(200, null, sessionId);
+        }
+        if (request.url === "/wda/activeAppInfo") {
+          const active = JSON.parse(captured("wda-active-app.json")) as {
+            value: { bundleId: string; pid: number };
+          };
+          active.value = inApp
             ? {
+                ...active.value,
                 bundleId: "com.example.checkout",
                 pid: foreign ? 777 : Number(pid),
-                name: "Checkout",
               }
-            : { bundleId: "com.apple.springboard", pid: 60, name: "SpringBoard" }
-          : request.url === "/source?format=json"
-            ? {
-                type: "XCUIElementTypeApplication",
-                name: running ? "Checkout" : "SpringBoard",
-                isVisible: "1",
-                rect: { x: 0, y: 0, width: 390, height: 844 },
-                children: [
-                  {
-                    type: "XCUIElementTypeStaticText",
-                    label: running ? heading : "Home",
-                    isVisible: "1",
-                    rect: { x: 24, y: 120, width: 342, height: 40 },
-                  },
-                ],
-              }
-            : request.url === "/screenshot"
-              ? Buffer.from(MINIMAL_PNG_BYTES).toString("base64")
-              : null;
-      response.writeHead(value === null ? 404 : 200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ value: value ?? { error: "unknown command" } }));
+            : { ...active.value, bundleId: "com.apple.springboard", pid: 46779 };
+          response.writeHead(200, { "content-type": "application/json" });
+          return response.end(JSON.stringify(active, null, 2));
+        }
+        if (request.url === "/source?format=json") {
+          const tree =
+            // The heading is the list's first row, which iOS draws scroll indicators over.
+            screen === "linked"
+              ? captured("wda-home.source.json").replaceAll(
+                  '"Wine number 1"',
+                  JSON.stringify(heading),
+                )
+              : screen === "first"
+                ? captured("wda-form.source.json")
+                : screen === "prompt"
+                  ? captured("wda-open-url-prompt.source.json")
+                  : captured("wda-springboard.source.json");
+          response.writeHead(200, { "content-type": "application/json" });
+          return response.end(tree);
+        }
+        if (request.url === "/screenshot")
+          return reply(200, Buffer.from(MINIMAL_PNG_BYTES).toString("base64"));
+        reply(404, {
+          error: "unknown command",
+          message: `Unhandled endpoint: ${request.url ?? ""}`,
+          traceback: "",
+        });
+      });
     });
     server.listen(0, "127.0.0.1", () => resolve(server));
   });
@@ -224,6 +269,7 @@ const start = Effect.fn("PublicPath.start")(function* (enabled: boolean, scenari
                     ? "headsup"
                     : "device",
         FIXTURE_DEVICE: NodePath.join(home, "device"),
+        FIXTURE_ANDROID: androidFixtures,
       },
       source: NodeFS.readFileSync(new URL("./PublicPathAdb.fixture.mjs", import.meta.url), "utf8"),
     });
@@ -242,6 +288,7 @@ const start = Effect.fn("PublicPath.start")(function* (enabled: boolean, scenari
         FIXTURE_DEVICE: simulator,
         FIXTURE_SIM_UDID: simulatorUdid,
         FIXTURE_CRASH_DIR: crashReports,
+        FIXTURE_IOS: iosFixtures,
         FIXTURE_PNG: NodePath.join(home, "fixture.png"),
       },
       source: NodeFS.readFileSync(
@@ -2925,7 +2972,7 @@ it.live("fails an Android request whose app crashes after it starts on the emula
       adbCalls().some((call) => /am|monkey/.test(call) && call.includes("com.example.checkout")),
       shown,
     );
-    assert.include(shown, "Checkout failed to start");
+    assert.include(shown, "CrashedByAdbException: shell-induced crash");
     yield* refuseApproval();
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
@@ -3072,7 +3119,7 @@ it.live("fails an iOS request whose app crashes after it launches on the simulat
     assert.isFalse(report.acceptance.accepted, shown);
     const failed = summaries(report).find((item) => item.verdict === "fail");
     assert.isDefined(failed, shown);
-    assert.include(failed.observedSummary, "EXC_CRASH (SIGABRT)", shown);
+    assert.include(failed.observedSummary, "EXC_CRASH (SIGSEGV)", shown);
     assert.include(
       failed.observedSummary,
       "the app's process was not running when checked, so it exited after launch",
@@ -3136,7 +3183,9 @@ it.live(
         summaries(report),
         {
           verdict: "blocked",
-          observedSummary: `WebDriverAgent showed process 777, but the app on simulator ${simulatorUdid} is process 4321, so the screen came from another simulator or another launch and was not checked.`,
+          // The launch never settles on this simulator's process, so nothing is sent or read.
+          observedSummary:
+            "The launch URL checkout://home was not sent, because the app never came to the front: For 10 s after launch com.example.checkout was in front as process 777, not the launched process 4321, not the launched app. So the screen was not checked.",
         },
         shown,
       );
