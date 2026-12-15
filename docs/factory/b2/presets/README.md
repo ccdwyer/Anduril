@@ -58,6 +58,16 @@ Milestone B2 verifiers are strictly **config-only**: onboarding a new web or Exp
 - `emulatorAvdName` (string, optional): The AVD that serial must be. The verifier checks it before it uninstalls or clears anything, and touches nothing if they differ.
 - `emulatorDriver` (`"adb"`, optional): `adb` is the driver that can read the screen.
 
+### Mobile Screen Fields (`platform: "ios"` and `"android"`, all optional)
+
+How the verifier knows the app has started and which screen is in front. See [What a mobile verdict may say](../../e/platforms/mobile-verdicts.md).
+
+- `readyMarker` (`{ "texts"?: string[], "ids"?: string[] }`): The launch has finished once any of these texts, or an element with any of these accessibility ids (a React Native `testID`), is on screen. Without it, the launch has finished once the screen holds still and shows more than a splash.
+- `screens` (record of screen name to marker): Markers for the screens criteria name. `"screens": { "home": { "texts": ["Cellar list"] } }` lets `The home screen shows "…"` be judged only while "Cellar list" is on screen.
+- `setupSteps` (`[{ "tap": { "text"?: string, "id"?: string }, "maxTries"?: 1-5 }]`): Run after launch, before any criterion: each taps its element while it is on screen, up to `maxTries` times (default 1). Use it to dismiss an update prompt, a consent banner or a "what's new" sheet.
+
+To point the app at a test backend, or to turn a prompt off, use a launch URL the app reads (`"launchUrl": "myapp://home?env=test"`) or, on iOS, `launchEnv` from the account provider.
+
 Like the iOS simulator, the emulator must be kept for verification only. In particular, never open it in T3 Code's Device panel: the panel's helper holds Android's one UI Automator session, so every screen read the verifier makes fails while it does. See [Devices for mobile verification](../../../../README.md#devices-for-mobile-verification).
 
 ## Onboarding a Third Repository (Zero Factory Source Edits)

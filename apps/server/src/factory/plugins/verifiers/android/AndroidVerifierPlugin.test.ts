@@ -1465,6 +1465,15 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
           'The app showed an update prompt ("A new version is available"',
         );
 
+        // A2, from a real capture: the app's own "isn't responding" dialog fails it, as a crash does.
+        yield* expectVerdict(
+          fixture("api36-anr.windows.xml"),
+          fixture("api36-dumpsys-window-anr.txt"),
+          'Shows "Cellar list"',
+          "fail",
+          'the system showed "Application Not Responding: dev.anduril.livefixture" in front of the app',
+        );
+
         // Issue 4: a screen with no text yet is the app still starting, and says so.
         yield* expectVerdict(
           home

@@ -40,9 +40,9 @@ Every executed criterion records three 8-field `ArtifactBinding` proofs into `Ar
 
 ## What a Screen Read Covers
 
-- The first read waits until the app holds focus and two reads in a row match and show some text (up to 10 s). A screen that keeps changing is judged on its last read, and the verdict says so.
+- The first read waits until the app holds focus and two reads in a row match and show some text, and the preset's `readyMarker` if it has one (up to 10 s). A screen that keeps changing is judged on its last read, and the verdict says so. Which screen a criterion may be judged on, and what covered text means, is the same on iOS and Android: see [What a mobile verdict may say](mobile-verdicts.md).
 - Only crash signs from the app's own process fail a run: an uncaught exception (`AndroidRuntime`), a native crash, or a crash-buffer report. Other error lines, which every release build logs, are kept as evidence.
-- The screen is the focused window of `uiautomator dump --windows`; status and navigation bars are left out. A dialog or RN Modal is its own window, and Android leaves out what it covers, so an absence check under one, or with one opening or closing during the read, is not checked.
+- The screen is the focused window of `uiautomator dump --windows`; status and navigation bars are left out. A dialog or RN Modal is its own window, and Android leaves out what it covers, so text under one, or with one opening or closing during the read, is not checked either way.
 - Toasts never appear in a dump, so a passing absence check does not show that no toast said that text.
 
 ## Android-Only Checks & Cross-Platform Verdict Isolation

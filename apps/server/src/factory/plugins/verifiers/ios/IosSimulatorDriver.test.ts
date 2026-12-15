@@ -1263,3 +1263,38 @@ it.effect("taps a preset's setup step while its element shows, within its tries 
     assert.strictEqual(absent.taps.length, 0);
   }),
 );
+
+it.effect("never reads a system notification banner over the app as the app's screen (I4)", () =>
+  Effect.gen(function* () {
+    // Hand-made in WebDriverAgent's shape: a banner is SpringBoard's, never in the app's tree.
+    const banner = JSON.stringify({
+      value: {
+        type: "Application",
+        label: " ",
+        isVisible: "1",
+        rect: { x: 0, y: 0, width: 402, height: 874 },
+        children: [
+          {
+            type: "Window",
+            isVisible: "1",
+            rect: { x: 0, y: 0, width: 402, height: 874 },
+            children: [
+              {
+                type: "Other",
+                label: "Messages, now, Your order has shipped",
+                isVisible: "1",
+                rect: { x: 8, y: 54, width: 386, height: 72 },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const read = yield* scriptedDevice({
+      front: ({ reads }) =>
+        reads < 2 ? APP(fixture("wda-home.source.json")) : SPRINGBOARD_WITH(banner),
+    }).session(null);
+    // SpringBoard in front is reported as such, so the plugin judges nothing on this read.
+    assert.strictEqual(read.foregroundBundleId, "com.apple.springboard");
+  }),
+);

@@ -20,15 +20,20 @@ import * as Location from "expo-location";
 import { WebView } from "react-native-webview";
 import { useVideoPlayer, VideoView } from "expo-video";
 
-type Screen = "home" | "form" | "modal" | "overlay" | "media" | "actions";
+type Screen = "home" | "form" | "modal" | "overlay" | "media" | "actions" | "gate";
 const SCREENS: Screen[] = ["home", "form", "modal", "overlay", "media", "actions"];
 
-// livefixture://<screen> opens that screen directly.
+// livefixture://<screen> opens that screen directly; a link to any other screen is ignored.
+// livefixture://gate is the home screen behind a full-screen "Update required" interstitial.
 const screenOf = (url: string | null | undefined): Screen | null => {
   if (!url) return null;
   const name = url.replace(/^livefixture:\/\//, "").split(/[/?#]/)[0];
-  return (SCREENS as string[]).includes(name) ? (name as Screen) : null;
+  return ([...SCREENS, "gate"] as string[]).includes(name) ? (name as Screen) : null;
 };
+
+// How long the app shows its splash (no text, like a native launch screen) before its first
+// screen. The live check's slow-start head sets it.
+const SPLASH_MS = 0;
 
 const ITEMS = Array.from({ length: 40 }, (_, i) => `Wine number ${i + 1}`);
 
@@ -158,8 +163,30 @@ function Actions() {
   );
 }
 
+// A forced-update prompt drawn over the whole app in the same window, as many apps do.
+function UpdateGate({ onLater }: { onLater: () => void }) {
+  return (
+    <View style={styles.gate}>
+      <Text style={styles.h1}>Update required</Text>
+      <Text style={styles.row}>A new version of Live Fixture is available.</Text>
+      <Pressable style={styles.button}>
+        <Text style={styles.buttonText}>Update now</Text>
+      </Pressable>
+      <Pressable onPress={onLater}>
+        <Text style={styles.link}>Later</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 export default function App() {
   const [screen, setScreen] = useState<Screen>("home");
+  const [splash, setSplash] = useState(SPLASH_MS > 0);
+  useEffect(() => {
+    if (!splash) return;
+    const timer = setTimeout(() => setSplash(false), SPLASH_MS);
+    return () => clearTimeout(timer);
+  }, [splash]);
   useEffect(() => {
     Linking.getInitialURL().then((url) => {
       const s = screenOf(url);
@@ -171,11 +198,12 @@ export default function App() {
     });
     return () => sub.remove();
   }, []);
+  if (splash) return <View style={styles.splash} />;
   return (
     <SafeAreaView style={styles.fill}>
       <StatusBar style="auto" />
       <View style={styles.fill}>
-        {screen === "home" && <Home />}
+        {(screen === "home" || screen === "gate") && <Home />}
         {screen === "form" && <Form />}
         {screen === "modal" && <ModalScreen transparent={false} />}
         {screen === "overlay" && <ModalScreen transparent />}
@@ -189,6 +217,7 @@ export default function App() {
           </Pressable>
         ))}
       </View>
+      {screen === "gate" && <UpdateGate onLater={() => setScreen("home")} />}
     </SafeAreaView>
   );
 }
@@ -209,4 +238,6 @@ const styles = StyleSheet.create({
   tab: { flex: 1, paddingVertical: 12 },
   tabText: { textAlign: "center", fontSize: 12 },
   tabActive: { fontWeight: "700" },
+  splash: { flex: 1, backgroundColor: "#7a1f3d" },
+  gate: { ...StyleSheet.absoluteFillObject, backgroundColor: "#fff", justifyContent: "center", gap: 12 },
 });
