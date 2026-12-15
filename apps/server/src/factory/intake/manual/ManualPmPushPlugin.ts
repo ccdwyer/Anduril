@@ -163,15 +163,6 @@ export const requiresCandidateVerification = (
 ) =>
   workflowRequirements(published, getVersion).pipe(Effect.map((needs) => needs.needsVerification));
 
-export const requiresWebVerification = (
-  published: PublishedWorkflowRecord,
-  platforms: readonly unknown[],
-  getVersion: WorkflowExecutionDelegate["getVersion"],
-) =>
-  platforms.includes("web")
-    ? requiresCandidateVerification(published, getVersion)
-    : Effect.succeed(false);
-
 export const requireMobileVerifiers = Effect.fn("ManualPmPushService.requireMobileVerifiers")(
   function* (
     projectId: ManualPmPushInput["projectId"],
