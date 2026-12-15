@@ -20,7 +20,7 @@ export class MobileInstallLinkError extends Schema.TaggedError<MobileInstallLink
   },
 ) {}
 
-export const MAX_INSTALL_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
+const MAX_INSTALL_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
 
 export type InstallLinkResolution =
   | {

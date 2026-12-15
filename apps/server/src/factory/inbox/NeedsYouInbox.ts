@@ -36,7 +36,7 @@ export const currentProjectOwner = (roles: ProjectRolePort["Service"] | undefine
   });
 
 /** Everyone who meets a gate's role now, by actor id; a role that has expired does not count. */
-export const currentDeciders =
+const currentDeciders =
   (roles: ProjectRolePort["Service"] | undefined, nowMs: number) =>
   (projectId: ProjectId, role: FactoryProjectRole) =>
     roles

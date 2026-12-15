@@ -93,7 +93,7 @@ export class IntakePollerScheduler extends Context.Service<
 >()("t3/factory/intake/core/IntakePollerScheduler") {}
 
 /** Allowed environment variable prefix for intake plugin secret bindings (S2-14). */
-export const ALLOWED_INTAKE_SECRET_ENV_PREFIX = "FACTORY_INTAKE_";
+const ALLOWED_INTAKE_SECRET_ENV_PREFIX = "FACTORY_INTAKE_";
 
 /**
  * Internal binding-config marker set exclusively by `PluginRpc` when a verified `globalOperator`

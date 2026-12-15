@@ -232,7 +232,7 @@ export interface NativeScanLimits {
 }
 
 /** A repository can hold or point at a huge tree; past these the scan refuses rather than guesses. */
-export const DEFAULT_NATIVE_SCAN_LIMITS: NativeScanLimits = {
+const DEFAULT_NATIVE_SCAN_LIMITS: NativeScanLimits = {
   maxFiles: 20_000,
   maxBytes: 512 * 1024 * 1024,
 };

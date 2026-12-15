@@ -395,7 +395,7 @@ export const resolveWorktreeBase = Effect.fn("WorktreeSessionCoordinator.resolve
 );
 
 /** Updates `refs/remotes/origin/<branch>` with the owner's own Git credentials. */
-export class WorktreeBaseRemote extends Context.Service<
+class WorktreeBaseRemote extends Context.Service<
   WorktreeBaseRemote,
   {
     readonly fetchBase: (
@@ -406,7 +406,7 @@ export class WorktreeBaseRemote extends Context.Service<
 >()("t3/factory/execution/WorktreeSessionCoordinator/WorktreeBaseRemote") {}
 
 // Unlike runGit this reaches the network, as a push does; it moves no branch or checkout.
-export const layerLiveBaseRemote = Layer.succeed(
+const layerLiveBaseRemote = Layer.succeed(
   WorktreeBaseRemote,
   WorktreeBaseRemote.of({
     fetchBase: Effect.fn("WorktreeBaseRemote.fetchBase")((repoRoot: string, branch: string) =>
