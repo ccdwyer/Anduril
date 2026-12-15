@@ -18,6 +18,9 @@ import {
   type FactoryExecutionSettleUnresolvedDispatchResult,
   type FactoryExecutionRerunCandidateVerificationInput,
   type FactoryExecutionRerunCandidateVerificationResult,
+  type FactoryExecutionVerifyHeadInput,
+  type FactoryExecutionGetVerifyHeadInput,
+  type FactoryVerifyHeadRun,
 } from "@t3tools/contracts";
 
 import * as Context from "effect/Context";
@@ -81,6 +84,24 @@ export class ExecutionRpcGateway extends Context.Service<
       input: FactoryExecutionRerunCandidateVerificationInput,
       session: ExecutionRpcSession,
     ) => Effect.Effect<FactoryExecutionRerunCandidateVerificationResult, FactoryExecutionError>;
+    readonly verifyHead: (
+      input: FactoryExecutionVerifyHeadInput,
+      session: ExecutionRpcSession,
+    ) => Effect.Effect<FactoryVerifyHeadRun, FactoryExecutionError>;
+    readonly getVerifyHead: (
+      input: FactoryExecutionGetVerifyHeadInput,
+      session: ExecutionRpcSession,
+    ) => Effect.Effect<FactoryVerifyHeadRun, FactoryExecutionError>;
+    /**
+     * For an MCP caller with this environment's broadest access, which no project principal
+     * stands for: the MCP tool checks that access and names the caller as `requestedBy`.
+     */
+    readonly verifyHeadForOwner: (
+      input: FactoryExecutionVerifyHeadInput & { readonly requestedBy: string },
+    ) => Effect.Effect<FactoryVerifyHeadRun, FactoryExecutionError>;
+    readonly getVerifyHeadForOwner: (
+      input: FactoryExecutionGetVerifyHeadInput,
+    ) => Effect.Effect<FactoryVerifyHeadRun, FactoryExecutionError>;
   }
 >()("t3/factory/execution/ExecutionRpcGateway") {}
 
@@ -152,6 +173,18 @@ export const layerRpcStub: Layer.Layer<ExecutionRpcGateway> = Layer.succeed(
     ),
     rerunCandidateVerification: Effect.fn("ExecutionRpcGateway.rerunCandidateVerification")(() =>
       unimplementedExecutionRpc("factory.execution.rerunCandidateVerification"),
+    ),
+    verifyHead: Effect.fn("ExecutionRpcGateway.verifyHead")(() =>
+      unimplementedExecutionRpc("factory.execution.verifyHead"),
+    ),
+    getVerifyHead: Effect.fn("ExecutionRpcGateway.getVerifyHead")(() =>
+      unimplementedExecutionRpc("factory.execution.getVerifyHead"),
+    ),
+    verifyHeadForOwner: Effect.fn("ExecutionRpcGateway.verifyHeadForOwner")(() =>
+      unimplementedExecutionRpc("factory.execution.verifyHead"),
+    ),
+    getVerifyHeadForOwner: Effect.fn("ExecutionRpcGateway.getVerifyHeadForOwner")(() =>
+      unimplementedExecutionRpc("factory.execution.getVerifyHead"),
     ),
   }),
 );

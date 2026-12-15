@@ -112,6 +112,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [FACTORY_EXECUTION_WS_METHODS.resumeApprovedRuns]: AuthOrchestrationOperateScope,
   [FACTORY_EXECUTION_WS_METHODS.settleUnresolvedDispatch]: AuthOrchestrationOperateScope,
   [FACTORY_EXECUTION_WS_METHODS.rerunCandidateVerification]: AuthOrchestrationOperateScope,
+  [FACTORY_EXECUTION_WS_METHODS.verifyHead]: AuthOrchestrationOperateScope,
   [FACTORY_IDEATION_WS_METHODS.startSession]: AuthOrchestrationOperateScope,
   [FACTORY_IDEATION_WS_METHODS.submitAnswers]: AuthOrchestrationOperateScope,
   [FACTORY_IDEATION_WS_METHODS.overrideAnswer]: AuthOrchestrationOperateScope,

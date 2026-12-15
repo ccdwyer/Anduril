@@ -3811,6 +3811,10 @@ export const layerFactoryExecutionIdeationWsRpc = (
           executionRpc.settleUnresolvedDispatch(input, currentSession),
         [FACTORY_EXECUTION_WS_METHODS.rerunCandidateVerification]: (input) =>
           executionRpc.rerunCandidateVerification(input, currentSession),
+        [FACTORY_EXECUTION_WS_METHODS.verifyHead]: (input) =>
+          executionRpc.verifyHead(input, currentSession),
+        [FACTORY_EXECUTION_WS_METHODS.getVerifyHead]: (input) =>
+          executionRpc.getVerifyHead(input, currentSession),
         [FACTORY_IDEATION_WS_METHODS.getSession]: (input) =>
           ideationRpc.getSession(input, currentSession),
         [FACTORY_IDEATION_WS_METHODS.listScreenshotAnnotations]: (input) =>

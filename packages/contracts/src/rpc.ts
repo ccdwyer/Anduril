@@ -321,6 +321,9 @@ import {
   FactoryExecutionGetCandidateManifestResult,
   FactoryExecutionRerunCandidateVerificationInput,
   FactoryExecutionRerunCandidateVerificationResult,
+  FactoryExecutionVerifyHeadInput,
+  FactoryExecutionGetVerifyHeadInput,
+  FactoryVerifyHeadRun,
   FactoryExecutionGetRunTraceInput,
   FactoryExecutionGetRunTraceResult,
   FactoryExecutionGetCorrelationInput,
@@ -3891,6 +3894,17 @@ const WsFactoryExecutionRerunCandidateVerificationRpc = Rpc.make(
   },
 );
 
+const WsFactoryExecutionVerifyHeadRpc = Rpc.make(FACTORY_EXECUTION_WS_METHODS.verifyHead, {
+  payload: FactoryExecutionVerifyHeadInput,
+  success: FactoryVerifyHeadRun,
+  error: factoryExecutionError,
+});
+const WsFactoryExecutionGetVerifyHeadRpc = Rpc.make(FACTORY_EXECUTION_WS_METHODS.getVerifyHead, {
+  payload: FactoryExecutionGetVerifyHeadInput,
+  success: FactoryVerifyHeadRun,
+  error: factoryExecutionError,
+});
+
 const factoryIdeationError = Schema.Union([FactoryIdeationError, EnvironmentAuthorizationError]);
 const WsFactoryIdeationGetSessionRpc = Rpc.make(FACTORY_IDEATION_WS_METHODS.getSession, {
   payload: FactoryIdeationGetSessionInput,
@@ -4423,6 +4437,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryExecutionResumeApprovedRunsRpc,
   WsFactoryExecutionSettleUnresolvedDispatchRpc,
   WsFactoryExecutionRerunCandidateVerificationRpc,
+  WsFactoryExecutionVerifyHeadRpc,
+  WsFactoryExecutionGetVerifyHeadRpc,
   // Factory PM Ideation, YOLO/YEET & Screenshot Annotations
   WsFactoryIdeationGetSessionRpc,
   WsFactoryIdeationListScreenshotAnnotationsRpc,
