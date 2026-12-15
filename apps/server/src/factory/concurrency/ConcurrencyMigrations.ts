@@ -3,7 +3,7 @@ import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 /** Independent SQLite migration ledger for overlap-aware admission and fair slots (roadmap M5-4). */
-export const FACTORY_CONCURRENCY_MIGRATIONS_TABLE = "factory_concurrency_sql_migrations";
+const FACTORY_CONCURRENCY_MIGRATIONS_TABLE = "factory_concurrency_sql_migrations";
 
 const migration0001 = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

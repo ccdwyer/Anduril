@@ -6,7 +6,7 @@ import * as SqlClient from "effect/sql/SqlClient";
  * Independent SQLite migration ledger for error watch (roadmap M7-1). Its first tables live in the
  * shared factory ledger as `19_ErrorWatch`; everything after them is added here.
  */
-export const FACTORY_ERROR_WATCH_MIGRATIONS_TABLE = "factory_error_watch_sql_migrations";
+const FACTORY_ERROR_WATCH_MIGRATIONS_TABLE = "factory_error_watch_sql_migrations";
 
 const migration0001Drafts = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
