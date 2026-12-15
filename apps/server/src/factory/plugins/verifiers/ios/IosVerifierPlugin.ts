@@ -886,20 +886,22 @@ const make = Effect.gen(function* () {
           }
 
           const simObs = inspectExit.success;
-          const evaluation: IosCriterionEvaluationResult =
+          const launchedApp =
             simObs.bundleId === preset.bundleId &&
             simObs.simulatorUdid === session.simulatorUdid &&
-            simObs.launchUrl === validatedLaunchUrl
-              ? (yield* completePng(simObs.screenshotPng))
-                ? evaluator(criterion, simObs)
-                : missingScreenshot(criterion)
-              : {
-                  ...noCheck(
-                    criterion,
-                    "The iOS observation does not match the launched app and simulator.",
-                  ),
-                  blockedCause: "build_mismatch",
-                };
+            simObs.launchUrl === validatedLaunchUrl;
+          const screenshotComplete = launchedApp && (yield* completePng(simObs.screenshotPng));
+          const evaluation: IosCriterionEvaluationResult = launchedApp
+            ? screenshotComplete
+              ? evaluator(criterion, simObs)
+              : missingScreenshot(criterion)
+            : {
+                ...noCheck(
+                  criterion,
+                  "The iOS observation does not match the launched app and simulator.",
+                ),
+                blockedCause: "build_mismatch",
+              };
           const criterionMarkDispositions =
             applicableMarks.length > 0
               ? evaluation.executed
@@ -952,9 +954,11 @@ const make = Effect.gen(function* () {
             artifactIds.push(artifact.artifactId);
           });
 
-          if (evaluation.executed) {
-            yield* recordProof("screenshot", "image/png", simObs.screenshotPng);
-            const screenshotId = artifactIds.at(-1);
+          // A blocked read keeps its screen too, so the reason can be audited (E10).
+          if (launchedApp) {
+            if (screenshotComplete)
+              yield* recordProof("screenshot", "image/png", simObs.screenshotPng);
+            const screenshotId = screenshotComplete ? artifactIds.at(-1) : undefined;
             const a11yJson = encodeAccessibilityJson({
               binaryKind: "ios_simulator_build",
               buildId: actualTarget.buildId,
