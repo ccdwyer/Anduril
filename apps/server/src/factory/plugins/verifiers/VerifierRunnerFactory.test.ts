@@ -51,7 +51,7 @@ import * as PluginRegistry from "../host/PluginRegistry.ts";
 import * as VerifierLauncher from "../host/VerifierLauncher.ts";
 import { makeFakeAndroidEmulatorDriver } from "./android/AndroidEmulatorDriver.ts";
 import { testApk } from "./android/apkFixture.ts";
-import { LSOF_BIN } from "./MobileBuild.ts";
+import { androidSdkFolder, LSOF_BIN } from "./MobileBuild.ts";
 import { computeAndroidApkBuildIdentity } from "./android/AndroidVerifierPlugin.ts";
 import { ANDROID_VERIFIER_MANIFEST, ANDROID_VERIFIER_PLUGIN_NAME } from "./android/manifest.ts";
 import { makeFakeIosAccountProvider } from "./ios/IosAccountProvider.ts";
@@ -1997,6 +1997,195 @@ it.effect("restores the head's locked dependencies before a mobile build", () =>
       { path: "package-lock.json", blob: blob("package-lock.json") },
       { path: "package.json", blob: blob("package.json") },
     ]);
+  }).pipe(Effect.scoped),
+);
+
+const androidPreset = (repo: { readonly dir: string; readonly head: string }, command: string) =>
+  makeValidWebInput({
+    headRevision: TrimmedNonEmptyString.make(repo.head),
+    repoPath: TrimmedNonEmptyString.make(repo.dir),
+    preset: {
+      schemaVersion: 1,
+      presetId: TrimmedNonEmptyString.make("fixture-android"),
+      platform: "android",
+      buildCommand: TrimmedNonEmptyString.make(command),
+      packageName: TrimmedNonEmptyString.make("com.example.mobileapp"),
+      appLinkSchemes: [],
+      accountProvider: { mode: "none" },
+      login: { mode: "none" },
+    },
+  });
+
+// Made-up credentials, assembled here so no scanner reads them as real ones.
+const FAKE = {
+  envValue: ["s3cr3t", "value", "123456"].join("-"),
+  npm: ["npm", "x".repeat(36)].join("_"),
+  password: "hunter" + "2".repeat(8),
+  bearer: ["abc", "def", "ghi-longtoken"].join("."),
+};
+
+// The server user's real home, with Android Studio's SDK in its standard macOS folder.
+const serverHomeWithSdk = () => {
+  const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "server-home-"));
+  NodeFS.mkdirSync(NodePath.join(home, "Library/Android/sdk"), { recursive: true });
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    [["MY", "API", "TOKEN"].join("_")]: FAKE.envValue,
+  };
+  delete env.ANDROID_HOME;
+  delete env.ANDROID_SDK_ROOT;
+  return { home, env };
+};
+
+it("finds the Android SDK from the server's setting, else its standard folder in the real home", () => {
+  const exists = (path: string) => path === "/home/dev/Android/Sdk";
+  assert.strictEqual(
+    androidSdkFolder({ ANDROID_HOME: "/sdk" }, "/home/dev", "linux", exists),
+    "/sdk",
+  );
+  assert.strictEqual(
+    androidSdkFolder({ ANDROID_SDK_ROOT: "/r" }, "/home/dev", "linux", exists),
+    "/r",
+  );
+  assert.strictEqual(androidSdkFolder({}, "/home/dev", "linux", exists), "/home/dev/Android/Sdk");
+  assert.strictEqual(androidSdkFolder({}, "/home/dev", "darwin", exists), undefined);
+  assert.strictEqual(
+    androidSdkFolder({}, "/home/dev", "win32", () => true),
+    undefined,
+  );
+});
+
+it.effect(
+  "gives a mobile build a UTF-8 locale, the Android SDK and the factory's tool cache, with Gradle's daemons off",
+  () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const server = serverHomeWithSdk();
+      const out = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-env-"));
+      const cache = NodePath.join(out, "tool-cache");
+      const repo = mobileRepo({
+        "env.mjs": `import * as fs from "node:fs";
+fs.writeFileSync(${JSON.stringify(NodePath.join(out, "env.json"))}, JSON.stringify(process.env));
+fs.writeFileSync(${JSON.stringify(NodePath.join(out, "gradle.properties"))}, fs.readFileSync(process.env.GRADLE_USER_HOME + "/gradle.properties"));
+fs.mkdirSync("android/app/build/outputs/apk/release", { recursive: true });
+fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk");
+`,
+      });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const dir of [repo.dir, out, server.home])
+            NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+      );
+      const build = (toolCacheDir?: string) =>
+        buildMobileAtHead(
+          androidPreset(repo, "node env.mjs"),
+          "android",
+          "android/app/build/outputs/apk/release/app-release.apk",
+          toolCacheDir,
+        ).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, server.home),
+          Effect.provideService(HostProcess.Environment, server.env),
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.map((built) => {
+            assert.notProperty(built, "detail");
+            return JSON.parse(
+              NodeFS.readFileSync(NodePath.join(out, "env.json"), "utf8"),
+            ) as NodeJS.ProcessEnv;
+          }),
+        );
+
+      const env = yield* build(cache);
+      assert.strictEqual(env.LANG, "en_US.UTF-8");
+      assert.strictEqual(env.LC_ALL, "en_US.UTF-8");
+      assert.strictEqual(env.ANDROID_HOME, NodePath.join(server.home, "Library/Android/sdk"));
+      assert.strictEqual(env.ANDROID_SDK_ROOT, env.ANDROID_HOME);
+      // The build keeps its own throwaway HOME; only the cache is shared between builds.
+      assert.notInclude([server.home, cache], env.HOME);
+      assert.deepStrictEqual(
+        [
+          env.GRADLE_USER_HOME,
+          env.CP_HOME_DIR,
+          env.CP_CACHE_DIR,
+          env.npm_config_cache,
+          env.VP_HOME,
+        ],
+        ["gradle", "cocoapods", "cocoapods-cache", "npm", "vite-plus"].map((name) =>
+          NodePath.join(cache, name),
+        ),
+      );
+      assert.strictEqual(
+        NodeFS.readFileSync(NodePath.join(out, "gradle.properties"), "utf8"),
+        "org.gradle.daemon=false\nkotlin.compiler.execution.strategy=in-process\n",
+      );
+      assert.notInclude(Object.values(env), FAKE.envValue);
+      // Without a factory cache, Gradle still never shares the server user's ~/.gradle.
+      const cold = yield* build();
+      assert.strictEqual(cold.GRADLE_USER_HOME, NodePath.join(cold.HOME ?? "", "gradle"));
+    }).pipe(Effect.scoped),
+);
+
+it.effect("says why a mobile build failed with the scrubbed end of its output", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    const server = serverHomeWithSdk();
+    const printed = [
+      `npm ERR! //registry.npmjs.org/:_auth${"Token"}=${FAKE.npm}`,
+      `remote: https://deploy:${FAKE.password}@git.example.com/repo.git`,
+      `Using key ${FAKE.envValue}`,
+      `Authorization: Bearer ${FAKE.bearer}`,
+      "\u001b[31mFAILURE:\u001b[0m Build failed with an exception.",
+      `sdk.dir=${server.home}/Library/Android/sdk`,
+    ];
+    const repo = mobileRepo({
+      "noisy.mjs": `for (let i = 1; i <= 300; i++) process.stdout.write("line " + i + "\\n");
+process.stderr.write(${JSON.stringify(printed.join("\n") + "\n")});
+process.exitCode = 1;
+`,
+      "quiet.mjs": "process.exitCode = 2;\n",
+    });
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        for (const dir of [repo.dir, server.home])
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+      }),
+    );
+    const detail = (command: string) =>
+      buildMobileAtHead(
+        androidPreset(repo, command),
+        "android",
+        "android/app/build/outputs/apk/release/app-release.apk",
+      ).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, server.home),
+        Effect.provideService(HostProcess.Environment, server.env),
+        Effect.map((built) => ("detail" in built ? built.detail : "built")),
+      );
+
+    const noisy = yield* detail("node noisy.mjs");
+    assert.include(
+      noisy,
+      "The build failed (exit 1), so nothing was verified. Reproduce it in a clean checkout of the head.\nLast lines of its output (secrets removed):\n",
+    );
+    assert.include(noisy, "\nline 300\n");
+    assert.include(noisy, "FAILURE: Build failed with an exception.");
+    assert.include(noisy, "sdk.dir=~/Library/Android/sdk");
+    assert.include(noisy, "[redacted]");
+    // About the last 200 lines, so the start of a long log is dropped.
+    assert.notInclude(noisy, "\nline 60\n");
+    assert.isAtMost(noisy.split("\n").length, 202);
+    for (const secret of [
+      FAKE.npm,
+      FAKE.password,
+      FAKE.envValue,
+      FAKE.bearer,
+      "\u001b[",
+      server.home,
+    ])
+      assert.notInclude(noisy, secret);
+    assert.include(
+      yield* detail("node quiet.mjs"),
+      "The build failed (exit 2), so nothing was verified. Reproduce it in a clean checkout of the head. It wrote no output.",
+    );
   }).pipe(Effect.scoped),
 );
 
