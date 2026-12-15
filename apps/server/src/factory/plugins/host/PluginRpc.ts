@@ -26,6 +26,7 @@ import type * as Schema from "effect/Schema";
 
 import type { B2RpcSession } from "../../verification/VerificationGateways.ts";
 import { PluginHostPort, type PluginHostError } from "./PluginHostPort.ts";
+import * as FactoryOwnerCaller from "../../roles/FactoryOwnerCaller.ts";
 import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
 import {
@@ -146,6 +147,14 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
   ) {
     const projectRoles = yield* resolveProjectRoles();
+    const owner = yield* FactoryOwnerCaller.current;
+    if (owner)
+      return {
+        actorId: owner.actorId,
+        globalOperator: true,
+        projectOwner: true,
+        hasProjectRoles: Option.isSome(projectRoles),
+      };
     if (Option.isSome(projectRoles)) {
       if (identity.actorOf(session) === null) {
         return yield* new FactoryPluginError({
@@ -215,7 +224,8 @@ const make = Effect.gen(function* () {
 
   const listPlugins: PluginRpc["Service"]["listPlugins"] = Effect.fn("PluginRpc.listPlugins")(
     function* (input, session) {
-      if (!session.scopes.includes(AuthOrchestrationReadScope)) {
+      const owner = yield* FactoryOwnerCaller.current;
+      if (!owner && !session.scopes.includes(AuthOrchestrationReadScope)) {
         return yield* new FactoryPluginError({
           reason: "not_permitted",
           message: "Authenticated session lacks orchestration read scope.",
@@ -224,6 +234,13 @@ const make = Effect.gen(function* () {
 
       const projectRoles = yield* resolveProjectRoles();
       const readPrincipal = Effect.gen(function* () {
+        if (owner)
+          return {
+            actorId: owner.actorId,
+            displayName: owner.actorId,
+            globalOperator: true,
+            rolesByProject: input.projectId ? { [input.projectId]: ["owner" as const] } : {},
+          };
         if (Option.isNone(projectRoles)) return null;
         const principalOpt = yield* projectRoles.value.resolveActor(session).pipe(
           Effect.mapError(
@@ -281,6 +298,7 @@ const make = Effect.gen(function* () {
       let bindings: ReadonlyArray<PluginProjectBinding> = allBindings;
       if (
         Option.isSome(projectRoles) &&
+        !owner &&
         principalActorId !== null &&
         input.projectId === undefined
       ) {

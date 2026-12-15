@@ -59,6 +59,7 @@ import {
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as VerifyHeadTools from "../factory/verification/VerifyHeadTools.ts";
+import * as FactorySetupTools from "../factory/setup/FactorySetupTools.ts";
 import * as FactoryPublishFixtureTools from "../factory/steering/FactoryPublishFixtureTools.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -2038,6 +2039,10 @@ const layerFactoryVerifyHead = VerifyHeadTools.whenFactoryEnabled(
   toolkitRegistration(VerifyHeadTools.VerifyHeadToolkit, VerifyHeadTools.handlers),
 );
 
+const layerFactorySetup = VerifyHeadTools.whenFactoryEnabled(
+  toolkitRegistration(FactorySetupTools.FactorySetupToolkit, FactorySetupTools.handlers),
+);
+
 export const layer = layerMcpTransport(
   Layer.mergeAll(
     layerTools,
@@ -2045,6 +2050,7 @@ export const layer = layerMcpTransport(
     layerMilestoneEvents,
     layerFactoryPublishFixture,
     layerFactoryVerifyHead,
+    layerFactorySetup,
     layerToolAllowlist,
   ).pipe(Layer.provide(ToolFailures.layer)),
 );

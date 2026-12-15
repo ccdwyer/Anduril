@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
+import * as FactoryOwnerCaller from "../../roles/FactoryOwnerCaller.ts";
 import { ProjectRolePort, type ProjectRoleError } from "../../roles/ProjectRolePort.ts";
 import { AuthoringAclPort, type CallerEditorAccess } from "./AuthoringAclPort.ts";
 import type { DRpcSession } from "../AuthoringGateways.ts";
@@ -181,6 +182,8 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
     action: AuthoringAction,
   ) {
+    const owner = yield* FactoryOwnerCaller.current;
+    if (owner) return owner.actorId;
     if (session.subject === MCP_CLIENT_SUBJECT) {
       return yield* new FactoryAuthoringError({
         reason: "authoring_forbidden",
@@ -245,6 +248,19 @@ const make = Effect.gen(function* () {
   const getCallerEditorAccess: AuthoringAclPort["Service"]["getCallerEditorAccess"] = Effect.fn(
     "AuthoringAccessGuard.getCallerEditorAccess",
   )(function* (session, projectId) {
+    const owner = yield* FactoryOwnerCaller.current;
+    if (owner) {
+      const full: CallerEditorAccess = {
+        actorId: owner.actorId,
+        roles: ["owner"],
+        canViewEditor: true,
+        canAuthorWorkflow: true,
+        canPublishWorkflow: true,
+        canRemoveApprovalGate: true,
+        canEditPromptTemplates: true,
+      };
+      return full;
+    }
     const principalOpt = yield* resolvePrincipal(session);
     if (Option.isNone(principalOpt)) {
       const denied: CallerEditorAccess = {
