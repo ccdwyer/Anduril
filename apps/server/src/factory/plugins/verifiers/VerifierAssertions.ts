@@ -1,4 +1,4 @@
-import type { CriterionSpec } from "@t3tools/contracts";
+import type { CriterionSpec, MobileScreenMarker } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -19,22 +19,36 @@ export const missingScreenshot = (criterion: CriterionSpec) => ({
 
 // Parse the entire assertion. Extracting isolated quoted words can turn a missing
 // interaction or a compound condition into an unrelated successful text search.
-export function parseVisibleAssertion(text: string) {
-  const match =
-    /^(?:(?:the )?(?:page|screen|app|dashboard|widget|home screen|ios screen|cart summary) )?(shows|displays|renders|contains) (?:"([^"\n]+)"|'([^'\n]+)')(?: and (?:does not show|must not contain|no longer displays) (?:"([^"\n]+)"|'([^'\n]+)'))?(?: with zero (console errors|crashes))?\.?$/i.exec(
-      text.trim(),
-    );
+// `namedScreens` also accepts "the <name> screen" or "the <name> page", for verifiers that can
+// tell which screen is in front; the result names that screen.
+export function parseVisibleAssertion(text: string, options: { namedScreens?: boolean } = {}) {
+  const named = options.namedScreens
+    ? "|[\\p{L}\\p{N}][\\p{L}\\p{N}'’-]*(?: [\\p{L}\\p{N}][\\p{L}\\p{N}'’-]*){0,2} (?:screen|page)"
+    : "";
+  const match = new RegExp(
+    `^(?:(?:the )?(page|screen|app|dashboard|widget|home screen|ios screen|cart summary${named}) )?(shows|displays|renders|contains) (?:"([^"\\n]+)"|'([^'\\n]+)')(?: and (?:does not show|must not contain|no longer displays) (?:"([^"\\n]+)"|'([^'\\n]+)'))?(?: with zero (console errors|crashes))?\\.?$`,
+    "iu",
+  ).exec(text.trim());
   if (!match) return null;
-  const present = (match[2] ?? match[3])?.trim();
-  const absent = (match[4] ?? match[5])?.trim();
+  const present = (match[3] ?? match[4])?.trim();
+  const absent = (match[5] ?? match[6])?.trim();
   if (!present || absent === "") return null;
   return {
     present,
     absent,
-    health: match[6]?.toLowerCase(),
-    substring: match[1]?.toLowerCase() === "contains",
+    health: match[7]?.toLowerCase(),
+    substring: match[2]?.toLowerCase() === "contains",
+    screen: screenNamed(match[1]),
   };
 }
+
+// "The screen", "the app" and "the iOS screen" name no particular screen.
+const UNNAMED_SCREEN = /^(?:the|this|ios|android|app|current|same|main app)$/i;
+const screenNamed = (subject: string | undefined) => {
+  const name = /^(.+) (?:screen|page)$/i.exec(subject ?? "")?.[1]?.trim();
+  if (name !== undefined) return UNNAMED_SCREEN.test(name) ? undefined : name.toLowerCase();
+  return subject?.toLowerCase() === "dashboard" ? "dashboard" : undefined;
+};
 
 export function parseButtonAction(text: string) {
   const match =
@@ -143,6 +157,124 @@ export function checkVisibleText(
   }
   return undecided;
 }
+
+/** Why a mobile criterion was not checked when its phrasing is not one the verifier knows. */
+export const unsupportedAssertion = (criterion: CriterionSpec, platform: string) =>
+  `"${criterion.expectationText}" is not a criterion the ${platform} verifier can check. It checks text on screen: Shows "X", or The <name> screen shows "X", optionally followed by and does not show "Y".`;
+
+const markerSchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    texts: { type: "array", items: { type: "string", minLength: 1 } },
+    ids: { type: "array", items: { type: "string", minLength: 1 } },
+  },
+} as const;
+
+/** The mobile manifests' config schema for `MobileScreenMarker` and setup step preset fields. */
+export const MOBILE_SCREEN_CONFIG_PROPERTIES = {
+  readyMarker: markerSchema,
+  screens: { type: "object", additionalProperties: markerSchema },
+  setupSteps: {
+    type: "array",
+    items: {
+      type: "object",
+      additionalProperties: false,
+      required: ["tap"],
+      properties: {
+        tap: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            text: { type: "string", minLength: 1 },
+            id: { type: "string", minLength: 1 },
+          },
+        },
+        maxTries: { type: "integer", minimum: 1, maximum: 5 },
+      },
+    },
+  },
+} as const;
+
+/** How a mobile preset lets the verifier tell which screen is in front. */
+export interface MobileJudgingContext {
+  readonly screens?: Readonly<Record<string, MobileScreenMarker>> | undefined;
+}
+
+/** Whether any of a marker's texts is shown, or any of its ids is on a shown element. */
+export const showsMarker = (
+  marker: MobileScreenMarker,
+  visible: string,
+  ids: ReadonlyArray<string>,
+) =>
+  (marker.texts ?? []).some((text) => showsLabel(visible, text)) ||
+  (marker.ids ?? []).some((id) => ids.includes(id));
+
+/** The first few distinct texts on screen, quoted, for a reason a person reads. */
+export const topTexts = (texts: ReadonlyArray<string>, limit = 5) => {
+  const seen = [...new Set(texts.map((text) => text.replace(/\s+/g, " ").trim()).filter(Boolean))];
+  if (seen.length === 0) return "nothing readable";
+  const shown = seen
+    .slice(0, limit)
+    .map((text) => `"${text.length > 60 ? `${text.slice(0, 57)}…` : text}"`);
+  return `${shown.join(", ")}${seen.length > limit ? ", …" : ""}`;
+};
+
+// Screens that stand in front of every other until a person answers them. English only: in any
+// other language the screen is still named by its texts, and the criterion fails or blocks as usual.
+const INTERSTITIALS: ReadonlyArray<readonly [string, RegExp]> = [
+  ["an update prompt", /\b(?:update (?:now|required|available)|new version|please update)\b/i],
+  ["a permission prompt", /\b(?:allow .+ to |don[’']t allow|allow while using)/i],
+  [
+    "a consent prompt",
+    /\b(?:accept (?:all )?cookies|cookie (?:settings|preferences)|we value your privacy)\b/i,
+  ],
+  ["an onboarding screen", /\b(?:get started|welcome to)\b/i],
+];
+
+export const interstitialKind = (texts: ReadonlyArray<string>) => {
+  const all = texts.join(" \n ");
+  return INTERSTITIALS.find(([, pattern]) => pattern.test(all))?.[0];
+};
+
+/**
+ * Why a visible-text criterion cannot be judged on this screen, or undefined when it can: the
+ * screen it names is not in front, or an interstitial stands where the expected text should be.
+ * Only the screen the criterion is about may pass or fail it.
+ */
+export const screenGate = (
+  assertion: {
+    readonly present: string;
+    readonly substring?: boolean;
+    readonly screen?: string | undefined;
+  },
+  shown: {
+    readonly visible: string;
+    readonly texts: ReadonlyArray<string>;
+    readonly ids: ReadonlyArray<string>;
+  },
+  context: MobileJudgingContext = {},
+): string | undefined => {
+  const present = assertion.substring
+    ? shown.visible.includes(assertion.present)
+    : showsLabel(shown.visible, assertion.present);
+  const seen = topTexts(shown.texts);
+  if (assertion.screen !== undefined) {
+    const name = assertion.screen;
+    const marker = Object.entries(context.screens ?? {}).find(
+      ([key]) => key.toLowerCase().replace(/ (?:screen|page)$/, "") === name,
+    )?.[1];
+    if (marker !== undefined) {
+      if (!showsMarker(marker, shown.visible, shown.ids))
+        return `The ${name} screen was not reached; the app showed: ${seen}. So the criterion was not checked.`;
+    } else if (!present)
+      return `The ${name} screen could not be confirmed, and "${assertion.present}" was not visible, so the criterion was not checked; the app showed: ${seen}. Add a "${name}" entry to the preset's screens so the verifier can tell that screen apart.`;
+  }
+  const kind = present ? undefined : interstitialKind(shown.texts);
+  return kind === undefined
+    ? undefined
+    : `The app showed ${kind} (${seen}), not the screen under test, so "${assertion.present}" was not checked. A preset setup step can dismiss it, or a launch URL or account can point the app where it does not appear.`;
+};
 
 interface Mark {
   readonly markId: string;

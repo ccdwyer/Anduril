@@ -1,0 +1,66 @@
+{
+  "value": {
+    "type": "Application",
+    "label": "Live Fixture",
+    "value": null,
+    "name": "Live Fixture",
+    "rawIdentifier": null,
+    "isVisible": "1",
+    "isEnabled": "1",
+    "frame": "{{0, 0}, {402, 874}}",
+    "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+    "children": [
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "1",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "1",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "1",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                "children": [
+                  {
+                    "type": "StaticText",
+                    "label": "Live Fixture",
+                    "value": null,
+                    "name": "Live Fixture",
+                    "rawIdentifier": null,
+                    "isVisible": "1",
+                    "isEnabled": "1",
+                    "frame": "{{120, 420}, {162, 34}}",
+                    "rect": { "y": 420, "x": 120, "width": 162, "height": 34 }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "sessionId": null
+}

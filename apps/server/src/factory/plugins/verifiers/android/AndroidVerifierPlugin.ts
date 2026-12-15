@@ -32,6 +32,10 @@ import { completePng } from "../../../evidence/artifacts/ReadableProof.ts";
 import { B2_TEMPLATE_REFS } from "../../../verification/templates/b2Templates.ts";
 import {
   checkVisibleText,
+  screenGate,
+  topTexts,
+  unsupportedAssertion,
+  type MobileJudgingContext,
   containsExcludedText,
   evaluateReviewNote,
   framesOverlap,
@@ -302,6 +306,7 @@ export interface AndroidCriterionEvaluationResult {
 export type AndroidCriterionEvaluator = (
   criterion: CriterionSpec,
   observation: AndroidEmulatorObservation,
+  context?: MobileJudgingContext,
 ) => AndroidCriterionEvaluationResult;
 
 function matchesActivity(activity: string, expected: string) {
@@ -380,14 +385,20 @@ const unreadAbsence = (observation: AndroidEmulatorObservation, absent: string) 
 };
 
 // A dialog or RN Modal is its own window over the activity's, and the dump leaves out what it
-// covers: a transparent overlay's dimmed text is on screen but in no dump.
-const coveredAbsence = (observation: AndroidEmulatorObservation, absent: string) => {
+// covers: a transparent overlay's dimmed text is on screen but in no dump. So no text is judged
+// absent under it, whether the criterion expects it or forbids it.
+const coveringWindow = (observation: AndroidEmulatorObservation) => {
   const type = observation.focusedWindowType;
-  if (type === "BASE_APPLICATION") return undefined;
-  return type == null
-    ? `Which kind of window had focus could not be read, so whether a dialog covers part of the screen, and the absence of "${absent}", was not checked.`
-    : `A dialog or modal window of the app (${type}) has focus over its screen, and Android's screen reader leaves out what it covers, so the absence of "${absent}" was not checked.`;
+  return type == null || type === "BASE_APPLICATION"
+    ? undefined
+    : `a dialog or modal window of the app (${type}) with focus over its screen, and Android's screen reader leaves out what it covers`;
 };
+
+// An unread window type may hide a dialog too, so no absence is proven under it either.
+const unknownWindowAbsence = (observation: AndroidEmulatorObservation, absent: string) =>
+  observation.focusedWindowType === null || observation.focusedWindowType === undefined
+    ? `Which kind of window had focus could not be read, so whether a dialog covers part of the screen, and the absence of "${absent}", was not checked.`
+    : undefined;
 
 // Toasts are never in a uiautomator dump (plain or --windows), so no absence rules one out.
 const TOAST_LIMIT = (absent: string) =>
@@ -421,6 +432,7 @@ const foreignAbsence = (observation: AndroidEmulatorObservation, absent: string)
 export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
   criterion,
   observation,
+  context,
 ) => {
   if (!validAssertionCount(observation.assertionsExecuted ?? 0)) {
     return noCheck(criterion, "No check completed. Review the verifier setup and retry.");
@@ -470,7 +482,7 @@ export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
   }
 
   const back = parseBackAssertion(criterion.expectationText);
-  const assertion = parseVisibleAssertion(criterion.expectationText);
+  const assertion = parseVisibleAssertion(criterion.expectationText, { namedScreens: true });
   if (!back && !observation.resumedActivity)
     return noCheck(
       criterion,
@@ -485,6 +497,13 @@ export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
       .trim();
   const visible = labelsOf(true);
   const unjudged = labelsOf(false);
+  // What a person reads of the app on screen, in order, for reasons.
+  const shownNodes = observation.uiHierarchy.filter(
+    (node) => node.visible && !node.underLayer && !node.foreign,
+  );
+  const shownTexts = shownNodes.flatMap((node) => [
+    ...new Set([node.text, node.contentDesc ?? ""].filter(Boolean)),
+  ]);
   if (back) {
     const nav = observation.backNavigation;
     if (nav && (nav.fromActivity === "" || nav.toActivity === "" || !observation.resumedActivity)) {
@@ -524,17 +543,36 @@ export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
   } else if (!assertion || assertion.health) {
     return noCheck(
       criterion,
-      "Unsupported Android assertion. Supply a visible label or explicit Back navigation target.",
+      `${unsupportedAssertion(criterion, "Android")} It also checks Back navigation to a named screen.`,
     );
   }
   let assertionsExecuted = back || failures.length > 0 ? 1 : 0;
   if (failures.length === 0) {
+    if (observation.starting !== undefined) return noCheck(criterion, observation.starting);
     if (!unjudged)
-      return noCheck(criterion, "Android returned no visible UI hierarchy for this assertion.");
+      return noCheck(
+        criterion,
+        "The app was still starting: the screen showed no text, so it was not checked.",
+      );
+    const gate =
+      assertion &&
+      screenGate(
+        assertion,
+        {
+          visible,
+          texts: shownTexts,
+          ids: shownNodes.flatMap((node) =>
+            node.resourceId ? [node.resourceId, node.resourceId.replace(/^[\w.]+:id\//, "")] : [],
+          ),
+        },
+        context,
+      );
+    if (gate) return noCheck(criterion, gate);
     const undecided = assertion
       ? checkVisibleText(assertion, visible, failures, observation.visibleTexts, {
           unjudged,
           screen: true,
+          unreadSurface: coveringWindow(observation),
         })
       : back?.present
         ? checkVisibleText({ present: back.present }, visible, failures, [], {
@@ -548,7 +586,7 @@ export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
       assertion?.absent &&
       (foreignAbsence(observation, assertion.absent) ??
         unreadAbsence(observation, assertion.absent) ??
-        coveredAbsence(observation, assertion.absent));
+        unknownWindowAbsence(observation, assertion.absent));
     if (failures.length === 0 && foreignUnchecked) return noCheck(criterion, foreignUnchecked);
     if (assertion) assertionsExecuted += 1 + Number(!!assertion.absent);
     else if (back?.present) assertionsExecuted++;
@@ -561,7 +599,7 @@ export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
       executed: true,
       assertionsExecuted,
       expectedSummary: criterion.expectationText,
-      observedSummary: `Observed Android Emulator failure on ${observation.packageName} (${observation.emulatorSerial}): ${failures.join(" | ")}.${unsettled}`,
+      observedSummary: `Observed Android Emulator failure on ${observation.packageName} (${observation.emulatorSerial}): ${failures.join(" | ")}. The app showed: ${topTexts(shownTexts)}.${unsettled}`,
       blockedCause: null,
     };
   }
@@ -914,6 +952,8 @@ const make = Effect.gen(function* () {
         session.launch({
           packageName: preset.packageName,
           launchUrl: validatedLaunchUrl,
+          ...(preset.readyMarker ? { readyMarker: preset.readyMarker } : {}),
+          ...(preset.setupSteps ? { setupSteps: preset.setupSteps } : {}),
         }),
       );
       if (launchExit._tag === "Failure") {
@@ -992,7 +1032,7 @@ const make = Effect.gen(function* () {
           emuObs.driverKind === session.driverKind &&
           emuObs.launchUrl === validatedLaunchUrl
             ? (yield* completePng(emuObs.screenshotPng))
-              ? evaluator(criterion, emuObs)
+              ? evaluator(criterion, emuObs, { screens: preset.screens })
               : missingScreenshot(criterion)
             : {
                 ...noCheck(

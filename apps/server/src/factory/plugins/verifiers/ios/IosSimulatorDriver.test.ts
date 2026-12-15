@@ -13,6 +13,8 @@ import {
   TrimmedNonEmptyString,
   type CriterionSpec,
   type IosVerifierPresetConfig,
+  type MobileScreenMarker,
+  type MobileSetupStep,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
@@ -840,13 +842,13 @@ it("reads list rows on a real screen past the scroll indicators drawn over them"
   for (const text of home.visibleTexts) assert.notMatch(text, /scroll bar|^0%$/);
   assert.isFalse(home.accessibilityTree.some((node) => /scroll bar/.test(node.label)));
   assert.isFalse(home.screenText?.boxes.some((box) => /scroll bar/.test(box.text)));
-  assert.isUndefined(home.unreadAbsence);
+  assert.isUndefined(home.unreadSurface);
 
   for (const name of ["form", "actions"]) {
     const screen = realTree(name);
     const covered = screen.accessibilityTree.filter((node) => node.visible && node.underLayer);
     assert.deepStrictEqual(covered, [], name);
-    assert.isUndefined(screen.unreadAbsence, name);
+    assert.isUndefined(screen.unreadSurface, name);
   }
 
   // A thin "scroll bar" that does not sit on its container's edge is an ordinary view.
@@ -904,19 +906,19 @@ it("never judges text inside a real web view, and proves no absence on its scree
 it("proves no absence under a real React Native modal or transparent overlay", () => {
   const modal = realTree("modal");
   assert.include(modal.visibleTexts, "Modal content");
-  assert.include(modal.unreadAbsence, "modal");
+  assert.include(modal.unreadSurface, "modal");
 
   const overlay = realTree("overlay");
   assert.include(overlay.visibleTexts, "Overlay card");
   // Dimmed under the overlay, yet listed only as hidden.
   assert.notInclude(overlay.visibleTexts, "Under the overlay");
-  assert.include(overlay.unreadAbsence, "modal");
+  assert.include(overlay.unreadSurface, "modal");
 
   // An alert is presented the same way, over the screen it dims.
   const alert = realTree("inapp-alert");
   assert.include(alert.visibleTexts, "This is an in-app alert.");
   assert.notInclude(alert.visibleTexts, "Status: idle");
-  assert.include(alert.unreadAbsence, "alert");
+  assert.include(alert.unreadSurface, "alert");
 });
 
 // A scripted simulator: real WebDriverAgent trees (fixtures/) and `simctl launch` output.
@@ -986,10 +988,16 @@ const scriptedDevice = (script: {
       return { status: 200, body: shown.source };
     },
   });
-  const session = (launchUrl: string | null) =>
+  const session = (
+    launchUrl: string | null,
+    setup: {
+      readonly readyMarker?: MobileScreenMarker;
+      readonly setupSteps?: ReadonlyArray<MobileSetupStep>;
+    } = {},
+  ) =>
     Effect.gen(function* () {
       const opened = yield* driver.openSession({ preset: makePreset(), timeoutMs: 5_000 });
-      yield* opened.launch({ bundleId: BUNDLE_ID, launchUrl });
+      yield* opened.launch({ bundleId: BUNDLE_ID, launchUrl, ...setup });
       return yield* opened.inspect({
         criterion: makeCriterion(),
         bundleId: BUNDLE_ID,
@@ -1187,5 +1195,71 @@ it.effect("waits for the crash report once the app is gone, so the verdict names
     }).session(null);
     assert.deepStrictEqual(running.crashReports, []);
     assert.strictEqual(scans.length, 1);
+  }),
+);
+
+it.effect("waits past the launch splash, and never judges one that does not go (issue 4)", () =>
+  Effect.gen(function* () {
+    const splash = fixture("wda-splash.source.json");
+    const home = fixture("wda-home.source.json");
+    // A splash holds still for many reads; the app's own screen comes after it.
+    const slow = yield* scriptedDevice({
+      front: ({ reads }) => APP(reads < 6 ? splash : home),
+    }).session(null);
+    assert.isUndefined(slow.starting);
+    assert.isUndefined(slow.unsettled);
+    assert.include(slow.visibleTexts, "Cellar list");
+
+    const stuck = yield* scriptedDevice({ front: () => APP(splash) }).session(null);
+    assert.include(
+      stuck.starting,
+      'The app was still starting 0.02 s after launch: the screen showed only "Live Fixture"',
+    );
+    assert.isUndefined(stuck.unsettled);
+
+    // A readiness marker: a steady screen without it is still starting.
+    const form = fixture("wda-form.source.json");
+    const marked = yield* scriptedDevice({
+      front: ({ reads }) => APP(reads < 6 ? form : home),
+    }).session(null, { readyMarker: { texts: ["Cellar list"] } });
+    assert.isUndefined(marked.starting);
+    assert.include(marked.visibleTexts, "Cellar list");
+    const unmarked = yield* scriptedDevice({ front: () => APP(form) }).session(null, {
+      readyMarker: { texts: ["Cellar list"] },
+    });
+    assert.include(
+      unmarked.starting,
+      'its readiness marker "Cellar list" never appeared; the app showed: "Add a bottle"',
+    );
+  }),
+);
+
+it.effect("taps a preset's setup step while its element shows, within its tries (issue 11)", () =>
+  Effect.gen(function* () {
+    const modal = fixture("wda-modal.source.json");
+    const home = fixture("wda-home.source.json");
+    const dismissed = scriptedDevice({ front: ({ tapped }) => APP(tapped ? home : modal) });
+    const after = yield* dismissed.session(null, {
+      setupSteps: [{ tap: { text: "Close modal" }, maxTries: 2 }],
+    });
+    assert.strictEqual(dismissed.taps.length, 1);
+    assert.include(after.visibleTexts, "Cellar list");
+    assert.isUndefined(after.unsettled);
+
+    // Never goes: tapped as many times as allowed, and the read says so.
+    const stubborn = scriptedDevice({ front: () => APP(modal) });
+    const kept = yield* stubborn.session(null, {
+      setupSteps: [{ tap: { text: "Close modal" }, maxTries: 2 }],
+    });
+    assert.strictEqual(stubborn.taps.length, 2);
+    assert.include(
+      kept.unsettled,
+      'The setup step that taps "Close modal" still found it after 2 tries.',
+    );
+
+    // Not on screen: nothing is tapped.
+    const absent = scriptedDevice({ front: () => APP(home) });
+    yield* absent.session(null, { setupSteps: [{ tap: { text: "Close modal" } }] });
+    assert.strictEqual(absent.taps.length, 0);
   }),
 );

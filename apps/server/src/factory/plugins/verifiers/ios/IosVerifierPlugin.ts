@@ -34,6 +34,10 @@ import { completePng } from "../../../evidence/artifacts/ReadableProof.ts";
 import { B2_TEMPLATE_REFS } from "../../../verification/templates/b2Templates.ts";
 import {
   checkVisibleText,
+  screenGate,
+  topTexts,
+  unsupportedAssertion,
+  type MobileJudgingContext,
   evaluateReviewNote,
   missingScreenshot,
   noCheck,
@@ -55,6 +59,7 @@ import { readInfoPlistStrings } from "./InfoPlist.ts";
 import { IosAccountProvider, type IosAccountProviderError } from "./IosAccountProvider.ts";
 import {
   IosSimulatorDriver,
+  launchScreenOnly,
   validateIosLaunchUrl,
   type IosSimulatorObservation,
 } from "./IosSimulatorDriver.ts";
@@ -342,17 +347,17 @@ export interface IosCriterionEvaluationResult {
 export type IosCriterionEvaluator = (
   criterion: CriterionSpec,
   observation: IosSimulatorObservation,
+  context?: MobileJudgingContext,
 ) => IosCriterionEvaluationResult;
+
+const APPLICATION_ROLE = /^(?:XCUIElementType|AX)?Application$/i;
 
 // The application root is labelled with the app's name even on a blank screen. Text a later
 // view may cover counts only where `judged` is false.
 const screenLabels = (observation: IosSimulatorObservation, judged = true) =>
   observation.accessibilityTree
     .filter(
-      (node) =>
-        node.visible &&
-        !(judged && node.underLayer) &&
-        !/^(?:XCUIElementType|AX)?Application$/i.test(node.role),
+      (node) => node.visible && !(judged && node.underLayer) && !APPLICATION_ROLE.test(node.role),
     )
     .map((node) => `${node.label}${node.value ? ` ${node.value}` : ""}`);
 
@@ -360,7 +365,11 @@ const screenLabels = (observation: IosSimulatorObservation, judged = true) =>
  * Default deterministic evaluator for an iOS Simulator criterion against observed screen text,
  * accessibility tree, crash reports, console errors, and layout issues.
  */
-export const evaluateIosCriterionObservation: IosCriterionEvaluator = (criterion, observation) => {
+export const evaluateIosCriterionObservation: IosCriterionEvaluator = (
+  criterion,
+  observation,
+  context,
+) => {
   if (
     observation.assertionsExecuted !== undefined &&
     !validAssertionCount(observation.assertionsExecuted)
@@ -404,15 +413,35 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (criterion
       `${observation.foregroundBundleId} was in front instead of ${observation.bundleId}, so the screen was not checked.${observation.unsettled === undefined ? "" : ` ${observation.unsettled}`}`,
     );
 
+  if (observation.starting !== undefined) return noCheck(criterion, observation.starting);
+  const assertion = parseVisibleAssertion(criterion.expectationText, { namedScreens: true });
+  if (!assertion) return noCheck(criterion, unsupportedAssertion(criterion, "iOS"));
   const visible = screenLabels(observation).join(" ").trim();
+  // What a person reads on screen, in order, for reasons: each text once, without the app's name.
+  const shownTexts = observation.accessibilityTree.flatMap((node) =>
+    node.visible && !node.underLayer && !APPLICATION_ROLE.test(node.role)
+      ? [...new Set([node.label, node.value ?? ""])]
+      : [],
+  );
   const unjudged = screenLabels(observation, false).join(" ").trim();
-  const assertion = parseVisibleAssertion(criterion.expectationText);
-  if (!assertion || (!unjudged && failures.length === 0)) {
+  const launchScreen = launchScreenOnly(observation.accessibilityTree);
+  if (launchScreen !== undefined || !unjudged)
     return noCheck(
       criterion,
-      "A supported visible text assertion and screen content are required.",
+      `The app was still starting: ${launchScreen ?? "the screen showed no text"}, so it was not checked.`,
     );
-  }
+  const gate = screenGate(
+    assertion,
+    {
+      visible,
+      texts: shownTexts,
+      ids: observation.accessibilityTree.flatMap((node) =>
+        node.visible && !node.underLayer && node.testId !== undefined ? [node.testId] : [],
+      ),
+    },
+    context,
+  );
+  if (gate !== undefined) return noCheck(criterion, gate);
   // "Zero crashes" needs the crash folder and a running app: an exit leaves no report at once.
   const healthNeeds =
     assertion.health === "crashes"
@@ -432,11 +461,6 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (criterion
     unreadSurface: observation.unreadSurface,
   });
   if (failures.length === 0 && undecided.length > 0) return noCheck(criterion, undecided.join(" "));
-  if (failures.length === 0 && assertion.absent && observation.unreadAbsence !== undefined)
-    return noCheck(
-      criterion,
-      `The screen shows ${observation.unreadAbsence}, so the absence of "${assertion.absent}" was not checked.`,
-    );
   const assertionsExecuted = 1 + Number(!!assertion.absent) + Number(!!assertion.health);
   const unsettled = observation.unsettled === undefined ? "" : ` ${observation.unsettled}`;
 
@@ -446,7 +470,7 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (criterion
       executed: true,
       assertionsExecuted,
       expectedSummary: criterion.expectationText,
-      observedSummary: `Observed iOS Simulator failure on ${observation.bundleId} (${observation.simulatorUdid}): ${failures.join(" | ")}.${unsettled}`,
+      observedSummary: `Observed iOS Simulator failure on ${observation.bundleId} (${observation.simulatorUdid}): ${failures.join(" | ")}. The app showed: ${topTexts(shownTexts)}.${unsettled}`,
       blockedCause: null,
     };
   }
@@ -806,6 +830,8 @@ const make = Effect.gen(function* () {
             bundleId: preset.bundleId,
             launchUrl: validatedLaunchUrl,
             launchEnv: accountContext.launchEnv,
+            ...(preset.readyMarker ? { readyMarker: preset.readyMarker } : {}),
+            ...(preset.setupSteps ? { setupSteps: preset.setupSteps } : {}),
           }),
         );
         if (launchExit._tag === "Failure") {
@@ -893,7 +919,7 @@ const make = Effect.gen(function* () {
           const screenshotComplete = launchedApp && (yield* completePng(simObs.screenshotPng));
           const evaluation: IosCriterionEvaluationResult = launchedApp
             ? screenshotComplete
-              ? evaluator(criterion, simObs)
+              ? evaluator(criterion, simObs, { screens: preset.screens })
               : missingScreenshot(criterion)
             : {
                 ...noCheck(

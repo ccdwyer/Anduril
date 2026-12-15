@@ -4,6 +4,8 @@ import * as NodeChildProcess from "node:child_process";
 import type {
   AndroidVerifierPresetConfig,
   CriterionSpec,
+  MobileScreenMarker,
+  MobileSetupStep,
   VerifierLoginConfig,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -12,7 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import type { ScreenFrame, ScreenText } from "../VerifierAssertions.ts";
+import { showsMarker, topTexts, type ScreenFrame, type ScreenText } from "../VerifierAssertions.ts";
 import { pngSize } from "../web/InkCheck.ts";
 import { MINIMAL_PNG_BYTES } from "../web/WebBrowserDriver.ts";
 import { parseUiAutomatorDump } from "./AndroidUiDump.ts";
@@ -100,6 +102,8 @@ export interface AndroidEmulatorObservation {
   readonly focusedWindowType?: string | null;
   /** Set when the screen had not settled after launch: what the read could not wait for. */
   readonly unsettled?: string;
+  /** Why the app had not finished starting when the screen was read; nothing on it is judged. */
+  readonly starting?: string;
 }
 
 export interface AndroidEmulatorInspectInput {
@@ -122,6 +126,8 @@ export interface AndroidEmulatorSession {
   readonly launch: (input: {
     readonly packageName: string;
     readonly launchUrl: string | null;
+    readonly readyMarker?: MobileScreenMarker;
+    readonly setupSteps?: ReadonlyArray<MobileSetupStep>;
   }) => Effect.Effect<void, AndroidEmulatorDriverError>;
   readonly navigateBack: (input: {
     readonly mode: AndroidBackNavigationMode;
@@ -397,6 +403,55 @@ const screenSignature = (xml: string, packageName: string) => {
   };
 };
 
+// The app's own shown nodes: what a readiness marker or a person reads.
+const shownAppNodes = (xml: string, packageName: string) =>
+  parseUiAutomatorDump(xml, undefined, packageName).nodes.filter(
+    (node) => node.visible && !node.underLayer && !node.foreign,
+  );
+
+const resourceIds = (nodes: ReadonlyArray<AndroidUiNode>) =>
+  nodes.flatMap((node) =>
+    node.resourceId ? [node.resourceId, node.resourceId.replace(/^[\w.]+:id\//, "")] : [],
+  );
+
+/** Why a dump is not yet the app's started screen by its readiness marker, or undefined. */
+const markerMissing = (
+  xml: string,
+  packageName: string,
+  marker: MobileScreenMarker | undefined,
+) => {
+  if (marker === undefined) return undefined;
+  const nodes = shownAppNodes(xml, packageName);
+  const texts = nodes.flatMap((node) => [node.text, node.contentDesc ?? ""]);
+  if (showsMarker(marker, texts.join(" "), resourceIds(nodes))) return undefined;
+  const wanted = [
+    ...(marker.texts ?? []).map((text) => `"${text}"`),
+    ...(marker.ids ?? []).map((id) => `id ${id}`),
+  ].join(" or ");
+  return `its readiness marker ${wanted} never appeared; the app showed: ${topTexts(texts)}`;
+};
+
+/** The centre of the first element a setup step taps, in pixels, or null when none is on screen. */
+export const setupTapTarget = (xml: string, packageName: string, tap: MobileSetupStep["tap"]) => {
+  const node = parseUiAutomatorDump(xml, undefined, packageName).nodes.find(
+    (candidate) =>
+      candidate.visible &&
+      !candidate.underLayer &&
+      candidate.frame !== undefined &&
+      candidate.frame.width > 0 &&
+      candidate.frame.height > 0 &&
+      ((tap.text !== undefined &&
+        (candidate.text.trim() === tap.text || candidate.contentDesc?.trim() === tap.text)) ||
+        (tap.id !== undefined && resourceIds([candidate]).includes(tap.id))),
+  );
+  return node?.frame
+    ? {
+        x: Math.round(node.frame.x + node.frame.width / 2),
+        y: Math.round(node.frame.y + node.frame.height / 2),
+      }
+    : null;
+};
+
 export const devicePanelAttached = (serial: string) =>
   `The T3 Device panel (agent-device) is attached to ${serial} and holds Android's screen reader; close the panel or give the verifier its own emulator.`;
 
@@ -495,6 +550,7 @@ export const makeAdbAndroidEmulatorDriver = (
     let launchedAt: string | null = null;
     let launchPid: string | null | undefined = null;
     let unsettled: string | undefined;
+    let starting: { readonly reason: string; readonly marker: MobileScreenMarker } | undefined;
 
     // The verifier never shares a device with the panel, and never stops its helper: that would
     // break the user's panel.
@@ -551,6 +607,7 @@ export const makeAdbAndroidEmulatorDriver = (
     // which names the window that had focus.
     const settleAfterLaunch = Effect.fn("AndroidEmulatorDriver.adb.settleAfterLaunch")(function* (
       packageName: string,
+      readyMarker?: MobileScreenMarker,
     ) {
       const intervalMs = options?.settleIntervalMs ?? 500;
       const deadline = (yield* Clock.currentTimeMillis) + (options?.settleTimeoutMs ?? 10_000);
@@ -558,6 +615,7 @@ export const makeAdbAndroidEmulatorDriver = (
       let focus: string | null = null;
       let failure: string | null = null;
       let blank = false;
+      let notReady: string | undefined;
       for (;;) {
         const window = yield* tryAdb(["dumpsys", "window"]);
         focus = window === null ? null : parseFocusedWindow(window);
@@ -566,8 +624,11 @@ export const makeAdbAndroidEmulatorDriver = (
         const screen = "failure" in read ? null : screenSignature(read.xml, packageName);
         // A tree without any text or description is an app that has not drawn yet.
         blank = screen !== null && screen.text === "";
-        const settled = screen !== null && !blank && screen.signature === previous;
-        if (focus?.startsWith(`${packageName}/`) && settled) return undefined;
+        notReady =
+          "failure" in read ? undefined : markerMissing(read.xml, packageName, readyMarker);
+        const settled =
+          screen !== null && !blank && notReady === undefined && screen.signature === previous;
+        if (focus?.startsWith(`${packageName}/`) && settled) return {};
         previous =
           focus?.startsWith(`${packageName}/`) && screen !== null ? screen.signature : null;
         if ((yield* Clock.currentTimeMillis) >= deadline) break;
@@ -575,12 +636,53 @@ export const makeAdbAndroidEmulatorDriver = (
       }
       const seconds = (options?.settleTimeoutMs ?? 10_000) / 1000;
       if (!focus?.startsWith(`${packageName}/`))
-        return `${focus ?? "No window"} had focus ${seconds} s after launch instead of ${packageName}.`;
+        return {
+          unsettled: `${focus ?? "No window"} had focus ${seconds} s after launch instead of ${packageName}.`,
+        };
       if (failure !== null)
-        return `The screen could not be read while waiting for it to settle: uiautomator dump ${failure}.`;
-      return blank
-        ? `The screen showed no text ${seconds} s after launch, so it was judged on its last read.`
-        : `The screen did not settle: it was still changing ${seconds} s after launch, so it was judged on its last read.`;
+        return {
+          unsettled: `The screen could not be read while waiting for it to settle: uiautomator dump ${failure}.`,
+        };
+      if (blank)
+        return {
+          unsettled: `The screen showed no text ${seconds} s after launch, so it was judged on its last read.`,
+        };
+      if (notReady !== undefined)
+        return {
+          starting: `The app was still starting ${seconds} s after launch: ${notReady}, so the screen was not checked.`,
+        };
+      return {
+        unsettled: `The screen did not settle: it was still changing ${seconds} s after launch, so it was judged on its last read.`,
+      };
+    });
+
+    // Taps what each setup step names while it is on screen, up to its tries, settling after
+    // each tap. Returns a note when an element was still there after its last try.
+    const runSetupSteps = Effect.fn("AndroidEmulatorDriver.adb.runSetupSteps")(function* (
+      packageName: string,
+      steps: ReadonlyArray<MobileSetupStep>,
+    ) {
+      const notes: Array<string> = [];
+      let tapped = false;
+      for (const step of steps) {
+        const tries = step.maxTries ?? 1;
+        const name = step.tap.text !== undefined ? `"${step.tap.text}"` : `id ${step.tap.id ?? ""}`;
+        for (let attempt = 0; attempt <= tries; attempt++) {
+          const read = yield* dumpOnce();
+          const target = "failure" in read ? null : setupTapTarget(read.xml, packageName, step.tap);
+          if (target === null) break;
+          if (attempt === tries) {
+            notes.push(
+              `The setup step that taps ${name} still found it after ${tries} ${tries === 1 ? "try" : "tries"}.`,
+            );
+            break;
+          }
+          yield* tryAdb(["input", "tap", String(target.x), String(target.y)]);
+          tapped = true;
+          yield* settleAfterLaunch(packageName);
+        }
+      }
+      return { tapped, note: notes.length > 0 ? notes.join(" ") : undefined };
     });
 
     const inspectActivityStack = Effect.fn("AndroidEmulatorDriver.adb.inspectActivityStack")(
@@ -684,7 +786,12 @@ export const makeAdbAndroidEmulatorDriver = (
         });
       }),
 
-      launch: Effect.fn("AndroidEmulatorDriver.adb.launch")(function* ({ packageName, launchUrl }) {
+      launch: Effect.fn("AndroidEmulatorDriver.adb.launch")(function* ({
+        packageName,
+        launchUrl,
+        readyMarker,
+        setupSteps,
+      }) {
         yield* validateAndroidPackageName(packageName);
         if (launchUrl !== null) {
           yield* validateAndroidLaunchUrl(launchUrl, preset.appLinkSchemes);
@@ -740,7 +847,26 @@ export const makeAdbAndroidEmulatorDriver = (
         const error = /^Error.*$/m.exec(started)?.[0];
         if (error !== undefined) return yield* launchFailed(error);
         launchPid = yield* readPid();
-        unsettled = yield* settleAfterLaunch(packageName);
+        // A launch URL opens its own screen, where the launch screen's marker is not expected.
+        const marker = launchUrl === null ? readyMarker : undefined;
+        const settled = yield* settleAfterLaunch(packageName, marker);
+        unsettled = settled.unsettled;
+        starting =
+          settled.starting !== undefined && marker !== undefined
+            ? { reason: settled.starting, marker }
+            : undefined;
+        if (setupSteps?.length) {
+          const setup = yield* runSetupSteps(packageName, setupSteps);
+          // A prompt a step dismissed may have hidden the marker: wait for it again.
+          if (setup.tapped && marker !== undefined) {
+            const again = yield* settleAfterLaunch(packageName, marker);
+            unsettled = again.unsettled;
+            starting =
+              again.starting !== undefined ? { reason: again.starting, marker } : undefined;
+          }
+          if (setup.note !== undefined)
+            unsettled = unsettled === undefined ? setup.note : `${unsettled} ${setup.note}`;
+        }
       }),
 
       navigateBack,
@@ -813,6 +939,10 @@ export const makeAdbAndroidEmulatorDriver = (
           focus: { before: focusBefore, after: focusAfter },
           focusedWindowType,
           ...(unsettled !== undefined ? { unsettled } : {}),
+          ...(starting !== undefined &&
+          markerMissing(dump, inspectInput.packageName, starting.marker) !== undefined
+            ? { starting: starting.reason }
+            : {}),
           screenshotPng,
           assertionsExecuted: 1,
         } satisfies AndroidEmulatorObservation;
