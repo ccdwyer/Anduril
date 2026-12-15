@@ -1,3 +1,4 @@
+import { APP_DEV_URL_SCHEME, APP_URL_SCHEME } from "@t3tools/contracts/appIdentity";
 import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
 
 export const browserApiCorsAllowedMethods = ["GET", "POST", "OPTIONS"] as const;
@@ -14,7 +15,10 @@ export const browserApiCorsAllowedHeaders = [
 ] as const;
 export const browserApiCorsExposedHeaders = ["etag"] as const;
 
-export const DESKTOP_RENDERER_ORIGINS = ["t3code://app", "t3code-dev://app"] as const;
+export const DESKTOP_RENDERER_ORIGINS = [
+  `${APP_URL_SCHEME}://app`,
+  `${APP_DEV_URL_SCHEME}://app`,
+] as const;
 
 /** MCP refuses every browser Origin with 403, so the browser CORS layer must not answer for it. */
 export const MCP_HTTP_PATH = "/mcp";

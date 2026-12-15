@@ -1,3 +1,4 @@
+import { appEnvName } from "@t3tools/contracts/appIdentity";
 import type { ServerSelfUpdateOutcome } from "@t3tools/contracts";
 
 // Protocol 4 launchers coordinate selection writes and reconcile the unit. A remote update
@@ -63,9 +64,11 @@ export function serviceUnitEnvironmentValueOf(
   contents: string,
   name: "T3CODE_HOME" | "T3CODE_INSTALL_BIN_DIR",
 ): string | undefined {
-  const systemd = new RegExp(`^Environment=${name}=(.*)$`, "m").exec(contents)?.[1];
+  // Units carry the user-facing name: a service manager starts the launcher before adoption.
+  const key = appEnvName(name);
+  const systemd = new RegExp(`^Environment=${key}=(.*)$`, "m").exec(contents)?.[1];
   if (systemd !== undefined) return unquoteSystemdValue(systemd.trim());
-  const plist = new RegExp(`<key>${name}</key>\\s*<string>([^<]*)</string>`).exec(contents)?.[1];
+  const plist = new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(contents)?.[1];
   return plist === undefined ? undefined : unescapeXmlText(plist);
 }
 
