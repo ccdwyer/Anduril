@@ -1088,13 +1088,6 @@ it.effect(
       );
       assert.include(blocked.unboundScreen, 'showing "Allow');
 
-      // A URL that never lands leaves the old screen, which is never judged as the URL's.
-      const lost = yield* scriptedDevice({ front: () => APP(home) }).session("factoryapp://media");
-      assert.include(
-        lost.unboundScreen,
-        "did not open within 0.02 s: the app's screen did not change after it was sent",
-      );
-
       // An app that never came forward is not sent the URL at all.
       const never = scriptedDevice({
         front: () => SPRINGBOARD_WITH(fixture("wda-location-prompt.source.json")),
@@ -1103,6 +1096,73 @@ it.effect(
       assert.notInclude(never.calls, "openurl");
       assert.include(unsent.unboundScreen, "was not sent, because the app never came to the front");
     }),
+);
+
+it.effect("judges a launch URL that opens the screen already shown, and says so", () =>
+  Effect.gen(function* () {
+    const home = fixture("wda-home.source.json");
+    const form = fixture("wda-form.source.json");
+
+    // livefixture://home on the home screen: the app stays in front and settled, unchanged.
+    const same = scriptedDevice({ front: () => APP(home) });
+    const unchanged = yield* same.session("livefixture://home");
+    assert.include(same.calls, "openurl");
+    assert.isUndefined(unchanged.unboundScreen);
+    assert.strictEqual(
+      unchanged.unsettled,
+      "The launch URL did not change the screen within 0.02 s; the screen was judged as shown.",
+    );
+    assert.include(unchanged.visibleTexts, "Cellar list");
+
+    // A screen that changes late but within the wait is judged as the new screen (E7).
+    let sentAt: number | null = null;
+    const late = yield* scriptedDevice({
+      front: ({ urlSent, reads }) => {
+        if (urlSent) sentAt ??= reads;
+        return APP(sentAt !== null && reads - sentAt >= 12 ? form : home);
+      },
+    }).session("livefixture://form");
+    assert.isUndefined(late.unboundScreen);
+    assert.isUndefined(late.unsettled);
+    assert.include(late.visibleTexts, "Save bottle");
+    assert.notInclude(late.visibleTexts, "Cellar list");
+
+    // SpringBoard in front when the wait ends: not judged.
+    let sentAtSpring: number | null = null;
+    const sprung = yield* scriptedDevice({
+      front: ({ urlSent, reads }) => {
+        if (urlSent) sentAtSpring ??= reads;
+        return sentAtSpring !== null && reads - sentAtSpring >= 12
+          ? SPRINGBOARD_WITH(fixture("wda-location-prompt.source.json"))
+          : APP(home);
+      },
+    }).session("livefixture://home");
+    assert.include(sprung.unboundScreen, "did not open within 0.02 s");
+    assert.include(sprung.unboundScreen, 'showing "Allow');
+
+    // An alert up in the unchanged app: not judged, and the reason names it.
+    const alerted = yield* scriptedDevice({
+      front: () => APP(fixture("wda-inapp-alert.source.json")),
+    }).session("livefixture://actions");
+    assert.include(alerted.unboundScreen, "did not open within 0.02 s");
+    assert.include(alerted.unboundScreen, '"Fixture alert"');
+
+    // An unchanged screen that never held for two reads in a row: not judged, though the app
+    // is in front at the last read.
+    let sentAtFlicker: number | null = null;
+    const flicker = yield* scriptedDevice({
+      front: ({ urlSent, reads }) => {
+        if (urlSent) sentAtFlicker ??= reads;
+        return sentAtFlicker !== null && (reads - sentAtFlicker) % 2 === 0
+          ? SPRINGBOARD_WITH(home)
+          : APP(home);
+      },
+    }).session("livefixture://home");
+    assert.include(
+      flicker.unboundScreen,
+      "did not open within 0.02 s: the app's screen did not settle after it was sent",
+    );
+  }),
 );
 
 it.effect("waits for the crash report once the app is gone, so the verdict names it (F7)", () =>
