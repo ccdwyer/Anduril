@@ -30,6 +30,7 @@ import {
   readNotificationSummary,
   recordPolicy,
 } from "./WorkflowNotifications.ts";
+import { raiseOperatorAlert, readAlertChannel, readUndeliveredAlerts } from "./OperatorAlerts.ts";
 
 const projectId = ProjectId.make("alpha");
 const actorId = SteeringAuthorId.make("owner");
@@ -572,3 +573,113 @@ it.effect("retries a rate-limited delivery once with the original idempotency ke
     Effect.provideService(ConfigProvider.ConfigProvider, config),
   );
 });
+
+it.effect(
+  "operator alerts reach unfiltered blocked rules, say why and where, and count what never arrived",
+  () => {
+    const roles = makeFakeProjectRoleStore();
+    return Effect.gen(function* () {
+      yield* runInterpreterMigrations();
+      yield* runFactorySteeringMigrations();
+      yield* runComplianceMigrations();
+      yield* runFactoryPluginMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* roles.service.setRole({ projectId, actorId, role: "owner" });
+      const blocked = {
+        projectId,
+        kind: "verify_blocked",
+        subject: "candidate-1",
+        reason: "The verifier's build of this head failed.",
+        requestId: "req-1",
+        runId: "run-1",
+      } as const;
+
+      assert.deepStrictEqual(yield* readAlertChannel(sql, projectId), {
+        configured: false,
+        undeliveredAlerts: 0,
+      });
+      assert.strictEqual((yield* raiseOperatorAlert(blocked)).delivery, "no_channel");
+      assert.deepStrictEqual(yield* readAlertChannel(sql, projectId), {
+        configured: false,
+        undeliveredAlerts: 1,
+      });
+
+      yield* installPolicy({
+        rules: [
+          { trigger: "blocked", target: "ops", enabled: true },
+          { trigger: "blocked", target: "slack", enabled: true, workflowId: "wf" },
+        ],
+      });
+      assert.isTrue((yield* readAlertChannel(sql, projectId)).configured);
+      const breach = yield* raiseOperatorAlert({
+        projectId,
+        kind: "budget_breached",
+        subject: "request req-1",
+        reason: "Budget cap reached ($5.10 of $5.00).",
+        requestId: "req-1",
+        runId: null,
+      });
+      assert.deepStrictEqual(breach, { seq: breach.seq, delivery: "queued", repeated: false });
+      const bodies: unknown[] = [];
+      const respond = (status: number) => (_url: string, body: string) =>
+        Effect.sync(() => {
+          bodies.push(JSON.parse(body));
+          return { status };
+        });
+      assert.strictEqual(yield* dispatchNext(respond(200)), "delivered");
+      const { id, ...first } = bodies[0] as { id: string };
+      assert.strictEqual(id, `factory-1-${-breach.seq}-req-1`);
+      assert.deepStrictEqual(first, {
+        event: "budget_breached",
+        projectId,
+        workflowId: "operator",
+        runId: "req-1",
+        nodeId: null,
+        alert: {
+          kind: "budget_breached",
+          subject: "request req-1",
+          reason: "Budget cap reached ($5.10 of $5.00).",
+          requestId: "req-1",
+          repeated: false,
+          link: "/workflows?factoryProject=alpha&section=run&request=req-1",
+        },
+      });
+
+      // Blocked again with the same reason: sent once more, marked repeated, and refused.
+      assert.deepStrictEqual(yield* raiseOperatorAlert(blocked), {
+        seq: breach.seq + 1,
+        delivery: "queued",
+        repeated: true,
+      });
+      assert.strictEqual(yield* dispatchNext(respond(500)), "rejected");
+      assert.include(bodies[1], { event: "verify_blocked" });
+      assert.include((bodies[1] as { alert: object }).alert, { repeated: true });
+      assert.strictEqual((yield* raiseOperatorAlert(blocked)).delivery, "repeat_suppressed");
+      assert.isUndefined(yield* dispatchNext(respond(200)));
+
+      assert.deepStrictEqual(yield* readAlertChannel(sql, projectId), {
+        configured: true,
+        undeliveredAlerts: 2,
+      });
+      assert.deepStrictEqual(yield* readUndeliveredAlerts(sql, 0), [
+        { projectId, noChannel: 1, failed: 1 },
+      ]);
+      const receipts = (yield* readNotificationSummary(sql, projectId)).notificationReceipts;
+      assert.deepStrictEqual(
+        receipts.map((r) => [r.trigger, r.target, r.status]),
+        [
+          ["verify_blocked", "ops", "rejected"],
+          ["budget_breached", "ops", "delivered"],
+        ],
+      );
+    }).pipe(
+      Effect.provide(
+        PluginRegistry.layer.pipe(
+          Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+        ),
+      ),
+      Effect.provideService(ProjectRolePort, roles.service),
+      Effect.provideService(ConfigProvider.ConfigProvider, config),
+    );
+  },
+);
