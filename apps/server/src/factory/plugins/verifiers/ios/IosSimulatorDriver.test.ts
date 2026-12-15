@@ -813,3 +813,108 @@ it("places each visible text on screen from both accessibility bridges", () => {
     ).screenText,
   );
 });
+
+// Real WebDriverAgent `/source?format=json` trees from an iPhone 17 Pro simulator on iOS 27.0,
+// with only the fields the parser reads kept (fixtures/).
+const realTree = (name: string) =>
+  parseWdaSourceTree(
+    NodeFS.readFileSync(
+      NodePath.join(import.meta.dirname, "fixtures", `wda-${name}.source.json`),
+      "utf8",
+    ),
+  );
+const nodeLabelled = (tree: ReturnType<typeof realTree>, label: string) =>
+  tree.accessibilityTree.filter((node) => node.label === label);
+
+it("reads list rows on a real screen past the scroll indicators drawn over them", () => {
+  const home = realTree("home");
+  for (const row of [1, 9, 17]) {
+    const [shown] = nodeLabelled(home, `Wine number ${row}`);
+    assert.isTrue(shown?.visible, String(row));
+    assert.isUndefined(shown?.underLayer, String(row));
+  }
+  // Half under the tab bar, then scrolled below the list's bottom edge.
+  assert.isTrue(nodeLabelled(home, "Wine number 18")[0]?.underLayer);
+  assert.isFalse(nodeLabelled(home, "Wine number 19")[0]?.visible);
+  // "Vertical scroll bar, 3 pages" / "0%" are neither text on screen nor a layer over it.
+  for (const text of home.visibleTexts) assert.notMatch(text, /scroll bar|^0%$/);
+  assert.isFalse(home.accessibilityTree.some((node) => /scroll bar/.test(node.label)));
+  assert.isFalse(home.screenText?.boxes.some((box) => /scroll bar/.test(box.text)));
+  assert.isUndefined(home.unreadAbsence);
+
+  for (const name of ["form", "actions"]) {
+    const screen = realTree(name);
+    const covered = screen.accessibilityTree.filter((node) => node.visible && node.underLayer);
+    assert.deepStrictEqual(covered, [], name);
+    assert.isUndefined(screen.unreadAbsence, name);
+  }
+
+  // A thin "scroll bar" that does not sit on its container's edge is an ordinary view.
+  const lookalike = parseWdaSourceTree(
+    JSON.stringify({
+      value: {
+        type: "XCUIElementTypeApplication",
+        isVisible: "1",
+        frame: "{{0, 0}, {402, 874}}",
+        children: [
+          {
+            type: "XCUIElementTypeScrollView",
+            isVisible: "1",
+            frame: "{{0, 100}, {402, 600}}",
+            children: [
+              {
+                type: "XCUIElementTypeStaticText",
+                label: "Row",
+                isVisible: "1",
+                frame: "{{0, 100}, {402, 40}}",
+              },
+              {
+                type: "XCUIElementTypeOther",
+                label: "Vertical scroll bar, 2 pages",
+                value: "0%",
+                isVisible: "1",
+                frame: "{{100, 100}, {30, 600}}",
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  assert.isTrue(nodeLabelled(lookalike, "Row")[0]?.underLayer);
+  assert.include(lookalike.visibleTexts, "Vertical scroll bar, 2 pages");
+});
+
+it("never judges text inside a real web view, and proves no absence on its screen", () => {
+  const media = realTree("media");
+  // WebDriverAgent calls a wrapper inside the WKWebView hidden while its page shows.
+  for (const label of ["WebView heading", "WebView paragraph"]) {
+    const nodes = nodeLabelled(media, label);
+    assert.isAbove(nodes.length, 0, label);
+    for (const node of nodes) {
+      assert.isTrue(node.visible, label);
+      assert.isTrue(node.underLayer, label);
+    }
+    assert.notInclude(media.visibleTexts, label);
+  }
+  assert.include(media.visibleTexts, "Media");
+  assert.include(media.unreadSurface, "web view");
+});
+
+it("proves no absence under a real React Native modal or transparent overlay", () => {
+  const modal = realTree("modal");
+  assert.include(modal.visibleTexts, "Modal content");
+  assert.include(modal.unreadAbsence, "modal");
+
+  const overlay = realTree("overlay");
+  assert.include(overlay.visibleTexts, "Overlay card");
+  // Dimmed under the overlay, yet listed only as hidden.
+  assert.notInclude(overlay.visibleTexts, "Under the overlay");
+  assert.include(overlay.unreadAbsence, "modal");
+
+  // An alert is presented the same way, over the screen it dims.
+  const alert = realTree("inapp-alert");
+  assert.include(alert.visibleTexts, "This is an in-app alert.");
+  assert.notInclude(alert.visibleTexts, "Status: idle");
+  assert.include(alert.unreadAbsence, "alert");
+});

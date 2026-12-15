@@ -97,6 +97,8 @@ export function checkVisibleText(
     readonly drawnCanvas?: boolean;
     /** A native screen, where the hidden layer is another view. */
     readonly screen?: boolean;
+    /** Something on screen whose text the tree may lack, such as a web view; no text is judged absent. */
+    readonly unreadSurface?: string | undefined;
   } = {},
 ): Array<string> {
   const undecided: Array<string> = [];
@@ -109,16 +111,31 @@ export function checkVisibleText(
   if (!shows(visible)) {
     if (uncertain.unjudged !== undefined && shows(uncertain.unjudged))
       undecided.push(underLayer(assertion.present));
+    else if (uncertain.unreadSurface !== undefined)
+      undecided.push(
+        `The screen shows ${uncertain.unreadSurface}, so whether it shows "${assertion.present}" was not checked.`,
+      );
     else failures.push(`expected text "${assertion.present}" was not visible`);
   }
   if (assertion.absent) {
-    if (containsExcludedText(assertion.absent, visible, additionalTexts))
+    // On a native screen the extra texts are the same views' texts, covered ones included, and
+    // covered text is not checked either way.
+    const covered =
+      uncertain.screen &&
+      uncertain.unjudged !== undefined &&
+      !containsExcludedText(assertion.absent, visible) &&
+      containsExcludedText(assertion.absent, uncertain.unjudged);
+    if (!covered && containsExcludedText(assertion.absent, visible, additionalTexts))
       failures.push(`forbidden text "${assertion.absent}" was visible`);
     else if (
       uncertain.unjudged !== undefined &&
       containsExcludedText(assertion.absent, uncertain.unjudged)
     )
       undecided.push(underLayer(assertion.absent));
+    else if (uncertain.unreadSurface !== undefined)
+      undecided.push(
+        `The screen shows ${uncertain.unreadSurface}, so the absence of "${assertion.absent}" was not checked.`,
+      );
     else if (uncertain.drawnCanvas)
       undecided.push(
         `The page draws on a canvas, which the verifier cannot read, so whether it shows "${assertion.absent}" was not checked.`,
@@ -279,9 +296,20 @@ export interface LayeredNode {
   readonly text: string;
 }
 
-const overlapArea = (a: ScreenFrame, b: ScreenFrame) =>
-  Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) *
-  Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+const overlapSides = (a: ScreenFrame, b: ScreenFrame) =>
+  [
+    Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)),
+    Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)),
+  ] as const;
+
+const overlapArea = (a: ScreenFrame, b: ScreenFrame) => {
+  const [width, height] = overlapSides(a, b);
+  return width * height;
+};
+
+// Bridges round frames to whole points, so neighbouring views share a one-point seam.
+const drawnOver = (over: ScreenFrame, under: ScreenFrame) =>
+  overlapSides(over, under).every((side) => side > 1);
 
 /**
  * Visible text nodes that a later subtree, drawn on top of them, may cover: its frame overlaps
@@ -309,7 +337,7 @@ export function underLaterLayers(
       if (
         over.visible &&
         over.frame &&
-        framesOverlap(over.frame, node.frame) &&
+        drawnOver(over.frame, node.frame) &&
         (shows[later] ||
           (screen !== undefined &&
             overlapArea(over.frame, screen) >= 0.9 * screen.width * screen.height))

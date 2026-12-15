@@ -1,0 +1,1099 @@
+{
+  "value": {
+    "type": "Application",
+    "label": "Live Fixture",
+    "value": null,
+    "name": "Live Fixture",
+    "rawIdentifier": null,
+    "isVisible": "1",
+    "isEnabled": "1",
+    "frame": "{{0, 0}, {402, 874}}",
+    "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+    "children": [
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                "children": [
+                  {
+                    "type": "Other",
+                    "label": null,
+                    "value": null,
+                    "name": null,
+                    "rawIdentifier": null,
+                    "isVisible": "0",
+                    "isEnabled": "1",
+                    "frame": "{{0, 0}, {402, 874}}",
+                    "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                    "children": [
+                      {
+                        "type": "Other",
+                        "label": null,
+                        "value": null,
+                        "name": null,
+                        "rawIdentifier": null,
+                        "isVisible": "0",
+                        "isEnabled": "1",
+                        "frame": "{{0, 0}, {402, 874}}",
+                        "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                        "children": [
+                          {
+                            "type": "Other",
+                            "label": null,
+                            "value": null,
+                            "name": null,
+                            "rawIdentifier": null,
+                            "isVisible": "0",
+                            "isEnabled": "1",
+                            "frame": "{{0, 0}, {402, 874}}",
+                            "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                            "children": [
+                              {
+                                "type": "Other",
+                                "label": null,
+                                "value": null,
+                                "name": null,
+                                "rawIdentifier": null,
+                                "isVisible": "0",
+                                "isEnabled": "1",
+                                "frame": "{{0, 0}, {402, 874}}",
+                                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                                "children": [
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 62}, {402, 739}}",
+                                    "rect": { "y": 62, "x": 0, "width": 402, "height": 739 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 62}, {402, 739}}",
+                                    "rect": { "y": 62, "x": 0, "width": 402, "height": 739 },
+                                    "children": [
+                                      {
+                                        "type": "ScrollView",
+                                        "label": null,
+                                        "value": null,
+                                        "name": null,
+                                        "rawIdentifier": null,
+                                        "isVisible": "0",
+                                        "isEnabled": "1",
+                                        "frame": "{{0, 62}, {402, 739}}",
+                                        "rect": { "y": 62, "x": 0, "width": 402, "height": 739 },
+                                        "children": [
+                                          {
+                                            "type": "Other",
+                                            "label": null,
+                                            "value": null,
+                                            "name": null,
+                                            "rawIdentifier": null,
+                                            "isVisible": "0",
+                                            "isEnabled": "1",
+                                            "frame": "{{0, 62}, {402, 281}}",
+                                            "rect": {
+                                              "y": 62,
+                                              "x": 0,
+                                              "width": 402,
+                                              "height": 281
+                                            },
+                                            "children": [
+                                              {
+                                                "type": "Other",
+                                                "label": null,
+                                                "value": null,
+                                                "name": null,
+                                                "rawIdentifier": null,
+                                                "isVisible": "0",
+                                                "isEnabled": "1",
+                                                "frame": "{{0, 62}, {402, 281}}",
+                                                "rect": {
+                                                  "y": 62,
+                                                  "x": 0,
+                                                  "width": 402,
+                                                  "height": 281
+                                                },
+                                                "children": [
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Actions",
+                                                    "value": "Actions",
+                                                    "name": "Actions",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{16, 78}, {370, 61}}",
+                                                    "rect": {
+                                                      "y": 78,
+                                                      "x": 16,
+                                                      "width": 370,
+                                                      "height": 61
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Actions",
+                                                        "value": "Actions",
+                                                        "name": "Actions",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{16, 78}, {370, 61}}",
+                                                        "rect": {
+                                                          "y": 78,
+                                                          "x": 16,
+                                                          "width": 370,
+                                                          "height": 61
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Status: idle",
+                                                    "value": "Status: idle",
+                                                    "name": "Status: idle",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{16, 150}, {370, 18}}",
+                                                    "rect": {
+                                                      "y": 150,
+                                                      "x": 16,
+                                                      "width": 370,
+                                                      "height": 18
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Status: idle",
+                                                        "value": "Status: idle",
+                                                        "name": "Status: idle",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{16, 150}, {370, 18}}",
+                                                        "rect": {
+                                                          "y": 150,
+                                                          "x": 16,
+                                                          "width": 370,
+                                                          "height": 18
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "Other",
+                                                    "label": "Show alert",
+                                                    "value": null,
+                                                    "name": "Show alert",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{32, 179}, {338, 42}}",
+                                                    "rect": {
+                                                      "y": 179,
+                                                      "x": 32,
+                                                      "width": 338,
+                                                      "height": 42
+                                                    }
+                                                  },
+                                                  {
+                                                    "type": "Other",
+                                                    "label": "Ask for location",
+                                                    "value": null,
+                                                    "name": "Ask for location",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{32, 232}, {338, 42}}",
+                                                    "rect": {
+                                                      "y": 232,
+                                                      "x": 32,
+                                                      "width": 338,
+                                                      "height": 42
+                                                    }
+                                                  },
+                                                  {
+                                                    "type": "Other",
+                                                    "label": "Block JS 15s",
+                                                    "value": null,
+                                                    "name": "Block JS 15s",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{32, 285}, {338, 42}}",
+                                                    "rect": {
+                                                      "y": 285,
+                                                      "x": 32,
+                                                      "width": 338,
+                                                      "height": 42
+                                                    }
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Other",
+                                            "label": "Vertical scroll bar, 1 page",
+                                            "value": "0%",
+                                            "name": "Vertical scroll bar, 1 page",
+                                            "rawIdentifier": null,
+                                            "isVisible": "0",
+                                            "isEnabled": "1",
+                                            "frame": "{{369, 62}, {30, 739}}",
+                                            "rect": {
+                                              "y": 62,
+                                              "x": 369,
+                                              "width": 30,
+                                              "height": 739
+                                            },
+                                            "children": [
+                                              {
+                                                "type": "Other",
+                                                "label": null,
+                                                "value": null,
+                                                "name": null,
+                                                "rawIdentifier": null,
+                                                "isVisible": "0",
+                                                "isEnabled": "1",
+                                                "frame": "{{396, 522}, {3, 276}}",
+                                                "rect": {
+                                                  "y": 522,
+                                                  "x": 396,
+                                                  "width": 3,
+                                                  "height": 276
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Other",
+                                            "label": "Horizontal scroll bar, 1 page",
+                                            "value": "0%",
+                                            "name": "Horizontal scroll bar, 1 page",
+                                            "rawIdentifier": null,
+                                            "isVisible": "0",
+                                            "isEnabled": "1",
+                                            "frame": "{{0, 767}, {402, 31}}",
+                                            "rect": {
+                                              "y": 767,
+                                              "x": 0,
+                                              "width": 402,
+                                              "height": 31
+                                            },
+                                            "children": [
+                                              {
+                                                "type": "Other",
+                                                "label": null,
+                                                "value": null,
+                                                "name": null,
+                                                "rawIdentifier": null,
+                                                "isVisible": "0",
+                                                "isEnabled": "1",
+                                                "frame": "{{3, 794}, {396, 4}}",
+                                                "rect": {
+                                                  "y": 794,
+                                                  "x": 3,
+                                                  "width": 396,
+                                                  "height": 4
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Other",
+                                            "label": "Vertical scroll bar, 1 page",
+                                            "value": "0%",
+                                            "name": "Vertical scroll bar, 1 page",
+                                            "rawIdentifier": null,
+                                            "isVisible": "0",
+                                            "isEnabled": "1",
+                                            "frame": "{{369, 62}, {30, 739}}",
+                                            "rect": {
+                                              "y": 62,
+                                              "x": 369,
+                                              "width": 30,
+                                              "height": 739
+                                            },
+                                            "children": [
+                                              {
+                                                "type": "Other",
+                                                "label": null,
+                                                "value": null,
+                                                "name": null,
+                                                "rawIdentifier": null,
+                                                "isVisible": "0",
+                                                "isEnabled": "1",
+                                                "frame": "{{396, 522}, {3, 276}}",
+                                                "rect": {
+                                                  "y": 522,
+                                                  "x": 396,
+                                                  "width": 3,
+                                                  "height": 276
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Other",
+                                            "label": "Horizontal scroll bar, 1 page",
+                                            "value": "0%",
+                                            "name": "Horizontal scroll bar, 1 page",
+                                            "rawIdentifier": null,
+                                            "isVisible": "0",
+                                            "isEnabled": "1",
+                                            "frame": "{{0, 767}, {402, 31}}",
+                                            "rect": {
+                                              "y": 767,
+                                              "x": 0,
+                                              "width": 402,
+                                              "height": 31
+                                            },
+                                            "children": [
+                                              {
+                                                "type": "Other",
+                                                "label": null,
+                                                "value": null,
+                                                "name": null,
+                                                "rawIdentifier": null,
+                                                "isVisible": "0",
+                                                "isEnabled": "1",
+                                                "frame": "{{3, 794}, {396, 4}}",
+                                                "rect": {
+                                                  "y": 794,
+                                                  "x": 3,
+                                                  "width": 396,
+                                                  "height": 4
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 800}, {402, 41}}",
+                                    "rect": { "y": 800, "x": 0, "width": 402, "height": 41 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "home",
+                                    "value": null,
+                                    "name": "home",
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 0, "width": 67, "height": 40 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "form",
+                                    "value": null,
+                                    "name": "form",
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{67, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 67, "width": 67, "height": 40 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "modal",
+                                    "value": null,
+                                    "name": "modal",
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{134, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 134, "width": 67, "height": 40 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "overlay",
+                                    "value": null,
+                                    "name": "overlay",
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{201, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 201, "width": 67, "height": 40 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "media",
+                                    "value": null,
+                                    "name": "media",
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{268, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 268, "width": 67, "height": 40 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "actions",
+                                    "value": null,
+                                    "name": "actions",
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{335, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 335, "width": 67, "height": 40 }
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "1",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                "children": [
+                  {
+                    "type": "Other",
+                    "label": null,
+                    "value": null,
+                    "name": null,
+                    "rawIdentifier": null,
+                    "isVisible": "0",
+                    "isEnabled": "1",
+                    "frame": "{{0, 0}, {402, 874}}",
+                    "rect": { "y": 0, "x": 0, "width": 402, "height": 874 }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "1",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "1",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 }
+              },
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 }
+              },
+              {
+                "type": "Alert",
+                "label": "Fixture alert",
+                "value": null,
+                "name": "Fixture alert",
+                "rawIdentifier": null,
+                "isVisible": "1",
+                "isEnabled": "1",
+                "frame": "{{41, 375}, {320, 152}}",
+                "rect": { "y": 375, "x": 41, "width": 320, "height": 152 },
+                "children": [
+                  {
+                    "type": "Other",
+                    "label": null,
+                    "value": null,
+                    "name": null,
+                    "rawIdentifier": null,
+                    "isVisible": "1",
+                    "isEnabled": "1",
+                    "frame": "{{41, 375}, {320, 152}}",
+                    "rect": { "y": 375, "x": 41, "width": 320, "height": 152 },
+                    "children": [
+                      {
+                        "type": "Other",
+                        "label": null,
+                        "value": null,
+                        "name": null,
+                        "rawIdentifier": null,
+                        "isVisible": "1",
+                        "isEnabled": "1",
+                        "frame": "{{41, 375}, {320, 152}}",
+                        "rect": { "y": 375, "x": 41, "width": 320, "height": 152 },
+                        "children": [
+                          {
+                            "type": "Other",
+                            "label": null,
+                            "value": null,
+                            "name": null,
+                            "rawIdentifier": null,
+                            "isVisible": "0",
+                            "isEnabled": "1",
+                            "frame": "{{41, 375}, {320, 152}}",
+                            "rect": { "y": 375, "x": 41, "width": 320, "height": 152 }
+                          },
+                          {
+                            "type": "Other",
+                            "label": null,
+                            "value": null,
+                            "name": null,
+                            "rawIdentifier": null,
+                            "isVisible": "1",
+                            "isEnabled": "1",
+                            "frame": "{{41, 375}, {320, 152}}",
+                            "rect": { "y": 375, "x": 41, "width": 320, "height": 152 },
+                            "children": [
+                              {
+                                "type": "ScrollView",
+                                "label": null,
+                                "value": null,
+                                "name": null,
+                                "rawIdentifier": null,
+                                "isVisible": "1",
+                                "isEnabled": "1",
+                                "frame": "{{41, 375}, {320, 72}}",
+                                "rect": { "y": 375, "x": 41, "width": 320, "height": 72 },
+                                "children": [
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{41, 375}, {320, 72}}",
+                                    "rect": { "y": 375, "x": 41, "width": 320, "height": 72 },
+                                    "children": [
+                                      {
+                                        "type": "StaticText",
+                                        "label": "Fixture alert",
+                                        "value": "Fixture alert",
+                                        "name": "Fixture alert",
+                                        "rawIdentifier": null,
+                                        "isVisible": "1",
+                                        "isEnabled": "1",
+                                        "frame": "{{71, 397}, {260, 21}}",
+                                        "rect": { "y": 397, "x": 71, "width": 260, "height": 21 }
+                                      },
+                                      {
+                                        "type": "StaticText",
+                                        "label": "This is an in-app alert.",
+                                        "value": "This is an in-app alert.",
+                                        "name": "This is an in-app alert.",
+                                        "rawIdentifier": null,
+                                        "isVisible": "1",
+                                        "isEnabled": "1",
+                                        "frame": "{{71, 424}, {260, 19}}",
+                                        "rect": { "y": 424, "x": 71, "width": 260, "height": 19 }
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{41, 445}, {320, 2}}",
+                                    "rect": { "y": 445, "x": 41, "width": 320, "height": 2 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "Vertical scroll bar, 2 pages",
+                                    "value": "0%",
+                                    "name": "Vertical scroll bar, 2 pages",
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{328, 375}, {30, 72}}",
+                                    "rect": { "y": 375, "x": 328, "width": 30, "height": 72 },
+                                    "children": [
+                                      {
+                                        "type": "Other",
+                                        "label": null,
+                                        "value": null,
+                                        "name": null,
+                                        "rawIdentifier": null,
+                                        "isVisible": "0",
+                                        "isEnabled": "1",
+                                        "frame": "{{355, 336}, {3, 36}}",
+                                        "rect": { "y": 336, "x": 355, "width": 3, "height": 36 }
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "Horizontal scroll bar, 1 page",
+                                    "value": "0%",
+                                    "name": "Horizontal scroll bar, 1 page",
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{41, 414}, {320, 30}}",
+                                    "rect": { "y": 414, "x": 41, "width": 320, "height": 30 },
+                                    "children": [
+                                      {
+                                        "type": "Other",
+                                        "label": null,
+                                        "value": null,
+                                        "name": null,
+                                        "rawIdentifier": null,
+                                        "isVisible": "0",
+                                        "isEnabled": "1",
+                                        "frame": "{{2, 441}, {36, 3}}",
+                                        "rect": { "y": 441, "x": 2, "width": 36, "height": 3 }
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "Vertical scroll bar, 2 pages",
+                                    "value": "0%",
+                                    "name": "Vertical scroll bar, 2 pages",
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{328, 375}, {30, 72}}",
+                                    "rect": { "y": 375, "x": 328, "width": 30, "height": 72 },
+                                    "children": [
+                                      {
+                                        "type": "Other",
+                                        "label": null,
+                                        "value": null,
+                                        "name": null,
+                                        "rawIdentifier": null,
+                                        "isVisible": "0",
+                                        "isEnabled": "1",
+                                        "frame": "{{355, 336}, {3, 36}}",
+                                        "rect": { "y": 336, "x": 355, "width": 3, "height": 36 }
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "Horizontal scroll bar, 1 page",
+                                    "value": "0%",
+                                    "name": "Horizontal scroll bar, 1 page",
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{41, 414}, {320, 30}}",
+                                    "rect": { "y": 414, "x": 41, "width": 320, "height": 30 },
+                                    "children": [
+                                      {
+                                        "type": "Other",
+                                        "label": null,
+                                        "value": null,
+                                        "name": null,
+                                        "rawIdentifier": null,
+                                        "isVisible": "0",
+                                        "isEnabled": "1",
+                                        "frame": "{{2, 441}, {36, 3}}",
+                                        "rect": { "y": 441, "x": 2, "width": 36, "height": 3 }
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "ScrollView",
+                                "label": null,
+                                "value": null,
+                                "name": null,
+                                "rawIdentifier": null,
+                                "isVisible": "1",
+                                "isEnabled": "1",
+                                "frame": "{{41, 447}, {320, 80}}",
+                                "rect": { "y": 447, "x": 41, "width": 320, "height": 80 },
+                                "children": [
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{41, 447}, {320, 80}}",
+                                    "rect": { "y": 447, "x": 41, "width": 320, "height": 80 },
+                                    "children": [
+                                      {
+                                        "type": "Other",
+                                        "label": null,
+                                        "value": null,
+                                        "name": null,
+                                        "rawIdentifier": null,
+                                        "isVisible": "1",
+                                        "isEnabled": "1",
+                                        "frame": "{{57, 463}, {288, 48}}",
+                                        "rect": { "y": 463, "x": 57, "width": 288, "height": 48 },
+                                        "children": [
+                                          {
+                                            "type": "Button",
+                                            "label": "OK",
+                                            "value": null,
+                                            "name": "OK",
+                                            "rawIdentifier": null,
+                                            "isVisible": "1",
+                                            "isEnabled": "1",
+                                            "frame": "{{57, 463}, {288, 48}}",
+                                            "rect": {
+                                              "y": 463,
+                                              "x": 57,
+                                              "width": 288,
+                                              "height": 48
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "Vertical scroll bar, 1 page",
+                                    "value": "0%",
+                                    "name": "Vertical scroll bar, 1 page",
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{328, 447}, {30, 80}}",
+                                    "rect": { "y": 447, "x": 328, "width": 30, "height": 80 },
+                                    "children": [
+                                      {
+                                        "type": "Other",
+                                        "label": null,
+                                        "value": null,
+                                        "name": null,
+                                        "rawIdentifier": null,
+                                        "isVisible": "0",
+                                        "isEnabled": "1",
+                                        "frame": "{{355, 537}, {3, 7}}",
+                                        "rect": { "y": 537, "x": 355, "width": 3, "height": 7 }
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "Horizontal scroll bar, 1 page",
+                                    "value": "0%",
+                                    "name": "Horizontal scroll bar, 1 page",
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{41, 494}, {320, 30}}",
+                                    "rect": { "y": 494, "x": 41, "width": 320, "height": 30 },
+                                    "children": [
+                                      {
+                                        "type": "Other",
+                                        "label": null,
+                                        "value": null,
+                                        "name": null,
+                                        "rawIdentifier": null,
+                                        "isVisible": "1",
+                                        "isEnabled": "1",
+                                        "frame": "{{131, 521}, {7, 3}}",
+                                        "rect": { "y": 521, "x": 131, "width": 7, "height": 3 }
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "Vertical scroll bar, 1 page",
+                                    "value": "0%",
+                                    "name": "Vertical scroll bar, 1 page",
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{328, 447}, {30, 80}}",
+                                    "rect": { "y": 447, "x": 328, "width": 30, "height": 80 },
+                                    "children": [
+                                      {
+                                        "type": "Other",
+                                        "label": null,
+                                        "value": null,
+                                        "name": null,
+                                        "rawIdentifier": null,
+                                        "isVisible": "0",
+                                        "isEnabled": "1",
+                                        "frame": "{{355, 537}, {3, 7}}",
+                                        "rect": { "y": 537, "x": 355, "width": 3, "height": 7 }
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "Horizontal scroll bar, 1 page",
+                                    "value": "0%",
+                                    "name": "Horizontal scroll bar, 1 page",
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{41, 494}, {320, 30}}",
+                                    "rect": { "y": 494, "x": 41, "width": 320, "height": 30 },
+                                    "children": [
+                                      {
+                                        "type": "Other",
+                                        "label": null,
+                                        "value": null,
+                                        "name": null,
+                                        "rawIdentifier": null,
+                                        "isVisible": "1",
+                                        "isEnabled": "1",
+                                        "frame": "{{131, 521}, {7, 3}}",
+                                        "rect": { "y": 521, "x": 131, "width": 7, "height": 3 }
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "Other",
+                    "label": null,
+                    "value": null,
+                    "name": null,
+                    "rawIdentifier": null,
+                    "isVisible": "1",
+                    "isEnabled": "1",
+                    "frame": "{{41, 375}, {320, 152}}",
+                    "rect": { "y": 375, "x": 41, "width": 320, "height": 152 },
+                    "children": [
+                      {
+                        "type": "Other",
+                        "label": null,
+                        "value": null,
+                        "name": null,
+                        "rawIdentifier": null,
+                        "isVisible": "1",
+                        "isEnabled": "1",
+                        "frame": "{{41, 375}, {320, 152}}",
+                        "rect": { "y": 375, "x": 41, "width": 320, "height": 152 },
+                        "children": [
+                          {
+                            "type": "Other",
+                            "label": null,
+                            "value": null,
+                            "name": null,
+                            "rawIdentifier": null,
+                            "isVisible": "1",
+                            "isEnabled": "1",
+                            "frame": "{{41, 375}, {320, 152}}",
+                            "rect": { "y": 375, "x": 41, "width": 320, "height": 152 },
+                            "children": [
+                              {
+                                "type": "Other",
+                                "label": null,
+                                "value": null,
+                                "name": null,
+                                "rawIdentifier": null,
+                                "isVisible": "1",
+                                "isEnabled": "1",
+                                "frame": "{{41, 375}, {320, 152}}",
+                                "rect": { "y": 375, "x": 41, "width": 320, "height": 152 },
+                                "children": [
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{41, 375}, {320, 152}}",
+                                    "rect": { "y": 375, "x": 41, "width": 320, "height": 152 },
+                                    "children": [
+                                      {
+                                        "type": "Other",
+                                        "label": null,
+                                        "value": null,
+                                        "name": null,
+                                        "rawIdentifier": null,
+                                        "isVisible": "1",
+                                        "isEnabled": "1",
+                                        "frame": "{{41, 375}, {402, 874}}",
+                                        "rect": { "y": 375, "x": 41, "width": 402, "height": 874 }
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "Other",
+                                "label": null,
+                                "value": null,
+                                "name": null,
+                                "rawIdentifier": null,
+                                "isVisible": "1",
+                                "isEnabled": "1",
+                                "frame": "{{41, 375}, {320, 152}}",
+                                "rect": { "y": 375, "x": 41, "width": 320, "height": 152 },
+                                "children": [
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{41, 375}, {402, 874}}",
+                                    "rect": { "y": 375, "x": 41, "width": 402, "height": 874 }
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

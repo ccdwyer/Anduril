@@ -1,0 +1,408 @@
+{
+  "value": {
+    "type": "Application",
+    "label": "Live Fixture",
+    "value": null,
+    "name": "Live Fixture",
+    "rawIdentifier": null,
+    "isVisible": "1",
+    "isEnabled": "1",
+    "frame": "{{0, 0}, {402, 874}}",
+    "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+    "children": [
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "1",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                "children": [
+                  {
+                    "type": "Other",
+                    "label": null,
+                    "value": null,
+                    "name": null,
+                    "rawIdentifier": null,
+                    "isVisible": "0",
+                    "isEnabled": "1",
+                    "frame": "{{0, 0}, {402, 874}}",
+                    "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                    "children": [
+                      {
+                        "type": "Other",
+                        "label": null,
+                        "value": null,
+                        "name": null,
+                        "rawIdentifier": null,
+                        "isVisible": "0",
+                        "isEnabled": "1",
+                        "frame": "{{0, 0}, {402, 874}}",
+                        "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                        "children": [
+                          {
+                            "type": "Other",
+                            "label": null,
+                            "value": null,
+                            "name": null,
+                            "rawIdentifier": null,
+                            "isVisible": "0",
+                            "isEnabled": "1",
+                            "frame": "{{0, 0}, {402, 874}}",
+                            "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                            "children": [
+                              {
+                                "type": "Other",
+                                "label": null,
+                                "value": null,
+                                "name": null,
+                                "rawIdentifier": null,
+                                "isVisible": "0",
+                                "isEnabled": "1",
+                                "frame": "{{0, 0}, {402, 874}}",
+                                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                                "children": [
+                                  {
+                                    "type": "StaticText",
+                                    "label": "Under the overlay",
+                                    "value": "Under the overlay",
+                                    "name": "Under the overlay",
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 62}, {402, 61}}",
+                                    "rect": { "y": 62, "x": 0, "width": 402, "height": 61 },
+                                    "children": [
+                                      {
+                                        "type": "StaticText",
+                                        "label": "Under the overlay",
+                                        "value": "Under the overlay",
+                                        "name": "Under the overlay",
+                                        "rawIdentifier": null,
+                                        "isVisible": "0",
+                                        "isEnabled": "1",
+                                        "frame": "{{0, 62}, {402, 61}}",
+                                        "rect": { "y": 62, "x": 0, "width": 402, "height": 61 }
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 62}, {402, 739}}",
+                                    "rect": { "y": 62, "x": 0, "width": 402, "height": 739 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 62}, {402, 739}}",
+                                    "rect": { "y": 62, "x": 0, "width": 402, "height": 739 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 62}, {402, 874}}",
+                                    "rect": { "y": 62, "x": 0, "width": 402, "height": 874 }
+                                  },
+                                  {
+                                    "type": "StaticText",
+                                    "label": "This text sits under the overlay.",
+                                    "value": "This text sits under the overlay.",
+                                    "name": "This text sits under the overlay.",
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 122}, {402, 40}}",
+                                    "rect": { "y": 122, "x": 0, "width": 402, "height": 40 },
+                                    "children": [
+                                      {
+                                        "type": "StaticText",
+                                        "label": "This text sits under the overlay.",
+                                        "value": "This text sits under the overlay.",
+                                        "name": "This text sits under the overlay.",
+                                        "rawIdentifier": null,
+                                        "isVisible": "0",
+                                        "isEnabled": "1",
+                                        "frame": "{{0, 122}, {402, 40}}",
+                                        "rect": { "y": 122, "x": 0, "width": 402, "height": 40 }
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "Open again",
+                                    "value": null,
+                                    "name": "Open again",
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{16, 162}, {370, 41}}",
+                                    "rect": { "y": 162, "x": 16, "width": 370, "height": 41 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 800}, {402, 41}}",
+                                    "rect": { "y": 800, "x": 0, "width": 402, "height": 41 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "home",
+                                    "value": null,
+                                    "name": "home",
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 0, "width": 67, "height": 40 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "form",
+                                    "value": null,
+                                    "name": "form",
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{67, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 67, "width": 67, "height": 40 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "modal",
+                                    "value": null,
+                                    "name": "modal",
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{134, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 134, "width": 67, "height": 40 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "overlay",
+                                    "value": null,
+                                    "name": "overlay",
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{201, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 201, "width": 67, "height": 40 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "media",
+                                    "value": null,
+                                    "name": "media",
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{268, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 268, "width": 67, "height": 40 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "actions",
+                                    "value": null,
+                                    "name": "actions",
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{335, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 335, "width": 67, "height": 40 }
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "1",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "1",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                "children": [
+                  {
+                    "type": "Other",
+                    "label": null,
+                    "value": null,
+                    "name": null,
+                    "rawIdentifier": null,
+                    "isVisible": "1",
+                    "isEnabled": "1",
+                    "frame": "{{0, 0}, {402, 874}}",
+                    "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                    "children": [
+                      {
+                        "type": "Other",
+                        "label": null,
+                        "value": null,
+                        "name": null,
+                        "rawIdentifier": null,
+                        "isVisible": "1",
+                        "isEnabled": "1",
+                        "frame": "{{0, 0}, {402, 874}}",
+                        "rect": { "y": 0, "x": 0, "width": 402, "height": 874 }
+                      },
+                      {
+                        "type": "Other",
+                        "label": null,
+                        "value": null,
+                        "name": null,
+                        "rawIdentifier": null,
+                        "isVisible": "1",
+                        "isEnabled": "1",
+                        "frame": "{{120, 387}, {162, 101}}",
+                        "rect": { "y": 387, "x": 120, "width": 162, "height": 101 }
+                      },
+                      {
+                        "type": "StaticText",
+                        "label": "Overlay card",
+                        "value": "Overlay card",
+                        "name": "Overlay card",
+                        "rawIdentifier": null,
+                        "isVisible": "1",
+                        "isEnabled": "1",
+                        "frame": "{{136, 403}, {130, 17}}",
+                        "rect": { "y": 403, "x": 136, "width": 130, "height": 17 },
+                        "children": [
+                          {
+                            "type": "StaticText",
+                            "label": "Overlay card",
+                            "value": "Overlay card",
+                            "name": "Overlay card",
+                            "rawIdentifier": null,
+                            "isVisible": "1",
+                            "isEnabled": "1",
+                            "frame": "{{136, 403}, {130, 17}}",
+                            "rect": { "y": 403, "x": 136, "width": 130, "height": 17 }
+                          }
+                        ]
+                      },
+                      {
+                        "type": "Other",
+                        "label": "Close overlay",
+                        "value": null,
+                        "name": "Close overlay",
+                        "rawIdentifier": null,
+                        "isVisible": "1",
+                        "isEnabled": "1",
+                        "frame": "{{136, 420}, {130, 52}}",
+                        "rect": { "y": 420, "x": 136, "width": 130, "height": 52 }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

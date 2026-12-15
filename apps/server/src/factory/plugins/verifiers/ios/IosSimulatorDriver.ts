@@ -87,6 +87,12 @@ export interface IosSimulatorObservation {
   readonly unboundScreen?: string;
   /** Where each visible text sits on screen, for review marks; absent when the bridge gave no frames. */
   readonly screenText?: ScreenText;
+  /** What on screen may show text the tree lacks, such as a web view; absent when nothing does. */
+  readonly unreadSurface?: string;
+  /** What on screen hides text from the tree, so no absence can be proven; absent when nothing does. */
+  readonly unreadAbsence?: string;
+  /** Why the launch did not settle before the screen was read; absent when it settled. */
+  readonly unsettled?: string;
 }
 
 export interface IosSimulatorInspectInput {
@@ -384,6 +390,8 @@ export interface ParsedAxSnapshot {
   readonly layoutIssues: ReadonlyArray<string> | null;
   readonly screenshotPng: Uint8Array | null;
   readonly screenText?: ScreenText;
+  readonly unreadSurface?: string;
+  readonly unreadAbsence?: string;
 }
 
 // Bridges spell flags as booleans, 1/0 or "1"/"0" (WebDriverAgent's isVisible and isEnabled).
@@ -519,6 +527,94 @@ const flattenAccessibilityNodes = (
   }
 };
 
+const ancestors = function* (placed: FlattenState["placed"], index: number) {
+  for (let at = placed[index]!.parent; at >= 0; at = placed[at]!.parent) yield at;
+};
+
+const WEB_VIEW_ROLE = /^(?:XCUIElementType|AX)?WebView$/i;
+
+const clip = (frame: IosFrame, bounds: IosFrame): IosFrame | undefined => {
+  const x = Math.max(frame.x, bounds.x);
+  const y = Math.max(frame.y, bounds.y);
+  const width = Math.min(frame.x + frame.width, bounds.x + bounds.width) - x;
+  const height = Math.min(frame.y + frame.height, bounds.y + bounds.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : undefined;
+};
+
+// WebDriverAgent wraps a web page in a view it calls hidden while the page shows, and gives that
+// wrapper a frame in the web view's own coordinates. So flags and frames inside a web view prove
+// nothing: its text counts as on screen, within the web view, and is never judged either way.
+const markWebViewText = (placed: FlattenState["placed"], screen: IosFrame | undefined) => {
+  const webViews = new Set(
+    placed.flatMap(({ node }, index) =>
+      node.visible && WEB_VIEW_ROLE.test(node.role) ? [index] : [],
+    ),
+  );
+  if (webViews.size === 0) return false;
+  placed.forEach((entry, index) => {
+    const webView = [...ancestors(placed, index)].find((at) => webViews.has(at));
+    if (webView === undefined) return;
+    const bounds = placed[webView]!.node.frame;
+    const { frame: raw, ...node } = entry.node;
+    const frame = raw && bounds ? clip(raw, bounds) : raw;
+    entry.node = {
+      ...node,
+      ...(frame ? { frame } : {}),
+      visible: !frame || !screen || framesOverlap(frame, screen),
+      underLayer: true,
+    };
+  });
+  return true;
+};
+
+const SCROLL_BAR_LABEL = /^(Vertical|Horizontal) scroll bar, \d+ pages?$/;
+// UIKit insets its scroll indicators a few points inside the scroll view they belong to.
+const SCROLL_BAR_MAX_THICKNESS = 40;
+const SCROLL_BAR_EDGE_SLACK = 8;
+
+// UIKit lists a scroll view's indicators after its content, across every row, labelled like
+// "Vertical scroll bar, 3 pages" with a value like "0%". They draw nothing a person reads.
+const scrollIndicators = (placed: FlattenState["placed"]) =>
+  new Set(
+    placed.flatMap(({ node, parent }, index) => {
+      const axis = SCROLL_BAR_LABEL.exec(node.label)?.[1];
+      const frame = node.frame;
+      const owner = parent >= 0 ? placed[parent]!.node.frame : undefined;
+      if (!axis || !frame || !owner || (node.value !== undefined && !/^\d+%$/.test(node.value)))
+        return [];
+      const hugs =
+        axis === "Vertical"
+          ? frame.width <= SCROLL_BAR_MAX_THICKNESS &&
+            frame.height >= frame.width &&
+            Math.abs(frame.x + frame.width - (owner.x + owner.width)) <= SCROLL_BAR_EDGE_SLACK
+          : frame.height <= SCROLL_BAR_MAX_THICKNESS &&
+            frame.width >= frame.height &&
+            Math.abs(frame.y + frame.height - (owner.y + owner.height)) <= SCROLL_BAR_EDGE_SLACK;
+      return hugs ? [index] : [];
+    }),
+  );
+
+const WINDOW_ROLE = /^(?:XCUIElementType|AX)?Window$/i;
+
+/**
+ * A React Native modal or an alert is presented as a second full-screen view in the window, after
+ * the screen it covers. WebDriverAgent then lists only what is presented: the screen under it,
+ * still drawn dimmed, is hidden or missing, so it cannot prove an absence.
+ */
+const presentsModal = (placed: FlattenState["placed"], screen: IosFrame | undefined) => {
+  if (!screen) return false;
+  const fullScreen = (frame: IosFrame | undefined) =>
+    !!frame && frame.width >= 0.9 * screen.width && frame.height >= 0.9 * screen.height;
+  return placed.some(({ node }, window) => {
+    if (!node.visible || !WINDOW_ROLE.test(node.role)) return false;
+    const layers = placed.filter(
+      (child) => child.parent === window && fullScreen(child.node.frame),
+    );
+    const top = layers.findLastIndex((child) => child.node.visible);
+    return top > 0 && layers.slice(0, top).some((child) => !child.node.visible);
+  });
+};
+
 const MODAL_ROLE = /^(?:XCUIElementType|AX)?(?:Alert|Sheet)$/i;
 
 // An alert or sheet covers whatever lies under it outside its own subtree.
@@ -552,10 +648,14 @@ const coverUnderModals = (placed: FlattenState["placed"]) => {
 
 const CONTENT_ROLE = /(?:Image|Icon|ActivityIndicator|ProgressIndicator)$/i;
 
-const markUnderLaterLayers = (placed: FlattenState["placed"], screen: IosFrame | undefined) => {
+const markUnderLaterLayers = (
+  placed: FlattenState["placed"],
+  screen: IosFrame | undefined,
+  indicators: ReadonlySet<number>,
+) => {
   const layered = underLaterLayers(
-    placed.map(({ node, parent }) => {
-      const text = `${node.label} ${node.value ?? ""}`.trim();
+    placed.map(({ node, parent }, index) => {
+      const text = indicators.has(index) ? "" : `${node.label} ${node.value ?? ""}`.trim();
       return {
         parent,
         visible: node.visible,
@@ -573,14 +673,45 @@ const flattenTree = (parsed: Record<string, unknown>, roots: unknown) => {
   const screen = screenOf(parsed, roots);
   const state: FlattenState = { placed: [], byIndex: new Map(), screen };
   flattenAccessibilityNodes(roots, state);
+  const webView = markWebViewText(state.placed, screen);
+  const modal = presentsModal(state.placed, screen);
   coverUnderModals(state.placed);
-  markUnderLaterLayers(state.placed, screen);
-  const nodes = state.placed
+  const indicators = scrollIndicators(state.placed);
+  markUnderLaterLayers(state.placed, screen, indicators);
+  const kept = state.placed.filter((_, index) => !indicators.has(index));
+  const nodes = kept
     .map(({ node }) => node)
     .filter((node) => node.label.length > 0 || node.value !== undefined || node.role !== "unknown");
-  const screenText = screenTextOf(state.placed, screen);
-  return { nodes, ...(screenText ? { screenText } : {}) };
+  const screenText = screenTextOf(
+    state.placed.map((entry, index) =>
+      indicators.has(index) ? { ...entry, node: { ...entry.node, visible: false } } : entry,
+    ),
+    screen,
+  );
+  return {
+    nodes,
+    ...(screenText ? { screenText } : {}),
+    ...(webView
+      ? { unreadSurface: "a web view, whose page the verifier cannot read reliably" }
+      : {}),
+    ...(modal
+      ? {
+          unreadAbsence:
+            "a modal view or alert over the app's screen, and what lies under it cannot be read",
+        }
+      : {}),
+  };
 };
+
+// Text a later view may cover was not seen, so it is never listed as visible.
+const shownTexts = (nodes: ReadonlyArray<IosAccessibilityNode>) =>
+  nodes
+    .flatMap((node) =>
+      node.visible && !node.underLayer
+        ? [node.label, ...(node.value !== undefined ? [node.value] : [])]
+        : [],
+    )
+    .filter((text) => text.trim().length > 0);
 
 /**
  * Parses JSON accessibility output from `agent-device` or an AX CLI into structured nodes,
@@ -588,7 +719,7 @@ const flattenTree = (parsed: Record<string, unknown>, roots: unknown) => {
  */
 export const parseAxSnapshotJson = (rawJson: string): ParsedAxSnapshot => {
   const parsed = JSON.parse(rawJson) as Record<string, unknown>;
-  const { nodes, screenText } = flattenTree(
+  const { nodes, screenText, unreadSurface, unreadAbsence } = flattenTree(
     parsed,
     Array.isArray(parsed["nodes"])
       ? parsed["nodes"]
@@ -606,11 +737,7 @@ export const parseAxSnapshotJson = (rawJson: string): ParsedAxSnapshot => {
         (item): item is string => typeof item === "string" && item.trim().length > 0,
       )
     : [];
-  const derivedTexts = nodes
-    .flatMap((node) =>
-      node.visible ? [node.label, ...(node.value !== undefined ? [node.value] : [])] : [],
-    )
-    .filter((text) => text.trim().length > 0);
+  const derivedTexts = shownTexts(nodes);
   const visibleTexts = Array.from(new Set([...explicitTexts, ...derivedTexts]));
 
   const activeScreen =
@@ -640,22 +767,19 @@ export const parseAxSnapshotJson = (rawJson: string): ParsedAxSnapshot => {
     layoutIssues,
     screenshotPng,
     ...(screenText ? { screenText } : {}),
+    ...(unreadSurface ? { unreadSurface } : {}),
+    ...(unreadAbsence ? { unreadAbsence } : {}),
   };
 };
 
 /** Parses WebDriverAgent `/source?format=json` output into a flat accessibility tree + visible texts. */
 export const parseWdaSourceTree = (rawJson: string): ParsedAxSnapshot => {
   const parsed = JSON.parse(rawJson) as Record<string, unknown>;
-  const { nodes, screenText } = flattenTree(parsed, parsed["value"] ?? parsed);
-  const visibleTexts = Array.from(
-    new Set(
-      nodes
-        .flatMap((node) =>
-          node.visible ? [node.label, ...(node.value !== undefined ? [node.value] : [])] : [],
-        )
-        .filter((text) => text.trim().length > 0),
-    ),
+  const { nodes, screenText, unreadSurface, unreadAbsence } = flattenTree(
+    parsed,
+    parsed["value"] ?? parsed,
   );
+  const visibleTexts = Array.from(new Set(shownTexts(nodes)));
   const navNode = nodes.find(
     (node) =>
       node.role.toLowerCase().includes("navigationbar") ||
@@ -670,6 +794,8 @@ export const parseWdaSourceTree = (rawJson: string): ParsedAxSnapshot => {
     layoutIssues: null,
     screenshotPng: null,
     ...(screenText ? { screenText } : {}),
+    ...(unreadSurface ? { unreadSurface } : {}),
+    ...(unreadAbsence ? { unreadAbsence } : {}),
   };
 };
 
@@ -1214,6 +1340,8 @@ export const makeSimctlIosSimulatorDriver = (
               layoutIssues: parsed.layoutIssues,
               screenshotPng: parsed.screenshotPng,
               ...(parsed.screenText ? { screenText: parsed.screenText } : {}),
+              ...(parsed.unreadSurface ? { unreadSurface: parsed.unreadSurface } : {}),
+              ...(parsed.unreadAbsence ? { unreadAbsence: parsed.unreadAbsence } : {}),
               foregroundBundleId: parsed.foregroundBundleId,
               appProcessAlive: afterScreen.appProcessAlive,
               crashSettleMs,
@@ -1311,6 +1439,8 @@ export const makeSimctlIosSimulatorDriver = (
             layoutIssues: parsed.layoutIssues,
             screenshotPng,
             ...(parsed.screenText ? { screenText: parsed.screenText } : {}),
+            ...(parsed.unreadSurface ? { unreadSurface: parsed.unreadSurface } : {}),
+            ...(parsed.unreadAbsence ? { unreadAbsence: parsed.unreadAbsence } : {}),
             // This bridge does not report which app is in front, so the screen cannot be trusted
             // to be the app's.
             foregroundBundleId: null,
