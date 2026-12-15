@@ -835,7 +835,7 @@ export const layerCoordinatorWaitEvents = Layer.effect(
 );
 
 /** Execution's step-runner hunk turns this on in the same change that has it ask the gate. */
-export const OVERLAP_ADMISSION_WIRED = false;
+const OVERLAP_ADMISSION_WIRED = false;
 
 /**
  * Off unless the server owner sets T3CODE_FACTORY_OVERLAP_ADMISSION=1. When off, or set in a build

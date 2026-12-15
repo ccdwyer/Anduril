@@ -82,7 +82,8 @@
         // approval gate would have nothing to act on.
         "src/factory/features/FeatureDriver.ts": ["exports"], // layer
         "src/factory/features/FeatureChildProof.ts": ["exports"], // FeatureApprovalGateLive
-        "src/factory/concurrency/ConcurrencyGate.ts": ["exports"], // OVERLAP_ADMISSION_WIRED
+        // Thread cleanup (M5-4) archives only when a person or tool asks; no RPC, tool or
+        // screen calls it yet, so its orchestration archiver is not mounted.
         "src/factory/concurrency/ThreadCleanup.ts": ["exports"], // layerOrchestrationArchiver
       },
       // Keep the transitive Effect runtime pinned for standalone npm installs.
