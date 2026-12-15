@@ -569,7 +569,7 @@ it.live.each(["draining", "revoked", "active"] as const)(
             draining:
               "Remote review did not start: its worker mac-1.local is paused. Resume it in Connections → Workers, then start again. Nothing was charged.",
             revoked:
-              "Remote review did not start: its worker mac-1.local was removed. Add a worker for this project and set T3CODE_FACTORY_REMOTE_REVIEWS to it on the server, then start again. Nothing was charged.",
+              "Remote review did not start: its worker mac-1.local was removed. Add a worker for this project and set ANDURIL_FACTORY_REMOTE_REVIEWS to it on the server, then start again. Nothing was charged.",
             active:
               "Remote review did not start: its worker mac-1.local did not take it in time. Check that the worker is running, then start again. Nothing was charged.",
           }[status],

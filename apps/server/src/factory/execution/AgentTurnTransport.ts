@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Deterministic turn ids use Node's crypto.randomUUID.
+import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -106,7 +107,7 @@ const makeFailClosedAgentTurnTransport = (
           reason: "provider_error",
           message:
             detail ??
-            `Live agent turn execution is disabled (unimplemented) for provider "${request.providerFamily}" model "${request.model}". Set T3CODE_FACTORY_EXECUTION_ENABLED=1 to enable live execution.`,
+            `Live agent turn execution is disabled (unimplemented) for provider "${request.providerFamily}" model "${request.model}". Set ${APP_ENV_PREFIX}FACTORY_EXECUTION_ENABLED=1 to enable live execution.`,
         }),
       ),
   );

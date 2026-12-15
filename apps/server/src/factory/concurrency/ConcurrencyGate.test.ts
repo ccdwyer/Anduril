@@ -657,7 +657,7 @@ it.effect("set but not wired into the step runner, it says so at startup and hol
     assert.deepStrictEqual(yield* gateFromEnv({ T3CODE_FACTORY_OVERLAP_ADMISSION: "1" }, false), {
       on: false,
       warnings: [
-        "Warn: Factory overlap admission is set (T3CODE_FACTORY_OVERLAP_ADMISSION=1) but not active in this build: steps that change the same files are not held back, and no request waits for another.",
+        "Warn: Factory overlap admission is set (ANDURIL_FACTORY_OVERLAP_ADMISSION=1) but not active in this build: steps that change the same files are not held back, and no request waits for another.",
       ],
     });
   }),

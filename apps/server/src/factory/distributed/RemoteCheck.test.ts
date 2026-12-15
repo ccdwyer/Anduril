@@ -199,7 +199,7 @@ it.live(
       assert.equal((yield* handler(context()).pipe(config())).output, "local");
       const refusal = <A, E extends { readonly message: string }, R>(run: Effect.Effect<A, E, R>) =>
         Effect.flip(run).pipe(Effect.map((error) => error.message));
-      const invalid = "Invalid T3CODE_FACTORY_REMOTE_CHECKS configuration.";
+      const invalid = "Invalid ANDURIL_FACTORY_REMOTE_CHECKS configuration.";
       const mismatch =
         "Remote check requires the exact approved action, no arguments and the repository root.";
       for (const [raw, message] of [
@@ -672,6 +672,6 @@ it.live(
       const refused = yield* Effect.flip(
         handler({ ...context(), runId: FactoryRunId.make("broken") }).pipe(stored),
       );
-      assert.strictEqual(refused.message, "Invalid T3CODE_FACTORY_REMOTE_CHECKS configuration.");
+      assert.strictEqual(refused.message, "Invalid ANDURIL_FACTORY_REMOTE_CHECKS configuration.");
     }).pipe(Effect.scoped, Effect.provide(database)),
 );

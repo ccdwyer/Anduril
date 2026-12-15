@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pin committed Git objects with bounded, non-shell reads.
+import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
@@ -277,7 +278,8 @@ export const makeRemoteCheckHandler =
       const { node, definition, descriptor, runId } = context;
       const action = node.trustedAction;
       const configured = yield* pins(options.stateSql);
-      if (!configured) return yield* refuse("Invalid T3CODE_FACTORY_REMOTE_CHECKS configuration.");
+      if (!configured)
+        return yield* refuse(`Invalid ${APP_ENV_PREFIX}FACTORY_REMOTE_CHECKS configuration.`);
       const pin = configured.find(
         (p) => p.projectId === definition.projectId && p.actionId === action.actionId,
       );

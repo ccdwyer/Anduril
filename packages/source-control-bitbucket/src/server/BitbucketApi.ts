@@ -1,3 +1,4 @@
+import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -613,7 +614,7 @@ function authFromCredential(credential: BitbucketCredential | null): SourceContr
     account: Option.none(),
     host: Option.some("bitbucket.org"),
     detail: Option.some(
-      "Add a Bitbucket token in Settings → Source control & issues, or set the T3CODE_BITBUCKET_* environment variables on the server.",
+      `Add a Bitbucket token in Settings → Source control & issues, or set the ${APP_ENV_PREFIX}BITBUCKET_* environment variables on the server.`,
     ),
   };
 }

@@ -284,7 +284,7 @@ export function RouteCheck(props: {
             <p className="text-muted-foreground">{outcome.text}</p>
             {outcome.overridden ? (
               <p className="text-warning-foreground">
-                {gt`The server’s T3CODE_FACTORY_REMOTE_CHECKS setting also routes this check, and its route stays in effect until it is removed from the setting and the server restarts.`}
+                {gt`The server’s ANDURIL_FACTORY_REMOTE_CHECKS setting also routes this check, and its route stays in effect until it is removed from the setting and the server restarts.`}
               </p>
             ) : null}
           </div>

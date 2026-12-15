@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for durable execution ledger entity identifiers.
+import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeCrypto from "node:crypto";
 
 import { FactoryRequestId, ProjectId, type WorkflowDefinitionV1 } from "@t3tools/contracts";
@@ -1737,8 +1738,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
             if (!(yield* allowsMemberProviderReservation(projectId, actor, input.providerFamily))) {
               return yield* new ExecutionLedgerError({
                 reason: "conflict",
-                message:
-                  "No unique provider assignment for this project member. Check T3CODE_FACTORY_MEMBER_PROVIDERS.",
+                message: `No unique provider assignment for this project member. Check ${APP_ENV_PREFIX}FACTORY_MEMBER_PROVIDERS.`,
               });
             }
             if (actor) {

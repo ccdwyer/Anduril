@@ -3,6 +3,7 @@
  * holds work back: an admitted step still needs its own lease and fence. Overlap admission lasts
  * until the request's change lands or it stops, since a writer on the old base would conflict.
  */
+import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import {
   FactoryAuthoringError,
   FactoryEmitterEpoch,
@@ -851,7 +852,7 @@ export const layerFromEnvWhen = (wired: boolean) =>
       if (setting !== "1") return Layer.empty;
       if (!wired) {
         yield* Effect.logWarning(
-          "Factory overlap admission is set (T3CODE_FACTORY_OVERLAP_ADMISSION=1) but not active in this build: steps that change the same files are not held back, and no request waits for another.",
+          `Factory overlap admission is set (${APP_ENV_PREFIX}FACTORY_OVERLAP_ADMISSION=1) but not active in this build: steps that change the same files are not held back, and no request waits for another.`,
         );
         return Layer.empty;
       }
