@@ -2969,7 +2969,9 @@ it.live("fails an Android request whose app crashes after it starts on the emula
     assert.isFalse(report.acceptance.accepted, shown);
     // It reached the device and started the app before the crash was read.
     assert.isTrue(
-      adbCalls().some((call) => /am|monkey/.test(call) && call.includes("com.example.checkout")),
+      adbCalls().some(
+        (call) => /"'?am'?","'?start'?"/.test(call) && call.includes("com.example.checkout"),
+      ),
       shown,
     );
     assert.include(shown, "CrashedByAdbException: shell-induced crash");
@@ -2987,7 +2989,7 @@ it.live("does not check an Android request when the emulator cannot be reached",
     assert.isFalse(report.acceptance.accepted, shown);
     // Nothing past the connection attempt ran on a device.
     assert.isFalse(
-      adbCalls().some((call) => /install|uninstall|"pm"|"am"/.test(call)),
+      adbCalls().some((call) => /install|uninstall|"'?pm'?"|"'?am'?"/.test(call)),
       shown,
     );
     assert.include(shown, "emulator-5554");
@@ -2997,8 +2999,16 @@ it.live("does not check an Android request when the emulator cannot be reached",
 
 it.live("does not credit Android text that only another app's window shows", ({ task }) =>
   Effect.gen(function* () {
-    const { verified, shown, refuseApproval } = yield* verifyMobile("android-overlay", task.meta);
+    const { verified, report, shown, refuseApproval } = yield* verifyMobile(
+      "android-overlay",
+      task.meta,
+    );
     assert.strictEqual(verified.verification?.status, "failed", shown);
+    assert.include(
+      report.verdicts.find(({ verdict }) => verdict === "fail")?.observedSummary ?? "",
+      'expected text "Secure checkout" was not visible',
+      shown,
+    );
     yield* refuseApproval();
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );

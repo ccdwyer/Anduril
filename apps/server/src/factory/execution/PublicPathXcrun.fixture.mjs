@@ -108,7 +108,7 @@ switch (command) {
     break;
   case "spawn": {
     if (rest.join(" ") !== "launchctl list") fail(`Unsupported spawn: ${rest.join(" ")}`);
-    // A process that exits loses its row at once (cap/ios/I6: gone within 0.02 s).
+    // A process that exits loses its row at once: on a simulator it was gone within 0.02 s of the crash.
     const alive = exists("pid") && !exists("crashed");
     const pid = alive ? NodeFS.readFileSync(at("pid"), "utf8") : "51974";
     const rows = captured("launchctl-list.txt", pid)

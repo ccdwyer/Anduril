@@ -71,9 +71,9 @@ const screen = () => {
     case "headsup":
       return captured("api36-headsup.windows.xml");
     case "overlay":
-      // The app shows its name; the status bar, a system window, shows the heading in its clock.
-      return captured("api36-home.windows.xml", { shown: "Checkout" }).replace(
-        'text="8:34"',
+      // The app shows its name; only another package's notification, drawn over it, shows the heading.
+      return captured("api36-headsup.windows.xml", { shown: "Checkout" }).replace(
+        'text="fixtag"',
         `text="${xmlText(heading())}"`,
       );
     default:
