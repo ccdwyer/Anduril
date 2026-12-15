@@ -401,7 +401,7 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (criterion
   if (observation.foregroundBundleId !== observation.bundleId)
     return noCheck(
       criterion,
-      `${observation.foregroundBundleId} was in front instead of ${observation.bundleId}, so the screen was not checked.`,
+      `${observation.foregroundBundleId} was in front instead of ${observation.bundleId}, so the screen was not checked.${observation.unsettled === undefined ? "" : ` ${observation.unsettled}`}`,
     );
 
   const visible = screenLabels(observation).join(" ").trim();

@@ -918,3 +918,214 @@ it("proves no absence under a real React Native modal or transparent overlay", (
   assert.notInclude(alert.visibleTexts, "Status: idle");
   assert.include(alert.unreadAbsence, "alert");
 });
+
+// A scripted simulator: real WebDriverAgent trees (fixtures/) and `simctl launch` output.
+const fixture = (name: string) =>
+  NodeFS.readFileSync(NodePath.join(import.meta.dirname, "fixtures", name), "utf8");
+const scriptedDevice = (script: {
+  /** What WebDriverAgent shows on each read, given what the device has been sent so far. */
+  readonly front: (state: {
+    readonly urlSent: boolean;
+    readonly tapped: boolean;
+    readonly reads: number;
+  }) => {
+    readonly bundleId: string;
+    readonly pid: number;
+    readonly source: string;
+  };
+  readonly scans?: Array<ReadonlyArray<string> | null>;
+  readonly launchctl?: string;
+}) => {
+  const calls: Array<string> = [];
+  const state = { urlSent: false, tapped: false, reads: 0 };
+  const taps: Array<unknown> = [];
+  const driver = makeSimctlIosSimulatorDriver({
+    axBridge: { kind: "wda", wdaUrl: "http://127.0.0.1:8100" },
+    crashSettleMs: 0,
+    crashReportWaitMs: 5,
+    launchSettleTimeoutMs: 20,
+    pollMs: 0,
+    scanCrashReports: () => (script.scans && script.scans.length > 0 ? script.scans.shift()! : []),
+    execCommand: async (_binary, args) => {
+      calls.push(args.slice(1, 2).join(" ") || args.join(" "));
+      if (args[1] === "launch") return { exitCode: 0, stdout: `${BUNDLE_ID}: 4321\n`, stderr: "" };
+      if (args[1] === "openurl") state.urlSent = true;
+      if (args.includes("launchctl"))
+        return {
+          exitCode: 0,
+          stdout:
+            script.launchctl ??
+            `PID\tStatus\tLabel\n4321\t0\tUIKitApplication:${BUNDLE_ID}[84c8][rb-legacy]\n`,
+          stderr: "",
+        };
+      return { exitCode: 0, stdout: "", stderr: "" };
+    },
+    fetchHttp: async (url, _timeoutMs, request) => {
+      const path = url.replace("http://127.0.0.1:8100", "");
+      calls.push(`${request?.method ?? "GET"} ${path}`);
+      if (request?.method === "POST" && path === "/session")
+        return { status: 200, body: JSON.stringify({ value: { sessionId: "S-1" } }) };
+      if (request?.method === "POST" && path === "/session/S-1/wda/tap") {
+        taps.push(JSON.parse(request.body ?? "null"));
+        state.tapped = true;
+        return { status: 200, body: JSON.stringify({ value: null }) };
+      }
+      if (request !== undefined) return { status: 200, body: "{}" };
+      if (path === "/screenshot")
+        return {
+          status: 200,
+          body: JSON.stringify({ value: Buffer.from(MINIMAL_PNG_BYTES).toString("base64") }),
+        };
+      const shown = script.front(state);
+      if (path === "/wda/activeAppInfo")
+        return {
+          status: 200,
+          body: JSON.stringify({ value: { bundleId: shown.bundleId, pid: shown.pid, name: "" } }),
+        };
+      state.reads++;
+      return { status: 200, body: shown.source };
+    },
+  });
+  const session = (launchUrl: string | null) =>
+    Effect.gen(function* () {
+      const opened = yield* driver.openSession({ preset: makePreset(), timeoutMs: 5_000 });
+      yield* opened.launch({ bundleId: BUNDLE_ID, launchUrl });
+      return yield* opened.inspect({
+        criterion: makeCriterion(),
+        bundleId: BUNDLE_ID,
+        launchUrl,
+        login: { mode: "none" },
+      });
+    });
+  return { calls, taps, session };
+};
+const APP = (source: string) => ({ bundleId: BUNDLE_ID, pid: 4321, source });
+const SPRINGBOARD_WITH = (source: string) => ({
+  bundleId: "com.apple.springboard",
+  pid: 99,
+  source,
+});
+
+it.effect("reads the screen only once the launched app is in front and settled (E6)", () =>
+  Effect.gen(function* () {
+    // SpringBoard first, as on every real launch, then the app's screen.
+    const settles = scriptedDevice({
+      front: ({ reads }) =>
+        reads < 2
+          ? SPRINGBOARD_WITH(fixture("wda-open-url-prompt.source.json"))
+          : APP(fixture("wda-home.source.json")),
+    });
+    const settled = yield* settles.session(null);
+    assert.isUndefined(settled.unboundScreen);
+    assert.isUndefined(settled.unsettled);
+    assert.strictEqual(settled.foregroundBundleId, BUNDLE_ID);
+    assert.include(settled.visibleTexts, "Wine number 3");
+    // Two matching reads of the app's screen before launch returns.
+    const launchEnds = settles.calls.indexOf("GET /screenshot");
+    assert.isAtLeast(
+      settles.calls.slice(0, launchEnds).filter((call) => call === "GET /source?format=json")
+        .length,
+      4,
+    );
+
+    // A system prompt that never goes: the screen is not checked, and the reason names it.
+    const prompted = yield* scriptedDevice({
+      front: () => SPRINGBOARD_WITH(fixture("wda-location-prompt.source.json")),
+    }).session(null);
+    assert.strictEqual(prompted.foregroundBundleId, "com.apple.springboard");
+    assert.include(
+      prompted.unsettled,
+      'com.apple.springboard was in front, showing "Allow “Live Fixture” to use your location?"',
+    );
+    // Not the misleading "another simulator or another launch" (E6).
+    assert.isUndefined(prompted.unboundScreen);
+
+    // A screen that keeps changing is judged as last read, and says so.
+    const moving = yield* scriptedDevice({
+      front: ({ reads }) =>
+        APP(reads % 2 === 0 ? fixture("wda-home.source.json") : fixture("wda-form.source.json")),
+    }).session(null);
+    assert.include(moving.unsettled, "still changing");
+    assert.isUndefined(moving.unboundScreen);
+  }),
+);
+
+it.effect(
+  "opens the launch URL into the settled app and answers only its own prompt (E7, F1)",
+  () =>
+    Effect.gen(function* () {
+      const home = fixture("wda-home.source.json");
+      const media = fixture("wda-media.source.json");
+      const prompt = fixture("wda-open-url-prompt.source.json");
+      const opens = scriptedDevice({
+        front: ({ urlSent, tapped }) =>
+          !urlSent ? APP(home) : !tapped ? SPRINGBOARD_WITH(prompt) : APP(media),
+      });
+      const landed = yield* opens.session("factoryapp://media");
+      assert.isUndefined(landed.unboundScreen);
+      assert.isUndefined(landed.unsettled);
+      assert.include(landed.visibleTexts, "Media");
+      // The URL goes to the app only after its first screen settled.
+      const sent = opens.calls.indexOf("openurl");
+      assert.isAtLeast(
+        opens.calls.slice(0, sent).filter((call) => call === "GET /source?format=json").length,
+        2,
+      );
+      // "Open" sits at {{205, 450}, {140, 48}} on the real prompt.
+      assert.deepStrictEqual(opens.taps, [{ x: 275, y: 474 }]);
+      assert.include(opens.calls, "DELETE /session/S-1");
+
+      // Any other system alert after the URL is never tapped, and nothing is checked.
+      const other = scriptedDevice({
+        front: ({ urlSent }) =>
+          urlSent ? SPRINGBOARD_WITH(fixture("wda-location-prompt.source.json")) : APP(home),
+      });
+      const blocked = yield* other.session("factoryapp://media");
+      assert.deepStrictEqual(other.taps, []);
+      assert.include(
+        blocked.unboundScreen,
+        "The launch URL factoryapp://media did not open within 0.02 s",
+      );
+      assert.include(blocked.unboundScreen, 'showing "Allow');
+
+      // A URL that never lands leaves the old screen, which is never judged as the URL's.
+      const lost = yield* scriptedDevice({ front: () => APP(home) }).session("factoryapp://media");
+      assert.include(
+        lost.unboundScreen,
+        "did not open within 0.02 s: the app's screen did not change after it was sent",
+      );
+
+      // An app that never came forward is not sent the URL at all.
+      const never = scriptedDevice({
+        front: () => SPRINGBOARD_WITH(fixture("wda-location-prompt.source.json")),
+      });
+      const unsent = yield* never.session("factoryapp://media");
+      assert.notInclude(never.calls, "openurl");
+      assert.include(unsent.unboundScreen, "was not sent, because the app never came to the front");
+    }),
+);
+
+it.effect("waits for the crash report once the app is gone, so the verdict names it (F7)", () =>
+  Effect.gen(function* () {
+    const gone = `PID\tStatus\tLabel\n-\t0\tUIKitApplication:${BUNDLE_ID}[84c8][rb-legacy]\n`;
+    const crashed = yield* scriptedDevice({
+      front: () => APP(fixture("wda-home.source.json")),
+      launchctl: gone,
+      // Before the screen, then after it: the report lands on the third scan after.
+      scans: [[], [], [], ["LiveFixture-2026-12-14-203330.ips: EXC_BAD_ACCESS (SIGSEGV)"]],
+    }).session(null);
+    assert.isFalse(crashed.appProcessAlive);
+    assert.deepStrictEqual(crashed.crashReports, [
+      "LiveFixture-2026-12-14-203330.ips: EXC_BAD_ACCESS (SIGSEGV)",
+    ]);
+
+    // A running app is not waited on.
+    const scans: Array<ReadonlyArray<string> | null> = [[], [], ["late.ips: EXC_CRASH"]];
+    const running = yield* scriptedDevice({
+      front: () => APP(fixture("wda-home.source.json")),
+      scans,
+    }).session(null);
+    assert.deepStrictEqual(running.crashReports, []);
+    assert.strictEqual(scans.length, 1);
+  }),
+);
