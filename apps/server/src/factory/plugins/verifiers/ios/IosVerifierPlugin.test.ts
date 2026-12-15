@@ -261,6 +261,7 @@ it.effect(
       readonly screenshotPng?: Uint8Array;
       readonly mark?: string | null;
       readonly observedLaunch?: string;
+      readonly foreground?: string;
     }) => {
       const fakeB2 = makeFakeB2Layer();
       const fakeSim = makeFakeIosSimulatorDriver({
@@ -278,7 +279,7 @@ it.effect(
           crashReports: [],
           consoleErrors: [],
           layoutIssues: [],
-          foregroundBundleId: opts.observedBundle ?? inspection.bundleId,
+          foregroundBundleId: opts.foreground ?? opts.observedBundle ?? inspection.bundleId,
           appProcessAlive: true,
           screenshotPng: opts.screenshotPng ?? MINIMAL_PNG_BYTES,
           assertionsExecuted: opts.assertionsExecuted ?? 1,
@@ -308,7 +309,7 @@ it.effect(
           intentRevision: INTENT_REV,
           criteria: [criterion],
         });
-        return yield* plugin.verify({
+        const output = yield* plugin.verify({
           requestId: REQUEST_ID,
           runId: RUN_ID,
           stepId: STEP_ID,
@@ -331,6 +332,9 @@ it.effect(
               : {}),
           },
         });
+        const store = yield* ArtifactStorePort;
+        const recorded = yield* store.listByRequest(REQUEST_ID, OWNER);
+        return { ...output, artifactKinds: recorded.map((artifact) => artifact.kind) };
       }).pipe(Effect.provide(testLayer));
     };
 
@@ -372,10 +376,25 @@ it.effect(
         assert.strictEqual(stale.markDispositions?.[0]?.status, "unchanged", mark);
         assert.strictEqual(stale.observations[0]?.verdict, "fail", mark);
       }
+      // A truncated screenshot is never kept as proof; what was read still is, for audit (E10).
       const partial = yield* runScenario({ screenshotPng: MINIMAL_PNG_BYTES.slice(0, -12) });
       assert.strictEqual(partial.observations[0]?.blockedCause, "missing_artifact");
       assert.strictEqual(partial.markDispositions?.[0]?.status, "unchecked");
-      assert.deepStrictEqual(partial.observations[0]?.artifactIds, []);
+      assert.deepStrictEqual(partial.artifactKinds, ["accessibility_tree", "crash_log"]);
+      assert.lengthOf(partial.observations[0]?.artifactIds ?? [], 2);
+      // A blocked read keeps its screenshot and tree (E10).
+      const prompted = yield* runScenario({ foreground: "com.apple.springboard", mark: null });
+      assert.strictEqual(prompted.observations[0]?.verdict, "blocked");
+      assert.include(
+        prompted.observations[0]?.observed ?? "",
+        "com.apple.springboard was in front",
+      );
+      assert.deepStrictEqual(prompted.artifactKinds, [
+        "screenshot",
+        "accessibility_tree",
+        "crash_log",
+      ]);
+      assert.lengthOf(prompted.observations[0]?.artifactIds ?? [], 3);
       for (const changed of [
         { observedBundle: "com.example.other" },
         { targetBundle: "com.example.other" },
