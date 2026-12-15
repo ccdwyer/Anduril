@@ -76,7 +76,7 @@ interface DraftRow {
 }
 
 /** Until Intake can open a request that waits for a spec, a fix is never started from here. */
-export const FIX_NEEDS_SPEC =
+const FIX_NEEDS_SPEC =
   "A fix needs a specification approved in chat. Approving a fix from error watch is not built yet.";
 
 /** What Delivery's rollback actually did, in the same reading as its own rollback view. */
@@ -157,7 +157,7 @@ const clip = (text: string, max: number) =>
  * Delivery takes one plain line of up to 500 characters. Names are vendor data of any length, so
  * they give way first; the owner's note, already one line of up to 500, is clipped only past that.
  */
-export const revertReason = (
+const revertReason = (
   row: { readonly source: string; readonly incident_key: string; readonly release: string },
   note: string,
 ) => {
