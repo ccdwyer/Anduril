@@ -19,6 +19,7 @@ import {
   setViteNodeMode,
   pnpmAllowedBuilds,
   privateRegistryNpmrc,
+  parsePackageFile,
   registryTokenExposure,
   reservedBuildEnvNames,
   scrubBuildText,
@@ -244,6 +245,21 @@ it("finds what in a repository could send the registry token elsewhere", () => {
       lockfiles: [JSON.parse('{"a":{"resolved":"http:\\u002f\\u002fNPM.example.test/a.tgz"}}')],
     }),
     "lockfile fetches from http://npm.example.test",
+  );
+  assert.strictEqual(
+    exposure({ lockfiles: [{ resolved: " HTTP://npm.example.test/a.tgz" }] }),
+    "lockfile fetches from http://npm.example.test",
+  );
+  assert.include(
+    exposure({ lockfiles: [parsePackageFile("{ not json", "json")] }) ?? "",
+    "do not parse",
+  );
+  assert.isUndefined(exposure({ lockfiles: [parsePackageFile('\uFEFF{"a":1}', "json")] }));
+  assert.include(
+    exposure({
+      pnpmSettings: [parsePackageFile("base: &net\n  httpsProxy: x\n<<: *net\n", "yaml")],
+    }) ?? "",
+    "pnpm settings set httpsProxy",
   );
   assert.isUndefined(
     registryTokenExposure(

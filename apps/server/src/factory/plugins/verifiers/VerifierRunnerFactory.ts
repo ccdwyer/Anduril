@@ -59,7 +59,7 @@ import {
   parsePnpmWorkspace,
   pnpmAllowedBuilds,
   privateRegistryNpmrc,
-  parseJsonLockfile,
+  parsePackageFile,
   registryTokenExposure,
   REGISTRY_INSTALL_ENV,
   REGISTRY_TOKEN_SECRET,
@@ -1440,11 +1440,11 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
           const npmrc = yield* read(folder, ".npmrc");
           if (npmrc !== undefined) npmrcs.push(npmrc);
           if (pnpm) {
-            pnpmSettings.push(parsePnpmWorkspace(yield* read(folder, "pnpm-workspace.yaml")));
-            lockfiles.push(parsePnpmWorkspace(yield* read(folder, "pnpm-lock.yaml")));
+            pnpmSettings.push(parsePackageFile(yield* read(folder, "pnpm-workspace.yaml"), "yaml"));
+            lockfiles.push(parsePackageFile(yield* read(folder, "pnpm-lock.yaml"), "yaml"));
           } else
             for (const name of ["package-lock.json", "npm-shrinkwrap.json"])
-              lockfiles.push(parseJsonLockfile(yield* read(folder, name)));
+              lockfiles.push(parsePackageFile(yield* read(folder, name), "json"));
         }
         const exposure = registryTokenExposure(
           { npmrc: npmrcs.join("\n"), pnpmSettings, lockfiles },
