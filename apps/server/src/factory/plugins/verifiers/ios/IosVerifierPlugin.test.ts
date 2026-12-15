@@ -1618,7 +1618,10 @@ const judgeRealTree = (
   context?: MobileJudgingContext,
   extra: Partial<IosSimulatorObservation> = {},
 ) => {
-  const parsed = parseWdaSourceTree(source);
+  // A driver that closed LogBox parses the screen as a React Native dev build's.
+  const parsed = parseWdaSourceTree(source, {
+    reactNativeDev: extra.logBoxDismissed !== undefined,
+  });
   return IosVerifierPlugin.evaluateIosCriterionObservation(
     makeIosCriterion("crit:ios:real", "real", expectation),
     {
@@ -1843,3 +1846,73 @@ it.effect("blocks a criterion whose screen came back with no text, never failing
     }
   }),
 );
+
+// A dev build's LogBox, from the live-check fixture in a real simulator (fixtures/wda-logbox-*).
+it("keeps console errors and LogBox as evidence; fails only crashes, exits and redboxes (#30)", () => {
+  const notes = realSource("logbox-dismissed");
+  // A logged error is evidence, never a crash.
+  const closedNotice = ['notice "Fixture logged error: the price feed is unavailable"'];
+  const logged = judgeRealTree(notes, 'Shows "Tasting notes"', undefined, {
+    consoleErrors: ["Fixture logged error: the price feed is unavailable"],
+    logBoxDismissed: closedNotice,
+  });
+  assert.strictEqual(logged.verdict, "pass", logged.observedSummary);
+  assert.include(
+    logged.observedSummary,
+    "console errors, kept as evidence and not failures: Fixture logged error: the price feed is unavailable",
+  );
+  // Unless the criterion itself forbids them.
+  const forbidden = judgeRealTree(
+    notes,
+    'The screen displays "Tasting notes" with zero console errors.',
+    undefined,
+    {
+      consoleErrors: ["Fixture logged error: the price feed is unavailable"],
+      logBoxDismissed: closedNotice,
+    },
+  );
+  assert.strictEqual(forbidden.verdict, "fail", forbidden.observedSummary);
+  assert.include(forbidden.observedSummary, "console errors: Fixture logged error");
+  // A crash report or an exited app still fails, whatever the screen shows.
+  for (const extra of [
+    { crashReports: ["LiveFixture-2026-12-15.ips: EXC_CRASH (SIGABRT)"] },
+    { appProcessAlive: false },
+  ])
+    assert.strictEqual(
+      judgeRealTree(notes, 'Shows "Tasting notes"', undefined, extra).verdict,
+      "fail",
+    );
+
+  // React Native's empty dev overlays cover nothing, but only a sign of a dev build says so.
+  expectReal(notes, 'Shows "Tasting notes"', "blocked", "under another view");
+
+  // A notice is not the app's text: its message neither shows nor counts as shown.
+  const notice = realSource("logbox-notice");
+  expectReal(notice, 'Shows "Tasting notes"', "pass");
+  expectReal(notice, 'Shows "Tasting notes" and does not show "price feed"', "pass");
+  expectReal(notice, 'Shows "Open debugger to view warnings."', "fail", "was not visible");
+  // A panel the verifier could not close covers the app: nothing under it is judged.
+  expectReal(
+    realSource("logbox-console-error"),
+    'Shows "Tasting notes"',
+    "blocked",
+    `React Native's LogBox panel (Console Error "Fixture logged error: the price feed is unavailable") covered the app`,
+  );
+  // A render error stops the app: it fails and says which error it showed.
+  const redbox = expectReal(
+    realSource("logbox-render-error"),
+    'Shows "Tasting notes"',
+    "fail",
+    `React Native's error screen instead of its own: Render Error "Fixture render error: the cellar data is missing"`,
+  );
+  assert.notInclude(redbox.observedSummary, "Component Stack");
+  // What the driver closed before reading is stated in the verdict.
+  const closed = judgeRealTree(notes, 'Shows "Tasting notes"', undefined, {
+    logBoxDismissed: closedNotice,
+  });
+  assert.strictEqual(closed.verdict, "pass", closed.observedSummary);
+  assert.include(
+    closed.observedSummary,
+    `closed React Native's LogBox, which is not a crash: notice "Fixture logged error: the price feed is unavailable"`,
+  );
+});

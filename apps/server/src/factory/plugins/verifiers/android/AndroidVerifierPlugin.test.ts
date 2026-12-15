@@ -1101,6 +1101,127 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
     }).pipe(Effect.scoped),
   );
 
+  // A dev build's LogBox, from the live-check fixture on a real emulator (api36-logbox-*).
+  it.live("closes LogBox notices, judges the screen under them and fails a redbox (#30)", () =>
+    Effect.gen(function* () {
+      const screenOf = (dumps: ReadonlyArray<string>) =>
+        Effect.gen(function* () {
+          const adb = yield* fakeAdb(
+            {
+              "'window'": liveFocus(),
+              uiautomator: dumps.map((name) => fixture(`api36-${name}.windows.xml`)),
+            },
+            liveDevice,
+            undefined,
+            pixel8Screenshot,
+          );
+          const judge = (expectation: string) =>
+            Effect.gen(function* () {
+              const criterion = makeCriterion(
+                "crit:android:logbox",
+                "android",
+                "Notes",
+                expectation,
+              );
+              const observation = yield* adb.session.inspect(liveInspect(criterion));
+              return {
+                observation,
+                verdict: AndroidVerifierPlugin.evaluateAndroidCriterionObservation(criterion, {
+                  ...observation,
+                  resumedActivity: `${LIVE}/.MainActivity`,
+                }),
+              };
+            });
+          return { ...adb, judge };
+        });
+
+      // Two notices: each is closed with its own close button, then the screen is judged.
+      // Each tap is followed by reads until two in a row match.
+      const tapped = "logbox-notice-x-tapped";
+      const notices = yield* screenOf([
+        "logbox-notice",
+        tapped,
+        tapped,
+        tapped,
+        "logbox-dismissed",
+      ]);
+      const closed = yield* notices.judge('Shows "Tasting notes"');
+      assert.strictEqual(closed.verdict.verdict, "pass", closed.verdict.observedSummary);
+      // The newest notice is at the bottom; the one above moves down into its place.
+      assert.strictEqual(notices.calls().split("'input' 'tap' '998' '2209'").length - 1, 2);
+      assert.deepStrictEqual(closed.observation.logBoxDismissed, [
+        'notice "Fixture logged error: the price feed is unavailable"',
+        'notice "Open debugger to view warnings."',
+      ]);
+      assert.include(
+        closed.verdict.observedSummary,
+        `closed React Native's LogBox, which is not a crash: notice "Fixture logged error: the price feed is unavailable"; notice "Open debugger to view warnings."`,
+      );
+
+      // A notice left on screen is not the app's text, either way.
+      const evaluate = (dump: string, expectation: string) => {
+        const criterion = makeCriterion("crit:android:logbox", "android", "Notes", expectation);
+        const nodes = parseUiAutomatorDump(
+          fixture(`api36-${dump}.windows.xml`),
+          { width: 1080, height: 2400 },
+          LIVE,
+        ).nodes;
+        return AndroidVerifierPlugin.evaluateAndroidCriterionObservation(criterion, {
+          emulatorSerial: "emulator-5554",
+          driverKind: "adb",
+          packageName: LIVE,
+          launchUrl: null,
+          resumedActivity: `${LIVE}/.MainActivity`,
+          activityStack: [`${LIVE}/.MainActivity`],
+          visibleTexts: nodes.flatMap((node) =>
+            node.visible && !node.underLayer && (node.text || node.contentDesc)
+              ? [`${node.text} ${node.contentDesc ?? ""}`.trim()]
+              : [],
+          ),
+          uiHierarchy: nodes,
+          backNavigation: null,
+          crashReports: [],
+          logcatErrors: [],
+          layoutIssues: null,
+          appProcessAlive: true,
+          focus: { before: `${LIVE}/.MainActivity`, after: `${LIVE}/.MainActivity` },
+          focusedWindowType: "BASE_APPLICATION",
+          screenshotPng: MINIMAL_PNG_BYTES,
+          assertionsExecuted: 1,
+        });
+      };
+      for (const [expectation, verdict] of [
+        ['Shows "Tasting notes"', "pass"],
+        ['Shows "Tasting notes" and does not show "price feed"', "pass"],
+        ['Shows "Fixture logged error: the price feed is unavailable"', "fail"],
+      ] as const) {
+        const result = evaluate("logbox-notice", expectation);
+        assert.strictEqual(result.verdict, verdict, `${expectation}: ${result.observedSummary}`);
+      }
+      // A panel that would not close covers the app.
+      const covered = evaluate("logbox-console-error", 'Shows "Tasting notes"');
+      assert.strictEqual(covered.verdict, "blocked", covered.observedSummary);
+      assert.include(covered.observedSummary, "covered the app and could not be closed");
+
+      // A render error is never closed: it fails and says which error the app showed.
+      const redbox = yield* screenOf(["logbox-render-error"]);
+      const broken = yield* redbox.judge('Shows "Tasting notes"');
+      assert.strictEqual(broken.verdict.verdict, "fail", broken.verdict.observedSummary);
+      assert.include(
+        broken.verdict.observedSummary,
+        `React Native's error screen instead of its own: Render Error "Fixture render error: the cellar data is missing"`,
+      );
+      assert.notInclude(redbox.calls(), "'input' 'tap'");
+      // So is the native redbox a bundle that never loaded shows.
+      const native = evaluate("redbox-unable-to-load", 'Shows "Tasting notes"');
+      assert.strictEqual(native.verdict, "fail", native.observedSummary);
+      assert.include(
+        native.observedSummary,
+        'error screen instead of its own: Redbox "Unable to load script."',
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.live("waits for the app's focus and a still screen before the first read (E6)", () =>
     Effect.gen(function* () {
       const blank = homeFeedDump.replace('text="Home Feed"', 'text=""');

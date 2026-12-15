@@ -49,6 +49,7 @@ import {
   type MarkRegion,
   type ScreenText,
 } from "../VerifierAssertions.ts";
+import { androidLogBoxNodes, judgeLogBox, logBoxDismissedNote } from "../LogBox.ts";
 import {
   bindsToManifest,
   MobileBuildRecipe,
@@ -186,6 +187,8 @@ const AndroidCrashArtifactPayload = Schema.Struct({
   /** The app's other logcat error lines, kept as evidence; they never fail a run. */
   logcatOtherErrors: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
   layoutIssues: Schema.NullOr(Schema.Array(Schema.String)),
+  /** React Native LogBox notices and panels closed before the screen was read; not crashes. */
+  logBoxDismissed: Schema.optional(Schema.Array(Schema.String)),
 });
 const encodeAndroidCrashJson = Schema.encodeSync(
   Schema.fromJsonString(AndroidCrashArtifactPayload),
@@ -481,6 +484,31 @@ export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
     );
   }
 
+  const logBox = judgeLogBox(androidLogBoxNodes(observation.uiHierarchy));
+  if ("fatal" in logBox)
+    return {
+      verdict: "fail",
+      executed: true,
+      assertionsExecuted: 1,
+      expectedSummary: criterion.expectationText,
+      observedSummary: `Observed Android Emulator failure on ${observation.packageName} (${observation.emulatorSerial}): ${logBox.fatal}.${logBoxDismissedNote(observation.logBoxDismissed)}`,
+      blockedCause: null,
+    };
+  if ("covered" in logBox) return noCheck(criterion, logBox.covered);
+  if (logBox.noticeNodes.size > 0) {
+    const nodes = observation.uiHierarchy;
+    const notices = new Set(
+      nodes.flatMap((node, index) =>
+        logBox.noticeNodes.has(index) ? [`${node.text} ${node.contentDesc ?? ""}`.trim()] : [],
+      ),
+    );
+    observation = {
+      ...observation,
+      uiHierarchy: nodes.filter((_, index) => !logBox.noticeNodes.has(index)),
+      visibleTexts: observation.visibleTexts.filter((text) => !notices.has(text)),
+    };
+  }
+
   const back = parseBackAssertion(criterion.expectationText);
   const assertion = parseVisibleAssertion(criterion.expectationText, { namedScreens: true });
   if (!back && !observation.resumedActivity)
@@ -592,7 +620,7 @@ export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
     else if (back?.present) assertionsExecuted++;
   }
 
-  const unsettled = observation.unsettled ? ` ${observation.unsettled}` : "";
+  const unsettled = `${observation.unsettled ? ` ${observation.unsettled}` : ""}${logBoxDismissedNote(observation.logBoxDismissed)}`;
   if (failures.length > 0) {
     return {
       verdict: "fail",
@@ -1135,6 +1163,7 @@ const make = Effect.gen(function* () {
               ? { logcatOtherErrors: emuObs.logcatOtherErrors && [...emuObs.logcatOtherErrors] }
               : {}),
             layoutIssues: emuObs.layoutIssues && [...emuObs.layoutIssues],
+            ...(emuObs.logBoxDismissed ? { logBoxDismissed: [...emuObs.logBoxDismissed] } : {}),
           });
           yield* recordProof("crash_log", "application/json", textBytes(crashJson));
         }
