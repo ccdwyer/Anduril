@@ -62,7 +62,7 @@ const USAGE = `Usage: node apps/server/scripts/mobile-live-check.ts [options]
   --platform ios|android|both   which devices to create and check (default both)
   --keep-devices                leave the created devices for inspection; prints how to delete them
   --scenario <id>               run only this scenario (repeatable): ${SCENARIOS.map((s) => s.id).join(", ")}
-  --wda <path>                  a WebDriverAgent checkout (required for iOS)
+  --wda <path>                  WebDriverAgent: packages/webdriveragent in an appium-ios checkout (required for iOS)
   --tool-cache <dir>            build and tool downloads kept between runs (default: a folder in the temp dir)
   --out <dir>                   where results go (default artifacts/mobile-live-check/<time>)
   --android-image <id>          sdkmanager image id; default: the newest installed one for this CPU
@@ -427,7 +427,7 @@ const createIos = async (): Promise<Device> => {
     : undefined;
   if (!wdaProject || !NodeFS.existsSync(wdaProject))
     throw new Error(
-      "iOS needs --wda <path to a WebDriverAgent checkout> (git clone https://github.com/appium/WebDriverAgent).",
+      "iOS needs --wda <path to WebDriverAgent>: clone https://github.com/appium/appium-ios and pass its packages/webdriveragent folder.",
     );
   const runtimes = JSON.parse(
     await run("xcrun", ["simctl", "list", "runtimes", "available", "-j"]),

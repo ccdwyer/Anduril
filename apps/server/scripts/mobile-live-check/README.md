@@ -8,15 +8,15 @@ It works only with devices it creates. It names them `anduril-live-check-<platfo
 
 ```sh
 node apps/server/scripts/mobile-live-check.ts --platform android
-node apps/server/scripts/mobile-live-check.ts --platform ios --wda ~/src/WebDriverAgent
-node apps/server/scripts/mobile-live-check.ts --platform both --wda ~/src/WebDriverAgent --scenario home
+node apps/server/scripts/mobile-live-check.ts --platform ios --wda ~/src/appium-ios/packages/webdriveragent
+node apps/server/scripts/mobile-live-check.ts --platform both --wda ~/src/appium-ios/packages/webdriveragent --scenario home
 node apps/server/scripts/mobile-live-check.ts --help
 ```
 
 Needs:
 
 - Android: the SDK (`ANDROID_HOME`, or the standard folder), `cmdline-tools/latest`, the emulator, and one installed system image for this CPU. The newest image is used unless `--android-image` names one.
-- iOS: Xcode, an iOS simulator runtime, CocoaPods, and a checkout of [WebDriverAgent](https://github.com/appium/WebDriverAgent). The script builds it for the new simulator and starts it on a free port.
+- iOS: Xcode, an iOS simulator runtime, CocoaPods, and a checkout of [appium-ios](https://github.com/appium/appium-ios), whose [WebDriverAgent](https://github.com/appium/appium-ios/tree/main/packages/webdriveragent) folder `--wda` names. The script builds it for the new simulator and starts it on a free port.
 - Node, npm and network access: the fixture installs its locked packages and `expo prebuild` generates its native projects.
 
 ## What it does
