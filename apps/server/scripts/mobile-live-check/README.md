@@ -21,7 +21,7 @@ Needs:
 
 ## What it does
 
-1. Copies [fixture/](fixture) to a temporary folder, installs its packages, generates `ios/` and `android/` with `expo prebuild`, and commits the result as a git repository with two heads: `main`, and `renamed`, where the home heading says "Bottle list" instead of "Cellar list".
+1. Copies [fixture/](fixture) to a temporary folder, installs its packages, generates `ios/` and `android/` with `expo prebuild`, and commits the result as a git repository with three heads: `main`; `renamed`, where the home heading says "Bottle list" instead of "Cellar list"; and `slow-start`, which shows a blank splash for 4 seconds first.
 2. Creates each device: an AVD from the installed image, booted headless on a free port and checked to be that AVD; or a simulator on the newest iOS runtime, booted, with WebDriverAgent on a free port.
 3. For each scenario in [scenarios.ts](scenarios.ts), checks out its head and calls the runner, which builds the fixture at that head exactly as the factory does, installs it, opens it at the scenario's link, and judges each criterion.
 4. Prints a table of expected and actual verdicts, then the observed text of every wrong one, and removes everything it created.
@@ -30,16 +30,20 @@ Output goes to `artifacts/mobile-live-check/<time>/` (or `--out`): `table.txt`, 
 
 ## Scenarios
 
-Each scenario is one verifier run at one head and one screen. Each of its checks states the verdict a correct verifier gives on a real device, and why; where only "never pass" can be promised, it lists every acceptable verdict. Add a screen to [fixture/App.tsx](fixture/App.tsx) (it opens at `livefixture://<screen>`) and a scenario that names it.
+Each scenario is one verifier run at one head and one screen. Each of its checks states the verdict a correct verifier gives on a real device, and why; where only "never pass" can be promised, it lists every acceptable verdict. Add a screen to [fixture/App.tsx](fixture/App.tsx) (it opens at `livefixture://<screen>`) and a scenario that names it. A scenario's `preset` adds preset fields, such as `screens` or `setupSteps`, for its run.
 
-| Scenario              | Screen                      | What it proves                                                                  |
-| --------------------- | --------------------------- | ------------------------------------------------------------------------------- |
-| `home`                | home                        | Visible text passes, missing or forbidden text fails, unchecked phrasing blocks |
-| `home-without-link`   | launched with no link       | The app can be launched and read without a deep link                            |
-| `renamed-heading`     | home, at the `renamed` head | The build really is the head under test                                         |
-| `media`               | video and WebViews          | Web text is judged truly (Android) or reported as not checked (iOS)             |
-| `transparent-overlay` | RN `Modal`, transparent     | The absence of text under a dimmed overlay is reported as not checked           |
-| `opaque-modal`        | RN `Modal`, opaque          | The absence of text under a modal is reported as not checked                    |
+| Scenario                        | Screen                                 | What it proves                                                                  |
+| ------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------- |
+| `home`                          | home                                   | Visible text passes, missing or forbidden text fails, unchecked phrasing blocks |
+| `home-without-link`             | launched with no link                  | The app can be launched and read without a deep link                            |
+| `renamed-heading`               | home, at the `renamed` head            | The build really is the head under test                                         |
+| `media`                         | video and WebViews                     | Web text is judged truly (Android) or reported as not checked (iOS)             |
+| `transparent-overlay`           | RN `Modal`, transparent                | The absence of text under a dimmed overlay is reported as not checked           |
+| `opaque-modal`                  | RN `Modal`, opaque                     | Text under a modal is reported as not checked, whether expected or forbidden    |
+| `slow-start`                    | home, after a 4 s splash               | The launch splash is waited out, never judged                                   |
+| `update-interstitial`           | home under "Update required"           | Covered text blocks and names the update prompt; a named screen is not reached  |
+| `update-interstitial-dismissed` | the same, with a setup step            | A preset setup step taps "Later" before judging                                 |
+| `missing-screen`                | a link to a screen that does not exist | A named screen that is not in front blocks; an unnamed fail lists the texts     |
 
 ## The fixture
 
