@@ -214,6 +214,30 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    id: "logged-error",
+    head: "main",
+    launchUrl: "livefixture://logged-error",
+    checks: [
+      {
+        criterion: 'Shows "Tasting notes" and does not show "price feed"',
+        expected: ["pass"],
+        why: "The screen logs a console error and keeps running: the error is evidence, not a crash, and its text is not the screen's.",
+      },
+    ],
+  },
+  {
+    id: "render-error",
+    head: "main",
+    launchUrl: "livefixture://render-error",
+    checks: [
+      {
+        criterion: 'Shows "Tasting notes"',
+        expected: ["fail"],
+        why: "The screen throws while it renders. A release build crashes, and the reason names the crash; a dev build shows a redbox, and the reason names its error.",
+      },
+    ],
+  },
+  {
     id: "build-setup",
     head: "main",
     launchUrl: "livefixture://build",

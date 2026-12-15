@@ -22,15 +22,30 @@ import { useVideoPlayer, VideoView } from "expo-video";
 import { greeting, installScript } from "fixture-greeting";
 import { blockedScript } from "fixture-blocked";
 
-type Screen = "home" | "form" | "modal" | "overlay" | "media" | "actions" | "gate" | "build";
+type Screen =
+  | "home"
+  | "form"
+  | "modal"
+  | "overlay"
+  | "media"
+  | "actions"
+  | "gate"
+  | "build"
+  | "logged-error"
+  | "render-error";
 const SCREENS: Screen[] = ["home", "form", "modal", "overlay", "media", "actions", "build"];
+// Screens a link opens that have no tab.
+const LINK_ONLY: Screen[] = ["gate", "logged-error", "render-error"];
 
 // livefixture://<screen> opens that screen directly; a link to any other screen is ignored.
 // livefixture://gate is the home screen behind a full-screen "Update required" interstitial.
+// livefixture://logged-error logs a console error and shows its content; livefixture://render-error
+// throws while it renders. In a dev build the first brings up a LogBox notice and the second a
+// full-screen redbox; in a release build the first logs only and the second crashes the app.
 const screenOf = (url: string | null | undefined): Screen | null => {
   if (!url) return null;
   const name = url.replace(/^livefixture:\/\//, "").split(/[/?#]/)[0];
-  return ([...SCREENS, "gate"] as string[]).includes(name) ? (name as Screen) : null;
+  return ([...SCREENS, ...LINK_ONLY] as string[]).includes(name) ? (name as Screen) : null;
 };
 
 // How long the app shows its splash (no text, like a native launch screen) before its first
@@ -179,6 +194,22 @@ function Actions() {
   );
 }
 
+function LoggedError() {
+  useEffect(() => {
+    console.error("Fixture logged error: the price feed is unavailable");
+  }, []);
+  return (
+    <View style={styles.pad}>
+      <Text style={styles.h1}>Tasting notes</Text>
+      <Text style={styles.row}>Prices are not shown right now.</Text>
+    </View>
+  );
+}
+
+function RenderError(): never {
+  throw new Error("Fixture render error: the cellar data is missing");
+}
+
 // A forced-update prompt drawn over the whole app in the same window, as many apps do.
 function UpdateGate({ onLater }: { onLater: () => void }) {
   return (
@@ -226,6 +257,8 @@ export default function App() {
         {screen === "media" && <Media />}
         {screen === "actions" && <Actions />}
         {screen === "build" && <Build />}
+        {screen === "logged-error" && <LoggedError />}
+        {screen === "render-error" && <RenderError />}
       </View>
       <View style={styles.tabs}>
         {SCREENS.map((s) => (
