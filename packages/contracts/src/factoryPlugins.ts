@@ -112,6 +112,34 @@ export const WebVerifierPresetConfig = Schema.Struct({
 });
 export type WebVerifierPresetConfig = typeof WebVerifierPresetConfig.Type;
 
+/** Identifies a screen: it is on screen when any one of these texts or accessibility ids is. */
+export const MobileScreenMarker = Schema.Struct({
+  texts: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** iOS accessibility identifiers or Android resource ids (a React Native `testID`). */
+  ids: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+});
+export type MobileScreenMarker = typeof MobileScreenMarker.Type;
+
+/** Run after launch, before any criterion is judged: taps an element when it is on screen. */
+export const MobileSetupStep = Schema.Struct({
+  tap: Schema.Struct({
+    text: Schema.optional(TrimmedNonEmptyString),
+    id: Schema.optional(TrimmedNonEmptyString),
+  }),
+  /** How many times to look for the element and tap it (default 1). */
+  maxTries: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5 }))),
+});
+export type MobileSetupStep = typeof MobileSetupStep.Type;
+
+// How a mobile verifier knows the app has started and which screen is in front.
+const mobileScreenFields = {
+  /** The launch has finished once this is on screen (default: a steady screen past the splash). */
+  readyMarker: Schema.optional(MobileScreenMarker),
+  /** Markers for screens criteria name, keyed by name: "home" for "The home screen shows …". */
+  screens: Schema.optional(Schema.Record(Schema.String, MobileScreenMarker)),
+  setupSteps: Schema.optional(Schema.Array(MobileSetupStep)),
+};
+
 export const IosVerifierPresetConfig = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   presetId: TrimmedNonEmptyString,
@@ -136,6 +164,7 @@ export const IosVerifierPresetConfig = Schema.Struct({
   accountProvider: VerifierAccountProviderConfig,
   login: VerifierLoginConfig,
   timeoutMs: Schema.optional(PositiveInt),
+  ...mobileScreenFields,
 });
 export type IosVerifierPresetConfig = typeof IosVerifierPresetConfig.Type;
 
@@ -161,6 +190,7 @@ export const AndroidVerifierPresetConfig = Schema.Struct({
   accountProvider: VerifierAccountProviderConfig,
   login: VerifierLoginConfig,
   timeoutMs: Schema.optional(PositiveInt),
+  ...mobileScreenFields,
 });
 export type AndroidVerifierPresetConfig = typeof AndroidVerifierPresetConfig.Type;
 

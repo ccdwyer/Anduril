@@ -10,6 +10,8 @@ import * as NodePath from "node:path";
 import type {
   CriterionSpec,
   IosVerifierPresetConfig,
+  MobileScreenMarker,
+  MobileSetupStep,
   VerifierLoginConfig,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -22,6 +24,8 @@ import { isAllowedToolPath } from "../presets/PresetLoader.ts";
 import {
   framesOverlap,
   innermostScreenText,
+  showsMarker,
+  topTexts,
   underLaterLayers,
   type ScreenText,
 } from "../VerifierAssertions.ts";
@@ -89,10 +93,10 @@ export interface IosSimulatorObservation {
   readonly screenText?: ScreenText;
   /** What on screen may show text the tree lacks, such as a web view; absent when nothing does. */
   readonly unreadSurface?: string;
-  /** What on screen hides text from the tree, so no absence can be proven; absent when nothing does. */
-  readonly unreadAbsence?: string;
   /** A note on how the launch settled before the screen was read; absent when it settled as expected. */
   readonly unsettled?: string;
+  /** Why the app had not finished starting when the screen was read; nothing on it is judged. */
+  readonly starting?: string;
 }
 
 export interface IosSimulatorInspectInput {
@@ -117,6 +121,8 @@ export interface IosSimulatorSession {
     readonly bundleId: string;
     readonly launchUrl: string | null;
     readonly launchEnv?: Readonly<Record<string, string>>;
+    readonly readyMarker?: MobileScreenMarker;
+    readonly setupSteps?: ReadonlyArray<MobileSetupStep>;
   }) => Effect.Effect<void, IosSimulatorDriverError>;
   readonly inspect: (
     input: IosSimulatorInspectInput,
@@ -403,7 +409,6 @@ export interface ParsedAxSnapshot {
   readonly screenshotPng: Uint8Array | null;
   readonly screenText?: ScreenText;
   readonly unreadSurface?: string;
-  readonly unreadAbsence?: string;
 }
 
 // Bridges spell flags as booleans, 1/0 or "1"/"0" (WebDriverAgent's isVisible and isEnabled).
@@ -580,28 +585,44 @@ const markWebViewText = (placed: FlattenState["placed"], screen: IosFrame | unde
 };
 
 const SCROLL_BAR_LABEL = /^(Vertical|Horizontal) scroll bar, \d+ pages?$/;
+// The value is a percentage in the simulator's language: "0%", "0 %", "%0", "٠٪".
+const SCROLL_BAR_VALUE = /^(?:\p{Nd}+(?:[.,]\p{Nd}+)?\s?[%٪％]|[%٪％]\s?\p{Nd}+)$/u;
 // UIKit insets its scroll indicators a few points inside the scroll view they belong to.
 const SCROLL_BAR_MAX_THICKNESS = 40;
 const SCROLL_BAR_EDGE_SLACK = 8;
 
-// UIKit lists a scroll view's indicators after its content, across every row, labelled like
-// "Vertical scroll bar, 3 pages" with a value like "0%". They draw nothing a person reads.
+// UIKit lists a scroll view's indicators after its content, across every row, labelled in the
+// simulator's language ("Vertical scroll bar, 3 pages", "Vertikale Bildlaufleiste, 3 Seiten") with
+// a percentage value. They draw nothing a person reads. Outside English they are told apart by
+// shape: a thin strip on the scroll view's edge whose label counts pages and whose value is a percentage.
 const scrollIndicators = (placed: FlattenState["placed"]) =>
   new Set(
     placed.flatMap(({ node, parent }, index) => {
-      const axis = SCROLL_BAR_LABEL.exec(node.label)?.[1];
       const frame = node.frame;
       const owner = parent >= 0 ? placed[parent]!.node.frame : undefined;
-      if (!axis || !frame || !owner || (node.value !== undefined && !/^\d+%$/.test(node.value)))
+      if (!frame || !owner) return [];
+      const english = SCROLL_BAR_LABEL.exec(node.label)?.[1];
+      if (english !== undefined && node.value !== undefined && !/^\d+%$/.test(node.value))
         return [];
+      if (
+        english === undefined &&
+        !(/\p{Nd}/u.test(node.label) && SCROLL_BAR_VALUE.test(node.value ?? ""))
+      )
+        return [];
+      const vertical =
+        frame.width <= SCROLL_BAR_MAX_THICKNESS &&
+        frame.height >= frame.width &&
+        Math.abs(frame.x + frame.width - (owner.x + owner.width)) <= SCROLL_BAR_EDGE_SLACK;
+      const horizontal =
+        frame.height <= SCROLL_BAR_MAX_THICKNESS &&
+        frame.width >= frame.height &&
+        Math.abs(frame.y + frame.height - (owner.y + owner.height)) <= SCROLL_BAR_EDGE_SLACK;
       const hugs =
-        axis === "Vertical"
-          ? frame.width <= SCROLL_BAR_MAX_THICKNESS &&
-            frame.height >= frame.width &&
-            Math.abs(frame.x + frame.width - (owner.x + owner.width)) <= SCROLL_BAR_EDGE_SLACK
-          : frame.height <= SCROLL_BAR_MAX_THICKNESS &&
-            frame.width >= frame.height &&
-            Math.abs(frame.y + frame.height - (owner.y + owner.height)) <= SCROLL_BAR_EDGE_SLACK;
+        english === "Vertical"
+          ? vertical
+          : english === "Horizontal"
+            ? horizontal
+            : vertical || horizontal;
       return hugs ? [index] : [];
     }),
   );
@@ -703,16 +724,36 @@ const flattenTree = (parsed: Record<string, unknown>, roots: unknown) => {
   return {
     nodes,
     ...(screenText ? { screenText } : {}),
-    ...(webView
-      ? { unreadSurface: "a web view, whose page the verifier cannot read reliably" }
-      : {}),
-    ...(modal
+    ...(webView || modal
       ? {
-          unreadAbsence:
-            "a modal view or alert over the app's screen, and what lies under it cannot be read",
+          unreadSurface: [
+            ...(webView ? ["a web view, whose page the verifier cannot read reliably"] : []),
+            ...(modal
+              ? [
+                  "a modal view or alert over the app's screen, and what lies under it cannot be read",
+                ]
+              : []),
+          ].join(", and "),
         }
       : {}),
   };
+};
+
+const APPLICATION_ROLE = /^(?:XCUIElementType|AX)?Application$/i;
+
+/**
+ * Why a screen is still the launch screen, or undefined once the app has drawn its own: a splash
+ * shows nothing but the app's name (often one element covering the screen), or nothing at all.
+ */
+export const launchScreenOnly = (tree: ReadonlyArray<IosAccessibilityNode>) => {
+  const appName = tree.find((node) => APPLICATION_ROLE.test(node.role))?.label.trim() ?? "";
+  const texts = tree.flatMap((node) =>
+    node.visible && !APPLICATION_ROLE.test(node.role)
+      ? [node.label.trim(), node.value?.trim() ?? ""].filter(Boolean)
+      : [],
+  );
+  if (texts.some((text) => text !== appName)) return undefined;
+  return texts.length > 0 ? `the screen showed only "${appName}"` : "the screen showed no text";
 };
 
 // Text a later view may cover was not seen, so it is never listed as visible.
@@ -731,7 +772,7 @@ const shownTexts = (nodes: ReadonlyArray<IosAccessibilityNode>) =>
  */
 export const parseAxSnapshotJson = (rawJson: string): ParsedAxSnapshot => {
   const parsed = JSON.parse(rawJson) as Record<string, unknown>;
-  const { nodes, screenText, unreadSurface, unreadAbsence } = flattenTree(
+  const { nodes, screenText, unreadSurface } = flattenTree(
     parsed,
     Array.isArray(parsed["nodes"])
       ? parsed["nodes"]
@@ -780,17 +821,13 @@ export const parseAxSnapshotJson = (rawJson: string): ParsedAxSnapshot => {
     screenshotPng,
     ...(screenText ? { screenText } : {}),
     ...(unreadSurface ? { unreadSurface } : {}),
-    ...(unreadAbsence ? { unreadAbsence } : {}),
   };
 };
 
 /** Parses WebDriverAgent `/source?format=json` output into a flat accessibility tree + visible texts. */
 export const parseWdaSourceTree = (rawJson: string): ParsedAxSnapshot => {
   const parsed = JSON.parse(rawJson) as Record<string, unknown>;
-  const { nodes, screenText, unreadSurface, unreadAbsence } = flattenTree(
-    parsed,
-    parsed["value"] ?? parsed,
-  );
+  const { nodes, screenText, unreadSurface } = flattenTree(parsed, parsed["value"] ?? parsed);
   const visibleTexts = Array.from(new Set(shownTexts(nodes)));
   const navNode = nodes.find(
     (node) =>
@@ -807,7 +844,6 @@ export const parseWdaSourceTree = (rawJson: string): ParsedAxSnapshot => {
     screenshotPng: null,
     ...(screenText ? { screenText } : {}),
     ...(unreadSurface ? { unreadSurface } : {}),
-    ...(unreadAbsence ? { unreadAbsence } : {}),
   };
 };
 
@@ -919,6 +955,51 @@ const openUrlPromptButton = (body: string, appName: string) => {
   const frame = buttons.length === 1 ? frameOf(buttons[0]!) : undefined;
   return frame && frame.width > 0 && frame.height > 0
     ? { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 }
+    : null;
+};
+
+const describeMarker = (marker: MobileScreenMarker) =>
+  [
+    ...(marker.texts ?? []).map((text) => `"${text}"`),
+    ...(marker.ids ?? []).map((id) => `id ${id}`),
+  ].join(" or ");
+
+const shownIds = (tree: ReadonlyArray<IosAccessibilityNode>) =>
+  tree.flatMap((node) => (node.visible && !node.underLayer && node.testId ? [node.testId] : []));
+
+/** Why a screen read is not yet the app's started screen, or undefined once it is. */
+export const notStarted = (body: string, marker: MobileScreenMarker | undefined) => {
+  const parsed = parseWdaSourceTree(body);
+  const launchScreen = launchScreenOnly(parsed.accessibilityTree);
+  if (launchScreen !== undefined) return launchScreen;
+  if (
+    marker === undefined ||
+    showsMarker(marker, parsed.visibleTexts.join(" "), shownIds(parsed.accessibilityTree))
+  )
+    return undefined;
+  const readable = parsed.accessibilityTree.flatMap((node) =>
+    node.visible && !node.underLayer && !APPLICATION_ROLE.test(node.role)
+      ? [node.label, node.value ?? ""]
+      : [],
+  );
+  return `its readiness marker ${describeMarker(marker)} never appeared; the app showed: ${topTexts(readable)}`;
+};
+
+/** The centre of the first element a setup step taps, in points, or null when none is on screen. */
+export const setupTapTarget = (body: string, tap: MobileSetupStep["tap"]) => {
+  const node = parseWdaSourceTree(body).accessibilityTree.find(
+    (candidate) =>
+      candidate.visible &&
+      !candidate.underLayer &&
+      candidate.frame !== undefined &&
+      candidate.frame.width > 0 &&
+      candidate.frame.height > 0 &&
+      ((tap.text !== undefined &&
+        (candidate.label.trim() === tap.text || candidate.value?.trim() === tap.text)) ||
+        (tap.id !== undefined && candidate.testId === tap.id)),
+  );
+  return node?.frame
+    ? { x: node.frame.x + node.frame.width / 2, y: node.frame.y + node.frame.height / 2 }
     : null;
 };
 
@@ -1153,6 +1234,10 @@ export const makeSimctlIosSimulatorDriver = (
       let unsettled: string | undefined;
       // Why no screen read can be the one the launch URL asked for.
       let urlUnopened: string | undefined;
+      // Why the last launch never reached the app's started screen, with the marker it waited for.
+      let starting:
+        | { readonly reason: string; readonly marker?: MobileScreenMarker | undefined }
+        | undefined;
 
       const eraseSimulator: IosSimulatorSession["eraseSimulator"] = Effect.fn(
         "IosSimulatorDriver.simctl.eraseSimulator",
@@ -1293,6 +1378,7 @@ export const makeSimctlIosSimulatorDriver = (
         bundleId: string,
         pid: number | null,
         opened?: { readonly url: string; readonly before: string; readonly appName: string | null },
+        readyMarker?: MobileScreenMarker,
       ) {
         let previous: string | null = null;
         let latest: string | null = null;
@@ -1333,17 +1419,31 @@ export const makeSimctlIosSimulatorDriver = (
           }
           steady = body === previous;
           landed ||= body !== opened?.before;
-          if (landed && steady) return { source: body, ours: true, landed };
+          // A splash screen holds still too: the launch has settled once the app drew its own.
+          if (
+            landed &&
+            steady &&
+            (opened !== undefined || notStarted(body, readyMarker) === undefined)
+          )
+            return { source: body, ours: true, landed };
           previous = body;
           latest = body;
         }
         const waited = seconds(launchSettleTimeoutMs);
         const ours = front.bundleId === bundleId && (pid === null || front.pid === pid);
         const alert = ours && latest !== null ? springboardAlert(latest) : null;
+        const stillStarting =
+          ours && opened === undefined && latest !== null
+            ? notStarted(latest, readyMarker)
+            : undefined;
         return {
           source: latest,
           ours,
           landed,
+          starting:
+            stillStarting === undefined
+              ? undefined
+              : `The app was still starting ${waited} after launch: ${stillStarting}, so the screen was not checked.`,
           unchanged: ours && !landed && steady && alert === null,
           alert,
           unsettled: !ours
@@ -1354,8 +1454,45 @@ export const makeSimctlIosSimulatorDriver = (
                     ? `${bundleId} was in front as process ${front.pid}, not the launched process ${pid}`
                     : `${front.bundleId} was in front${shown === null ? "" : `, showing "${shown}"`}`
               }, not the launched app.`
-            : `The screen was still changing ${waited} after launch, so the last read was judged.`,
+            : stillStarting !== undefined
+              ? undefined
+              : `The screen was still changing ${waited} after launch, so the last read was judged.`,
         };
+      });
+
+      // Taps what each setup step names while it is on screen, up to its tries, settling after
+      // each tap. Returns a note when an element was still there after its last try.
+      const runSetupSteps = Effect.fn("IosSimulatorDriver.simctl.runSetupSteps")(function* (
+        baseUrl: string,
+        bundleId: string,
+        pid: number | null,
+        steps: ReadonlyArray<MobileSetupStep>,
+      ) {
+        const notes: Array<string> = [];
+        let tapped = false;
+        for (const step of steps) {
+          const tries = step.maxTries ?? 1;
+          const name =
+            step.tap.text !== undefined ? `"${step.tap.text}"` : `id ${step.tap.id ?? ""}`;
+          for (let attempt = 0; attempt <= tries; attempt++) {
+            const source = yield* Effect.promise(() =>
+              fetchHttp(`${baseUrl}/source?format=json`, timeoutMs).catch(() => null),
+            );
+            const body = source && source.status >= 200 && source.status < 300 ? source.body : null;
+            const target = body === null ? null : setupTapTarget(body, step.tap);
+            if (target === null) break;
+            if (attempt === tries) {
+              notes.push(
+                `The setup step that taps ${name} still found it after ${tries} ${tries === 1 ? "try" : "tries"}.`,
+              );
+              break;
+            }
+            yield* Effect.promise(() => wdaTap(baseUrl, target).catch(() => undefined));
+            tapped = true;
+            yield* settleLaunch(baseUrl, bundleId, pid);
+          }
+        }
+        return { tapped, note: notes.length > 0 ? notes.join(" ") : undefined };
       });
 
       const session: IosSimulatorSession = {
@@ -1407,6 +1544,8 @@ export const makeSimctlIosSimulatorDriver = (
           bundleId,
           launchUrl,
           launchEnv,
+          readyMarker,
+          setupSteps,
         }) {
           if (!isSafeBundleId(bundleId)) {
             return yield* new IosSimulatorDriverError({
@@ -1417,6 +1556,7 @@ export const makeSimctlIosSimulatorDriver = (
           launchedAtMs = nowMs();
           unsettled = undefined;
           urlUnopened = undefined;
+          starting = undefined;
           const failed = (cause: unknown) =>
             new IosSimulatorDriverError({
               reason: "launch_failed",
@@ -1446,9 +1586,32 @@ export const makeSimctlIosSimulatorDriver = (
           // A URL sent while the app still launches can be lost or delivered seconds later, so it
           // goes to the app once its first screen has settled.
           const pid = launchedPid(launched, bundleId);
-          const first = yield* settleLaunch(wdaBaseUrl, bundleId, pid);
+          const first = yield* settleLaunch(wdaBaseUrl, bundleId, pid, undefined, readyMarker);
           unsettled = first.unsettled;
-          if (launchUrl === null) return;
+          if (first.starting !== undefined)
+            starting = { reason: first.starting, marker: readyMarker };
+          const setUp = Effect.fn("IosSimulatorDriver.simctl.setUp")(function* () {
+            if (!setupSteps?.length || !first.ours) return;
+            const setup = yield* runSetupSteps(wdaBaseUrl, bundleId, pid, setupSteps);
+            // A prompt a step dismissed may have hidden the marker: wait for it again.
+            if (setup.tapped && starting?.marker !== undefined) {
+              const again = yield* settleLaunch(
+                wdaBaseUrl,
+                bundleId,
+                pid,
+                undefined,
+                starting.marker,
+              );
+              unsettled = again.unsettled;
+              starting =
+                again.starting !== undefined
+                  ? { reason: again.starting, marker: starting.marker }
+                  : undefined;
+            }
+            if (setup.note !== undefined)
+              unsettled = unsettled === undefined ? setup.note : `${unsettled} ${setup.note}`;
+          });
+          if (launchUrl === null) return yield* setUp();
           if (!first.ours || first.source === null) {
             urlUnopened = `The launch URL ${launchUrl} was not sent, because the app never came to the front: ${first.unsettled ?? ""} So the screen was not checked.`;
             return;
@@ -1461,6 +1624,8 @@ export const makeSimctlIosSimulatorDriver = (
             appName: typeof appName === "string" && appName.trim() ? appName : null,
           });
           unsettled = second.unsettled;
+          // The link opened its own screen: the launch screen's marker is not expected on it.
+          if (second.landed && starting !== undefined) starting = { reason: starting.reason };
           // A late URL still changes the screen within the wait above, so it is never missed here.
           if (second.unchanged)
             unsettled = `The launch URL did not change the screen within ${seconds(launchSettleTimeoutMs)}; the screen was judged as shown.`;
@@ -1472,6 +1637,7 @@ export const makeSimctlIosSimulatorDriver = (
                   ? `the app showed the alert "${second.alert}".`
                   : "the app's screen did not settle after it was sent."
             } So the screen was not checked.`;
+          yield* setUp();
         }),
 
         inspect: Effect.fn("IosSimulatorDriver.simctl.inspect")(function* (inspectInput) {
@@ -1560,6 +1726,18 @@ export const makeSimctlIosSimulatorDriver = (
             });
 
             const afterScreen = yield* readAfterScreen(inspectInput.bundleId, detectedCrashes);
+            // A launch that never started is not judged while its screen still shows that.
+            const stillStarting =
+              starting !== undefined &&
+              (launchScreenOnly(parsed.accessibilityTree) !== undefined ||
+                (starting.marker !== undefined &&
+                  !showsMarker(
+                    starting.marker,
+                    parsed.visibleTexts.join(" "),
+                    shownIds(parsed.accessibilityTree),
+                  )))
+                ? starting.reason
+                : undefined;
             // Another app in front is reported as such; its process ties nothing to this launch.
             const unboundScreen =
               (wdaPortListened === undefined
@@ -1583,12 +1761,12 @@ export const makeSimctlIosSimulatorDriver = (
               screenshotPng: parsed.screenshotPng,
               ...(parsed.screenText ? { screenText: parsed.screenText } : {}),
               ...(parsed.unreadSurface ? { unreadSurface: parsed.unreadSurface } : {}),
-              ...(parsed.unreadAbsence ? { unreadAbsence: parsed.unreadAbsence } : {}),
               foregroundBundleId: parsed.foregroundBundleId,
               appProcessAlive: afterScreen.appProcessAlive,
               crashSettleMs,
               ...(unboundScreen === undefined ? {} : { unboundScreen }),
               ...(unsettled === undefined ? {} : { unsettled }),
+              ...(stillStarting === undefined ? {} : { starting: stillStarting }),
             };
           }
 
@@ -1683,7 +1861,6 @@ export const makeSimctlIosSimulatorDriver = (
             screenshotPng,
             ...(parsed.screenText ? { screenText: parsed.screenText } : {}),
             ...(parsed.unreadSurface ? { unreadSurface: parsed.unreadSurface } : {}),
-            ...(parsed.unreadAbsence ? { unreadAbsence: parsed.unreadAbsence } : {}),
             // This bridge does not report which app is in front, so the screen cannot be trusted
             // to be the app's.
             foregroundBundleId: null,
