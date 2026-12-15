@@ -1,0 +1,7 @@
+--------- beginning of main
+12-14 20:56:12.403 17574 17574 E ril.livefixture: Not starting debugger since process cannot load the jdwp agent.
+12-14 20:56:12.726 17574 17574 E ashmem  : Pinning is deprecated since Android Q. Please use trim or other methods.
+12-14 20:56:13.331 17574 17619 E MediaCodec: Media Quality Service not found.
+12-14 20:56:13.335 17574 17637 E ril.livefixture: Failed to query component interface for required system resources: 6
+12-14 20:56:13.721 17574 17695 E MESA    : Failed to open rendernode: No such file or directory
+12-14 20:56:13.733 17574 17574 E ExpoVideo: Current activity does not support picture-in-picture. Make sure you have configured the `expo-video` config plugin correctly.

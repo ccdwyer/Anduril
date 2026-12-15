@@ -1,9 +1,16 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Reads recorded device output fixtures.
+import * as NodeFS from "node:fs";
+
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import {
   buildAdbShellArgs,
   makeFakeAndroidEmulatorDriver,
+  parseFocusedWindow,
+  parseFocusedWindowType,
+  parseLogcatErrors,
+  parseResumedActivities,
   posixShellQuote,
   validateAndroidLaunchUrl,
   validateAndroidPackageName,
@@ -222,5 +229,96 @@ describe("parseUiAutomatorDump", () => {
     );
     assert.deepStrictEqual(pngSize(MINIMAL_PNG_BYTES), { width: 1, height: 1 });
     assert.isUndefined(pngSize(new Uint8Array(8)));
+  });
+});
+
+// Real output from a Pixel 8 emulator on API 36 (fixtures/api36-*), not contract-shaped fakes.
+const fixture = (name: string) =>
+  NodeFS.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+const LIVE = "dev.anduril.livefixture";
+const SCREEN = { width: 1080, height: 2400 };
+const shownTexts = (
+  nodes: ReadonlyArray<{ text: string; visible: boolean; underLayer?: boolean }>,
+) => nodes.filter((node) => node.visible && !node.underLayer && node.text).map((node) => node.text);
+
+describe("Android device output on API 36", () => {
+  it("reads the resumed activity from API 36's and older dumpsys formats (E4)", () => {
+    assert.deepStrictEqual(parseResumedActivities(fixture("api36-dumpsys-activity.txt")), [
+      "com.google.android.apps.nexuslauncher/.NexusLauncherActivity",
+    ]);
+    // The format before API 29, as AOSP printed it.
+    const older =
+      "  Stack #1:\n" +
+      "    * Hist #1: ActivityRecord{c0ffee u0 com.example.app/.DetailActivity t42}\n" +
+      "    * Hist #0: ActivityRecord{facade u0 com.example.app/.MainActivity t42}\n" +
+      "  mResumedActivity: ActivityRecord{c0ffee u0 com.example.app/.DetailActivity t42}\n";
+    assert.deepStrictEqual(parseResumedActivities(older), [
+      "com.example.app/.DetailActivity",
+      "com.example.app/.MainActivity",
+    ]);
+  });
+
+  it("fails only on crash signs from the app's own process, keeping other errors (E3)", () => {
+    // A healthy release launch: every line is an error, none is a crash.
+    const healthy = parseLogcatErrors(fixture("api36-launch.logcat.txt"), "17574");
+    assert.deepStrictEqual(healthy.crashes, []);
+    assert.strictEqual(healthy.other.length, 6);
+    assert.include(healthy.other[0]!, "cannot load the jdwp agent");
+    const crashed = parseLogcatErrors(fixture("api36-crash.logcat.txt"), "7236");
+    assert.include(crashed.crashes[0]!, "E AndroidRuntime: FATAL EXCEPTION: main");
+    assert.strictEqual(crashed.crashes.length, 13);
+    assert.strictEqual(crashed.other.length, 2);
+    // A native crash, and another process's crash that only a wider filter would have let in.
+    const native = parseLogcatErrors(
+      "12-14 22:40:01.000  7236  7236 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0 in tid 7236 (mqt_js), pid 7236 (ril.livefixture)\n" +
+        "12-14 22:40:01.000  5555  5555 E AndroidRuntime: FATAL EXCEPTION: main\n",
+      "7236",
+    );
+    assert.strictEqual(native.crashes.length, 1);
+    assert.include(native.crashes[0]!, "Fatal signal 11");
+    assert.strictEqual(native.other.length, 1);
+  });
+
+  it("tells a dialog or RN Modal from the activity's own window (F3, F13)", () => {
+    const modal = fixture("api36-dumpsys-window-modal.txt");
+    assert.strictEqual(parseFocusedWindow(modal), `${LIVE}/${LIVE}.MainActivity`);
+    assert.strictEqual(parseFocusedWindowType(modal), "APPLICATION");
+    // The same capture once the modal closed: the activity's own window has focus.
+    assert.strictEqual(
+      parseFocusedWindowType(
+        modal.replace("mCurrentFocus=Window{508cdc4", "mCurrentFocus=Window{697ab8"),
+      ),
+      "BASE_APPLICATION",
+    );
+    assert.isNull(parseFocusedWindowType("  mCurrentFocus=null\n"));
+    assert.isNull(parseFocusedWindowType(modal.replace(/WINDOW MANAGER WINDOWS[\s\S]*/, "")));
+  });
+
+  it("reads a --windows dump as the focused window's screen, without the system bars (F8)", () => {
+    const windows = parseUiAutomatorDump(fixture("api36-home.windows.xml"), SCREEN, LIVE);
+    const plain = parseUiAutomatorDump(fixture("api36-home.xml"), SCREEN, LIVE);
+    assert.isFalse(windows.nodes.some((node) => node.foreign));
+    assert.deepStrictEqual(shownTexts(windows.nodes), shownTexts(plain.nodes));
+    assert.include(shownTexts(windows.nodes), "Cellar list");
+    assert.strictEqual(windows.nodes.filter((node) => node.topLevel).length, 1);
+    // Without the screenshot's size the full-screen window, not the status bar, is the screen.
+    assert.deepStrictEqual(
+      shownTexts(parseUiAutomatorDump(fixture("api36-home.windows.xml"), undefined, LIVE).nodes),
+      shownTexts(plain.nodes),
+    );
+  });
+
+  it("covers the app's text in a window under a focused dialog of the app", () => {
+    // Real windows put together, top first: the alert's focused window over the home screen's.
+    const appWindow = (name: string) =>
+      [...fixture(name).matchAll(/<window [^>]*>[\s\S]*?<\/window>/g)]
+        .map((match) => match[0])
+        .find((window) => window.includes('type="TYPE_APPLICATION"'))!;
+    const home = appWindow("api36-home.windows.xml").replace('focused="true"', 'focused="false"');
+    const xml = `<displays><display id="0">${appWindow("api36-alert.windows.xml")}${home}</display></displays>`;
+    const { nodes } = parseUiAutomatorDump(xml, SCREEN, LIVE);
+    assert.deepStrictEqual(shownTexts(nodes), ["Fixture alert", "This is an in-app alert.", "OK"]);
+    const cellar = nodes.find((node) => node.text === "Cellar list")!;
+    assert.isTrue(cellar.visible && cellar.underLayer);
   });
 });

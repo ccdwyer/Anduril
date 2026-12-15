@@ -31,12 +31,94 @@ const boundsOf = (raw: string | undefined): ScreenFrame | undefined => {
     : undefined;
 };
 
+const NODE_TAG = /<node((?:\s+[\w:-]+="[^"]*")*)\s*(\/?)>|<\/node>/g;
+const attrsOf = (raw: string) =>
+  new Map(
+    [...raw.matchAll(/([\w:-]+)="([^"]*)"/g)].map(([, key, value]) => [key!, unescape(value!)]),
+  );
+
+interface DumpWindow {
+  readonly focused: boolean;
+  readonly bounds?: ScreenFrame | undefined;
+  readonly body: string;
+  readonly packages: ReadonlySet<string>;
+}
+
+// A status or navigation bar: a thin full-width strip of system UI on the top or bottom edge
+// that does not have focus. Its clock and icons are never the app's text, and the app draws
+// under it edge to edge, so it is left out of the screen.
+const isSystemBar = (window: DumpWindow, screen: ScreenFrame) => {
+  const { bounds } = window;
+  if (window.focused || !bounds || window.packages.size === 0) return false;
+  if ([...window.packages].some((pkg) => pkg !== "com.android.systemui")) return false;
+  return (
+    bounds.x === 0 &&
+    bounds.width === screen.width &&
+    bounds.height <= screen.height * 0.1 &&
+    (bounds.y === 0 || bounds.y + bounds.height === screen.height)
+  );
+};
+
 /**
- * Parses `uiautomator dump` XML into UI nodes and the innermost visible texts, in device pixels.
- * Given the app's package, another package's nodes never count as the app's text; they are
- * marked foreign and still cover the app's text under them.
+ * Parses `uiautomator dump` XML into UI nodes and innermost visible texts, in device pixels; another
+ * package's nodes are foreign. A `--windows` dump lists windows top first: they are read in drawing
+ * order without system bars, and app nodes under a focused app window are covered, never shown.
  */
 export const parseUiAutomatorDump = (
+  xml: string,
+  screenSize?: { readonly width: number; readonly height: number },
+  packageName?: string,
+): { readonly nodes: ReadonlyArray<AndroidUiNode>; readonly screenText?: ScreenText } => {
+  const windows = [...xml.matchAll(/<window((?:\s+[\w:-]+="[^"]*")*)\s*>([\s\S]*?)<\/window>/g)];
+  if (windows.length === 0) return parseNodes(xml, screenSize, packageName);
+  const listed: Array<DumpWindow> = windows.map(([, raw, body]) => {
+    const attrs = attrsOf(raw!);
+    return {
+      focused: attrs.get("focused") === "true",
+      bounds: boundsOf(attrs.get("bounds")),
+      body: body!,
+      packages: new Set([...body!.matchAll(/\spackage="([^"]*)"/g)].map((m) => m[1]!)),
+    };
+  });
+  // The display spans every window and the screenshot; a dialog alone may not reach its edges.
+  const display = [
+    ...listed.flatMap((window) => (window.bounds ? [window.bounds] : [])),
+    ...(screenSize ? [{ x: 0, y: 0, ...screenSize }] : []),
+  ].reduce(
+    (extent, bounds) => ({
+      x: 0,
+      y: 0,
+      width: Math.max(extent.width, bounds.x + bounds.width),
+      height: Math.max(extent.height, bounds.y + bounds.height),
+    }),
+    { x: 0, y: 0, width: 0, height: 0 },
+  );
+  // Listed top first; drawing order is bottom first.
+  const drawn = listed.filter((window) => !isSystemBar(window, display)).reverse();
+  const focusedAt = drawn.findIndex((window) => window.focused);
+  const appFocused =
+    focusedAt >= 0 && packageName !== undefined && drawn[focusedAt]!.packages.has(packageName);
+  const covered = new Set<number>();
+  let combined = "";
+  let count = 0;
+  drawn.forEach((window, at) => {
+    const inner = window.body.replace(/<\/?hierarchy[^>]*>/g, "");
+    const nodes = [...inner.matchAll(NODE_TAG)].filter((tag) => tag[1] !== undefined).length;
+    if (appFocused && at < focusedAt)
+      for (let index = count; index < count + nodes; index++) covered.add(index);
+    combined += inner;
+    count += nodes;
+  });
+  const parsed = parseNodes(`<hierarchy>${combined}</hierarchy>`, screenSize, packageName);
+  return {
+    ...parsed,
+    nodes: parsed.nodes.map((node, index) =>
+      covered.has(index) && node.visible ? { ...node, underLayer: true } : node,
+    ),
+  };
+};
+
+const parseNodes = (
   xml: string,
   screenSize?: { readonly width: number; readonly height: number },
   packageName?: string,
@@ -53,17 +135,12 @@ export const parseUiAutomatorDump = (
   }> = [];
   const open: Array<number> = [];
   const buttons = new Set<number>();
-  for (const tag of xml.matchAll(/<node((?:\s+[\w:-]+="[^"]*")*)\s*(\/?)>|<\/node>/g)) {
+  for (const tag of xml.matchAll(NODE_TAG)) {
     if (tag[1] === undefined) {
       open.pop();
       continue;
     }
-    const attrs = new Map(
-      [...tag[1].matchAll(/([\w:-]+)="([^"]*)"/g)].map(([, key, value]) => [
-        key!,
-        unescape(value!),
-      ]),
-    );
+    const attrs = attrsOf(tag[1]);
     const parent = open.at(-1) ?? -1;
     const frame = boundsOf(attrs.get("bounds"));
     // Older dumps have no visible-to-user attribute; the bounds still say whether it is on screen.
