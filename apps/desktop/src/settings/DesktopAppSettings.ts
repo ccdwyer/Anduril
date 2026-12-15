@@ -1,3 +1,4 @@
+import { APP_TAILSCALE_SERVE_PORT } from "@t3tools/contracts/appIdentity";
 import {
   DesktopServerExposureModeSchema,
   DesktopUpdateChannelSchema,
@@ -55,7 +56,7 @@ export interface DesktopSettingsChange {
   readonly changed: boolean;
 }
 
-const DEFAULT_TAILSCALE_SERVE_PORT = 443;
+const DEFAULT_TAILSCALE_SERVE_PORT = APP_TAILSCALE_SERVE_PORT;
 // Fits half and third tiles of common scaled displays (down to 480x432 DIP) on
 // Wayland, where Electron's client-side frame adds 32x42 DIP to the enforced
 // minimum. The web layout already handles phone widths.

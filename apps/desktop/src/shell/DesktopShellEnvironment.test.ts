@@ -925,10 +925,10 @@ describe("DesktopShellEnvironment", () => {
         platform: "win32",
         handler: (command) =>
           command._tag === "StandardCommand" &&
-          String(command.args.at(-1)).includes("T3CODE_TELEMETRY_ENABLED")
+          String(command.args.at(-1)).includes("ANDURIL_TELEMETRY_ENABLED")
             ? envOutput({
                 PATH: "C:\\Windows\\System32",
-                T3CODE_TELEMETRY_ENABLED: "false",
+                ANDURIL_TELEMETRY_ENABLED: "false",
                 DO_NOT_TRACK: "1",
               })
             : envOutput({ PATH: "C:\\Windows\\System32" }),

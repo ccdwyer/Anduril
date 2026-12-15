@@ -1,3 +1,4 @@
+import { appEnvName, cliLauncherName } from "@t3tools/contracts/appIdentity";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -13,6 +14,8 @@ const { logInfo, logWarning } = makeComponentLogger("desktop-cli-shim");
 export const MARKER = "Written by Anduril: runs the desktop app's bundled t3 CLI.";
 
 const SERVER_ENTRY = "apps/server/dist/bin.mjs";
+const CLI_PATH_VAR = appEnvName("T3CODE_CLI_PATH");
+const HOME_VAR = appEnvName("T3CODE_HOME");
 
 const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 /** cmd.exe expands `%` even inside quotes; Windows paths cannot contain `"`. */
@@ -50,11 +53,11 @@ export const renderCliShim = (input: {
             "chcp 65001 >nul",
           ]
         : []),
-      `set "T3CODE_CLI_PATH=${cmdText(input.shimPath)}"`,
-      `if not defined T3CODE_HOME set "T3CODE_HOME=${cmdText(input.t3Home)}"`,
+      `set "${CLI_PATH_VAR}=${cmdText(input.shimPath)}"`,
+      `if not defined ${HOME_VAR} set "${HOME_VAR}=${cmdText(input.t3Home)}"`,
       'set "ELECTRON_RUN_AS_NODE=1"',
       // Electron's Windows executable starts without stdin; this tells the CLI to reopen the console.
-      'set "T3CODE_DESKTOP_CLI_LAUNCHER=1"',
+      `set "${appEnvName("T3CODE_DESKTOP_CLI_LAUNCHER")}=1"`,
       // A goto, not a parenthesized block: "Program Files (x86)" would close the block early.
       `if exist ${cmdWord(target.executable)} goto run`,
       ...restore,
@@ -71,9 +74,9 @@ export const renderCliShim = (input: {
   const header = [
     "#!/bin/sh",
     `# ${MARKER}`,
-    `export T3CODE_CLI_PATH=${shellWord(input.shimPath)}`,
+    `export ${CLI_PATH_VAR}=${shellWord(input.shimPath)}`,
     `home=${shellWord(input.t3Home)}`,
-    'export T3CODE_HOME="${T3CODE_HOME:-$home}"',
+    `export ${HOME_VAR}="\${${HOME_VAR}:-$home}"`,
     "export ELECTRON_RUN_AS_NODE=1",
     `app=${shellWord(target.kind === "appimage" ? target.appImage : target.executable)}`,
     'if [ ! -x "$app" ]; then',
@@ -161,11 +164,7 @@ export const renderCliShim = (input: {
 };
 
 export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
-  environment.path.join(
-    environment.baseDir,
-    "bin",
-    environment.platform === "win32" ? "t3.cmd" : "t3",
-  );
+  environment.path.join(environment.baseDir, "bin", cliLauncherName(environment.platform));
 
 export const install = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;

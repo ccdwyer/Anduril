@@ -267,8 +267,8 @@ describe("DesktopLifecycle", () => {
         Effect.provideService(HostProcess.Arguments, [
           "/opt/Anduril/t3code",
           "--no-sandbox",
-          "T3CODE://pair?token=spent",
-          "t3code://new?prompt=hello",
+          "ANDURIL://pair?token=spent",
+          "anduril://new?prompt=hello",
         ]),
       );
 
