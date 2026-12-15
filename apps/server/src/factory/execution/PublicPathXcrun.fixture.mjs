@@ -1,6 +1,7 @@
-// A scripted iOS Simulator run as `xcrun`; the suite's WebDriverAgent reads the state it keeps.
-// FIXTURE_SIM: device (default), offline (the simulator does not boot), or crash (the app dies
-// after launch and leaves a crash report).
+// A scripted simulator run as `xcrun`; the suite's WebDriverAgent reads the state it keeps. Its
+// `launchctl list` and crash report are real iOS 27 captures (FIXTURE_IOS) renamed to the checkout
+// app. FIXTURE_SIM: device (default), offline (it does not boot), or crash (the app dies after
+// launch and leaves a crash report).
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -8,6 +9,7 @@ const mode = process.env.FIXTURE_SIM ?? "device";
 const device = process.env.FIXTURE_DEVICE;
 const udid = process.env.FIXTURE_SIM_UDID;
 const crashes = process.env.FIXTURE_CRASH_DIR;
+const fixtures = process.env.FIXTURE_IOS;
 NodeFS.mkdirSync(device, { recursive: true });
 const at = (name) => NodePath.join(device, name);
 const args = process.argv.slice(2);
@@ -22,6 +24,12 @@ const exists = (name) => NodeFS.existsSync(at(name));
 const remove = (...names) => {
   for (const name of names) NodeFS.rmSync(at(name), { force: true });
 };
+// The captures are of the live-check app (LiveFixture, pid 51974).
+const captured = (name, pid) =>
+  NodeFS.readFileSync(NodePath.join(fixtures, name), "utf8")
+    .replaceAll("dev.anduril.livefixture", bundleId)
+    .replaceAll("LiveFixture", "Checkout")
+    .replaceAll(/\b51974\b/g, pid);
 
 if (args[0] !== "simctl") fail(`xcrun: error: unable to find utility "${args[0]}"`);
 const [command, target, ...rest] = args.slice(1);
@@ -44,17 +52,20 @@ switch (command) {
     process.stdout.write("Device already booted, nothing to do.\n");
     break;
   case "terminate":
-    remove("pid", "crashed");
+    remove("pid", "crashed", "screen");
     break;
   case "privacy":
   case "keychain":
+    break;
   case "openurl":
+    // Sent to the running app, iOS first asks whether to open it there (wda-open-url-prompt).
+    if (exists("pid") && !exists("crashed")) NodeFS.writeFileSync(at("screen"), "prompt");
     break;
   case "pbcopy":
     NodeFS.readFileSync(0);
     break;
   case "uninstall":
-    remove("installed-page.html", "pid", "crashed");
+    remove("installed-page.html", "pid", "crashed", "screen");
     break;
   case "install": {
     const app = rest[0];
@@ -73,12 +84,19 @@ switch (command) {
     NodeFS.writeFileSync(at("launches"), String(launches + 1));
     const pid = 4321 + launches;
     NodeFS.writeFileSync(at("pid"), String(pid));
+    // The app opens on its first screen; checkout://home leads to the heading.
+    NodeFS.writeFileSync(at("screen"), "first");
     if (mode === "crash") {
       NodeFS.writeFileSync(at("crashed"), "");
       NodeFS.mkdirSync(crashes, { recursive: true });
+      const stamp = new Date()
+        .toISOString()
+        .replace(/\..*$/, "")
+        .replace("T", "-")
+        .replaceAll(":", "");
       NodeFS.writeFileSync(
-        NodePath.join(crashes, `Checkout-${Date.now()}.ips`),
-        `{"app_name":"Checkout","bundleID":"${bundleId}","pid":${pid}}\nException Type:  EXC_CRASH (SIGABRT)\n`,
+        NodePath.join(crashes, `Checkout-${stamp}.ips`),
+        captured("crash-report.ips", String(pid)),
       );
     }
     process.stdout.write(`${bundleId}: ${pid}\n`);
@@ -90,11 +108,13 @@ switch (command) {
     break;
   case "spawn": {
     if (rest.join(" ") !== "launchctl list") fail(`Unsupported spawn: ${rest.join(" ")}`);
-    const app = (pid) => `${pid}\t0\tUIKitApplication:${bundleId}[a1b2][rb-legacy]`;
-    const rows = ["PID\tStatus\tLabel", "60\t0\tcom.apple.SpringBoard"];
-    if (exists("pid"))
-      rows.push(app(exists("crashed") ? "-" : NodeFS.readFileSync(at("pid"), "utf8")));
-    process.stdout.write(rows.join("\n") + "\n");
+    // A process that exits loses its row at once (cap/ios/I6: gone within 0.02 s).
+    const alive = exists("pid") && !exists("crashed");
+    const pid = alive ? NodeFS.readFileSync(at("pid"), "utf8") : "51974";
+    const rows = captured("launchctl-list.txt", pid)
+      .split("\n")
+      .filter((row) => alive || !row.includes(`UIKitApplication:${bundleId}[`));
+    process.stdout.write(rows.join("\n"));
     break;
   }
   default:
