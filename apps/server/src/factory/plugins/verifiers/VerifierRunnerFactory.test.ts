@@ -51,7 +51,12 @@ import * as PluginRegistry from "../host/PluginRegistry.ts";
 import * as VerifierLauncher from "../host/VerifierLauncher.ts";
 import { makeFakeAndroidEmulatorDriver } from "./android/AndroidEmulatorDriver.ts";
 import { testApk } from "./android/apkFixture.ts";
-import { androidSdkFolder, LSOF_BIN, scrubBuildOutput } from "./MobileBuild.ts";
+import {
+  androidSdkFolder,
+  LSOF_BIN,
+  makeMobileBuildReuse,
+  scrubBuildOutput,
+} from "./MobileBuild.ts";
 import { computeAndroidApkBuildIdentity } from "./android/AndroidVerifierPlugin.ts";
 import { ANDROID_VERIFIER_MANIFEST, ANDROID_VERIFIER_PLUGIN_NAME } from "./android/manifest.ts";
 import { makeFakeIosAccountProvider } from "./ios/IosAccountProvider.ts";
@@ -2596,6 +2601,78 @@ it.effect(
         ".: npx --no expo prebuild --platform android --no-install",
         `android: ./gradlew assembleDebug -PreactNativeArchitectures=${(yield* HostProcess.Architecture) === "x64" ? "x86_64" : "arm64-v8a"}`,
       ]);
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "reuses its own build of the same head and settings, and only while the copy is unchanged",
+  () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const cache = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-cache-"));
+      const builds = NodePath.join(cache, "builds.log");
+      const repo = mobileRepo({
+        "build.mjs": `${writeApk}fs.appendFileSync(process.env.BUILDS_LOG, "built\\n");\n`,
+      });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const dir of [cache, repo.dir]) NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+      );
+      const reuse = makeMobileBuildReuse();
+      const build = (buildEnv: Record<string, string>) =>
+        buildMobileAtHead(
+          makeValidWebInput({
+            headRevision: TrimmedNonEmptyString.make(repo.head),
+            repoPath: TrimmedNonEmptyString.make(repo.dir),
+            preset: {
+              schemaVersion: 1,
+              presetId: TrimmedNonEmptyString.make("fixture-android"),
+              platform: "android",
+              buildCommand: TrimmedNonEmptyString.make("node build.mjs"),
+              buildEnv: { BUILDS_LOG: builds, ...buildEnv },
+              packageName: TrimmedNonEmptyString.make("com.example.mobileapp"),
+              appLinkSchemes: [],
+              accountProvider: { mode: "none" },
+              login: { mode: "none" },
+            },
+          }),
+          "android",
+          undefined,
+          cache,
+          { reuse },
+        ).pipe(
+          Effect.filterOrElse(
+            (built): built is Exclude<typeof built, { readonly detail: string }> =>
+              "freshBuild" in built,
+            (built) => Effect.die(new Error("detail" in built ? built.detail : "no build")),
+          ),
+        );
+      const timesBuilt = () => NodeFS.readFileSync(builds, "utf8").split("\n").length - 1;
+
+      const first = yield* build({});
+      assert.isUndefined(first.freshBuild.recipe?.reusedBuild);
+      const second = yield* build({});
+      assert.strictEqual(timesBuilt(), 1);
+      assert.match(second.freshBuild.recipe?.reusedBuild?.key ?? "", /^[a-f0-9]{16}$/);
+      assert.deepStrictEqual(second.freshBuild.recipe?.steps, [".: node build.mjs"]);
+      assert.include(second.log, "This head was not rebuilt");
+      assert.deepStrictEqual(
+        NodeFS.readFileSync(second.freshBuild.artifactPath),
+        NodeFS.readFileSync(first.freshBuild.artifactPath),
+      );
+
+      // Other build settings make another app, so they build again.
+      assert.isUndefined((yield* build({ APP_VARIANT: "beta" })).freshBuild.recipe?.reusedBuild);
+      assert.strictEqual(timesBuilt(), 2);
+      yield* build({ APP_VARIANT: "beta" });
+      assert.strictEqual(timesBuilt(), 2);
+
+      // A kept copy changed since the verifier made it is not its build any more.
+      const [kept] = NodeFS.globSync("*/builds/android", { cwd: cache });
+      NodeFS.appendFileSync(NodePath.join(cache, kept ?? "missing"), "changed");
+      assert.isUndefined((yield* build({ APP_VARIANT: "beta" })).freshBuild.recipe?.reusedBuild);
+      assert.strictEqual(timesBuilt(), 3);
     }).pipe(Effect.scoped),
 );
 
