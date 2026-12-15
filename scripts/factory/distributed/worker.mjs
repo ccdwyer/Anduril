@@ -794,9 +794,9 @@ export async function requireGit(env = environment(NodeOS.tmpdir())) {
 }
 const notReady = {
   no_routes:
-    "This server has no remote check for this project yet. In Connections → Workers, open Prepare coordinator settings, add the entry to T3CODE_FACTORY_REMOTE_CHECKS on the server and restart it.",
+    "This server has no remote check for this project yet. In Connections → Workers, open Prepare coordinator settings, add the entry to ANDURIL_FACTORY_REMOTE_CHECKS on the server and restart it.",
   invalid_routes:
-    "The server’s T3CODE_FACTORY_REMOTE_CHECKS setting is invalid. Correct it and restart the server.",
+    "The server’s ANDURIL_FACTORY_REMOTE_CHECKS setting is invalid. Correct it and restart the server.",
   not_registered:
     "This project’s check is not registered yet. Register it in Connections → Workers.",
   missing_capability:

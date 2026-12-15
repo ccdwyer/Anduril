@@ -3,7 +3,7 @@
 # Source it from bash (not zsh); every function takes the disposable T3 home first.
 # FACTORY_EXTRA_ENV adds NAME=value words to the server environment (dummy values only).
 # Nothing here reads or writes ~/.t3. Servers start under `env -i`, so no
-# T3CODE_HOME, thread id or parent-agent variable leaks in from the caller.
+# ANDURIL_HOME, thread id or parent-agent variable leaks in from the caller.
 
 FACTORY_REPO="${FACTORY_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../.." && pwd)}"
 FACTORY_BIN="$FACTORY_REPO/apps/server/dist/bin.mjs"
@@ -12,7 +12,7 @@ FACTORY_PATH="${FACTORY_PATH:-$HOME/.local/bin:$(dirname "$(command -v node)"):/
 t3_env() {
   local home="$1"; shift
   env -i HOME="$HOME" USER="$USER" LANG="${LANG:-en_US.UTF-8}" PATH="$FACTORY_PATH" \
-    DO_NOT_TRACK=1 T3CODE_HOME="$home" ${FACTORY_EXTRA_ENV:-} "$@"
+    DO_NOT_TRACK=1 ANDURIL_HOME="$home" ${FACTORY_EXTRA_ENV:-} "$@"
 }
 
 t3() {
