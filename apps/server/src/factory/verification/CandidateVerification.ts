@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { FactoryCoordinator } from "../FactoryCoordinator.ts";
 import { LeasePort } from "../fleet/leases/LeasePort.ts";
@@ -33,6 +34,52 @@ const BUILD_FAILURE_CAUSES = new Set<string>([
   "build_failed",
   "timeout",
 ]);
+
+/** A mobile build plus judging: an Android Release build takes about ten minutes. */
+export const DEFAULT_MOBILE_VERIFICATION_BUDGET_MS = 20 * 60_000;
+const MAX_VERIFICATION_BUDGET_MS = 2 * 60 * 60_000;
+// The lease is renewed well inside its TTL, so a slow renewal never lets another worker in.
+const LEASE_RENEW_INTERVAL_MS = MAX_LEASE_TTL_MS / 5;
+
+const decodeBudgetConfig = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      platform: Schema.optional(Schema.Unknown),
+      verificationBudgetMs: Schema.optional(Schema.Unknown),
+    }),
+  ),
+);
+
+/**
+ * How long one verification of the project may take: the longest budget of its enabled mobile
+ * presets, or one lease TTL when it has none.
+ */
+export const verificationBudgetMs = Effect.fn("CandidateVerification.verificationBudgetMs")(
+  function* (projectId: string) {
+    const sql = yield* SqlClient.SqlClient;
+    const [installed] = yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table'
+      AND name = 'factory_plugin_project_bindings'`;
+    let budget = MAX_LEASE_TTL_MS - 5000;
+    if (!installed) return budget;
+    const bindings = yield* sql<{ configJson: string }>`
+      SELECT b.config_json AS configJson
+      FROM factory_plugin_project_bindings b JOIN factory_plugins p ON p.name = b.plugin_name
+      WHERE b.project_id = ${projectId} AND p.kind = 'verifier'
+        AND b.enabled = 1 AND b.requires_review = 0`;
+    for (const { configJson } of bindings) {
+      const config = yield* decodeBudgetConfig(configJson).pipe(Effect.orElseSucceed(() => null));
+      if (config?.platform !== "ios" && config?.platform !== "android") continue;
+      const own = config.verificationBudgetMs;
+      budget = Math.max(
+        budget,
+        typeof own === "number" && Number.isInteger(own) && own > 0
+          ? Math.min(own, MAX_VERIFICATION_BUDGET_MS)
+          : DEFAULT_MOBILE_VERIFICATION_BUDGET_MS,
+      );
+    }
+    return budget;
+  },
+);
 
 export const trackCandidateVerdicts = Effect.fn("CandidateVerification.trackCandidateVerdicts")(
   function* (requestId: FactoryRequestId, runId: FactoryRunId, attemptId: FactoryAttemptId) {
@@ -152,22 +199,41 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
       if (!(yield* leases.verifyActiveFence(lease)).valid) return yield* lostLease;
       if ((yield* readInstalledControlMode(sql)) === "freeze")
         return yield* finish("pending", null);
-      const outcome = yield* pipeline
-        .runVerificationForAttempt({
-          projectId,
-          requestId,
-          runId,
-          stepId,
-          attemptId,
-          intentRevision,
-          candidateId: candidate.candidateId,
-          verificationFence: lease.fenceToken,
-        })
-        .pipe(Effect.timeoutOption(MAX_LEASE_TTL_MS - 5000));
+      const budgetMs = yield* verificationBudgetMs(projectId);
+      // The lease keeps its short TTL and is renewed while the run works, so a crashed worker's
+      // claim still frees within one TTL. A renewal that fails stops the run.
+      const keepLease = Effect.sleep(LEASE_RENEW_INTERVAL_MS).pipe(
+        Effect.andThen(() =>
+          leases.renew({
+            leaseId: lease.leaseId,
+            workerId: lease.workerId,
+            fenceToken: lease.fenceToken,
+            extendTtlMs: MAX_LEASE_TTL_MS,
+          }),
+        ),
+        Effect.forever,
+        Effect.orElseSucceed(() => "lost" as const),
+      );
+      const outcome = yield* Effect.raceFirst(
+        pipeline
+          .runVerificationForAttempt({
+            projectId,
+            requestId,
+            runId,
+            stepId,
+            attemptId,
+            intentRevision,
+            candidateId: candidate.candidateId,
+            verificationFence: lease.fenceToken,
+          })
+          .pipe(Effect.timeoutOption(budgetMs)),
+        keepLease,
+      );
+      if (outcome === "lost") return yield* lostLease;
       if (Option.isNone(outcome))
         return yield* finish(
           "blocked",
-          "Verification timed out. Check the build and worker logs before retrying.",
+          `Verification took longer than its ${Math.round(budgetMs / 60_000)} minute budget, so it was stopped. Check the build log attached to the verdicts, or raise verificationBudgetMs in the mobile preset if the build needs longer.`,
         );
       return yield* sql.withTransaction(
         Effect.gen(function* () {
