@@ -259,21 +259,28 @@ export const screenGate = (
     ? shown.visible.includes(assertion.present)
     : showsLabel(shown.visible, assertion.present);
   const seen = topTexts(shown.texts);
-  if (assertion.screen !== undefined) {
-    const name = assertion.screen;
+  const kind = present ? undefined : interstitialKind(shown.texts);
+  const name = assertion.screen;
+  const interstitial =
+    kind &&
+    `The app showed ${kind} (${seen}), not ${name === undefined ? "the screen under test" : `the ${name} screen`}, so "${assertion.present}" was not checked. A preset setup step can dismiss it, or a launch URL or account can point the app where it does not appear.`;
+  if (name !== undefined) {
     const marker = Object.entries(context.screens ?? {}).find(
       ([key]) => key.toLowerCase().replace(/ (?:screen|page)$/, "") === name,
     )?.[1];
     if (marker !== undefined) {
       if (!showsMarker(marker, shown.visible, shown.ids))
-        return `The ${name} screen was not reached; the app showed: ${seen}. So the criterion was not checked.`;
+        return (
+          interstitial ||
+          `The ${name} screen was not reached; the app showed: ${seen}. So the criterion was not checked.`
+        );
     } else if (!present)
-      return `The ${name} screen could not be confirmed, and "${assertion.present}" was not visible, so the criterion was not checked; the app showed: ${seen}. Add a "${name}" entry to the preset's screens so the verifier can tell that screen apart.`;
+      return (
+        interstitial ||
+        `The ${name} screen could not be confirmed, and "${assertion.present}" was not visible, so the criterion was not checked; the app showed: ${seen}. Add a "${name}" entry to the preset's screens so the verifier can tell that screen apart.`
+      );
   }
-  const kind = present ? undefined : interstitialKind(shown.texts);
-  return kind === undefined
-    ? undefined
-    : `The app showed ${kind} (${seen}), not the screen under test, so "${assertion.present}" was not checked. A preset setup step can dismiss it, or a launch URL or account can point the app where it does not appear.`;
+  return interstitial || undefined;
 };
 
 interface Mark {
