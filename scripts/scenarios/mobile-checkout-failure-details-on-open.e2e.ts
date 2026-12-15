@@ -18,7 +18,7 @@ test(
     await screen.getByText("failed-checkout", { exact: false }).first().waitFor({
       timeout: 240_000,
     });
-    const primary = makeState(MOBILE_T3_HOME, { T3CODE_PORT: String(MOBILE.serverPort) });
+    const primary = makeState(MOBILE_T3_HOME, { ANDURIL_PORT: String(MOBILE.serverPort) });
     await runPromise(
       primary.cli(
         [
