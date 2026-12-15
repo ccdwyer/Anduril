@@ -191,7 +191,7 @@ export function VerifyHeadForm({
       setProblem(gt`Enter a branch, commit or pull request and at least one criterion.`);
       return;
     }
-    commandId.current ??= `verify-head:${randomUUID()}`;
+    if (commandId.current === null) commandId.current = `verify-head:${randomUUID()}`;
     setBusy(true);
     setProblem(null);
     const answer = await start({
