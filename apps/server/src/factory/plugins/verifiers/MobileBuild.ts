@@ -1,7 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Finds the host's lsof once, at load, to read who holds WebDriverAgent's port.
 import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 import * as Schema from "effect/Schema";
+import { parse as parseYaml } from "yaml";
 
 /**
  * What made a build: the preset's command, each lockfile restore run before it (as
@@ -11,6 +13,9 @@ import * as Schema from "effect/Schema";
 export const MobileBuildRecipe = Schema.Struct({
   command: Schema.String,
   restore: Schema.optional(Schema.Array(Schema.String)),
+  /** Each build step as "<folder>: <command>", in the order it ran. */
+  steps: Schema.optional(Schema.Array(Schema.String)),
+  buildEnv: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   files: Schema.Array(Schema.Struct({ path: Schema.String, blob: Schema.String })),
   truncated: Schema.optional(Schema.Boolean),
 });
@@ -80,7 +85,9 @@ export const androidSdkFolder = (
 };
 
 const BUILD_OUTPUT_TAIL_LINES = 200;
-const BUILD_LOG_MAX_BYTES = 48 * 1024 * 1024;
+const BUILD_LOG_MAX_BYTES = 16 * 1024 * 1024;
+/** A step that writes more than this is stopped: real builds write a few MiB. */
+export const BUILD_OUTPUT_STOP_BYTES = 256 * 1024 * 1024;
 
 /**
  * Keeps everything a build wrote to stdout and stderr, in the order it came. Past `maxBytes` it
@@ -250,4 +257,254 @@ export const buildFailureCause = (
   return /^\[!\] /m.test(log) && !/The following build commands failed:/.test(log)
     ? "pods_failed"
     : "build_failed";
+};
+
+/** The bound secret a preset's private registry reads its token from. */
+export const REGISTRY_TOKEN_SECRET = "REGISTRY_TOKEN";
+
+/** Manifest configSchema for the build fields both mobile presets share. */
+export const MOBILE_BUILD_CONFIG_PROPERTIES = {
+  buildCommand: { type: "string", minLength: 1 },
+  buildRecipe: {
+    type: "object",
+    additionalProperties: false,
+    required: ["kind"],
+    properties: { kind: { const: "expo" }, configuration: { enum: ["Release", "Debug"] } },
+  },
+  buildEnv: { type: "object", additionalProperties: { type: "string" } },
+  privateRegistry: {
+    type: "object",
+    additionalProperties: false,
+    required: ["url"],
+    properties: { url: { type: "string", minLength: 1 }, scope: { type: "string", minLength: 1 } },
+  },
+  verificationBudgetMs: { type: "integer", minimum: 1 },
+} as const;
+
+/** The programs a mobile build step may start. Each step is run directly, never by a shell. */
+export const MOBILE_BUILD_BINARIES: ReadonlySet<string> = new Set([
+  "./gradlew",
+  "gradle",
+  "xcodebuild",
+  "pod",
+  "npx",
+  "expo",
+  "eas",
+  "node",
+  "npm",
+  "pnpm",
+  "yarn",
+  "bun",
+]);
+const STEP_SHELL_META = /[\0;&|`$<>()\\\n\r]/;
+const INSTALLS =
+  /^(?:npm (?:ci|i|install|add)|pnpm (?:i|install|add)|yarn(?: install| add)?|bun (?:i|install|add)|npx (?:--?\S+ )*expo install)(?:\s|$)/;
+
+/**
+ * A preset's build command as argv steps: one command, or several joined by `&&`, each started
+ * directly with no shell. The verifier restores the lockfile itself, so an install step is refused.
+ */
+export const parseMobileBuildCommand = (
+  command: string,
+): { readonly steps: ReadonlyArray<ReadonlyArray<string>> } | { readonly refusal: string } => {
+  const steps: Array<ReadonlyArray<string>> = [];
+  for (const part of command.trim().split(/\s+&&\s+/)) {
+    const argv = part.trim().split(/\s+/).filter(Boolean);
+    if (STEP_SHELL_META.test(part) || !MOBILE_BUILD_BINARIES.has(argv[0] ?? ""))
+      return {
+        refusal: `"${command}" is not a supported build command. Use one command, or several joined by &&, with no other shell operators, each starting with one of ${[...MOBILE_BUILD_BINARIES].join(", ")}.`,
+      };
+    if (INSTALLS.test(argv.join(" ")))
+      return {
+        refusal: `"${part.trim()}" installs dependencies, which the verifier does itself from the committed lockfile before the build. Remove it from the build command.`,
+      };
+    steps.push(argv);
+  }
+  return { steps };
+};
+
+const isInside = (root: string, path: string) => {
+  const relative = NodePath.relative(root, path);
+  return relative === "" || (!relative.startsWith("..") && !NodePath.isAbsolute(relative));
+};
+
+/**
+ * The first argument of a build step that names a file outside the checkout: by an absolute
+ * path, by `..`, or through a committed symlink. A folder outside, such as DerivedData, is allowed.
+ */
+export const fileOutsideCheckout = (
+  argv: ReadonlyArray<string>,
+  cwd: string,
+  root: string,
+): string | undefined => {
+  let realRoot = root;
+  try {
+    realRoot = NodeFS.realpathSync(root);
+  } catch {}
+  for (const arg of argv) {
+    for (const value of arg.includes("=") ? [arg, arg.slice(arg.indexOf("=") + 1)] : [arg]) {
+      if (value === "" || value.startsWith("-")) continue;
+      const path = NodePath.resolve(cwd, value);
+      let real: string;
+      try {
+        if (!NodeFS.statSync(path).isFile()) continue;
+        real = NodeFS.realpathSync(path);
+      } catch {
+        continue;
+      }
+      if (!isInside(root, path) || !isInside(realRoot, real)) return value;
+    }
+  }
+  return undefined;
+};
+
+const stringList = (value: unknown): ReadonlyArray<string> =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+const record = (value: unknown): Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+
+/** pnpm-workspace.yaml's settings, or nothing when it is missing or does not parse. */
+export const parsePnpmWorkspace = (text: string | undefined): unknown => {
+  if (text === undefined) return undefined;
+  try {
+    return parseYaml(text) as unknown;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The dependencies a pnpm repository lets run their install scripts: `onlyBuiltDependencies`
+ * and `allowBuilds: { name: true }`, from package.json's `pnpm` field or pnpm-workspace.yaml,
+ * less `neverBuiltDependencies` and `allowBuilds: { name: false }`.
+ */
+export const pnpmAllowedBuilds = (
+  packageJson: unknown,
+  workspace: unknown,
+): ReadonlyArray<string> => {
+  const sources = [record(record(packageJson).pnpm), record(workspace)];
+  const allowed = new Set<string>();
+  const denied = new Set<string>();
+  for (const source of sources) {
+    for (const name of stringList(source.onlyBuiltDependencies)) allowed.add(name);
+    for (const name of stringList(source.neverBuiltDependencies)) denied.add(name);
+    for (const [name, allow] of Object.entries(record(source.allowBuilds))) {
+      if (allow === true) allowed.add(name);
+      if (allow === false) denied.add(name);
+    }
+  }
+  return [...allowed].filter((name) => !denied.has(name) && /^(?:@[\w.-]+\/)?[\w.-]+$/.test(name));
+};
+
+// The verifier owns these: a preset setting them could move the build's home, tools or caches,
+// or load code from outside the checkout into every step.
+const RESERVED_BUILD_ENV = new Set([
+  "PATH",
+  "HOME",
+  "TMPDIR",
+  "TZ",
+  "CI",
+  "LANG",
+  "LC_ALL",
+  "SHELL",
+  "ENV",
+  "BASH_ENV",
+  "JAVA_HOME",
+  "JAVA_TOOL_OPTIONS",
+  "_JAVA_OPTIONS",
+  "JDK_JAVA_OPTIONS",
+  "GRADLE_OPTS",
+  "GRADLE_USER_HOME",
+  "DEVELOPER_DIR",
+  "ANDROID_HOME",
+  "ANDROID_SDK_ROOT",
+  "CP_HOME_DIR",
+  "CP_CACHE_DIR",
+  "VP_HOME",
+  "NODE_OPTIONS",
+  "NODE_PATH",
+  "NODE_BINARY",
+  "RUBYOPT",
+  "RUBYLIB",
+  "PYTHONPATH",
+  "PYTHONSTARTUP",
+  "PERL5OPT",
+]);
+const RESERVED_BUILD_ENV_PREFIX = /^(?:DYLD_|LD_|GIT_|NPM_CONFIG_|PNPM_|YARN_|BUN_|COREPACK_)/;
+
+/** Names in a preset's `buildEnv` the verifier will not pass, because it owns them. */
+export const reservedBuildEnvNames = (env: Readonly<Record<string, string>>) =>
+  Object.keys(env).filter(
+    (name) => RESERVED_BUILD_ENV.has(name) || RESERVED_BUILD_ENV_PREFIX.test(name),
+  );
+
+/** The user npmrc that lets the restore read a private registry. */
+export const privateRegistryNpmrc = (url: string, scope: string | undefined, token: string) => {
+  const parsed = URL.parse(url);
+  if (!parsed || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) return null;
+  const base = `${parsed.host}${parsed.pathname.replace(/\/*$/, "/")}`;
+  const registry = `${parsed.protocol}//${base}`;
+  return [
+    scope
+      ? `${scope.startsWith("@") ? scope : `@${scope}`}:registry=${registry}`
+      : `registry=${registry}`,
+    `//${base}:_authToken=${token}`,
+    "",
+  ].join("\n");
+};
+
+/** Gradle's ABI for this host, so an emulator build compiles native code once. */
+export const hostAndroidAbi = (arch: string) => (arch === "x64" ? "x86_64" : "arm64-v8a");
+/** Xcode's simulator architecture for this host. */
+export const hostSimulatorArch = (arch: string) => (arch === "x64" ? "x86_64" : "arm64");
+
+/** The Expo recipe's commands for one platform, run in the app's folder or its native folder. */
+export const expoRecipeCommands = {
+  prebuild: (platform: "ios" | "android") => [
+    "npx",
+    "--no",
+    "expo",
+    "prebuild",
+    "--platform",
+    platform,
+    "--no-install",
+  ],
+  pods: () => ["pod", "install"],
+  xcodebuild: (input: {
+    readonly workspace: string;
+    readonly scheme: string;
+    readonly configuration: "Release" | "Debug";
+    readonly arch: string;
+    readonly packageCache?: string;
+  }) => [
+    "xcodebuild",
+    "-workspace",
+    input.workspace,
+    "-scheme",
+    input.scheme,
+    "-configuration",
+    input.configuration,
+    "-sdk",
+    "iphonesimulator",
+    "-destination",
+    "generic/platform=iOS Simulator",
+    "-derivedDataPath",
+    "build",
+    ...(input.packageCache ? ["-packageCachePath", input.packageCache] : []),
+    `ARCHS=${input.arch}`,
+    "ONLY_ACTIVE_ARCH=YES",
+    "CODE_SIGNING_ALLOWED=NO",
+    "build",
+  ],
+  gradle: (configuration: "Release" | "Debug", abi: string) => [
+    "./gradlew",
+    `assemble${configuration}`,
+    `-PreactNativeArchitectures=${abi}`,
+  ],
+  appPath: (scheme: string, configuration: "Release" | "Debug") =>
+    `ios/build/Build/Products/${configuration}-iphonesimulator/${scheme}.app`,
+  apkPath: (configuration: "Release" | "Debug") =>
+    `android/app/build/outputs/apk/${configuration.toLowerCase()}/app-${configuration.toLowerCase()}.apk`,
 };

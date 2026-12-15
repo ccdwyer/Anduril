@@ -53,6 +53,7 @@ import { binaryManifest, testApk, zipArchive } from "./apkFixture.ts";
 import { parseUiAutomatorDump } from "./AndroidUiDump.ts";
 import * as AndroidVerifierPlugin from "./AndroidVerifierPlugin.ts";
 import { ANDROID_VERIFIER_MANIFEST } from "./manifest.ts";
+import { REGISTRY_TOKEN_SECRET } from "../MobileBuild.ts";
 
 const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 
@@ -118,14 +119,15 @@ const makeCriterion = (
 describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
   it("exposes ANDROID_VERIFIER_MANIFEST with android.emulator and evidence.write capabilities", () => {
     assert.strictEqual(ANDROID_VERIFIER_MANIFEST.name, "factory.verifier.android");
-    assert.strictEqual(ANDROID_VERIFIER_MANIFEST.version, "1.1.0");
+    assert.strictEqual(ANDROID_VERIFIER_MANIFEST.version, "1.2.0");
     assert.property(ANDROID_VERIFIER_MANIFEST.configSchema.properties ?? {}, "sourcePaths");
     assert.strictEqual(ANDROID_VERIFIER_MANIFEST.kind, "verifier");
     assert.deepStrictEqual(
       [...ANDROID_VERIFIER_MANIFEST.capabilities],
       ["android.emulator", "evidence.write"],
     );
-    assert.deepStrictEqual([...ANDROID_VERIFIER_MANIFEST.secretNames], []);
+    // Only a private registry's read token; never an EAS or publication credential.
+    assert.deepStrictEqual([...ANDROID_VERIFIER_MANIFEST.secretNames], [REGISTRY_TOKEN_SECRET]);
   });
 
   it("reads the package from the built APK's manifest and never from the preset (MB-5)", () => {

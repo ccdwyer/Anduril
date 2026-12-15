@@ -1,10 +1,15 @@
 import { TrimmedNonEmptyString, type PluginManifest } from "@t3tools/contracts";
 
-import { BUILD_PATH_PATTERN, RELATIVE_PATH_PATTERN } from "../MobileBuild.ts";
+import {
+  BUILD_PATH_PATTERN,
+  MOBILE_BUILD_CONFIG_PROPERTIES,
+  REGISTRY_TOKEN_SECRET,
+  RELATIVE_PATH_PATTERN,
+} from "../MobileBuild.ts";
 import { MOBILE_SCREEN_CONFIG_PROPERTIES } from "../VerifierAssertions.ts";
 
 export const ANDROID_VERIFIER_PLUGIN_NAME = TrimmedNonEmptyString.make("factory.verifier.android");
-export const ANDROID_VERIFIER_PLUGIN_VERSION = TrimmedNonEmptyString.make("1.1.0");
+export const ANDROID_VERIFIER_PLUGIN_VERSION = TrimmedNonEmptyString.make("1.2.0");
 
 /**
  * Milestone E (`E-4`) plugin manifest for the independent Android Emulator verifier.
@@ -20,7 +25,7 @@ export const ANDROID_VERIFIER_MANIFEST: PluginManifest = {
     TrimmedNonEmptyString.make("android.emulator"),
     TrimmedNonEmptyString.make("evidence.write"),
   ],
-  secretNames: [],
+  secretNames: [TrimmedNonEmptyString.make(REGISTRY_TOKEN_SECRET)],
   configSchema: {
     type: "object",
     additionalProperties: false,
@@ -28,7 +33,6 @@ export const ANDROID_VERIFIER_MANIFEST: PluginManifest = {
       "schemaVersion",
       "presetId",
       "platform",
-      "buildCommand",
       "packageName",
       "appLinkSchemes",
       "accountProvider",
@@ -39,7 +43,8 @@ export const ANDROID_VERIFIER_MANIFEST: PluginManifest = {
       presetId: { type: "string", minLength: 1 },
       platform: { const: "android" },
       description: { type: "string" },
-      buildCommand: { type: "string", minLength: 1 },
+      // Exactly one of buildCommand and buildRecipe; the build refuses a preset with both or neither.
+      ...MOBILE_BUILD_CONFIG_PROPERTIES,
       packageName: {
         type: "string",
         minLength: 3,
