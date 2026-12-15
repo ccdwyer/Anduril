@@ -2597,10 +2597,15 @@ it.effect(
         built.freshBuild.artifactPath,
         /android\/app\/build\/outputs\/apk\/debug\/app-debug\.apk$/,
       );
-      assert.deepStrictEqual(built.freshBuild.recipe?.steps, [
-        ".: npx --no expo prebuild --platform android --no-install",
-        `android: ./gradlew assembleDebug -PreactNativeArchitectures=${(yield* HostProcess.Architecture) === "x64" ? "x86_64" : "arm64-v8a"}`,
-      ]);
+      const [prebuild, gradle] = built.freshBuild.recipe?.steps ?? [];
+      assert.strictEqual(prebuild, ".: npx --no expo prebuild --platform android --no-install");
+      const abi = (yield* HostProcess.Architecture) === "x64" ? "x86_64" : "arm64-v8a";
+      assert.match(
+        gradle ?? "",
+        new RegExp(
+          `^android: \\./gradlew assembleDebug -PreactNativeArchitectures=${abi} -PreactNativeDevServerPort=1 -I \\S+/anduril-debug-bundle\\.gradle$`,
+        ),
+      );
     }).pipe(Effect.scoped),
 );
 
