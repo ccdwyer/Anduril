@@ -1,7 +1,7 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Temporary stateDir verification for signing secret persistence.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Temporary stateDir verification for signing secret persistence.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves signing key path under temp stateDir.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves signing key path under temp stateDir.
 import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";

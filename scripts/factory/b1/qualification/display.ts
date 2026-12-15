@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - The R3 display client drives a browser from the host.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- The R3 display client drives a browser from the host.
 /**
  * B1-20 R3 (Fable, 16:59 UTC): the real panel in headless Chromium, signed in by a test pairing
  * link. A paint is the animation frame after `data-factory-rendered-seq` rises, on the page's clock,

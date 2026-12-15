@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Constant-time HMAC verification for Bugsnag-Integrity webhook signatures.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Constant-time HMAC verification for Bugsnag-Integrity webhook signatures.
 import * as NodeCrypto from "node:crypto";
 
 import {

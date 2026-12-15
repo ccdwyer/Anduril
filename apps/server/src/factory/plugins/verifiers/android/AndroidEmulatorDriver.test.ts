@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Reads recorded device output fixtures.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Reads recorded device output fixtures.
 import * as NodeFS from "node:fs";
 
 import { assert, describe, it } from "@effect/vitest";

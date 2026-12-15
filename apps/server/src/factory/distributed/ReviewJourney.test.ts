@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Disposable Git checkout, pinned fixture executable and standalone worker process.
+// oxlint-disable effecttsgo/node-builtin-import -- Disposable Git checkout, pinned fixture executable and standalone worker process.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

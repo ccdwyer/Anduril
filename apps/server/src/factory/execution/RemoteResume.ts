@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reconstruct the dispatch and job keys before considering replay.
+// oxlint-disable effecttsgo/node-builtin-import -- Reconstruct the dispatch and job keys before considering replay.
 import * as NodeCrypto from "node:crypto";
 import {
   FactoryRequestId,

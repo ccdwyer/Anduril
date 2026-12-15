@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 content & lockfile hashing plus temp patch UUIDs.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 content & lockfile hashing plus temp patch UUIDs.
 import * as NodeCrypto from "node:crypto";
 
 import type { CheckpointManifest } from "@t3tools/contracts";

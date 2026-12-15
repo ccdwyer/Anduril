@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Runs configurable adb / emulator / agent-device commands for local Android Emulator verification.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Runs configurable adb / emulator / agent-device commands for local Android Emulator verification.
 import * as NodeChildProcess from "node:child_process";
 
 import type {

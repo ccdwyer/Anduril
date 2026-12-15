@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off processEnvInEffect:off -- Test creates executable temp scripts and sets a test secret env var to verify scrubbing.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/process-env-in-effect -- Test creates executable temp scripts and sets a test secret env var to verify scrubbing.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

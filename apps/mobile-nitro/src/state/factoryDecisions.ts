@@ -1,4 +1,3 @@
-// @effect-diagnostics globalTimers:off - The retry backoff runs outside an Effect runtime.
 import {
   createFactoryDecisionOutbox,
   type QueuedFactoryDecision,

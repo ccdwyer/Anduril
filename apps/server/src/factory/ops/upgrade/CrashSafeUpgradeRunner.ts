@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Pre-upgrade VACUUM INTO checkpointing, atomic sidecar journal, and SQLite recovery.
+// oxlint-disable effecttsgo/node-builtin-import -- Pre-upgrade VACUUM INTO checkpointing, atomic sidecar journal, and SQLite recovery.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

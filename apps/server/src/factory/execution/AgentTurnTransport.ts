@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Deterministic turn ids use Node's crypto.randomUUID.
+// oxlint-disable effecttsgo/node-builtin-import -- Deterministic turn ids use Node's crypto.randomUUID.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -751,7 +751,19 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
                     });
                   }),
                 );
-              const match = matchingTurn(sent.projection.runs, messageId, threadId, pin);
+              const sentRuns = yield* threads
+                .getProjectThreadRecords({ projectId, threadId }, ["runs"])
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ProviderMeteredDispatcher.AgentTurnTransportError({
+                        reason: "provider_error",
+                        message: `Failed reading agent thread ${threadId} after continuing it: ${String(cause)}`,
+                        threadId,
+                      }),
+                  ),
+                );
+              const match = matchingTurn(sentRuns.runs, messageId, threadId, pin);
               if (!match || match.id !== sent.run.id) return yield* conflictingReceipt();
               runId = match.id;
             } else {

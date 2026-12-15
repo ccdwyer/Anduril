@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 digests in tests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 digests in tests.
 import * as NodeCrypto from "node:crypto";
 import * as NodeZlib from "node:zlib";
 

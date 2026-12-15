@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Constant-time HMAC-SHA256 verification via node:crypto.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Constant-time HMAC-SHA256 verification via node:crypto.
 import * as NodeCrypto from "node:crypto";
 
 import type { IntakePluginDefinition, IntakeWebhookRequest } from "@t3tools/factory-intake-sdk";

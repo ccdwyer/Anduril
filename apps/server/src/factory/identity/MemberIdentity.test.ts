@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Independently verify the PKCE challenge sent to the disposable identity provider.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Independently verify the PKCE challenge sent to the disposable identity provider.
 import * as NodeCrypto from "node:crypto";
 import { it, assert } from "@effect/vitest";
 import {

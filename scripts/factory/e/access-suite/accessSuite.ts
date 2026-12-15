@@ -1,8 +1,8 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Generates deterministic SHA-256 fingerprints and auth tokens for boundary probes.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Generates deterministic SHA-256 fingerprints and auth tokens for boundary probes.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Runs real loopback HTTP boundary server for server-side project/role isolation verification.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Runs real loopback HTTP boundary server for server-side project/role isolation verification.
 import * as NodeHttp from "node:http";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves direct CLI execution cleanly.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves direct CLI execution cleanly.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 

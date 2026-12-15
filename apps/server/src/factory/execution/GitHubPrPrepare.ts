@@ -314,6 +314,9 @@ export const makePreparePr = (
         new GitHubPrTransportError({ reason: "ambiguous_readback", message }),
       );
     const { prHost, matchesTarget } = yield* resolveRepository(input.repo).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Failed to resolve the configured GitHub host", { cause }),
+      ),
       Effect.mapError(
         () =>
           new GitHubPrDeliveryError({

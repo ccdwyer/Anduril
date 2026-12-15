@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 hash for real artifact fixture in live CascadingDeleter test.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 hash for real artifact fixture in live CascadingDeleter test.
 import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

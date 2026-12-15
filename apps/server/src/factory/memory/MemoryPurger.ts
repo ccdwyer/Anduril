@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Generates unique purge audit identifiers and SHA-256 digests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Generates unique purge audit identifiers and SHA-256 digests.
 import * as NodeCrypto from "node:crypto";
 
 import {

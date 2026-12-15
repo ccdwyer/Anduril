@@ -1,6 +1,6 @@
 import type { FactoryMobileDeliveryStatus } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import { nativeBuildNumber, presentDeliveryStatus } from "./deliveryStatus.ts";
 
@@ -21,7 +21,7 @@ describe("delivery status", () => {
       state: "not_installed_yet",
       reason: "No receipt from the intended device yet.",
     };
-    expect(presentDeliveryStatus(status, mFallback)).toEqual({
+    expect(presentDeliveryStatus(status, mSource)).toEqual({
       tone: "waiting",
       headline: "Not installed on this phone yet",
       detail: "No receipt from the intended device yet.",
@@ -37,7 +37,7 @@ describe("delivery status", () => {
           reasonCode,
           receipt,
         },
-        mFallback,
+        mSource,
       );
     // The computer's sentence carries the detail; the code picks the headline and the next step.
     expect(wrong("other_native_build")).toEqual({
@@ -71,7 +71,7 @@ describe("delivery status", () => {
           reasonCode: "newer_code" as "other_revision",
           receipt,
         },
-        mFallback,
+        mSource,
       ),
     ).toEqual({
       tone: "problem",
@@ -82,10 +82,7 @@ describe("delivery status", () => {
 
   it("confirms an installed build and keeps the computer's reason beneath it", () => {
     expect(
-      presentDeliveryStatus(
-        { state: "installed", reason: "Revision matches.", receipt },
-        mFallback,
-      ),
+      presentDeliveryStatus({ state: "installed", reason: "Revision matches.", receipt }, mSource),
     ).toEqual({ tone: "done", headline: "Installed on this phone", detail: "Revision matches." });
   });
 });

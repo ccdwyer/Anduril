@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic SHA-256 hashes for web verification criteria.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 hashes for web verification criteria.
 import * as NodeCrypto from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";

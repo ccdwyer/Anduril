@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Join durable evidence/snapshot/vault paths under stateDir.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Join durable evidence/snapshot/vault paths under stateDir.
 import * as NodePath from "node:path";
 
 import { ProjectId } from "@t3tools/contracts";

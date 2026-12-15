@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Stages content-addressed web preview directories and durable readback indices on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Stages content-addressed web preview directories and durable readback indices on disk.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Issue 256-bit random invitation tokens, retaining only SHA-256 digests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Issue 256-bit random invitation tokens, retaining only SHA-256 digests.
 import * as NodeCrypto from "node:crypto";
 import {
   AuthOrchestrationOperateScope,

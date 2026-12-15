@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Temporary Git checkout, local executable and deterministic receipt hash.
+// oxlint-disable effecttsgo/node-builtin-import -- Temporary Git checkout, local executable and deterministic receipt hash.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

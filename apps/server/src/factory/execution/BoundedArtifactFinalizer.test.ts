@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test creates real scratch directories for artifact finalization checks.
+// oxlint-disable effecttsgo/node-builtin-import -- Test creates real scratch directories for artifact finalization checks.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

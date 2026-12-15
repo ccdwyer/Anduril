@@ -1,7 +1,7 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Uses temporary directories to verify real 0700 filesystem boundaries and teardown wipes.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Uses temporary directories to verify real 0700 filesystem boundaries and teardown wipes.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Joins test temp paths.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Joins test temp paths.
 import * as NodePath from "node:path";
 
 import {

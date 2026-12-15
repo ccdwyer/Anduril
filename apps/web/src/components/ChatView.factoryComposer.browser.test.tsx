@@ -36,11 +36,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 // The app-wide retry of unsent Sends gets no answer either, as with the composer's transport.
 vi.mock(import("~/factory/steering/steeringRpc"), () => ({
   sendSteering: (async () => ({ type: "unknown" })) as never,

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 content addressing & UUIDs.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 content addressing & UUIDs.
 import * as NodeCrypto from "node:crypto";
 
 import {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test creates real temporary git repositories and worktrees.
+// oxlint-disable effecttsgo/node-builtin-import -- Test creates real temporary git repositories and worktrees.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -157,18 +157,19 @@ describe("WorkspaceCleanup", () => {
       Effect.gen(function* () {
         const merged = yield* session(repo, "merged-req", "merged");
         const cancelled = yield* session(repo, "cancelled-req", "cancelled");
-        const untouched = [];
         // Verification, approval and the PR gate read the candidate's tree from this checkout.
-        for (const status of [
-          "running",
-          "waiting_approval",
-          "completed",
-          "pr_opened",
-          "pr_closed",
-          "failed",
-          "budget_exceeded",
-        ])
-          untouched.push(yield* session(repo, `${status}-req`, status));
+        const untouched = yield* Effect.forEach(
+          [
+            "running",
+            "waiting_approval",
+            "completed",
+            "pr_opened",
+            "pr_closed",
+            "failed",
+            "budget_exceeded",
+          ],
+          (status) => session(repo, `${status}-req`, status),
+        );
 
         yield* TestClock.adjust(graceMs - 1);
         assert.deepStrictEqual(yield* WorkspaceCleanup.sweep({ graceMs }), []);

@@ -6,11 +6,10 @@ import { CommandId, ThreadId, type EnvironmentId, type ProjectId } from "@t3tool
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import { useContext, useRef, useState } from "react";
 import { useMemberSettings } from "../org/memberSettings";
-import { m } from "../../i18n/messages";
 import { newMessageId, newThreadId, randomUUID } from "../../lib/utils";
 import {
   providerInstanceEntriesFor,
@@ -36,6 +35,7 @@ export function useSetupChat(
   threadId: ThreadId | null,
 ) {
   const gt = useGT();
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const project = useProject(scopeProjectRef(environmentId, projectId));
   const connected = useConnectedEnvironmentIds().includes(environmentId);

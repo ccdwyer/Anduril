@@ -80,6 +80,7 @@ export class VerifierLauncherError extends Schema.TaggedError<VerifierLauncherEr
       "frozen",
     ]),
     message: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {}
 
@@ -327,10 +328,11 @@ const make = Effect.gen(function* () {
 
       const registered = (yield* plugins.listPlugins({ kind: "verifier" }).pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new VerifierLauncherError({
               reason: "store",
               message: "Cannot check verifier registration.",
+              cause,
             }),
         ),
       )).find((candidate) => candidate.name === manifest.name);
@@ -476,11 +478,12 @@ const make = Effect.gen(function* () {
             })
             .pipe(
               Effect.mapError(
-                () =>
+                (cause) =>
                   new VerifierLauncherError({
                     reason: "store",
                     message:
                       "Failed to block the failed verifier attempt. Check verdict storage before retrying.",
+                    cause,
                   }),
               ),
             );

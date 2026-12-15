@@ -1,3 +1,4 @@
+import type { MessageResolver } from "../../i18n/messages";
 import { RegistryContext } from "@effect/atom-react";
 import {
   type DecisionConflictPair,
@@ -13,7 +14,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useContext, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
@@ -663,7 +664,7 @@ export function DecisionMemoryPanel(props: DecisionMemoryPanelProps) {
   );
 }
 
-function formatMemoryRpcFailure(cause: Cause.Cause<unknown>): string {
+function formatMemoryRpcFailure(cause: Cause.Cause<unknown>, resolve: MessageResolver): string {
   const squashed = Cause.squash(cause);
   if (squashed instanceof Error && squashed.message.trim().length > 0) {
     return squashed.message;
@@ -677,7 +678,7 @@ function formatMemoryRpcFailure(cause: Cause.Cause<unknown>): string {
   ) {
     return squashed.message;
   }
-  return formatEnvironmentQueryError(cause);
+  return formatEnvironmentQueryError(cause, resolve);
 }
 
 /**
@@ -685,6 +686,7 @@ function formatMemoryRpcFailure(cause: Cause.Cause<unknown>): string {
  */
 export function DecisionMemoryPanelConnected(props: DecisionMemoryPanelConnectedProps) {
   const gt = useGT();
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const { environmentId, projectId, actorRoles, query, onOpenThread } = props;
 
@@ -715,7 +717,7 @@ export function DecisionMemoryPanelConnected(props: DecisionMemoryPanelConnected
     });
     if (AsyncResult.isFailure(result)) {
       decisionsQuery.refresh();
-      throw new Error(formatMemoryRpcFailure(result.cause));
+      throw new Error(formatMemoryRpcFailure(result.cause, m));
     }
     if (!AsyncResult.isSuccess(result)) {
       throw new Error(gt`Retrieval status is unknown. Refresh before retrying.`);
@@ -734,7 +736,7 @@ export function DecisionMemoryPanelConnected(props: DecisionMemoryPanelConnected
     });
     if (AsyncResult.isFailure(result)) {
       decisionsQuery.refresh();
-      throw new Error(formatMemoryRpcFailure(result.cause));
+      throw new Error(formatMemoryRpcFailure(result.cause, m));
     }
     if (!AsyncResult.isSuccess(result)) {
       throw new Error(gt`Protection status is unknown. Refresh before retrying.`);
@@ -750,7 +752,7 @@ export function DecisionMemoryPanelConnected(props: DecisionMemoryPanelConnected
     });
     if (AsyncResult.isFailure(result)) {
       decisionsQuery.refresh();
-      throw new Error(formatMemoryRpcFailure(result.cause));
+      throw new Error(formatMemoryRpcFailure(result.cause, m));
     }
     if (!AsyncResult.isSuccess(result)) {
       throw new Error(gt`Purge status is unknown. Refresh before retrying.`);

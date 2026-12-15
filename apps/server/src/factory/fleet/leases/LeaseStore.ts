@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Random UUID generation for lease identifiers.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Random UUID generation for lease identifiers.
 import * as NodeCrypto from "node:crypto";
 
 import {

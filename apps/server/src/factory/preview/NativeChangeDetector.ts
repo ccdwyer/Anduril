@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Deterministic SHA-256 hashing and workspace native-input scanning.
+// oxlint-disable effecttsgo/node-builtin-import -- Deterministic SHA-256 hashing and workspace native-input scanning.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

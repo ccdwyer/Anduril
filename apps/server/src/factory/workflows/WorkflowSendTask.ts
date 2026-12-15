@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Collision-free UUIDs for durable detached task and edge identifiers across restarts.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Collision-free UUIDs for durable detached task and edge identifiers across restarts.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -246,6 +246,9 @@ const makeWith = Effect.fn("WorkflowSendTask.makeWith")(function* (
     `.pipe(Effect.mapError((cause) => storeError("Failed to read task reservation", cause)));
     if (!row) return;
     const input = yield* decodeInput(row.input_json).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Stored task input failed to decode", { cause }),
+      ),
       Effect.mapError(
         () =>
           new FactoryWorkflowCompError({

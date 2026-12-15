@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Consistent VACUUM INTO SQLite backup, blob archival, and SHA-256 manifest hashing.
+// oxlint-disable effecttsgo/node-builtin-import -- Consistent VACUUM INTO SQLite backup, blob archival, and SHA-256 manifest hashing.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

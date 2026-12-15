@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process for git with a fixed commit identity and date, and node:crypto for the branch name.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process for git with a fixed commit identity and date, and node:crypto for the branch name.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 

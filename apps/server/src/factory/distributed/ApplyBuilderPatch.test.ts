@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Isolated real Git fixtures without provider/network access.
+// oxlint-disable effecttsgo/node-builtin-import -- Isolated real Git fixtures without provider/network access.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

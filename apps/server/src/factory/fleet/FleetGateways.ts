@@ -237,30 +237,6 @@ export class C1WorkerHttpGateway extends Context.Service<
   }
 >()("t3/factory/fleet/FleetGateways/C1WorkerHttpGateway") {}
 
-const unimplementedFleet = (method: string) =>
-  Effect.fail(
-    new FactoryFleetError({
-      reason: "unimplemented",
-      message: `${method} is not wired yet (C1 Wave 0 stub).`,
-    }),
-  );
-
-const unimplementedRoles = (method: string) =>
-  Effect.fail(
-    new FactoryRolesError({
-      reason: "unimplemented",
-      message: `${method} is not wired yet (C1 Wave 0 stub).`,
-    }),
-  );
-
-const unimplementedCheckpoint = (method: string) =>
-  Effect.fail(
-    new FactoryCheckpointError({
-      reason: "unimplemented",
-      message: `${method} is not wired yet (C1 Wave 0 stub).`,
-    }),
-  );
-
 const unimplementedWorkerHttp = (route: string): Effect.Effect<C1WorkerHttpResult> =>
   Effect.succeed({
     _tag: "Error",
@@ -268,70 +244,6 @@ const unimplementedWorkerHttp = (route: string): Effect.Effect<C1WorkerHttpResul
     code: "unimplemented",
     message: `${route} is not wired yet (C1 Wave 0 stub).`,
   });
-
-/** Wave 0 stub layer; replaced in C1 Wave 2 with live Builder 1 + Builder 2 RPC implementations. */
-export const layerRpcStub = Layer.succeed(
-  C1RpcGateway,
-  C1RpcGateway.of({
-    listWorkers: Effect.fn("C1RpcGateway.listWorkers")(() =>
-      unimplementedFleet("factory.fleet.listWorkers"),
-    ),
-    enrollWorker: Effect.fn("C1RpcGateway.enrollWorker")(() =>
-      unimplementedFleet("factory.fleet.enrollWorker"),
-    ),
-    updateLabels: Effect.fn("C1RpcGateway.updateLabels")(() =>
-      unimplementedFleet("factory.fleet.updateLabels"),
-    ),
-    drainWorker: Effect.fn("C1RpcGateway.drainWorker")(() =>
-      unimplementedFleet("factory.fleet.drainWorker"),
-    ),
-    resumeWorker: Effect.fn("C1RpcGateway.resumeWorker")(() =>
-      unimplementedFleet("factory.fleet.resumeWorker"),
-    ),
-    revokeWorker: Effect.fn("C1RpcGateway.revokeWorker")(() =>
-      unimplementedFleet("factory.fleet.revokeWorker"),
-    ),
-    listLeases: Effect.fn("C1RpcGateway.listLeases")(() =>
-      unimplementedFleet("factory.fleet.listLeases"),
-    ),
-    reissueWorkerSetup: Effect.fn("C1RpcGateway.reissueWorkerSetup")(() =>
-      unimplementedFleet("factory.fleet.reissueWorkerSetup"),
-    ),
-    registerCheck: Effect.fn("C1RpcGateway.registerCheck")(() =>
-      unimplementedFleet("factory.fleet.registerCheck"),
-    ),
-    removeCheck: Effect.fn("C1RpcGateway.removeCheck")(() =>
-      unimplementedFleet("factory.fleet.removeCheck"),
-    ),
-    setCheckRoute: Effect.fn("C1RpcGateway.setCheckRoute")(() =>
-      unimplementedFleet("factory.fleet.setCheckRoute"),
-    ),
-    getSchedulerState: Effect.fn("C1RpcGateway.getSchedulerState")(() =>
-      unimplementedFleet("factory.fleet.getSchedulerState"),
-    ),
-    getRequestPlacement: Effect.fn("C1RpcGateway.getRequestPlacement")(() =>
-      unimplementedFleet("factory.fleet.getRequestPlacement"),
-    ),
-
-    whoami: Effect.fn("C1RpcGateway.whoami")(() => unimplementedRoles("factory.roles.whoami")),
-    listProjectMembers: Effect.fn("C1RpcGateway.listProjectMembers")(() =>
-      unimplementedRoles("factory.roles.listProjectMembers"),
-    ),
-    setProjectRole: Effect.fn("C1RpcGateway.setProjectRole")(() =>
-      unimplementedRoles("factory.roles.setProjectRole"),
-    ),
-    revokeProjectRole: Effect.fn("C1RpcGateway.revokeProjectRole")(() =>
-      unimplementedRoles("factory.roles.revokeProjectRole"),
-    ),
-
-    listCheckpointsForRequest: Effect.fn("C1RpcGateway.listCheckpointsForRequest")(() =>
-      unimplementedCheckpoint("factory.checkpoints.listForRequest"),
-    ),
-    getCheckpoint: Effect.fn("C1RpcGateway.getCheckpoint")(() =>
-      unimplementedCheckpoint("factory.checkpoints.getCheckpoint"),
-    ),
-  }),
-);
 
 /** Wave 0 HTTP stub layer; replaced in C1 Wave 2 with live worker check-in & checkpoint handlers. */
 export const layerWorkerHttpStub = Layer.succeed(

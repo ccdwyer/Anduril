@@ -813,6 +813,9 @@ const make = Effect.gen(function* () {
         ),
       })
       .pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Failed to record the route change", { cause }),
+        ),
         Effect.mapError(
           () =>
             new FactoryFleetError({
@@ -852,6 +855,7 @@ const make = Effect.gen(function* () {
     if (Option.isSome(sql)) {
       const projects = yield* removeRoutesForCheck(input.actionId, input.contentSha256).pipe(
         Effect.provideService(SqlClient.SqlClient, sql.value),
+        Effect.tapError((cause) => Effect.logWarning("Failed to remove check routes", { cause })),
         Effect.mapError(
           () =>
             new FactoryFleetError({

@@ -1,9 +1,9 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic SHA-256 hashes for test criteria.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 hashes for test criteria.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Creates temp .app bundle fixtures to verify Info.plist + binary digest logic.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Creates temp .app bundle fixtures to verify Info.plist + binary digest logic.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Joins temp directory paths in tests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Joins temp directory paths in tests.
 import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";

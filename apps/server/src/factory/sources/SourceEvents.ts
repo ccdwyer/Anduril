@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 content digests for durable source event keys.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 content digests for durable source event keys.
 import * as NodeCrypto from "node:crypto";
 
 import { redactIdentifier } from "../intake/redaction/PayloadRedactor.ts";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 of the enabled verifier versions and platform presets.
+// oxlint-disable effecttsgo/node-builtin-import -- SHA-256 of the enabled verifier versions and platform presets.
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";

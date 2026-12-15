@@ -457,7 +457,11 @@ export const makePort = Effect.gen(function* () {
             creationSource: "server",
           })
           .pipe(
-            Effect.map((result) => result.projection),
+            Effect.flatMap(() =>
+              threads.getThreadRecords(target.threadId, ["runs", "messages"], {
+                messageIds: [messageId],
+              }),
+            ),
             Effect.catchTags({
               // Sol R4-1: a dispatch error is no refusal; it may leave no receipt, so routing
               // counts it and asks upstream again.

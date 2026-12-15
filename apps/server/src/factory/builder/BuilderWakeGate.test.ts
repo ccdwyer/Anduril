@@ -2,9 +2,9 @@
 // dispatch. A wake the provider or the server starts by itself must not reach the builder.
 // Adapted from the review lane's repro (scratchpad/repro/r1-builder-wake.test.ts).
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the guard test scans the source tree synchronously.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the guard test scans the source tree synchronously.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the guard test scans the source tree synchronously.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the guard test scans the source tree synchronously.
 import * as NodePath from "node:path";
 import { assert, it } from "@effect/vitest";
 import {
@@ -24,11 +24,11 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { runFactoryMigrations } from "../FactoryMigrations.ts";
@@ -256,10 +256,10 @@ const codex = ProviderInstanceId.make("codex");
 const codexAdapter = {
   instanceId: codex,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process: the effect worker is off"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 const orchestratorLayer = Layer.mergeAll(
   Sqlite.layerMemory,
   ProjectionStore.layer.pipe(

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Disposable Git checkout for testing EAS source identity.
+// oxlint-disable effecttsgo/node-builtin-import -- Disposable Git checkout for testing EAS source identity.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The broker transport uses bounded, abortable Node TLS/TCP sockets.
+// oxlint-disable effecttsgo/node-builtin-import -- The broker transport uses bounded, abortable Node TLS/TCP sockets.
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";

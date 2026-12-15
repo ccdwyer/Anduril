@@ -1,7 +1,7 @@
 import type { ServerConfig } from "@t3tools/contracts";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
@@ -104,7 +104,7 @@ export function presentConnectionState(
 /** The connection's error in the active language, or null when it has none. */
 export function connectionErrorText(
   connection: Pick<EnvironmentConnectionPresentation, "error" | "i18nError">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   if (connection.error === null) return null;
   return connection.i18nError !== undefined
@@ -114,7 +114,7 @@ export function connectionErrorText(
 
 export function connectionStatusText(
   connection: EnvironmentConnectionPresentation,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const error = connectionErrorText(connection, resolve);
   switch (connection.phase) {
@@ -144,7 +144,7 @@ export function connectionStatusText(
 
 export function connectionStatusTitle(
   connection: EnvironmentConnectionPresentation,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (connection.awaitingApproval) {
     return resolve(msg("Waiting for approval"));
@@ -156,7 +156,7 @@ export function connectionStatusTitle(
 }
 
 /** What a phone shows when the computer itself refused its credential, and how to recover. */
-export function credentialRefusedNotice(resolve: M = mFallback): {
+export function credentialRefusedNotice(resolve: M = mSource): {
   readonly title: string;
   readonly detail: string;
 } {
@@ -173,7 +173,7 @@ export function credentialRefusedNotice(resolve: M = mFallback): {
 /** A phone's one-line status: plain words for a refused credential, a named unsupported error. */
 export function phoneConnectionStatusText(
   connection: EnvironmentConnectionPresentation,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (connection.credentialRefused) return credentialRefusedNotice(resolve).title;
   const error = connectionErrorText(connection, resolve);

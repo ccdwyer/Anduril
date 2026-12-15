@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for deterministic fixture plan hashing.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic fixture plan hashing.
 import * as NodeCrypto from "node:crypto";
 
 import * as Context from "effect/Context";

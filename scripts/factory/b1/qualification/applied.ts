@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off - Host-side report text; plain JavaScript dates.
+// oxlint-disable effecttsgo/global-date -- Host-side report text; plain JavaScript dates.
 /**
  * Q4 Applied as steering records it (slice 4a), read into race and drill records. Fable 20:45 and
  * 21:21 UTC: "not determined" is not Applied, its counts are reported by blind source, and any

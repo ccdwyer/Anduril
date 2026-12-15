@@ -19,7 +19,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -157,6 +157,7 @@ export interface FactoryB2PanelsProps {
  */
 export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const gt = useGT();
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const {
     environmentId,
@@ -647,7 +648,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     if (AsyncResult.isSuccess(result)) return;
     return {
       error: AsyncResult.isFailure(result)
-        ? formatEnvironmentQueryError(result.cause)
+        ? formatEnvironmentQueryError(result.cause, m)
         : gt`Action failed`,
     };
   };

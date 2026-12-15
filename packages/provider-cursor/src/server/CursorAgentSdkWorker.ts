@@ -592,10 +592,12 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
 function scrubCursorWorkerEnvironment(env: NodeJS.ProcessEnv): void {
   delete env.ELECTRON_RUN_AS_NODE;
   const scrubbed = withoutFactorySecrets(stripAppImageRuntimeEnv(env));
+  // process.env stores an assigned undefined as the string "undefined", so removed keys are deleted.
   for (const key of Object.keys(env)) {
-    if (!Object.hasOwn(scrubbed, key)) delete env[key];
+    const value = scrubbed[key];
+    if (value === undefined) delete env[key];
+    else env[key] = value;
   }
-  Object.assign(env, scrubbed);
 }
 
 export async function runCursorSdkWorker(

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real temp workspace fixture for R2-S3-04 on-disk SHA-256 verification.
+// oxlint-disable effecttsgo/node-builtin-import -- Real temp workspace fixture for R2-S3-04 on-disk SHA-256 verification.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

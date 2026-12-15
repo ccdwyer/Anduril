@@ -1,3 +1,4 @@
+import type { MessageResolver } from "../../i18n/messages";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Link, useLocation } from "@tanstack/react-router";
 import {
@@ -25,7 +26,7 @@ import * as Cause from "effect/Cause";
 import { intakeStarterDraftId } from "@t3tools/shared/factoryWorkflowProposals";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { Activity, useContext, useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -93,7 +94,10 @@ export interface FactoryDPanelsProps {
 
 const isDraftConflict = Schema.is(WorkflowDraftConflict);
 
-function mutationFailure(cause: Cause.Cause<unknown>): SaveOrPublishOutcome {
+function mutationFailure(
+  cause: Cause.Cause<unknown>,
+  resolve: MessageResolver,
+): SaveOrPublishOutcome {
   const failure = Cause.squash(cause);
   if (
     failure &&
@@ -103,7 +107,7 @@ function mutationFailure(cause: Cause.Cause<unknown>): SaveOrPublishOutcome {
   ) {
     return { conflict: failure.conflict };
   }
-  throw new Error(formatEnvironmentQueryError(cause));
+  throw new Error(formatEnvironmentQueryError(cause, resolve));
 }
 
 interface FactoryDAuthoringConnectedProps {
@@ -155,6 +159,7 @@ function ActorAuthoring(
   props: FactoryDAuthoringConnectedProps & { actorId: string; membership: string },
 ) {
   const gt = useGT();
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const { environmentId, projectId, actorRoles, defaultOpen } = props;
   const fromSetup = useLocation({
@@ -372,7 +377,7 @@ function ActorAuthoring(
     if (!panel.current) return gt`Could not verify workflow permissions.`;
     if (!AsyncResult.isSuccess(validation))
       return AsyncResult.isFailure(validation)
-        ? formatEnvironmentQueryError(validation.cause)
+        ? formatEnvironmentQueryError(validation.cause, m)
         : gt`Could not validate the workflow.`;
     if (!validation.value.result.valid)
       return (
@@ -389,7 +394,7 @@ function ActorAuthoring(
     const result = await saveWorkflowDraft(registry, environmentId, input);
     if (!AsyncResult.isSuccess(result))
       return AsyncResult.isFailure(result)
-        ? formatEnvironmentQueryError(result.cause)
+        ? formatEnvironmentQueryError(result.cause, m)
         : gt`Draft creation failed.`;
     if (!matchesSavedDraft(input, result.value.draft, props.actorId))
       return gt`Could not confirm draft creation. Check the library before retrying.`;
@@ -439,7 +444,7 @@ function ActorAuthoring(
       refreshAuthoring();
       return { draftRevision: result.value.draft.draftRevision };
     }
-    return AsyncResult.isFailure(result) ? mutationFailure(result.cause) : {};
+    return AsyncResult.isFailure(result) ? mutationFailure(result.cause, m) : {};
   };
 
   const handleValidate = async (nextDefinition: WorkflowDefinitionV1) => {
@@ -448,7 +453,8 @@ function ActorAuthoring(
       definition: nextDefinition,
       ...(activeSummary ? { baseVersion: activeSummary.latestVersion } : {}),
     });
-    if (AsyncResult.isFailure(result)) throw new Error(formatEnvironmentQueryError(result.cause));
+    if (AsyncResult.isFailure(result))
+      throw new Error(formatEnvironmentQueryError(result.cause, m));
     return AsyncResult.isSuccess(result) ? result.value.result : undefined;
   };
 
@@ -466,7 +472,8 @@ function ActorAuthoring(
         ? { draftId: activeDraft.draftId, expectedDraftRevision: activeDraft.draftRevision }
         : { version: nextDefinition.version }),
     });
-    if (AsyncResult.isFailure(result)) throw new Error(formatEnvironmentQueryError(result.cause));
+    if (AsyncResult.isFailure(result))
+      throw new Error(formatEnvironmentQueryError(result.cause, m));
     if (!AsyncResult.isSuccess(result)) return undefined;
     const { report } = result.value;
     const target = report.draftOrVersion;
@@ -535,7 +542,7 @@ function ActorAuthoring(
     ) {
       return {};
     }
-    return AsyncResult.isFailure(publishResult) ? mutationFailure(publishResult.cause) : {};
+    return AsyncResult.isFailure(publishResult) ? mutationFailure(publishResult.cause, m) : {};
   };
   const handlePublish = (
     nextDefinition: WorkflowDefinitionV1,
@@ -570,7 +577,7 @@ function ActorAuthoring(
       ) {
         return gt`The active version changed. Compare with the current active version before retrying.`;
       }
-      return formatEnvironmentQueryError(result.cause);
+      return formatEnvironmentQueryError(result.cause, m);
     }
     if (
       !AsyncResult.isSuccess(result) ||

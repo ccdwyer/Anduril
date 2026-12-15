@@ -1,6 +1,6 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Reads JSON preset files from disk for B2-8 config-only onboarding.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Reads JSON preset files from disk for B2-8 config-only onboarding.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves preset file paths relative to repo root.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves preset file paths relative to repo root.
 import * as NodePath from "node:path";
 
 import { VerifierPresetConfig } from "@t3tools/contracts";

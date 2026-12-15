@@ -1,6 +1,6 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Spawns isolated child-process sandbox for D-8 egress-blocked dry runs.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Spawns isolated child-process sandbox for D-8 egress-blocked dry runs.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic UUID generation for dry-run identifiers.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic UUID generation for dry-run identifiers.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -351,7 +351,7 @@ const runIsolatedChildProcess = (input: {
     const stdoutChunks: Array<Buffer> = [];
     let settled = false;
 
-    // @effect-diagnostics-next-line globalTimers:off -- Child-process wall-clock kill deadline.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Child-process wall-clock kill deadline.
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;

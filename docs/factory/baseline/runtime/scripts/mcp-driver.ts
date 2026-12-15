@@ -3,6 +3,7 @@
 // Steps (one JSON per line, `//` lines skipped): call {tool,args,as}, sleep {ms},
 // waitItem {threadId,type,status,timeoutMs,pollMs}, waitIdle {threadId}; "$thread", "$run", "$<as>.<field>" substitute.
 import * as NodeModule from "node:module";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- plain Node script; Effect is only loaded at runtime from apps/server
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
@@ -48,6 +49,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
 const started = performance.now();
 const now = () => Math.round(performance.now() - started);
 const emit = (record: Record<string, unknown>) =>
+  // oxlint-disable-next-line effecttsgo/global-date -- plain Node script; Effect is only loaded at runtime from apps/server
   process.stdout.write(`${JSON.stringify({ wall: new Date().toISOString(), ...record })}\n`);
 const named = new Map<string, any>();
 let thread: string | undefined;

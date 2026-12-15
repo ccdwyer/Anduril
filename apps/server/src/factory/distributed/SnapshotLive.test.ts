@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Opt-in disposable, loopback-only SeaweedFS process with fresh credentials.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Opt-in disposable, loopback-only SeaweedFS process with fresh credentials.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

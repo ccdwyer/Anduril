@@ -1,10 +1,10 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Reads git HEAD for target build verification without hardcoding host paths.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Reads git HEAD for target build verification without hardcoding host paths.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic SHA-256 digests for .app binaries and proof artifacts.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 digests for .app binaries and proof artifacts.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Reads Info.plist and binary executable inside local simulator .app bundle.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Reads Info.plist and binary executable inside local simulator .app bundle.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Joins relative paths inside the target repo and .app bundle.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Joins relative paths inside the target repo and .app bundle.
 import * as NodePath from "node:path";
 
 import {

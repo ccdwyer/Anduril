@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Server-side SHA-256 verification of pushed live viewing frame payloads.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Server-side SHA-256 verification of pushed live viewing frame payloads.
 import * as NodeCrypto from "node:crypto";
 
 import {

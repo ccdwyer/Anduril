@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic synchronous SHA-256 digest of canonical workflow JSON.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic synchronous SHA-256 digest of canonical workflow JSON.
 import * as NodeCrypto from "node:crypto";
 
 import {

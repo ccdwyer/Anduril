@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - A throwaway git repository for the driver's provenance read.
+// oxlint-disable effecttsgo/node-builtin-import -- A throwaway git repository for the driver's provenance read.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

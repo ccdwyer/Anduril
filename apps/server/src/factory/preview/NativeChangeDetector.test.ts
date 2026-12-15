@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses temporary directories in tests to verify workspace scanning.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses temporary directories in tests to verify workspace scanning.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

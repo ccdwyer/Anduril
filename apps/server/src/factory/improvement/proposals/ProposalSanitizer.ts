@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic SHA-256 sanitization digests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 sanitization digests.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -233,12 +233,10 @@ export const scanProposalForSanitizationFindings = (
       }
     }
 
-    if (forbiddenIdentifiers.length > 0) {
-      for (const forbidden of forbiddenIdentifiers) {
-        if (matchesProjectIdBoundary(normalizedText, forbidden)) {
-          recordFinding("cross_project_raw_project_id", field.location);
-          break;
-        }
+    for (const forbidden of forbiddenIdentifiers) {
+      if (matchesProjectIdBoundary(normalizedText, forbidden)) {
+        recordFinding("cross_project_raw_project_id", field.location);
+        break;
       }
     }
   }

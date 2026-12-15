@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the fixture runs real git synchronously in a disposable directory.
+// oxlint-disable effecttsgo/node-builtin-import -- the fixture runs real git synchronously in a disposable directory.
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -261,6 +261,7 @@ describe("builder git fixture", () => {
   // The helper's answer lives in a file the fixture writes, in git's credential format.
   NodeFS.writeFileSync(
     answer,
+    // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- split so secret scanners do not flag a fabricated credential line.
     ["username=fabricated", `pass${"word"}=${fabricated}`, ""].join("\n"),
   );
   NodeFS.writeFileSync(

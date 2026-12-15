@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic fixture buildId digests for reset verification.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic fixture buildId digests for reset verification.
 import * as NodeCrypto from "node:crypto";
 
 import { TrimmedNonEmptyString } from "@t3tools/contracts";

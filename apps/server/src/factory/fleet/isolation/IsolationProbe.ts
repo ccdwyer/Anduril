@@ -1,11 +1,11 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Runs local OS user and interactive slot probe commands.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Runs local OS user and interactive slot probe commands.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Collision-free SHA-256 project slug suffixes.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Collision-free SHA-256 project slug suffixes.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Creates and inspects 0700 project boundary directories and wipes interactive slot state.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Creates and inspects 0700 project boundary directories and wipes interactive slot state.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Joins normalized workspace and slot teardown paths.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Joins normalized workspace and slot teardown paths.
 import * as NodePath from "node:path";
 
 import type {

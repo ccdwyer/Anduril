@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Spins up real local loopback HTTP server outside sandbox to verify zero egress.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Spins up real local loopback HTTP server outside sandbox to verify zero egress.
 import * as NodeHttp from "node:http";
 
 import { assert, describe, it } from "@effect/vitest";
@@ -199,7 +199,7 @@ describe("DryRunSandbox (D-8)", () => {
 
           // Negative control outside sandbox proves the live server actually counts real POSTs
           yield* Effect.promise(() =>
-            // @effect-diagnostics-next-line globalFetchInEffect:off -- Negative control exercises real fetch() outside sandbox.
+            // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- Negative control exercises real fetch() outside sandbox.
             fetch(tripwire.url, { method: "POST", body: JSON.stringify({ control: true }) }),
           );
           assert.strictEqual(tripwire.getHitCount(), 1);
