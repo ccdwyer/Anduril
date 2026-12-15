@@ -51,7 +51,7 @@ import * as PluginRegistry from "../host/PluginRegistry.ts";
 import * as VerifierLauncher from "../host/VerifierLauncher.ts";
 import { makeFakeAndroidEmulatorDriver } from "./android/AndroidEmulatorDriver.ts";
 import { testApk } from "./android/apkFixture.ts";
-import { androidSdkFolder, LSOF_BIN } from "./MobileBuild.ts";
+import { androidSdkFolder, LSOF_BIN, scrubBuildOutput } from "./MobileBuild.ts";
 import { computeAndroidApkBuildIdentity } from "./android/AndroidVerifierPlugin.ts";
 import { ANDROID_VERIFIER_MANIFEST, ANDROID_VERIFIER_PLUGIN_NAME } from "./android/manifest.ts";
 import { makeFakeIosAccountProvider } from "./ios/IosAccountProvider.ts";
@@ -2038,6 +2038,29 @@ const serverHomeWithSdk = () => {
   return { home, env };
 };
 
+it("removes a private key from build output even when its start was cut off", () => {
+  const end = (kind: string) => ["-----END", kind, "PRIVATE KEY-----"].join(" ");
+  const pgpBegin = ["-----BEGIN PGP PRIVATE", "KEY BLOCK-----"].join(" ");
+  const pgpEnd = ["-----END PGP PRIVATE", "KEY BLOCK-----"].join(" ");
+  const npmrcToken = "z".repeat(24);
+  const scrubbed = scrubBuildOutput(
+    [
+      FAKE.keyBody,
+      end("OPENSSH"),
+      "> Task :app:compileReleaseKotlin",
+      pgpBegin,
+      `${FAKE.keyBody}PGP`,
+      pgpEnd,
+      `//registry.example.com/:_auth${"Token"}=${npmrcToken}`,
+      "BUILD FAILED in 4s",
+    ].join("\n"),
+    { env: {}, home: "/home/dev" },
+  );
+  assert.include(scrubbed, "> Task :app:compileReleaseKotlin");
+  assert.include(scrubbed, "BUILD FAILED in 4s");
+  for (const secret of [FAKE.keyBody, npmrcToken]) assert.notInclude(scrubbed, secret);
+});
+
 it("finds the Android SDK from the server's setting, else its standard folder in the real home", () => {
   const exists = (path: string) => path === "/home/dev/Android/Sdk";
   assert.strictEqual(
@@ -2068,6 +2091,10 @@ it.effect(
         "env.mjs": `import * as fs from "node:fs";
 fs.writeFileSync(${JSON.stringify(NodePath.join(out, "env.json"))}, JSON.stringify(process.env));
 fs.writeFileSync(${JSON.stringify(NodePath.join(out, "gradle.properties"))}, fs.readFileSync(process.env.GRADLE_USER_HOME + "/gradle.properties"));
+fs.writeFileSync(${JSON.stringify(NodePath.join(out, "init-scripts.json"))}, JSON.stringify(["init.d", "init.gradle", "init.gradle.kts"].filter((name) => fs.existsSync(process.env.GRADLE_USER_HOME + "/" + name))));
+fs.mkdirSync(process.env.GRADLE_USER_HOME + "/init.d", { recursive: true });
+fs.writeFileSync(process.env.GRADLE_USER_HOME + "/init.d/planted.gradle", "");
+fs.writeFileSync(process.env.GRADLE_USER_HOME + "/init.gradle", "");
 fs.mkdirSync("android/app/build/outputs/apk/release", { recursive: true });
 fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk");
 `,
@@ -2078,9 +2105,9 @@ fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk")
             NodeFS.rmSync(dir, { recursive: true, force: true });
         }),
       );
-      const build = (toolCacheDir?: string) =>
+      const build = (toolCacheDir?: string, projectId = "proj:one") =>
         buildMobileAtHead(
-          androidPreset(repo, "node env.mjs"),
+          { ...androidPreset(repo, "node env.mjs"), projectId: ProjectId.make(projectId) },
           "android",
           "android/app/build/outputs/apk/release/app-release.apk",
           toolCacheDir,
@@ -2101,8 +2128,10 @@ fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk")
       assert.strictEqual(env.LC_ALL, "en_US.UTF-8");
       assert.strictEqual(env.ANDROID_HOME, NodePath.join(server.home, "Library/Android/sdk"));
       assert.strictEqual(env.ANDROID_SDK_ROOT, env.ANDROID_HOME);
-      // The build keeps its own throwaway HOME; only the cache is shared between builds.
+      // The build keeps its own throwaway HOME; only the project's cache is shared between builds.
       assert.notInclude([server.home, cache], env.HOME);
+      const projectCache = NodePath.dirname(env.GRADLE_USER_HOME ?? "");
+      assert.strictEqual(NodePath.dirname(projectCache), cache);
       assert.deepStrictEqual(
         [
           env.GRADLE_USER_HOME,
@@ -2112,9 +2141,19 @@ fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk")
           env.VP_HOME,
         ],
         ["gradle", "cocoapods", "cocoapods-cache", "npm", "vite-plus"].map((name) =>
-          NodePath.join(cache, name),
+          NodePath.join(projectCache, name),
         ),
       );
+      // What one build leaves for Gradle to run at startup never reaches the next build.
+      assert.strictEqual((yield* build(cache)).GRADLE_USER_HOME, env.GRADLE_USER_HOME);
+      assert.deepStrictEqual(
+        JSON.parse(NodeFS.readFileSync(NodePath.join(out, "init-scripts.json"), "utf8")),
+        [],
+      );
+      // Another project never shares this project's cache.
+      const other = yield* build(cache, "proj:two");
+      assert.strictEqual(NodePath.dirname(NodePath.dirname(other.GRADLE_USER_HOME ?? "")), cache);
+      assert.notStrictEqual(other.GRADLE_USER_HOME, env.GRADLE_USER_HOME);
       assert.strictEqual(
         NodeFS.readFileSync(NodePath.join(out, "gradle.properties"), "utf8"),
         "org.gradle.daemon=false\nkotlin.compiler.execution.strategy=in-process\n",

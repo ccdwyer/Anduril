@@ -387,7 +387,7 @@ The iOS and Android verifiers each need a simulator or emulator that is used for
 
 Create a device for verification, for example `xcrun simctl create anduril-verify "iPhone 17 Pro"` or a new AVD, and put it in the preset: its UDID and `simulatorDeviceName`, or its serial and `emulatorAvdName`. With the name set, the verifier first checks that the device is that one and touches nothing otherwise. The [mobile live check](apps/server/scripts/mobile-live-check/README.md) works this way: it creates its own devices and deletes them when it ends.
 
-Mobile builds keep Gradle, CocoaPods, npm and Node downloads in `<base dir>/caches/verifier-mobile-builds`, never in your own home folder. The cache can be deleted at any time; the next build fills it again.
+Mobile builds keep Gradle, CocoaPods, npm and Node downloads in `<base dir>/caches/verifier-mobile-builds`, one folder per project, never in your own home folder. The cache can be deleted at any time; the next build fills it again.
 
 iOS verdicts do not satisfy Android criteria, and Android verdicts do not satisfy iOS criteria.
 

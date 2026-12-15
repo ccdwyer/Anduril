@@ -818,6 +818,9 @@ const mobileToolCacheEnv = (dir: string) =>
     try: async () => {
       const gradle = NodePath.join(dir, "gradle");
       await NodeFS.promises.mkdir(gradle, { recursive: true, mode: 0o700 });
+      // Gradle runs these at startup; one build must not plant code for the next.
+      for (const name of ["init.d", "init.gradle", "init.gradle.kts"])
+        await NodeFS.promises.rm(NodePath.join(gradle, name), { recursive: true, force: true });
       const properties = NodePath.join(gradle, "gradle.properties");
       const current = await NodeFS.promises.readFile(properties, "utf8").catch(() => null);
       if (current !== MOBILE_GRADLE_PROPERTIES)
@@ -849,6 +852,8 @@ const gitOutput = (cwd: string, args: ReadonlyArray<string>) =>
       () => null,
     ),
   );
+
+const MOBILE_OUTPUT_DRAIN_MS = 2_000;
 
 interface MobileBuildStep {
   readonly restoring?: boolean;
@@ -901,12 +906,19 @@ const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCom
       }
     };
     let settled = false;
-    const finish = (failure: string | null) => {
+    const settle = (result: Effect.Effect<string | null>) => {
       if (settled) return;
       settled = true;
       endGroup();
-      resume(Effect.succeed(failure));
+      resume(result);
     };
+    const finish = (failure: string | null) => settle(Effect.succeed(failure));
+    let closed = false;
+    let onClosed: (() => void) | undefined;
+    child.once("close", () => {
+      closed = true;
+      onClosed?.();
+    });
     let written = 0;
     const keep = (chunk: Buffer) => {
       tail.push(chunk);
@@ -927,14 +939,23 @@ const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCom
     );
     child.once("exit", (code, signal) => {
       const exit = code ?? signal ?? "unknown";
-      finish(
+      const failure =
         code === 0
           ? null
-          : withOutput(
-              restoring
-                ? `The dependency restore failed (exit ${exit}), so nothing was built. Check that the committed lockfile matches package.json and that the worker can reach the registry; install scripts are off and no registry token is passed.`
-                : `The build failed (exit ${exit}), so nothing was verified. Reproduce it in a clean checkout of the head.`,
-            ),
+          : restoring
+            ? `The dependency restore failed (exit ${exit}), so nothing was built. Check that the committed lockfile matches package.json and that the worker can reach the registry; install scripts are off and no registry token is passed.`
+            : `The build failed (exit ${exit}), so nothing was verified. Reproduce it in a clean checkout of the head.`;
+      // Output still in the pipes arrives before "close"; the timeout covers a process that
+      // left the group still holding them.
+      const drained = Effect.callback<void>((done) => {
+        if (closed) done(Effect.void);
+        else onClosed = () => done(Effect.void);
+      });
+      settle(
+        drained.pipe(
+          Effect.timeoutOption(MOBILE_OUTPUT_DRAIN_MS),
+          Effect.map(() => (failure === null ? null : withOutput(failure))),
+        ),
       );
     });
     return Effect.sync(() => {
@@ -1069,10 +1090,17 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     );
   // Without a factory tool cache, each build downloads into its own throwaway HOME.
   const home = NodePath.join(NodePath.dirname(snapshot), "home");
-  const toolCache = yield* mobileToolCacheEnv(toolCacheDir ?? home);
+  // Each project gets its own cache, so one project's builds cannot leave tools for another's.
+  const cacheDir = toolCacheDir
+    ? NodePath.join(
+        toolCacheDir,
+        NodeCrypto.createHash("sha256").update(runInput.projectId).digest("hex").slice(0, 16),
+      )
+    : home;
+  const toolCache = yield* mobileToolCacheEnv(cacheDir);
   if (!toolCache)
     return refuse(
-      `The build did not run: the verifier's build tool cache ${toolCacheDir ?? home} could not be prepared. Check that the server can write to it.`,
+      `The build did not run: the verifier's build tool cache ${cacheDir} could not be prepared. Check that the server can write to it.`,
     );
   const buildStep = { home, env: { ...toolchain, ...toolCache } };
   const isFile = (name: string) =>

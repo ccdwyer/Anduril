@@ -98,9 +98,11 @@ const SECRET_NAME =
   /token|secret|password|passwd|credential|auth|api_?key|private_?key|cookie|session/i;
 const SECRET_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g,
     "[redacted]",
   ],
+  // A key whose start fell before the kept window: drop everything up to its end.
+  [/^[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/, "[redacted]"],
   [/(authorization\s*[:=]\s*)[^\r\n]+/gi, "$1[redacted]"],
   [/\b(bearer|basic)\s+[A-Za-z0-9._~+/-]{8,}=*/gi, "$1 [redacted]"],
   [
