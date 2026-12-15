@@ -3116,6 +3116,10 @@ describe("ProviderMeteredDispatcher", () => {
               GIT_AUTHOR_EMAIL: "test@example.com",
               GIT_COMMITTER_NAME: "Test",
               GIT_COMMITTER_EMAIL: "test@example.com",
+              // Fixed dates make same-content commits share a SHA on every machine, so
+              // builder commits name their attempt and stay distinct however fast the run is.
+              GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+              GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
             },
           }).trim();
 
@@ -3192,7 +3196,7 @@ describe("ProviderMeteredDispatcher", () => {
                   if (req.stepId !== "build-web")
                     NodeFS.writeFileSync(NodePath.join(ws, req.stepId), "");
                   git(ws, ["add", "."]);
-                  git(ws, ["commit", "-m", "feat: builder commit with dist"]);
+                  git(ws, ["commit", "-m", `feat: builder commit with dist (${req.attemptId})`]);
                   const turnId =
                     req.stepId === "build-web" ? built.turnId : `${built.turnId}:${req.stepId}`;
                   return req.onAccepted!(built.threadId, turnId).pipe(
