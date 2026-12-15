@@ -2575,7 +2575,7 @@ it.effect(
       ) =>
         buildMobileAtHead(
           makeValidWebInput({
-            headRevision: TrimmedNonEmptyString.make(repo.head),
+            headRevision: TrimmedNonEmptyString.make(repo.git("rev-parse", "HEAD")),
             repoPath: TrimmedNonEmptyString.make(repo.dir),
             preset: {
               schemaVersion: 1,
@@ -2628,6 +2628,14 @@ it.effect(
 
       const reserved = refusal(yield* build({ buildEnv: { NODE_OPTIONS: "--require x" } }));
       assert.include(reserved?.detail ?? "", "buildEnv sets NODE_OPTIONS");
+
+      // A repository .npmrc may not route the token's requests through its own proxy.
+      NodeFS.writeFileSync(NodePath.join(repo.dir, ".npmrc"), "https-proxy=http://127.0.0.1:9\n");
+      repo.git("add", ".npmrc");
+      repo.git("commit", "-qm", "proxy");
+      const proxied = refusal(yield* build(registry, token));
+      assert.strictEqual(proxied?.cause, "registry_auth");
+      assert.include(proxied?.detail ?? "", ".npmrc sets https-proxy");
     }).pipe(Effect.scoped),
 );
 
