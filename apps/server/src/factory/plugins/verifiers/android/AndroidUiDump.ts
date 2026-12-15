@@ -118,6 +118,35 @@ export const parseUiAutomatorDump = (
   };
 };
 
+/**
+ * Node indices in drawing order, parents before children. The dump lists views in accessibility
+ * order and hoists the children of views it leaves out (such as a full-screen cover's container)
+ * to their nearest listed ancestor; each node's drawing-order still says which sibling is on top.
+ */
+const drawnFirst = (
+  placed: ReadonlyArray<{ readonly parent: number; readonly drawingOrder: number }>,
+) => {
+  const children = new Map<number, Array<number>>();
+  placed.forEach((node, index) => {
+    const siblings = children.get(node.parent) ?? [];
+    siblings.push(index);
+    children.set(node.parent, siblings);
+  });
+  const order: Array<number> = [];
+  const visit = (parent: number) => {
+    const siblings = children.get(parent) ?? [];
+    const ordered = siblings.every((index) => Number.isFinite(placed[index]!.drawingOrder))
+      ? siblings.toSorted((a, b) => placed[a]!.drawingOrder - placed[b]!.drawingOrder || a - b)
+      : siblings;
+    for (const index of ordered) {
+      order.push(index);
+      visit(index);
+    }
+  };
+  visit(-1);
+  return order;
+};
+
 const parseNodes = (
   xml: string,
   screenSize?: { readonly width: number; readonly height: number },
@@ -132,6 +161,7 @@ const parseNodes = (
     parent: number;
     frame?: ScreenFrame | undefined;
     button?: string | undefined;
+    drawingOrder: number;
   }> = [];
   const open: Array<number> = [];
   const buttons = new Set<number>();
@@ -169,7 +199,15 @@ const parseNodes = (
       ...(SURFACE_CLASS.test(className) ? { unreadable: true } : {}),
     });
     const label = [...new Set([text.trim(), contentDesc?.trim() ?? ""])].filter(Boolean).join(" ");
-    const at = placed.push({ text: label, visible, shown, parent, frame }) - 1;
+    const at =
+      placed.push({
+        text: label,
+        visible,
+        shown,
+        parent,
+        frame,
+        drawingOrder: Number(attrs.get("drawing-order") ?? Number.NaN),
+      }) - 1;
     if (/Button$/.test(className)) buttons.add(at);
     if (tag[2] !== "/") open.push(at);
   }
@@ -211,17 +249,24 @@ const parseNodes = (
       nodes[index] = { ...nodes[index]!, unreadable: true };
   });
   // Another package's view still hides the app's text under it.
-  for (const index of underLaterLayers(
-    placed.map((node, index) => ({
-      parent: node.parent,
-      visible: node.shown,
-      frame: node.frame,
-      text: node.text,
-      content: node.text !== "" || CONTENT_CLASS.test(nodes[index]!.className),
-    })),
+  const order = drawnFirst(placed);
+  const position = new Map(order.map((index, at) => [index, at]));
+  for (const at of underLaterLayers(
+    order.map((index) => {
+      const node = placed[index]!;
+      return {
+        parent: node.parent < 0 ? -1 : position.get(node.parent)!,
+        visible: node.shown,
+        frame: node.frame,
+        text: node.text,
+        content: node.text !== "" || CONTENT_CLASS.test(nodes[index]!.className),
+      };
+    }),
     screen,
-  ))
+  )) {
+    const index = order[at]!;
     nodes[index] = { ...nodes[index]!, underLayer: true };
+  }
   const screenText = nodes.length > 0 ? innermostScreenText(placed, screen) : undefined;
   return { nodes, ...(screenText ? { screenText } : {}) };
 };
