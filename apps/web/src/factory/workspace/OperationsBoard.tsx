@@ -40,6 +40,7 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 import { useEnvironmentQuery } from "../../state/query";
 import { Discussion } from "../collaboration/RequestCollaboration";
 import { RestartBuild } from "../intake/RestartBuild";
+import { VerifyHeadAction } from "../execution/VerifyHeadAction";
 import { fetchFactoryHttp } from "../factoryHttp";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { memberName } from "../org/memberName";
@@ -1039,6 +1040,7 @@ function ProjectBoard({
             </option>
           ))}
         </select>
+        {!inbox && <VerifyHeadAction environmentId={environmentId} projectId={projectId} />}
         <div className="ml-auto flex flex-wrap gap-1 rounded-md bg-muted p-0.5">
           <Button
             type="button"
