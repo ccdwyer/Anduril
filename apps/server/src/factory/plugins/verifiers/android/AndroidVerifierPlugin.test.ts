@@ -1465,6 +1465,21 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
           'The app showed an update prompt ("A new version is available"',
         );
 
+        // From a real capture: a same-window cover's container is hoisted out of the tree, and
+        // only drawing-order says it lies over the home screen and its tab bar.
+        const cover = fixture("api36-cover.windows.xml");
+        yield* expectVerdict(cover, liveFocus(), 'Shows "Update required"', "pass");
+        for (const covered of ['Shows "Cellar list"', 'Shows "home"'])
+          yield* expectVerdict(cover, liveFocus(), covered, "blocked");
+        yield* expectVerdict(
+          cover,
+          liveFocus(),
+          'The home screen shows "Cellar list"',
+          "blocked",
+          'The app showed an update prompt ("Update required"',
+          { screens },
+        );
+
         // A2, from a real capture: the app's own "isn't responding" dialog fails it, as a crash does.
         yield* expectVerdict(
           fixture("api36-anr.windows.xml"),
