@@ -1430,8 +1430,9 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
           "registry_auth",
         );
       if (registryConfig !== undefined && preset.privateRegistry) {
-        // npm and pnpm also read the workspace root's files when they install a package below it.
-        const folders = dir === "." ? ["."] : [dir, "."];
+        // npm and pnpm also read a workspace root's files above the package, wherever it is.
+        const folders = [dir];
+        while (folders.at(-1) !== ".") folders.push(NodePath.posix.dirname(folders.at(-1) ?? "."));
         const read = (folder: string, name: string) => readText(NodePath.posix.join(folder, name));
         const npmrcs: Array<string> = [];
         const pnpmSettings: Array<unknown> = [manifest.pnpm];

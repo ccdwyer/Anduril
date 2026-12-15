@@ -231,6 +231,7 @@ it("finds what in a repository could send the registry token elsewhere", () => {
     "cafile=${HOME}/ca.pem",
     "@example:registry=http://npm.example.test/registry/",
     "//npm.example.test/registry/:_authToken=x",
+    "@example:registry=https://npm.example.test/registry/\rstrict-ssl=false",
   ])
     assert.include(exposure({ npmrc }) ?? "", ".npmrc has a line other than", npmrc);
   for (const settings of [
@@ -247,7 +248,7 @@ it("finds what in a repository could send the registry token elsewhere", () => {
     "lockfile fetches from http://npm.example.test",
   );
   assert.strictEqual(
-    exposure({ lockfiles: [{ resolved: " HTTP://npm.example.test/a.tgz" }] }),
+    exposure({ lockfiles: [{ resolved: " HT\tTP://npm.example.test/a.tgz" }] }),
     "lockfile fetches from http://npm.example.test",
   );
   assert.include(
