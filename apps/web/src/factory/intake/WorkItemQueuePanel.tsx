@@ -8,6 +8,7 @@ import type {
   IntakeTriggerKind,
   ProjectId,
 } from "@t3tools/contracts";
+import { needsReconciliation } from "@t3tools/shared/factoryBoardStatus";
 import { useGT } from "gt-react";
 import { type ReactNode, useState } from "react";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
@@ -138,9 +139,6 @@ export function budgetStopLabel(operation: FactoryWorkItemOperation, gt: Transla
           : gt`Budget reached`;
   return scope + " · " + reason;
 }
-
-export const needsReconciliation = (operation: FactoryWorkItemOperation | null) =>
-  operation?.budgetHold === "settlement_pending" || operation?.budgetHold === "reserved";
 
 export function budgetNextStep(operation: FactoryWorkItemOperation, gt: Translate) {
   if (needsReconciliation(operation))
