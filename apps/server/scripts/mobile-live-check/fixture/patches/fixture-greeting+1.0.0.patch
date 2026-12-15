@@ -1,0 +1,8 @@
+diff --git a/node_modules/fixture-greeting/index.js b/node_modules/fixture-greeting/index.js
+--- a/node_modules/fixture-greeting/index.js
++++ b/node_modules/fixture-greeting/index.js
+@@ -1,3 +1,3 @@
+ // The live check's patch (patches/fixture-greeting+1.0.0.patch) changes this greeting.
+-exports.greeting = "Unpatched greeting";
++exports.greeting = "Patched greeting";
+ exports.installScript = require("./status.js").installScript;

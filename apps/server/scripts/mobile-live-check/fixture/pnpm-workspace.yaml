@@ -1,0 +1,3 @@
+# Only this package may run its install script during the restore.
+onlyBuiltDependencies:
+  - fixture-greeting

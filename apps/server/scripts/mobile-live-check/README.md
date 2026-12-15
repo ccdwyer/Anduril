@@ -10,6 +10,7 @@ It works only with devices it creates. It names them `anduril-live-check-<platfo
 node apps/server/scripts/mobile-live-check.ts --platform android
 node apps/server/scripts/mobile-live-check.ts --platform ios --wda ~/src/appium-ios/packages/webdriveragent
 node apps/server/scripts/mobile-live-check.ts --platform both --wda ~/src/appium-ios/packages/webdriveragent --scenario home
+node apps/server/scripts/mobile-live-check.ts --platform android --configuration Debug
 node apps/server/scripts/mobile-live-check.ts --help
 ```
 
@@ -17,34 +18,35 @@ Needs:
 
 - Android: the SDK (`ANDROID_HOME`, or the standard folder), `cmdline-tools/latest`, the emulator, and one installed system image for this CPU. The newest image is used unless `--android-image` names one.
 - iOS: Xcode, an iOS simulator runtime, CocoaPods, and a checkout of [appium-ios](https://github.com/appium/appium-ios), whose [WebDriverAgent](https://github.com/appium/appium-ios/tree/main/packages/webdriveragent) folder `--wda` names. The script builds it for the new simulator and starts it on a free port.
-- Node, npm and network access: the fixture installs its locked packages and `expo prebuild` generates its native projects.
+- Node, pnpm and network access: the verifier restores the fixture's pnpm lockfile and generates its native projects with `expo prebuild`.
 
 ## What it does
 
-1. Copies [fixture/](fixture) to a temporary folder, installs its packages, generates `ios/` and `android/` with `expo prebuild`, and commits the result as a git repository with three heads: `main`; `renamed`, where the home heading says "Bottle list" instead of "Cellar list"; and `slow-start`, which shows a blank splash for 4 seconds first.
+1. Copies [fixture/](fixture) to a temporary folder and commits it the way an app repository keeps it, with no `node_modules`, `ios/` or `android/`. It has three heads: `main`; `renamed`, where the home heading says "Bottle list" instead of "Cellar list"; and `slow-start`, which shows a blank splash for 4 seconds first.
 2. Creates each device: an AVD from the installed image, booted headless on a free port and checked to be that AVD; or a simulator on the newest iOS runtime, booted, with WebDriverAgent on a free port.
-3. For each scenario in [scenarios.ts](scenarios.ts), checks out its head and calls the runner, which builds the fixture at that head exactly as the factory does, installs it, opens it at the scenario's link, and judges each criterion.
+3. For each scenario in [scenarios.ts](scenarios.ts), checks out its head and calls the runner, which builds the fixture at that head exactly as the factory does, installs it, opens it at the scenario's link, and judges each criterion. The presets use the verifier's Expo recipe (`--configuration` picks Release or Debug) and set `buildEnv: { EXPO_PUBLIC_FLAVOR: "verifier" }`. Scenarios at a head already built reuse that build.
 4. Prints a table of expected and actual verdicts, then the observed text of every wrong one, and removes everything it created.
 
-Output goes to `artifacts/mobile-live-check/<time>/` (or `--out`): `table.txt`, `results.json`, one JSON per scenario with the run input and the runner's full output, `run.log`, and the emulator and WebDriverAgent logs. Builds keep their Gradle, CocoaPods, npm and Node downloads in `--tool-cache` (a folder in the system temp directory by default), so a second run does not download them again. The exit code is 0 when every verdict is as expected, 1 when any is not, 2 when the run stopped early, and 130 after Ctrl-C (which still deletes the devices). On an M-series Mac, an Android run takes about 10 minutes with a warm cache.
+Output goes to `artifacts/mobile-live-check/<time>/` (or `--out`): `table.txt`, `results.json`, one JSON per scenario with the run input and the runner's full output, `run.log`, and the emulator and WebDriverAgent logs. Builds keep their Gradle, CocoaPods, pnpm, Swift package and Node downloads in `--tool-cache` (a folder in the system temp directory by default), so a second run does not download them again. The exit code is 0 when every verdict is as expected, 1 when any is not, 2 when the run stopped early, and 130 after Ctrl-C (which still deletes the devices). On an M-series Mac, an Android run takes about 10 minutes with a warm cache.
 
 ## Scenarios
 
 Each scenario is one verifier run at one head and one screen. Each of its checks states the verdict a correct verifier gives on a real device, and why; where only "never pass" can be promised, it lists every acceptable verdict. Add a screen to [fixture/App.tsx](fixture/App.tsx) (it opens at `livefixture://<screen>`) and a scenario that names it. A scenario's `preset` adds preset fields, such as `screens` or `setupSteps`, for its run.
 
-| Scenario                        | Screen                                 | What it proves                                                                  |
-| ------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------- |
-| `home`                          | home                                   | Visible text passes, missing or forbidden text fails, unchecked phrasing blocks |
-| `home-without-link`             | launched with no link                  | The app can be launched and read without a deep link                            |
-| `renamed-heading`               | home, at the `renamed` head            | The build really is the head under test                                         |
-| `media`                         | video and WebViews                     | Web text is judged truly (Android) or reported as not checked (iOS)             |
-| `transparent-overlay`           | RN `Modal`, transparent                | The absence of text under a dimmed overlay is reported as not checked           |
-| `opaque-modal`                  | RN `Modal`, opaque                     | Text under a modal is reported as not checked, whether expected or forbidden    |
-| `slow-start`                    | home, after a 4 s splash               | The launch splash is waited out, never judged                                   |
-| `update-interstitial`           | home under "Update required"           | Covered text blocks and names the update prompt; a named screen is not reached  |
-| `update-interstitial-dismissed` | the same, with a setup step            | A preset setup step taps "Later" before judging                                 |
-| `missing-screen`                | a link to a screen that does not exist | A named screen that is not in front blocks; an unnamed fail lists the texts     |
+| Scenario                        | Screen                                 | What it proves                                                                   |
+| ------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------- |
+| `home`                          | home                                   | Visible text passes, missing or forbidden text fails, unchecked phrasing blocks  |
+| `home-without-link`             | launched with no link                  | The app can be launched and read without a deep link                             |
+| `renamed-heading`               | home, at the `renamed` head            | The build really is the head under test                                          |
+| `media`                         | video and WebViews                     | Web text is judged truly (Android) or reported as not checked (iOS)              |
+| `transparent-overlay`           | RN `Modal`, transparent                | The absence of text under a dimmed overlay is reported as not checked            |
+| `opaque-modal`                  | RN `Modal`, opaque                     | Text under a modal is reported as not checked, whether expected or forbidden     |
+| `slow-start`                    | home, after a 4 s splash               | The launch splash is waited out, never judged                                    |
+| `update-interstitial`           | home under "Update required"           | Covered text blocks and names the update prompt; a named screen is not reached   |
+| `update-interstitial-dismissed` | the same, with a setup step            | A preset setup step taps "Later" before judging                                  |
+| `missing-screen`                | a link to a screen that does not exist | A named screen that is not in front blocks; an unnamed fail lists the texts      |
+| `build-setup`                   | build                                  | The patch, the allowed install script and buildEnv ran; a blocked script did not |
 
 ## The fixture
 
-An Expo SDK 58 / React Native 0.88 app, `dev.anduril.livefixture`, with its locked `package-lock.json`. Its native projects are not committed; `expo prebuild` makes them for each run. Its build commands, [build-android.mjs](fixture/build-android.mjs) and [build-ios.mjs](fixture/build-ios.mjs), set no environment of their own: the verifier's build supplies the locale, the Android SDK and the tool cache. The folder is excluded from the server typecheck, lint, format and knip, because it builds with its own dependencies.
+An Expo SDK 58 / React Native 0.88 app, `dev.anduril.livefixture`, set up like a typical app repository: a `pnpm-lock.yaml`, `onlyBuiltDependencies` in [pnpm-workspace.yaml](fixture/pnpm-workspace.yaml), a `patch-package` postinstall with [one patch](fixture/patches), and no committed native projects. Two local packages in [fixture/packages](fixture/packages) show on the build screen whether the patch applied and which install scripts ran. The repository commits no build script; the verifier's recipe builds it. The folder is excluded from the server typecheck, lint, format and knip, because it builds with its own dependencies.

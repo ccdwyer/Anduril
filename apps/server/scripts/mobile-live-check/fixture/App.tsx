@@ -19,9 +19,11 @@ import { StatusBar } from "expo-status-bar";
 import * as Location from "expo-location";
 import { WebView } from "react-native-webview";
 import { useVideoPlayer, VideoView } from "expo-video";
+import { greeting, installScript } from "fixture-greeting";
+import { blockedScript } from "fixture-blocked";
 
-type Screen = "home" | "form" | "modal" | "overlay" | "media" | "actions" | "gate";
-const SCREENS: Screen[] = ["home", "form", "modal", "overlay", "media", "actions"];
+type Screen = "home" | "form" | "modal" | "overlay" | "media" | "actions" | "gate" | "build";
+const SCREENS: Screen[] = ["home", "form", "modal", "overlay", "media", "actions", "build"];
 
 // livefixture://<screen> opens that screen directly; a link to any other screen is ignored.
 // livefixture://gate is the home screen behind a full-screen "Update required" interstitial.
@@ -46,6 +48,20 @@ function Home() {
         keyExtractor={(item) => item}
         renderItem={({ item }) => <Text style={styles.row}>{item}</Text>}
       />
+    </View>
+  );
+}
+
+// What the verifier's build did: the patch-package patch, the install script the repo allows,
+// the one it does not, and a variable from the preset's buildEnv that Metro inlines.
+function Build() {
+  return (
+    <View style={styles.pad}>
+      <Text style={styles.h1}>Build setup</Text>
+      <Text style={styles.row}>{greeting}</Text>
+      <Text style={styles.row}>{installScript}</Text>
+      <Text style={styles.row}>{blockedScript}</Text>
+      <Text style={styles.row}>{`Flavor: ${process.env.EXPO_PUBLIC_FLAVOR ?? "none"}`}</Text>
     </View>
   );
 }
@@ -209,6 +225,7 @@ export default function App() {
         {screen === "overlay" && <ModalScreen transparent />}
         {screen === "media" && <Media />}
         {screen === "actions" && <Actions />}
+        {screen === "build" && <Build />}
       </View>
       <View style={styles.tabs}>
         {SCREENS.map((s) => (
