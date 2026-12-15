@@ -134,6 +134,14 @@ const AccessibilityArtifactPayload = Schema.Struct({
   screenText: Schema.optional(RecordedScreenText),
   /** The build command and the head's blob of each build file it may run. */
   buildRecipe: Schema.optional(MobileBuildRecipe),
+  /** The tool that read the screen, its version, and why that version may read it differently. */
+  inspector: Schema.optional(
+    Schema.Struct({
+      name: Schema.String,
+      version: Schema.NullOr(Schema.String),
+      warning: Schema.optional(Schema.String),
+    }),
+  ),
   markDispositions: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -990,6 +998,7 @@ const make = Effect.gen(function* () {
               buildId: actualTarget.buildId,
               headRevision: actualTarget.headRevision,
               ...(input.freshBuild?.recipe ? { buildRecipe: input.freshBuild.recipe } : {}),
+              ...(simObs.inspector ? { inspector: simObs.inspector } : {}),
               bundleId: simObs.bundleId,
               simulatorUdid: simObs.simulatorUdid,
               appVersion: actualTarget.appVersion,

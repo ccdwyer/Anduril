@@ -1,0 +1,2 @@
+NOTE: A screen recording is still running on device 11111111-2222-3333-4444-555555555555 (started 5s ago, auto-stops after 120s). Once you have captured what you need, call `screen-recording-stop` with { "udid": "11111111-2222-3333-4444-555555555555" } to finalize and retrieve the video.
+(If a recording was started by another agent sharing this tool-server, leave it to them.)

@@ -25,10 +25,27 @@ import {
   parseWdaSourceTree,
   scanIosCrashReports,
   type IosCommandExecutor,
+  type SimctlIosSimulatorDriverOptions,
 } from "./IosSimulatorDriver.ts";
 
 const SIM_UDID = "11111111-2222-3333-4444-555555555555";
 const BUNDLE_ID = "com.example.factoryapp";
+
+// Every session first confirms its simulator in `simctl list devices -j` (real output, fixtures/).
+const DEVICE_LIST = NodeFS.readFileSync(
+  NodePath.join(import.meta.dirname, "fixtures", "simctl-list-devices.json"),
+  "utf8",
+);
+const withDeviceList =
+  (
+    exec: IosCommandExecutor = async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+  ): IosCommandExecutor =>
+  async (binary, args, options) =>
+    args[0] === "simctl" && args[1] === "list"
+      ? { exitCode: 0, stdout: DEVICE_LIST, stderr: "" }
+      : exec(binary, args, options);
+const makeDriver = (options: SimctlIosSimulatorDriverOptions) =>
+  makeSimctlIosSimulatorDriver({ ...options, execCommand: withDeviceList(options.execCommand) });
 
 const makePreset = (overrides?: Partial<IosVerifierPresetConfig>): IosVerifierPresetConfig => ({
   schemaVersion: 1,
@@ -152,7 +169,7 @@ it.effect(
       return { exitCode: 0, stdout: "", stderr: "" };
     };
 
-    const driver = makeSimctlIosSimulatorDriver({
+    const driver = makeDriver({
       execCommand,
       crashSettleMs: 0,
       diagnosticReportsDir: tmpReportsDir,
@@ -238,7 +255,7 @@ it.effect(
     };
 
     return Effect.gen(function* () {
-      const noBridgeDriver = makeSimctlIosSimulatorDriver({
+      const noBridgeDriver = makeDriver({
         execCommand,
         crashSettleMs: 0,
         scanCrashReports: () => [],
@@ -258,7 +275,7 @@ it.effect(
       assert.strictEqual(errA.reason, "driver_unavailable");
       assert.include(errA.message, "accessibility bridge");
 
-      const missingBinaryDriver = makeSimctlIosSimulatorDriver({
+      const missingBinaryDriver = makeDriver({
         execCommand,
         crashSettleMs: 0,
         axBridge: { kind: "ax_cli", binary: "missing-ax" },
@@ -297,7 +314,7 @@ it.effect(
       return { exitCode: 0, stdout: "", stderr: "" };
     };
 
-    const wdaDriver = makeSimctlIosSimulatorDriver({
+    const wdaDriver = makeDriver({
       execCommand,
       crashSettleMs: 0,
       fallbackToEraseOnCleanFailure: true,
@@ -397,7 +414,7 @@ it.effect("reaches WebDriverAgent from the preset's wdaPort, on this host only",
   Effect.gen(function* () {
     const fetched: Array<string> = [];
     const listeners: Array<string> = [];
-    const driver = makeSimctlIosSimulatorDriver({
+    const driver = makeDriver({
       execCommand: async (_binary, args) => ({
         exitCode: 0,
         stdout: args.includes("-sTCP:LISTEN") ? (listeners.shift() ?? "") : "",
@@ -432,8 +449,9 @@ it.effect("reaches WebDriverAgent from the preset's wdaPort, on this host only",
       });
 
     const obs = yield* inspectWith(makePreset({ wdaPort: 8100 as never }));
-    // Which app is in front is read on both sides of the screen read.
+    // WebDriverAgent's version is read once; which app is in front, on both sides of the screen read.
     assert.deepStrictEqual(fetched, [
+      "http://127.0.0.1:8100/status",
       "http://127.0.0.1:8100/wda/activeAppInfo",
       "http://127.0.0.1:8100/source?format=json",
       "http://127.0.0.1:8100/screenshot",
@@ -449,7 +467,7 @@ it.effect("reaches WebDriverAgent from the preset's wdaPort, on this host only",
     }
     const none = yield* Effect.flip(inspectWith(makePreset()));
     assert.strictEqual(none.reason, "driver_unavailable");
-    assert.strictEqual(fetched.length, 4);
+    assert.strictEqual(fetched.length, 5);
 
     // The screen is read only from the process that held the port before the build (G2, G3).
     assert.include(
@@ -493,7 +511,7 @@ it.effect(
         stdout: `PID\tStatus\tLabel\n4321\t0\tUIKitApplication:${BUNDLE_ID}[a1b2][rb-legacy]\n-\t0\tcom.apple.other\n`,
       };
       let scans: Array<ReadonlyArray<string> | null> = [[], ["App-crash.ips: EXC_CRASH (SIGABRT)"]];
-      const driver = makeSimctlIosSimulatorDriver({
+      const driver = makeDriver({
         execCommand: async (_binary, args) => {
           if (args.includes("launchctl")) {
             order.push(`launchctl ${args.slice(1, 3).join(" ")}`);
@@ -614,7 +632,7 @@ it.effect("ties WebDriverAgent's screen to the preset's simulator by the app's p
       exitCode: 0,
       stdout: `PID\tStatus\tLabel\n4321\t0\tUIKitApplication:${BUNDLE_ID}[a1b2][rb-legacy]\n`,
     };
-    const driver = makeSimctlIosSimulatorDriver({
+    const driver = makeDriver({
       execCommand: async (_binary, args) =>
         args.includes("launchctl")
           ? { ...launchctl, stderr: "" }
@@ -941,7 +959,7 @@ const scriptedDevice = (script: {
   const calls: Array<string> = [];
   const state = { urlSent: false, tapped: false, reads: 0 };
   const taps: Array<unknown> = [];
-  const driver = makeSimctlIosSimulatorDriver({
+  const driver = makeDriver({
     axBridge: { kind: "wda", wdaUrl: "http://127.0.0.1:8100" },
     crashSettleMs: 0,
     crashReportWaitMs: 5,
@@ -973,6 +991,7 @@ const scriptedDevice = (script: {
         return { status: 200, body: JSON.stringify({ value: null }) };
       }
       if (request !== undefined) return { status: 200, body: "{}" };
+      if (path === "/status") return { status: 200, body: fixture("wda-status.json") };
       if (path === "/screenshot")
         return {
           status: 200,
@@ -1296,5 +1315,269 @@ it.effect("never reads a system notification banner over the app as the app's sc
     }).session(null);
     // SpringBoard in front is reported as such, so the plugin judges nothing on this read.
     assert.strictEqual(read.foregroundBundleId, "com.apple.springboard");
+  }),
+);
+
+const inspectOnce = (driver: ReturnType<typeof makeDriver>, preset = makePreset()) =>
+  Effect.gen(function* () {
+    const session = yield* driver.openSession({ preset, timeoutMs: 5_000 });
+    return yield* session.inspect({
+      criterion: makeCriterion(),
+      bundleId: BUNDLE_ID,
+      launchUrl: null,
+      login: { mode: "none" },
+    });
+  });
+
+it.effect("gives a slow first boot its own budget, and one more try, before it blocks", () =>
+  Effect.gen(function* () {
+    const boots: Array<number> = [];
+    let timeouts = 1;
+    const driver = makeDriver({
+      execCommand: async (_binary, args, options) => {
+        if (args[1] !== "bootstatus") return { exitCode: 0, stdout: "", stderr: "" };
+        boots.push(options.timeoutMs);
+        return timeouts-- > 0
+          ? { exitCode: 1, stdout: "", stderr: "Command failed: killed", timedOut: true }
+          : { exitCode: 0, stdout: "", stderr: "" };
+      },
+      scanCrashReports: () => [],
+    });
+
+    // The general command timeout is not the boot budget, which defaults to 10 minutes.
+    yield* driver.openSession({ preset: makePreset(), timeoutMs: 5_000 });
+    assert.deepStrictEqual(boots, [600_000, 600_000]);
+
+    boots.length = 0;
+    timeouts = 2;
+    const slow = yield* Effect.flip(
+      driver.openSession({ preset: makePreset({ bootTimeoutMs: 120_000 }), timeoutMs: 5_000 }),
+    );
+    assert.deepStrictEqual(boots, [120_000, 120_000]);
+    assert.include(slow.message, "did not finish booting in two tries of 120 s each");
+    assert.include(slow.message, "bootTimeoutMs");
+
+    // A boot that fails outright is not retried.
+    boots.length = 0;
+    const broken = makeDriver({
+      execCommand: async (_binary, args, options) => {
+        if (args[1] === "bootstatus") boots.push(options.timeoutMs);
+        return args[1] === "bootstatus"
+          ? { exitCode: 149, stdout: "", stderr: "Unable to boot device in current state" }
+          : { exitCode: 0, stdout: "", stderr: "" };
+      },
+      scanCrashReports: () => [],
+    });
+    const refused = yield* Effect.flip(
+      broken.openSession({ preset: makePreset(), timeoutMs: 5_000 }),
+    );
+    assert.strictEqual(boots.length, 1);
+    assert.include(refused.message, "Unable to boot device in current state");
+  }),
+);
+
+it.effect("confirms the simulator exists, through the driver's own simctl, before any boot", () =>
+  Effect.gen(function* () {
+    const calls: Array<string> = [];
+    let listing = { exitCode: 0, stdout: DEVICE_LIST, stderr: "" };
+    const driver = makeSimctlIosSimulatorDriver({
+      execCommand: async (binary, args) => {
+        calls.push(`${binary} ${args.slice(0, 2).join(" ")}`);
+        return args[1] === "list" ? listing : { exitCode: 0, stdout: "", stderr: "" };
+      },
+      scanCrashReports: () => [],
+    });
+    const xcrun = TrimmedNonEmptyString.make("/usr/bin/xcrun");
+    const preset = makePreset({ toolPaths: { xcrun } });
+
+    yield* driver.openSession({ preset, timeoutMs: 5_000 });
+    assert.deepStrictEqual(calls.slice(0, 2), [
+      "/usr/bin/xcrun simctl list",
+      "/usr/bin/xcrun simctl bootstatus",
+    ]);
+
+    calls.length = 0;
+    const other = makePreset({
+      toolPaths: { xcrun },
+      simulatorUdid: TrimmedNonEmptyString.make("99999999-8888-7777-6666-555555555555"),
+    });
+    const missing = yield* Effect.flip(driver.openSession({ preset: other, timeoutMs: 5_000 }));
+    assert.include(missing.message, "99999999-8888-7777-6666-555555555555 was not found");
+    assert.include(missing.message, "simctl list devices");
+    assert.deepStrictEqual(calls, ["/usr/bin/xcrun simctl list"]);
+
+    listing = { exitCode: 1, stdout: "", stderr: "CoreSimulatorService connection became invalid" };
+    const unlisted = yield* Effect.flip(driver.openSession({ preset, timeoutMs: 5_000 }));
+    assert.include(unlisted.message, "CoreSimulatorService connection became invalid");
+
+    listing = { exitCode: 0, stdout: "== Devices ==", stderr: "" };
+    const unreadable = yield* Effect.flip(driver.openSession({ preset, timeoutMs: 5_000 }));
+    assert.include(unreadable.message, "could not be read");
+  }),
+);
+
+it.effect("reads agent-device JSON after notes the inspector prints before it", () =>
+  Effect.gen(function* () {
+    const tree = JSON.stringify({
+      nodes: [{ role: "StaticText", label: "Ready" }],
+      screenshotBase64: Buffer.from(MINIMAL_PNG_BYTES).toString("base64"),
+    });
+    // argent 0.33 prints this note while a recording runs; 0.31 said "176s ago" (fixtures/).
+    const note = fixture("argent-0.33.0-recording-note.txt").replace("5s ago", "2m 56s ago");
+    for (const stdout of [
+      `${note}\n${tree}`,
+      `${note.replace("2m 56s ago", "176s ago")}\n${tree}`,
+      `[agent-device] warning: something new\n\n${tree}\n`,
+    ]) {
+      const driver = makeDriver({
+        execCommand: async (binary, args) =>
+          binary === "agent-device" && args.includes("snapshot")
+            ? { exitCode: 0, stdout, stderr: "" }
+            : { exitCode: 0, stdout: "", stderr: "" },
+        axBridge: { kind: "agent_device" },
+        crashSettleMs: 0,
+        scanCrashReports: () => [],
+      });
+      const observed = yield* inspectOnce(driver);
+      assert.deepStrictEqual([...observed.visibleTexts], ["Ready"]);
+    }
+  }),
+);
+
+it.effect("blocks, never judges, a tree with no readable shape or no text", () =>
+  Effect.gen(function* () {
+    const unreadable = [
+      // argent 0.33 `run describe --json`: a text description, no node list (fixtures/).
+      ["argent", fixture("argent-0.33.0-describe-springboard.json"), "text description"],
+      ["argent", fixture("argent-0.33.0-describe-settings.json"), "text description"],
+      [
+        "agent-device",
+        JSON.stringify({ screen: "Home", elements: [{ text: "Ready" }] }),
+        "no node list",
+      ],
+      [
+        "agent-device",
+        JSON.stringify({ nodes: [{ role: "Other" }, { kind: "Group", children: [{}] }] }),
+        "no element has any text",
+      ],
+    ] as const;
+    for (const [kind, stdout, why] of unreadable) {
+      const driver = makeDriver({
+        execCommand: async (binary, args) =>
+          args.includes("--version")
+            ? { exitCode: 0, stdout: kind === "argent" ? "0.33.0\n" : "", stderr: "" }
+            : args[0] === "simctl"
+              ? { exitCode: 0, stdout: "", stderr: "" }
+              : { exitCode: 0, stdout, stderr: "" },
+        ...(kind === "agent-device" ? { axBridge: { kind: "agent_device" as const } } : {}),
+        crashSettleMs: 0,
+        scanCrashReports: () => [],
+      });
+      const preset =
+        kind === "argent"
+          ? makePreset({ toolPaths: { argent: TrimmedNonEmptyString.make("argent") } })
+          : makePreset();
+      const error = yield* Effect.flip(inspectOnce(driver, preset));
+      assert.strictEqual(error.reason, "driver_unavailable", stdout);
+      assert.include(error.message, why);
+      assert.include(error.message, "nothing on it was judged");
+      if (kind === "argent") assert.include(error.message, "argent 0.33.0");
+    }
+
+    // WebDriverAgent answering valid JSON in a shape it never uses.
+    for (const source of [{ value: "ok" }, { value: { type: "XCUIElementTypeOther" } }]) {
+      const driver = makeDriver({
+        axBridge: { kind: "wda", wdaUrl: "http://127.0.0.1:8100" },
+        crashSettleMs: 0,
+        scanCrashReports: () => [],
+        fetchHttp: async (url) =>
+          url.endsWith("/status")
+            ? { status: 200, body: fixture("wda-status.json") }
+            : url.endsWith("/wda/activeAppInfo")
+              ? { status: 200, body: JSON.stringify({ value: { bundleId: BUNDLE_ID } }) }
+              : url.endsWith("/screenshot")
+                ? {
+                    status: 200,
+                    body: JSON.stringify({
+                      value: Buffer.from(MINIMAL_PNG_BYTES).toString("base64"),
+                    }),
+                  }
+                : { status: 200, body: JSON.stringify(source) },
+      });
+      const error = yield* Effect.flip(inspectOnce(driver));
+      assert.strictEqual(error.reason, "driver_unavailable");
+      assert.include(error.message, "WebDriverAgent 16.15.3");
+      assert.include(error.message, "nothing on it was judged");
+    }
+  }),
+);
+
+it.effect("records the inspector and its version, and warns outside the tested range", () =>
+  Effect.gen(function* () {
+    const status = (version: string) => {
+      const real = JSON.parse(fixture("wda-status.json"));
+      return JSON.stringify({
+        ...real,
+        value: { ...real.value, build: { ...real.value.build, version } },
+      });
+    };
+    const read = (statusBody: string) =>
+      inspectOnce(
+        makeDriver({
+          axBridge: { kind: "wda", wdaUrl: "http://127.0.0.1:8100" },
+          crashSettleMs: 0,
+          scanCrashReports: () => [],
+          fetchHttp: async (url) =>
+            url.endsWith("/status")
+              ? { status: 200, body: statusBody }
+              : url.endsWith("/screenshot")
+                ? {
+                    status: 200,
+                    body: JSON.stringify({
+                      value: Buffer.from(MINIMAL_PNG_BYTES).toString("base64"),
+                    }),
+                  }
+                : url.endsWith("/wda/activeAppInfo")
+                  ? { status: 200, body: JSON.stringify({ value: { bundleId: BUNDLE_ID } }) }
+                  : { status: 200, body: fixture("wda-home.source.json") },
+        }),
+      );
+
+    const tested = yield* read(fixture("wda-status.json"));
+    assert.deepStrictEqual(tested.inspector, { name: "WebDriverAgent", version: "16.15.3" });
+
+    const newer = yield* read(status("17.0.0"));
+    assert.strictEqual(newer.inspector?.version, "17.0.0");
+    assert.include(newer.inspector?.warning, "outside the tested range (16.x)");
+    // A warning, never a refusal: the screen is still read.
+    assert.isAbove(newer.visibleTexts.length, 0);
+
+    const silent = yield* read("{}");
+    assert.isNull(silent.inspector?.version);
+    assert.include(silent.inspector?.warning, "did not report its version");
+
+    const agentDevice = yield* inspectOnce(
+      makeDriver({
+        execCommand: async (binary, args) =>
+          binary !== "agent-device"
+            ? { exitCode: 0, stdout: "", stderr: "" }
+            : args.includes("--version")
+              ? { exitCode: 0, stdout: "agent-device 1.4.2\n", stderr: "" }
+              : {
+                  exitCode: 0,
+                  stdout: JSON.stringify({
+                    nodes: [{ role: "StaticText", label: "Ready" }],
+                    screenshotBase64: Buffer.from(MINIMAL_PNG_BYTES).toString("base64"),
+                  }),
+                  stderr: "",
+                },
+        axBridge: { kind: "agent_device" },
+        crashSettleMs: 0,
+        scanCrashReports: () => [],
+      }),
+    );
+    assert.strictEqual(agentDevice.inspector?.name, "agent-device");
+    assert.strictEqual(agentDevice.inspector?.version, "1.4.2");
+    assert.include(agentDevice.inspector?.warning, "no captured output");
   }),
 );
