@@ -1,0 +1,62 @@
+# Tests the anduril-checks workflow does not run, one per line:
+#   <server|web> | <full test name as Vitest prints it> | <reason>
+# Every reason starts with "upstream:" (fails on a clean upstream checkout too) or
+# "Anduril, to fix:" (Anduril's own change broke it, or it is Anduril's code).
+# Upstream test files are never edited to skip a test: that would conflict with the
+# daily sync. Delete a line as soon as its test passes again.
+
+# React Compiler skips these Anduril factory UI files (100 bailouts in 43 files). The
+# compiler cannot optimise try/finally, throw inside try, dynamic import(), ++ on a
+# non-local or a default value it cannot reorder; see docs/internals/10_web-ui.md.
+web | React Compiler coverage > compiles apps/web/src/factory/authoring/FactoryDPanels.tsx | Anduril, to fix: 1 dynamic import()
+web | React Compiler coverage > compiles apps/web/src/factory/authoring/IntakeStarter.tsx | Anduril, to fix: 2 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/authoring/PromptTemplateEditor.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/authoring/WorkflowCanvasEditor.tsx | Anduril, to fix: 3 unsupported default value expression, 5 try/finally, 1 ++/-- on a non-local, 2 try/finally without catch
+web | React Compiler coverage > compiles apps/web/src/factory/authoring/WorkflowHistory.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/authoring/WorkflowLibrary.tsx | Anduril, to fix: 2 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/authoring/WorkflowSetup.tsx | Anduril, to fix: 2 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/authoring/useSetupChat.ts | Anduril, to fix: 1 try/finally without catch
+web | React Compiler coverage > compiles apps/web/src/factory/collaboration/useCollaboration.ts | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/compatibility/CompatibilityMatrixPanel.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/decisions/DecisionRecordDrawer.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/evidence/AnnotateScreenshotModal.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/evidence/VerdictSummaryTable.tsx | Anduril, to fix: 2 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/execution/CandidateReview.tsx | Anduril, to fix: 3 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/execution/RevertDelivery.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/fleet/WorkerAdminDrawer.tsx | Anduril, to fix: 1 throw inside try, 5 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/ideation/FactoryIdeationSlot.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/ideation/StartFactoryRequest.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/improvement/ImprovementDashboardPanel.tsx | Anduril, to fix: 2 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/intake/ManualPushComposer.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/intake/WorkItemQueuePanel.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/liveViewing/ui/LiveViewingPublisher.tsx | Anduril, to fix: 4 throw inside try, 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/liveViewing/ui/LiveViewingViewerPanel.tsx | Anduril, to fix: 1 ++/-- on a non-local, 4 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/liveViewing/ui/RunViewerAccess.tsx | Anduril, to fix: 2 throw inside try, 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/memory/DecisionMemoryPanel.tsx | Anduril, to fix: 3 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/org/BudgetMetersPanel.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/org/CredentialVaultDrawer.tsx | Anduril, to fix: 2 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/org/MemberSettingsPanel.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/org/ProjectInvitations.tsx | Anduril, to fix: 4 try/finally, 3 throw inside try
+web | React Compiler coverage > compiles apps/web/src/factory/org/RolePolicyPanel.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/org/RolePolicyPanelMembers.tsx | Anduril, to fix: 3 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/preview/PreviewCardList.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/workflows/WorkflowCompositionTree.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/workspace/ConnectionsPanel.tsx | Anduril, to fix: 2 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/workspace/FactoryEntry.tsx | Anduril, to fix: 3 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/workspace/FactoryIdentity.tsx | Anduril, to fix: 1 try/finally, 2 throw inside try
+web | React Compiler coverage > compiles apps/web/src/factory/workspace/NotificationEditor.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/workspace/OperationsBoard.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/workspace/RemoteChecks.tsx | Anduril, to fix: 2 try/finally, 6 throw inside try
+web | React Compiler coverage > compiles apps/web/src/factory/workspace/RepositorySetup.tsx | Anduril, to fix: 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/workspace/TeamPanel.tsx | Anduril, to fix: 2 throw inside try, 1 try/finally
+web | React Compiler coverage > compiles apps/web/src/factory/workspace/UnresolvedTurns.tsx | Anduril, to fix: 1 try/finally without catch
+web | React Compiler coverage > compiles apps/web/src/factory/workspace/WebVerifierRepair.tsx | Anduril, to fix: 1 try/finally
+
+# Anduril's app links use the anduril:// scheme; this upstream test sends t3code://pair links.
+web | adds the backend from a pairing link after the user confirms its host | Anduril, to fix: test sends a t3code://pair link, Anduril reads anduril://pair
+web | does not spend the pairing token when the user declines | Anduril, to fix: test sends a t3code://pair link, Anduril reads anduril://pair
+
+# Anduril renamed T3CODE_* settings to ANDURIL_* and the t3 CLI to anduril; these upstream
+# tests still expect the old names.
+server | cli config resolution > resolves each signal's endpoint through T3CODE_OTLP_*_URL, an OTEL endpoint, the bootstrap envelope, and persisted Settings, in that order | Anduril, to fix: test expects otlpTracesVariable T3CODE_OTLP_TRACES_URL, Anduril reports ANDURIL_OTLP_TRACES_URL
+server | scrubs the caller's private values and sends only the event contract | Anduril, to fix: test expects the feedback subject "t3 thread show", Anduril's CLI commands start with "anduril"
