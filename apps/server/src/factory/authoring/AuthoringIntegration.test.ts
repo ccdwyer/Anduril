@@ -403,7 +403,7 @@ describe("Milestone D Wave 2 real-SQLite E2E integration", () => {
         `;
         assert.deepStrictEqual(
           interpreterLedger.map((row) => row.migration_id),
-          [1, 2, 3, 4, 5, 6],
+          [1, 2, 3, 4, 5, 6, 7],
         );
 
         const tables = yield* sql<{ readonly name: string }>`
