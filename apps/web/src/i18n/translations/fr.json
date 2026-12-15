@@ -4667,6 +4667,15 @@
   "2b7d31f27255f001": "délai dépassé",
   "bad631e30269beeb": "annuler avec le parent",
   "f9ca5fe28e3584e9": "Aucune limite définie",
+  "a87093e1a321f6c6": "Certaines alertes n’ont pas été remises",
+  "206b6009cc75e8e6": "Les alertes ne parviennent à personne",
+  "801cc839d88fbdf0": [
+    "Alertes non remises ces 7 derniers jours : ",
+    ["_gt_1"],
+    ". Consultez l’historique des envois."
+  ],
+  "2d6267c6e65d3390": "Les dépassements de budget et les vérifications bloquées ne parviennent à personne. Ajoutez une règle active « Échec ou budget dépassé » sans filtre, avec une destination qui fonctionne.",
+  "63a897893f1c2cf6": "Ouvrir les paramètres de notification",
   "00c00b281e46263d": ["Commande bloquée signalée le ", ["time"], ". Vérifiez-la dans le chat."],
   "b8b88bbf0b793e1a": [
     "Le travail a repris malgré un arrêt. Signalé le ",
@@ -14411,6 +14420,7 @@
   "9bea86a0b29eceef": "Échec ou budget dépassé",
   "b1db077cc27e4b9b": "Exécution terminée",
   "59fbf36040f48dec": "Étape commencée",
+  "c892faccab6141ec": "Plafond de budget atteint",
   "5fd3e9d8430ef53c": "En file d’attente",
   "f0dbf2f3f1b238a1": "En attente d’envoi. Enregistrer les règles annule les événements en file d’attente.",
   "d3c941f564b40df8": "Impossible de vérifier l’accès. Factory vérifiera de nouveau les autorisations du propriétaire de la règle dans une minute.",
@@ -14428,7 +14438,7 @@
   "8227e4f46809a2de": "Envoyer les notifications de workflow",
   "7df20d143cb88f8d": "Ajouter une règle",
   "b988b1e3f37ea673": "Aucune destination utilisable. Demandez à l’administrateur du serveur de vérifier que ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON contient un JSON valide, l’ID du projet, des alias uniques et des URL HTTPS, puis actualisez.",
-  "d51e1089c4c7f644": "Utilisez uniquement des alias gérés par le serveur. Les notifications partagent les ID de l’événement, du workflow et de l’exécution. Les webhooks incluent aussi les ID du projet et de l’étape. Laissez les filtres vides pour cibler tous les workflows et toutes les étapes.",
+  "af06a5787f7e715a": "Utilisez uniquement des alias gérés par le serveur. Les notifications partagent les ID de l’événement, du workflow et de l’exécution. Les webhooks incluent aussi les ID du projet et de l’étape. Laissez les filtres vides pour cibler tous les workflows et toutes les étapes. Les dépassements de budget et les vérifications bloquées sont envoyés à chaque règle active « Échec ou budget dépassé » sans filtre.",
   "037da3e7062cd983": "Modifications non enregistrées · Les notifications seront activées après l’enregistrement.",
   "20006e27028fa997": "Modifications non enregistrées · Les notifications seront en pause après l’enregistrement.",
   "be07bbebfdc0ce1c": "Notifications activées",

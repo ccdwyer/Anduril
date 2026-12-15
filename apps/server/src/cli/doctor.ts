@@ -5,9 +5,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as BootService from "../cloud/bootService.ts";
 import * as ServerConfig from "../config.ts";
+import { readUndeliveredAlerts } from "../factory/notifications/OperatorAlerts.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -63,6 +66,28 @@ const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* (
   yield* Console.log(
     `Settings file rejected: ${failure.value.settingsPath}\n  T3 Code is using default settings and cannot save changes until this file is fixed:\n  ${failure.value.reason.replaceAll("\n", "\n  ")}`,
   );
+});
+
+// The server records alerts it could not send; the person running doctor may never see its logs.
+export const reportFactoryAlerts = Effect.fn("runDoctor.reportFactoryAlerts")(function* (
+  dbPath: string,
+) {
+  const now = yield* Clock.currentTimeMillis;
+  const projects = yield* Effect.gen(function* () {
+    return yield* readUndeliveredAlerts(yield* SqlClient.SqlClient, now);
+  }).pipe(
+    Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })),
+    Effect.catchCause(() =>
+      Console.log("Factory alerts: could not check. The database could not be read.").pipe(
+        Effect.as([]),
+      ),
+    ),
+  );
+  for (const { projectId, noChannel, failed } of projects) {
+    yield* Console.log(
+      `Factory alerts for project ${projectId} did not reach anyone in the last 7 days:${noChannel > 0 ? ` ${noChannel} had no notification destination.` : ""}${failed > 0 ? ` ${failed} failed to deliver.` : ""}\n  Budget breaches and blocked verifications go to every active "blocked" notification rule without filters. Check the project's notification settings and ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON.`,
+    );
+  }
 });
 
 export const runDoctor = Effect.fn("runDoctor")(function* (
@@ -224,6 +249,7 @@ export const doctorCommand = Command.make("doctor", {
       yield* reportSettingsFile().pipe(
         Effect.provide(ManagedPolicy.layer.pipe(Layer.provideMerge(ServerConfig.layer(config)))),
       );
+      yield* reportFactoryAlerts(config.dbPath);
       yield* runDoctor(config, { fix: flags.fix, dryRun: flags.dryRun }).pipe(
         Effect.provide(Layer.merge(DatabaseMaintenance.layer, CliService.layer(config))),
       );

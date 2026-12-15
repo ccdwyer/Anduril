@@ -330,6 +330,10 @@ export type FactoryRepositorySetup = typeof FactoryRepositorySetup.Type;
 export const FactoryPluginsListResult = Schema.Struct({
   repositorySetup: Schema.optional(FactoryRepositorySetup),
   intakeSecretPrefix: Schema.optional(Schema.String),
+  /** Whether budget breaches and blocked verifications reach any destination in this project. */
+  alertChannel: Schema.optional(
+    Schema.Struct({ configured: Schema.Boolean, undeliveredAlerts: NonNegativeInt }),
+  ),
   notificationTargets: Schema.optional(
     Schema.Array(
       Schema.Struct({

@@ -80,6 +80,8 @@ For notifications, enable Factory on the server and set `T3CODE_FACTORY_NOTIFICA
 
 Use `slack` for an incoming Slack webhook on hooks.slack.com. Keep real URLs in server configuration. Select the destination alias and an approval, failure/budget, completion or step-entry trigger. Optionally filter by workflow and node. Check delivery receipts before acting on an uncertain send.
 
+A budget cap that is reached and a verification that ends blocked go to every active failure/budget rule with no workflow or node filter. A blocked verification names the candidate, the reason and a link to the run. If the same candidate blocks again for the same reason, Factory sends one more alert marked repeated, then only records it. Reruns stay manual. Without such a rule and a working destination, these alerts reach no one: the board says so, and `anduril doctor` lists the projects whose recent alerts were not delivered.
+
 The optional `quietHours` setting uses two distinct 24-hour times and an IANA time zone. Delivery pauses at the start time and resumes at the end time. Other destinations keep receiving alerts. Factory discards pending reminders for decisions that close overnight.
 
 ## Verification boundaries

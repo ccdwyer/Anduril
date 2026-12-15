@@ -4673,6 +4673,15 @@
   "2b7d31f27255f001": "tempo esgotado",
   "bad631e30269beeb": "cancelar com o pai",
   "f9ca5fe28e3584e9": "Nenhum limite definido",
+  "a87093e1a321f6c6": "Alguns alertas não foram entregues",
+  "206b6009cc75e8e6": "Os alertas não chegam a ninguém",
+  "801cc839d88fbdf0": [
+    "Alertas não entregues nos últimos 7 dias: ",
+    ["_gt_1"],
+    ". Confira o histórico de entregas."
+  ],
+  "2d6267c6e65d3390": "Estouros de orçamento e verificações bloqueadas não chegam a ninguém. Adicione uma regra ativa “Com falha ou acima do orçamento” sem filtros e com um destino que funcione.",
+  "63a897893f1c2cf6": "Abrir configurações de notificação",
   "00c00b281e46263d": ["Comando bloqueado encaminhado em ", ["time"], ". Confira no chat."],
   "b8b88bbf0b793e1a": [
     "O trabalho foi retomado após uma ordem de parada. Encaminhado em ",
@@ -14402,6 +14411,7 @@
   "9bea86a0b29eceef": "Com falha ou acima do orçamento",
   "b1db077cc27e4b9b": "Execução concluída",
   "59fbf36040f48dec": "Etapa iniciada",
+  "c892faccab6141ec": "Limite de orçamento atingido",
   "5fd3e9d8430ef53c": "Na fila",
   "f0dbf2f3f1b238a1": "Aguardando despacho. Salvar as regras cancela os eventos na fila.",
   "d3c941f564b40df8": "Não foi possível verificar o acesso. O Factory verificará as permissões do proprietário da regra novamente em um minuto.",
@@ -14419,7 +14429,7 @@
   "8227e4f46809a2de": "Enviar notificações de fluxo de trabalho",
   "7df20d143cb88f8d": "Adicionar regra",
   "b988b1e3f37ea673": "Nenhum destino utilizável. Peça ao administrador do servidor para verificar se ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON contém JSON válido, o ID do projeto, aliases únicos e URLs HTTPS e, depois, atualize.",
-  "d51e1089c4c7f644": "Use apenas aliases gerenciados pelo servidor. As notificações compartilham os IDs do evento, do fluxo de trabalho e da execução. Os webhooks também incluem os IDs do projeto e da etapa. Deixe os filtros em branco para corresponder a todos os fluxos de trabalho e etapas.",
+  "af06a5787f7e715a": "Use apenas aliases gerenciados pelo servidor. As notificações compartilham os IDs do evento, do fluxo de trabalho e da execução. Os webhooks também incluem os IDs do projeto e da etapa. Deixe os filtros em branco para corresponder a todos os fluxos de trabalho e etapas. Estouros de orçamento e verificações bloqueadas vão para todas as regras ativas “Com falha ou acima do orçamento” sem filtros.",
   "037da3e7062cd983": "Alterações não salvas · As notificações serão ativadas após salvar.",
   "20006e27028fa997": "Alterações não salvas · As notificações serão pausadas após salvar.",
   "be07bbebfdc0ce1c": "Notificações ativadas",
