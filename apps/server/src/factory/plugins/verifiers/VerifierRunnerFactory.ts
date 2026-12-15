@@ -34,7 +34,10 @@ import {
 } from "../host/VerifierLauncher.ts";
 import {
   LSOF_BIN,
+  androidSdkFolder,
   lsofListenerArgs,
+  makeBuildOutputTail,
+  scrubBuildOutput,
   singleListenerPid,
   type FreshMobileBuild,
   type MobileBuildRecipe,
@@ -453,6 +456,11 @@ export interface ProductionVerifierRunnersOptions {
   readonly web?: ProductionWebRunnerOptions;
   readonly ios?: ProductionIosRunnerOptions;
   readonly android?: ProductionAndroidRunnerOptions;
+  /**
+   * A folder the factory owns, kept between mobile builds, for the Gradle, CocoaPods, npm and
+   * Node downloads a build would otherwise repeat in its throwaway HOME. Never the user's HOME.
+   */
+  readonly mobileToolCacheDir?: string;
 }
 
 export interface ProductionVerifierRunners {
@@ -778,20 +786,52 @@ const MOBILE_RESTORES: ReadonlyArray<{
   },
 ];
 // Toolchain locations the build needs; the server's own environment supplies them.
-const MOBILE_TOOLCHAIN_VARIABLES = [
-  "ANDROID_HOME",
-  "ANDROID_SDK_ROOT",
-  "JAVA_HOME",
-  "DEVELOPER_DIR",
-];
+const MOBILE_TOOLCHAIN_VARIABLES = ["JAVA_HOME", "DEVELOPER_DIR"];
 
-const mobileToolchainEnv = (): NodeJS.ProcessEnv =>
-  Object.fromEntries(
-    MOBILE_TOOLCHAIN_VARIABLES.flatMap((name) => {
-      const value = process.env[name];
-      return value ? [[name, value]] : [];
-    }),
-  );
+// The build's HOME is a throwaway folder, so the Android SDK is found from the server user's own.
+const mobileToolchainEnv = Effect.gen(function* () {
+  const env = yield* HostProcess.Environment;
+  const sdk = androidSdkFolder(env, yield* HostProcess.HomeDirectory, yield* HostProcess.Platform);
+  return {
+    ...Object.fromEntries(
+      MOBILE_TOOLCHAIN_VARIABLES.flatMap((name) => (env[name] ? [[name, env[name]]] : [])),
+    ),
+    ...(sdk
+      ? { ANDROID_HOME: env.ANDROID_HOME || sdk, ANDROID_SDK_ROOT: env.ANDROID_SDK_ROOT || sdk }
+      : {}),
+    // CocoaPods stops with "Unicode Normalization not appropriate for ASCII-8BIT" without it.
+    LANG: "en_US.UTF-8",
+    LC_ALL: "en_US.UTF-8",
+  } satisfies NodeJS.ProcessEnv;
+});
+
+// Gradle and Kotlin daemons leave the build's process group and serve later builds.
+const MOBILE_GRADLE_PROPERTIES =
+  "org.gradle.daemon=false\nkotlin.compiler.execution.strategy=in-process\n";
+
+/**
+ * Points what builds download into HOME (Gradle, CocoaPods, npm, the Node vite-plus fetches) at
+ * one folder the factory owns and keeps between builds, and turns Gradle's daemons off there.
+ */
+const mobileToolCacheEnv = (dir: string) =>
+  Effect.tryPromise({
+    try: async () => {
+      const gradle = NodePath.join(dir, "gradle");
+      await NodeFS.promises.mkdir(gradle, { recursive: true, mode: 0o700 });
+      const properties = NodePath.join(gradle, "gradle.properties");
+      const current = await NodeFS.promises.readFile(properties, "utf8").catch(() => null);
+      if (current !== MOBILE_GRADLE_PROPERTIES)
+        await NodeFS.promises.writeFile(properties, MOBILE_GRADLE_PROPERTIES);
+      return {
+        GRADLE_USER_HOME: gradle,
+        CP_HOME_DIR: NodePath.join(dir, "cocoapods"),
+        CP_CACHE_DIR: NodePath.join(dir, "cocoapods-cache"),
+        npm_config_cache: NodePath.join(dir, "npm"),
+        VP_HOME: NodePath.join(dir, "vite-plus"),
+      } satisfies NodeJS.ProcessEnv;
+    },
+    catch: () => null,
+  }).pipe(Effect.orElseSucceed(() => null));
 
 export interface MobileBuildRefusal {
   readonly cause: BlockedCause;
@@ -810,85 +850,107 @@ const gitOutput = (cwd: string, args: ReadonlyArray<string>) =>
     ),
   );
 
-const runMobileBuildCommand = (
+interface MobileBuildStep {
+  readonly restoring?: boolean;
+  /** The build's own throwaway HOME. */
+  readonly home: string;
+  /** Toolchain, locale and tool-cache variables added to the scrubbed environment. */
+  readonly env: NodeJS.ProcessEnv;
+}
+
+const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCommand")(function* (
   cwd: string,
   binary: string,
   args: ReadonlyArray<string>,
-  restoring = false,
-  checkout = cwd,
-): Effect.Effect<string | null> =>
-  Effect.flatMap(HostProcess.Platform, (platform) =>
-    Effect.callback<string | null>((resume) => {
-      const env: NodeJS.ProcessEnv = {
-        ...buildWebBuildEnv(NodePath.join(NodePath.dirname(checkout), "home")),
-        NODE_ENV: undefined,
-        ...mobileToolchainEnv(),
-      };
-      const step = restoring ? "dependency restore" : "build";
-      // The head's build runs in its own process group, which ends with it: nothing it starts may
-      // stay behind to answer for the device, or hold its output open.
-      const grouped = platform !== "win32";
-      const child = NodeChildProcess.spawn(binary, [...args], {
-        cwd,
-        env,
-        detached: grouped,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      const endGroup = () => {
-        try {
-          if (grouped && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-          else child.kill("SIGKILL");
-        } catch {
-          // The group has already exited.
-        }
-      };
-      let settled = false;
-      const finish = (failure: string | null) => {
-        if (settled) return;
-        settled = true;
-        endGroup();
-        resume(Effect.succeed(failure));
-      };
-      // Build output may contain credentials, so only its size and the kind of failure are kept.
-      let written = 0;
-      const count = (chunk: Buffer) => {
-        written += chunk.length;
-        if (written > 8 * 1024 * 1024)
-          finish(`The ${step} did not finish: it wrote more output than the verifier keeps.`);
-      };
-      child.stdout.on("data", count);
-      child.stderr.on("data", count);
-      child.once("error", (error: NodeJS.ErrnoException) =>
+  { restoring = false, home, env: added }: MobileBuildStep,
+) {
+  const platform = yield* HostProcess.Platform;
+  const serverEnv = yield* HostProcess.Environment;
+  const serverHome = yield* HostProcess.HomeDirectory;
+  const step = restoring ? "dependency restore" : "build";
+  // The end of the output says why a step failed. It is scrubbed before anyone sees it.
+  const tail = makeBuildOutputTail();
+  const withOutput = (failure: string) => {
+    const output = scrubBuildOutput(tail.text(), { env: serverEnv, home: serverHome });
+    return output
+      ? `${failure}\nLast lines of its output (secrets removed):\n${output}`
+      : `${failure} It wrote no output.`;
+  };
+  const limitMs = restoring ? MOBILE_RESTORE_TIMEOUT_MS : MOBILE_BUILD_TIMEOUT_MS;
+  return yield* Effect.callback<string | null>((resume) => {
+    const env: NodeJS.ProcessEnv = {
+      ...buildWebBuildEnv(home),
+      NODE_ENV: undefined,
+      ...added,
+    };
+    // The head's build runs in its own process group, which ends with it: nothing it starts may
+    // stay behind to answer for the device, or hold its output open.
+    const grouped = platform !== "win32";
+    const child = NodeChildProcess.spawn(binary, [...args], {
+      cwd,
+      env,
+      detached: grouped,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const endGroup = () => {
+      try {
+        if (grouped && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch {
+        // The group has already exited.
+      }
+    };
+    let settled = false;
+    const finish = (failure: string | null) => {
+      if (settled) return;
+      settled = true;
+      endGroup();
+      resume(Effect.succeed(failure));
+    };
+    let written = 0;
+    const keep = (chunk: Buffer) => {
+      tail.push(chunk);
+      written += chunk.length;
+      if (written > 8 * 1024 * 1024)
         finish(
-          error.code === "ENOENT"
-            ? `The ${step} did not run: ${binary} is not installed on the verification worker.`
-            : `The ${step} did not run: ${binary} could not start.`,
-        ),
-      );
-      child.once("exit", (code, signal) => {
-        const exit = code ?? signal ?? "unknown";
-        finish(
-          code === 0
-            ? null
-            : restoring
-              ? `The dependency restore failed (exit ${exit}), so nothing was built. Check that the committed lockfile matches package.json and that the worker can reach the registry; install scripts are off and no registry token is passed.`
-              : `The build failed (exit ${exit}), so nothing was verified. Reproduce it in a clean checkout of the head.`,
+          withOutput(`The ${step} did not finish: it wrote more output than the verifier keeps.`),
         );
-      });
-      return Effect.sync(() => {
-        settled = true;
-        endGroup();
-      });
-    }),
-  ).pipe(
+    };
+    child.stdout.on("data", keep);
+    child.stderr.on("data", keep);
+    child.once("error", (error: NodeJS.ErrnoException) =>
+      finish(
+        error.code === "ENOENT"
+          ? `The ${step} did not run: ${binary} is not installed on the verification worker.`
+          : `The ${step} did not run: ${binary} could not start.`,
+      ),
+    );
+    child.once("exit", (code, signal) => {
+      const exit = code ?? signal ?? "unknown";
+      finish(
+        code === 0
+          ? null
+          : withOutput(
+              restoring
+                ? `The dependency restore failed (exit ${exit}), so nothing was built. Check that the committed lockfile matches package.json and that the worker can reach the registry; install scripts are off and no registry token is passed.`
+                : `The build failed (exit ${exit}), so nothing was verified. Reproduce it in a clean checkout of the head.`,
+            ),
+      );
+    });
+    return Effect.sync(() => {
+      settled = true;
+      endGroup();
+    });
+  }).pipe(
     Effect.timeoutOrElse({
-      duration: restoring ? MOBILE_RESTORE_TIMEOUT_MS : MOBILE_BUILD_TIMEOUT_MS,
+      duration: limitMs,
       orElse: () =>
         Effect.succeed(
-          `The ${restoring ? "dependency restore" : "build"} did not finish within ${(restoring ? MOBILE_RESTORE_TIMEOUT_MS : MOBILE_BUILD_TIMEOUT_MS) / 60_000} minutes.`,
+          withOutput(`The ${step} did not finish within ${limitMs / 60_000} minutes.`),
         ),
     }),
   );
+});
 
 const BUILD_FILE =
   /(?:^|\/)(?:package\.json|package-lock\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|\.yarnrc\.yml|bun\.lockb?|\.npmrc|(?:build|settings)\.gradle(?:\.kts)?|gradle\.properties|gradle-wrapper\.properties|gradlew|Podfile(?:\.lock)?|app\.json|app\.config\.[cm]?[jt]s|eas\.json|metro\.config\.[cm]?js|babel\.config\.[cm]?js|project\.pbxproj|contents\.xcworkspacedata)$/;
@@ -941,6 +1003,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
   runInput: VerifierRunInput,
   platform: "android" | "ios",
   artifactPath: string,
+  toolCacheDir?: string,
 ) {
   const head = runInput.headRevision;
   const refuse = (detail: string, cause: BlockedCause = "other"): MobileBuildRefusal => ({
@@ -994,16 +1057,24 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
         () => false,
       ),
     );
+  const toolchain = yield* mobileToolchainEnv;
   if (
     platform === "android" &&
     (binary === "./gradlew" || binary === "gradle") &&
-    !mobileToolchainEnv().ANDROID_HOME &&
-    !mobileToolchainEnv().ANDROID_SDK_ROOT &&
+    !toolchain.ANDROID_HOME &&
     !(yield* exists(NodePath.join(snapshot, "android/local.properties")))
   )
     return refuse(
-      "The build did not run: the Android SDK location is not set. Set ANDROID_HOME on the verification worker or commit android/local.properties.",
+      "The build did not run: the Android SDK location is not set. Set ANDROID_HOME on the verification worker, install the SDK in its standard folder (~/Library/Android/sdk on macOS, ~/Android/Sdk on Linux), or commit android/local.properties.",
     );
+  // Without a factory tool cache, each build downloads into its own throwaway HOME.
+  const home = NodePath.join(NodePath.dirname(snapshot), "home");
+  const toolCache = yield* mobileToolCacheEnv(toolCacheDir ?? home);
+  if (!toolCache)
+    return refuse(
+      `The build did not run: the verifier's build tool cache ${toolCacheDir ?? home} could not be prepared. Check that the server can write to it.`,
+    );
+  const buildStep = { home, env: { ...toolchain, ...toolCache } };
   const isFile = (name: string) =>
     Effect.promise(() =>
       NodeFS.promises.lstat(NodePath.join(snapshot, name)).then(
@@ -1064,8 +1135,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
       NodePath.join(snapshot, dir),
       restore.binary,
       restore.args,
-      true,
-      snapshot,
+      { ...buildStep, restoring: true },
     );
     if (restoreFailure) return refuse(restoreFailure);
   }
@@ -1076,7 +1146,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
         "Dependency restore populated the build output. Choose an unused output directory and rebuild.",
       );
   }
-  const failure = yield* runMobileBuildCommand(snapshot, binary, parts.slice(1));
+  const failure = yield* runMobileBuildCommand(snapshot, binary, parts.slice(1), buildStep);
   if (failure) return refuse(failure);
   const wdaListenerAfter = wdaPort === undefined ? undefined : yield* wdaListenerPid(wdaPort);
   if (wdaListenerAfter !== wdaListener)
@@ -1602,6 +1672,7 @@ const buildForRun = Effect.fn("VerifierRunnerFactory.buildForRun")(function* (
       }
     | undefined,
   recordedAtMs: number,
+  toolCacheDir: string | undefined,
 ) {
   const preset = runInput.preset;
   if (injected || (preset.platform !== "android" && preset.platform !== "ios")) return {};
@@ -1612,6 +1683,7 @@ const buildForRun = Effect.fn("VerifierRunnerFactory.buildForRun")(function* (
       ? (preset.apkPath ?? "android/app/build/outputs/apk/release/app-release.apk")
       : (preset.appPath ??
           `${preset.derivedDataDir ?? "ios/build"}/Build/Products/Release-iphonesimulator/App.app`),
+    toolCacheDir,
   );
   if ("detail" in built) {
     if (review) yield* review.record([], ctx.verifyAuthority, built.detail);
@@ -1670,6 +1742,7 @@ const makeIosVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
         iosOpts.targetInspector !== undefined,
         review,
         recordedAtMs,
+        options.mobileToolCacheDir,
       );
       if (build.blocked) return build.blocked;
       const marks = review?.marks ?? iosOpts.marksResolver?.(runInput);
@@ -1751,6 +1824,7 @@ const makeAndroidVerifierRunner = (
         androidOpts.targetInspector !== undefined,
         review,
         recordedAtMs,
+        options.mobileToolCacheDir,
       );
       if (build.blocked) return build.blocked;
       const pluginLayer = layerAndroidVerifierPlugin.pipe(

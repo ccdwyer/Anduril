@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { ServerConfig } from "../../config.ts";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { LeasePort } from "../fleet/leases/LeasePort.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
@@ -277,6 +278,7 @@ export const productionVerifierRunnersOptions = (input: {
   readonly enableIos: boolean;
   readonly enableAndroid: boolean;
   readonly previewDir: string | undefined;
+  readonly mobileToolCacheDir?: string | undefined;
 }): ProductionVerifierRunnersOptions => {
   const { previewDir } = input;
   return {
@@ -285,6 +287,7 @@ export const productionVerifierRunnersOptions = (input: {
     enableWeb: input.enableWeb,
     enableIos: input.enableIos,
     enableAndroid: input.enableAndroid,
+    ...(input.mobileToolCacheDir ? { mobileToolCacheDir: input.mobileToolCacheDir } : {}),
     web: {
       ...(previewDir
         ? { onVerifiedBuild: (build) => stageVerifiedWebBuild(previewDir, build) }
@@ -585,6 +588,13 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
       const iosVerifierFlag = yield* readEnvString("T3CODE_FACTORY_IOS_VERIFIER");
       const androidVerifierFlag = yield* readEnvString("T3CODE_FACTORY_ANDROID_VERIFIER");
       const reviewStore = yield* Ideation.IdeationEngine.pipe(Effect.provide(Ideation.layer));
+      // Mobile builds keep their tool downloads beside the server's other caches.
+      const mobileToolCacheDir = Option.getOrUndefined(
+        Option.map(
+          yield* Effect.serviceOption(ServerConfig),
+          (config) => `${config.providerStatusCacheDir}/verifier-mobile-builds`,
+        ),
+      );
       const resolvedDefaultRunners: ReadonlyArray<VerifierLauncher.VerifierPluginRunner> =
         options.verifierRunners !== undefined
           ? options.verifierRunners
@@ -597,6 +607,7 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
                   enableIos: iosVerifierFlag === "1",
                   enableAndroid: androidVerifierFlag === "1",
                   previewDir,
+                  mobileToolCacheDir,
                 }),
               ).verifierRunners
             : [];

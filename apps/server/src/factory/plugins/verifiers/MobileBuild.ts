@@ -58,3 +58,76 @@ const NORMAL_PATH = `${PATH_SEGMENT}(?:/${PATH_SEGMENT})*/?$`;
 export const RELATIVE_PATH_PATTERN = `^${NORMAL_PATH}`;
 /** A normal build path; it may be absolute because DerivedData often lives outside the repository. */
 export const BUILD_PATH_PATTERN = `^/?${NORMAL_PATH}`;
+
+// Where Android Studio installs the SDK when ANDROID_HOME is not set, under the user's home.
+const STANDARD_ANDROID_SDKS: Partial<Record<NodeJS.Platform, string>> = {
+  darwin: "Library/Android/sdk",
+  linux: "Android/Sdk",
+};
+
+/** The server's own SDK setting, or the standard SDK folder in the server user's real home. */
+export const androidSdkFolder = (
+  env: NodeJS.ProcessEnv,
+  home: string,
+  platform: NodeJS.Platform,
+  exists: (path: string) => boolean = NodeFS.existsSync,
+): string | undefined => {
+  const configured = env.ANDROID_HOME || env.ANDROID_SDK_ROOT;
+  if (configured) return configured;
+  const standard = STANDARD_ANDROID_SDKS[platform];
+  const folder = standard && home ? `${home.replace(/\/+$/, "")}/${standard}` : undefined;
+  return folder && exists(folder) ? folder : undefined;
+};
+
+const BUILD_OUTPUT_TAIL_LINES = 200;
+const BUILD_OUTPUT_TAIL_BYTES = 32 * 1024;
+
+/** Keeps only the last bytes a build wrote to stdout and stderr, in the order they came. */
+export const makeBuildOutputTail = (maxBytes = BUILD_OUTPUT_TAIL_BYTES) => {
+  let kept = Buffer.alloc(0);
+  return {
+    push: (chunk: Buffer) => {
+      kept = Buffer.concat([kept, chunk]);
+      if (kept.length > 2 * maxBytes) kept = kept.subarray(kept.length - maxBytes);
+    },
+    text: () => kept.subarray(Math.max(0, kept.length - maxBytes)).toString("utf8"),
+  };
+};
+
+const SECRET_NAME =
+  /token|secret|password|passwd|credential|auth|api_?key|private_?key|cookie|session/i;
+const SECRET_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/(authorization\s*[:=]\s*)[^\r\n]+/gi, "$1[redacted]"],
+  [/\b(bearer|basic)\s+[A-Za-z0-9._~+/-]{8,}=*/gi, "$1 [redacted]"],
+  [
+    /\b(\w*(?:token|secret|password|passwd|api[_-]?key|cookie|session)\w*["']?\s*[:=]\s*["']?)[^\s"',;&]+/gi,
+    "$1[redacted]",
+  ],
+  [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, "$1[redacted]@"],
+  [
+    /\b(?:gh[pousr]_|github_pat_|glpat-|npm_|xox[abpr]-|sk-|sk_live_|rk_live_|AKIA)[A-Za-z0-9_-]{12,}/g,
+    "[redacted]",
+  ],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "[redacted]"],
+];
+
+/**
+ * The end of a build's output, fit to show in a verdict: no colour codes, no value of a
+ * secret-named variable from the server's environment, no token-shaped text, no home path.
+ */
+export const scrubBuildOutput = (
+  text: string,
+  options: { readonly env: NodeJS.ProcessEnv; readonly home: string },
+): string => {
+  let scrubbed = text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\r(?!\n)/g, "\n");
+  const secrets = Object.entries(options.env)
+    .flatMap(([name, value]) =>
+      value && value.length >= 8 && SECRET_NAME.test(name) ? [value] : [],
+    )
+    .sort((a, b) => b.length - a.length);
+  for (const secret of secrets) scrubbed = scrubbed.split(secret).join("[redacted]");
+  for (const [pattern, replacement] of SECRET_PATTERNS)
+    scrubbed = scrubbed.replace(pattern, replacement);
+  if (options.home.length > 1) scrubbed = scrubbed.split(options.home).join("~");
+  return scrubbed.split("\n").slice(-BUILD_OUTPUT_TAIL_LINES).join("\n").trim();
+};
