@@ -32,7 +32,7 @@ export const decisionGateRole = (card: {
   card.requiredRole ?? (card.owner.startsWith("role:") ? card.owner.slice(5) : undefined);
 
 // Whether a PM's gate may ever release a build is an open product call; change it only here.
-export const RELEASE_GATE_MIN_ROLE: FactoryProjectRole = "gate_approver";
+const RELEASE_GATE_MIN_ROLE: FactoryProjectRole = "gate_approver";
 
 const isFactoryProjectRole = Schema.is(FactoryProjectRole);
 
@@ -42,8 +42,8 @@ export const isReleaseGateRole = (role: string | undefined): boolean =>
   STRICT_ROLE_STRENGTH[role] >= STRICT_ROLE_STRENGTH[RELEASE_GATE_MIN_ROLE];
 
 // A PM chat's build merges only through this gate; delivery and workflow selection share it.
-export const CHAT_RELEASE_NODE_ID = "review";
-export const CHAT_RELEASE_GATE_ID = "release";
+const CHAT_RELEASE_NODE_ID = "review";
+const CHAT_RELEASE_GATE_ID = "release";
 export const CHAT_RELEASE_STEP_ID = `step:${CHAT_RELEASE_NODE_ID}`;
 export const CHAT_RELEASE_DECISION_SUFFIX = `:${CHAT_RELEASE_NODE_ID}:${CHAT_RELEASE_GATE_ID}`;
 export const chatReleaseDecisionId = (runId: string) =>
