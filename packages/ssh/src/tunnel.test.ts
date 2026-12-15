@@ -182,8 +182,8 @@ describe("ssh tunnel scripts", () => {
           { mode: 0o755 },
         );
         NodeFS.writeFileSync(
-          NodePath.join(bin, "t3"),
-          `#!/bin/sh\ncase "$1" in --version) echo "t3 v${installed}"; exit ${status} ;; *) echo "host t3 $*" ;; esac\n`,
+          NodePath.join(bin, "anduril"),
+          `#!/bin/sh\ncase "$1" in --version) echo "anduril v${installed}"; exit ${status} ;; *) echo "host t3 $*" ;; esac\n`,
           { mode: 0o755 },
         );
         const runner = NodePath.join(root, "run-t3.sh");
@@ -1135,7 +1135,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
         holderPort,
         sshAsLocalShell,
         staleId: staleId === "an unrelated process" ? holder.pid : tid,
-        stateDir: `${home}/.t3/ssh-launch/${yield* remoteStateKey(target)}`,
+        stateDir: `${home}/.anduril/ssh-launch/${yield* remoteStateKey(target)}`,
       };
     });
 
@@ -1187,7 +1187,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
           "--port",
           "0",
           "--base-dir",
-          `${home}/.t3`,
+          `${home}/.anduril`,
         ]),
       );
       const externalPort = Number(
@@ -1206,7 +1206,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
               process.kill(
                 Number(
                   JSON.parse(
-                    NodeFS.readFileSync(`${home}/.t3/userdata/server-runtime.json`, "utf8"),
+                    NodeFS.readFileSync(`${home}/.anduril/userdata/server-runtime.json`, "utf8"),
                   ).pid,
                 ),
                 "SIGKILL",
@@ -1236,7 +1236,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
             launcherId,
           ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell));
         const runtimePid = fs
-          .readFileString(`${home}/.t3/userdata/server-runtime.json`)
+          .readFileString(`${home}/.anduril/userdata/server-runtime.json`)
           .pipe(Effect.map((runtime) => Number(JSON.parse(runtime).pid)));
 
         assert.equal((yield* launch("a".repeat(32))).remoteServerKind, "managed");
@@ -1423,27 +1423,27 @@ const canBind = (port) =>
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-archive-launch-" });
       const home = `${root}/home`;
-      const stateDir = `${home}/.t3/ssh-launch/test-state`;
+      const stateDir = `${home}/.anduril/ssh-launch/test-state`;
       const fakeT3 = `${root}/fake-t3.cjs`;
       yield* fs.makeDirectory(stateDir, { recursive: true });
       yield* fs.writeFileString(`${stateDir}/port`, `${yield* freeLoopbackPort}\n`);
       yield* fs.writeFileString(fakeT3, FAKE_T3);
       for (const version of versions) {
-        const runtimeDir = `${home}/.t3/runtime/versions/${version}`;
+        const runtimeDir = `${home}/.anduril/runtime/versions/${version}`;
         yield* fs.makeDirectory(runtimeDir, { recursive: true });
         // The runner gets only HOME, so `node` would resolve on sh's default PATH, which may not have it.
         yield* fs.writeFileString(
-          `${runtimeDir}/t3`,
+          `${runtimeDir}/anduril`,
           `#!/bin/sh\nexec '${process.execPath}' '${fakeT3}' '${version}' "$@"\n`,
         );
-        yield* fs.chmod(`${runtimeDir}/t3`, 0o755);
+        yield* fs.chmod(`${runtimeDir}/anduril`, 0o755);
         yield* fs.writeFileString(`${runtimeDir}/.install-complete`, `${version}\n`);
       }
       const readManagedPid = fs
         .readFileString(`${stateDir}/pid`)
         .pipe(Effect.map((pid) => Number(pid.trim())));
       const readServerVersion = fs
-        .readFileString(`${home}/.t3/userdata/server-runtime.json`)
+        .readFileString(`${home}/.anduril/userdata/server-runtime.json`)
         .pipe(Effect.map((raw) => (JSON.parse(raw) as { serverVersion: string }).serverVersion));
       // Launched servers outlive the script, so stop each PID it recorded.
       const launchedPids = new Set<number>();
@@ -1664,7 +1664,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-stop-zombie-" });
       const home = `${root}/home`;
       const target = { alias: "devbox", hostname: "devbox", username: null, port: null } as const;
-      const stateDir = `${home}/.t3/ssh-launch/${yield* remoteStateKey(target)}`;
+      const stateDir = `${home}/.anduril/ssh-launch/${yield* remoteStateKey(target)}`;
       yield* fs.makeDirectory(stateDir, { recursive: true });
       // The shell starts the server, then becomes a sleep that never waits for it.
       const parent = yield* realSpawner.spawn(

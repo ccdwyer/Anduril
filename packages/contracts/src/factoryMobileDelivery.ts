@@ -1,3 +1,4 @@
+import { APP_URL_SCHEMES } from "./appIdentity.ts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -87,7 +88,7 @@ export class FactoryMobileDeliveryError extends Schema.TaggedError<FactoryMobile
 ) {}
 
 /** The app variants' URL schemes (apps/mobile app.config.ts). */
-export const FACTORY_DELIVERY_LINK_SCHEMES = ["t3code", "t3code-preview", "t3code-dev"] as const;
+export const FACTORY_DELIVERY_LINK_SCHEMES = APP_URL_SCHEMES;
 export type FactoryDeliveryLinkScheme = (typeof FACTORY_DELIVERY_LINK_SCHEMES)[number];
 
 /**
@@ -101,7 +102,9 @@ export const factoryDeliveryTrackingLink = (input: {
 }) =>
   `${input.scheme}://factory/delivery?environment=${encodeURIComponent(input.environmentId)}&delivery=${encodeURIComponent(input.deliveryId)}`;
 
-const TRACKING_LINK = /^(t3code|t3code-preview|t3code-dev):\/\/factory\/delivery\?([^#]*)$/;
+const TRACKING_LINK = new RegExp(
+  `^(${FACTORY_DELIVERY_LINK_SCHEMES.join("|")}):\\/\\/factory\\/delivery\\?([^#]*)$`,
+);
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeDeliveryId = Schema.decodeUnknownOption(Id);
 
