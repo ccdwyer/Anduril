@@ -1787,7 +1787,7 @@ it.effect("builds the mobile app at the verified head and verifies only that bui
       ],
       ["node build.mjs && true", "other", "is not a supported build command"],
       ["node garbage.mjs", "missing_artifact", "The built APK's package could not be read"],
-      ["node other.mjs", "build_mismatch", "observed com.attacker.other"],
+      ["node other.mjs", "build_mismatch", "The build made com.attacker.other"],
       // MB-12: a symlinked output folder must not hand back the worktree's stale APK.
       ["node link.mjs", "other", "outside the verifier's checkout"],
     ];
@@ -2343,7 +2343,7 @@ it.effect("restores where the app's package is, with the package manager it name
     ] as const)
       NodeFS.writeFileSync(
         NodePath.join(tools, name),
-        `#!/bin/sh\n[ "$*" = "${args}" ] || exit 2\nmkdir -p node_modules && touch node_modules/.${name}\n`,
+        `#!/bin/sh\ncase "$*" in "${args}"|"${args} "*) ;; *) exit 2 ;; esac\nmkdir -p node_modules && touch node_modules/.${name}\n`,
         { mode: 0o755 },
       );
     vi.stubEnv(
@@ -2435,6 +2435,168 @@ it.effect("restores where the app's package is, with the package manager it name
       "package.json names pnpm as its package manager, but the lockfile committed beside it is another package manager's",
     );
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "runs a build sequence with its buildEnv, the repo's allowed scripts and a private registry",
+  () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const tools = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-tools-"));
+      const dirs: Array<string> = [tools];
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          vi.unstubAllEnvs();
+          for (const dir of dirs) NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+      );
+      // A stand-in pnpm: it logs each call, and the install prints the npmrc it was given.
+      NodeFS.writeFileSync(
+        NodePath.join(tools, "pnpm"),
+        `#!/bin/sh\necho "$1 $2" >> pnpm-calls\nif [ "$1" = install ]; then mkdir -p node_modules; cat "$HOME/.npmrc" 2>/dev/null; fi\n`,
+        { mode: 0o755 },
+      );
+      vi.stubEnv(
+        "PATH",
+        tools + NodePath.delimiter + ((yield* HostProcess.Environment)["PATH"] ?? ""),
+      );
+      const outside = NodePath.join(tools, "copy-binary.mjs");
+      NodeFS.writeFileSync(outside, writeApk);
+      const token = ["fake", "registry", "value", NodePath.basename(tools)].join("-");
+      const repo = mobileRepo({
+        "package.json":
+          '{"packageManager":"pnpm@10.0.0","scripts":{"postinstall":"patch-package"}}',
+        "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+        "pnpm-workspace.yaml": "onlyBuiltDependencies:\n  - fixture-greeting\n",
+        "prep.mjs": `import * as fs from "node:fs";\nimport * as path from "node:path";\nimport * as os from "node:os";\nif (fs.existsSync(path.join(os.homedir(), ".npmrc"))) process.exit(5);\nfs.writeFileSync("flavor", process.env.APP_FLAVOR ?? "none");\n`,
+        "build.mjs": `${writeApk}if (fs.readFileSync("flavor", "utf8") !== "beta") fs.rmSync("android", { recursive: true });\n`,
+      });
+      dirs.push(repo.dir);
+      const build = (
+        fields: Partial<Extract<VerifierRunInput["preset"], { platform: "android" }>>,
+        registryToken?: string,
+      ) =>
+        buildMobileAtHead(
+          makeValidWebInput({
+            headRevision: TrimmedNonEmptyString.make(repo.head),
+            repoPath: TrimmedNonEmptyString.make(repo.dir),
+            preset: {
+              schemaVersion: 1,
+              presetId: TrimmedNonEmptyString.make("fixture-android"),
+              platform: "android",
+              buildCommand: TrimmedNonEmptyString.make("node prep.mjs && node build.mjs"),
+              buildEnv: { APP_FLAVOR: "beta" },
+              packageName: TrimmedNonEmptyString.make("com.example.mobileapp"),
+              appLinkSchemes: [],
+              accountProvider: { mode: "none" },
+              login: { mode: "none" },
+              ...fields,
+            },
+          }),
+          "android",
+          undefined,
+          undefined,
+          registryToken === undefined ? {} : { registryToken },
+        );
+
+      const registry = { privateRegistry: { url: "http://127.0.0.1:4873", scope: "example" } };
+      const built = yield* build(registry, token);
+      assert.ok("freshBuild" in built, "detail" in built ? built.detail : "");
+      if (!("freshBuild" in built)) return;
+      assert.deepStrictEqual(built.freshBuild.recipe?.restore, [
+        ".: pnpm install --frozen-lockfile --ignore-scripts",
+        ".: pnpm rebuild fixture-greeting",
+        ".: pnpm run postinstall",
+      ]);
+      assert.deepStrictEqual(built.freshBuild.recipe?.steps, [
+        ".: node prep.mjs",
+        ".: node build.mjs",
+      ]);
+      assert.deepStrictEqual(built.freshBuild.recipe?.buildEnv, { APP_FLAVOR: "beta" });
+      // The install read the registry token; the stored log never holds it.
+      assert.include(built.log, "@example:registry=http://127.0.0.1:4873/");
+      assert.notInclude(built.log, token);
+
+      const refusal = (result: Effect.Success<ReturnType<typeof build>>) =>
+        "detail" in result ? result : undefined;
+      const noToken = refusal(yield* build(registry));
+      assert.strictEqual(noToken?.cause, "registry_auth");
+      assert.include(noToken?.detail ?? "", "secret is bound");
+
+      const copied = refusal(
+        yield* build({ buildCommand: TrimmedNonEmptyString.make(`node ${outside}`) }),
+      );
+      assert.strictEqual(copied?.cause, "build_mismatch");
+      assert.include(copied?.detail ?? "", "a file outside the head's checkout");
+
+      const reserved = refusal(yield* build({ buildEnv: { NODE_OPTIONS: "--require x" } }));
+      assert.include(reserved?.detail ?? "", "buildEnv sets NODE_OPTIONS");
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "builds an Expo app with the recipe: prebuild into an uncommitted native folder, then Gradle",
+  () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const tools = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-tools-"));
+      const dirs: Array<string> = [tools];
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          vi.unstubAllEnvs();
+          for (const dir of dirs) NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+      );
+      const gradlew = writeApk.replaceAll("release", "debug");
+      // Stand-ins: npm restores, and `npx --no expo prebuild` writes a gradlew that makes the APK.
+      NodeFS.writeFileSync(NodePath.join(tools, "npm"), "#!/bin/sh\nmkdir -p node_modules\n", {
+        mode: 0o755,
+      });
+      NodeFS.writeFileSync(NodePath.join(tools, "gradlew.mjs"), gradlew);
+      NodeFS.writeFileSync(
+        NodePath.join(tools, "npx"),
+        `#!/bin/sh\n[ "$*" = "--no expo prebuild --platform android --no-install" ] || exit 2\nmkdir -p android\ncp "${tools}/gradlew.mjs" android/\nprintf '#!/bin/sh\\n[ "$1" = assembleDebug ] || exit 3\\ncd .. && exec node android/gradlew.mjs\\n' > android/gradlew\nchmod +x android/gradlew\n`,
+        { mode: 0o755 },
+      );
+      vi.stubEnv(
+        "PATH",
+        tools + NodePath.delimiter + ((yield* HostProcess.Environment)["PATH"] ?? ""),
+      );
+      vi.stubEnv("ANDROID_HOME", tools);
+      const repo = mobileRepo({
+        "package.json": "{}",
+        "package-lock.json": '{"lockfileVersion":3}',
+      });
+      dirs.push(repo.dir);
+      const built = yield* buildMobileAtHead(
+        makeValidWebInput({
+          headRevision: TrimmedNonEmptyString.make(repo.head),
+          repoPath: TrimmedNonEmptyString.make(repo.dir),
+          preset: {
+            schemaVersion: 1,
+            presetId: TrimmedNonEmptyString.make("fixture-android"),
+            platform: "android",
+            buildRecipe: { kind: "expo", configuration: "Debug" },
+            packageName: TrimmedNonEmptyString.make("com.example.mobileapp"),
+            appLinkSchemes: [],
+            accountProvider: { mode: "none" },
+            login: { mode: "none" },
+          },
+        }),
+        "android",
+        undefined,
+      );
+      assert.ok("freshBuild" in built, "detail" in built ? built.detail : "");
+      if (!("freshBuild" in built)) return;
+      assert.match(
+        built.freshBuild.artifactPath,
+        /android\/app\/build\/outputs\/apk\/debug\/app-debug\.apk$/,
+      );
+      assert.deepStrictEqual(built.freshBuild.recipe?.steps, [
+        ".: npx --no expo prebuild --platform android --no-install",
+        `android: ./gradlew assembleDebug -PreactNativeArchitectures=${(yield* HostProcess.Architecture) === "x64" ? "x86_64" : "arm64-v8a"}`,
+      ]);
+    }).pipe(Effect.scoped),
 );
 
 it.effect("refuses a mobile preset whose build or source path is not a plain path, at save", () =>

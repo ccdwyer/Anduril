@@ -78,6 +78,9 @@ export function MobileVerifierSettings({
     : "";
   const value = (key: string, fallback: string) => (edits[key] ?? fallback).trim();
   const buildCommand = value("buildCommand", text(saved.buildCommand));
+  // A preset may build with the verifier's Expo recipe instead of a command; a command typed here replaces it.
+  const recipe =
+    !buildCommand && typeof saved.buildRecipe === "object" && saved.buildRecipe !== null;
   const appId = value(idKey, text(saved[idKey]));
   const device = value(deviceKey, text(saved[deviceKey]));
   const schemes = value("appLinkSchemes", savedSchemes)
@@ -108,7 +111,8 @@ export function MobileVerifierSettings({
   // The simulator driver installs only a .app bundle.
   const pathOk = pathInside && (!ios || !buildPath || /\.app\/?$/.test(buildPath));
   // The production simulator driver refuses to pick a simulator itself.
-  const ready = !!buildCommand && !!appId && !!device && launchOk && pathOk && foldersOk;
+  const ready =
+    (!!buildCommand || recipe) && !!appId && !!device && launchOk && pathOk && foldersOk;
   const busy = status === "saving";
   const field = (key: string, label: string, fallback: string) => (
     <label className="flex flex-col">
@@ -129,7 +133,6 @@ export function MobileVerifierSettings({
           schemaVersion: 1,
           presetId: text(saved.presetId) || "custom-" + platform,
           platform,
-          buildCommand,
           [idKey]: appId,
           appLinkSchemes: schemes,
           accountProvider: saved.accountProvider ?? { mode: "none" },
@@ -137,6 +140,11 @@ export function MobileVerifierSettings({
         }
       : { ...saved };
     if (enabled) {
+      if (recipe) delete config.buildCommand;
+      else {
+        config.buildCommand = buildCommand;
+        delete config.buildRecipe;
+      }
       if (device) config[deviceKey] = device;
       else delete config[deviceKey];
       if (launchUrl) config.launchUrl = launchUrl;

@@ -1,12 +1,20 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Reads captured build output fixtures from disk.
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";
 
 import {
   buildFailureCause,
   buildFailureHighlights,
+  expoRecipeCommands,
+  fileOutsideCheckout,
   makeBuildLog,
+  parseMobileBuildCommand,
+  pnpmAllowedBuilds,
+  privateRegistryNpmrc,
+  reservedBuildEnvNames,
   scrubBuildText,
 } from "./MobileBuild.ts";
 
@@ -82,4 +90,143 @@ it("names why a build step failed", () => {
     "build_failed",
   );
   assert.strictEqual(buildFailureCause("build", fixture("gradle-failure.txt")), "build_failed");
+});
+
+it("splits a build command on && into steps, and refuses shells and installs", () => {
+  assert.deepStrictEqual(
+    parseMobileBuildCommand("npx expo prebuild --platform ios && pod install"),
+    {
+      steps: [
+        ["npx", "expo", "prebuild", "--platform", "ios"],
+        ["pod", "install"],
+      ],
+    },
+  );
+  for (const command of [
+    "cd ios && xcodebuild build",
+    "node build.mjs; rm -rf /",
+    "node build.mjs || true",
+    "node $(cat script)",
+    "bash build.sh",
+  ])
+    assert.include(
+      (parseMobileBuildCommand(command) as { refusal: string }).refusal,
+      "is not a supported build command",
+      command,
+    );
+  for (const command of [
+    "npm ci && node build.mjs",
+    "pnpm install",
+    "npx expo install expo-camera",
+  ])
+    assert.include(
+      (parseMobileBuildCommand(command) as { refusal: string }).refusal,
+      "installs dependencies, which the verifier does itself",
+      command,
+    );
+});
+
+it("finds a build step's file outside the checkout by absolute path, .. or a symlink", () => {
+  const base = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "outside-"));
+  try {
+    const root = NodePath.join(base, "repo");
+    NodeFS.mkdirSync(NodePath.join(root, "scripts"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(root, "scripts/build.mjs"), "");
+    NodeFS.writeFileSync(NodePath.join(base, "copy-binary.mjs"), "");
+    NodeFS.symlinkSync(NodePath.join(base, "copy-binary.mjs"), NodePath.join(root, "link.mjs"));
+    const outside = NodePath.join(base, "copy-binary.mjs");
+    assert.strictEqual(fileOutsideCheckout(["node", "scripts/build.mjs"], root, root), undefined);
+    assert.strictEqual(fileOutsideCheckout(["node", outside], root, root), outside);
+    assert.strictEqual(
+      fileOutsideCheckout(["node", "../copy-binary.mjs"], root, root),
+      "../copy-binary.mjs",
+    );
+    assert.strictEqual(fileOutsideCheckout(["node", "link.mjs"], root, root), "link.mjs");
+    assert.strictEqual(
+      fileOutsideCheckout(["node", `--import=${outside}`, "scripts/build.mjs"], root, root),
+      outside,
+    );
+    // A folder outside, such as a derived data folder, is not something the step runs.
+    assert.strictEqual(
+      fileOutsideCheckout(["xcodebuild", "-derivedDataPath", base], root, root),
+      undefined,
+    );
+  } finally {
+    NodeFS.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+it("lets only the dependencies a pnpm repository names run their install scripts", () => {
+  assert.deepStrictEqual(
+    pnpmAllowedBuilds(
+      { pnpm: { onlyBuiltDependencies: ["esbuild", "fixture-blocked"] } },
+      {
+        onlyBuiltDependencies: ["fixture-greeting", "evil; rm -rf /"],
+        neverBuiltDependencies: ["fixture-blocked"],
+        allowBuilds: { "@scope/native": true, esbuild: false },
+      },
+    ),
+    ["fixture-greeting", "@scope/native"],
+  );
+  assert.deepStrictEqual(pnpmAllowedBuilds({}, undefined), []);
+});
+
+it("keeps the variables the verifier owns out of a preset's buildEnv", () => {
+  assert.deepStrictEqual(
+    reservedBuildEnvNames({
+      EXPO_PUBLIC_FLAVOR: "staging",
+      APP_VARIANT: "beta",
+      PATH: "/tmp",
+      NODE_OPTIONS: "--require x",
+      DYLD_INSERT_LIBRARIES: "x",
+      NPM_CONFIG_REGISTRY: "x",
+    }),
+    ["PATH", "NODE_OPTIONS", "DYLD_INSERT_LIBRARIES", "NPM_CONFIG_REGISTRY"],
+  );
+});
+
+it("writes a private registry's npmrc for a scope or for every package", () => {
+  assert.strictEqual(
+    privateRegistryNpmrc("https://npm.example.test/registry", "example", "tok"),
+    "@example:registry=https://npm.example.test/registry/\n//npm.example.test/registry/:_authToken=tok\n",
+  );
+  assert.strictEqual(
+    privateRegistryNpmrc("http://127.0.0.1:4873", undefined, "tok"),
+    "registry=http://127.0.0.1:4873/\n//127.0.0.1:4873/:_authToken=tok\n",
+  );
+  assert.strictEqual(privateRegistryNpmrc("file:///etc/passwd", undefined, "tok"), null);
+});
+
+it("builds an Expo app for the simulator and the emulator from its generated native folders", () => {
+  assert.deepStrictEqual(expoRecipeCommands.prebuild("ios"), [
+    "npx",
+    "--no",
+    "expo",
+    "prebuild",
+    "--platform",
+    "ios",
+    "--no-install",
+  ]);
+  const xcodebuild = expoRecipeCommands.xcodebuild({
+    workspace: "FixtureApp.xcworkspace",
+    scheme: "FixtureApp",
+    configuration: "Debug",
+    arch: "arm64",
+  });
+  assert.includeMembers(xcodebuild, ["-sdk", "iphonesimulator", "CODE_SIGNING_ALLOWED=NO"]);
+  assert.strictEqual(xcodebuild[xcodebuild.indexOf("-configuration") + 1], "Debug");
+  assert.notInclude(xcodebuild, "-packageCachePath");
+  assert.deepStrictEqual(expoRecipeCommands.gradle("Release", "arm64-v8a"), [
+    "./gradlew",
+    "assembleRelease",
+    "-PreactNativeArchitectures=arm64-v8a",
+  ]);
+  assert.strictEqual(
+    expoRecipeCommands.appPath("FixtureApp", "Release"),
+    "ios/build/Build/Products/Release-iphonesimulator/FixtureApp.app",
+  );
+  assert.strictEqual(
+    expoRecipeCommands.apkPath("Debug"),
+    "android/app/build/outputs/apk/debug/app-debug.apk",
+  );
 });

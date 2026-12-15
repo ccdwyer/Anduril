@@ -1,10 +1,15 @@
 import { TrimmedNonEmptyString, type PluginManifest } from "@t3tools/contracts";
 
-import { BUILD_PATH_PATTERN, RELATIVE_PATH_PATTERN } from "../MobileBuild.ts";
+import {
+  BUILD_PATH_PATTERN,
+  MOBILE_BUILD_CONFIG_PROPERTIES,
+  REGISTRY_TOKEN_SECRET,
+  RELATIVE_PATH_PATTERN,
+} from "../MobileBuild.ts";
 import { MOBILE_SCREEN_CONFIG_PROPERTIES } from "../VerifierAssertions.ts";
 
 export const IOS_VERIFIER_PLUGIN_NAME = TrimmedNonEmptyString.make("factory.verifier.ios");
-export const IOS_VERIFIER_PLUGIN_VERSION = TrimmedNonEmptyString.make("1.1.0");
+export const IOS_VERIFIER_PLUGIN_VERSION = TrimmedNonEmptyString.make("1.2.0");
 
 /**
  * B2-6 plugin manifest for the independent Expo / iOS Simulator verifier.
@@ -19,7 +24,7 @@ export const IOS_VERIFIER_MANIFEST: PluginManifest = {
     TrimmedNonEmptyString.make("ios.simulator"),
     TrimmedNonEmptyString.make("evidence.write"),
   ],
-  secretNames: [],
+  secretNames: [TrimmedNonEmptyString.make(REGISTRY_TOKEN_SECRET)],
   configSchema: {
     type: "object",
     additionalProperties: false,
@@ -27,7 +32,6 @@ export const IOS_VERIFIER_MANIFEST: PluginManifest = {
       "schemaVersion",
       "presetId",
       "platform",
-      "buildCommand",
       "bundleId",
       "appLinkSchemes",
       "accountProvider",
@@ -38,7 +42,8 @@ export const IOS_VERIFIER_MANIFEST: PluginManifest = {
       presetId: { type: "string", minLength: 1 },
       platform: { const: "ios" },
       description: { type: "string" },
-      buildCommand: { type: "string", minLength: 1 },
+      // Exactly one of buildCommand and buildRecipe; the build refuses a preset with both or neither.
+      ...MOBILE_BUILD_CONFIG_PROPERTIES,
       bundleId: { type: "string", minLength: 1 },
       appLinkSchemes: { type: "array", items: { type: "string", minLength: 1 } },
       launchUrl: { type: "string", minLength: 1 },
