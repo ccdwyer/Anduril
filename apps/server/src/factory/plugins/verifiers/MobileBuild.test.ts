@@ -185,8 +185,17 @@ it("keeps the variables the verifier owns out of a preset's buildEnv", () => {
       NODE_OPTIONS: "--require x",
       DYLD_INSERT_LIBRARIES: "x",
       NPM_CONFIG_REGISTRY: "x",
+      ZDOTDIR: "/Users/dev",
+      XDG_CONFIG_HOME: "/Users/dev/.config",
     }),
-    ["PATH", "NODE_OPTIONS", "DYLD_INSERT_LIBRARIES", "NPM_CONFIG_REGISTRY"],
+    [
+      "PATH",
+      "NODE_OPTIONS",
+      "DYLD_INSERT_LIBRARIES",
+      "NPM_CONFIG_REGISTRY",
+      "ZDOTDIR",
+      "XDG_CONFIG_HOME",
+    ],
   );
 });
 
