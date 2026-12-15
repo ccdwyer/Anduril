@@ -1,0 +1,1868 @@
+{
+  "value": {
+    "type": "Application",
+    "label": " ",
+    "value": null,
+    "name": " ",
+    "rawIdentifier": null,
+    "isVisible": "1",
+    "isEnabled": "1",
+    "frame": "{{0, 0}, {402, 874}}",
+    "rect": {
+      "y": 0,
+      "x": 0,
+      "width": 402,
+      "height": 874
+    },
+    "children": [
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": {
+          "y": 0,
+          "x": 0,
+          "width": 402,
+          "height": 874
+        },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 402,
+              "height": 874
+            }
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": {
+          "y": 0,
+          "x": 0,
+          "width": 402,
+          "height": 874
+        },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 402,
+              "height": 874
+            },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": {
+                  "y": 0,
+                  "x": 0,
+                  "width": 402,
+                  "height": 874
+                },
+                "children": [
+                  {
+                    "type": "Other",
+                    "label": null,
+                    "value": null,
+                    "name": null,
+                    "rawIdentifier": null,
+                    "isVisible": "0",
+                    "isEnabled": "1",
+                    "frame": "{{0, 0}, {402, 874}}",
+                    "rect": {
+                      "y": 0,
+                      "x": 0,
+                      "width": 402,
+                      "height": 874
+                    }
+                  },
+                  {
+                    "type": "Other",
+                    "label": null,
+                    "value": null,
+                    "name": null,
+                    "rawIdentifier": null,
+                    "isVisible": "0",
+                    "isEnabled": "1",
+                    "frame": "{{0, 0}, {402, 874}}",
+                    "rect": {
+                      "y": 0,
+                      "x": 0,
+                      "width": 402,
+                      "height": 874
+                    }
+                  },
+                  {
+                    "type": "Other",
+                    "label": null,
+                    "value": null,
+                    "name": null,
+                    "rawIdentifier": null,
+                    "isVisible": "0",
+                    "isEnabled": "1",
+                    "frame": "{{138, 14}, {126, 37}}",
+                    "rect": {
+                      "y": 14,
+                      "x": 138,
+                      "width": 126,
+                      "height": 37
+                    },
+                    "children": [
+                      {
+                        "type": "Other",
+                        "label": null,
+                        "value": null,
+                        "name": null,
+                        "rawIdentifier": null,
+                        "isVisible": "0",
+                        "isEnabled": "1",
+                        "frame": "{{138, 14}, {126, 37}}",
+                        "rect": {
+                          "y": 14,
+                          "x": 138,
+                          "width": 126,
+                          "height": 37
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": {
+          "y": 0,
+          "x": 0,
+          "width": 402,
+          "height": 874
+        },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 402,
+              "height": 874
+            },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": {
+                  "y": 0,
+                  "x": 0,
+                  "width": 402,
+                  "height": 874
+                },
+                "children": [
+                  {
+                    "type": "Other",
+                    "label": null,
+                    "value": null,
+                    "name": null,
+                    "rawIdentifier": null,
+                    "isVisible": "0",
+                    "isEnabled": "1",
+                    "frame": "{{0, 0}, {402, 874}}",
+                    "rect": {
+                      "y": 0,
+                      "x": 0,
+                      "width": 402,
+                      "height": 874
+                    },
+                    "children": [
+                      {
+                        "type": "Other",
+                        "label": null,
+                        "value": null,
+                        "name": null,
+                        "rawIdentifier": null,
+                        "isVisible": "0",
+                        "isEnabled": "1",
+                        "frame": "{{138, 13}, {126, 38}}",
+                        "rect": {
+                          "y": 13,
+                          "x": 138,
+                          "width": 126,
+                          "height": 38
+                        },
+                        "children": [
+                          {
+                            "type": "Other",
+                            "label": null,
+                            "value": null,
+                            "name": null,
+                            "rawIdentifier": null,
+                            "isVisible": "0",
+                            "isEnabled": "1",
+                            "frame": "{{138, 13}, {126, 38}}",
+                            "rect": {
+                              "y": 13,
+                              "x": 138,
+                              "width": 126,
+                              "height": 38
+                            }
+                          },
+                          {
+                            "type": "Other",
+                            "label": null,
+                            "value": null,
+                            "name": null,
+                            "rawIdentifier": null,
+                            "isVisible": "0",
+                            "isEnabled": "1",
+                            "frame": "{{138, 13}, {126, 38}}",
+                            "rect": {
+                              "y": 13,
+                              "x": 138,
+                              "width": 126,
+                              "height": 38
+                            },
+                            "children": [
+                              {
+                                "type": "Other",
+                                "label": null,
+                                "value": null,
+                                "name": null,
+                                "rawIdentifier": null,
+                                "isVisible": "0",
+                                "isEnabled": "1",
+                                "frame": "{{138, 13}, {126, 38}}",
+                                "rect": {
+                                  "y": 13,
+                                  "x": 138,
+                                  "width": 126,
+                                  "height": 38
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "type": "Other",
+                            "label": null,
+                            "value": null,
+                            "name": null,
+                            "rawIdentifier": null,
+                            "isVisible": "0",
+                            "isEnabled": "1",
+                            "frame": "{{139, 14}, {124, 36}}",
+                            "rect": {
+                              "y": 14,
+                              "x": 139,
+                              "width": 124,
+                              "height": 36
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "Other",
+                    "label": null,
+                    "value": null,
+                    "name": null,
+                    "rawIdentifier": null,
+                    "isVisible": "0",
+                    "isEnabled": "1",
+                    "frame": "{{0, 0}, {402, 874}}",
+                    "rect": {
+                      "y": 0,
+                      "x": 0,
+                      "width": 402,
+                      "height": 874
+                    },
+                    "children": [
+                      {
+                        "type": "Other",
+                        "label": null,
+                        "value": null,
+                        "name": null,
+                        "rawIdentifier": null,
+                        "isVisible": "0",
+                        "isEnabled": "1",
+                        "frame": "{{138, 13}, {126, 38}}",
+                        "rect": {
+                          "y": 13,
+                          "x": 138,
+                          "width": 126,
+                          "height": 38
+                        },
+                        "children": [
+                          {
+                            "type": "Other",
+                            "label": null,
+                            "value": null,
+                            "name": null,
+                            "rawIdentifier": null,
+                            "isVisible": "0",
+                            "isEnabled": "1",
+                            "frame": "{{138, 13}, {126, 38}}",
+                            "rect": {
+                              "y": 13,
+                              "x": 138,
+                              "width": 126,
+                              "height": 38
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "type": "Other",
+                        "label": null,
+                        "value": null,
+                        "name": null,
+                        "rawIdentifier": null,
+                        "isVisible": "0",
+                        "isEnabled": "1",
+                        "frame": "{{138, 13}, {126, 38}}",
+                        "rect": {
+                          "y": 13,
+                          "x": 138,
+                          "width": 126,
+                          "height": 38
+                        },
+                        "children": [
+                          {
+                            "type": "Other",
+                            "label": null,
+                            "value": null,
+                            "name": null,
+                            "rawIdentifier": null,
+                            "isVisible": "0",
+                            "isEnabled": "1",
+                            "frame": "{{139, 14}, {124, 36}}",
+                            "rect": {
+                              "y": 14,
+                              "x": 139,
+                              "width": 124,
+                              "height": 36
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "Other",
+                    "label": null,
+                    "value": null,
+                    "name": null,
+                    "rawIdentifier": null,
+                    "isVisible": "0",
+                    "isEnabled": "1",
+                    "frame": "{{0, 0}, {402, 874}}",
+                    "rect": {
+                      "y": 0,
+                      "x": 0,
+                      "width": 402,
+                      "height": 874
+                    },
+                    "children": [
+                      {
+                        "type": "Other",
+                        "label": null,
+                        "value": null,
+                        "name": null,
+                        "rawIdentifier": null,
+                        "isVisible": "0",
+                        "isEnabled": "1",
+                        "frame": "{{138, 13}, {126, 38}}",
+                        "rect": {
+                          "y": 13,
+                          "x": 138,
+                          "width": 126,
+                          "height": 38
+                        },
+                        "children": [
+                          {
+                            "type": "Other",
+                            "label": null,
+                            "value": null,
+                            "name": null,
+                            "rawIdentifier": null,
+                            "isVisible": "0",
+                            "isEnabled": "1",
+                            "frame": "{{128, 10}, {146, 52}}",
+                            "rect": {
+                              "y": 10,
+                              "x": 128,
+                              "width": 146,
+                              "height": 52
+                            }
+                          },
+                          {
+                            "type": "Other",
+                            "label": null,
+                            "value": null,
+                            "name": null,
+                            "rawIdentifier": null,
+                            "isVisible": "0",
+                            "isEnabled": "1",
+                            "frame": "{{138, 13}, {126, 38}}",
+                            "rect": {
+                              "y": 13,
+                              "x": 138,
+                              "width": 126,
+                              "height": 38
+                            },
+                            "children": [
+                              {
+                                "type": "Other",
+                                "label": null,
+                                "value": null,
+                                "name": null,
+                                "rawIdentifier": null,
+                                "isVisible": "0",
+                                "isEnabled": "1",
+                                "frame": "{{138, 13}, {126, 38}}",
+                                "rect": {
+                                  "y": 13,
+                                  "x": 138,
+                                  "width": 126,
+                                  "height": 38
+                                },
+                                "children": [
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{138, 13}, {126, 38}}",
+                                    "rect": {
+                                      "y": 13,
+                                      "x": 138,
+                                      "width": 126,
+                                      "height": 38
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "Other",
+                                "label": null,
+                                "value": null,
+                                "name": null,
+                                "rawIdentifier": null,
+                                "isVisible": "0",
+                                "isEnabled": "1",
+                                "frame": "{{138, 13}, {126, 38}}",
+                                "rect": {
+                                  "y": 13,
+                                  "x": 138,
+                                  "width": 126,
+                                  "height": 38
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "Other",
+                    "label": null,
+                    "value": null,
+                    "name": null,
+                    "rawIdentifier": null,
+                    "isVisible": "0",
+                    "isEnabled": "1",
+                    "frame": "{{218, 28}, {9, 9}}",
+                    "rect": {
+                      "y": 28,
+                      "x": 218,
+                      "width": 9,
+                      "height": 9
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {1206, 2622}}",
+        "rect": {
+          "y": 0,
+          "x": 0,
+          "width": 1206,
+          "height": 2622
+        },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {1206, 2622}}",
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 1206,
+              "height": 2622
+            },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {1206, 2622}}",
+                "rect": {
+                  "y": 0,
+                  "x": 0,
+                  "width": 1206,
+                  "height": 2622
+                }
+              },
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {1206, 2622}}",
+                "rect": {
+                  "y": 0,
+                  "x": 0,
+                  "width": 1206,
+                  "height": 2622
+                }
+              },
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {1206, 2622}}",
+                "rect": {
+                  "y": 0,
+                  "x": 0,
+                  "width": 1206,
+                  "height": 2622
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {1206, 2622}}",
+        "rect": {
+          "y": 0,
+          "x": 0,
+          "width": 1206,
+          "height": 2622
+        },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {1206, 2622}}",
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 1206,
+              "height": 2622
+            }
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": "SBSwitcherWindow:Main",
+        "rawIdentifier": "SBSwitcherWindow:Main",
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": {
+          "y": 0,
+          "x": 0,
+          "width": 402,
+          "height": 874
+        },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 402,
+              "height": 874
+            },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": {
+                  "y": 0,
+                  "x": 0,
+                  "width": 402,
+                  "height": 874
+                },
+                "children": [
+                  {
+                    "type": "Other",
+                    "label": null,
+                    "value": null,
+                    "name": null,
+                    "rawIdentifier": null,
+                    "isVisible": "0",
+                    "isEnabled": "1",
+                    "frame": "{{0, 0}, {402, 874}}",
+                    "rect": {
+                      "y": 0,
+                      "x": 0,
+                      "width": 402,
+                      "height": 874
+                    },
+                    "children": [
+                      {
+                        "type": "Other",
+                        "label": null,
+                        "value": null,
+                        "name": null,
+                        "rawIdentifier": null,
+                        "isVisible": "0",
+                        "isEnabled": "1",
+                        "frame": "{{0, 0}, {402, 874}}",
+                        "rect": {
+                          "y": 0,
+                          "x": 0,
+                          "width": 402,
+                          "height": 874
+                        },
+                        "children": [
+                          {
+                            "type": "ScrollView",
+                            "label": null,
+                            "value": null,
+                            "name": null,
+                            "rawIdentifier": null,
+                            "isVisible": "0",
+                            "isEnabled": "1",
+                            "frame": "{{0, 0}, {402, 874}}",
+                            "rect": {
+                              "y": 0,
+                              "x": 0,
+                              "width": 402,
+                              "height": 874
+                            }
+                          },
+                          {
+                            "type": "Other",
+                            "label": null,
+                            "value": null,
+                            "name": "AppSwitcherContentView",
+                            "rawIdentifier": "AppSwitcherContentView",
+                            "isVisible": "0",
+                            "isEnabled": "1",
+                            "frame": "{{0, 0}, {402, 874}}",
+                            "rect": {
+                              "y": 0,
+                              "x": 0,
+                              "width": 402,
+                              "height": 874
+                            },
+                            "children": [
+                              {
+                                "type": "Other",
+                                "label": null,
+                                "value": null,
+                                "name": null,
+                                "rawIdentifier": null,
+                                "isVisible": "0",
+                                "isEnabled": "1",
+                                "frame": "{{0, 0}, {402, 874}}",
+                                "rect": {
+                                  "y": 0,
+                                  "x": 0,
+                                  "width": 402,
+                                  "height": 874
+                                },
+                                "children": [
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 0}, {402, 874}}",
+                                    "rect": {
+                                      "y": 0,
+                                      "x": 0,
+                                      "width": 402,
+                                      "height": 874
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "Other",
+                                        "label": null,
+                                        "value": null,
+                                        "name": null,
+                                        "rawIdentifier": null,
+                                        "isVisible": "0",
+                                        "isEnabled": "1",
+                                        "frame": "{{0, 0}, {402, 874}}",
+                                        "rect": {
+                                          "y": 0,
+                                          "x": 0,
+                                          "width": 402,
+                                          "height": 874
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "Other",
+                                "label": "Live Fixture",
+                                "value": null,
+                                "name": "card:dev.anduril.livefixture:sceneID:dev.anduril.livefixture-default",
+                                "rawIdentifier": "card:dev.anduril.livefixture:sceneID:dev.anduril.livefixture-default",
+                                "isVisible": "0",
+                                "isEnabled": "1",
+                                "frame": "{{0, 0}, {402, 874}}",
+                                "rect": {
+                                  "y": 0,
+                                  "x": 0,
+                                  "width": 402,
+                                  "height": 874
+                                },
+                                "children": [
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 0}, {402, 874}}",
+                                    "rect": {
+                                      "y": 0,
+                                      "x": 0,
+                                      "width": 402,
+                                      "height": 874
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "Other",
+                                        "label": null,
+                                        "value": null,
+                                        "name": null,
+                                        "rawIdentifier": null,
+                                        "isVisible": "0",
+                                        "isEnabled": "1",
+                                        "frame": "{{0, 0}, {402, 874}}",
+                                        "rect": {
+                                          "y": 0,
+                                          "x": 0,
+                                          "width": 402,
+                                          "height": 874
+                                        },
+                                        "children": [
+                                          {
+                                            "type": "Other",
+                                            "label": null,
+                                            "value": null,
+                                            "name": null,
+                                            "rawIdentifier": null,
+                                            "isVisible": "0",
+                                            "isEnabled": "1",
+                                            "frame": "{{0, 0}, {402, 874}}",
+                                            "rect": {
+                                              "y": 0,
+                                              "x": 0,
+                                              "width": 402,
+                                              "height": 874
+                                            },
+                                            "children": [
+                                              {
+                                                "type": "Other",
+                                                "label": null,
+                                                "value": null,
+                                                "name": null,
+                                                "rawIdentifier": null,
+                                                "isVisible": "0",
+                                                "isEnabled": "1",
+                                                "frame": "{{0, 0}, {402, 874}}",
+                                                "rect": {
+                                                  "y": 0,
+                                                  "x": 0,
+                                                  "width": 402,
+                                                  "height": 874
+                                                },
+                                                "children": [
+                                                  {
+                                                    "type": "Other",
+                                                    "label": null,
+                                                    "value": null,
+                                                    "name": null,
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 0}, {402, 874}}",
+                                                    "rect": {
+                                                      "y": 0,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 874
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "ScrollView",
+                                                        "label": null,
+                                                        "value": null,
+                                                        "name": null,
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, -437}, {402, 1311}}",
+                                                        "rect": {
+                                                          "y": -437,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 1311
+                                                        },
+                                                        "children": [
+                                                          {
+                                                            "type": "Other",
+                                                            "label": null,
+                                                            "value": null,
+                                                            "name": null,
+                                                            "rawIdentifier": null,
+                                                            "isVisible": "0",
+                                                            "isEnabled": "1",
+                                                            "frame": "{{0, 0}, {402, 874}}",
+                                                            "rect": {
+                                                              "y": 0,
+                                                              "x": 0,
+                                                              "width": 402,
+                                                              "height": 874
+                                                            },
+                                                            "children": [
+                                                              {
+                                                                "type": "Other",
+                                                                "label": null,
+                                                                "value": null,
+                                                                "name": null,
+                                                                "rawIdentifier": null,
+                                                                "isVisible": "0",
+                                                                "isEnabled": "1",
+                                                                "frame": "{{0, 0}, {402, 874}}",
+                                                                "rect": {
+                                                                  "y": 0,
+                                                                  "x": 0,
+                                                                  "width": 402,
+                                                                  "height": 874
+                                                                },
+                                                                "children": [
+                                                                  {
+                                                                    "type": "Other",
+                                                                    "label": null,
+                                                                    "value": null,
+                                                                    "name": null,
+                                                                    "rawIdentifier": null,
+                                                                    "isVisible": "0",
+                                                                    "isEnabled": "1",
+                                                                    "frame": "{{0, 0}, {402, 874}}",
+                                                                    "rect": {
+                                                                      "y": 0,
+                                                                      "x": 0,
+                                                                      "width": 402,
+                                                                      "height": 874
+                                                                    },
+                                                                    "children": [
+                                                                      {
+                                                                        "type": "Other",
+                                                                        "label": null,
+                                                                        "value": null,
+                                                                        "name": null,
+                                                                        "rawIdentifier": null,
+                                                                        "isVisible": "0",
+                                                                        "isEnabled": "1",
+                                                                        "frame": "{{0, 0}, {402, 874}}",
+                                                                        "rect": {
+                                                                          "y": 0,
+                                                                          "x": 0,
+                                                                          "width": 402,
+                                                                          "height": 874
+                                                                        },
+                                                                        "children": [
+                                                                          {
+                                                                            "type": "Other",
+                                                                            "label": null,
+                                                                            "value": null,
+                                                                            "name": null,
+                                                                            "rawIdentifier": null,
+                                                                            "isVisible": "0",
+                                                                            "isEnabled": "1",
+                                                                            "frame": "{{0, 0}, {402, 874}}",
+                                                                            "rect": {
+                                                                              "y": 0,
+                                                                              "x": 0,
+                                                                              "width": 402,
+                                                                              "height": 874
+                                                                            },
+                                                                            "children": [
+                                                                              {
+                                                                                "type": "Other",
+                                                                                "label": null,
+                                                                                "value": null,
+                                                                                "name": null,
+                                                                                "rawIdentifier": null,
+                                                                                "isVisible": "0",
+                                                                                "isEnabled": "1",
+                                                                                "frame": "{{0, 0}, {402, 874}}",
+                                                                                "rect": {
+                                                                                  "y": 0,
+                                                                                  "x": 0,
+                                                                                  "width": 402,
+                                                                                  "height": 874
+                                                                                },
+                                                                                "children": [
+                                                                                  {
+                                                                                    "type": "Other",
+                                                                                    "label": null,
+                                                                                    "value": null,
+                                                                                    "name": null,
+                                                                                    "rawIdentifier": null,
+                                                                                    "isVisible": "0",
+                                                                                    "isEnabled": "1",
+                                                                                    "frame": "{{0, 0}, {402, 874}}",
+                                                                                    "rect": {
+                                                                                      "y": 0,
+                                                                                      "x": 0,
+                                                                                      "width": 402,
+                                                                                      "height": 874
+                                                                                    },
+                                                                                    "children": [
+                                                                                      {
+                                                                                        "type": "Other",
+                                                                                        "label": null,
+                                                                                        "value": null,
+                                                                                        "name": null,
+                                                                                        "rawIdentifier": null,
+                                                                                        "isVisible": "0",
+                                                                                        "isEnabled": "1",
+                                                                                        "frame": "{{0, 0}, {402, 874}}",
+                                                                                        "rect": {
+                                                                                          "y": 0,
+                                                                                          "x": 0,
+                                                                                          "width": 402,
+                                                                                          "height": 874
+                                                                                        },
+                                                                                        "children": [
+                                                                                          {
+                                                                                            "type": "Other",
+                                                                                            "label": null,
+                                                                                            "value": null,
+                                                                                            "name": null,
+                                                                                            "rawIdentifier": null,
+                                                                                            "isVisible": "0",
+                                                                                            "isEnabled": "1",
+                                                                                            "frame": "{{0, 0}, {402, 874}}",
+                                                                                            "rect": {
+                                                                                              "y": 0,
+                                                                                              "x": 0,
+                                                                                              "width": 402,
+                                                                                              "height": 874
+                                                                                            },
+                                                                                            "children": [
+                                                                                              {
+                                                                                                "type": "StatusBar",
+                                                                                                "label": null,
+                                                                                                "value": null,
+                                                                                                "name": null,
+                                                                                                "rawIdentifier": null,
+                                                                                                "isVisible": "0",
+                                                                                                "isEnabled": "1",
+                                                                                                "frame": "{{0, 0}, {402, 54}}",
+                                                                                                "rect": {
+                                                                                                  "y": 0,
+                                                                                                  "x": 0,
+                                                                                                  "width": 402,
+                                                                                                  "height": 54
+                                                                                                },
+                                                                                                "children": [
+                                                                                                  {
+                                                                                                    "type": "Other",
+                                                                                                    "label": null,
+                                                                                                    "value": null,
+                                                                                                    "name": null,
+                                                                                                    "rawIdentifier": null,
+                                                                                                    "isVisible": "0",
+                                                                                                    "isEnabled": "1",
+                                                                                                    "frame": "{{0, 0}, {402, 54}}",
+                                                                                                    "rect": {
+                                                                                                      "y": 0,
+                                                                                                      "x": 0,
+                                                                                                      "width": 402,
+                                                                                                      "height": 54
+                                                                                                    },
+                                                                                                    "children": [
+                                                                                                      {
+                                                                                                        "type": "Other",
+                                                                                                        "label": null,
+                                                                                                        "value": null,
+                                                                                                        "name": null,
+                                                                                                        "rawIdentifier": null,
+                                                                                                        "isVisible": "0",
+                                                                                                        "isEnabled": "1",
+                                                                                                        "frame": "{{0, 0}, {402, 54}}",
+                                                                                                        "rect": {
+                                                                                                          "y": 0,
+                                                                                                          "x": 0,
+                                                                                                          "width": 402,
+                                                                                                          "height": 54
+                                                                                                        },
+                                                                                                        "children": [
+                                                                                                          {
+                                                                                                            "type": "StaticText",
+                                                                                                            "label": "8:26 PM",
+                                                                                                            "value": "8:26 PM",
+                                                                                                            "name": "8:26 PM",
+                                                                                                            "rawIdentifier": null,
+                                                                                                            "isVisible": "0",
+                                                                                                            "isEnabled": "1",
+                                                                                                            "frame": "{{54, 21}, {40, 23}}",
+                                                                                                            "rect": {
+                                                                                                              "y": 21,
+                                                                                                              "x": 54,
+                                                                                                              "width": 40,
+                                                                                                              "height": 23
+                                                                                                            }
+                                                                                                          },
+                                                                                                          {
+                                                                                                            "type": "Other",
+                                                                                                            "label": "Cellular",
+                                                                                                            "value": "No signal",
+                                                                                                            "name": "Cellular",
+                                                                                                            "rawIdentifier": null,
+                                                                                                            "isVisible": "0",
+                                                                                                            "isEnabled": "1",
+                                                                                                            "frame": "{{284, 25}, {21, 14}}",
+                                                                                                            "rect": {
+                                                                                                              "y": 25,
+                                                                                                              "x": 284,
+                                                                                                              "width": 21,
+                                                                                                              "height": 14
+                                                                                                            }
+                                                                                                          },
+                                                                                                          {
+                                                                                                            "type": "Other",
+                                                                                                            "label": null,
+                                                                                                            "value": "SSID, 3 of 3 Wi-Fi bars",
+                                                                                                            "name": "3 of 3 Wi-Fi bars",
+                                                                                                            "rawIdentifier": "3 of 3 Wi-Fi bars",
+                                                                                                            "isVisible": "0",
+                                                                                                            "isEnabled": "1",
+                                                                                                            "frame": "{{314, 26}, {18, 13}}",
+                                                                                                            "rect": {
+                                                                                                              "y": 26,
+                                                                                                              "x": 314,
+                                                                                                              "width": 18,
+                                                                                                              "height": 13
+                                                                                                            },
+                                                                                                            "children": [
+                                                                                                              {
+                                                                                                                "type": "Image",
+                                                                                                                "label": "Wi-Fi",
+                                                                                                                "value": null,
+                                                                                                                "name": "wifi",
+                                                                                                                "rawIdentifier": "wifi",
+                                                                                                                "isVisible": "0",
+                                                                                                                "isEnabled": "1",
+                                                                                                                "frame": "{{311, 23}, {24, 19}}",
+                                                                                                                "rect": {
+                                                                                                                  "y": 23,
+                                                                                                                  "x": 311,
+                                                                                                                  "width": 24,
+                                                                                                                  "height": 19
+                                                                                                                }
+                                                                                                              }
+                                                                                                            ]
+                                                                                                          },
+                                                                                                          {
+                                                                                                            "type": "Other",
+                                                                                                            "label": "100% battery power",
+                                                                                                            "value": "Not charging",
+                                                                                                            "name": "100% battery power",
+                                                                                                            "rawIdentifier": null,
+                                                                                                            "isVisible": "0",
+                                                                                                            "isEnabled": "1",
+                                                                                                            "frame": "{{340, 25}, {30, 14}}",
+                                                                                                            "rect": {
+                                                                                                              "y": 25,
+                                                                                                              "x": 340,
+                                                                                                              "width": 30,
+                                                                                                              "height": 14
+                                                                                                            }
+                                                                                                          }
+                                                                                                        ]
+                                                                                                      }
+                                                                                                    ]
+                                                                                                  }
+                                                                                                ]
+                                                                                              }
+                                                                                            ]
+                                                                                          }
+                                                                                        ]
+                                                                                      }
+                                                                                    ]
+                                                                                  },
+                                                                                  {
+                                                                                    "type": "Other",
+                                                                                    "label": null,
+                                                                                    "value": null,
+                                                                                    "name": null,
+                                                                                    "rawIdentifier": null,
+                                                                                    "isVisible": "0",
+                                                                                    "isEnabled": "1",
+                                                                                    "frame": "{{0, 0}, {402, 874}}",
+                                                                                    "rect": {
+                                                                                      "y": 0,
+                                                                                      "x": 0,
+                                                                                      "width": 402,
+                                                                                      "height": 874
+                                                                                    },
+                                                                                    "children": [
+                                                                                      {
+                                                                                        "type": "Other",
+                                                                                        "label": null,
+                                                                                        "value": null,
+                                                                                        "name": null,
+                                                                                        "rawIdentifier": null,
+                                                                                        "isVisible": "0",
+                                                                                        "isEnabled": "1",
+                                                                                        "frame": "{{0, 0}, {402, 874}}",
+                                                                                        "rect": {
+                                                                                          "y": 0,
+                                                                                          "x": 0,
+                                                                                          "width": 402,
+                                                                                          "height": 874
+                                                                                        },
+                                                                                        "children": [
+                                                                                          {
+                                                                                            "type": "Other",
+                                                                                            "label": null,
+                                                                                            "value": null,
+                                                                                            "name": null,
+                                                                                            "rawIdentifier": null,
+                                                                                            "isVisible": "0",
+                                                                                            "isEnabled": "1",
+                                                                                            "frame": "{{0, 0}, {402, 874}}",
+                                                                                            "rect": {
+                                                                                              "y": 0,
+                                                                                              "x": 0,
+                                                                                              "width": 402,
+                                                                                              "height": 874
+                                                                                            }
+                                                                                          }
+                                                                                        ]
+                                                                                      }
+                                                                                    ]
+                                                                                  }
+                                                                                ]
+                                                                              }
+                                                                            ]
+                                                                          }
+                                                                        ]
+                                                                      }
+                                                                    ]
+                                                                  },
+                                                                  {
+                                                                    "type": "Other",
+                                                                    "label": null,
+                                                                    "value": null,
+                                                                    "name": null,
+                                                                    "rawIdentifier": null,
+                                                                    "isVisible": "0",
+                                                                    "isEnabled": "1",
+                                                                    "frame": "{{0, 0}, {402, 874}}",
+                                                                    "rect": {
+                                                                      "y": 0,
+                                                                      "x": 0,
+                                                                      "width": 402,
+                                                                      "height": 874
+                                                                    }
+                                                                  },
+                                                                  {
+                                                                    "type": "Other",
+                                                                    "label": null,
+                                                                    "value": null,
+                                                                    "name": null,
+                                                                    "rawIdentifier": null,
+                                                                    "isVisible": "0",
+                                                                    "isEnabled": "1",
+                                                                    "frame": "{{0, 0}, {402, 874}}",
+                                                                    "rect": {
+                                                                      "y": 0,
+                                                                      "x": 0,
+                                                                      "width": 402,
+                                                                      "height": 874
+                                                                    }
+                                                                  }
+                                                                ]
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "Other",
+                                "label": null,
+                                "value": null,
+                                "name": null,
+                                "rawIdentifier": null,
+                                "isVisible": "0",
+                                "isEnabled": "1",
+                                "frame": "{{0, 0}, {402, 874}}",
+                                "rect": {
+                                  "y": 0,
+                                  "x": 0,
+                                  "width": 402,
+                                  "height": 874
+                                },
+                                "children": [
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 0}, {402, 874}}",
+                                    "rect": {
+                                      "y": 0,
+                                      "x": 0,
+                                      "width": 402,
+                                      "height": 874
+                                    },
+                                    "children": [
+                                      {
+                                        "type": "Other",
+                                        "label": null,
+                                        "value": null,
+                                        "name": null,
+                                        "rawIdentifier": null,
+                                        "isVisible": "0",
+                                        "isEnabled": "1",
+                                        "frame": "{{0, 0}, {402, 874}}",
+                                        "rect": {
+                                          "y": 0,
+                                          "x": 0,
+                                          "width": 402,
+                                          "height": 874
+                                        },
+                                        "children": [
+                                          {
+                                            "type": "Other",
+                                            "label": null,
+                                            "value": null,
+                                            "name": null,
+                                            "rawIdentifier": null,
+                                            "isVisible": "0",
+                                            "isEnabled": "1",
+                                            "frame": "{{0, 0}, {402, 874}}",
+                                            "rect": {
+                                              "y": 0,
+                                              "x": 0,
+                                              "width": 402,
+                                              "height": 874
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": {
+          "y": 0,
+          "x": 0,
+          "width": 402,
+          "height": 874
+        },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 402,
+              "height": 874
+            },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": {
+                  "y": 0,
+                  "x": 0,
+                  "width": 402,
+                  "height": 874
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": {
+          "y": 0,
+          "x": 0,
+          "width": 402,
+          "height": 874
+        },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 402,
+              "height": 874
+            },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": {
+                  "y": 0,
+                  "x": 0,
+                  "width": 402,
+                  "height": 874
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": {
+          "y": 0,
+          "x": 0,
+          "width": 402,
+          "height": 874
+        },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 402,
+              "height": 874
+            },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": {
+                  "y": 0,
+                  "x": 0,
+                  "width": 402,
+                  "height": 874
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": {
+          "y": 0,
+          "x": 0,
+          "width": 402,
+          "height": 874
+        },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 402,
+              "height": 874
+            },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": {
+                  "y": 0,
+                  "x": 0,
+                  "width": 402,
+                  "height": 874
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {1206, 2622}}",
+        "rect": {
+          "y": 0,
+          "x": 0,
+          "width": 1206,
+          "height": 2622
+        },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{415, 42}, {376, 110}}",
+            "rect": {
+              "y": 42,
+              "x": 415,
+              "width": 376,
+              "height": 110
+            }
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "1",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": {
+          "y": 0,
+          "x": 0,
+          "width": 402,
+          "height": 874
+        },
+        "children": [
+          {
+            "type": "StatusBar",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "1",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 54}}",
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 402,
+              "height": 54
+            }
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": {
+          "y": 0,
+          "x": 0,
+          "width": 402,
+          "height": 874
+        },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 402,
+              "height": 874
+            }
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": {
+          "y": 0,
+          "x": 0,
+          "width": 402,
+          "height": 874
+        },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 402,
+              "height": 874
+            }
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "1",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": {
+          "y": 0,
+          "x": 0,
+          "width": 402,
+          "height": 874
+        },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 402,
+              "height": 874
+            }
+          },
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 402,
+              "height": 874
+            }
+          },
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "1",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 402,
+              "height": 874
+            },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "1",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": {
+                  "y": 0,
+                  "x": 0,
+                  "width": 402,
+                  "height": 874
+                }
+              },
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": {
+                  "y": 0,
+                  "x": 0,
+                  "width": 402,
+                  "height": 874
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
