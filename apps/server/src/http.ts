@@ -2109,9 +2109,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       );
     }
     if (!staticDir) {
-      return HttpServerResponse.text("No static directory configured and no dev URL set.", {
-        status: 503,
-      });
+      return HttpServerResponse.text(ServerConfig.MISSING_WEB_BUILD_NOTICE, { status: 503 });
     }
 
     const path = yield* Path.Path;

@@ -695,6 +695,8 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           }),
           Effect.ignoreCause({ log: true }),
         );
+        if (!serverConfig.staticDir && !serverConfig.devUrl)
+          yield* Console.error(ServerConfig.MISSING_WEB_BUILD_NOTICE);
         if (serverConfig.startupPresentation === "headless") {
           yield* Effect.logDebug("startup phase: headless access info");
           const output = yield* headlessServeOutput({
