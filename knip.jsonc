@@ -86,7 +86,6 @@
         "src/factory/sources/fixtures/sourceFixtures.ts": ["exports"], // GITHUB_FIXTURE_KEY, SLACK_FIXTURE_KEY, signGitHub, signSlack
         "src/factory/concurrency/ConcurrencyGate.ts": ["exports"], // OVERLAP_ADMISSION_WIRED
         "src/factory/concurrency/ThreadCleanup.ts": ["exports"], // layerOrchestrationArchiver
-        "src/factory/execution/ExecutionRpc.ts": ["exports"], // layer
         "src/factory/intake/manual/ManualPmPushPlugin.ts": ["exports"], // requiresWebVerification
       },
       // Keep the transitive Effect runtime pinned for standalone npm installs.

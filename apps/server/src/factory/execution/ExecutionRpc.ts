@@ -1077,14 +1077,3 @@ export const layerWith = (
   | ApplicationRevertService
   | DurableApprovalResumeService
 > => Layer.effect(ExecutionRpc, make(options));
-
-export const layer: Layer.Layer<
-  ExecutionRpc,
-  never,
-  | ProjectRolePort
-  | DecisionReadPort
-  | ExecutionLedgerStore
-  | GitHubPrDeliveryService
-  | ApplicationRevertService
-  | DurableApprovalResumeService
-> = layerWith();
