@@ -2022,6 +2022,7 @@ const FAKE = {
   npm: ["npm", "x".repeat(36)].join("_"),
   password: "hunter" + "2".repeat(8),
   bearer: ["abc", "def", "ghi-longtoken"].join("."),
+  keyBody: "b3BlbnNzaC1rZXktdjEA".repeat(3),
 };
 
 // The server user's real home, with Android Studio's SDK in its standard macOS folder.
@@ -2136,6 +2137,8 @@ it.effect("says why a mobile build failed with the scrubbed end of its output", 
       `Authorization: Bearer ${FAKE.bearer}`,
       "\u001b[31mFAILURE:\u001b[0m Build failed with an exception.",
       `sdk.dir=${server.home}/Library/Android/sdk`,
+      ["-----BEGIN OPENSSH PRIVATE", "KEY-----"].join(" "),
+      FAKE.keyBody,
     ];
     const repo = mobileRepo({
       "noisy.mjs": `for (let i = 1; i <= 300; i++) process.stdout.write("line " + i + "\\n");
@@ -2178,6 +2181,7 @@ process.exitCode = 1;
       FAKE.password,
       FAKE.envValue,
       FAKE.bearer,
+      FAKE.keyBody,
       "\u001b[",
       server.home,
     ])
