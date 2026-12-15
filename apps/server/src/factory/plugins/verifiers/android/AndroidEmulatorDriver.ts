@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 
 import {
   awaitSignedIn,
+  REDACTED_FIELD_VALUE,
   refusedTap,
   runSignIn,
   type MobileSignInPlan,
@@ -475,7 +476,11 @@ const androidSignInScreen = (xml: string, packageName: string): SignInScreen => 
       secure: node.password === true,
       point: centre(node.frame!),
     })),
-    texts: nodes.flatMap((node) => [node.text, node.contentDesc ?? ""]),
+    // A secure field's text shows how long the password is.
+    texts: nodes.flatMap((node) => [
+      node.password && node.text ? REDACTED_FIELD_VALUE : node.text,
+      node.contentDesc ?? "",
+    ]),
   };
 };
 

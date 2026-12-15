@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import { LSOF_BIN, lsofListenerArgs, singleListenerPid } from "../MobileBuild.ts";
 import {
   awaitSignedIn,
+  REDACTED_FIELD_VALUE,
   refusedTap,
   runSignIn,
   type MobileSignInPlan,
@@ -1160,7 +1161,13 @@ const iosSignInScreen = (body: string): SignInScreen => {
         y: node.frame!.y + node.frame!.height / 2,
       },
     })),
-    texts: nodes.flatMap((node) => [...new Set([node.label, node.value ?? ""])]),
+    // A secure field's value shows how long the password is.
+    texts: nodes.flatMap((node) => [
+      ...new Set([
+        node.label,
+        SECURE_ROLE.test(node.role) && node.value ? REDACTED_FIELD_VALUE : (node.value ?? ""),
+      ]),
+    ]),
   };
 };
 
@@ -1596,6 +1603,15 @@ export const makeSimctlIosSimulatorDriver = (
           });
           if (typed.status < 200 || typed.status >= 300)
             throw new Error(`WebDriverAgent refused to type (HTTP ${typed.status}).`);
+          // The keyboard's window is drawn over the app, so the screen under it reads as covered.
+          // An iPhone keyboard hides only through one of its keys; return may submit the form, as
+          // a person's would, and sign-in then finds the signed-in marker.
+          await fetchHttp(`${baseUrl}/session/${sessionId}/wda/keyboard/dismiss`, timeoutMs, {
+            method: "POST",
+            body: JSON.stringify({
+              keyNames: ["Hide keyboard", "Done", "done", "return", "Return"],
+            }),
+          }).catch(() => undefined);
         } finally {
           await fetchHttp(`${baseUrl}/session/${sessionId}`, timeoutMs, { method: "DELETE" }).catch(
             () => undefined,

@@ -1502,7 +1502,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       const field = (id: string, secure: boolean, y: number) =>
         node(
           `resource-id="${id}" class="android.widget.EditText" clickable="true" password="${secure}" bounds="[40,${y}][1040,${y + 100}]"`,
-        ).replace('text=""', `text="${secure ? "" : "Username"}"`);
+        ).replace('text=""', `text="${secure ? "••••••••" : "Username"}"`);
       const text = (value: string, y: number) =>
         node(`class="android.widget.TextView" bounds="[40,${y}][1040,${y + 80}]"`).replace(
           'text=""',
@@ -1559,6 +1559,8 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       const rejected = yield* signingIn([signInScreen(true, true)]);
       assert.include(rejected.observation.setupBlocked, "Sign-in failed");
       assert.include(rejected.observation.setupBlocked, "Wrong username or password");
+      // The masked field's text would tell the password's length.
+      assert.notInclude(rejected.observation.setupBlocked, "•");
 
       // A password field that would show what is typed into it gets nothing typed at all.
       const plain = yield* signingIn([signInScreen(false)]);
