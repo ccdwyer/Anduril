@@ -537,6 +537,8 @@ const decodeRunInput = Schema.decodeUnknownSync(VerifierRunInput);
 const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 
 const runnersByPlatform = new Map<Platform, ReturnType<typeof makeProductionVerifierRunners>>();
+let boundReferences = new Map<string, string>();
+const secretResolver = (reference: string) => boundReferences.get(reference);
 
 const runScenario = async (
   platform: Platform,
@@ -582,13 +584,19 @@ const runScenario = async (
       enableIos: platform === "ios",
       enableAndroid: platform === "android",
       mobileToolCacheDir: toolCache,
+      secretResolver,
     });
   runnersByPlatform.set(platform, runners);
+  // Each bound secret is referenced as LIVE_CHECK_<name> and resolved from this scenario only.
+  const bound = Object.entries(scenario.secrets ?? {});
+  boundReferences = new Map(bound.map(([name, value]) => [`LIVE_CHECK_${name}`, value]));
   const runner = runners.verifierRunners.find((candidate) =>
     candidate.manifest.name.includes(platform),
   );
   if (!runner) throw new Error(`No ${platform} runner.`);
   const b2 = makeFakeB2Layer({ now: () => Date.now() });
+  const stored = b2.handles.artifacts.service;
+  const recorded: Array<Uint8Array> = [];
   const started = Date.now();
   let output: VerifierRunOutput | undefined;
   let failure: string | undefined;
@@ -597,9 +605,15 @@ const runScenario = async (
       runner.run(runInput, {
         env: {},
         templateRef: "verifier@1",
-        artifacts: b2.handles.artifacts.service,
+        artifacts: {
+          ...stored,
+          record: (input) => {
+            recorded.push(input.bytes);
+            return stored.record(input);
+          },
+        },
         verdicts: makeFakeVerdictPort({ artifacts: b2.handles.artifacts }),
-        secretBindings: {},
+        secretBindings: Object.fromEntries(bound.map(([name]) => [name, `LIVE_CHECK_${name}`])),
       }),
       { signal: abort.signal },
     );
@@ -614,12 +628,26 @@ const runScenario = async (
   log(
     `${platform} ${scenario.id}: finished in ${seconds}s${failure ? ` with an error: ${failure}` : ""}.`,
   );
+  // A bound value in the output or in any stored artifact fails the whole scenario. Screenshots
+  // are not read here: the password is only ever typed into a secure field.
+  const storedTexts = [
+    JSON.stringify({ failure, output }),
+    ...recorded.map((bytes) => Buffer.from(bytes).toString("utf8")),
+  ];
+  const leaked = bound.flatMap(([name, value]) =>
+    [value, encodeURIComponent(value)].some((form) =>
+      storedTexts.some((text) => text.includes(form)),
+    )
+      ? [name]
+      : [],
+  );
   return scenario.checks.map((check, index) => {
     const observation = output?.observations.find(
       (candidate) => candidate.criterionId === runInput.criteria[index]?.criterionId,
     );
     const { expected } = check;
     const actual = observation?.verdict ?? "error";
+    const observed = observation?.observed ?? failure ?? "no observation";
     return {
       platform,
       scenario: scenario.id,
@@ -627,8 +655,12 @@ const runScenario = async (
       expected,
       actual,
       cause: observation?.blockedCause ?? null,
-      observed: observation?.observed ?? failure ?? "no observation",
-      ok: (expected as ReadonlyArray<string>).includes(actual),
+      observed:
+        leaked.length > 0 ? `The value of ${leaked.join(", ")} was stored. ${observed}` : observed,
+      ok:
+        (expected as ReadonlyArray<string>).includes(actual) &&
+        (check.observedIncludes === undefined || observed.includes(check.observedIncludes)) &&
+        leaked.length === 0,
     };
   });
 };

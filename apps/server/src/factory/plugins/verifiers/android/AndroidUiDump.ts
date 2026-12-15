@@ -211,6 +211,7 @@ const parseNodes = (
       ...(foreign ? { foreign } : {}),
       ...(parent < 0 ? { topLevel: true } : {}),
       ...(SURFACE_CLASS.test(className) ? { unreadable: true } : {}),
+      ...(attrs.get("password") === "true" ? { password: true } : {}),
     });
     const label = [...new Set([text.trim(), contentDesc?.trim() ?? ""])].filter(Boolean).join(" ");
     const at =

@@ -57,9 +57,17 @@ import {
   type FreshMobileBuild,
 } from "../MobileBuild.ts";
 import { readInfoPlistStrings } from "./InfoPlist.ts";
+import {
+  REDACTED_FIELD_VALUE,
+  refuseDataChangingPreset,
+  resolveMobileSignIn,
+  scrubDeep,
+  scrubSecrets,
+} from "../MobileSignIn.ts";
 import { IosAccountProvider, type IosAccountProviderError } from "./IosAccountProvider.ts";
 import {
   IosSimulatorDriver,
+  isSecureIosNode,
   launchScreenOnly,
   validateIosLaunchUrl,
   type IosSimulatorObservation,
@@ -69,6 +77,23 @@ import {
   IOS_VERIFIER_PLUGIN_NAME,
   IOS_VERIFIER_PLUGIN_VERSION,
 } from "./manifest.ts";
+
+/** What is stored and judged of a screen read: no secret, and no secure field's value. */
+const storedIosObservation = (
+  observation: IosSimulatorObservation,
+  secretValues: ReadonlyArray<string>,
+): IosSimulatorObservation =>
+  scrubDeep(
+    {
+      ...observation,
+      accessibilityTree: observation.accessibilityTree.map((node) =>
+        isSecureIosNode(node) && node.value !== undefined
+          ? { ...node, value: REDACTED_FIELD_VALUE }
+          : node,
+      ),
+    },
+    secretValues,
+  );
 
 export class IosVerifierError extends Schema.TaggedError<IosVerifierError>()("IosVerifierError", {
   reason: Schema.Literals(["invalid_preset", "target_inspection_failed", "port_error"]),
@@ -414,6 +439,7 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (
       blockedCause: null,
     };
   }
+  if (observation.setupBlocked !== undefined) return noCheck(criterion, observation.setupBlocked);
   if (observation.unboundScreen !== undefined) return noCheck(criterion, observation.unboundScreen);
   if (observation.foregroundBundleId == null)
     return noCheck(
@@ -472,6 +498,9 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (
       texts: shownTexts,
       ids: observation.accessibilityTree.flatMap((node) =>
         node.visible && !node.underLayer && node.testId !== undefined ? [node.testId] : [],
+      ),
+      secureField: observation.accessibilityTree.some(
+        (node) => node.visible && !node.underLayer && isSecureIosNode(node),
       ),
     },
     context,
@@ -748,9 +777,22 @@ const make = Effect.gen(function* () {
       );
     }
 
+    const dataChanging = refuseDataChangingPreset(preset);
+    if (dataChanging !== undefined)
+      return yield* submitBlockedForAll(
+        input,
+        iosCriteria,
+        "no_check_executed",
+        dataChanging,
+        recordedAtMs,
+      );
+
     // 1. Validate optional deep-link launchUrl against configured appLinkSchemes (A-10 X3).
     const launchUrlExit = yield* Effect.result(
-      validateIosLaunchUrl(preset.launchUrl, preset.appLinkSchemes),
+      validateIosLaunchUrl(
+        preset.session?.launchUrl?.replaceAll("{token}", "token") ?? preset.launchUrl,
+        preset.appLinkSchemes,
+      ),
     );
     if (launchUrlExit._tag === "Failure") {
       return yield* submitBlockedForAll(
@@ -761,7 +803,6 @@ const make = Effect.gen(function* () {
         recordedAtMs,
       );
     }
-    const validatedLaunchUrl = launchUrlExit.success;
 
     // 2. Verify target git headRevision and simulator .app buildId before running any check.
     const actualTarget = yield* targetInspector.inspectTarget({
@@ -819,6 +860,24 @@ const make = Effect.gen(function* () {
       );
     }
     const accountContext = accountExit.success;
+    const resolved = resolveMobileSignIn(preset, input.secrets, accountContext.credentials);
+    if ("refusal" in resolved) {
+      yield* accountContext.cleanup();
+      return yield* submitBlockedForAll(
+        input,
+        iosCriteria,
+        "no_check_executed",
+        resolved.refusal,
+        recordedAtMs,
+      );
+    }
+    const signInPlan = resolved.plan;
+    const validatedLaunchUrl = signInPlan.launchUrl ?? null;
+    const launchEnv = { ...accountContext.launchEnv, ...signInPlan.launchEnv };
+    // Nothing stored or reported may hold a secret the run used.
+    const scrub = (text: string) => scrubSecrets(text, signInPlan.secretValues);
+    const block = (cause: BlockedCause, observed: string) =>
+      submitBlockedForAll(input, iosCriteria, cause, scrub(observed), recordedAtMs);
 
     return yield* Effect.gen(function* () {
       // 4. Open simulator session, reset cleanly, install .app, and launch.
@@ -830,12 +889,9 @@ const make = Effect.gen(function* () {
         }),
       );
       if (sessionExit._tag === "Failure") {
-        return yield* submitBlockedForAll(
-          input,
-          iosCriteria,
+        return yield* block(
           "driver_unavailable",
           `iOS Simulator failed to open: ${sessionExit.failure.message}`,
-          recordedAtMs,
         );
       }
       const session = sessionExit.success;
@@ -858,12 +914,9 @@ const make = Effect.gen(function* () {
           }),
         );
         if (resetExit._tag === "Failure") {
-          return yield* submitBlockedForAll(
-            input,
-            iosCriteria,
+          return yield* block(
             "driver_unavailable",
             `iOS Simulator reset/install failed: ${resetExit.failure.message}`,
-            recordedAtMs,
           );
         }
 
@@ -871,18 +924,18 @@ const make = Effect.gen(function* () {
           session.launch({
             bundleId: preset.bundleId,
             launchUrl: validatedLaunchUrl,
-            launchEnv: accountContext.launchEnv,
+            launchEnv,
             ...(preset.readyMarker ? { readyMarker: preset.readyMarker } : {}),
             ...(preset.setupSteps ? { setupSteps: preset.setupSteps } : {}),
+            ...(signInPlan.signIn ? { signIn: signInPlan.signIn } : {}),
+            ...(signInPlan.sessionSignedIn ? { signedIn: signInPlan.sessionSignedIn } : {}),
+            allowDataChangingTaps: preset.allowDataChangingTaps === true,
           }),
         );
         if (launchExit._tag === "Failure") {
-          return yield* submitBlockedForAll(
-            input,
-            iosCriteria,
+          return yield* block(
             "driver_unavailable",
             `iOS app launch failed for ${preset.bundleId}: ${launchExit.failure.message}`,
-            recordedAtMs,
           );
         }
 
@@ -902,14 +955,13 @@ const make = Effect.gen(function* () {
               bundleId: preset.bundleId,
               launchUrl: validatedLaunchUrl,
               login: preset.login,
-              launchEnv: accountContext.launchEnv,
-              ...(accountContext.credentials !== undefined
-                ? { credentials: accountContext.credentials }
-                : {}),
+              launchEnv,
             }),
           );
           if (inspectExit._tag === "Failure") {
-            const observed = `iOS Simulator inspection failed: ${inspectExit.failure.message}`;
+            const observed = scrub(
+              `iOS Simulator inspection failed: ${inspectExit.failure.message}`,
+            );
             for (const mark of applicableMarks) {
               if (!resolvedMarksById.has(mark.markId)) {
                 resolvedMarksById.set(mark.markId, {
@@ -953,11 +1005,11 @@ const make = Effect.gen(function* () {
             continue;
           }
 
-          const simObs = inspectExit.success;
           const launchedApp =
-            simObs.bundleId === preset.bundleId &&
-            simObs.simulatorUdid === session.simulatorUdid &&
-            simObs.launchUrl === validatedLaunchUrl;
+            inspectExit.success.bundleId === preset.bundleId &&
+            inspectExit.success.simulatorUdid === session.simulatorUdid &&
+            inspectExit.success.launchUrl === validatedLaunchUrl;
+          const simObs = storedIosObservation(inspectExit.success, signInPlan.secretValues);
           const screenshotComplete = launchedApp && (yield* completePng(simObs.screenshotPng));
           const evaluation: IosCriterionEvaluationResult = launchedApp
             ? screenshotComplete

@@ -163,6 +163,42 @@ export const MobileSetupStep = Schema.Struct({
 });
 export type MobileSetupStep = typeof MobileSetupStep.Type;
 
+/** An element on screen, by accessibility id (a React Native `testID`) or by the text it shows. */
+export const MobileElementSelector = Schema.Struct({
+  text: Schema.optional(TrimmedNonEmptyString),
+  id: Schema.optional(TrimmedNonEmptyString),
+});
+export type MobileElementSelector = typeof MobileElementSelector.Type;
+
+/**
+ * The app's own sign-in screen, driven after launch with the account `login` names (or the one
+ * the account provider returns).
+ */
+export const MobileSignIn = Schema.Struct({
+  usernameField: MobileElementSelector,
+  /** The password field; it must be a secure field, so screenshots never show what is typed. */
+  secureField: MobileElementSelector,
+  submitButton: MobileElementSelector,
+  /** On screen once sign-in worked; no criterion is judged before it appears. */
+  signedIn: MobileScreenMarker,
+  /** On screen when the app refused the account, such as "Wrong password". */
+  failed: Schema.optional(MobileScreenMarker),
+});
+export type MobileSignIn = typeof MobileSignIn.Type;
+
+/** Starts the app signed in with a session token from the project's bound secrets. */
+export const MobileSession = Schema.Struct({
+  /** The bound secret that holds the token, one of the manifest's secret names. */
+  binding: TrimmedNonEmptyString,
+  /** A deep link with `{token}` where the token goes; it takes the place of `launchUrl`. */
+  launchUrl: Schema.optional(TrimmedNonEmptyString),
+  /** Set to the token: a launch environment variable on iOS, an intent string extra on Android. */
+  launchEnv: Schema.optional(Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/))),
+  /** On screen once the session took; no criterion is judged before it appears. */
+  signedIn: Schema.optional(MobileScreenMarker),
+});
+export type MobileSession = typeof MobileSession.Type;
+
 // How a mobile verifier knows the app has started and which screen is in front.
 const mobileScreenFields = {
   /** The launch has finished once this is on screen (default: a steady screen past the splash). */
@@ -170,6 +206,10 @@ const mobileScreenFields = {
   /** Markers for screens criteria name, keyed by name: "home" for "The home screen shows …". */
   screens: Schema.optional(Schema.Record(Schema.String, MobileScreenMarker)),
   setupSteps: Schema.optional(Schema.Array(MobileSetupStep)),
+  signIn: Schema.optional(MobileSignIn),
+  session: Schema.optional(MobileSession),
+  /** Lets setup steps and sign-in tap elements whose label looks like it changes data. */
+  allowDataChangingTaps: Schema.optional(Schema.Boolean),
 };
 
 export const IosVerifierPresetConfig = Schema.Struct({
