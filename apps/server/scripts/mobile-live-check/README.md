@@ -45,7 +45,11 @@ Each scenario is one verifier run at one head and one screen. Each of its checks
 | `update-interstitial`           | home under "Update required"           | Covered text blocks and names the update prompt; a named screen is not reached   |
 | `update-interstitial-dismissed` | the same, with a setup step            | A preset setup step taps "Later" before judging                                  |
 | `missing-screen`                | a link to a screen that does not exist | A named screen that is not in front blocks; an unnamed fail lists the texts      |
+| `logged-error`                  | a screen that logs a console error     | A logged error is evidence, never a crash                                        |
+| `render-error`                  | a screen that throws while rendering   | A crash fails the run and says why                                               |
 | `build-setup`                   | build                                  | The patch, the allowed install script and buildEnv ran; a blocked script did not |
+
+Both build configurations bundle the JavaScript without dev mode, so React Native's LogBox and redbox never appear in the live check: there `logged-error` only logs, and `render-error` crashes the app. The verifier's handling of LogBox (closing a notice or panel, failing on a redbox) is proven on trees captured from these two screens in a dev build, kept next to the verifier's tests.
 
 ## The fixture
 
