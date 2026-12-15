@@ -3,6 +3,7 @@ import { installComposerAttachmentUploads } from "./state/composer-attachment-up
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import { installFactoryDeliveryReceipts } from "./state/factoryDelivery";
 import * as Linking from "expo-linking";
+import { APP_URL_SCHEMES } from "@t3tools/contracts/appIdentity";
 import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
 import { useLocale } from "gt-react-native";
@@ -156,9 +157,7 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
 const appLinking = {
   prefixes: [
     Linking.createURL("/"),
-    "t3code://",
-    "t3code-dev://",
-    "t3code-preview://",
+    ...APP_URL_SCHEMES.map((scheme) => `${scheme}://`),
     DEFAULT_HOSTED_APP_URL,
   ],
   config: { initialRouteName: "Home" },
