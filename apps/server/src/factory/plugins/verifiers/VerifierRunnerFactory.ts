@@ -1284,19 +1284,26 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
       step: "restore",
     });
   };
-  // The registry's npmrc exists only while the locked install runs with scripts off. It is gone
-  // before any allowed install script or postinstall runs, and on every way out of the install.
-  const registryFile = NodePath.join(NodePath.dirname(home), "registry.npmrc");
-  const withRegistry = <A, E, R>(install: Effect.Effect<A, E, R>) =>
-    registryConfig === undefined
-      ? install
+  // The registry's npmrc exists only while the locked install runs with scripts off, in a new
+  // private folder outside the build's home. It is gone before any allowed install script or
+  // postinstall runs, and on every way out of the install.
+  const withRegistry = <A, E, R>(install: (env: NodeJS.ProcessEnv) => Effect.Effect<A, E, R>) => {
+    const config = registryConfig;
+    return config === undefined
+      ? install({})
       : Effect.acquireUseRelease(
-          Effect.promise(() =>
-            NodeFS.promises.writeFile(registryFile, registryConfig, { mode: 0o600 }),
-          ),
-          () => install,
-          () => Effect.promise(() => NodeFS.promises.rm(registryFile, { force: true })),
+          Effect.promise(async () => {
+            const dir = await NodeFS.promises.mkdtemp(
+              NodePath.join(NodeOS.tmpdir(), "anduril-registry-"),
+            );
+            const file = NodePath.join(dir, "npmrc");
+            await NodeFS.promises.writeFile(file, config, { mode: 0o600, flag: "wx" });
+            return dir;
+          }),
+          (dir) => install({ npm_config_userconfig: NodePath.join(dir, "npmrc") }),
+          (dir) => Effect.promise(() => NodeFS.promises.rm(dir, { recursive: true, force: true })),
         );
+  };
   for (const dir of restoreDir === "." ? ["."] : [".", restoreDir]) {
     const manifestPath = dir === "." ? "package.json" : `${dir}/package.json`;
     if (!(yield* isFile(manifestPath))) continue;
@@ -1341,7 +1348,13 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     const pnpm = locked.binary === "pnpm";
     // pnpm's store lives in the tool cache. Packages are cloned or copied out of it, never
     // hard-linked, so a postinstall that patches node_modules cannot change the store.
-    const installFailure = yield* withRegistry(
+    // Yarn reads a registry token from .yarnrc.yml, and may run the repository's own Yarn release.
+    if (registryConfig !== undefined && locked.binary === "yarn")
+      return failed(
+        `The build did not run: privateRegistry works with npm, pnpm and Bun, but ${manifestPath} uses Yarn. Remove privateRegistry from the preset, or restore with another package manager.`,
+        "registry_auth",
+      );
+    const installFailure = yield* withRegistry((env) =>
       restore(
         dir,
         locked.binary,
@@ -1352,9 +1365,11 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
               NodePath.join(cacheDir, "pnpm-store"),
               "--package-import-method",
               "clone-or-copy",
+              // A pnpmfile is repository code, and would run while the token is readable.
+              ...(registryConfig === undefined ? [] : ["--ignore-pnpmfile"]),
             ]
           : [],
-        registryConfig === undefined ? {} : { npm_config_userconfig: registryFile },
+        env,
       ),
     );
     if (installFailure) return failed(installFailure);
