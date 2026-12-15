@@ -1,0 +1,222 @@
+# Anduril's own checks. The upstream workflows in this folder stay as they are, so the
+# daily upstream sync never conflicts on them, and stay switched off: see
+# .github/anduril/allowed-workflows.txt and scripts/anduril/github-workflows.ts.
+# Runs on GitHub-hosted runners with the read-only token and no secrets.
+name: Anduril checks
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: anduril-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Fails when a sync brought in an upstream workflow that is still enabled. It only
+  # reads; the PM switches workflows off with scripts/anduril/github-workflows.ts.
+  workflows:
+    name: Only allowed workflows run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /package.json
+            /pnpm-workspace.yaml
+            /.github/
+            /scripts/anduril/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Node.js
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install: "false"
+
+      - name: Check that only allowed workflows are enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/anduril/github-workflows.ts --check
+
+  static:
+    name: Format, lint, types, knip, i18n
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      # The only job that saves the pnpm store; the others restore it.
+      - name: Setup Vite+ and dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Format
+        if: ${{ !cancelled() }}
+        run: vp fmt --check
+
+      # Type-aware Oxlint with typeCheck on, so this also reports type errors workspace-wide.
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: node_modules/.bin/effect-tsgo vp lint
+
+      - name: Typecheck server, web and contracts
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          for dir in packages/contracts apps/server apps/web; do
+            echo "::group::$dir"
+            (cd "$dir" && ../../node_modules/.bin/effect-tsgo tsrs --noEmit --pretty false) || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
+
+      - name: Knip
+        if: ${{ !cancelled() }}
+        run: node scripts/knip-check.ts
+
+      - name: i18n catalogs
+        if: ${{ !cancelled() }}
+        run: node scripts/i18n-check.ts
+
+      - name: Workflow off-switch tests
+        if: ${{ !cancelled() }}
+        working-directory: scripts
+        run: vp test run --config ../vite.config.ts --dir . anduril
+
+  # apps/server runs one test file at a time (fileParallelism: false), so shards spread
+  # the files over runners. Its weighted sequencer splits them by recorded duration.
+  # The suite takes about 40 minutes end to end, so ten shards keep each near 5.
+  test_server:
+    name: Server tests ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+ and dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        id: chromium_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: anduril-playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
+      - name: Install Chromium for server browser integration tests
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
+
+      - name: Install missing Chromium system dependencies
+        run: |
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            node apps/server/node_modules/playwright-core/cli.js install-deps chromium
+          fi
+
+      - name: Test
+        run: node scripts/anduril/test-skips.ts server --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+  test_web:
+    name: Web tests ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+ and dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        id: chromium_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: anduril-playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
+      - name: Install Chromium for web browser tests
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+
+      - name: Install missing Chromium system dependencies
+        run: |
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            node apps/web/node_modules/playwright/cli.js install-deps chromium
+          fi
+
+      - name: Test
+        run: node scripts/anduril/test-skips.ts web --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+  # One required check for branch protection. `always()` so a cancelled or failed job
+  # still produces a failing result here instead of a skip.
+  checks:
+    name: Anduril checks
+    if: ${{ always() }}
+    needs: [workflows, static, test_server, test_web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'all(to_entries[]; .value.result == "success")' > /dev/null
