@@ -448,6 +448,8 @@ const RPC_AGGREGATES = {
   [FACTORY_EXECUTION_WS_METHODS.resumeApprovedRuns]: "factory",
   [FACTORY_EXECUTION_WS_METHODS.settleUnresolvedDispatch]: "factory",
   [FACTORY_EXECUTION_WS_METHODS.rerunCandidateVerification]: "factory",
+  [FACTORY_EXECUTION_WS_METHODS.verifyHead]: "factory",
+  [FACTORY_EXECUTION_WS_METHODS.getVerifyHead]: "factory",
   // Factory PM Ideation, YOLO/YEET & Screenshot Annotations
   [FACTORY_IDEATION_WS_METHODS.getSession]: "factory",
   [FACTORY_IDEATION_WS_METHODS.listScreenshotAnnotations]: "factory",

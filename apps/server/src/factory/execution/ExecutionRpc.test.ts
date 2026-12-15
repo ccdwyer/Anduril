@@ -700,6 +700,63 @@ describe("ExecutionRpc", () => {
     }).pipe(Effect.provide(env.layer));
   });
 
+  it.effect("asks for steer on the project to verify a head, and read access to show one", () => {
+    const env = makeTestLayer();
+    return Effect.gen(function* () {
+      yield* runFactoryExecutionMigrations();
+      const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+      const rpc = yield* ExecutionRpc.ExecutionRpc;
+      yield* ledger.createCorrelation({
+        correlationId: "corr-a-1",
+        projectId: "proj-a",
+        requestId: "req-a-1",
+        intentRevision: 1,
+      });
+      yield* ledger.recordCandidateManifest({
+        candidateId: "cand:verify-head:1",
+        correlationId: "corr-a-1",
+        projectId: "proj-a",
+        requestId: "req-a-1",
+        runId: "verify-head:1",
+        stepId: "verify-head",
+        attemptId: "verify-head:1",
+        workerId: "w-1",
+        leaseId: "verify-head:1",
+        leaseFence: 0,
+        baseSha: "base-0",
+        headSha: "head-1",
+        branchName: "feature",
+        workspacePath: "/tmp/wt",
+        buildId: "build-1",
+        buildDigest: "a".repeat(64),
+        changedPaths: ["src/index.ts"],
+      });
+      const start = (subject: string, projectId = "proj-a") =>
+        rpc.authorizeVerifyHead({ projectId }, { subject, scopes: [] as never });
+      assert.deepStrictEqual(yield* start("op-proj-a"), { actorId: "op-proj-a" });
+      for (const [subject, projectId] of [
+        ["pm-proj-a", "proj-a"],
+        ["dev", "proj-a"],
+        ["op-proj-a", "proj-b"],
+        ["unknown", "proj-a"],
+      ] as const) {
+        const denied = yield* Effect.flip(start(subject, projectId));
+        assert.strictEqual(denied.reason, "not_permitted", subject);
+      }
+      const read = (subject: string, verificationId = "cand:verify-head:1") =>
+        rpc.authorizeVerifyHeadRead({ verificationId }, { subject, scopes: [] as never });
+      yield* read("op-proj-a");
+      yield* read("pm-proj-a");
+      for (const subject of ["pm-proj-b", "unknown"]) {
+        assert.strictEqual((yield* Effect.flip(read(subject))).reason, "not_permitted", subject);
+      }
+      assert.strictEqual(
+        (yield* Effect.flip(read("op-proj-a", "cand:missing"))).reason,
+        "not_found",
+      );
+    }).pipe(Effect.provide(env.layer));
+  });
+
   it.effect("returns a merged delivery's latest rollback so its review survives a reload", () => {
     const env = makeTestLayer();
     return Effect.gen(function* () {

@@ -216,6 +216,15 @@ export class ExecutionRpc extends Context.Service<
       input: { readonly candidateId: string },
       session: ProjectRoleSession,
     ) => Effect.Effect<{ readonly actorId: string }, ExecutionRpcError>;
+    /** Verifying a head runs the project's verifiers, as a rerun does: it needs `steer`. */
+    readonly authorizeVerifyHead: (
+      input: { readonly projectId: string },
+      session: ProjectRoleSession,
+    ) => Effect.Effect<{ readonly actorId: string }, ExecutionRpcError>;
+    readonly authorizeVerifyHeadRead: (
+      input: { readonly verificationId: string },
+      session: ProjectRoleSession,
+    ) => Effect.Effect<void, ExecutionRpcError>;
   }
 >()("t3/factory/execution/ExecutionRpc") {}
 
@@ -1005,8 +1014,46 @@ const make = Effect.fn("ExecutionRpc.make")(function* (options: ExecutionRpcOpti
     return { actorId: principal.actorId };
   });
 
+  const authorizeVerifyHead: ExecutionRpc["Service"]["authorizeVerifyHead"] = Effect.fn(
+    "ExecutionRpc.authorizeVerifyHead",
+  )(function* (input, session) {
+    const principal = yield* assertProjectAccess({
+      session,
+      projectId: ProjectId.make(input.projectId),
+      action: "steer",
+    });
+    return { actorId: principal.actorId };
+  });
+
+  const authorizeVerifyHeadRead: ExecutionRpc["Service"]["authorizeVerifyHeadRead"] = Effect.fn(
+    "ExecutionRpc.authorizeVerifyHeadRead",
+  )(function* (input, session) {
+    const manifest = Option.getOrUndefined(
+      yield* ledger
+        .getCandidateManifestById(input.verificationId)
+        .pipe(
+          Effect.mapError(
+            (err) => new ExecutionRpcError({ reason: "execution_failed", message: err.message }),
+          ),
+        ),
+    );
+    if (!manifest)
+      return yield* new ExecutionRpcError({
+        reason: "not_found",
+        message: "No verification of a head has that id.",
+      });
+    yield* assertProjectAndRequestAccess({
+      session,
+      projectId: manifest.projectId,
+      requestId: manifest.requestId,
+      action: "read_request",
+    });
+  });
+
   return ExecutionRpc.of({
     authorizeCandidateRerun,
+    authorizeVerifyHead,
+    authorizeVerifyHeadRead,
     authorizeDispatchSettlement,
     getCorrelation,
     getCandidateManifest,

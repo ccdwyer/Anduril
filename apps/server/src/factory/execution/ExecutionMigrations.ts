@@ -534,6 +534,36 @@ const migration0025CandidateJobHistoryPresets = Effect.gen(function* () {
     CHECK (presets_json IS NULL OR json_valid(presets_json))`;
 });
 
+const migration0027VerifyHeadRuns = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // The origin of a candidate whose head someone chose instead of a builder turn.
+  yield* sql`
+    CREATE TABLE factory_verify_head_runs (
+      candidate_id TEXT PRIMARY KEY CHECK (length(trim(candidate_id)) > 0),
+      project_id TEXT NOT NULL CHECK (length(trim(project_id)) > 0),
+      request_id TEXT NOT NULL UNIQUE CHECK (length(trim(request_id)) > 0),
+      run_id TEXT NOT NULL CHECK (length(trim(run_id)) > 0),
+      ref TEXT NOT NULL CHECK (length(trim(ref)) > 0),
+      ref_kind TEXT NOT NULL CHECK (ref_kind IN ('commit', 'branch', 'pull_request')),
+      head_sha TEXT NOT NULL CHECK (length(trim(head_sha)) > 0),
+      base_sha TEXT NOT NULL CHECK (length(trim(base_sha)) > 0),
+      pull_request_url TEXT,
+      platforms_json TEXT NOT NULL CHECK (json_valid(platforms_json)),
+      requested_by TEXT NOT NULL CHECK (length(trim(requested_by)) > 0),
+      requested_via TEXT NOT NULL CHECK (requested_via IN ('rpc', 'mcp')),
+      command_id TEXT NOT NULL UNIQUE CHECK (length(trim(command_id)) > 0),
+      workspace_path TEXT NOT NULL,
+      repo_path TEXT NOT NULL,
+      workspace_removed_at_ms INTEGER,
+      created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0)
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE INDEX factory_verify_head_runs_by_project
+    ON factory_verify_head_runs (project_id, created_at_ms)
+  `;
+});
+
 const FACTORY_EXECUTION_MIGRATIONS = {
   "1_ExecutionCorrelations": migration0001ExecutionCorrelations,
   "2_CandidateManifests": migration0002CandidateManifests,
@@ -561,6 +591,7 @@ const FACTORY_EXECUTION_MIGRATIONS = {
   "24_PrReviewRequirement": migration0024PrReviewRequirement,
   "25_CandidateJobHistoryPresets": migration0025CandidateJobHistoryPresets,
   "26_ApprovalWakeupCancelled": migration0026ApprovalWakeupCancelled,
+  "27_VerifyHeadRuns": migration0027VerifyHeadRuns,
 };
 
 const loader = Migrator.fromRecord(FACTORY_EXECUTION_MIGRATIONS);

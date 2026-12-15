@@ -353,6 +353,7 @@ export const RPC_REQUIRED_SCOPES = {
   [FACTORY_EXECUTION_WS_METHODS.getRunTrace]: AuthOrchestrationReadScope,
   [FACTORY_EXECUTION_WS_METHODS.getCorrelation]: AuthOrchestrationReadScope,
   [FACTORY_EXECUTION_WS_METHODS.getCandidateManifest]: AuthOrchestrationReadScope,
+  [FACTORY_EXECUTION_WS_METHODS.getVerifyHead]: AuthOrchestrationReadScope,
   // Factory PM Ideation, YOLO/YEET & Screenshot Annotations
   [FACTORY_IDEATION_WS_METHODS.getSession]: AuthOrchestrationReadScope,
   [FACTORY_IDEATION_WS_METHODS.listScreenshotAnnotations]: AuthOrchestrationReadScope,
