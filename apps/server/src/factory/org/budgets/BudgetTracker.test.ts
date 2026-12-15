@@ -18,6 +18,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { BudgetEnforcementPort } from "./BudgetEnforcementPort.ts";
 import * as ExecutionLedgerStore from "../../execution/ExecutionLedgerStore.ts";
 import { runExecutionLedgerMigrations } from "../../execution/testkit/LedgerMigrations.ts";
+import { runInterpreterMigrations } from "../../interpreter/InterpreterMigrations.ts";
+import { runFactoryPluginMigrations } from "../../plugins/host/PluginMigrations.ts";
 import { runOrgPolicyMigrations } from "../policies/OrgPolicyMigrations.ts";
 import * as BudgetTracker from "./BudgetTracker.ts";
 import * as RunOutcomeLedger from "./RunOutcomeLedger.ts";
@@ -211,6 +213,56 @@ describe("BudgetTracker (E-7)", () => {
       assert.strictEqual(result.requestBudget?.spentCostUsd, 0.000001);
       assert.strictEqual(result.breachReason, "max_cost_usd");
     }).pipe(Effect.provide(Layer.merge(sqlite, tracker)));
+  });
+
+  it.effect("a breach alerts the operator, and a failing hook never undoes the breach", () => {
+    const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+    const ledger = RunOutcomeLedger.layer.pipe(Layer.provide(sqlite));
+    const scope = { projectId: PROJ_A, requestId: REQ_1 };
+    const breach = Effect.gen(function* () {
+      const budget = yield* BudgetTracker.BudgetTracker;
+      yield* budget.setBudgetCap({
+        ...scope,
+        scopeKind: "request",
+        scopeId: REQ_1,
+        cap: { maxCostUsd: 0.25 },
+      });
+      const result = yield* budget.recordUsage({ ...scope, costUsdDelta: 0.5 });
+      assert.strictEqual(result.breachReason, "max_cost_usd");
+      assert.isFalse((yield* budget.checkCanProceed(scope)).allowed);
+    });
+    return Effect.gen(function* () {
+      yield* runOrgPolicyMigrations();
+      yield* runFactoryPluginMigrations();
+      yield* runInterpreterMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* breach.pipe(
+        Effect.provide(BudgetTracker.layer.pipe(Layer.provide(Layer.merge(sqlite, ledger)))),
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT project_id, kind, subject, reason, request_id, delivery
+          FROM factory_operator_alerts`,
+        [
+          {
+            project_id: PROJ_A,
+            kind: "budget_breached",
+            subject: `request ${REQ_1}`,
+            reason:
+              "Budget cap reached ($0.50 of $0.25). Work in this request is held until someone raises the cap.",
+            request_id: REQ_1,
+            delivery: "no_channel",
+          },
+        ],
+      );
+      yield* sql`DELETE FROM factory_org_request_budgets`;
+      yield* breach.pipe(
+        Effect.provide(
+          BudgetTracker.layerWith({ onBudgetBreached: () => Effect.die("webhook down") }).pipe(
+            Layer.provide(Layer.merge(sqlite, ledger)),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(sqlite));
   });
 
   it.effect("enforces max_duration_ms cap and rejects negative usage deltas", () => {
