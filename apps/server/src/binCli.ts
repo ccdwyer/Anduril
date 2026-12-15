@@ -1,4 +1,4 @@
-import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
+import { APP_CLI_NAME, APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
 import { doctorCommand } from "./cli/doctor.ts";
 import { policyCommand } from "./cli/policy.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -28,6 +28,7 @@ import { projectCommand } from "./cli/project.ts";
 import { feedbackCommand } from "./cli/feedback.ts";
 import { threadCommand } from "./cli/thread.ts";
 import { workflowCommand } from "./cli/workflow.ts";
+import { factoryCommand } from "./cli/factory.ts";
 import { runDefaultServerCommand, serveCommand, startCommand } from "./cli/server.ts";
 import { updateCommand } from "./cli/update.ts";
 import {
@@ -82,7 +83,7 @@ const connectUnavailableCommand = Command.make("connect", {
 export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
   Command.make(APP_CLI_NAME, { ...sharedServerCommandFlags }).pipe(
     Command.withDescription(
-      "Run Anduril in this terminal and open it in your browser. To use it from your other devices, run `t3 up`.",
+      `Run ${APP_DISPLAY_NAME} in this terminal and open it in your browser. To use it from your other devices, run \`${APP_CLI_NAME} up\`.`,
     ),
     Command.withHandler(runDefaultServerCommand),
     Command.withSubcommands([
@@ -105,6 +106,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       threadCommand,
       feedbackCommand,
       workflowCommand,
+      factoryCommand,
       upCommand,
       statusCommand,
       serviceCommand,
