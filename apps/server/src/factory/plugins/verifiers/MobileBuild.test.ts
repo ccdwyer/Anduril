@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Reads captured build output fixtures from disk.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -12,6 +13,7 @@ import {
   fileOutsideCheckout,
   makeBuildLog,
   ANDROID_DEBUG_BUNDLE_INIT_SCRIPT,
+  IOS_DEBUG_BUNDLE_ENV,
   parseMobileBuildCommand,
   pinsNodeVersion,
   setViteNodeMode,
@@ -234,7 +236,7 @@ it("builds an Expo app for the simulator and the emulator from its generated nat
     "/tmp/home/bundle.gradle",
   ]);
   assert.include(ANDROID_DEBUG_BUNDLE_INIT_SCRIPT, "debuggableVariants.set([])");
-  assert.include(xcodebuild, "RCT_METRO_PORT=1");
+  assert.notInclude(xcodebuild.join(" "), "RCT_METRO_PORT");
   assert.strictEqual(
     expoRecipeCommands.appPath("FixtureApp", "Release"),
     "ios/build/Build/Products/Release-iphonesimulator/FixtureApp.app",
@@ -243,6 +245,41 @@ it("builds an Expo app for the simulator and the emulator from its generated nat
     expoRecipeCommands.apkPath("Debug"),
     "android/app/build/outputs/apk/debug/app-debug.apk",
   );
+});
+
+it("makes an iOS Debug app bundle its JavaScript without dev tools and look for Metro on a closed port", () => {
+  const base = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ios-debug-env-"));
+  try {
+    const envFile = NodePath.join(base, ".xcode.env.local");
+    NodeFS.writeFileSync(envFile, `export NODE_BINARY=/usr/bin/node\n${IOS_DEBUG_BUNDLE_ENV}`);
+    const sourced = (wrapper: string) =>
+      NodeChildProcess.execFileSync(
+        "bash",
+        [
+          "-c",
+          `export SKIP_BUNDLING=1; source "$0"; source "$0"; echo "skip=$SKIP_BUNDLING force=$FORCE_BUNDLING args=$EXTRA_PACKAGER_ARGS"`,
+          envFile,
+        ],
+        {
+          encoding: "utf8",
+          env: {
+            PATH: process.env.PATH,
+            WRAPPER_EXTENSION: wrapper,
+            CONFIGURATION_BUILD_DIR: NodePath.join(base, wrapper),
+            UNLOCALIZED_RESOURCES_FOLDER_PATH: "Fixture.app",
+          },
+        },
+      ).trim();
+    assert.strictEqual(sourced("app"), "skip= force=1 args= --dev false");
+    assert.strictEqual(
+      NodeFS.readFileSync(NodePath.join(base, "app", "Fixture.app", "ip.txt"), "utf8"),
+      "127.0.0.1:1",
+    );
+    sourced("framework");
+    assert.isFalse(NodeFS.existsSync(NodePath.join(base, "framework")));
+  } finally {
+    NodeFS.rmSync(base, { recursive: true, force: true });
+  }
 });
 
 it("uses the machine's Node for a build unless the app pins a version", async () => {
