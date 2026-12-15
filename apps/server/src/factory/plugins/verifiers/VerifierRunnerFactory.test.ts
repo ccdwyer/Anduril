@@ -2635,7 +2635,10 @@ it.effect(
       repo.git("commit", "-qm", "proxy");
       const proxied = refusal(yield* build(registry, token));
       assert.strictEqual(proxied?.cause, "registry_auth");
-      assert.include(proxied?.detail ?? "", ".npmrc sets https-proxy");
+      assert.include(
+        proxied?.detail ?? "",
+        ".npmrc has a line other than the preset's own registry",
+      );
     }).pipe(Effect.scoped),
 );
 
