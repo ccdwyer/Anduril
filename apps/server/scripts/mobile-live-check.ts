@@ -25,12 +25,7 @@ import {
   makeFakeB2Layer,
   makeFakeVerdictPort,
 } from "../src/factory/verification/fakes/FakeVerificationPorts.ts";
-import {
-  expectedFor,
-  SCENARIOS,
-  type Platform,
-  type Scenario,
-} from "./mobile-live-check/scenarios.ts";
+import { SCENARIOS, type Platform, type Scenario } from "./mobile-live-check/scenarios.ts";
 
 const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const REPO_ROOT = NodePath.resolve(HERE, "../../..");
@@ -615,7 +610,7 @@ const runScenario = async (
     const observation = output?.observations.find(
       (candidate) => candidate.criterionId === runInput.criteria[index]?.criterionId,
     );
-    const expected = expectedFor(check, platform);
+    const { expected } = check;
     const actual = observation?.verdict ?? "error";
     return {
       platform,

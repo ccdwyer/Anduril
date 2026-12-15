@@ -376,14 +376,14 @@ Capabilities: `ios.simulator`, `evidence.write`. This plugin builds a local simu
 
 Capabilities: `android.emulator`, `evidence.write`. The plugin checks an APK digest (`android-apk-build:<24 hex chars>`), installs on the preset's emulator serial, and reads the UI with `adb` (`dumpsys`, `screencap`, UIAutomator, `KEYCODE_BACK`). The preset must name `emulatorSerial` or `deviceId`. There is no default device.
 
-The preset may say `emulatorDriver: "agent_device"`. The adb driver then refuses the session, because that driver cannot read the screen yet, and tells you to use `adb`. `agent-device` `0.21.41` is a `scripts` dependency and is named in the team BOM. It is not a working Android screen reader in `AndroidEmulatorDriver`. Guide: [docs/factory/e/platforms/android-verifier.md](docs/factory/e/platforms/android-verifier.md). That guide's external gate for a real booted emulator is still `PENDING_EXTERNAL`.
+The preset may say `emulatorDriver: "agent_device"`. That driver cannot read the screen yet, so a run with it blocks without checking anything; use `adb`. `agent-device` `0.21.41` is a `scripts` dependency and is named in the team BOM. It is not a working Android screen reader in `AndroidEmulatorDriver`. Guide: [docs/factory/e/platforms/android-verifier.md](docs/factory/e/platforms/android-verifier.md). That guide's external gate for a real booted emulator is still `PENDING_EXTERNAL`.
 
 ### Devices for mobile verification
 
 The iOS and Android verifiers each need a simulator or emulator that is used for nothing else. Do not open it in T3 Code's Device panel, and do not use it for your own work:
 
 - Before it checks anything, the verifier resets the app (`resetMode`: reinstall it, clear its data, or erase the whole simulator) and launches it at the screen under test. On a shared device that wipes what a person was doing, and their taps can change the screen while the verifier reads it.
-- On Android, the Device panel's snapshot helper keeps a UI Automator session open after it has driven the emulator. Android allows only one, so while it lives every screen read the verifier makes is killed and the run blocks because the screen could not be read. Stopping `com.callstack.agentdevice.snapshothelper` frees it until the panel's next action.
+- On Android, the Device panel's snapshot helper keeps a UI Automator session open after it has driven the emulator. Android allows only one, so the verifier could not read the screen. When it finds the helper running, the run blocks and says to close the panel or give the verifier its own emulator; the verifier never stops the helper itself.
 
 Create a device for verification, for example `xcrun simctl create anduril-verify "iPhone 17 Pro"` or a new AVD, and put it in the preset: its UDID and `simulatorDeviceName`, or its serial and `emulatorAvdName`. With the name set, the verifier first checks that the device is that one and touches nothing otherwise. The [mobile live check](apps/server/scripts/mobile-live-check/README.md) works this way: it creates its own devices and deletes them when it ends.
 

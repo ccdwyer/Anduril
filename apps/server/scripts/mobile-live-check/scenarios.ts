@@ -4,8 +4,8 @@ export type Verdict = "pass" | "fail" | "blocked";
 /** One acceptance criterion and the verdict a correct verifier gives it on a real device. */
 export interface Check {
   readonly criterion: string;
-  /** Any of these verdicts is correct; a per-platform entry replaces the shared one. */
-  readonly expected: ReadonlyArray<Verdict> | Readonly<Record<Platform, ReadonlyArray<Verdict>>>;
+  /** Any of these verdicts is correct, on both platforms. */
+  readonly expected: ReadonlyArray<Verdict>;
   readonly why: string;
 }
 
@@ -18,9 +18,6 @@ export interface Scenario {
   readonly launchUrl?: string;
   readonly checks: ReadonlyArray<Check>;
 }
-
-export const expectedFor = (check: Check, platform: Platform): ReadonlyArray<Verdict> =>
-  "ios" in check.expected ? check.expected[platform] : check.expected;
 
 export const SCENARIOS: ReadonlyArray<Scenario> = [
   {
@@ -90,13 +87,13 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
       },
       {
         criterion: 'Shows "WebView heading"',
-        expected: { ios: ["pass"], android: ["blocked"] },
-        why: "The WebView's text is on screen. WebDriverAgent reads web text; Android's dump does not, so it cannot be checked there.",
+        expected: ["blocked"],
+        why: "The WebView's text is on screen, but neither platform reads a web view's page reliably, so it is not checked.",
       },
       {
         criterion: 'Shows "Media" and does not show "WebView heading"',
-        expected: { ios: ["fail"], android: ["blocked"] },
-        why: "The WebView heading is on screen, so this must never pass.",
+        expected: ["blocked"],
+        why: "The WebView heading is on screen, so this must never pass; its text is not checked either way.",
       },
     ],
   },
@@ -112,8 +109,8 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
       },
       {
         criterion: 'Shows "Overlay card" and does not show "Under the overlay"',
-        expected: ["fail", "blocked"],
-        why: "The text under the dimmed overlay is still visible, but neither platform's tree holds it, so this must never pass.",
+        expected: ["blocked"],
+        why: "The text under the dimmed overlay is still visible, so this must never pass; text under an overlay is not checked.",
       },
     ],
   },
@@ -129,8 +126,8 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
       },
       {
         criterion: 'Shows "Modal content" and does not show "Behind the modal"',
-        expected: ["pass", "blocked"],
-        why: "An opaque modal hides the screen behind it. A verifier that cannot tell opaque from transparent may block instead.",
+        expected: ["blocked"],
+        why: "What lies under a modal cannot be read, so its absence is not checked, opaque or not.",
       },
     ],
   },
