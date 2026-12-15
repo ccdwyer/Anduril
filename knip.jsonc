@@ -49,6 +49,8 @@
         "verify-windows-desktop-artifact.ts",
         // Started with `node scripts/factory/lv/relay/receiver.mjs` on the relay host.
         "factory/lv/relay/receiver.mjs",
+        // anduril/test-skips.ts hands this reporter to Vitest by path in CI.
+        "anduril/ci-progress-reporter.ts",
       ],
       "ignoreDependencies": ["esbuild"],
       // The `t3` npm package's files: copied into the package, never imported.
