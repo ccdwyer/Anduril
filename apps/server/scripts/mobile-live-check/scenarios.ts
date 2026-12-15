@@ -87,13 +87,13 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
       },
       {
         criterion: 'Shows "WebView heading"',
-        expected: ["blocked"],
-        why: "The WebView's text is on screen, but neither platform reads a web view's page reliably, so it is not checked.",
+        expected: ["pass", "blocked"],
+        why: "The WebView's text is on screen. Android's dump reads a web view's text and judges it; iOS reports it as not checked. It must never fail.",
       },
       {
         criterion: 'Shows "Media" and does not show "WebView heading"',
-        expected: ["blocked"],
-        why: "The WebView heading is on screen, so this must never pass; its text is not checked either way.",
+        expected: ["fail", "blocked"],
+        why: "The WebView heading is on screen, so this must never pass: Android fails it, iOS reports it as not checked.",
       },
     ],
   },
