@@ -2,7 +2,7 @@
 
 Use this page to set up a Factory project on a new machine without opening the Board. Every `anduril factory` command uses the same repository binding, verifier presets and recommended workflow as **Board → Project setup**, so the Board shows the result.
 
-The commands talk to the Anduril server that is running on the same machine. They sign in as the machine's owner, so run them as the user that runs Anduril. Agents can run them too.
+The commands talk to the Anduril server that is running on the same machine. They sign in as the machine's owner, so run them in your own terminal, as the user that runs Anduril. Agents cannot use them. Setup decides which checks judge an agent's work, so the server refuses setup changes from any agent, including Factory builders and verifiers, and the commands refuse to run in an agent's shell. Every change is recorded in the Factory audit log.
 
 ## 1. Start the server with Factory on
 
@@ -92,6 +92,7 @@ anduril factory verify --ref main --criteria criteria.txt --wait
 - **Factory is off on this server**: restart the server with `ANDURIL_FACTORY=1`.
 - **No running Anduril server uses …**: start the server as in step 1. If it uses a different data folder, pass that folder with `--base-dir`.
 - **This server has no ios verifier**: turn on that platform's switch and restart the server.
-- **Changing projects or environment settings needs … a full-access client**: the commands sign in with full access, so this means the server refused that session. Run the command as the user that runs the server.
+- **… cannot run inside an agent's shell**: run the command in your own terminal.
+- **Only the anduril CLI, run by the machine's owner, can change Factory setup**: the server refused the session. Run the command as the user that runs the server, with a version of `anduril` that matches it.
 
 Setting up from the terminal does not make anyone the project's owner on the Board. To use the Board and Team, claim ownership as described in [Set up a Factory team](team-setup.md#first-owner-on-a-new-server).

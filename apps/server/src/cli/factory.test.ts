@@ -112,7 +112,11 @@ const serving =
 const runCli = (
   args: (baseDir: string) => ReadonlyArray<string>,
   call: McpToolSession["call"],
-  options: { readonly stdin?: string; readonly poll?: boolean } = {},
+  options: {
+    readonly stdin?: string;
+    readonly poll?: boolean;
+    readonly env?: Record<string, string>;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -166,7 +170,7 @@ const runCli = (
     };
   }).pipe(
     Effect.scoped,
-    Effect.provideService(HostProcess.Environment, {}),
+    Effect.provideService(HostProcess.Environment, options.env ?? {}),
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
@@ -444,5 +448,18 @@ it.effect("a setup command on a server with Factory off says how to turn it on",
       errors.join("\n"),
       "Factory is off on this server. Start it with ANDURIL_FACTORY=1",
     );
+  }),
+);
+
+it.effect("a setup command refuses to run inside an agent's shell", () =>
+  Effect.gen(function* () {
+    const { error, calls, errors } = yield* runCli(
+      () => ["verifier", "add", "--project", PROJECT_ID, "--preset", "-"],
+      servingSetup(setupState(), "unused"),
+      { stdin: JSON.stringify(WEB_PRESET), env: { T3CODE_THREAD_ID: "thread-builder" } },
+    );
+    assert.strictEqual(error?._tag, "ThreadUsageError");
+    assert.deepStrictEqual(calls, []);
+    assert.include(errors.join("\n"), "cannot run inside an agent's shell");
   }),
 );

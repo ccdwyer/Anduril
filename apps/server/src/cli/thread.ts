@@ -268,6 +268,8 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     readonly baseDir: Option.Option<string>;
     readonly json: boolean;
     readonly clientLabel?: string;
+    /** Marks the session as the owner at this terminal, for tools no agent may call. */
+    readonly localOperator?: boolean;
   },
   run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
 ) {
@@ -288,6 +290,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
         // the project's default mode, never at this ceiling by default.
         access: "full-access",
         peerLink: false,
+        ...(flags.localOperator ? { localOperator: true } : {}),
         client: { deviceType: "bot" },
       }),
       (session) =>

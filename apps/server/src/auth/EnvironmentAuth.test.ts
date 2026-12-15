@@ -421,6 +421,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
     );
 
+    it.effect(
+      "marks only the session the CLI asks for as the local operator, never a peer link",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const marked = (input: {
+            readonly localOperator?: boolean;
+            readonly peerLink: boolean;
+          }) =>
+            serverAuth
+              .issueMcpClientSession({
+                label: "anduril factory status",
+                access: "full-access",
+                client: requestMetadata,
+                ...input,
+              })
+              .pipe(
+                Effect.flatMap((session) =>
+                  serverAuth.authenticateMcpClient(makeBearerRequest(session.token)),
+                ),
+                Effect.map((client) => client.localOperator),
+              );
+          expect(yield* marked({ localOperator: true, peerLink: false })).toBe(true);
+          expect(yield* marked({ peerLink: false })).toBe(false);
+          expect(yield* marked({ localOperator: true, peerLink: true })).toBe(false);
+        }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
     it.effect("renews a peer link's session while it is used, and no other MCP client's", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;

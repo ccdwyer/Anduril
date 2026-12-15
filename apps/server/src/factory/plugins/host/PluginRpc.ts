@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- SHA-256 of a verifier settings change for the audit log.
+// oxlint-disable effecttsgo/node-builtin-import -- SHA-256 of a settings change for the audit log.
 import * as NodeCrypto from "node:crypto";
 import {
   AuthOrchestrationReadScope,
@@ -148,13 +148,19 @@ const make = Effect.gen(function* () {
   ) {
     const projectRoles = yield* resolveProjectRoles();
     const owner = yield* FactoryOwnerCaller.current;
-    if (owner)
+    if (owner) {
+      if (owner.grant !== "bind_repository" && owner.grant !== "set_verifier")
+        return yield* new FactoryPluginError({
+          reason: "not_permitted",
+          message: "Factory setup from the terminal cannot change this connection.",
+        });
       return {
         actorId: owner.actorId,
-        globalOperator: true,
+        globalOperator: false,
         projectOwner: true,
         hasProjectRoles: Option.isSome(projectRoles),
       };
+    }
     if (Option.isSome(projectRoles)) {
       if (identity.actorOf(session) === null) {
         return yield* new FactoryPluginError({
@@ -238,7 +244,7 @@ const make = Effect.gen(function* () {
           return {
             actorId: owner.actorId,
             displayName: owner.actorId,
-            globalOperator: true,
+            globalOperator: false,
             rolesByProject: input.projectId ? { [input.projectId]: ["owner" as const] } : {},
           };
         if (Option.isNone(projectRoles)) return null;
@@ -298,7 +304,6 @@ const make = Effect.gen(function* () {
       let bindings: ReadonlyArray<PluginProjectBinding> = allBindings;
       if (
         Option.isSome(projectRoles) &&
-        !owner &&
         principalActorId !== null &&
         input.projectId === undefined
       ) {
@@ -408,13 +413,13 @@ const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.tapError((cause) =>
-          Effect.logWarning("Failed to record the verifier settings change", { cause }),
+          Effect.logWarning("Failed to record the settings change", { cause }),
         ),
         Effect.mapError(
           () =>
             new FactoryPluginError({
               reason: "store",
-              message: "Cannot record the verifier settings change.",
+              message: "Cannot record the settings change.",
             }),
         ),
       );
@@ -424,6 +429,17 @@ const make = Effect.gen(function* () {
     "PluginRpc.bindPluginProject",
   )(function* (input, session) {
     const auth = yield* requireOperator(session, input.projectId);
+    const owner = yield* FactoryOwnerCaller.current;
+    if (
+      owner &&
+      !(owner.grant === "bind_repository"
+        ? input.pluginName === FACTORY_REPOSITORY_PLUGIN
+        : yield* isVerifierPlugin(input.pluginName))
+    )
+      return yield* new FactoryPluginError({
+        reason: "not_permitted",
+        message: `Factory setup from the terminal cannot change ${input.pluginName} this way.`,
+      });
     if (input.pluginName === FACTORY_REPOSITORY_PLUGIN) {
       if (!auth.projectOwner || Option.isNone(sqlOpt))
         return yield* new FactoryPluginError({
@@ -525,7 +541,8 @@ const make = Effect.gen(function* () {
           ...(input.secretBindings === undefined ? {} : { secretBindings: input.secretBindings }),
         })
         .pipe(Effect.mapError(mapPluginError));
-      if (isVerifier) yield* auditVerifierChange(auth.actorId, current, binding);
+      if (isVerifier || input.pluginName === FACTORY_REPOSITORY_PLUGIN)
+        yield* auditVerifierChange(auth.actorId, current, binding);
       if (isNotification && Option.isSome(sqlOpt))
         yield* recordPolicy(sqlOpt.value, binding, auth.actorId).pipe(
           Effect.catchTags({
@@ -558,6 +575,11 @@ const make = Effect.gen(function* () {
   const setPluginEnabled: PluginRpc["Service"]["setPluginEnabled"] = Effect.fn(
     "PluginRpc.setPluginEnabled",
   )(function* (input, session) {
+    if (yield* FactoryOwnerCaller.current)
+      return yield* new FactoryPluginError({
+        reason: "not_permitted",
+        message: "Factory setup from the terminal saves a whole preset instead.",
+      });
     const auth = yield* requireOperator(session, input.projectId);
     if (input.pluginName === FACTORY_REPOSITORY_PLUGIN)
       return yield* new FactoryPluginError({

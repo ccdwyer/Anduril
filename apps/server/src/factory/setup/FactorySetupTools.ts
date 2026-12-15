@@ -1,7 +1,8 @@
 /**
  * The MCP tool `anduril factory` uses to set up a Factory project from a terminal: the same
  * repository binding, verifier presets and recommended workflow as the Board's project setup,
- * through the same RPC gateways. Advertised only while Factory is on.
+ * through the same RPC gateways. Advertised only while Factory is on. Only a session the CLI
+ * issued on this machine may call it: an agent turn must not change the checks that judge it.
  */
 import {
   createIntakeWorkflow,
@@ -30,7 +31,7 @@ import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { DRpcGateway } from "../authoring/AuthoringGateways.ts";
 import { canonicalDefinitionSha256 } from "../authoring/registry/CanonicalSerializer.ts";
-import { FactoryOwnerCaller } from "../roles/FactoryOwnerCaller.ts";
+import { FactoryOwnerCaller, type FactorySetupGrant } from "../roles/FactoryOwnerCaller.ts";
 import { B2RpcGateway } from "../verification/VerificationGateways.ts";
 
 const FactorySetupTool = Tool.make("factory_setup", {
@@ -83,7 +84,19 @@ const NO_SESSION = { subject: MCP_CLIENT_SUBJECT, scopes: [] };
 
 const verifierPluginName = (platform: VerifierPlatform) => `factory.verifier.${platform}`;
 
-const readState = Effect.fn("FactorySetupTools.readState")(function* (
+/** Runs `effect` with only `grant`, replacing whatever grant the caller held. */
+const withGrant = Effect.fn("FactorySetupTools.withGrant")(function* <A, E, R>(
+  grant: FactorySetupGrant,
+  effect: Effect.Effect<A, E, R>,
+) {
+  const { actorId } = yield* FactoryOwnerCaller;
+  return yield* effect.pipe(Effect.provideService(FactoryOwnerCaller, { actorId, grant }));
+});
+
+const readState = (projectId: ProjectId, change: string | null) =>
+  withGrant("read_setup", readStateWithGrant(projectId, change));
+
+const readStateWithGrant = Effect.fn("FactorySetupTools.readState")(function* (
   projectId: ProjectId,
   change: string | null,
 ) {
@@ -259,14 +272,29 @@ const publishWorkflow = Effect.fn("FactorySetupTools.publishWorkflow")(function*
   );
 });
 
-/** Who asked, for the records setup writes: an agent's thread or an outside client's label. */
-const requester = McpInvocationContext.McpInvocationContext.pipe(
-  Effect.map((scope) =>
-    SteeringAuthorId.make(
-      scope.thread !== undefined
-        ? `agent:${scope.thread.threadId}`
-        : `mcp-client:${scope.client?.label ?? "unknown"}`,
-    ),
+const GRANTS: Record<Params["action"], FactorySetupGrant> = {
+  status: "read_setup",
+  bind_repository: "bind_repository",
+  set_verifier: "set_verifier",
+  publish_workflow: "publish_recommended_workflow",
+};
+
+/**
+ * The owner at a terminal: a session the `anduril` CLI issued on this machine, which no sign-in
+ * flow can grant. Every agent turn, a Factory builder's or verifier's included, is refused,
+ * whatever its runtime mode, as is every other client.
+ */
+const localOperator = McpInvocationContext.McpInvocationContext.pipe(
+  Effect.flatMap((scope) =>
+    scope.thread === undefined && scope.client?.localOperator === true && !scope.client.linked
+      ? Effect.succeed(SteeringAuthorId.make(`operator:${scope.client.label}`))
+      : Effect.fail(
+          new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message:
+              "Only the anduril CLI, run by the machine's owner, can change Factory setup. Agents and other clients cannot; use the Board instead.",
+          }),
+        ),
   ),
 );
 
@@ -274,7 +302,7 @@ export const handlers = McpToolAccess.toLayer(FactorySetupToolkit, {
   // Setup decides which commands verifiers run on this machine, as the owner's work does.
   factory_setup: McpToolAccess.writesOwnerWork("change Factory setup", (input) =>
     Effect.gen(function* () {
-      const actorId = yield* requester;
+      const actorId = yield* localOperator;
       const run = Effect.gen(function* () {
         switch (input.action) {
           case "status":
@@ -287,7 +315,9 @@ export const handlers = McpToolAccess.toLayer(FactorySetupToolkit, {
             return yield* publishWorkflow(input, actorId);
         }
       });
-      return yield* run.pipe(Effect.provideService(FactoryOwnerCaller, { actorId }));
+      return yield* run.pipe(
+        Effect.provideService(FactoryOwnerCaller, { actorId, grant: GRANTS[input.action] }),
+      );
     }),
   ),
 });

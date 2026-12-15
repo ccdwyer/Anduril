@@ -9,6 +9,9 @@ import {
   EnvironmentId,
   type FactorySetupState,
   ProjectId,
+  ProviderInstanceId,
+  SteeringAuthorId,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -23,6 +26,7 @@ import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
 import * as AuthoringAccessGuard from "../authoring/acl/AuthoringAccessGuard.ts";
+import { AuthoringAclPort } from "../authoring/acl/AuthoringAclPort.ts";
 import { layer as authoringRpcLayer } from "../authoring/acl/AuthoringRpc.ts";
 import { DRpcGateway } from "../authoring/AuthoringGateways.ts";
 import { layerWith as draftStoreLayerWith } from "../authoring/drafts/DraftStore.ts";
@@ -42,6 +46,10 @@ import { runFactoryPluginMigrations } from "../plugins/host/PluginMigrations.ts"
 import * as PluginRegistry from "../plugins/host/PluginRegistry.ts";
 import * as PluginRpc from "../plugins/host/PluginRpc.ts";
 import { WEB_VERIFIER_MANIFEST } from "../plugins/verifiers/web/manifest.ts";
+import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
+import * as AuditLogStore from "../ops/audit/AuditLogStore.ts";
+import { runComplianceMigrations } from "../ops/audit/ComplianceMigrations.ts";
+import { FactoryOwnerCaller, type FactorySetupGrant } from "../roles/FactoryOwnerCaller.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import { B2RpcGateway } from "../verification/VerificationGateways.ts";
@@ -53,7 +61,9 @@ const fullAccess = {
   label: "anduril factory",
   access: "full-access",
 } as const;
-const supervised = { sessionId: "session-2", label: "Bot", access: "approval-required" } as const;
+type Caller = Pick<McpInvocationContext.McpInvocationScope, "thread" | "client">;
+const operator: Caller = { thread: undefined, client: { ...fullAccess, localOperator: true } };
+const OPERATOR_ACTOR = "operator:anduril factory";
 
 const PRESET: Record<string, Schema.Json> = {
   schemaVersion: 1,
@@ -88,7 +98,7 @@ const makeCheckout = () => {
   return { root, repo };
 };
 
-const makeLayer = (repo: string, client: McpInvocationContext.McpInvocationScope["client"]) => {
+const makeLayer = (repo: string, caller: Caller) => {
   const roles = makeFakeProjectRoleStore();
   let clock = 1_700_000_000_000;
   const now = () => (clock += 1_000);
@@ -103,6 +113,7 @@ const makeLayer = (repo: string, client: McpInvocationContext.McpInvocationScope
         Effect.gen(function* () {
           yield* runFactoryPluginMigrations();
           yield* runAuthoringMigrations();
+          yield* runComplianceMigrations();
           const db = yield* SqlClient.SqlClient;
           yield* db`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, workspace_root TEXT, deleted_at TEXT)`;
           yield* db`INSERT INTO projection_projects VALUES (${PROJECT}, ${repo}, NULL)`;
@@ -145,8 +156,7 @@ const makeLayer = (repo: string, client: McpInvocationContext.McpInvocationScope
         Layer.succeed(McpInvocationContext.McpInvocationContext, {
           environmentId: EnvironmentId.make("environment:setup"),
           requestNamespace: "client:setup",
-          thread: undefined,
-          client,
+          ...caller,
           capabilities: new Set(["orchestration" as const]),
           issuedAt: 0,
         }),
@@ -155,6 +165,7 @@ const makeLayer = (repo: string, client: McpInvocationContext.McpInvocationScope
       ),
     ),
     Layer.provideMerge(plugins),
+    Layer.provideMerge(AuditLogStore.layer),
     Layer.provideMerge(rolesLayer),
     Layer.provideMerge(sql),
   );
@@ -171,7 +182,7 @@ const call = (input: { readonly [key: string]: Schema.Json }) =>
   });
 
 it.live(
-  "a full-access client binds the repository, adds and updates a verifier and publishes the recommended workflow",
+  "the owner's CLI binds the repository, adds and updates a verifier and publishes the recommended workflow, each in the audit log",
   () => {
     const { root, repo } = makeCheckout();
     return Effect.gen(function* () {
@@ -219,46 +230,146 @@ it.live(
       expect(published.change).toMatch(/^Published version 1 of /);
       // Publishing again finds it already done and changes nothing.
       expect((yield* call({ action: "publish_workflow", projectId: PROJECT })).change).toBeNull();
+
+      const audit = yield* (yield* AuditLogPort).query({
+        actorId: SteeringAuthorId.make(OPERATOR_ACTOR),
+      });
+      expect(audit.map((event) => [event.category, event.entityId])).toEqual(
+        expect.arrayContaining([
+          ["command", `${PROJECT}:factory.workspace.repository`],
+          ["command", `${PROJECT}:factory.verifier.web`],
+          ["authoring", expect.any(String)],
+        ]),
+      );
+      expect(audit.find((event) => event.summary.includes("buildCommand"))?.summary).toContain(
+        '"npm run build" → "pnpm build"',
+      );
     }).pipe(
-      Effect.provide(makeLayer(repo, fullAccess)),
+      Effect.provide(makeLayer(repo, operator)),
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),
     );
   },
 );
 
-it.live(
-  "setup is refused below full access, and the RPCs refuse an MCP session on their own",
-  () => {
-    const { root, repo } = makeCheckout();
-    return Effect.gen(function* () {
-      expect(
-        yield* call({ action: "set_verifier", projectId: PROJECT, preset: PRESET }),
-      ).toMatchObject({
+const agentTurn: Caller = {
+  thread: {
+    threadId: ThreadId.make("thread-builder"),
+    providerSessionId: "provider-session",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  },
+  client: undefined,
+};
+
+const refusedCallers: ReadonlyArray<{ readonly who: string; readonly caller: Caller }> = [
+  { who: "a full-access agent turn, such as a Factory builder's", caller: agentTurn },
+  {
+    who: "a full-access client that the CLI did not issue",
+    caller: { thread: undefined, client: fullAccess },
+  },
+  {
+    who: "a supervised client",
+    caller: {
+      thread: undefined,
+      client: { sessionId: "session-2", label: "Bot", access: "approval-required" },
+    },
+  },
+];
+
+it.live.each(refusedCallers)("setup refuses $who", ({ caller }) => {
+  const { root, repo } = makeCheckout();
+  return Effect.gen(function* () {
+    for (const action of ["status", "bind_repository", "publish_workflow"] as const)
+      expect(yield* call({ action, projectId: PROJECT })).toMatchObject({
         code: "capability_denied",
       });
+    expect(
+      yield* call({ action: "set_verifier", projectId: PROJECT, preset: PRESET }),
+    ).toMatchObject({ code: "capability_denied" });
+    expect((yield* call({ action: "status", projectId: PROJECT })).verifiers).toBeUndefined();
+  }).pipe(
+    Effect.provide(makeLayer(repo, caller)),
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),
+  );
+});
+
+it.live(
+  "each setup grant reaches only its own change, and none removes gates or edits templates",
+  () => {
+    const { root, repo } = makeCheckout();
+    const as = (grant: FactorySetupGrant) =>
+      Effect.provideService(FactoryOwnerCaller, {
+        actorId: SteeringAuthorId.make(OPERATOR_ACTOR),
+        grant,
+      });
+    return Effect.gen(function* () {
       const rpc = yield* PluginRpc.PluginRpc;
-      const refused = yield* Effect.flip(
-        rpc.bindPluginProject(
-          {
-            projectId: PROJECT,
-            pluginName: TrimmedNonEmptyString.make("factory.verifier.web"),
-            expectedUpdatedAtMs: null,
-            config: PRESET,
-          },
-          { subject: MCP_CLIENT_SUBJECT, scopes: [] },
-        ),
+      const acl = yield* AuthoringAclPort;
+      const session = { subject: MCP_CLIENT_SUBJECT, scopes: [] };
+      const bind = (pluginName: string) =>
+        Effect.flip(
+          rpc.bindPluginProject(
+            {
+              projectId: PROJECT,
+              pluginName: TrimmedNonEmptyString.make(pluginName),
+              expectedUpdatedAtMs: null,
+              config: PRESET,
+            },
+            session,
+          ),
+        );
+      const reasons = [
+        yield* bind("factory.workspace.repository").pipe(as("set_verifier")),
+        yield* bind("factory.verifier.web").pipe(as("bind_repository")),
+        yield* bind("factory.verifier.web").pipe(as("read_setup")),
+        yield* bind("factory.verifier.web").pipe(as("publish_recommended_workflow")),
+        yield* Effect.flip(
+          rpc.setPluginEnabled(
+            {
+              projectId: PROJECT,
+              pluginName: TrimmedNonEmptyString.make("factory.verifier.web"),
+              enabled: false,
+            },
+            session,
+          ),
+        ).pipe(as("set_verifier")),
+      ].map((error) => error.reason);
+      expect(reasons).toEqual(Array(5).fill("not_permitted"));
+
+      const publisher = yield* acl
+        .getCallerEditorAccess(session, PROJECT)
+        .pipe(as("publish_recommended_workflow"));
+      expect(publisher).toMatchObject({
+        canPublishWorkflow: true,
+        canRemoveApprovalGate: false,
+        canEditPromptTemplates: false,
+      });
+      for (const grant of [
+        "read_setup",
+        "bind_repository",
+        "set_verifier",
+        "publish_recommended_workflow",
+      ] as const) {
+        const gate = yield* Effect.flip(acl.assertCanRemoveApprovalGate(session, PROJECT)).pipe(
+          as(grant),
+        );
+        expect(gate.reason).toBe("approval_gate_removal_forbidden");
+        const templates = yield* Effect.flip(acl.assertCanEditTemplates(session, PROJECT)).pipe(
+          as(grant),
+        );
+        expect(templates.reason).toBe("authoring_forbidden");
+      }
+      const publish = yield* Effect.flip(acl.assertCanPublish(session, PROJECT)).pipe(
+        as("set_verifier"),
       );
-      expect(refused.reason).toBe("not_permitted");
+      expect(publish.reason).toBe("authoring_forbidden");
+
+      // Without the tool's grant, an MCP session alone reaches neither RPC.
+      expect((yield* bind("factory.verifier.web")).reason).toBe("not_permitted");
       const authoring = yield* DRpcGateway;
-      const denied = yield* Effect.flip(
-        authoring.listDefinitions(
-          { projectId: PROJECT },
-          { subject: MCP_CLIENT_SUBJECT, scopes: [] },
-        ),
-      );
+      const denied = yield* Effect.flip(authoring.listDefinitions({ projectId: PROJECT }, session));
       expect(denied.reason).toBe("authoring_forbidden");
     }).pipe(
-      Effect.provide(makeLayer(repo, supervised)),
+      Effect.provide(makeLayer(repo, operator)),
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),
     );
   },
