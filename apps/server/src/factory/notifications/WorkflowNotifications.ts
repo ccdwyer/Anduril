@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { readControlMode } from "../steering/FactoryDrainControl.ts";
 
@@ -95,7 +96,9 @@ const isActorId = Schema.is(SteeringAuthorId);
 const parseTargets = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(Schema.Unknown)),
 );
-const targetsFor = Effect.fn("WorkflowNotifications.targetsFor")(function* (projectId?: string) {
+export const targetsFor = Effect.fn("WorkflowNotifications.targetsFor")(function* (
+  projectId?: string,
+) {
   const raw = yield* Config.String("T3CODE_FACTORY_NOTIFICATION_TARGETS_JSON").pipe(
     Effect.orElseSucceed(() => "[]"),
   );
@@ -246,6 +249,42 @@ interface Delivery {
   attempted_ms: number | null;
 }
 
+const alertTitle: Record<string, string> = {
+  budget_breached: "Budget cap reached",
+  verify_blocked: "Verification blocked",
+};
+
+// The server knows no public origin, so the link is a path on the operator's own Anduril host.
+const readAlert = Effect.fn("WorkflowNotifications.readAlert")(function* (
+  sql: SqlClient.SqlClient,
+  seq: number,
+) {
+  const [row] = yield* sql<{
+    kind: string;
+    subject: string;
+    reason: string;
+    project_id: string;
+    request_id: string | null;
+    repeated: number;
+  }>`SELECT kind,subject,reason,project_id,request_id,repeated FROM factory_operator_alerts WHERE seq=${seq}`;
+  if (!row) return undefined;
+  const environment = yield* Effect.serviceOption(ServerEnvironment);
+  const env = Option.isSome(environment) ? yield* environment.value.getEnvironmentId : null;
+  const search = new URLSearchParams({
+    ...(env ? { env } : {}),
+    factoryProject: row.project_id,
+    ...(row.request_id ? { section: "run", request: row.request_id } : {}),
+  });
+  return {
+    kind: row.kind,
+    subject: row.subject,
+    reason: row.reason,
+    requestId: row.request_id,
+    repeated: row.repeated === 1,
+    link: `/workflows?${search}`,
+  };
+});
+
 type Post = (
   url: string,
   body: string,
@@ -349,6 +388,12 @@ export const dispatchNext = Effect.fn("WorkflowNotifications.dispatchNext")(func
       );
       if (!event.enabled || access._tag === "Failure" || !access.success || !target) {
         yield* sql`UPDATE factory_notification_events SET state='held' WHERE seq=${event.seq}`;
+        yield* Effect.logWarning("Factory notification held: destination or access changed", {
+          seq: event.seq,
+          projectId: event.project_id,
+          event: event.event,
+          target: event.target,
+        });
         return;
       }
       yield* sql`UPDATE factory_notification_events SET state='sending',attempted_ms=${now} WHERE seq=${event.seq}`;
@@ -358,13 +403,20 @@ export const dispatchNext = Effect.fn("WorkflowNotifications.dispatchNext")(func
   if (!next) return;
   const { event, target } = next;
   const key = "factory-" + event.seq + "-" + event.checkpoint + "-" + event.run_id;
+  const alert = event.checkpoint < 0 ? yield* readAlert(sql, -event.checkpoint) : undefined;
   const body =
     target.format === "slack"
       ? {
-          text: `Factory · ${event.event} · ${event.workflow_id} · ${event.run_id}`.replace(
-            /[<>&]/g,
-            "",
-          ),
+          text: (alert
+            ? [
+                `Factory · ${alertTitle[alert.kind] ?? alert.kind}${alert.repeated ? " (repeated)" : ""}`,
+                event.project_id,
+                alert.kind === "verify_blocked" ? `candidate ${alert.subject}` : alert.subject,
+                alert.reason,
+                alert.link,
+              ].join(" · ")
+            : `Factory · ${event.event} · ${event.workflow_id} · ${event.run_id}`
+          ).replace(/[<>&]/g, ""),
           mrkdwn: false,
           unfurl_links: false,
           unfurl_media: false,
@@ -376,6 +428,7 @@ export const dispatchNext = Effect.fn("WorkflowNotifications.dispatchNext")(func
           workflowId: event.workflow_id,
           runId: event.run_id,
           nodeId: event.node_id,
+          ...(alert ? { alert } : {}),
         };
   const outcome = yield* Effect.result(
     send(target.url, encodeJson(body), NodeCrypto.createHash("sha256").update(key).digest("hex")),
@@ -405,5 +458,13 @@ export const dispatchNext = Effect.fn("WorkflowNotifications.dispatchNext")(func
         ? "delivered"
         : "rejected";
   yield* sql`UPDATE factory_notification_events SET state=${state} WHERE seq=${event.seq} AND state='sending'`;
+  if (state !== "delivered")
+    yield* Effect.logWarning("Factory notification was not delivered", {
+      seq: event.seq,
+      projectId: event.project_id,
+      event: event.event,
+      target: event.target,
+      state,
+    });
   return state;
 });

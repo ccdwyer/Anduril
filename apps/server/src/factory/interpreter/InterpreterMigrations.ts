@@ -214,6 +214,20 @@ const migration0006 = Effect.gen(function* () {
   ) WITHOUT ROWID`;
 });
 
+// Budget breaches and blocked verifications have no interpreter checkpoint. Each alert row queues
+// its deliveries with checkpoint = -seq, which no real (positive) checkpoint can collide with.
+const migration0007 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE factory_operator_alerts (
+    seq INTEGER PRIMARY KEY, project_id TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL,
+    reason TEXT NOT NULL, request_id TEXT, run_id TEXT, repeated INTEGER NOT NULL DEFAULT 0,
+    delivery TEXT NOT NULL, at_ms INTEGER NOT NULL
+  )`;
+  yield* sql`CREATE INDEX factory_operator_alert_subject
+    ON factory_operator_alerts(project_id, kind, subject, reason)`;
+  yield* sql`CREATE INDEX factory_operator_alert_project ON factory_operator_alerts(project_id, seq)`;
+});
+
 const INTERPRETER_MIGRATIONS = {
   "1_InterpreterRuns": migration0001,
   "2_InterpreterExecutionState": migration0002,
@@ -221,6 +235,7 @@ const INTERPRETER_MIGRATIONS = {
   "4_WorkflowNotifications": migration0004,
   "5_NotificationAccessRetry": migration0005,
   "6_LocalActionReceipts": migration0006,
+  "7_OperatorAlerts": migration0007,
 };
 
 const loader = Migrator.fromRecord(INTERPRETER_MIGRATIONS);
