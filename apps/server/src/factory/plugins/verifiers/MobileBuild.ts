@@ -1,7 +1,9 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Finds the host's lsof once, at load, to read who holds WebDriverAgent's port.
+// oxlint-disable effecttsgo/node-builtin-import -- Finds the host's lsof once, at load, to read who holds WebDriverAgent's port; asks getconf for the Darwin temp folder.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -801,3 +803,80 @@ export const setViteNodeMode = async (vpHome: string, pinned: boolean) => {
     `${JSON.stringify({ ...current, nodeShimMode: pinned ? "managed" : "system_first" }, null, 2)}\n`,
   );
 };
+
+const SWIFTPM_LOCK_SUFFIX = "_workspace-state.json.lock";
+// SwiftPM keeps the end of a lock file's name when the whole would pass the file system's limit.
+const LOCK_NAME_LIMIT = 255;
+
+/** Whether `encoded`, a path under `dir` with each `/` written as `_`, names an existing file. */
+const resolvesUnder = async (dir: string, encoded: string): Promise<boolean> => {
+  const entries = await NodeFS.promises.readdir(dir).catch(() => []);
+  for (const entry of entries) {
+    const path = NodePath.join(dir, entry);
+    if (encoded === entry) {
+      if (
+        await NodeFS.promises.stat(path).then(
+          (stat) => stat.isFile(),
+          () => false,
+        )
+      )
+        return true;
+    } else if (
+      encoded.startsWith(`${entry}_`) &&
+      (await NodeFS.promises.stat(path).then(
+        (stat) => stat.isDirectory(),
+        () => false,
+      )) &&
+      (await resolvesUnder(path, encoded.slice(entry.length + 1)))
+    )
+      return true;
+  }
+  return false;
+};
+
+/**
+ * expo-modules-jsi's build-xcframework.sh runs xcodebuild under `env -i`, which drops TMPDIR, so
+ * SwiftPM puts its workspace-state.json lock in the Darwin user temp folder. The lock is named for
+ * the locked path with `/` as `_`, cut to its last 255 characters. Removes the locks in `tempDir`
+ * that lead back to a file under `root`.
+ */
+export const removeSwiftPmLocksUnder = async (root: string, tempDir: string) => {
+  const roots = [...new Set([root, await NodeFS.promises.realpath(root).catch(() => root)])];
+  const names = await NodeFS.promises.readdir(tempDir).catch(() => []);
+  const removed: Array<string> = [];
+  for (const name of names.filter((entry) => entry.endsWith(SWIFTPM_LOCK_SUFFIX))) {
+    const encoded = name.slice(0, -".lock".length);
+    const truncated = name.length >= LOCK_NAME_LIMIT;
+    let ours = false;
+    for (const candidate of roots) {
+      const encodedRoot = candidate.split(NodePath.sep).join("_");
+      // Untruncated, the name starts with the whole root; truncated, with some end of it.
+      for (let start = 0; !ours && start < (truncated ? encodedRoot.length : 1); start++) {
+        const prefix = `${encodedRoot.slice(start)}_`;
+        if (encoded.startsWith(prefix))
+          ours = await resolvesUnder(candidate, encoded.slice(prefix.length));
+      }
+    }
+    if (
+      ours &&
+      (await NodeFS.promises.rm(NodePath.join(tempDir, name)).then(
+        () => true,
+        () => false,
+      ))
+    )
+      removed.push(name);
+  }
+  return removed;
+};
+
+/** The per-user temp folder macOS gives a process with no TMPDIR, or null on other systems. */
+export const darwinUserTempDir = async (platform: NodeJS.Platform) =>
+  platform !== "darwin"
+    ? null
+    : NodeUtil.promisify(NodeChildProcess.execFile)("getconf", ["DARWIN_USER_TEMP_DIR"], {
+        encoding: "utf8",
+        timeout: 5_000,
+      }).then(
+        ({ stdout }) => stdout.trim() || null,
+        () => null,
+      );

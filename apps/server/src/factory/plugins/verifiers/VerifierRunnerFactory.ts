@@ -35,6 +35,8 @@ import {
   type VerifierPluginRunner,
 } from "../host/VerifierLauncher.ts";
 import {
+  darwinUserTempDir,
+  removeSwiftPmLocksUnder,
   LSOF_BIN,
   androidSdkFolder,
   lsofListenerArgs,
@@ -558,6 +560,7 @@ const snapshotCandidate = Effect.fn("VerifierRunnerFactory.snapshotCandidate")(f
   repoPath: string,
   revision: string,
 ) {
+  const platform = yield* HostProcess.Platform;
   const root = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: () => NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "factory-web-proof-")),
@@ -565,7 +568,12 @@ const snapshotCandidate = Effect.fn("VerifierRunnerFactory.snapshotCandidate")(f
     }),
     (path) =>
       Effect.tryPromise({
-        try: () => NodeFS.promises.rm(path, { recursive: true, force: true, maxRetries: 3 }),
+        try: async () => {
+          // Runs while the checkout is still there: the locks are found by the files they lock.
+          const tempDir = await darwinUserTempDir(platform);
+          if (tempDir) await removeSwiftPmLocksUnder(path, tempDir).catch(() => []);
+          await NodeFS.promises.rm(path, { recursive: true, force: true, maxRetries: 3 });
+        },
         catch: () => null,
       }).pipe(
         Effect.catch(() =>

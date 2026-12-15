@@ -21,6 +21,7 @@ import {
   privateRegistryNpmrc,
   parsePackageFile,
   registryTokenExposure,
+  removeSwiftPmLocksUnder,
   reservedBuildEnvNames,
   scrubBuildText,
 } from "./MobileBuild.ts";
@@ -386,6 +387,48 @@ it("uses the machine's Node for a build unless the app pins a version", async ()
       JSON.parse(NodeFS.readFileSync(NodePath.join(vpHome, "config.json"), "utf8")).nodeShimMode,
       "managed",
     );
+  } finally {
+    NodeFS.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+it("removes the SwiftPM locks a build left in the temp folder for its own checkout only", async () => {
+  const base = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "spm-")));
+  try {
+    const temp = NodePath.join(base, "T");
+    const root = NodePath.join(base, "factory-web-proof-ugmewA");
+    const other = NodePath.join(base, "factory-web-proof-aRxEHV");
+    // The layout pnpm gives expo-modules-jsi, whose build-xcframework.sh runs xcodebuild under env -i.
+    const pnpmState =
+      "candidate/node_modules/.pnpm/expo-modules-jsi@58.0.24_react-native@0.88.2_@babel+core@7.29.19_@types+react@19.3.4_react@19.3.0__node_modules/expo-modules-jsi/apple/.DerivedData/SourcePackages/workspace-state.json";
+    const shortState = "candidate/ios/.DerivedData/SourcePackages/workspace-state.json";
+    for (const file of [
+      NodePath.join(root, pnpmState),
+      NodePath.join(root, shortState),
+      NodePath.join(other, shortState),
+    ]) {
+      NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+      NodeFS.writeFileSync(file, "{}");
+    }
+    // SwiftPM names the lock for the file's path with each "/" as "_", keeping the last 255 characters.
+    const lockFor = (file: string) => `${file.split(NodePath.sep).join("_")}.lock`.slice(-255);
+    const ours = [
+      lockFor(NodePath.join(root, pnpmState)),
+      lockFor(NodePath.join(root, shortState)),
+    ];
+    const theirs = [
+      lockFor(NodePath.join(other, shortState)),
+      lockFor(
+        NodePath.join(root, pnpmState.replace("expo-modules-jsi/apple", "expo-modules-jsi/gone")),
+      ),
+      "unrelated.lock",
+    ];
+    NodeFS.mkdirSync(temp);
+    for (const name of [...ours, ...theirs]) NodeFS.writeFileSync(NodePath.join(temp, name), "");
+    assert.strictEqual(ours[0]?.length, 255);
+
+    assert.sameMembers(await removeSwiftPmLocksUnder(root, temp), ours);
+    assert.sameMembers(NodeFS.readdirSync(temp), theirs);
   } finally {
     NodeFS.rmSync(base, { recursive: true, force: true });
   }
