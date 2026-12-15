@@ -1,4 +1,5 @@
 import { DATABASE_COMPACTION_RECOMMENDED_BYTES } from "@t3tools/contracts";
+import { APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -64,7 +65,7 @@ const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* (
   const failure = yield* readServerSettingsFileFailure;
   if (Option.isNone(failure)) return;
   yield* Console.log(
-    `Settings file rejected: ${failure.value.settingsPath}\n  T3 Code is using default settings and cannot save changes until this file is fixed:\n  ${failure.value.reason.replaceAll("\n", "\n  ")}`,
+    `Settings file rejected: ${failure.value.settingsPath}\n  ${APP_DISPLAY_NAME} is using default settings and cannot save changes until this file is fixed:\n  ${failure.value.reason.replaceAll("\n", "\n  ")}`,
   );
 });
 
