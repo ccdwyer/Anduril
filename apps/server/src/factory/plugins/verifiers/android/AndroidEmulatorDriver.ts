@@ -14,6 +14,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import {
+  awaitSignedIn,
+  refusedTap,
+  runSignIn,
+  type MobileSignInPlan,
+  type SignInDevice,
+  type SignInScreen,
+} from "../MobileSignIn.ts";
 import { showsMarker, topTexts, type ScreenFrame, type ScreenText } from "../VerifierAssertions.ts";
 import { pngSize } from "../web/InkCheck.ts";
 import { MINIMAL_PNG_BYTES } from "../web/WebBrowserDriver.ts";
@@ -64,6 +72,8 @@ export interface AndroidUiNode {
   readonly topLevel?: boolean;
   /** Draws content the dump cannot read: a surface, texture or canvas, or a web view with no text. */
   readonly unreadable?: boolean;
+  /** A password field, whose text is never stored. */
+  readonly password?: boolean;
 }
 
 export interface AndroidBackNavigationResult {
@@ -112,6 +122,8 @@ export interface AndroidEmulatorObservation {
   readonly starting?: string;
   /** React Native LogBox notices and panels closed before the screen was read; evidence only. */
   readonly logBoxDismissed?: ReadonlyArray<string>;
+  /** Why sign-in or a setup step did not finish before the screen was read; nothing is judged. */
+  readonly setupBlocked?: string;
 }
 
 export interface AndroidEmulatorInspectInput {
@@ -136,6 +148,12 @@ export interface AndroidEmulatorSession {
     readonly launchUrl: string | null;
     readonly readyMarker?: MobileScreenMarker;
     readonly setupSteps?: ReadonlyArray<MobileSetupStep>;
+    /** Intent string extras the app is started with, such as an injected session token. */
+    readonly extras?: Readonly<Record<string, string>>;
+    readonly signIn?: MobileSignInPlan["signIn"];
+    /** On screen once an injected session took. */
+    readonly signedIn?: MobileScreenMarker;
+    readonly allowDataChangingTaps?: boolean;
   }) => Effect.Effect<void, AndroidEmulatorDriverError>;
   readonly navigateBack: (input: {
     readonly mode: AndroidBackNavigationMode;
@@ -439,7 +457,29 @@ const markerMissing = (
   return `its readiness marker ${wanted} never appeared; the app showed: ${topTexts(texts)}`;
 };
 
-/** The centre of the first element a setup step taps, in pixels, or null when none is on screen. */
+const centre = (frame: ScreenFrame) => ({
+  x: Math.round(frame.x + frame.width / 2),
+  y: Math.round(frame.y + frame.height / 2),
+});
+
+/** The app's shown, uncovered elements of a dump, as sign-in reads them. */
+const androidSignInScreen = (xml: string, packageName: string): SignInScreen => {
+  const nodes = shownAppNodes(xml, packageName).filter(
+    (node) => node.frame !== undefined && node.frame.width > 0 && node.frame.height > 0,
+  );
+  return {
+    nodes: nodes.map((node) => ({
+      texts: [node.text, node.contentDesc ?? ""].filter((text) => text.trim().length > 0),
+      ids: resourceIds([node]),
+      textInput: /EditText$/.test(node.className),
+      secure: node.password === true,
+      point: centre(node.frame!),
+    })),
+    texts: nodes.flatMap((node) => [node.text, node.contentDesc ?? ""]),
+  };
+};
+
+/** Where a setup step taps, in pixels, and that element's label; null when none is on screen. */
 const setupTapTarget = (xml: string, packageName: string, tap: MobileSetupStep["tap"]) => {
   const node = parseUiAutomatorDump(xml, undefined, packageName).nodes.find(
     (candidate) =>
@@ -452,13 +492,11 @@ const setupTapTarget = (xml: string, packageName: string, tap: MobileSetupStep["
         (candidate.text.trim() === tap.text || candidate.contentDesc?.trim() === tap.text)) ||
         (tap.id !== undefined && resourceIds([candidate]).includes(tap.id))),
   );
-  return node?.frame
-    ? {
-        x: Math.round(node.frame.x + node.frame.width / 2),
-        y: Math.round(node.frame.y + node.frame.height / 2),
-      }
-    : null;
+  return node?.frame ? { ...centre(node.frame), label: node.text || node.contentDesc } : null;
 };
+
+// `input text` reads "%s" as a space and cannot take a literal space.
+const inputText = (text: string) => text.replaceAll(" ", "%s");
 
 const devicePanelAttached = (serial: string) =>
   `The T3 Device panel (agent-device) is attached to ${serial} and holds Android's screen reader; close the panel or give the verifier its own emulator.`;
@@ -483,6 +521,8 @@ export interface AdbAndroidEmulatorDriverOptions {
   readonly settleIntervalMs?: number;
   /** The longest the first read waits for the app's focus and a still screen (default 10 s). */
   readonly settleTimeoutMs?: number;
+  /** The longest sign-in waits for the signed-in marker (default 20 s). */
+  readonly signInTimeoutMs?: number;
 }
 
 /**
@@ -561,6 +601,8 @@ export const makeAdbAndroidEmulatorDriver = (
     let reactNativeDev = false;
     let unsettled: string | undefined;
     let starting: { readonly reason: string; readonly marker: MobileScreenMarker } | undefined;
+    // Why sign-in or a setup step did not finish, so nothing on screen is judged.
+    let setupBlocked: string | undefined;
 
     // The verifier never shares a device with the panel, and never stops its helper: that would
     // break the user's panel.
@@ -671,6 +713,7 @@ export const makeAdbAndroidEmulatorDriver = (
     const runSetupSteps = Effect.fn("AndroidEmulatorDriver.adb.runSetupSteps")(function* (
       packageName: string,
       steps: ReadonlyArray<MobileSetupStep>,
+      allowDataChangingTaps: boolean,
     ) {
       const notes: Array<string> = [];
       let tapped = false;
@@ -687,12 +730,18 @@ export const makeAdbAndroidEmulatorDriver = (
             );
             break;
           }
+          const refused = refusedTap(
+            `The setup step that taps ${name}`,
+            target.label,
+            allowDataChangingTaps,
+          );
+          if (refused !== undefined) return { tapped, note: undefined, refused };
           yield* tryAdb(["input", "tap", String(target.x), String(target.y)]);
           tapped = true;
           yield* settleAfterLaunch(packageName);
         }
       }
-      return { tapped, note: notes.length > 0 ? notes.join(" ") : undefined };
+      return { tapped, note: notes.length > 0 ? notes.join(" ") : undefined, refused: undefined };
     });
 
     // Closes a dev build's non-fatal LogBox notices and panels, one tap per log, so the screen
@@ -719,6 +768,35 @@ export const makeAdbAndroidEmulatorDriver = (
       }
       return dismissed;
     });
+
+    // Reads and drives the screen for sign-in. A failed command is never reported, since its
+    // command line holds what was typed.
+    const signInDevice = (packageName: string): SignInDevice => {
+      const intervalMs = options?.settleIntervalMs ?? 500;
+      const waitMs = options?.signInTimeoutMs ?? 20_000;
+      return {
+        read: () =>
+          dumpOnce().pipe(
+            Effect.map((read) =>
+              "failure" in read ? null : androidSignInScreen(read.xml, packageName),
+            ),
+          ),
+        tap: (point) =>
+          tryAdb(["input", "tap", String(point.x), String(point.y)]).pipe(Effect.asVoid),
+        type: Effect.fn("AndroidEmulatorDriver.adb.type")(function* (point, text) {
+          yield* tryAdb(["input", "tap", String(point.x), String(point.y)]);
+          const typed = yield* tryAdb(["input", "text", inputText(text)]);
+          // The keyboard can cover the button; Back closes it, and only while it is up.
+          const ime = yield* tryAdb(["dumpsys", "input_method"]);
+          if (ime !== null && /\bmInputShown=true\b/.test(ime))
+            yield* tryAdb(["input", "keyevent", "KEYCODE_BACK"]);
+          return typed !== null;
+        }),
+        pause: () => (intervalMs > 0 ? Effect.sleep(intervalMs) : Effect.void),
+        polls: Math.max(1, Math.ceil(waitMs / Math.max(1, intervalMs))),
+        waited: `${waitMs / 1000} s`,
+      };
+    };
 
     const inspectActivityStack = Effect.fn("AndroidEmulatorDriver.adb.inspectActivityStack")(
       function* () {
@@ -826,7 +904,12 @@ export const makeAdbAndroidEmulatorDriver = (
         launchUrl,
         readyMarker,
         setupSteps,
+        extras,
+        signIn,
+        signedIn,
+        allowDataChangingTaps,
       }) {
+        setupBlocked = undefined;
         yield* validateAndroidPackageName(packageName);
         if (launchUrl !== null) {
           yield* validateAndroidLaunchUrl(launchUrl, preset.appLinkSchemes);
@@ -869,11 +952,16 @@ export const makeAdbAndroidEmulatorDriver = (
           launchUrl === null
             ? yield* launcherTarget()
             : ["-a", "android.intent.action.VIEW", "-d", launchUrl, packageName];
+        const extraArgs = Object.entries(extras ?? {}).flatMap(([key, value]) => [
+          "--es",
+          key,
+          value,
+        ]);
         const started = yield* Effect.tryPromise({
           try: () =>
             execTool(
               adbBin,
-              buildAdbShellArgs(serialArgs, ["am", "start", "-W", ...target]),
+              buildAdbShellArgs(serialArgs, ["am", "start", "-W", ...extraArgs, ...target]),
               timeoutMs,
             ),
           catch: (cause) => launchFailed(String(cause)),
@@ -891,7 +979,15 @@ export const makeAdbAndroidEmulatorDriver = (
             ? { reason: settled.starting, marker }
             : undefined;
         if (setupSteps?.length) {
-          const setup = yield* runSetupSteps(packageName, setupSteps);
+          const setup = yield* runSetupSteps(
+            packageName,
+            setupSteps,
+            allowDataChangingTaps === true,
+          );
+          if (setup.refused !== undefined) {
+            setupBlocked = setup.refused;
+            return;
+          }
           // A prompt a step dismissed may have hidden the marker: wait for it again.
           if (setup.tapped && marker !== undefined) {
             const again = yield* settleAfterLaunch(packageName, marker);
@@ -902,6 +998,22 @@ export const makeAdbAndroidEmulatorDriver = (
           if (setup.note !== undefined)
             unsettled = unsettled === undefined ? setup.note : `${unsettled} ${setup.note}`;
         }
+        const device = signInDevice(packageName);
+        const failed =
+          signIn !== undefined
+            ? yield* runSignIn(device, signIn, allowDataChangingTaps === true)
+            : signedIn !== undefined
+              ? yield* awaitSignedIn(device, signedIn)
+              : null;
+        if (failed === null) return;
+        if (failed !== undefined) {
+          setupBlocked = failed;
+          return;
+        }
+        // Signed in: the app has started, and the screen sign-in led to is the one judged.
+        starting = undefined;
+        const after = yield* settleAfterLaunch(packageName, undefined);
+        unsettled = after.unsettled;
       }),
 
       navigateBack,
@@ -993,6 +1105,7 @@ export const makeAdbAndroidEmulatorDriver = (
             ? { starting: starting.reason }
             : {}),
           ...(logBoxDismissed.length > 0 ? { logBoxDismissed } : {}),
+          ...(setupBlocked !== undefined ? { setupBlocked } : {}),
           screenshotPng,
           assertionsExecuted: 1,
         } satisfies AndroidEmulatorObservation;

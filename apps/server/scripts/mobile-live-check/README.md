@@ -31,7 +31,7 @@ Output goes to `artifacts/mobile-live-check/<time>/` (or `--out`): `table.txt`, 
 
 ## Scenarios
 
-Each scenario is one verifier run at one head and one screen. Each of its checks states the verdict a correct verifier gives on a real device, and why; where only "never pass" can be promised, it lists every acceptable verdict. Add a screen to [fixture/App.tsx](fixture/App.tsx) (it opens at `livefixture://<screen>`) and a scenario that names it. A scenario's `preset` adds preset fields, such as `screens` or `setupSteps`, for its run.
+Each scenario is one verifier run at one head and one screen. Each of its checks states the verdict a correct verifier gives on a real device, and why; where only "never pass" can be promised, it lists every acceptable verdict. Add a screen to [fixture/App.tsx](fixture/App.tsx) (it opens at `livefixture://<screen>`) and a scenario that names it. A scenario's `preset` adds preset fields, such as `screens` or `setupSteps`, for its run. Its `secrets` are bound to the verifier for that run, as a project binds them. A check's `observedIncludes` requires the reason to say why. A run whose output or stored artifacts contain a bound value fails every one of its checks.
 
 | Scenario                        | Screen                                 | What it proves                                                                   |
 | ------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------- |
@@ -48,6 +48,10 @@ Each scenario is one verifier run at one head and one screen. Each of its checks
 | `logged-error`                  | a screen that logs a console error     | A logged error is evidence, never a crash                                        |
 | `render-error`                  | a screen that throws while rendering   | A crash fails the run and says why                                               |
 | `build-setup`                   | build                                  | The patch, the allowed install script and buildEnv ran; a blocked script did not |
+| `sign-in`                       | home behind a sign-in screen           | The verifier signs in with the bound test account, then judges home              |
+| `sign-in-wrong-password`        | the same, with a wrong password        | A refused sign-in blocks with "Sign-in failed" and what the app said             |
+| `sign-in-wall`                  | the same, with no sign-in configured   | A named screen behind a sign-in screen blocks and says a sign-in is in the way   |
+| `session-link`                  | a link carrying a session code         | A bound session token in a deep link signs the app in                            |
 
 Both build configurations bundle the JavaScript without dev mode, so React Native's LogBox and redbox never appear in the live check: there `logged-error` only logs, and `render-error` crashes the app. The verifier's handling of LogBox (closing a notice or panel, failing on a redbox) is proven on trees captured from these two screens in a dev build, kept next to the verifier's tests.
 

@@ -32,21 +32,30 @@ type Screen =
   | "gate"
   | "build"
   | "logged-error"
-  | "render-error";
+  | "render-error"
+  | "account";
 const SCREENS: Screen[] = ["home", "form", "modal", "overlay", "media", "actions", "build"];
 // Screens a link opens that have no tab.
-const LINK_ONLY: Screen[] = ["gate", "logged-error", "render-error"];
+const LINK_ONLY: Screen[] = ["gate", "logged-error", "render-error", "account"];
 
 // livefixture://<screen> opens that screen directly; a link to any other screen is ignored.
 // livefixture://gate is the home screen behind a full-screen "Update required" interstitial.
 // livefixture://logged-error logs a console error and shows its content; livefixture://render-error
 // throws while it renders. In a dev build the first brings up a LogBox notice and the second a
 // full-screen redbox; in a release build the first logs only and the second crashes the app.
+// livefixture://account is a home screen behind a sign-in wall; ?session=<code> signs in directly.
 const screenOf = (url: string | null | undefined): Screen | null => {
   if (!url) return null;
   const name = url.replace(/^livefixture:\/\//, "").split(/[/?#]/)[0];
   return ([...SCREENS, ...LINK_ONLY] as string[]).includes(name) ? (name as Screen) : null;
 };
+
+// A made-up local test account and session code, checked on the device with no backend. The live
+// check binds them to the verifier as secrets, as a real preset binds a dedicated test account.
+const TEST_ACCOUNT = ["cellar-tester", "corkscrew-4711"];
+const SESSION_CODE = "cellar-door-2468";
+const sessionOf = (url: string | null | undefined) =>
+  decodeURIComponent(/[?&]session=([^&#]*)/.exec(url ?? "")?.[1] ?? "") === SESSION_CODE;
 
 // How long the app shows its splash (no text, like a native launch screen) before its first
 // screen. The live check's slow-start head sets it.
@@ -210,6 +219,58 @@ function RenderError(): never {
   throw new Error("Fixture render error: the cellar data is missing");
 }
 
+function Account({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: () => void }) {
+  const [user, setUser] = useState("");
+  const [phrase, setPhrase] = useState("");
+  const [error, setError] = useState("");
+  if (signedIn)
+    return (
+      <View style={styles.fill}>
+        <Text style={styles.h1}>Signed in</Text>
+        <Home />
+      </View>
+    );
+  return (
+    <ScrollView contentContainerStyle={styles.pad} keyboardShouldPersistTaps="handled">
+      <Text style={styles.h1}>Sign in to Live Fixture</Text>
+      <Text>Username</Text>
+      <TextInput
+        testID="sign-in-username"
+        style={styles.input}
+        value={user}
+        onChangeText={setUser}
+        placeholder="Username"
+        autoCapitalize="none"
+        autoCorrect={false}
+        spellCheck={false}
+      />
+      <Text>Password</Text>
+      <TextInput
+        testID="sign-in-password"
+        style={styles.input}
+        value={phrase}
+        onChangeText={setPhrase}
+        placeholder="Password"
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+      />
+      {error ? <Text style={styles.row}>{error}</Text> : null}
+      <Pressable
+        testID="sign-in-submit"
+        accessibilityRole="button"
+        style={styles.button}
+        onPress={() => {
+          if (user === TEST_ACCOUNT[0] && phrase === TEST_ACCOUNT[1]) onSignIn();
+          else setError("Wrong username or password");
+        }}
+      >
+        <Text style={styles.buttonText}>Sign in</Text>
+      </Pressable>
+    </ScrollView>
+  );
+}
+
 // A forced-update prompt drawn over the whole app in the same window, as many apps do.
 function UpdateGate({ onLater }: { onLater: () => void }) {
   return (
@@ -229,20 +290,20 @@ function UpdateGate({ onLater }: { onLater: () => void }) {
 export default function App() {
   const [screen, setScreen] = useState<Screen>("home");
   const [splash, setSplash] = useState(SPLASH_MS > 0);
+  const [signedIn, setSignedIn] = useState(false);
   useEffect(() => {
     if (!splash) return;
     const timer = setTimeout(() => setSplash(false), SPLASH_MS);
     return () => clearTimeout(timer);
   }, [splash]);
   useEffect(() => {
-    Linking.getInitialURL().then((url) => {
+    const open = (url: string | null) => {
       const s = screenOf(url);
       if (s) setScreen(s);
-    });
-    const sub = Linking.addEventListener("url", ({ url }) => {
-      const s = screenOf(url);
-      if (s) setScreen(s);
-    });
+      if (sessionOf(url)) setSignedIn(true);
+    };
+    Linking.getInitialURL().then(open);
+    const sub = Linking.addEventListener("url", ({ url }) => open(url));
     return () => sub.remove();
   }, []);
   if (splash) return <View style={styles.splash} />;
@@ -259,6 +320,7 @@ export default function App() {
         {screen === "build" && <Build />}
         {screen === "logged-error" && <LoggedError />}
         {screen === "render-error" && <RenderError />}
+        {screen === "account" && <Account signedIn={signedIn} onSignIn={() => setSignedIn(true)} />}
       </View>
       <View style={styles.tabs}>
         {SCREENS.map((s) => (

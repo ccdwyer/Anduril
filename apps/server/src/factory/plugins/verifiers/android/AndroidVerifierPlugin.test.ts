@@ -51,6 +51,7 @@ import {
 } from "../VerifierAssertions.ts";
 import { binaryManifest, testApk, zipArchive } from "./apkFixture.ts";
 import { parseUiAutomatorDump } from "./AndroidUiDump.ts";
+import type { MobileCredentials } from "../MobileSignIn.ts";
 import * as AndroidVerifierPlugin from "./AndroidVerifierPlugin.ts";
 import { ANDROID_VERIFIER_MANIFEST } from "./manifest.ts";
 import { REGISTRY_TOKEN_SECRET } from "../MobileBuild.ts";
@@ -99,6 +100,11 @@ const IOS_PRESET: IosVerifierPresetConfig = {
   timeoutMs: 60_000,
 };
 
+const testAccount = (username: string, secure: string): MobileCredentials => ({
+  username,
+  password: secure,
+});
+
 const makeCriterion = (
   id: string,
   platform: "ios" | "android",
@@ -119,15 +125,21 @@ const makeCriterion = (
 describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
   it("exposes ANDROID_VERIFIER_MANIFEST with android.emulator and evidence.write capabilities", () => {
     assert.strictEqual(ANDROID_VERIFIER_MANIFEST.name, "factory.verifier.android");
-    assert.strictEqual(ANDROID_VERIFIER_MANIFEST.version, "1.2.0");
+    assert.strictEqual(ANDROID_VERIFIER_MANIFEST.version, "1.3.0");
+    assert.property(ANDROID_VERIFIER_MANIFEST.configSchema.properties ?? {}, "signIn");
+    assert.property(ANDROID_VERIFIER_MANIFEST.configSchema.properties ?? {}, "session");
     assert.property(ANDROID_VERIFIER_MANIFEST.configSchema.properties ?? {}, "sourcePaths");
     assert.strictEqual(ANDROID_VERIFIER_MANIFEST.kind, "verifier");
     assert.deepStrictEqual(
       [...ANDROID_VERIFIER_MANIFEST.capabilities],
       ["android.emulator", "evidence.write"],
     );
-    // Only a private registry's read token; never an EAS or publication credential.
-    assert.deepStrictEqual([...ANDROID_VERIFIER_MANIFEST.secretNames], [REGISTRY_TOKEN_SECRET]);
+    // A private registry's read token, then the test account and session token a project binds;
+    // never an EAS or publication credential.
+    assert.deepStrictEqual(
+      [...ANDROID_VERIFIER_MANIFEST.secretNames],
+      [REGISTRY_TOKEN_SECRET, "SIGN_IN_USERNAME", "SIGN_IN_PASSWORD", "SESSION_TOKEN"],
+    );
   });
 
   it("reads the package from the built APK's manifest and never from the preset (MB-5)", () => {
@@ -1481,6 +1493,80 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.live("signs in through the sign-in screen, typing only into a secure field (issue 13)", () =>
+    Effect.gen(function* () {
+      const node = (attrs: string, inner = "") =>
+        `<node index="0" text="" resource-id="" class="android.view.ViewGroup" package="com.example.mobileapp" content-desc="" clickable="false" enabled="true" password="false" ${attrs}>${inner}</node>`;
+      const screen = (...nodes: ReadonlyArray<string>) =>
+        `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">${node('bounds="[0,0][1080,2400]"', nodes.join(""))}</hierarchy>`;
+      const field = (id: string, secure: boolean, y: number) =>
+        node(
+          `resource-id="${id}" class="android.widget.EditText" clickable="true" password="${secure}" bounds="[40,${y}][1040,${y + 100}]"`,
+        ).replace('text=""', `text="${secure ? "" : "Username"}"`);
+      const text = (value: string, y: number) =>
+        node(`class="android.widget.TextView" bounds="[40,${y}][1040,${y + 80}]"`).replace(
+          'text=""',
+          `text="${value}"`,
+        );
+      const signInScreen = (secure = true, error = false) =>
+        screen(
+          text("Sign in to Example", 100),
+          field("sign-in-username", false, 300),
+          field("sign-in-password", secure, 500),
+          ...(error ? [text("Wrong username or password", 620)] : []),
+          node(
+            'resource-id="sign-in-submit" clickable="true" bounds="[40,700][1040,800]"',
+            text("Sign in", 710),
+          ),
+        );
+      const home = screen(text("Signed in", 100), text("Cellar list", 300));
+      const signIn = {
+        screen: {
+          usernameField: { id: "sign-in-username" },
+          secureField: { id: "sign-in-password" },
+          submitButton: { id: "sign-in-submit" },
+          signedIn: { texts: ["Signed in"] },
+          failed: { texts: ["Wrong username or password"] },
+        },
+        credentials: testAccount("example-tester", "example-phrase-1"),
+      };
+      const signingIn = (dumps: ReadonlyArray<string>) =>
+        Effect.gen(function* () {
+          const adb = yield* fakeAdb(
+            { uiautomator: dumps, "'input_method'": "mInputShown=false\n" },
+            {},
+            { settleIntervalMs: 1, settleTimeoutMs: 1_000, signInTimeoutMs: 50 },
+          );
+          yield* adb.session.launch({
+            packageName: ANDROID_PRESET.packageName,
+            launchUrl: null,
+            signIn,
+          });
+          return {
+            observation: yield* adb.session.inspect(inspectFor(homeLabel)),
+            calls: adb.calls(),
+          };
+        });
+
+      const signedIn = yield* signingIn([...Array.from({ length: 4 }, () => signInScreen()), home]);
+      assert.isUndefined(signedIn.observation.setupBlocked);
+      assert.isTrue(signedIn.observation.uiHierarchy.some((shown) => shown.text === "Signed in"));
+      const typedUser = signedIn.calls.indexOf("'input' 'text' 'example-tester'");
+      const typedPhrase = signedIn.calls.indexOf("'input' 'text' 'example-phrase-1'");
+      const submitted = signedIn.calls.indexOf("'input' 'tap' '540' '750'");
+      assert.isTrue(typedUser >= 0 && typedUser < typedPhrase && typedPhrase < submitted);
+
+      const rejected = yield* signingIn([signInScreen(true, true)]);
+      assert.include(rejected.observation.setupBlocked, "Sign-in failed");
+      assert.include(rejected.observation.setupBlocked, "Wrong username or password");
+
+      // A password field that would show what is typed into it gets nothing typed at all.
+      const plain = yield* signingIn([signInScreen(false)]);
+      assert.include(plain.observation.setupBlocked, "Sign-in failed");
+      assert.notInclude(plain.calls, "'input' 'text'");
+    }).pipe(Effect.scoped),
+  );
+
   // The same rules as iOS (docs/factory/e/platforms/mobile-verdicts.md), on real API 36 dumps.
   it.live(
     "judges only the screen a criterion names, never text a modal covers (issues 3-5, 11)",
@@ -1783,6 +1869,175 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       });
     },
   );
+
+  it.effect("signs in with the bound account, stores none of it, and names a sign-in wall", () => {
+    const text = (value: string, y: number, attrs = "") =>
+      `<node index="0" text="${value}" resource-id="" class="android.widget.TextView" package="com.example.mobileapp" content-desc="" clickable="false" enabled="true" ${attrs} bounds="[40,${y}][1040,${y + 80}]" />`;
+    const dump = (...nodes: ReadonlyArray<string>) =>
+      `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0"><node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.example.mobileapp" content-desc="" clickable="false" enabled="true" bounds="[0,0][1080,2400]">${nodes.join("")}</node></hierarchy>`;
+    const signInDump = dump(
+      text("Sign in to Example", 100),
+      text("", 300, 'password="true" resource-id="sign-in-password"'),
+    );
+    const account = testAccount("example-tester", "example-phrase-1");
+    const verifyWith = (
+      preset: Partial<AndroidVerifierPresetConfig>,
+      secrets: Readonly<Record<string, string>>,
+      screen: string,
+      expectation: string,
+      extra: Partial<AndroidEmulatorObservation> = {},
+    ) => {
+      const fakeB2 = makeFakeB2Layer();
+      const parsed = parseUiAutomatorDump(screen, { width: 1080, height: 2400 });
+      const fakeEmu = makeFakeAndroidEmulatorDriver({
+        inspect: (inspectInput) => ({
+          emulatorSerial: "emulator-5554",
+          driverKind: "agent_device",
+          packageName: inspectInput.packageName,
+          launchUrl: inspectInput.launchUrl,
+          resumedActivity: "com.example.mobileapp/.MainActivity",
+          activityStack: ["com.example.mobileapp/.MainActivity"],
+          focus: {
+            before: "com.example.mobileapp/.MainActivity",
+            after: "com.example.mobileapp/.MainActivity",
+          },
+          visibleTexts: parsed.nodes.flatMap((node) => (node.text ? [node.text] : [])),
+          uiHierarchy: parsed.nodes,
+          backNavigation: null,
+          crashReports: [],
+          logcatErrors: [],
+          layoutIssues: [],
+          screenshotPng: MINIMAL_PNG_BYTES,
+          assertionsExecuted: 1,
+          ...extra,
+        }),
+      });
+      const testLayer = AndroidVerifierPlugin.layer.pipe(
+        Layer.provideMerge(fakeB2.layer),
+        Layer.provideMerge(fakeEmu.layer),
+        Layer.provideMerge(
+          AndroidVerifierPlugin.layerFakeAndroidApkTargetInspector(() => ({
+            headRevision: HEAD_REV,
+            buildId: ANDROID_BUILD_ID,
+            apkPath: "/workspace/mobile/android/app-release.apk",
+            packageName: "com.example.mobileapp",
+            binaryKind: "android_emulator_apk",
+            platform: "android",
+          })),
+        ),
+      );
+      return Effect.gen(function* () {
+        const verdictPort = yield* VerdictPort;
+        const artifactStore = yield* ArtifactStorePort;
+        const plugin = yield* AndroidVerifierPlugin.AndroidVerifierPlugin;
+        const criterion = makeCriterion("crit:android:signin", "android", "Home", expectation);
+        yield* verdictPort.freezeCriteria({
+          requestId: REQUEST_ID,
+          intentRevision: INTENT_REV,
+          criteria: [criterion],
+        });
+        const output = yield* plugin.verify({
+          requestId: REQUEST_ID,
+          runId: RUN_ID,
+          stepId: STEP_ID,
+          attemptId: ATTEMPT_ID,
+          projectId: PROJECT_ID,
+          intentRevision: INTENT_REV,
+          headRevision: HEAD_REV,
+          buildId: ANDROID_BUILD_ID,
+          repoPath: TrimmedNonEmptyString.make("/workspace/mobile"),
+          viewers: [OWNER],
+          criteria: [criterion],
+          preset: {
+            ...ANDROID_PRESET,
+            launchUrl: undefined,
+            screens: { home: { texts: ["Cellar list"] } },
+            ...preset,
+          } as AndroidVerifierPresetConfig,
+          secrets,
+        });
+        const stored: Array<string> = [JSON.stringify(output)];
+        for (const artifact of fakeB2.handles.artifacts.snapshot())
+          stored.push(
+            new TextDecoder().decode(
+              (yield* artifactStore.readBytes(artifact.artifactId, OWNER)).bytes,
+            ),
+          );
+        const launch = fakeEmu.stats().launches[0] as
+          | { readonly launchUrl: string | null; readonly signIn?: { credentials: unknown } }
+          | undefined;
+        return { observation: output.observations[0], stored: stored.join("\n"), launch };
+      }).pipe(Effect.provide(testLayer));
+    };
+    const signInPreset = {
+      login: Object.fromEntries([
+        ["mode", "credentials"],
+        ["usernameSecretName", "SIGN_IN_USERNAME"],
+        ["passwordSecretName", "SIGN_IN_PASSWORD"],
+      ]),
+      signIn: {
+        usernameField: { id: "sign-in-username" },
+        secureField: { id: "sign-in-password" },
+        submitButton: { id: "sign-in-submit" },
+        signedIn: { texts: ["Signed in"] },
+      },
+    } as unknown as Partial<AndroidVerifierPresetConfig>;
+    const bound = Object.fromEntries([
+      ["SIGN_IN_USERNAME", account.username],
+      ["SIGN_IN_PASSWORD", account.password],
+    ]);
+
+    return Effect.gen(function* () {
+      // An app that echoes the account into its tree: none of it is stored.
+      const signedIn = yield* verifyWith(
+        signInPreset,
+        bound,
+        dump(
+          text("Signed in", 100),
+          text("Cellar list", 200),
+          text(`Hello ${account.username}`, 300),
+          text(account.password, 400, 'password="true"'),
+        ),
+        'The home screen shows "Signed in"',
+      );
+      assert.strictEqual(signedIn.observation?.verdict, "pass");
+      assert.deepStrictEqual(signedIn.launch?.signIn?.credentials, account);
+      assert.notInclude(signedIn.stored, account.username);
+      assert.notInclude(signedIn.stored, account.password);
+
+      const refused = yield* verifyWith(signInPreset, bound, signInDump, 'Shows "Signed in"', {
+        setupBlocked: `Sign-in failed: the app showed: "${account.username}", "Wrong username or password". So nothing was checked.`,
+      });
+      assert.strictEqual(refused.observation?.verdict, "blocked");
+      assert.strictEqual(refused.observation?.blockedCause, "no_check_executed");
+      assert.include(refused.observation?.observed, "Wrong username or password");
+      assert.notInclude(refused.stored, account.username);
+
+      const wall = yield* verifyWith({}, {}, signInDump, 'The home screen shows "Cellar list"');
+      assert.strictEqual(wall.observation?.verdict, "blocked");
+      assert.include(wall.observation?.observed, "A sign-in screen is in the way");
+
+      const token = "example session/1";
+      const session = yield* verifyWith(
+        {
+          appLinkSchemes: [TrimmedNonEmptyString.make("mobileapp")],
+          session: {
+            binding: TrimmedNonEmptyString.make("SESSION_TOKEN"),
+            launchUrl: "mobileapp://account?session={token}",
+          },
+        },
+        Object.fromEntries([["SESSION_TOKEN", token]]),
+        dump(text("Signed in", 100), text("Cellar list", 200)),
+        'The home screen shows "Signed in"',
+      );
+      assert.strictEqual(session.observation?.verdict, "pass");
+      assert.strictEqual(
+        session.launch?.launchUrl,
+        `mobileapp://account?session=${encodeURIComponent(token)}`,
+      );
+      assert.notInclude(session.stored, encodeURIComponent(token));
+    });
+  });
 
   // The review lane's repro M1/M2: binaries left in a working tree from an earlier head.
   const git = (cwd: string, ...args: ReadonlyArray<string>) =>

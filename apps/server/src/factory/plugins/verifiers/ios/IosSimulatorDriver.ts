@@ -20,6 +20,14 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { LSOF_BIN, lsofListenerArgs, singleListenerPid } from "../MobileBuild.ts";
+import {
+  awaitSignedIn,
+  refusedTap,
+  runSignIn,
+  type MobileSignInPlan,
+  type SignInDevice,
+  type SignInScreen,
+} from "../MobileSignIn.ts";
 import { isAllowedToolPath } from "../presets/PresetLoader.ts";
 import {
   framesOverlap,
@@ -107,6 +115,8 @@ export interface IosSimulatorObservation {
   readonly logBoxDismissed?: ReadonlyArray<string>;
   /** The tool that read the screen, and its version. */
   readonly inspector?: IosInspector;
+  /** Why sign-in or a setup step did not finish before the screen was read; nothing is judged. */
+  readonly setupBlocked?: string;
 }
 
 export interface IosInspector {
@@ -141,6 +151,10 @@ export interface IosSimulatorSession {
     readonly launchEnv?: Readonly<Record<string, string>>;
     readonly readyMarker?: MobileScreenMarker;
     readonly setupSteps?: ReadonlyArray<MobileSetupStep>;
+    readonly signIn?: MobileSignInPlan["signIn"];
+    /** On screen once an injected session took. */
+    readonly signedIn?: MobileScreenMarker;
+    readonly allowDataChangingTaps?: boolean;
   }) => Effect.Effect<void, IosSimulatorDriverError>;
   readonly inspect: (
     input: IosSimulatorInspectInput,
@@ -1117,7 +1131,40 @@ const notStarted = (body: string, marker: MobileScreenMarker | undefined) => {
   return `its readiness marker ${describeMarker(marker)} never appeared; the app showed: ${topTexts(readable)}`;
 };
 
-/** The centre of the first element a setup step taps, in points, or null when none is on screen. */
+const TEXT_INPUT_ROLE =
+  /^(?:XCUIElementType|AX)?(?:TextField|SecureTextField|TextView|SearchField)$/i;
+const SECURE_ROLE = /^(?:XCUIElementType|AX)?SecureTextField$/i;
+
+/** Whether a node is a secure text field, whose value is never stored. */
+export const isSecureIosNode = (node: IosAccessibilityNode) => SECURE_ROLE.test(node.role);
+
+/** The shown, uncovered elements of a WebDriverAgent screen read, as sign-in reads them. */
+const iosSignInScreen = (body: string): SignInScreen => {
+  const nodes = parseWdaSourceTree(body).accessibilityTree.filter(
+    (node) =>
+      node.visible &&
+      !node.underLayer &&
+      !APPLICATION_ROLE.test(node.role) &&
+      node.frame !== undefined &&
+      node.frame.width > 0 &&
+      node.frame.height > 0,
+  );
+  return {
+    nodes: nodes.map((node) => ({
+      texts: [node.label, node.value ?? ""].filter((text) => text.trim().length > 0),
+      ids: node.testId === undefined ? [] : [node.testId],
+      textInput: TEXT_INPUT_ROLE.test(node.role),
+      secure: SECURE_ROLE.test(node.role),
+      point: {
+        x: node.frame!.x + node.frame!.width / 2,
+        y: node.frame!.y + node.frame!.height / 2,
+      },
+    })),
+    texts: nodes.flatMap((node) => [...new Set([node.label, node.value ?? ""])]),
+  };
+};
+
+/** Where a setup step taps, in points, and that element's label; null when none is on screen. */
 const setupTapTarget = (body: string, tap: MobileSetupStep["tap"]) => {
   const node = parseWdaSourceTree(body).accessibilityTree.find(
     (candidate) =>
@@ -1131,7 +1178,11 @@ const setupTapTarget = (body: string, tap: MobileSetupStep["tap"]) => {
         (tap.id !== undefined && candidate.testId === tap.id)),
   );
   return node?.frame
-    ? { x: node.frame.x + node.frame.width / 2, y: node.frame.y + node.frame.height / 2 }
+    ? {
+        x: node.frame.x + node.frame.width / 2,
+        y: node.frame.y + node.frame.height / 2,
+        label: node.label || node.value,
+      }
     : null;
 };
 
@@ -1202,6 +1253,8 @@ export interface SimctlIosSimulatorDriverOptions {
   readonly crashReportWaitMs?: number;
   /** How long a launch may take to show the app, settled, before the screen is read (default 10000). */
   readonly launchSettleTimeoutMs?: number;
+  /** How long the signed-in marker may take to appear after sign-in (default 20000). */
+  readonly signInTimeoutMs?: number;
   /** How often a launch, and a crash report, are polled (default 500). */
   readonly pollMs?: number;
   /** Injectable clock for crash-report timestamp filtering. */
@@ -1254,6 +1307,7 @@ export const makeSimctlIosSimulatorDriver = (
   const crashSettleMs = options?.crashSettleMs ?? 2_000;
   const crashReportWaitMs = options?.crashReportWaitMs ?? 6_000;
   const launchSettleTimeoutMs = options?.launchSettleTimeoutMs ?? 10_000;
+  const signInTimeoutMs = options?.signInTimeoutMs ?? 20_000;
   const pollMs = options?.pollMs ?? 500;
   const polls = (forMs: number) => Math.max(1, Math.ceil(forMs / Math.max(1, pollMs)));
   const seconds = (ms: number) => `${ms / 1000} s`;
@@ -1406,6 +1460,8 @@ export const makeSimctlIosSimulatorDriver = (
       let starting:
         | { readonly reason: string; readonly marker?: MobileScreenMarker | undefined }
         | undefined;
+      // Why sign-in or a setup step did not finish, so nothing on screen is judged.
+      let setupBlocked: string | undefined;
 
       const eraseSimulator: IosSimulatorSession["eraseSimulator"] = Effect.fn(
         "IosSimulatorDriver.simctl.eraseSimulator",
@@ -1511,8 +1567,12 @@ export const makeSimctlIosSimulatorDriver = (
           ? resolvedAxBridge.wdaUrl?.replace(/\/+$/, "") || undefined
           : undefined;
 
-      // Taps through WebDriverAgent, which needs a session for it.
-      const wdaTap = async (baseUrl: string, point: { readonly x: number; readonly y: number }) => {
+      // Taps, and types into what it tapped, through WebDriverAgent, which needs a session for it.
+      const wdaTap = async (
+        baseUrl: string,
+        point: { readonly x: number; readonly y: number },
+        text?: string,
+      ) => {
         const opened = await fetchHttp(`${baseUrl}/session`, timeoutMs, {
           method: "POST",
           body: JSON.stringify({ capabilities: { alwaysMatch: {} } }),
@@ -1524,10 +1584,18 @@ export const makeSimctlIosSimulatorDriver = (
         try {
           const tapped = await fetchHttp(`${baseUrl}/session/${sessionId}/wda/tap`, timeoutMs, {
             method: "POST",
-            body: JSON.stringify(point),
+            body: JSON.stringify({ x: point.x, y: point.y }),
           });
           if (tapped.status < 200 || tapped.status >= 300)
             throw new Error(`WebDriverAgent refused the tap (HTTP ${tapped.status}).`);
+          if (text === undefined) return;
+          // A failure names only the status, never the text.
+          const typed = await fetchHttp(`${baseUrl}/session/${sessionId}/wda/keys`, timeoutMs, {
+            method: "POST",
+            body: JSON.stringify({ value: [text] }),
+          });
+          if (typed.status < 200 || typed.status >= 300)
+            throw new Error(`WebDriverAgent refused to type (HTTP ${typed.status}).`);
         } finally {
           await fetchHttp(`${baseUrl}/session/${sessionId}`, timeoutMs, { method: "DELETE" }).catch(
             () => undefined,
@@ -1635,6 +1703,7 @@ export const makeSimctlIosSimulatorDriver = (
         bundleId: string,
         pid: number | null,
         steps: ReadonlyArray<MobileSetupStep>,
+        allowDataChangingTaps: boolean,
       ) {
         const notes: Array<string> = [];
         let tapped = false;
@@ -1655,12 +1724,40 @@ export const makeSimctlIosSimulatorDriver = (
               );
               break;
             }
+            const refused = refusedTap(
+              `The setup step that taps ${name}`,
+              target.label,
+              allowDataChangingTaps,
+            );
+            if (refused !== undefined) return { tapped, note: undefined, refused };
             yield* Effect.promise(() => wdaTap(baseUrl, target).catch(() => undefined));
             tapped = true;
             yield* settleLaunch(baseUrl, bundleId, pid);
           }
         }
-        return { tapped, note: notes.length > 0 ? notes.join(" ") : undefined };
+        return { tapped, note: notes.length > 0 ? notes.join(" ") : undefined, refused: undefined };
+      });
+
+      // Reads and drives the screen for sign-in through WebDriverAgent.
+      const signInDevice = (baseUrl: string): SignInDevice => ({
+        read: () =>
+          Effect.promise(() =>
+            fetchHttp(`${baseUrl}/source?format=json`, timeoutMs).then(
+              (res) => (res.status >= 200 && res.status < 300 ? iosSignInScreen(res.body) : null),
+              () => null,
+            ),
+          ),
+        tap: (point) => Effect.promise(() => wdaTap(baseUrl, point).catch(() => undefined)),
+        type: (point, text) =>
+          Effect.promise(() =>
+            wdaTap(baseUrl, point, text).then(
+              () => true,
+              () => false,
+            ),
+          ),
+        pause: () => (pollMs > 0 ? Effect.sleep(pollMs) : Effect.void),
+        polls: polls(signInTimeoutMs),
+        waited: seconds(signInTimeoutMs),
       });
 
       // Closes a dev build's non-fatal LogBox notices and panels, one tap per log, so the screen
@@ -1743,6 +1840,9 @@ export const makeSimctlIosSimulatorDriver = (
           launchEnv,
           readyMarker,
           setupSteps,
+          signIn,
+          signedIn,
+          allowDataChangingTaps = false,
         }) {
           if (!isSafeBundleId(bundleId)) {
             return yield* new IosSimulatorDriverError({
@@ -1754,6 +1854,7 @@ export const makeSimctlIosSimulatorDriver = (
           unsettled = undefined;
           urlUnopened = undefined;
           starting = undefined;
+          setupBlocked = undefined;
           const failed = (cause: unknown) =>
             new IosSimulatorDriverError({
               reason: "launch_failed",
@@ -1778,6 +1879,9 @@ export const makeSimctlIosSimulatorDriver = (
           // Only WebDriverAgent says which app is in front; other bridges read whatever shows.
           if (wdaBaseUrl === undefined) {
             if (launchUrl !== null) yield* openUrl(launchUrl);
+            if (signIn !== undefined || signedIn !== undefined)
+              setupBlocked =
+                "Sign-in needs WebDriverAgent on iOS (the preset's wdaPort), so the app was not signed in and nothing was checked.";
             return;
           }
           // A URL sent while the app still launches can be lost or delivered seconds later, so it
@@ -1788,8 +1892,37 @@ export const makeSimctlIosSimulatorDriver = (
           if (first.starting !== undefined)
             starting = { reason: first.starting, marker: readyMarker };
           const setUp = Effect.fn("IosSimulatorDriver.simctl.setUp")(function* () {
-            if (!setupSteps?.length || !first.ours) return;
-            const setup = yield* runSetupSteps(wdaBaseUrl, bundleId, pid, setupSteps);
+            if (!first.ours || urlUnopened !== undefined) return;
+            if (setupSteps?.length) yield* runSteps(setupSteps);
+            if (setupBlocked !== undefined || (signIn === undefined && signedIn === undefined))
+              return;
+            const device = signInDevice(wdaBaseUrl);
+            setupBlocked =
+              signIn !== undefined
+                ? yield* runSignIn(device, signIn, allowDataChangingTaps)
+                : signedIn !== undefined
+                  ? yield* awaitSignedIn(device, signedIn)
+                  : undefined;
+            if (setupBlocked !== undefined) return;
+            // Signed in, so the app has started whatever its launch screen's marker said.
+            starting = undefined;
+            const settled = yield* settleLaunch(wdaBaseUrl, bundleId, pid);
+            unsettled = settled.unsettled;
+          });
+          const runSteps = Effect.fn("IosSimulatorDriver.simctl.runSteps")(function* (
+            steps: ReadonlyArray<MobileSetupStep>,
+          ) {
+            const setup = yield* runSetupSteps(
+              wdaBaseUrl,
+              bundleId,
+              pid,
+              steps,
+              allowDataChangingTaps,
+            );
+            if (setup.refused !== undefined) {
+              setupBlocked = `${setup.refused} So nothing was checked.`;
+              return;
+            }
             // A prompt a step dismissed may have hidden the marker: wait for it again.
             if (setup.tapped && starting?.marker !== undefined) {
               const again = yield* settleLaunch(
@@ -1989,6 +2122,7 @@ export const makeSimctlIosSimulatorDriver = (
               ...(stillStarting === undefined ? {} : { starting: stillStarting }),
               inspector,
               ...(logBoxDismissed.length > 0 ? { logBoxDismissed } : {}),
+              ...(setupBlocked === undefined ? {} : { setupBlocked }),
             };
           }
 
@@ -2129,6 +2263,7 @@ export const makeSimctlIosSimulatorDriver = (
             appProcessAlive: afterScreen.appProcessAlive,
             crashSettleMs,
             inspector,
+            ...(setupBlocked === undefined ? {} : { setupBlocked }),
           };
         }),
 
@@ -2223,7 +2358,7 @@ export const makeFakeIosSimulatorDriver = (
           }),
         launch: (input) =>
           Effect.sync(() => {
-            launches.push({ bundleId: input.bundleId, launchUrl: input.launchUrl });
+            launches.push(input);
           }),
         inspect: Effect.fn("IosSimulatorDriver.fake.inspect")(function* (inspectInput) {
           if (options?.inspect !== undefined) {

@@ -93,6 +93,7 @@ import * as SteeringReceipts from "./steering/SteeringReceipts.ts";
 import * as SteeringRouting from "./steering/SteeringRouting.ts";
 import * as SteeringRpc from "./steering/SteeringRpc.ts";
 import * as SteeringRuntime from "./steering/SteeringRuntime.ts";
+import { formatProjectIntakeSecretEnvPrefix } from "./intake/core/IntakePollerScheduler.ts";
 
 const sha256Hex = (value: string) =>
   NodeCrypto.createHash("sha256").update(value, "utf8").digest("hex");
@@ -1763,6 +1764,17 @@ describe("Fable 5.2 Wave B — Production Seam & Cross-Slice Wiring Regressions"
       previewDir: undefined,
     });
     assert.strictEqual(options.reviewProof, reviewProof);
+
+    // A verifier reads only its own project's FACTORY_SECRET_ variables, never another's.
+    const ownRef = `${formatProjectIntakeSecretEnvPrefix("proj:alpha").replace("FACTORY_INTAKE_", "FACTORY_SECRET_")}SIGN_IN_USERNAME`;
+    process.env[ownRef] = "bound-account-name";
+    try {
+      assert.strictEqual(options.secretResolver?.(ownRef, "proj:alpha"), "bound-account-name");
+      assert.isUndefined(options.secretResolver?.(ownRef, "proj:beta"));
+      assert.isUndefined(options.secretResolver?.("PATH", "proj:alpha"));
+    } finally {
+      delete process.env[ownRef];
+    }
   });
 });
 

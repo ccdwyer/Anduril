@@ -6,6 +6,8 @@ export interface Check {
   readonly criterion: string;
   /** Any of these verdicts is correct, on both platforms. */
   readonly expected: ReadonlyArray<Verdict>;
+  /** Text the verdict's observed summary must contain, so a block is for the right reason. */
+  readonly observedIncludes?: string;
   readonly why: string;
 }
 
@@ -21,10 +23,36 @@ export interface Scenario {
   readonly launchUrl?: string;
   /** Preset fields added to the device's preset for this run, such as screens or setup steps. */
   readonly preset?: Readonly<Record<string, unknown>>;
+  /**
+   * Secret values bound to the verifier for this run, by the manifest's secret name. No stored
+   * output or artifact of the run may contain one.
+   */
+  readonly secrets?: Readonly<Record<string, string>>;
   readonly checks: ReadonlyArray<Check>;
 }
 
 const HOME_SCREEN = { home: { texts: ["Cellar list"] } };
+
+// The fixture's made-up local test account (fixture/App.tsx) and a wrong value for it.
+const ACCOUNT = ["cellar-tester", "corkscrew-4711"] as const;
+const account = (phrase: string) =>
+  Object.fromEntries([
+    ["SIGN_IN_USERNAME", ACCOUNT[0]],
+    ["SIGN_IN_PASSWORD", phrase],
+  ]);
+const SESSION_CODE = ["SESSION_TOKEN", "cellar-door-2468"] as const;
+const LOGIN = Object.fromEntries([
+  ["mode", "credentials"],
+  ["usernameSecretName", "SIGN_IN_USERNAME"],
+  ["passwordSecretName", "SIGN_IN_PASSWORD"],
+]);
+const SIGN_IN = {
+  usernameField: { id: "sign-in-username" },
+  secureField: { id: "sign-in-password" },
+  submitButton: { id: "sign-in-submit" },
+  signedIn: { texts: ["Signed in"] },
+  failed: { texts: ["Wrong username or password"] },
+};
 
 export const SCENARIOS: ReadonlyArray<Scenario> = [
   {
@@ -261,6 +289,79 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
         criterion: 'Shows "Flavor: verifier"',
         expected: ["pass"],
         why: "The preset's buildEnv reached the JavaScript bundle.",
+      },
+    ],
+  },
+  {
+    id: "sign-in",
+    head: "main",
+    launchUrl: "livefixture://account",
+    preset: { screens: HOME_SCREEN, login: LOGIN, signIn: SIGN_IN },
+    secrets: account(ACCOUNT[1]),
+    checks: [
+      {
+        criterion: 'The home screen shows "Signed in"',
+        expected: ["pass"],
+        why: "The verifier signs in with the bound test account, then judges the home screen behind the wall.",
+      },
+      {
+        criterion: 'Shows "Sign in to Live Fixture"',
+        expected: ["fail"],
+        why: "Sign-in really happened: the sign-in screen is gone when criteria are judged.",
+      },
+    ],
+  },
+  {
+    id: "sign-in-wrong-password",
+    head: "main",
+    launchUrl: "livefixture://account",
+    preset: { screens: HOME_SCREEN, login: LOGIN, signIn: SIGN_IN },
+    secrets: account("corkscrew-0000"),
+    checks: [
+      {
+        criterion: 'The home screen shows "Signed in"',
+        expected: ["blocked"],
+        observedIncludes: "Sign-in failed",
+        why: "The app rejects the account: not checked, and the reason shows what the app said, with no secret in it.",
+      },
+    ],
+  },
+  {
+    id: "sign-in-wall",
+    head: "main",
+    launchUrl: "livefixture://account",
+    preset: { screens: HOME_SCREEN },
+    checks: [
+      {
+        criterion: 'The home screen shows "Cellar list"',
+        expected: ["blocked"],
+        observedIncludes: "sign-in screen is in the way",
+        why: "No sign-in is configured and the sign-in screen is in front, so the home screen was not reached.",
+      },
+      {
+        criterion: 'Shows "Sign in to Live Fixture"',
+        expected: ["pass"],
+        why: "The sign-in screen itself is judged like any screen.",
+      },
+    ],
+  },
+  {
+    id: "session-link",
+    head: "main",
+    preset: {
+      screens: HOME_SCREEN,
+      session: {
+        binding: SESSION_CODE[0],
+        launchUrl: "livefixture://account?session={token}",
+        signedIn: { texts: ["Signed in"] },
+      },
+    },
+    secrets: Object.fromEntries([SESSION_CODE]),
+    checks: [
+      {
+        criterion: 'The home screen shows "Signed in"',
+        expected: ["pass"],
+        why: "The verifier opens the app with a deep link carrying the bound session code, which signs it in.",
       },
     ],
   },
