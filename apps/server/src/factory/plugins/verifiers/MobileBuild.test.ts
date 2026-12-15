@@ -402,10 +402,19 @@ it("removes the SwiftPM locks a build left in the temp folder for its own checko
     const pnpmState =
       "candidate/node_modules/.pnpm/expo-modules-jsi@58.0.24_react-native@0.88.2_@babel+core@7.29.19_@types+react@19.3.4_react@19.3.0__node_modules/expo-modules-jsi/apple/.DerivedData/SourcePackages/workspace-state.json";
     const shortState = "candidate/ios/.DerivedData/SourcePackages/workspace-state.json";
+    // Paths so deep that the 255-character name keeps only `kept` characters of the root, too
+    // few to tell this checkout from another build's with the same layout and the same last letters.
+    const deepState = (kept: number) => {
+      const layout = (padding: number) =>
+        `candidate/node_modules/${"p".repeat(padding)}/SourcePackages/workspace-state.json`;
+      return layout(255 - kept - "_.lock".length - layout(0).length);
+    };
     for (const file of [
       NodePath.join(root, pnpmState),
       NodePath.join(root, shortState),
       NodePath.join(other, shortState),
+      NodePath.join(root, deepState(2)),
+      NodePath.join(root, deepState(0)),
     ]) {
       NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
       NodeFS.writeFileSync(file, "{}");
@@ -421,11 +430,15 @@ it("removes the SwiftPM locks a build left in the temp folder for its own checko
       lockFor(
         NodePath.join(root, pnpmState.replace("expo-modules-jsi/apple", "expo-modules-jsi/gone")),
       ),
+      lockFor(NodePath.join(root, deepState(2))),
+      lockFor(NodePath.join(root, deepState(0))),
       "unrelated.lock",
     ];
     NodeFS.mkdirSync(temp);
     for (const name of [...ours, ...theirs]) NodeFS.writeFileSync(NodePath.join(temp, name), "");
     assert.strictEqual(ours[0]?.length, 255);
+    assert.isTrue(theirs[2]?.startsWith("wA_candidate_"), theirs[2]);
+    assert.isTrue(theirs[3]?.startsWith("_candidate_"), theirs[3]);
 
     assert.sameMembers(await removeSwiftPmLocksUnder(root, temp), ours);
     assert.sameMembers(NodeFS.readdirSync(temp), theirs);
