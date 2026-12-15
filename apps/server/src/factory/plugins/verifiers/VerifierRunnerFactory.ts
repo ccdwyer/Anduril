@@ -44,11 +44,14 @@ import {
   fileOutsideCheckout,
   hostAndroidAbi,
   hostSimulatorArch,
+  ANDROID_DEBUG_BUNDLE_INIT_SCRIPT,
   keepReusableBuild,
   makeMobileBuildReuse,
   mobileBuildReuseKey,
   type MobileBuildReuse,
   parseMobileBuildCommand,
+  pinsNodeVersion,
+  setViteNodeMode,
   type ReusableBuild,
   restoreReusableBuild,
   reusedBuildLog,
@@ -1216,7 +1219,20 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     return refuse(
       `The build did not run: the verifier's build tool cache ${cacheDir} could not be prepared. Check that the server can write to it.`,
     );
+  const nodePinned = yield* Effect.promise(() =>
+    pinsNodeVersion([...new Set([snapshot, NodePath.join(snapshot, appDir)])]),
+  );
+  yield* Effect.promise(() =>
+    setViteNodeMode(toolCache.VP_HOME, nodePinned).catch(() => undefined),
+  );
   const log = makeBuildLog();
+  log.push(
+    Buffer.from(
+      nodePinned
+        ? "[Node: the version the app pins.]\n"
+        : "[Node: the machine's own, as outside the verifier, since the app pins no version.]\n",
+    ),
+  );
   const secrets: Array<string> = registryToken ? [registryToken] : [];
   const buildStep = { home, env: { ...toolchain, ...toolCache, ...buildEnv }, log, secrets };
   const serverEnv = yield* HostProcess.Environment;
@@ -1493,9 +1509,17 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
         );
         if (buildFailure) return failed(buildFailure);
       } else {
+        const debugInitScript =
+          configuration === "Debug"
+            ? NodePath.join(home, "anduril-debug-bundle.gradle")
+            : undefined;
+        if (debugInitScript)
+          yield* Effect.promise(() =>
+            NodeFS.promises.writeFile(debugInitScript, ANDROID_DEBUG_BUNDLE_INIT_SCRIPT),
+          );
         const buildFailure = yield* runStep(
           native,
-          expoRecipeCommands.gradle(configuration, hostAndroidAbi(hostArch)),
+          expoRecipeCommands.gradle(configuration, hostAndroidAbi(hostArch), debugInitScript),
         );
         if (buildFailure) return failed(buildFailure);
       }

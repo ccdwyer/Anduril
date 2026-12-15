@@ -464,6 +464,18 @@ export const hostAndroidAbi = (arch: string) => (arch === "x64" ? "x86_64" : "ar
 /** Xcode's simulator architecture for this host. */
 export const hostSimulatorArch = (arch: string) => (arch === "x64" ? "x86_64" : "arm64");
 
+// A Debug app asks Metro for its JavaScript before it reads its own bundle. On a shared machine
+// another app's Metro may answer on 8081, so a Debug build points at a port nothing serves.
+const CLOSED_DEV_SERVER_PORT = 1;
+
+/** Makes a Debug APK carry its JavaScript, which React Native leaves out of debuggable variants. */
+export const ANDROID_DEBUG_BUNDLE_INIT_SCRIPT = `allprojects {
+  pluginManager.withPlugin("com.facebook.react") {
+    extensions.getByName("react").debuggableVariants.set([])
+  }
+}
+`;
+
 /** The Expo recipe's commands for one platform, run in the app's folder or its native folder. */
 export const expoRecipeCommands = {
   prebuild: (platform: "ios" | "android") => [
@@ -497,15 +509,18 @@ export const expoRecipeCommands = {
     "-derivedDataPath",
     "build",
     ...(input.packageCache ? ["-packageCachePath", input.packageCache] : []),
+    ...(input.configuration === "Debug" ? [`RCT_METRO_PORT=${CLOSED_DEV_SERVER_PORT}`] : []),
     `ARCHS=${input.arch}`,
     "ONLY_ACTIVE_ARCH=YES",
     "CODE_SIGNING_ALLOWED=NO",
     "build",
   ],
-  gradle: (configuration: "Release" | "Debug", abi: string) => [
+  gradle: (configuration: "Release" | "Debug", abi: string, debugInitScript?: string) => [
     "./gradlew",
     `assemble${configuration}`,
     `-PreactNativeArchitectures=${abi}`,
+    ...(configuration === "Debug" ? [`-PreactNativeDevServerPort=${CLOSED_DEV_SERVER_PORT}`] : []),
+    ...(configuration === "Debug" && debugInitScript ? ["-I", debugInitScript] : []),
   ],
   appPath: (scheme: string, configuration: "Release" | "Debug") =>
     `ios/build/Build/Products/${configuration}-iphonesimulator/${scheme}.app`,
@@ -620,3 +635,43 @@ export const keepReusableBuild = async (artifact: string, kept: string): Promise
 /** The kept build's log, and a line saying this run reused it. */
 export const reusedBuildLog = (build: ReusableBuild) =>
   `${build.log}\n[This head was not rebuilt: the verifier reused its own build of it with the same build settings, made at ${DateTime.formatIso(DateTime.makeUnsafe(build.builtAtMs))}, after checking its content digest.]\n`;
+
+/** Whether the app names its own Node version, which vite-plus's managed mode then installs. */
+export const pinsNodeVersion = async (dirs: ReadonlyArray<string>): Promise<boolean> => {
+  for (const dir of dirs) {
+    for (const name of [".nvmrc", ".node-version"])
+      if (
+        await NodeFS.promises.stat(NodePath.join(dir, name)).then(
+          (s) => s.isFile(),
+          () => false,
+        )
+      )
+        return true;
+    const manifest = await NodeFS.promises
+      .readFile(NodePath.join(dir, "package.json"), "utf8")
+      .then((text) => record(JSON.parse(text)))
+      .catch(() => record(undefined));
+    if (typeof record(manifest.engines).node === "string") return true;
+    if (record(manifest.devEngines).runtime !== undefined) return true;
+  }
+  return false;
+};
+
+/**
+ * A fresh vite-plus home runs every `node` as the newest LTS it downloads. A build outside the
+ * verifier runs the machine's Node instead, unless the app pins a version, and a Release build
+ * bundles its JavaScript with it. So the verifier's vite-plus uses the machine's Node (system
+ * first) unless the app pins one.
+ */
+export const setViteNodeMode = async (vpHome: string, pinned: boolean) => {
+  const file = NodePath.join(vpHome, "config.json");
+  const current = await NodeFS.promises
+    .readFile(file, "utf8")
+    .then((text) => record(JSON.parse(text)))
+    .catch(() => record(undefined));
+  await NodeFS.promises.mkdir(vpHome, { recursive: true });
+  await NodeFS.promises.writeFile(
+    file,
+    `${JSON.stringify({ ...current, nodeShimMode: pinned ? "managed" : "system_first" }, null, 2)}\n`,
+  );
+};
