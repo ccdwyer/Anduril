@@ -380,7 +380,7 @@ export const parsePnpmWorkspace = (text: string | undefined): unknown => {
 };
 
 /** Stands for a file that exists but does not parse, which the registry check cannot clear. */
-export const UNREADABLE = Symbol("unreadable");
+const UNREADABLE = Symbol("unreadable");
 
 /** A lockfile or settings file's contents, or UNREADABLE when it exists but does not parse. */
 export const parsePackageFile = (text: string | undefined, format: "json" | "yaml"): unknown => {
