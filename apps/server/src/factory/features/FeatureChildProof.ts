@@ -30,7 +30,7 @@ const buildRunOfCorrelation = (corr: ExecutionCorrelationRecord, runId: string) 
 };
 
 /** The run a child's builds are recorded under, for the run the scheduler started; null if none. */
-export const buildRunOfChild = Effect.fn("FeatureChildProof.buildRunOf")(
+const buildRunOfChild = Effect.fn("FeatureChildProof.buildRunOf")(
   function* (
     ledger: ExecutionLedgerStore["Service"],
     child: { readonly projectId: string; readonly requestId: string; readonly runId: string },

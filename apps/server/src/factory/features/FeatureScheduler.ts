@@ -379,7 +379,7 @@ const childKeyOf = (projectId: string, featureId: string, ticketId: string, revi
   `fchild:${sha256(["feature-child", projectId, featureId, ticketId, revision])}`;
 
 /** The starter honours a caller-chosen run id, so a lost reply never hides which run a key made. */
-export const runIdOf = (childKey: string) =>
+const runIdOf = (childKey: string) =>
   `frun:${sha256(["feature-run", childKey]).slice(0, 40)}` as FactoryRunId;
 
 const requestIdOf = (projectId: string, featureId: string, ticketId: string) =>

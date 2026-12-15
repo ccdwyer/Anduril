@@ -77,11 +77,11 @@
       // The generated operations export every selection's class.
       "ignoreIssues": {
         "**/*.graphql.ts": ["exports", "types", "namespaceMembers"],
-        // Implemented factory surfaces that are exported for a later mount. The
-        // code stays; only the unused-export report is suppressed.
+        // Built but deliberately not mounted until a feature has an entry point. Feature
+        // scheduling (roadmap M5-3) has no planner RPC, tool or screen, so its driver and
+        // approval gate would have nothing to act on.
         "src/factory/features/FeatureDriver.ts": ["exports"], // layer
-        "src/factory/features/FeatureChildProof.ts": ["exports"], // buildRunOfChild, FeatureApprovalGateLive
-        "src/factory/features/FeatureScheduler.ts": ["exports"], // runIdOf
+        "src/factory/features/FeatureChildProof.ts": ["exports"], // FeatureApprovalGateLive
         "src/factory/concurrency/ConcurrencyGate.ts": ["exports"], // OVERLAP_ADMISSION_WIRED
         "src/factory/concurrency/ThreadCleanup.ts": ["exports"], // layerOrchestrationArchiver
       },
