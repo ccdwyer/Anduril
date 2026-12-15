@@ -91,7 +91,7 @@ export interface IosSimulatorObservation {
   readonly unreadSurface?: string;
   /** What on screen hides text from the tree, so no absence can be proven; absent when nothing does. */
   readonly unreadAbsence?: string;
-  /** Why the launch did not settle before the screen was read; absent when it settled. */
+  /** A note on how the launch settled before the screen was read; absent when it settled as expected. */
   readonly unsettled?: string;
 }
 
@@ -1283,8 +1283,9 @@ export const makeSimctlIosSimulatorDriver = (
 
       /**
        * Waits until the launched app is in front, as the launched process, and two screen reads in
-       * a row match. With `opened`, the screen must also differ from the one before the URL was
-       * sent, and the prompt iOS shows for that URL is answered "Open": our own openurl raised it.
+       * a row match. With `opened`, the screen must differ from the one before the URL was sent
+       * (else it is `unchanged` if it held with no alert), and the prompt iOS shows for that URL
+       * is answered "Open": our own openurl raised it.
        */
       const settleLaunch = Effect.fn("IosSimulatorDriver.simctl.settleLaunch")(function* (
         baseUrl: string,
@@ -1295,6 +1296,7 @@ export const makeSimctlIosSimulatorDriver = (
         let previous: string | null = null;
         let latest: string | null = null;
         let landed = opened === undefined;
+        let steady = false;
         let front: WdaActiveApp = { bundleId: null, pid: null };
         let shown: string | null = null;
         for (let poll = 0; poll < polls(launchSettleTimeoutMs); poll++) {
@@ -1307,6 +1309,7 @@ export const makeSimctlIosSimulatorDriver = (
           const ours = front.bundleId === bundleId && (pid === null || front.pid === pid);
           if (!ours && front.bundleId !== SPRINGBOARD) {
             previous = null;
+            steady = false;
             continue;
           }
           const source = yield* Effect.promise(() =>
@@ -1315,6 +1318,7 @@ export const makeSimctlIosSimulatorDriver = (
           const body = source && source.status >= 200 && source.status < 300 ? source.body : null;
           if (!ours) {
             previous = null;
+            steady = false;
             shown = body === null ? null : springboardAlert(body);
             const open =
               body !== null && opened?.appName ? openUrlPromptButton(body, opened.appName) : null;
@@ -1323,19 +1327,24 @@ export const makeSimctlIosSimulatorDriver = (
           }
           if (body === null) {
             previous = null;
+            steady = false;
             continue;
           }
+          steady = body === previous;
           landed ||= body !== opened?.before;
-          if (landed && body === previous) return { source: body, ours: true, landed };
-          previous = landed ? body : null;
+          if (landed && steady) return { source: body, ours: true, landed };
+          previous = body;
           latest = body;
         }
         const waited = seconds(launchSettleTimeoutMs);
         const ours = front.bundleId === bundleId && (pid === null || front.pid === pid);
+        const alert = ours && latest !== null ? springboardAlert(latest) : null;
         return {
           source: latest,
           ours,
           landed,
+          unchanged: ours && !landed && steady && alert === null,
+          alert,
           unsettled: !ours
             ? `For ${waited} after launch ${
                 front.bundleId === null
@@ -1451,9 +1460,16 @@ export const makeSimctlIosSimulatorDriver = (
             appName: typeof appName === "string" && appName.trim() ? appName : null,
           });
           unsettled = second.unsettled;
-          if (!second.landed)
+          // A late URL still changes the screen within the wait above, so it is never missed here.
+          if (second.unchanged)
+            unsettled = `The launch URL did not change the screen within ${seconds(launchSettleTimeoutMs)}; the screen was judged as shown.`;
+          else if (!second.landed)
             urlUnopened = `The launch URL ${launchUrl} did not open within ${seconds(launchSettleTimeoutMs)}: ${
-              second.ours ? "the app's screen did not change after it was sent." : second.unsettled
+              !second.ours
+                ? second.unsettled
+                : second.alert !== null
+                  ? `the app showed the alert "${second.alert}".`
+                  : "the app's screen did not settle after it was sent."
             } So the screen was not checked.`;
         }),
 
