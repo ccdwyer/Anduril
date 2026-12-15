@@ -239,5 +239,14 @@ const styles = StyleSheet.create({
   tabText: { textAlign: "center", fontSize: 12 },
   tabActive: { fontWeight: "700" },
   splash: { flex: 1, backgroundColor: "#7a1f3d" },
-  gate: { ...StyleSheet.absoluteFillObject, backgroundColor: "#fff", justifyContent: "center", gap: 12 },
+  gate: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: "#fff",
+    justifyContent: "center",
+    gap: 12,
+  },
 });

@@ -268,7 +268,8 @@ const prepareFixture = async (work: string) => {
   );
   await git("commit", "-qam", "Rename the home heading to Bottle list");
   await git("tag", "renamed");
-  await git("checkout", "-q", "--detach", "main");
+  // The tag: the branch named main carries the rename.
+  await git("checkout", "-q", "--detach", "refs/tags/main");
   NodeFS.writeFileSync(
     app,
     NodeFS.readFileSync(app, "utf8").replace("const SPLASH_MS = 0;", "const SPLASH_MS = 4000;"),
@@ -276,9 +277,9 @@ const prepareFixture = async (work: string) => {
   await git("commit", "-qam", "Show a splash for 4 seconds before the first screen");
   await git("tag", "slow-start");
   const heads = {
-    main: (await git("rev-parse", "main^{commit}")).trim(),
-    renamed: (await git("rev-parse", "renamed^{commit}")).trim(),
-    "slow-start": (await git("rev-parse", "slow-start^{commit}")).trim(),
+    main: (await git("rev-parse", "refs/tags/main^{commit}")).trim(),
+    renamed: (await git("rev-parse", "refs/tags/renamed^{commit}")).trim(),
+    "slow-start": (await git("rev-parse", "refs/tags/slow-start^{commit}")).trim(),
   };
   return { repo, heads, checkout: (head: string) => git("checkout", "-q", "--detach", head) };
 };
