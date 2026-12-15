@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 for fake hash chains & fingerprints.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 for fake hash chains & fingerprints.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -153,22 +153,22 @@ export function makeFakeOrgRolePolicyPort(): FakeOrgRolePolicyController {
   };
 
   const service = OrgRolePolicyPort.of({
-    authorize: Effect.fn("FakeOrgRolePolicyPort.authorize")(function* (
-      input: AuthorizeOrgActionInput,
-    ) {
-      const roles = actorRoles.get(roleKey(input.projectId, input.actorId)) ?? [];
-      const matchedRoles = roles.filter((role) =>
-        effectiveActionsFor(input.projectId, role).has(input.action),
-      );
-      return {
-        allowed: matchedRoles.length > 0,
-        matchedRoles,
-        reason:
-          matchedRoles.length > 0
-            ? null
-            : `Actor ${input.actorId} lacks "${input.action}" on project ${input.projectId}.`,
-      };
-    }),
+    authorize: Effect.fn("FakeOrgRolePolicyPort.authorize")((input: AuthorizeOrgActionInput) =>
+      Effect.sync(() => {
+        const roles = actorRoles.get(roleKey(input.projectId, input.actorId)) ?? [];
+        const matchedRoles = roles.filter((role) =>
+          effectiveActionsFor(input.projectId, role).has(input.action),
+        );
+        return {
+          allowed: matchedRoles.length > 0,
+          matchedRoles,
+          reason:
+            matchedRoles.length > 0
+              ? null
+              : `Actor ${input.actorId} lacks "${input.action}" on project ${input.projectId}.`,
+        };
+      }),
+    ),
     setProjectPolicy: Effect.fn("FakeOrgRolePolicyPort.setProjectPolicy")(function* (
       input: SetProjectPolicyInput,
     ) {
@@ -183,17 +183,17 @@ export function makeFakeOrgRolePolicyPort(): FakeOrgRolePolicyController {
       overrides.set(overrideKey(input.projectId, input.role), override);
       return override;
     }),
-    listPolicies: Effect.fn("FakeOrgRolePolicyPort.listPolicies")(function* (
-      projectId?: ProjectId,
-    ) {
-      const filteredOverrides = [...overrides.values()].filter(
-        (entry) => projectId === undefined || entry.projectId === projectId,
-      );
-      return {
-        defaults: DEFAULT_ORG_ROLE_POLICIES,
-        overrides: filteredOverrides,
-      };
-    }),
+    listPolicies: Effect.fn("FakeOrgRolePolicyPort.listPolicies")((projectId?: ProjectId) =>
+      Effect.sync(() => {
+        const filteredOverrides = [...overrides.values()].filter(
+          (entry) => projectId === undefined || entry.projectId === projectId,
+        );
+        return {
+          defaults: DEFAULT_ORG_ROLE_POLICIES,
+          overrides: filteredOverrides,
+        };
+      }),
+    ),
   });
 
   return {
@@ -274,8 +274,8 @@ export function makeFakeCredentialStatusPort(): FakeCredentialStatusController {
         };
       },
     ),
-    listCredentials: Effect.fn("FakeCredentialStatusPort.listCredentials")(
-      function* (projectId, options) {
+    listCredentials: Effect.fn("FakeCredentialStatusPort.listCredentials")((projectId, options) =>
+      Effect.sync(() => {
         const includeRevoked = options?.includeRevoked ?? false;
         return [...credentialsById.values()]
           .map((entry) => entry.view)
@@ -287,7 +287,7 @@ export function makeFakeCredentialStatusPort(): FakeCredentialStatusController {
               ? a.version - b.version
               : a.secretName.localeCompare(b.secretName),
           );
-      },
+      }),
     ),
     rotate: Effect.fn("FakeCredentialStatusPort.rotate")(function* (input: RotateCredentialInput) {
       const secretName = input.secretName.trim();
@@ -366,78 +366,79 @@ export function makeFakeCredentialStatusPort(): FakeCredentialStatusController {
       };
     }),
     assertNotRevokedForEffect: Effect.fn("FakeCredentialStatusPort.assertNotRevokedForEffect")(
-      function* (input: AssertCredentialForEffectInput) {
-        if (input.credentialId !== undefined && input.credentialId !== null) {
-          const entry = credentialsById.get(input.credentialId);
-          if (entry === undefined) {
-            return {
-              allowed: false,
-              credentialId: input.credentialId,
-              reason: `Credential ${input.credentialId} not found.`,
-            };
-          }
-          if (entry.view.status === "revoked") {
-            return {
-              allowed: false,
-              credentialId: entry.view.credentialId,
-              reason: `Credential ${entry.view.credentialId} (${entry.view.secretName}) is revoked.`,
-            };
-          }
-          return { allowed: true, credentialId: entry.view.credentialId, reason: null };
-        }
-
-        if (
-          input.projectId !== undefined &&
-          input.projectId !== null &&
-          input.secretName !== undefined &&
-          input.secretName !== null
-        ) {
-          const entries = findEntriesForSecret(input.projectId, input.secretName);
-          const active = entries.find((entry) => entry.view.status === "active");
-          if (active !== undefined) {
-            return { allowed: true, credentialId: active.view.credentialId, reason: null };
-          }
-          const revoked = entries.at(-1);
-          if (revoked !== undefined && revoked.view.status === "revoked") {
-            return {
-              allowed: false,
-              credentialId: revoked.view.credentialId,
-              reason: `Credential "${input.secretName}" for project ${input.projectId} is revoked.`,
-            };
-          }
-        }
-
-        // If any credential for this project/effect has been explicitly revoked with no active replacement, deny.
-        if (input.projectId !== undefined && input.projectId !== null) {
-          const projectEntries = [...credentialsById.values()].filter(
-            (entry) => entry.view.projectId === input.projectId,
-          );
-          const bySecret = new Map<string, Array<StoredCredentialEntry>>();
-          for (const entry of projectEntries) {
-            const list = bySecret.get(entry.view.secretName) ?? [];
-            list.push(entry);
-            bySecret.set(entry.view.secretName, list);
-          }
-          for (const [name, list] of bySecret.entries()) {
-            const hasActive = list.some((e) => e.view.status === "active");
-            const latest = list.toSorted((a, b) => a.view.version - b.view.version).at(-1);
-            if (!hasActive && latest !== undefined && latest.view.status === "revoked") {
+      (input: AssertCredentialForEffectInput) =>
+        Effect.sync(() => {
+          if (input.credentialId !== undefined && input.credentialId !== null) {
+            const entry = credentialsById.get(input.credentialId);
+            if (entry === undefined) {
               return {
                 allowed: false,
-                credentialId: latest.view.credentialId,
-                reason: `Credential "${name}" for project ${input.projectId} is revoked.`,
+                credentialId: input.credentialId,
+                reason: `Credential ${input.credentialId} not found.`,
+              };
+            }
+            if (entry.view.status === "revoked") {
+              return {
+                allowed: false,
+                credentialId: entry.view.credentialId,
+                reason: `Credential ${entry.view.credentialId} (${entry.view.secretName}) is revoked.`,
+              };
+            }
+            return { allowed: true, credentialId: entry.view.credentialId, reason: null };
+          }
+
+          if (
+            input.projectId !== undefined &&
+            input.projectId !== null &&
+            input.secretName !== undefined &&
+            input.secretName !== null
+          ) {
+            const entries = findEntriesForSecret(input.projectId, input.secretName);
+            const active = entries.find((entry) => entry.view.status === "active");
+            if (active !== undefined) {
+              return { allowed: true, credentialId: active.view.credentialId, reason: null };
+            }
+            const revoked = entries.at(-1);
+            if (revoked !== undefined && revoked.view.status === "revoked") {
+              return {
+                allowed: false,
+                credentialId: revoked.view.credentialId,
+                reason: `Credential "${input.secretName}" for project ${input.projectId} is revoked.`,
               };
             }
           }
-        }
 
-        return { allowed: true, credentialId: null, reason: null };
-      },
+          // If any credential for this project/effect has been explicitly revoked with no active replacement, deny.
+          if (input.projectId !== undefined && input.projectId !== null) {
+            const projectEntries = [...credentialsById.values()].filter(
+              (entry) => entry.view.projectId === input.projectId,
+            );
+            const bySecret = new Map<string, Array<StoredCredentialEntry>>();
+            for (const entry of projectEntries) {
+              const list = bySecret.get(entry.view.secretName) ?? [];
+              list.push(entry);
+              bySecret.set(entry.view.secretName, list);
+            }
+            for (const [name, list] of bySecret.entries()) {
+              const hasActive = list.some((e) => e.view.status === "active");
+              const latest = list.toSorted((a, b) => a.view.version - b.view.version).at(-1);
+              if (!hasActive && latest !== undefined && latest.view.status === "revoked") {
+                return {
+                  allowed: false,
+                  credentialId: latest.view.credentialId,
+                  reason: `Credential "${name}" for project ${input.projectId} is revoked.`,
+                };
+              }
+            }
+          }
+
+          return { allowed: true, credentialId: null, reason: null };
+        }),
     ),
-    registerActiveSession: Effect.fn("FakeCredentialStatusPort.registerActiveSession")(
-      function* (input) {
+    registerActiveSession: Effect.fn("FakeCredentialStatusPort.registerActiveSession")((input) =>
+      Effect.sync(() => {
         activeSessions.set(input.sessionId, input);
-      },
+      }),
     ),
     terminateActiveSessionsForCredential: terminateSessionsFor,
   });
@@ -502,37 +503,41 @@ export function makeFakeBudgetEnforcementPort(): FakeBudgetEnforcementController
   };
 
   const service = BudgetEnforcementPort.of({
-    checkCanProceed: Effect.fn("FakeBudgetEnforcementPort.checkCanProceed")(function* ({
-      projectId,
-      requestId,
-    }) {
-      const reqBudget = requestBudgets.get(requestId);
-      if (reqBudget !== undefined && reqBudget.exceeded && reqBudget.exceededReason !== null) {
-        return {
-          allowed: false,
-          scopeKind: "request",
-          scopeId: reqBudget.scopeId,
-          reason: reqBudget.exceededReason,
-          message: `Request ${requestId} exceeded budget cap (${reqBudget.exceededReason}).`,
-          usage: reqBudget,
-        } satisfies BudgetProceedDecision;
-      }
-      const effectiveProjectId = projectId ?? reqBudget?.projectId ?? null;
-      if (effectiveProjectId !== null) {
-        const projBudget = projectBudgets.get(effectiveProjectId);
-        if (projBudget !== undefined && projBudget.exceeded && projBudget.exceededReason !== null) {
-          return {
-            allowed: false,
-            scopeKind: "project",
-            scopeId: projBudget.scopeId,
-            reason: projBudget.exceededReason,
-            message: `Project ${effectiveProjectId} exceeded budget cap (${projBudget.exceededReason}).`,
-            usage: projBudget,
-          } satisfies BudgetProceedDecision;
-        }
-      }
-      return { allowed: true } satisfies BudgetProceedDecision;
-    }),
+    checkCanProceed: Effect.fn("FakeBudgetEnforcementPort.checkCanProceed")(
+      ({ projectId, requestId }) =>
+        Effect.sync(() => {
+          const reqBudget = requestBudgets.get(requestId);
+          if (reqBudget !== undefined && reqBudget.exceeded && reqBudget.exceededReason !== null) {
+            return {
+              allowed: false,
+              scopeKind: "request",
+              scopeId: reqBudget.scopeId,
+              reason: reqBudget.exceededReason,
+              message: `Request ${requestId} exceeded budget cap (${reqBudget.exceededReason}).`,
+              usage: reqBudget,
+            } satisfies BudgetProceedDecision;
+          }
+          const effectiveProjectId = projectId ?? reqBudget?.projectId ?? null;
+          if (effectiveProjectId !== null) {
+            const projBudget = projectBudgets.get(effectiveProjectId);
+            if (
+              projBudget !== undefined &&
+              projBudget.exceeded &&
+              projBudget.exceededReason !== null
+            ) {
+              return {
+                allowed: false,
+                scopeKind: "project",
+                scopeId: projBudget.scopeId,
+                reason: projBudget.exceededReason,
+                message: `Project ${effectiveProjectId} exceeded budget cap (${projBudget.exceededReason}).`,
+                usage: projBudget,
+              } satisfies BudgetProceedDecision;
+            }
+          }
+          return { allowed: true } satisfies BudgetProceedDecision;
+        }),
+    ),
     setBudgetCap: Effect.fn("FakeBudgetEnforcementPort.setBudgetCap")(function* (
       input: SetBudgetCapInput,
     ) {
@@ -578,15 +583,15 @@ export function makeFakeBudgetEnforcementPort(): FakeBudgetEnforcementController
       }
       return view;
     }),
-    getBudgetUsage: Effect.fn("FakeBudgetEnforcementPort.getBudgetUsage")(function* ({
-      projectId,
-      requestId,
-    }) {
-      return {
-        projectBudget: projectBudgets.get(projectId) ?? null,
-        requestBudget: requestId !== undefined ? (requestBudgets.get(requestId) ?? null) : null,
-      };
-    }),
+    getBudgetUsage: Effect.fn("FakeBudgetEnforcementPort.getBudgetUsage")(
+      ({ projectId, requestId }) =>
+        Effect.sync(() => {
+          return {
+            projectBudget: projectBudgets.get(projectId) ?? null,
+            requestBudget: requestId !== undefined ? (requestBudgets.get(requestId) ?? null) : null,
+          };
+        }),
+    ),
     recordUsage: Effect.fn("FakeBudgetEnforcementPort.recordUsage")(function* (delta) {
       if (
         (delta.turnsDelta ?? 0) < 0 ||
@@ -615,34 +620,38 @@ export function makeFakeBudgetEnforcementPort(): FakeBudgetEnforcementController
         breachReason,
       };
     }),
-    recordRunOutcome: Effect.fn("FakeBudgetEnforcementPort.recordRunOutcome")(function* (outcome) {
-      outcomes.set(outcome.outcomeId, outcome);
-      return outcome;
-    }),
-    listRunOutcomes: Effect.fn("FakeBudgetEnforcementPort.listRunOutcomes")(function* (
-      filter?: ListRunOutcomesFilter,
-    ) {
-      if (filter?.allowedProjectIds !== undefined && filter.allowedProjectIds.length === 0) {
-        return [];
-      }
-      const allowedSet =
-        filter?.allowedProjectIds !== undefined ? new Set(filter.allowedProjectIds) : null;
-      let list = [...outcomes.values()].filter((row) => {
-        if (filter?.projectId !== undefined && row.projectId !== filter.projectId) return false;
-        if (allowedSet !== null && !allowedSet.has(row.projectId)) return false;
-        if (filter?.workflowId !== undefined && row.workflowId !== filter.workflowId) return false;
-        if (filter?.harnessFamily !== undefined && row.harnessFamily !== filter.harnessFamily) {
-          return false;
-        }
-        if (filter?.sinceMs !== undefined && row.completedAtMs < filter.sinceMs) return false;
-        return true;
-      });
-      list = list.toSorted((a, b) => a.completedAtMs - b.completedAtMs);
-      if (filter?.limit !== undefined) {
-        list = list.slice(0, filter.limit);
-      }
-      return list;
-    }),
+    recordRunOutcome: Effect.fn("FakeBudgetEnforcementPort.recordRunOutcome")((outcome) =>
+      Effect.sync(() => {
+        outcomes.set(outcome.outcomeId, outcome);
+        return outcome;
+      }),
+    ),
+    listRunOutcomes: Effect.fn("FakeBudgetEnforcementPort.listRunOutcomes")(
+      (filter?: ListRunOutcomesFilter) =>
+        Effect.sync(() => {
+          if (filter?.allowedProjectIds !== undefined && filter.allowedProjectIds.length === 0) {
+            return [];
+          }
+          const allowedSet =
+            filter?.allowedProjectIds !== undefined ? new Set(filter.allowedProjectIds) : null;
+          let list = [...outcomes.values()].filter((row) => {
+            if (filter?.projectId !== undefined && row.projectId !== filter.projectId) return false;
+            if (allowedSet !== null && !allowedSet.has(row.projectId)) return false;
+            if (filter?.workflowId !== undefined && row.workflowId !== filter.workflowId)
+              return false;
+            if (filter?.harnessFamily !== undefined && row.harnessFamily !== filter.harnessFamily) {
+              return false;
+            }
+            if (filter?.sinceMs !== undefined && row.completedAtMs < filter.sinceMs) return false;
+            return true;
+          });
+          list = list.toSorted((a, b) => a.completedAtMs - b.completedAtMs);
+          if (filter?.limit !== undefined) {
+            list = list.slice(0, filter.limit);
+          }
+          return list;
+        }),
+    ),
   });
 
   return {
@@ -700,69 +709,73 @@ export function makeFakeAuditLogPort(): FakeAuditLogController {
       entries.push(record);
       return record;
     }),
-    query: Effect.fn("FakeAuditLogPort.query")(function* (filter?: QueryAuditLogFilter) {
-      if (filter?.allowedProjectIds !== undefined && filter.allowedProjectIds.length === 0) {
-        return [];
-      }
-      const allowedSet =
-        filter?.allowedProjectIds !== undefined ? new Set(filter.allowedProjectIds) : null;
-      let matched = entries.filter((row) => {
-        if (filter?.projectId !== undefined && row.projectId !== filter.projectId) return false;
-        if (allowedSet !== null && (row.projectId === null || !allowedSet.has(row.projectId))) {
-          return false;
+    query: Effect.fn("FakeAuditLogPort.query")((filter?: QueryAuditLogFilter) =>
+      Effect.sync(() => {
+        if (filter?.allowedProjectIds !== undefined && filter.allowedProjectIds.length === 0) {
+          return [];
         }
-        if (filter?.actorId !== undefined && row.actorId !== filter.actorId) return false;
-        if (filter?.category !== undefined && row.category !== filter.category) return false;
-        if (filter?.entityId !== undefined && row.entityId !== filter.entityId) return false;
-        if (filter?.sinceMs !== undefined && row.createdAtMs < filter.sinceMs) return false;
-        if (filter?.untilMs !== undefined && row.createdAtMs > filter.untilMs) return false;
-        if (filter?.afterSeq !== undefined && row.seq <= filter.afterSeq) return false;
-        return true;
-      });
-      if (filter?.limit !== undefined) {
-        matched = matched.slice(0, filter.limit);
-      }
-      return matched;
-    }),
-    verifyHashChain: Effect.fn("FakeAuditLogPort.verifyHashChain")(function* () {
-      let expectedPrevHash: Sha256Hex | null = null;
-      for (let idx = 0; idx < entries.length; idx += 1) {
-        const entry = entries[idx]!;
-        const expectedSeq = idx + 1;
-        if (entry.seq !== expectedSeq) {
-          return {
-            valid: false,
-            checkedCount: idx + 1,
-            brokenAtSeq: entry.seq,
-            reason: `Expected seq ${expectedSeq}, found ${entry.seq}.`,
-          };
+        const allowedSet =
+          filter?.allowedProjectIds !== undefined ? new Set(filter.allowedProjectIds) : null;
+        let matched = entries.filter((row) => {
+          if (filter?.projectId !== undefined && row.projectId !== filter.projectId) return false;
+          if (allowedSet !== null && (row.projectId === null || !allowedSet.has(row.projectId))) {
+            return false;
+          }
+          if (filter?.actorId !== undefined && row.actorId !== filter.actorId) return false;
+          if (filter?.category !== undefined && row.category !== filter.category) return false;
+          if (filter?.entityId !== undefined && row.entityId !== filter.entityId) return false;
+          if (filter?.sinceMs !== undefined && row.createdAtMs < filter.sinceMs) return false;
+          if (filter?.untilMs !== undefined && row.createdAtMs > filter.untilMs) return false;
+          if (filter?.afterSeq !== undefined && row.seq <= filter.afterSeq) return false;
+          return true;
+        });
+        if (filter?.limit !== undefined) {
+          matched = matched.slice(0, filter.limit);
         }
-        if (entry.prevHash !== expectedPrevHash) {
-          return {
-            valid: false,
-            checkedCount: idx + 1,
-            brokenAtSeq: entry.seq,
-            reason: `Broken prevHash link at seq ${entry.seq}.`,
-          };
+        return matched;
+      }),
+    ),
+    verifyHashChain: Effect.fn("FakeAuditLogPort.verifyHashChain")(() =>
+      Effect.sync(() => {
+        let expectedPrevHash: Sha256Hex | null = null;
+        for (let idx = 0; idx < entries.length; idx += 1) {
+          const entry = entries[idx]!;
+          const expectedSeq = idx + 1;
+          if (entry.seq !== expectedSeq) {
+            return {
+              valid: false,
+              checkedCount: idx + 1,
+              brokenAtSeq: entry.seq,
+              reason: `Expected seq ${expectedSeq}, found ${entry.seq}.`,
+            };
+          }
+          if (entry.prevHash !== expectedPrevHash) {
+            return {
+              valid: false,
+              checkedCount: idx + 1,
+              brokenAtSeq: entry.seq,
+              reason: `Broken prevHash link at seq ${entry.seq}.`,
+            };
+          }
+          const computed = computeAuditRecordHash(entry);
+          if (entry.recordHash !== undefined && entry.recordHash !== computed) {
+            return {
+              valid: false,
+              checkedCount: idx + 1,
+              brokenAtSeq: entry.seq,
+              reason: `Record hash mismatch at seq ${entry.seq}.`,
+            };
+          }
+          expectedPrevHash = computed;
         }
-        const computed = computeAuditRecordHash(entry);
-        if (entry.recordHash !== undefined && entry.recordHash !== computed) {
-          return {
-            valid: false,
-            checkedCount: idx + 1,
-            brokenAtSeq: entry.seq,
-            reason: `Record hash mismatch at seq ${entry.seq}.`,
-          };
-        }
-        expectedPrevHash = computed;
-      }
-      return {
-        valid: true,
-        checkedCount: entries.length,
-        brokenAtSeq: null,
-        reason: null,
-      };
-    }),
+        return {
+          valid: true,
+          checkedCount: entries.length,
+          brokenAtSeq: null,
+          reason: null,
+        };
+      }),
+    ),
   });
 
   return {
@@ -795,14 +808,18 @@ export function makeFakeDeletionHooksPort(options?: {
   const derivedCount = options?.derivedCountPerArtifact ?? 1;
 
   const service = DeletionHooksPort.of({
-    onArtifactDeleted: Effect.fn("FakeDeletionHooksPort.onArtifactDeleted")(function* (event) {
-      deletedArtifacts.push(event);
-      return { purgedCount: derivedCount };
-    }),
-    onDecisionDeleted: Effect.fn("FakeDeletionHooksPort.onDecisionDeleted")(function* (event) {
-      deletedDecisions.push(event);
-      return { purgedCount: derivedCount };
-    }),
+    onArtifactDeleted: Effect.fn("FakeDeletionHooksPort.onArtifactDeleted")((event) =>
+      Effect.sync(() => {
+        deletedArtifacts.push(event);
+        return { purgedCount: derivedCount };
+      }),
+    ),
+    onDecisionDeleted: Effect.fn("FakeDeletionHooksPort.onDecisionDeleted")((event) =>
+      Effect.sync(() => {
+        deletedDecisions.push(event);
+        return { purgedCount: derivedCount };
+      }),
+    ),
   });
 
   return {
@@ -869,35 +886,36 @@ export function makeFakeRetentionDeletionPort(options?: {
         return stored;
       },
     ),
-    getRetentionPolicy: Effect.fn("FakeRetentionDeletionPort.getRetentionPolicy")(
-      function* (projectId) {
+    getRetentionPolicy: Effect.fn("FakeRetentionDeletionPort.getRetentionPolicy")((projectId) =>
+      Effect.sync(() => {
         return Option.fromUndefinedOr(policies.get(projectId));
-      },
+      }),
     ),
     sweepExpiredSnapshots: Effect.fn("FakeRetentionDeletionPort.sweepExpiredSnapshots")(
-      function* (nowMs, projectId) {
-        const sweptSnapshotIds: Array<string> = [];
-        const skippedUnderHoldIds: Array<string> = [];
-        for (const snap of Array.from(snapshots.values())) {
-          if (projectId !== undefined && snap.projectId !== projectId) continue;
-          const policy = policies.get(snap.projectId);
-          const retentionDays = policy?.ambientSnapshotRetentionDays ?? 7;
-          const cutoffMs = nowMs - retentionDays * 86_400_000;
-          if (snap.createdAtMs > cutoffMs) continue;
-          const requestHold =
-            snap.requestId !== null
-              ? findActiveHold("request", snap.requestId, snap.projectId)
-              : undefined;
-          const artifactHold = findActiveHold("artifact", snap.snapshotId, snap.projectId);
-          if (requestHold !== undefined || artifactHold !== undefined) {
-            skippedUnderHoldIds.push(snap.snapshotId);
-            continue;
+      (nowMs, projectId) =>
+        Effect.sync(() => {
+          const sweptSnapshotIds: Array<string> = [];
+          const skippedUnderHoldIds: Array<string> = [];
+          for (const snap of Array.from(snapshots.values())) {
+            if (projectId !== undefined && snap.projectId !== projectId) continue;
+            const policy = policies.get(snap.projectId);
+            const retentionDays = policy?.ambientSnapshotRetentionDays ?? 7;
+            const cutoffMs = nowMs - retentionDays * 86_400_000;
+            if (snap.createdAtMs > cutoffMs) continue;
+            const requestHold =
+              snap.requestId !== null
+                ? findActiveHold("request", snap.requestId, snap.projectId)
+                : undefined;
+            const artifactHold = findActiveHold("artifact", snap.snapshotId, snap.projectId);
+            if (requestHold !== undefined || artifactHold !== undefined) {
+              skippedUnderHoldIds.push(snap.snapshotId);
+              continue;
+            }
+            snapshots.delete(snap.snapshotId);
+            sweptSnapshotIds.push(snap.snapshotId);
           }
-          snapshots.delete(snap.snapshotId);
-          sweptSnapshotIds.push(snap.snapshotId);
-        }
-        return { sweptSnapshotIds, skippedUnderHoldIds, sweptAtMs: nowMs };
-      },
+          return { sweptSnapshotIds, skippedUnderHoldIds, sweptAtMs: nowMs };
+        }),
     ),
     deleteArtifactCascade: Effect.fn("FakeRetentionDeletionPort.deleteArtifactCascade")(function* (
       input: DeleteArtifactCascadeInput,
@@ -976,13 +994,12 @@ export function makeFakeRetentionDeletionPort(options?: {
       holds.set(input.holdId, updated);
       return updated;
     }),
-    isUnderLegalHold: Effect.fn("FakeRetentionDeletionPort.isUnderLegalHold")(function* ({
-      projectId,
-      targetKind,
-      targetId,
-    }) {
-      return Option.fromUndefinedOr(findActiveHold(targetKind, targetId, projectId));
-    }),
+    isUnderLegalHold: Effect.fn("FakeRetentionDeletionPort.isUnderLegalHold")(
+      ({ projectId, targetKind, targetId }) =>
+        Effect.sync(() => {
+          return Option.fromUndefinedOr(findActiveHold(targetKind, targetId, projectId));
+        }),
+    ),
   });
 
   return {
@@ -1014,23 +1031,26 @@ export function makeFakeReadOnlyRecoveryGuardPort(): FakeReadOnlyRecoveryGuardCo
   };
 
   const service = ReadOnlyRecoveryGuardPort.of({
-    getRecoveryStatus: Effect.fn("FakeReadOnlyRecoveryGuardPort.getRecoveryStatus")(function* () {
-      return state;
-    }),
-    assertWriteAllowed: Effect.fn("FakeReadOnlyRecoveryGuardPort.assertWriteAllowed")(function* (
-      requestId: FactoryRequestId,
-    ) {
-      if (state.mode === "normal") {
-        return { allowed: true, mode: "normal" as const, reason: null };
-      }
-      const isPending = state.pendingReconciliationRequestIds.includes(requestId);
-      const reason = isPending
-        ? `Request ${requestId} is locked in read-only recovery pending post-restore reconciliation (backup ${state.restoredFromBackupId ?? "unknown"}).`
-        : state.missingBlobCount > 0
-          ? `Coordinator is in read-only recovery with ${state.missingBlobCount} missing blob(s).`
-          : `Coordinator is in read-only recovery pending reconciliation of ${state.pendingReconciliationRequestIds.length} request(s).`;
-      return { allowed: false, mode: "read_only_recovery" as const, reason };
-    }),
+    getRecoveryStatus: Effect.fn("FakeReadOnlyRecoveryGuardPort.getRecoveryStatus")(() =>
+      Effect.sync(() => {
+        return state;
+      }),
+    ),
+    assertWriteAllowed: Effect.fn("FakeReadOnlyRecoveryGuardPort.assertWriteAllowed")(
+      (requestId: FactoryRequestId) =>
+        Effect.sync(() => {
+          if (state.mode === "normal") {
+            return { allowed: true, mode: "normal" as const, reason: null };
+          }
+          const isPending = state.pendingReconciliationRequestIds.includes(requestId);
+          const reason = isPending
+            ? `Request ${requestId} is locked in read-only recovery pending post-restore reconciliation (backup ${state.restoredFromBackupId ?? "unknown"}).`
+            : state.missingBlobCount > 0
+              ? `Coordinator is in read-only recovery with ${state.missingBlobCount} missing blob(s).`
+              : `Coordinator is in read-only recovery pending reconciliation of ${state.pendingReconciliationRequestIds.length} request(s).`;
+          return { allowed: false, mode: "read_only_recovery" as const, reason };
+        }),
+    ),
     enterReadOnlyRecovery: Effect.fn("FakeReadOnlyRecoveryGuardPort.enterReadOnlyRecovery")(
       function* (input: EnterReadOnlyRecoveryInput) {
         const enteredAtMs = input.enteredAtMs ?? (yield* Clock.currentTimeMillis);
@@ -1209,29 +1229,29 @@ export function makeFakeHarnessCapabilityPolicyPort(): FakeHarnessCapabilityPoli
       rows.set(rowKey(profile.family, profile.harnessName, profile.os), row);
       return row;
     }),
-    listMatrixRows: Effect.fn("FakeHarnessCapabilityPolicyPort.listMatrixRows")(function* (
-      filter?: ListCompatibilityMatrixFilter,
-    ) {
-      return [...rows.values()]
-        .filter((row) => {
-          if (filter?.family !== undefined && row.family !== filter.family) return false;
-          if (filter?.os !== undefined && row.os !== filter.os) return false;
-          if (filter?.enabledOnly === true && !row.enabledForDeployment) return false;
-          return true;
-        })
-        .toSorted((a, b) =>
-          `${a.family}:${a.os}:${a.harnessName}`.localeCompare(
-            `${b.family}:${b.os}:${b.harnessName}`,
-          ),
-        );
-    }),
-    getHarnessProfile: Effect.fn("FakeHarnessCapabilityPolicyPort.getHarnessProfile")(function* ({
-      family,
-      os,
-      harnessName,
-    }) {
-      return Option.fromUndefinedOr(findRow(family, os, harnessName));
-    }),
+    listMatrixRows: Effect.fn("FakeHarnessCapabilityPolicyPort.listMatrixRows")(
+      (filter?: ListCompatibilityMatrixFilter) =>
+        Effect.sync(() => {
+          return [...rows.values()]
+            .filter((row) => {
+              if (filter?.family !== undefined && row.family !== filter.family) return false;
+              if (filter?.os !== undefined && row.os !== filter.os) return false;
+              if (filter?.enabledOnly === true && !row.enabledForDeployment) return false;
+              return true;
+            })
+            .toSorted((a, b) =>
+              `${a.family}:${a.os}:${a.harnessName}`.localeCompare(
+                `${b.family}:${b.os}:${b.harnessName}`,
+              ),
+            );
+        }),
+    ),
+    getHarnessProfile: Effect.fn("FakeHarnessCapabilityPolicyPort.getHarnessProfile")(
+      ({ family, os, harnessName }) =>
+        Effect.sync(() => {
+          return Option.fromUndefinedOr(findRow(family, os, harnessName));
+        }),
+    ),
     setDeploymentProviderEnabled: Effect.fn(
       "FakeHarnessCapabilityPolicyPort.setDeploymentProviderEnabled",
     )(function* (input: SetDeploymentProviderEnabledInput) {

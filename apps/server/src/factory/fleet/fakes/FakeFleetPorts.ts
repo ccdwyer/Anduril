@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic in-memory SHA-256 digest for tests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic in-memory SHA-256 digest for tests.
 import * as NodeCrypto from "node:crypto";
 
 import {

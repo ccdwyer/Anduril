@@ -209,14 +209,14 @@ export const layerRpcStub = Layer.succeed(
 export const layerHttpStub = Layer.succeed(
   DHttpGateway,
   DHttpGateway.of({
-    exportWorkflowVersion: Effect.fn("DHttpGateway.exportWorkflowVersion")(function* () {
-      return {
+    exportWorkflowVersion: Effect.fn("DHttpGateway.exportWorkflowVersion")(() =>
+      Effect.succeed({
         _tag: "Error" as const,
         status: 501,
         code: "unimplemented",
         message:
           "GET /api/factory/authoring/workflows/:workflowId/versions/:version/export is not wired yet (D Wave 0 stub).",
-      };
-    }),
+      }),
+    ),
   }),
 );

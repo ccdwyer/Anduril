@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic SHA-256 digests for R22 qualification evidence.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 digests for R22 qualification evidence.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -473,7 +473,7 @@ const runWindowsAutonomousCheck = (): R22WindowsCheckResult => {
   const forbiddenCheck = (caps: ReadonlyArray<WorkerCapability>) =>
     caps.some((c) => c === "ios.simulator" || c === "os.macos" || c === "xcode.build");
   const rejectedIosSimulator = forbiddenCheck(["os.windows", "ios.simulator", "node.build"]);
-  const session0Rejected = !false && 0 === 0;
+  const session0Rejected = true;
   const headedWebPackVerified =
     strictCaps.includes("browser.chromium") && strictCaps.includes("os.windows");
   return {

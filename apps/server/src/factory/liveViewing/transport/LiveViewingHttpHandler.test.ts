@@ -1,6 +1,6 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 test digests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 test digests.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Offline WHIP/WHEP media server fixture.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Offline WHIP/WHEP media server fixture.
 import * as NodeHttp from "node:http";
 import { makeSfu, sfuConfig, videoOnly } from "./Sfu.ts";
 

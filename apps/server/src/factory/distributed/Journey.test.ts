@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real OS processes, disposable Git repository and a file-backed coordinator.
+// oxlint-disable effecttsgo/node-builtin-import -- Real OS processes, disposable Git repository and a file-backed coordinator.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

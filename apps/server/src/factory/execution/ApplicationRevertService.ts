@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/crypto/fs/path for isolated git revert worktree operations.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/crypto/fs/path for isolated git revert worktree operations.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -67,6 +67,7 @@ export class ApplicationRevertError extends Schema.TaggedError<ApplicationRevert
     message: Schema.String,
     revertOperation: Schema.optional(Schema.Unknown),
     revertCheck: Schema.optional(FactoryExecutionRevertCheckRefusal),
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {}
 
@@ -454,10 +455,11 @@ const make = Effect.gen(function* () {
 
     const repository = resolveRepository(input.repo).pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new ApplicationRevertError({
             reason: "invalid_state",
             message: "Cannot resolve the configured GitHub host.",
+            cause,
           }),
       ),
     );
@@ -650,10 +652,11 @@ const make = Effect.gen(function* () {
         })
         .pipe(
           Effect.mapError(
-            () =>
+            (cause) =>
               new ApplicationRevertError({
                 reason: "ledger_error",
                 message: "Could not record remote intent. Revert paused.",
+                cause,
               }),
           ),
         );

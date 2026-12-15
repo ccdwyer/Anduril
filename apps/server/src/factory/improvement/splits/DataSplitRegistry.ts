@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic SHA-256 manifest digests and unique manifest IDs.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 manifest digests and unique manifest IDs.
 import * as NodeCrypto from "node:crypto";
 
 import {

@@ -1,8 +1,8 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Runs optional project-supplied account setup script for iOS simulator runs.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Runs optional project-supplied account setup script for iOS simulator runs.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Calls optional project-supplied HTTP fixture endpoint for iOS test accounts.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Calls optional project-supplied HTTP fixture endpoint for iOS test accounts.
 import * as NodeHttp from "node:http";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Calls optional project-supplied HTTPS fixture endpoint for iOS test accounts.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Calls optional project-supplied HTTPS fixture endpoint for iOS test accounts.
 import * as NodeHttps from "node:https";
 
 import type { VerifierAccountProviderConfig, VerifierLoginConfig } from "@t3tools/contracts";

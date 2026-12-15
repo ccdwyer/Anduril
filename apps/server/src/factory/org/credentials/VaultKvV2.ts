@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Fixed-size, path-safe Vault scope identifiers.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Fixed-size, path-safe Vault scope identifiers.
 import * as NodeCrypto from "node:crypto";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -65,7 +65,7 @@ async function send(
   value?: string,
 ) {
   const root = method === "DELETE" ? "metadata" : "data";
-  // @effect-diagnostics-next-line globalFetch:off -- The Vault client forbids redirects and bounds the credential response.
+  // oxlint-disable-next-line effecttsgo/global-fetch -- The Vault client forbids redirects and bounds the credential response.
   const res = await fetch(`${config.endpoint}/v1/${config.mount}/${root}/factory/${path}`, {
     method,
     redirect: "error",

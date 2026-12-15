@@ -86,6 +86,31 @@ export function materializeReplayTranscriptWorkspace(
   };
 }
 
+// Recordings come from upstream T3 Code; Anduril sends its own name wherever T3 Code's was sent.
+const RECORDED_PRODUCT_NAME = "T3 Code";
+const PRODUCT_NAME = "Anduril";
+
+function rebrandRecordedValue(value: unknown): unknown {
+  if (typeof value === "string") {
+    return value.replaceAll(RECORDED_PRODUCT_NAME, PRODUCT_NAME);
+  }
+  if (Array.isArray(value)) {
+    return value.map(rebrandRecordedValue);
+  }
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [key, rebrandRecordedValue(entry)]),
+  );
+}
+
+function rebrandExpectedOutbound(entry: ProviderReplayEntry): ProviderReplayEntry {
+  return entry.type === "expect_outbound"
+    ? { ...entry, frame: rebrandRecordedValue(entry.frame) }
+    : entry;
+}
+
 const decodeReplayRecord = Schema.decodeUnknownSync(
   Schema.fromJsonString(ProviderReplayNdjsonRecord),
 );
@@ -154,7 +179,7 @@ export function decodeProviderReplayNdjson(
 
     return decodeTranscript({
       ...metadata,
-      entries,
+      entries: entries.map(rebrandExpectedOutbound),
     });
   });
 }

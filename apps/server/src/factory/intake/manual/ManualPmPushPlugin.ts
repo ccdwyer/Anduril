@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Match the canonical SHA-256 stored by ideation.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Match the canonical SHA-256 stored by ideation.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -377,6 +377,7 @@ const make = Effect.fn("ManualPmPushService.make")(function* (options: ManualPmP
       const input = yield* decodeManualPmPushInput(rawInput).pipe(
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- the decode error echoes the unredacted summary; FactoryIntakeError has no cause field.
             new FactoryIntakeError({
               reason: "invalid_input",
               message:

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Finds the host's lsof once, at load, to read who holds WebDriverAgent's port.
+// oxlint-disable effecttsgo/node-builtin-import -- Finds the host's lsof once, at load, to read who holds WebDriverAgent's port.
 import * as NodeFS from "node:fs";
 
 import * as Schema from "effect/Schema";

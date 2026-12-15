@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Live GitHub PR transport invokes git and gh via execFile.
+// oxlint-disable effecttsgo/node-builtin-import -- Live GitHub PR transport invokes git and gh via execFile.
 import * as NodeChildProcess from "node:child_process";
 
 import * as Config from "effect/Config";
@@ -242,6 +242,9 @@ const ghPrFields =
 
 const resolveGhTarget = Effect.fn("ExecutionRuntime.resolveGhTarget")((repo: string) =>
   GitHubPrDeliveryService.resolvePrTarget(repo).pipe(
+    Effect.tapError((cause) =>
+      Effect.logWarning("Failed to resolve the configured GitHub host", { cause }),
+    ),
     Effect.mapError(
       () =>
         new GitHubPrDeliveryService.GitHubPrTransportError({
@@ -486,6 +489,9 @@ const readReadyGitHubPr = Effect.fn("ExecutionRuntime.GitHubPrTransport.readRead
         ),
       );
       const readiness = yield* decodeJsonUnknown(check.stdout).pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("GitHub merge readiness failed to decode", { cause }),
+        ),
         Effect.mapError(
           () =>
             new GitHubPrDeliveryService.GitHubPrTransportError({
@@ -555,6 +561,9 @@ const readReadyGitHubPr = Effect.fn("ExecutionRuntime.GitHubPrTransport.readRead
         "--slurp",
       ).pipe(
         Effect.flatMap(({ stdout }) => decodeJsonUnknown(stdout)),
+        Effect.tapError((cause) =>
+          Effect.logWarning("Failed to read PR review conversations", { cause }),
+        ),
         Effect.mapError(
           () =>
             new GitHubPrDeliveryService.GitHubPrTransportError({

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 hashing of canonical payloads for ExternalPayloadRef.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 hashing of canonical payloads for ExternalPayloadRef.
 import * as NodeCrypto from "node:crypto";
 
 import {

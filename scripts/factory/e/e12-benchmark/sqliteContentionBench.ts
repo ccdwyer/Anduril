@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs multi-thread WAL SQLite contention benchmark against real file-backed DB.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs multi-thread WAL SQLite contention benchmark against real file-backed DB.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

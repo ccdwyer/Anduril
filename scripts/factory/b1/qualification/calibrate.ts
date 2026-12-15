@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - A host-side driver step; plain Node keeps it small.
+// oxlint-disable effecttsgo/node-builtin-import -- A host-side driver step; plain Node keeps it small.
 /**
  * Q2 condition 3, run live (Fable 21:22 UTC): the canary, the precheck at the start, the 40
  * corpus messages one at a time through Steering's committed classifier, and the precheck at the

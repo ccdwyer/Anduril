@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic SHA-256 fixture lock hashes in tests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 fixture lock hashes in tests.
 import * as NodeCrypto from "node:crypto";
 
 import {

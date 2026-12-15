@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Throwaway folders for the transcript clean-up guard.
+// oxlint-disable effecttsgo/node-builtin-import -- Throwaway folders for the transcript clean-up guard.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

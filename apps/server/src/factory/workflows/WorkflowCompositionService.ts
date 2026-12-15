@@ -119,6 +119,9 @@ const makeWorkflowCompositionPort = Effect.gen(function* () {
               (run) => !budgetStop || run.status === "running" || run.status === "pending",
             ),
           ),
+          Effect.tapError((cause) =>
+            Effect.logWarning("Failed to read workflow status", { cause }),
+          ),
           Effect.mapError(
             () =>
               new FactoryWorkflowCompError({

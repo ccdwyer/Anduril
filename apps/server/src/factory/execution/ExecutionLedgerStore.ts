@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for durable execution ledger entity identifiers.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for durable execution ledger entity identifiers.
 import * as NodeCrypto from "node:crypto";
 
 import { FactoryRequestId, ProjectId, type WorkflowDefinitionV1 } from "@t3tools/contracts";

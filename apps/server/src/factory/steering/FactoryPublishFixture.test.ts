@@ -1,5 +1,5 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-// @effect-diagnostics nodeBuiltinImport:off - the test makes a disposable pilot-shaped home.
+// oxlint-disable effecttsgo/node-builtin-import -- the test makes a disposable pilot-shaped home.
 import { assert, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,

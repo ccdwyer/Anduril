@@ -441,6 +441,9 @@ const make = Effect.gen(function* () {
           Option.getOrUndefined(roles),
           { order: inbox, ...(principal ? { viewer: principal.actorId } : {}) },
         ).pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("factory.intake.workflow-status-load-failed", { cause }),
+          ),
           Effect.mapError(
             () =>
               new FactoryIntakeError({

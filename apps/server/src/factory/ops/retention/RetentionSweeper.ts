@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 digests, random UUIDs, and local snapshot/artifact file cleanup.
+// oxlint-disable effecttsgo/node-builtin-import -- SHA-256 digests, random UUIDs, and local snapshot/artifact file cleanup.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reproduce durable coordinator receipts without contacting a provider.
+// oxlint-disable effecttsgo/node-builtin-import -- Reproduce durable coordinator receipts without contacting a provider.
 import * as NodeCrypto from "node:crypto";
 import { expect, it } from "@effect/vitest";
 import {

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 turns the per-link idempotency key into a stable draft id.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 turns the per-link idempotency key into a stable draft id.
 import * as NodeCrypto from "node:crypto";
 
 import {

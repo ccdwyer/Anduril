@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the fixture target is a loopback listener on Node APIs.
+// oxlint-disable effecttsgo/node-builtin-import -- the fixture target is a loopback listener on Node APIs.
 /**
  * § 3.7 fixture (Fable 05:40 UTC, option C): a disposable loopback publish target behind the
  * outbound effect gate. Off unless T3CODE_FACTORY=1 and T3CODE_FACTORY_PUBLISH_FIXTURE=1; it
@@ -29,6 +29,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
@@ -53,7 +54,7 @@ export const enabled = Effect.map(
 /** Read only when the target starts, so a bad value cannot stop a server without the fixture. */
 const targetConfig = Config.all({
   port: Config.Int("T3CODE_FACTORY_PUBLISH_FIXTURE_PORT").pipe(Config.withDefault(0)),
-  token: Config.String("T3CODE_FACTORY_PUBLISH_FIXTURE_TOKEN").pipe(Config.option),
+  token: Config.Redacted("T3CODE_FACTORY_PUBLISH_FIXTURE_TOKEN").pipe(Config.option),
   // How long the target holds a PUT before answering: the claim stays sent, not confirmed.
   delayMs: Config.Int("T3CODE_FACTORY_PUBLISH_FIXTURE_DELAY_MS").pipe(Config.withDefault(0)),
 });
@@ -232,7 +233,7 @@ const handle =
         json(response, 200, { remoteRef: `fixture:${key}` });
       };
       if (delayMs <= 0) return answer();
-      // @effect-diagnostics-next-line globalTimers:off -- a Node listener callback, outside Effect.
+      // oxlint-disable-next-line effecttsgo/global-timers -- a Node listener callback, outside Effect.
       const timer = setTimeout(() => {
         pending.delete(timer);
         answer();
@@ -248,7 +249,7 @@ export const layerTarget = Layer.effect(
     const config = yield* targetConfig;
     // Fabricated: the driver's own made-up token, or a random one. Never a real credential.
     const token = Option.getOrElse(
-      config.token,
+      Option.map(config.token, Redacted.value),
       () => `fixture-${NodeCrypto.randomBytes(16).toString("hex")}`,
     );
     const published = new Map<string, PublishedEntry>();

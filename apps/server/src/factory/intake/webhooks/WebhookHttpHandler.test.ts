@@ -359,8 +359,10 @@ describe("C2-6 WebhookHttpHandler & Poll/Webhook Convergence", () => {
             responses.map((response) => response.status),
             [202, 202],
           );
-          const results = yield* Effect.promise(() =>
-            Promise.all(responses.map((response) => response.json())),
+          const results = yield* Effect.forEach(
+            responses,
+            (response) => Effect.promise(() => response.json()),
+            { concurrency: "unbounded" },
           );
           assert.deepStrictEqual(
             results

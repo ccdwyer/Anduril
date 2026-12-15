@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Sync marker read called from Git removal and storage cleanup, which run outside Effect file services.
+// oxlint-disable effecttsgo/node-builtin-import -- Sync marker read called from Git removal and storage cleanup, which run outside Effect file services.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

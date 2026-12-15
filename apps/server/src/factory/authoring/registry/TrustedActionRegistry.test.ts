@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Temporary workspace dir & SHA-256 verification tests for S3-12.
+// oxlint-disable effecttsgo/node-builtin-import -- Temporary workspace dir & SHA-256 verification tests for S3-12.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

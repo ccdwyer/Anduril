@@ -1,12 +1,12 @@
 import type { ProjectId } from "@t3tools/contracts";
 import { parseSetupProposals as compileProposals } from "@t3tools/shared/factoryWorkflowProposals";
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource, msg } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 
 export function parseSetupProposals(
   projectId: ProjectId,
   text: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   return compileProposals(projectId, text, {
     label: resolve(msg("Owner decision")),

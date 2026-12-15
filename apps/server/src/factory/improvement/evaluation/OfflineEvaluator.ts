@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 hashing for default matched-case evaluation and report IDs.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 hashing for default matched-case evaluation and report IDs.
 import * as NodeCrypto from "node:crypto";
 
 import {

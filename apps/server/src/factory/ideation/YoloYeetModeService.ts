@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for deterministic intent-revision advancement command IDs.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic intent-revision advancement command IDs.
 import * as NodeCrypto from "node:crypto";
 
 import { CommandId, FactoryRequestId, SteeringAuthorId, ProjectId } from "@t3tools/contracts";

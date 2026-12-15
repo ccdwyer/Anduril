@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/crypto/fs/path to run validated preset builds, synthesize capture IDs, and resolve candidate dist/ dirs.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/crypto/fs/path to run validated preset builds, synthesize capture IDs, and resolve candidate dist/ dirs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

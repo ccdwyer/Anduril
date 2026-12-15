@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Ephemeral temp dirs and SHA-256 digests for real-SQLite E2E integration tests.
+// oxlint-disable effecttsgo/node-builtin-import -- Ephemeral temp dirs and SHA-256 digests for real-SQLite E2E integration tests.
 import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto HMAC-SHA256 envelope signing, node:http loopback relay server, and node:perf_hooks monotonic timing.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto HMAC-SHA256 envelope signing, node:http loopback relay server, and node:perf_hooks monotonic timing.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";

@@ -39,8 +39,10 @@ const normalizeIso = (
 ): { readonly iso: string; readonly ms: number } => {
   const parsed = Date.parse(value);
   if (!Number.isFinite(parsed) || parsed < 0) {
+    // oxlint-disable-next-line effecttsgo/global-date -- this plugin may import only @t3tools/factory-intake-sdk, so Effect's DateTime is unavailable
     return { iso: new Date(fallbackMs).toISOString(), ms: fallbackMs };
   }
+  // oxlint-disable-next-line effecttsgo/global-date -- this plugin may import only @t3tools/factory-intake-sdk, so Effect's DateTime is unavailable
   return { iso: new Date(parsed).toISOString(), ms: parsed };
 };
 

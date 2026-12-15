@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 project scope digest for unambiguous intake secret env prefixes.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 project scope digest for unambiguous intake secret env prefixes.
 import * as NodeCrypto from "node:crypto";
 
 import { TrimmedNonEmptyString, type IntakeCursorState, type ProjectId } from "@t3tools/contracts";

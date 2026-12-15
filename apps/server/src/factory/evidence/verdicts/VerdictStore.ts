@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- UUIDs for verdict & waiver IDs.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- UUIDs for verdict & waiver IDs.
 import * as NodeCrypto from "node:crypto";
 
 import {

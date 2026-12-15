@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Deterministic SHA-256 deployment identifiers.
+// oxlint-disable effecttsgo/node-builtin-import -- Deterministic SHA-256 deployment identifiers.
 import * as NodeCrypto from "node:crypto";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "@t3tools/contracts";

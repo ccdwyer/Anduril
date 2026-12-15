@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- End-to-end T1-T6 acceptance suite creates real temp git repos, worktrees, and PNG proof fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- End-to-end T1-T6 acceptance suite creates real temp git repos, worktrees, and PNG proof fixtures.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

@@ -6,7 +6,7 @@ import {
   ProjectId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import { ideationNoticeText, presentIdeationCard } from "./ideationCard.ts";
 
@@ -154,7 +154,7 @@ describe("phone ideation card", () => {
     const refused = (reason: FactoryIntakeError["reason"]) =>
       ideationNoticeText(
         { _tag: "NotQueued", error: new FactoryIntakeError({ reason, message: "Server words." }) },
-        mFallback,
+        mSource,
       );
     expect(refused("repository_required")).toBe(
       "This project needs a repository and base branch before work can be queued. Set them up on the computer, then try again.",
@@ -168,13 +168,13 @@ describe("phone ideation card", () => {
     expect(refused("invalid_input")).toBe(
       "This computer could not queue the brief as it stands: Server words.",
     );
-    expect(ideationNoticeText({ _tag: "NotQueued", error: new Error("lost") }, mFallback)).toBe(
+    expect(ideationNoticeText({ _tag: "NotQueued", error: new Error("lost") }, mSource)).toBe(
       "Not queued yet. Try again: the same brief cannot be queued twice.",
     );
-    expect(ideationNoticeText({ _tag: "NotSent", error: new Error("lost") }, mFallback)).toBe(
+    expect(ideationNoticeText({ _tag: "NotSent", error: new Error("lost") }, mSource)).toBe(
       "Your answer was not sent. Check the connection and try again.",
     );
-    expect(ideationNoticeText({ _tag: "NotAccepted", error: new Error("no") }, mFallback)).toBe(
+    expect(ideationNoticeText({ _tag: "NotAccepted", error: new Error("no") }, mSource)).toBe(
       "Your answer was saved but not frozen. Check it, then accept it.",
     );
   });

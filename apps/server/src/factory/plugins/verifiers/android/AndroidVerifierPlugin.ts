@@ -1,8 +1,8 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Reads git HEAD for target build verification without hardcoding host paths.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Reads git HEAD for target build verification without hardcoding host paths.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic SHA-256 digests for .apk builds and verification artifacts.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 digests for .apk builds and verification artifacts.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Reads built .apk binary to verify deterministic build identity.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Reads built .apk binary to verify deterministic build identity.
 import * as NodeFS from "node:fs";
 
 import {

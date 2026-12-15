@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs configurable xcrun simctl / AX bridge commands and scans local DiagnosticReports for iOS Simulator verification.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs configurable xcrun simctl / AX bridge commands and scans local DiagnosticReports for iOS Simulator verification.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -1032,7 +1032,7 @@ export const makeSimctlIosSimulatorDriver = (
   const execCommand = options?.execCommand ?? defaultExecCommand;
   const fetchHttp = options?.fetchHttp ?? defaultFetchHttpText;
   const crashScanner = options?.scanCrashReports ?? scanIosCrashReports;
-  // @effect-diagnostics-next-line globalDate:off -- Synchronous timestamp provider injected for diagnostic crash-report cutoff.
+  // oxlint-disable-next-line effecttsgo/global-date -- Synchronous timestamp provider injected for diagnostic crash-report cutoff.
   const nowMs = options?.nowMs ?? (() => Date.now());
   const crashSettleMs = options?.crashSettleMs ?? 2_000;
   const crashReportWaitMs = options?.crashReportWaitMs ?? 6_000;

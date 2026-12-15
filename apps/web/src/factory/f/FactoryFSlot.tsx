@@ -1,3 +1,4 @@
+import type { MessageResolver } from "../../i18n/messages";
 import { RegistryContext } from "@effect/atom-react";
 import type {
   CanaryRolloutState,
@@ -14,7 +15,7 @@ import type {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useContext, useState } from "react";
 
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
@@ -65,7 +66,7 @@ interface ImprovementDashboardConnectedProps {
   readonly outcomeReport?: PromotionOutcomeReport | null;
 }
 
-function formatRpcFailure(cause: Cause.Cause<unknown>): string {
+function formatRpcFailure(cause: Cause.Cause<unknown>, resolve: MessageResolver): string {
   const squashed = Cause.squash(cause);
   if (squashed instanceof Error && squashed.message.trim().length > 0) {
     return squashed.message;
@@ -79,7 +80,7 @@ function formatRpcFailure(cause: Cause.Cause<unknown>): string {
   ) {
     return squashed.message;
   }
-  return formatEnvironmentQueryError(cause);
+  return formatEnvironmentQueryError(cause, resolve);
 }
 
 function ImprovementDashboardConnected(props: ImprovementDashboardConnectedProps) {
@@ -94,6 +95,7 @@ function ImprovementDashboardConnected(props: ImprovementDashboardConnectedProps
     rollout: initialRollout = null,
     outcomeReport = null,
   } = props;
+  const m = useMessages();
 
   const [recordedDecision, setRecordedDecision] = useState<{
     readonly projectId: ProjectId;
@@ -126,7 +128,7 @@ function ImprovementDashboardConnected(props: ImprovementDashboardConnectedProps
       return result.value.ownerDecision;
     }
     if (AsyncResult.isFailure(result)) {
-      throw new Error(formatRpcFailure(result.cause));
+      throw new Error(formatRpcFailure(result.cause, m));
     }
     throw new Error("Owner decision request did not complete.");
   };
@@ -139,7 +141,7 @@ function ImprovementDashboardConnected(props: ImprovementDashboardConnectedProps
       return result.value.rollout;
     }
     if (AsyncResult.isFailure(result)) {
-      throw new Error(formatRpcFailure(result.cause));
+      throw new Error(formatRpcFailure(result.cause, m));
     }
     throw new Error("Manual canary rollback request did not complete.");
   };

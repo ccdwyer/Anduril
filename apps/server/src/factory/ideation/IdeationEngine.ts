@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for deterministic ideation session/artifact identifiers and hashes.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic ideation session/artifact identifiers and hashes.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -2153,17 +2153,15 @@ const make = Effect.gen(function* () {
             WHERE session_id = ${sessionId} AND question_id = ${input.reviseFrom}
               AND status = 'open'`.pipe(Effect.mapError(mapSqlError));
         }
-      } else if (
-        !(
-          started.stage === "revise" &&
-          started.annotations.some(
-            (a) =>
-              !a.historical &&
-              a.annotationId === input.reviseFrom &&
-              a.intentRevision + 1 === revision,
-          )
+      } else if (!(
+        started.stage === "revise" &&
+        started.annotations.some(
+          (a) =>
+            !a.historical &&
+            a.annotationId === input.reviseFrom &&
+            a.intentRevision + 1 === revision,
         )
-      ) {
+      )) {
         return yield* new IdeationError({
           reason: "stale_version",
           message: "Refresh before revising this spec.",

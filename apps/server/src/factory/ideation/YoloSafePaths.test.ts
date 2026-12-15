@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/fs/os/path for real git replace test fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/fs/os/path for real git replace test fixtures.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

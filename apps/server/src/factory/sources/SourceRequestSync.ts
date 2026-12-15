@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 digest of a thread's scope text.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 digest of a thread's scope text.
 import * as NodeCrypto from "node:crypto";
 
 import type { ProjectId } from "@t3tools/contracts";

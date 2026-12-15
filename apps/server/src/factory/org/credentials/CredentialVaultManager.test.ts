@@ -1,9 +1,9 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Generates random AES-256 test key for encrypted file backend test.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Generates random AES-256 test key for encrypted file backend test.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Inspects encrypted vault file bytes to verify zero plaintext on disk.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Inspects encrypted vault file bytes to verify zero plaintext on disk.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Creates temp directory path for encrypted vault test.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Creates temp directory path for encrypted vault test.
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";

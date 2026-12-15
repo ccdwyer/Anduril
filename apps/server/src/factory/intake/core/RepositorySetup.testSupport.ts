@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Local Git fixtures outside the checkout.
+// oxlint-disable effecttsgo/node-builtin-import -- Local Git fixtures outside the checkout.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Independent SigV4 verifier running on loopback with disposable credentials.
+// oxlint-disable effecttsgo/node-builtin-import -- Independent SigV4 verifier running on loopback with disposable credentials.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import { assert, it } from "@effect/vitest";

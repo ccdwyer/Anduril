@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Creates temp DiagnosticReports fixtures for deterministic crash-log scanning tests.
+// oxlint-disable effecttsgo/node-builtin-import -- Creates temp DiagnosticReports fixtures for deterministic crash-log scanning tests.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

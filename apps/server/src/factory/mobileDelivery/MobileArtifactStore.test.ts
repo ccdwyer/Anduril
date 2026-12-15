@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Hashes fixture artifact bytes the same way the store does.
+// oxlint-disable effecttsgo/node-builtin-import -- Hashes fixture artifact bytes the same way the store does.
 import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

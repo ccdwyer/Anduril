@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- File-backed SQLite upgrade & rollback tests in isolated tmp dir.
+// oxlint-disable effecttsgo/node-builtin-import -- File-backed SQLite upgrade & rollback tests in isolated tmp dir.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

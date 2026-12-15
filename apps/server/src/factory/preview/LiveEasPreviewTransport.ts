@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs parameterized `eas` CLI commands via execFile without shell interpolation.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs parameterized `eas` CLI commands via execFile without shell interpolation.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

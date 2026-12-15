@@ -1,9 +1,9 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Real filesystem verification for workspace wipe and isolation boundary tests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Real filesystem verification for workspace wipe and isolation boundary tests.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Real filesystem verification for workspace wipe and isolation boundary tests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Real filesystem verification for workspace wipe and isolation boundary tests.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Real filesystem verification for workspace wipe and isolation boundary tests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Real filesystem verification for workspace wipe and isolation boundary tests.
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

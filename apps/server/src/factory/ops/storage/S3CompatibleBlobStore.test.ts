@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs real loopback HTTP S3 mock server & SHA-256 verification.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs real loopback HTTP S3 mock server & SHA-256 verification.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 

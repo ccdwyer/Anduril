@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Build a bounded snapshot from a committed Git tree.
+// oxlint-disable effecttsgo/node-builtin-import -- Build a bounded snapshot from a committed Git tree.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";

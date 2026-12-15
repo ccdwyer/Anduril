@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Opaque Redis project and client keys.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Opaque Redis project and client keys.
 import * as NodeCrypto from "node:crypto";
 import * as NodeRedis from "@effect/platform-node/NodeRedis";
 import type { ProjectRoleError } from "../roles/ProjectRolePort.ts";

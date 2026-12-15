@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- On-disk SHA-256 verification of trusted action scripts (S3-12).
+// oxlint-disable effecttsgo/node-builtin-import -- On-disk SHA-256 verification of trusted action scripts (S3-12).
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

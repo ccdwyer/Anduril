@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Generate OIDC nonce, state and PKCE verifier using the host CSPRNG.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Generate OIDC nonce, state and PKCE verifier using the host CSPRNG.
 import * as NodeCrypto from "node:crypto";
 import { SteeringAuthorId } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";

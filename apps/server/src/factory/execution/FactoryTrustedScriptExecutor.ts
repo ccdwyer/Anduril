@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/crypto/fs/path to verify digests and spawn non-shell trusted actions.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/crypto/fs/path to verify digests and spawn non-shell trusted actions.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -265,7 +265,7 @@ const spawnVerifiedScript = (input: {
     const killChild = () => {
       if (!child.killed) {
         child.kill("SIGTERM");
-        // @effect-diagnostics-next-line globalTimers:off -- Raw child-process SIGKILL escalation timer inside Effect.callback.
+        // oxlint-disable-next-line effecttsgo/global-timers -- Raw child-process SIGKILL escalation timer inside Effect.callback.
         const killer = setTimeout(() => {
           if (child.exitCode === null && child.signalCode === null) {
             child.kill("SIGKILL");
@@ -275,7 +275,7 @@ const spawnVerifiedScript = (input: {
       }
     };
 
-    // @effect-diagnostics-next-line globalTimersInEffect:off -- Raw child-process timeout guard inside Effect.callback.
+    // oxlint-disable-next-line effecttsgo/global-timers-in-effect -- Raw child-process timeout guard inside Effect.callback.
     const timer = setTimeout(() => {
       timedOut = true;
       killChild();

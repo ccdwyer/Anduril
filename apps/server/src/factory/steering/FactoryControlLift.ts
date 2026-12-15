@@ -185,6 +185,7 @@ const make = Effect.gen(function* () {
     Effect.tapError((cause) =>
       Effect.logWarning("factory.steering.worker-failed", { task: "recoverAtStartup", cause }),
     ),
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- background worker of type never: startup recovery must eventually land before the sweeps start; the steering runtime's fiber interruption ends it
     Effect.retry(Schedule.spaced(LIFT_SWEEP)),
     logFailure("recoverAtStartup"),
     Effect.andThen(

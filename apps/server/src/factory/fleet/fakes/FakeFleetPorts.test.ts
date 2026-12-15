@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes SHA-256 fixture digests in unit tests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes SHA-256 fixture digests in unit tests.
 import * as NodeCrypto from "node:crypto";
 
 import {

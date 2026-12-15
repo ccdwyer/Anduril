@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test support: spawns the fake Codex app-server fixture and writes its per-turn control file.
+// oxlint-disable effecttsgo/node-builtin-import -- Test support: spawns the fake Codex app-server fixture and writes its per-turn control file.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

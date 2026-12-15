@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - A one-shot export script; synchronous Node APIs keep it small.
+// oxlint-disable effecttsgo/node-builtin-import -- A one-shot export script; synchronous Node APIs keep it small.
 /**
  * A-8: exports one thread's event log as a sanitized live trace. Only structural fields leave the
  * database; content, titles, ids and paths never do.

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Signs recorded Sentry webhook fixtures deterministically.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Signs recorded Sentry webhook fixtures deterministically.
 import * as NodeCrypto from "node:crypto";
 
 import type { SentryIssuePayload, SentryWebhookPayload } from "../SentryPlugin.ts";

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 IDs for replay-stable workflow Call edges across restarts.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 IDs for replay-stable workflow Call edges across restarts.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -412,6 +412,9 @@ const makeWith = Effect.fn("WorkflowCall.makeWith")(function* (options: Workflow
           message: "Completed call has no output receipt.",
         });
       const decodedOutput = yield* decodeUnknownJsonString(existingEdge.output_json).pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("factory.workflows.call-output-invalid", { cause }),
+        ),
         Effect.mapError(
           () =>
             new FactoryWorkflowCompError({
