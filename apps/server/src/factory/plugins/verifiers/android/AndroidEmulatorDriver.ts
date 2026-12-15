@@ -18,6 +18,12 @@ import { showsMarker, topTexts, type ScreenFrame, type ScreenText } from "../Ver
 import { pngSize } from "../web/InkCheck.ts";
 import { MINIMAL_PNG_BYTES } from "../web/WebBrowserDriver.ts";
 import { parseUiAutomatorDump } from "./AndroidUiDump.ts";
+import {
+  LOGBOX_DISMISS_LIMIT,
+  androidLogBoxNodes,
+  nextLogBoxDismissal,
+  readLogBox,
+} from "../LogBox.ts";
 
 export class AndroidEmulatorDriverError extends Schema.TaggedError<AndroidEmulatorDriverError>()(
   "AndroidEmulatorDriverError",
@@ -104,6 +110,8 @@ export interface AndroidEmulatorObservation {
   readonly unsettled?: string;
   /** Why the app had not finished starting when the screen was read; nothing on it is judged. */
   readonly starting?: string;
+  /** React Native LogBox notices and panels closed before the screen was read; evidence only. */
+  readonly logBoxDismissed?: ReadonlyArray<string>;
 }
 
 export interface AndroidEmulatorInspectInput {
@@ -549,6 +557,8 @@ export const makeAdbAndroidEmulatorDriver = (
     });
     let launchedAt: string | null = null;
     let launchPid: string | null | undefined = null;
+    // Once LogBox was closed the app is known to be a React Native dev build for the session.
+    let reactNativeDev = false;
     let unsettled: string | undefined;
     let starting: { readonly reason: string; readonly marker: MobileScreenMarker } | undefined;
 
@@ -683,6 +693,31 @@ export const makeAdbAndroidEmulatorDriver = (
         }
       }
       return { tapped, note: notes.length > 0 ? notes.join(" ") : undefined };
+    });
+
+    // Closes a dev build's non-fatal LogBox notices and panels, one tap per log, so the screen
+    // under them is read; a fatal one stays for the judge. Returns what it closed.
+    const dismissLogBox = Effect.fn("AndroidEmulatorDriver.adb.dismissLogBox")(function* (
+      packageName: string,
+      shown: string,
+    ) {
+      const dismissed: Array<string> = [];
+      for (let tap = 0; tap < LOGBOX_DISMISS_LIMIT; tap++) {
+        const read = tap === 0 ? { xml: shown } : yield* dumpOnce();
+        if ("failure" in read) break;
+        const next = nextLogBoxDismissal(
+          readLogBox(
+            androidLogBoxNodes(parseUiAutomatorDump(read.xml, undefined, packageName).nodes),
+          ),
+        );
+        // Still there after its tap: LogBox merges repeats, so the tap did not close it.
+        if (next === undefined || next.what === dismissed.at(-1)) break;
+        const tapped = yield* tryAdb(["input", "tap", String(next.point.x), String(next.point.y)]);
+        if (tapped === null) break;
+        dismissed.push(next.what);
+        yield* settleAfterLaunch(packageName);
+      }
+      return dismissed;
     });
 
     const inspectActivityStack = Effect.fn("AndroidEmulatorDriver.adb.inspectActivityStack")(
@@ -880,7 +915,7 @@ export const makeAdbAndroidEmulatorDriver = (
         const activityStack = yield* inspectActivityStack();
         const windowBefore = yield* tryAdb(["dumpsys", "window"]);
         const focusBefore = windowBefore === null ? null : parseFocusedWindow(windowBefore);
-        const screenshotPng = yield* Effect.tryPromise({
+        const screenshot = Effect.tryPromise({
           try: () =>
             execToolBuffer(adbBin, [...serialArgs, "exec-out", "screencap", "-p"], timeoutMs),
           catch: (cause) =>
@@ -889,8 +924,22 @@ export const makeAdbAndroidEmulatorDriver = (
               message: `Failed to capture Android screenshot on ${serial}: ${String(cause)}`,
             }),
         });
-        const dump = yield* readScreen();
-        const parsed = parseUiAutomatorDump(dump, pngSize(screenshotPng), inspectInput.packageName);
+        let screenshotPng = yield* screenshot;
+        let dump = yield* readScreen();
+        const logBoxDismissed = yield* dismissLogBox(inspectInput.packageName, dump);
+        if (logBoxDismissed.length > 0) {
+          reactNativeDev = true;
+          screenshotPng = yield* screenshot;
+          dump = yield* readScreen();
+        }
+        const parsed = parseUiAutomatorDump(
+          dump,
+          pngSize(screenshotPng),
+          inspectInput.packageName,
+          {
+            reactNativeDev,
+          },
+        );
         const windowAfter = yield* tryAdb(["dumpsys", "window"]);
         const focusAfter = windowAfter === null ? null : parseFocusedWindow(windowAfter);
         const pid = yield* readPid();
@@ -943,6 +992,7 @@ export const makeAdbAndroidEmulatorDriver = (
           markerMissing(dump, inspectInput.packageName, starting.marker) !== undefined
             ? { starting: starting.reason }
             : {}),
+          ...(logBoxDismissed.length > 0 ? { logBoxDismissed } : {}),
           screenshotPng,
           assertionsExecuted: 1,
         } satisfies AndroidEmulatorObservation;

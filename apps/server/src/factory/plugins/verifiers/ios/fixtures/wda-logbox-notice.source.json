@@ -1,0 +1,719 @@
+{
+  "value": {
+    "customActions": null,
+    "nativeFrame": "{{0, 0}, {402, 874}}",
+    "label": "Live Fixture",
+    "rawIdentifier": null,
+    "traits": "",
+    "frame": "{{0, 0}, {402, 874}}",
+    "isVisible": "1",
+    "type": "Application",
+    "value": null,
+    "isEnabled": "1",
+    "children": [
+      {
+        "customActions": null,
+        "nativeFrame": "{{0, 0}, {402, 874}}",
+        "label": null,
+        "rawIdentifier": null,
+        "traits": "",
+        "frame": "{{0, 0}, {402, 874}}",
+        "isVisible": "1",
+        "type": "Window",
+        "value": null,
+        "isEnabled": "1",
+        "children": [
+          {
+            "customActions": null,
+            "nativeFrame": "{{0, 0}, {402, 874}}",
+            "label": null,
+            "rawIdentifier": null,
+            "traits": "",
+            "frame": "{{0, 0}, {402, 874}}",
+            "isVisible": "1",
+            "type": "Other",
+            "value": null,
+            "isEnabled": "1",
+            "children": [
+              {
+                "customActions": null,
+                "nativeFrame": "{{0, 0}, {402, 874}}",
+                "label": null,
+                "rawIdentifier": null,
+                "traits": "",
+                "frame": "{{0, 0}, {402, 874}}",
+                "isVisible": "1",
+                "type": "Other",
+                "value": null,
+                "isEnabled": "1",
+                "children": [
+                  {
+                    "customActions": null,
+                    "nativeFrame": "{{0, 0}, {402, 874}}",
+                    "label": null,
+                    "rawIdentifier": null,
+                    "traits": "",
+                    "frame": "{{0, 0}, {402, 874}}",
+                    "isVisible": "1",
+                    "type": "Other",
+                    "value": null,
+                    "isEnabled": "1",
+                    "children": [
+                      {
+                        "customActions": null,
+                        "nativeFrame": "{{0, 0}, {402, 874}}",
+                        "label": null,
+                        "rawIdentifier": null,
+                        "traits": "",
+                        "frame": "{{0, 0}, {402, 874}}",
+                        "isVisible": "1",
+                        "type": "Other",
+                        "value": null,
+                        "isEnabled": "1",
+                        "children": [
+                          {
+                            "customActions": null,
+                            "nativeFrame": "{{0, 0}, {402, 874}}",
+                            "label": null,
+                            "rawIdentifier": null,
+                            "traits": "",
+                            "frame": "{{0, 0}, {402, 874}}",
+                            "isVisible": "1",
+                            "type": "Other",
+                            "value": null,
+                            "isEnabled": "1",
+                            "children": [
+                              {
+                                "customActions": null,
+                                "nativeFrame": "{{0, 0}, {402, 874}}",
+                                "label": null,
+                                "rawIdentifier": null,
+                                "traits": "",
+                                "frame": "{{0, 0}, {402, 874}}",
+                                "isVisible": "1",
+                                "type": "Other",
+                                "value": null,
+                                "isEnabled": "1",
+                                "children": [
+                                  {
+                                    "customActions": null,
+                                    "nativeFrame": "{{0, 62}, {402, 738.66668701171875}}",
+                                    "label": null,
+                                    "rawIdentifier": null,
+                                    "traits": "",
+                                    "frame": "{{0, 62}, {402, 739}}",
+                                    "isVisible": "1",
+                                    "type": "Other",
+                                    "value": null,
+                                    "isEnabled": "1",
+                                    "isAccessible": "0",
+                                    "isNativeAccessibilityElement": "0",
+                                    "isFocused": "0",
+                                    "name": null,
+                                    "rect": {
+                                      "y": 62,
+                                      "x": 0,
+                                      "width": 402,
+                                      "height": 739
+                                    }
+                                  },
+                                  {
+                                    "customActions": null,
+                                    "nativeFrame": "{{16, 78}, {370, 60.666667938232422}}",
+                                    "label": "Tasting notes",
+                                    "rawIdentifier": null,
+                                    "traits": "StaticText",
+                                    "frame": "{{16, 78}, {370, 61}}",
+                                    "isVisible": "1",
+                                    "type": "StaticText",
+                                    "value": "Tasting notes",
+                                    "isEnabled": "1",
+                                    "children": [
+                                      {
+                                        "customActions": null,
+                                        "nativeFrame": "{{16, 78}, {370, 60.666667938232422}}",
+                                        "label": "Tasting notes",
+                                        "rawIdentifier": null,
+                                        "traits": "StaticText",
+                                        "frame": "{{16, 78}, {370, 61}}",
+                                        "isVisible": "1",
+                                        "type": "StaticText",
+                                        "value": "Tasting notes",
+                                        "isEnabled": "1",
+                                        "isAccessible": "1",
+                                        "isNativeAccessibilityElement": "1",
+                                        "isFocused": "0",
+                                        "name": "Tasting notes",
+                                        "rect": {
+                                          "y": 78,
+                                          "x": 16,
+                                          "width": 370,
+                                          "height": 61
+                                        }
+                                      }
+                                    ],
+                                    "isAccessible": "0",
+                                    "isNativeAccessibilityElement": "0",
+                                    "isFocused": "0",
+                                    "name": "Tasting notes",
+                                    "rect": {
+                                      "y": 78,
+                                      "x": 16,
+                                      "width": 370,
+                                      "height": 61
+                                    }
+                                  },
+                                  {
+                                    "customActions": null,
+                                    "nativeFrame": "{{16, 150.66666412353516}, {370, 39.333332061767578}}",
+                                    "label": "Prices are not shown right now.",
+                                    "rawIdentifier": null,
+                                    "traits": "StaticText",
+                                    "frame": "{{16, 150}, {370, 40}}",
+                                    "isVisible": "1",
+                                    "type": "StaticText",
+                                    "value": "Prices are not shown right now.",
+                                    "isEnabled": "1",
+                                    "children": [
+                                      {
+                                        "customActions": null,
+                                        "nativeFrame": "{{16, 150.66666412353516}, {370, 39.333332061767578}}",
+                                        "label": "Prices are not shown right now.",
+                                        "rawIdentifier": null,
+                                        "traits": "StaticText",
+                                        "frame": "{{16, 150}, {370, 40}}",
+                                        "isVisible": "1",
+                                        "type": "StaticText",
+                                        "value": "Prices are not shown right now.",
+                                        "isEnabled": "1",
+                                        "isAccessible": "1",
+                                        "isNativeAccessibilityElement": "1",
+                                        "isFocused": "0",
+                                        "name": "Prices are not shown right now.",
+                                        "rect": {
+                                          "y": 150,
+                                          "x": 16,
+                                          "width": 370,
+                                          "height": 40
+                                        }
+                                      }
+                                    ],
+                                    "isAccessible": "0",
+                                    "isNativeAccessibilityElement": "0",
+                                    "isFocused": "0",
+                                    "name": "Prices are not shown right now.",
+                                    "rect": {
+                                      "y": 150,
+                                      "x": 16,
+                                      "width": 370,
+                                      "height": 40
+                                    }
+                                  },
+                                  {
+                                    "customActions": null,
+                                    "nativeFrame": "{{0, 800.66668701171875}, {402, 39.333332061767578}}",
+                                    "label": null,
+                                    "rawIdentifier": null,
+                                    "traits": "",
+                                    "frame": "{{0, 800}, {402, 41}}",
+                                    "isVisible": "0",
+                                    "type": "Other",
+                                    "value": null,
+                                    "isEnabled": "1",
+                                    "isAccessible": "0",
+                                    "isNativeAccessibilityElement": "0",
+                                    "isFocused": "0",
+                                    "name": null,
+                                    "rect": {
+                                      "y": 800,
+                                      "x": 0,
+                                      "width": 402,
+                                      "height": 41
+                                    }
+                                  },
+                                  {
+                                    "customActions": null,
+                                    "nativeFrame": "{{0, 801.66668701171875}, {57.333332061767578, 38.333332061767578}}",
+                                    "label": "home",
+                                    "rawIdentifier": null,
+                                    "traits": "",
+                                    "frame": "{{0, 801}, {58, 40}}",
+                                    "isVisible": "1",
+                                    "type": "Other",
+                                    "value": null,
+                                    "isEnabled": "1",
+                                    "isAccessible": "1",
+                                    "isNativeAccessibilityElement": "1",
+                                    "isFocused": "0",
+                                    "name": "home",
+                                    "rect": {
+                                      "y": 801,
+                                      "x": 0,
+                                      "width": 58,
+                                      "height": 40
+                                    }
+                                  },
+                                  {
+                                    "customActions": null,
+                                    "nativeFrame": "{{57.333332061767578, 801.66668701171875}, {57.666667938232422, 38.333332061767578}}",
+                                    "label": "form",
+                                    "rawIdentifier": null,
+                                    "traits": "",
+                                    "frame": "{{57, 801}, {58, 40}}",
+                                    "isVisible": "1",
+                                    "type": "Other",
+                                    "value": null,
+                                    "isEnabled": "1",
+                                    "isAccessible": "1",
+                                    "isNativeAccessibilityElement": "1",
+                                    "isFocused": "0",
+                                    "name": "form",
+                                    "rect": {
+                                      "y": 801,
+                                      "x": 57,
+                                      "width": 58,
+                                      "height": 40
+                                    }
+                                  },
+                                  {
+                                    "customActions": null,
+                                    "nativeFrame": "{{115, 801.66668701171875}, {57.333332061767578, 38.333332061767578}}",
+                                    "label": "modal",
+                                    "rawIdentifier": null,
+                                    "traits": "",
+                                    "frame": "{{115, 801}, {58, 40}}",
+                                    "isVisible": "1",
+                                    "type": "Other",
+                                    "value": null,
+                                    "isEnabled": "1",
+                                    "isAccessible": "1",
+                                    "isNativeAccessibilityElement": "1",
+                                    "isFocused": "0",
+                                    "name": "modal",
+                                    "rect": {
+                                      "y": 801,
+                                      "x": 115,
+                                      "width": 58,
+                                      "height": 40
+                                    }
+                                  },
+                                  {
+                                    "customActions": null,
+                                    "nativeFrame": "{{172.33332824707031, 801.66668701171875}, {57.333332061767578, 38.333332061767578}}",
+                                    "label": "overlay",
+                                    "rawIdentifier": null,
+                                    "traits": "",
+                                    "frame": "{{172, 801}, {58, 40}}",
+                                    "isVisible": "1",
+                                    "type": "Other",
+                                    "value": null,
+                                    "isEnabled": "1",
+                                    "isAccessible": "1",
+                                    "isNativeAccessibilityElement": "1",
+                                    "isFocused": "0",
+                                    "name": "overlay",
+                                    "rect": {
+                                      "y": 801,
+                                      "x": 172,
+                                      "width": 58,
+                                      "height": 40
+                                    }
+                                  },
+                                  {
+                                    "customActions": null,
+                                    "nativeFrame": "{{229.66667175292969, 801.66668701171875}, {57.333332061767578, 38.333332061767578}}",
+                                    "label": "media",
+                                    "rawIdentifier": null,
+                                    "traits": "",
+                                    "frame": "{{229, 801}, {59, 40}}",
+                                    "isVisible": "1",
+                                    "type": "Other",
+                                    "value": null,
+                                    "isEnabled": "1",
+                                    "isAccessible": "1",
+                                    "isNativeAccessibilityElement": "1",
+                                    "isFocused": "0",
+                                    "name": "media",
+                                    "rect": {
+                                      "y": 801,
+                                      "x": 229,
+                                      "width": 59,
+                                      "height": 40
+                                    }
+                                  },
+                                  {
+                                    "customActions": null,
+                                    "nativeFrame": "{{287, 801.66668701171875}, {57.666667938232422, 38.333332061767578}}",
+                                    "label": "actions",
+                                    "rawIdentifier": null,
+                                    "traits": "",
+                                    "frame": "{{287, 801}, {58, 40}}",
+                                    "isVisible": "1",
+                                    "type": "Other",
+                                    "value": null,
+                                    "isEnabled": "1",
+                                    "isAccessible": "1",
+                                    "isNativeAccessibilityElement": "1",
+                                    "isFocused": "0",
+                                    "name": "actions",
+                                    "rect": {
+                                      "y": 801,
+                                      "x": 287,
+                                      "width": 58,
+                                      "height": 40
+                                    }
+                                  },
+                                  {
+                                    "customActions": null,
+                                    "nativeFrame": "{{344.66665649414062, 801.66668701171875}, {57.333332061767578, 38.333332061767578}}",
+                                    "label": "build",
+                                    "rawIdentifier": null,
+                                    "traits": "",
+                                    "frame": "{{344, 801}, {58, 40}}",
+                                    "isVisible": "1",
+                                    "type": "Other",
+                                    "value": null,
+                                    "isEnabled": "1",
+                                    "isAccessible": "1",
+                                    "isNativeAccessibilityElement": "1",
+                                    "isFocused": "0",
+                                    "name": "build",
+                                    "rect": {
+                                      "y": 801,
+                                      "x": 344,
+                                      "width": 58,
+                                      "height": 40
+                                    }
+                                  }
+                                ],
+                                "isAccessible": "0",
+                                "isNativeAccessibilityElement": "0",
+                                "isFocused": "0",
+                                "name": null,
+                                "rect": {
+                                  "y": 0,
+                                  "x": 0,
+                                  "width": 402,
+                                  "height": 874
+                                }
+                              },
+                              {
+                                "customActions": null,
+                                "nativeFrame": "{{0, 0}, {402, 874}}",
+                                "label": null,
+                                "rawIdentifier": null,
+                                "traits": "",
+                                "frame": "{{0, 0}, {402, 874}}",
+                                "isVisible": "1",
+                                "type": "Other",
+                                "value": null,
+                                "isEnabled": "1",
+                                "children": [
+                                  {
+                                    "customActions": null,
+                                    "nativeFrame": "{{0, 0}, {402, 874}}",
+                                    "label": null,
+                                    "rawIdentifier": null,
+                                    "traits": "",
+                                    "frame": "{{0, 0}, {402, 874}}",
+                                    "isVisible": "1",
+                                    "type": "Other",
+                                    "value": null,
+                                    "isEnabled": "1",
+                                    "children": [
+                                      {
+                                        "customActions": null,
+                                        "nativeFrame": "{{0, 0}, {402, 874}}",
+                                        "label": null,
+                                        "rawIdentifier": null,
+                                        "traits": "",
+                                        "frame": "{{0, 0}, {402, 874}}",
+                                        "isVisible": "1",
+                                        "type": "Other",
+                                        "value": null,
+                                        "isEnabled": "1",
+                                        "isAccessible": "0",
+                                        "isNativeAccessibilityElement": "0",
+                                        "isFocused": "0",
+                                        "name": null,
+                                        "rect": {
+                                          "y": 0,
+                                          "x": 0,
+                                          "width": 402,
+                                          "height": 874
+                                        }
+                                      }
+                                    ],
+                                    "isAccessible": "0",
+                                    "isNativeAccessibilityElement": "0",
+                                    "isFocused": "0",
+                                    "name": null,
+                                    "rect": {
+                                      "y": 0,
+                                      "x": 0,
+                                      "width": 402,
+                                      "height": 874
+                                    }
+                                  }
+                                ],
+                                "isAccessible": "0",
+                                "isNativeAccessibilityElement": "0",
+                                "isFocused": "0",
+                                "name": null,
+                                "rect": {
+                                  "y": 0,
+                                  "x": 0,
+                                  "width": 402,
+                                  "height": 874
+                                }
+                              },
+                              {
+                                "customActions": null,
+                                "nativeFrame": "{{10, 733}, {382, 121}}",
+                                "label": null,
+                                "rawIdentifier": null,
+                                "traits": "",
+                                "frame": "{{10, 733}, {382, 121}}",
+                                "isVisible": "1",
+                                "type": "Other",
+                                "value": null,
+                                "isEnabled": "1",
+                                "children": [
+                                  {
+                                    "customActions": null,
+                                    "nativeFrame": "{{10, 733}, {382, 48.666667938232422}}",
+                                    "label": null,
+                                    "rawIdentifier": null,
+                                    "traits": "",
+                                    "frame": "{{10, 733}, {382, 49}}",
+                                    "isVisible": "1",
+                                    "type": "Other",
+                                    "value": null,
+                                    "isEnabled": "1",
+                                    "children": [
+                                      {
+                                        "customActions": null,
+                                        "nativeFrame": "{{10, 733.66666668653488}, {382, 48}}",
+                                        "label": null,
+                                        "rawIdentifier": null,
+                                        "traits": "",
+                                        "frame": "{{10, 733}, {382, 49}}",
+                                        "isVisible": "1",
+                                        "type": "Other",
+                                        "value": null,
+                                        "isEnabled": "1",
+                                        "children": [
+                                          {
+                                            "customActions": null,
+                                            "nativeFrame": "{{10, 734.00000002980232}, {382, 48}}",
+                                            "label": "!, Open debugger to view warnings.",
+                                            "rawIdentifier": null,
+                                            "traits": "",
+                                            "frame": "{{10, 734}, {382, 49}}",
+                                            "isVisible": "1",
+                                            "type": "Other",
+                                            "value": null,
+                                            "isEnabled": "1",
+                                            "isAccessible": "1",
+                                            "isNativeAccessibilityElement": "1",
+                                            "isFocused": "0",
+                                            "name": "!, Open debugger to view warnings.",
+                                            "rect": {
+                                              "y": 734,
+                                              "x": 10,
+                                              "width": 382,
+                                              "height": 49
+                                            }
+                                          }
+                                        ],
+                                        "isAccessible": "0",
+                                        "isNativeAccessibilityElement": "0",
+                                        "isFocused": "0",
+                                        "name": null,
+                                        "rect": {
+                                          "y": 733,
+                                          "x": 10,
+                                          "width": 382,
+                                          "height": 49
+                                        }
+                                      }
+                                    ],
+                                    "isAccessible": "0",
+                                    "isNativeAccessibilityElement": "0",
+                                    "isFocused": "0",
+                                    "name": null,
+                                    "rect": {
+                                      "y": 733,
+                                      "x": 10,
+                                      "width": 382,
+                                      "height": 49
+                                    }
+                                  },
+                                  {
+                                    "customActions": null,
+                                    "nativeFrame": "{{10, 786.66666793823242}, {382, 48.333332061767578}}",
+                                    "label": null,
+                                    "rawIdentifier": null,
+                                    "traits": "",
+                                    "frame": "{{10, 786}, {382, 49}}",
+                                    "isVisible": "1",
+                                    "type": "Other",
+                                    "value": null,
+                                    "isEnabled": "1",
+                                    "children": [
+                                      {
+                                        "customActions": null,
+                                        "nativeFrame": "{{10, 787.3333346247673}, {382, 48}}",
+                                        "label": null,
+                                        "rawIdentifier": null,
+                                        "traits": "",
+                                        "frame": "{{10, 787}, {382, 49}}",
+                                        "isVisible": "1",
+                                        "type": "Other",
+                                        "value": null,
+                                        "isEnabled": "1",
+                                        "children": [
+                                          {
+                                            "customActions": null,
+                                            "nativeFrame": "{{10, 787.66666796803474}, {382, 48}}",
+                                            "label": "!, Fixture logged error: the price feed is unavailable",
+                                            "rawIdentifier": null,
+                                            "traits": "",
+                                            "frame": "{{10, 787}, {382, 49}}",
+                                            "isVisible": "1",
+                                            "type": "Other",
+                                            "value": null,
+                                            "isEnabled": "1",
+                                            "isAccessible": "1",
+                                            "isNativeAccessibilityElement": "1",
+                                            "isFocused": "0",
+                                            "name": "!, Fixture logged error: the price feed is unavailable",
+                                            "rect": {
+                                              "y": 787,
+                                              "x": 10,
+                                              "width": 382,
+                                              "height": 49
+                                            }
+                                          }
+                                        ],
+                                        "isAccessible": "0",
+                                        "isNativeAccessibilityElement": "0",
+                                        "isFocused": "0",
+                                        "name": null,
+                                        "rect": {
+                                          "y": 787,
+                                          "x": 10,
+                                          "width": 382,
+                                          "height": 49
+                                        }
+                                      }
+                                    ],
+                                    "isAccessible": "0",
+                                    "isNativeAccessibilityElement": "0",
+                                    "isFocused": "0",
+                                    "name": null,
+                                    "rect": {
+                                      "y": 786,
+                                      "x": 10,
+                                      "width": 382,
+                                      "height": 49
+                                    }
+                                  }
+                                ],
+                                "isAccessible": "0",
+                                "isNativeAccessibilityElement": "0",
+                                "isFocused": "0",
+                                "name": null,
+                                "rect": {
+                                  "y": 733,
+                                  "x": 10,
+                                  "width": 382,
+                                  "height": 121
+                                }
+                              }
+                            ],
+                            "isAccessible": "0",
+                            "isNativeAccessibilityElement": "0",
+                            "isFocused": "0",
+                            "name": null,
+                            "rect": {
+                              "y": 0,
+                              "x": 0,
+                              "width": 402,
+                              "height": 874
+                            }
+                          }
+                        ],
+                        "isAccessible": "0",
+                        "isNativeAccessibilityElement": "0",
+                        "isFocused": "0",
+                        "name": null,
+                        "rect": {
+                          "y": 0,
+                          "x": 0,
+                          "width": 402,
+                          "height": 874
+                        }
+                      }
+                    ],
+                    "isAccessible": "0",
+                    "isNativeAccessibilityElement": "0",
+                    "isFocused": "0",
+                    "name": null,
+                    "rect": {
+                      "y": 0,
+                      "x": 0,
+                      "width": 402,
+                      "height": 874
+                    }
+                  }
+                ],
+                "isAccessible": "0",
+                "isNativeAccessibilityElement": "0",
+                "isFocused": "0",
+                "name": null,
+                "rect": {
+                  "y": 0,
+                  "x": 0,
+                  "width": 402,
+                  "height": 874
+                }
+              }
+            ],
+            "isAccessible": "0",
+            "isNativeAccessibilityElement": "0",
+            "isFocused": "0",
+            "name": null,
+            "rect": {
+              "y": 0,
+              "x": 0,
+              "width": 402,
+              "height": 874
+            }
+          }
+        ],
+        "isAccessible": "0",
+        "isNativeAccessibilityElement": "0",
+        "isFocused": "0",
+        "name": null,
+        "rect": {
+          "y": 0,
+          "x": 0,
+          "width": 402,
+          "height": 874
+        }
+      }
+    ],
+    "isAccessible": "0",
+    "isNativeAccessibilityElement": "0",
+    "isFocused": "0",
+    "name": "Live Fixture",
+    "rect": {
+      "y": 0,
+      "x": 0,
+      "width": 402,
+      "height": 874
+    }
+  },
+  "sessionId": null
+}
