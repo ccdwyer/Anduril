@@ -13,8 +13,6 @@ import {
   TrimmedNonEmptyString,
   type CriterionSpec,
   type IosVerifierPresetConfig,
-  type MobileScreenMarker,
-  type MobileSetupStep,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
@@ -25,6 +23,7 @@ import {
   parseWdaSourceTree,
   scanIosCrashReports,
   type IosCommandExecutor,
+  type IosSimulatorSession,
   type SimctlIosSimulatorDriverOptions,
 } from "./IosSimulatorDriver.ts";
 
@@ -955,6 +954,8 @@ const scriptedDevice = (script: {
   };
   readonly scans?: Array<ReadonlyArray<string> | null>;
   readonly launchctl?: string;
+  /** What a tap or typed keys do to the screen, by what WebDriverAgent was sent. */
+  readonly sent?: (path: string, body: unknown) => void;
 }) => {
   const calls: Array<string> = [];
   const state = { urlSent: false, tapped: false, reads: 0 };
@@ -985,6 +986,7 @@ const scriptedDevice = (script: {
       calls.push(`${request?.method ?? "GET"} ${path}`);
       if (request?.method === "POST" && path === "/session")
         return { status: 200, body: JSON.stringify({ value: { sessionId: "S-1" } }) };
+      if (request?.method === "POST") script.sent?.(path, JSON.parse(request.body ?? "null"));
       if (request?.method === "POST" && path === "/session/S-1/wda/tap") {
         taps.push(JSON.parse(request.body ?? "null"));
         state.tapped = true;
@@ -1009,10 +1011,7 @@ const scriptedDevice = (script: {
   });
   const session = (
     launchUrl: string | null,
-    setup: {
-      readonly readyMarker?: MobileScreenMarker;
-      readonly setupSteps?: ReadonlyArray<MobileSetupStep>;
-    } = {},
+    setup: Omit<Parameters<IosSimulatorSession["launch"]>[0], "bundleId" | "launchUrl"> = {},
   ) =>
     Effect.gen(function* () {
       const opened = yield* driver.openSession({ preset: makePreset(), timeoutMs: 5_000 });
@@ -1032,6 +1031,112 @@ const SPRINGBOARD_WITH = (source: string) => ({
   pid: 99,
   source,
 });
+
+// A sign-in screen whose fields hold what was typed; the first `drops` typings of the username
+// lose their second character, as a busy machine's WebDriverAgent does.
+const signInDevice = (drops: number) => {
+  const held = { username: "", secure: "" };
+  const keys: Array<{ readonly value: ReadonlyArray<string>; readonly frequency?: number }> = [];
+  let focused: keyof typeof held | undefined;
+  let signedIn = false;
+  let usernameTypings = 0;
+  const node = (type: string, id: string, label: string, value: string | null, y: number) => ({
+    type,
+    label,
+    value,
+    name: id,
+    rawIdentifier: id,
+    isVisible: "1",
+    isEnabled: "1",
+    rect: { x: 20, y, width: 360, height: 44 },
+  });
+  const whole = { x: 0, y: 0, width: 402, height: 874 };
+  const fields = () => [
+    node("StaticText", "title", "Sign in to Live Fixture", null, 100),
+    node("TextField", "sign-in-username", "Username", held.username || null, 200),
+    node("SecureTextField", "sign-in-password", "Password", "•".repeat(held.secure.length), 300),
+    node("Button", "sign-in-submit", "Sign in", null, 400),
+  ];
+  const source = () =>
+    JSON.stringify({
+      value: {
+        ...node("Application", "app", "Live Fixture", null, 0),
+        rect: whole,
+        children: [
+          {
+            ...node("Window", "window", "", null, 0),
+            rect: whole,
+            children: signedIn ? [node("StaticText", "home", "Signed in", null, 100)] : fields(),
+          },
+        ],
+      },
+    });
+  const device = scriptedDevice({
+    front: () => APP(source()),
+    sent: (path, body) => {
+      if (path.endsWith("/wda/tap")) {
+        const { y } = body as { readonly y: number };
+        focused = y === 222 ? "username" : y === 322 ? "secure" : undefined;
+        if (y === 422) signedIn = true;
+      }
+      if (path.endsWith("/wda/keys") && focused !== undefined) {
+        const sent = body as (typeof keys)[number];
+        keys.push(sent);
+        const [erase = "", text = ""] = sent.value;
+        const landed =
+          focused === "username" && usernameTypings++ < drops
+            ? text.slice(0, 1) + text.slice(2)
+            : text;
+        held[focused] = held[focused].slice(0, held[focused].length - erase.length) + landed;
+      }
+    },
+  });
+  return { device, keys };
+};
+
+it.effect("types a sign-in field again, erased and slowly, when a key drops (issue 13)", () =>
+  Effect.gen(function* () {
+    const phrase = ["fixture", "phrase", "4711"].join("-");
+    const signingIn = (drops: number) => {
+      const { device, keys } = signInDevice(drops);
+      return device
+        .session(null, {
+          signIn: {
+            screen: {
+              usernameField: { id: "sign-in-username" },
+              secureField: { id: "sign-in-password" },
+              submitButton: { id: "sign-in-submit" },
+              signedIn: { texts: ["Signed in"] },
+            },
+            credentials: { username: "fixture-tester", password: phrase },
+          },
+        })
+        .pipe(Effect.map((observation) => ({ observation, keys })));
+    };
+
+    const retried = yield* signingIn(1);
+    assert.isUndefined(retried.observation.setupBlocked);
+    assert.include(retried.observation.visibleTexts, "Signed in");
+    // The retry deletes what landed, then types at 10 keys a second.
+    assert.deepStrictEqual(
+      retried.keys.map(({ value, frequency }) => [value[0], value[1], frequency]),
+      [
+        ["", "fixture-tester", undefined],
+        ["\b".repeat("fxture-tester".length), "fixture-tester", 10],
+        ["", phrase, undefined],
+      ],
+    );
+
+    const dropped = yield* signingIn(2);
+    assert.include(
+      dropped.observation.setupBlocked,
+      "Sign-in failed: the typed username didn't land in the username field id sign-in-username (WebDriverAgent dropped or changed characters), even when typed again more slowly",
+    );
+    assert.notInclude(dropped.observation.setupBlocked, "fxture-tester");
+    assert.notInclude(dropped.observation.setupBlocked, "refused the account");
+    assert.strictEqual(dropped.keys.length, 2);
+  }),
+);
 
 it.effect("reads the screen only once the launched app is in front and settled (E6)", () =>
   Effect.gen(function* () {
