@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
 import { ProjectId } from "./baseSchemas.ts";
+import {
+  CriterionPlatform,
+  CriterionSpec,
+  SuiteAccounting,
+  VerdictRecord,
+} from "./factoryEvidence.ts";
 import { FactoryIntentRevision, FactoryRequestId, FactoryRunId } from "./factory.ts";
 import { SteeringDecisionId } from "./factorySteering.ts";
 
@@ -21,6 +27,8 @@ export const FACTORY_EXECUTION_WS_METHODS = {
   resumeApprovedRuns: "factory.execution.resumeApprovedRuns",
   settleUnresolvedDispatch: "factory.execution.settleUnresolvedDispatch",
   rerunCandidateVerification: "factory.execution.rerunCandidateVerification",
+  verifyHead: "factory.execution.verifyHead",
+  getVerifyHead: "factory.execution.getVerifyHead",
 } as const;
 
 export const FactoryExecutionMergeMethod = Schema.Literals(["merge", "squash", "rebase"]);
@@ -485,3 +493,65 @@ export const FactoryExecutionRerunCandidateVerificationResult = Schema.Struct({
 });
 export type FactoryExecutionRerunCandidateVerificationResult =
   typeof FactoryExecutionRerunCandidateVerificationResult.Type;
+
+/** The platforms a verification of an existing head can run on. */
+export const FactoryVerifyHeadPlatform = CriterionPlatform;
+export type FactoryVerifyHeadPlatform = typeof FactoryVerifyHeadPlatform.Type;
+
+export const FactoryVerifyHeadRefKind = Schema.Literals(["commit", "branch", "pull_request"]);
+export type FactoryVerifyHeadRefKind = typeof FactoryVerifyHeadRefKind.Type;
+
+/** The candidate job's states; verified, failed, blocked and superseded are final. */
+export const FactoryVerifyHeadStatus = Schema.Literals([
+  "pending",
+  "running",
+  "verified",
+  "failed",
+  "blocked",
+  "superseded",
+]);
+export type FactoryVerifyHeadStatus = typeof FactoryVerifyHeadStatus.Type;
+
+/**
+ * Verify a head a person or agent chose: a commit id, a branch, or `pr:N`. `criteria` holds one
+ * criterion per line; `platforms` defaults to every verifier the project has turned on.
+ */
+export const FactoryExecutionVerifyHeadInput = Schema.Struct({
+  projectId: ProjectId,
+  ref: Schema.String,
+  criteria: Schema.String,
+  platforms: Schema.optional(Schema.Array(FactoryVerifyHeadPlatform)),
+  commandId: Schema.String,
+});
+export type FactoryExecutionVerifyHeadInput = typeof FactoryExecutionVerifyHeadInput.Type;
+
+export const FactoryExecutionGetVerifyHeadInput = Schema.Struct({
+  verificationId: Schema.String,
+});
+export type FactoryExecutionGetVerifyHeadInput = typeof FactoryExecutionGetVerifyHeadInput.Type;
+
+export const FactoryVerifyHeadRun = Schema.Struct({
+  verificationId: Schema.String,
+  /** Never a builder's candidate: the head came from outside a factory run. */
+  origin: Schema.Literal("verify_head"),
+  projectId: ProjectId,
+  requestId: FactoryRequestId,
+  runId: FactoryRunId,
+  ref: Schema.String,
+  refKind: FactoryVerifyHeadRefKind,
+  headSha: Schema.String,
+  baseSha: Schema.String,
+  pullRequestUrl: Schema.NullOr(Schema.String),
+  platforms: Schema.Array(FactoryVerifyHeadPlatform),
+  requestedBy: Schema.String,
+  requestedVia: Schema.Literals(["rpc", "mcp"]),
+  createdAtMs: Schema.Number,
+  status: FactoryVerifyHeadStatus,
+  detail: Schema.NullOr(Schema.String),
+  criteria: Schema.Array(CriterionSpec),
+  verdicts: Schema.Array(VerdictRecord),
+  accounting: Schema.NullOr(SuiteAccounting),
+  /** Criteria outside the supported grammar, which the verifiers will report as blocked. */
+  warnings: Schema.Array(Schema.String),
+});
+export type FactoryVerifyHeadRun = typeof FactoryVerifyHeadRun.Type;

@@ -51,6 +51,10 @@ import * as DurableApprovalResumeService from "./DurableApprovalResumeService.ts
 import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
 
 import * as CandidateRerun from "../verification/CandidateRerun.ts";
+import * as VerifyHead from "../verification/VerifyHead.ts";
+import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
+import { ServerConfig } from "../../config.ts";
+import { SourceControlProviderRegistry } from "../../sourceControl/SourceControlProviderRegistry.ts";
 
 import { FactoryCoordinator } from "../FactoryCoordinator.ts";
 
@@ -286,6 +290,63 @@ export const layerWith = (
       const coordinator = yield* FactoryCoordinator;
       const verdictStore = yield* VerdictPort;
       const artifactStore = yield* ArtifactStorePort;
+      const projectRolesOpt = yield* Effect.serviceOption(ProjectRolePort);
+      const workerRegistryOpt = yield* Effect.serviceOption(WorkerRegistryPort);
+      const sourceControlOpt = yield* Effect.serviceOption(SourceControlProviderRegistry);
+      const serverConfigOpt = yield* Effect.serviceOption(ServerConfig);
+      const verifyHeadUnavailable = new FactoryExecutionError({
+        reason: "execution_failed",
+        message: "Verifying a head needs Factory's project roles and workers on this server.",
+      });
+      // Every verification of a head shares one path, whoever asked for it.
+      const runVerifyHead = Effect.fn("ExecutionRpcGateway.runVerifyHead")(function* <A>(
+        effect: Effect.Effect<
+          A,
+          VerifyHead.VerifyHeadError | FactoryExecutionError,
+          | SqlClient.SqlClient
+          | ExecutionLedgerStore.ExecutionLedgerStore
+          | FactoryCoordinator
+          | VerdictPort
+          | ProjectRolePort
+          | WorkerRegistryPort
+        >,
+      ) {
+        if (Option.isNone(projectRolesOpt) || Option.isNone(workerRegistryOpt))
+          return yield* verifyHeadUnavailable;
+        // The service reads these two optionally; give it the server's when it has them.
+        const withSourceControl = Option.match(sourceControlOpt, {
+          onNone: () => effect,
+          onSome: (registry) =>
+            Effect.provideService(effect, SourceControlProviderRegistry, registry),
+        });
+        const withConfig = Option.match(serverConfigOpt, {
+          onNone: () => withSourceControl,
+          onSome: (config) => Effect.provideService(withSourceControl, ServerConfig, config),
+        });
+        return yield* withConfig.pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.provideService(ExecutionLedgerStore.ExecutionLedgerStore, ledgerStore),
+          Effect.provideService(FactoryCoordinator, coordinator),
+          Effect.provideService(VerdictPort, verdictStore),
+          Effect.provideService(ProjectRolePort, projectRolesOpt.value),
+          Effect.provideService(WorkerRegistryPort, workerRegistryOpt.value),
+          Effect.mapError((err) =>
+            err._tag === "FactoryExecutionError"
+              ? err
+              : new FactoryExecutionError({
+                  reason:
+                    err.reason === "not_found"
+                      ? "not_found"
+                      : err.reason === "invalid_input" || err.reason === "conflict"
+                        ? "invalid_input"
+                        : err.reason === "unavailable"
+                          ? "eligibility_failed"
+                          : "execution_failed",
+                  message: err.message,
+                }),
+          ),
+        );
+      });
       const prHost = yield* Config.String("GH_HOST").pipe(Effect.orElseSucceed(() => "github.com"));
       const withPrHost = (result: FactoryExecutionGetCorrelationResult) =>
         !result.correlation.prHost &&
@@ -472,6 +533,26 @@ export const layerWith = (
               ),
             );
           },
+        ),
+        verifyHead: Effect.fn("ExecutionRpcGateway.verifyHead")(function* (input, session) {
+          const { actorId } = yield* rpc
+            .authorizeVerifyHead(input, session)
+            .pipe(Effect.mapError(mapExecutionRpcError));
+          return yield* runVerifyHead(
+            VerifyHead.startVerifyHead({ ...input, requestedBy: actorId, requestedVia: "rpc" }),
+          );
+        }),
+        getVerifyHead: Effect.fn("ExecutionRpcGateway.getVerifyHead")(function* (input, session) {
+          yield* rpc
+            .authorizeVerifyHeadRead(input, session)
+            .pipe(Effect.mapError(mapExecutionRpcError));
+          return yield* runVerifyHead(VerifyHead.readVerifyHead(input.verificationId));
+        }),
+        verifyHeadForOwner: Effect.fn("ExecutionRpcGateway.verifyHeadForOwner")((input) =>
+          runVerifyHead(VerifyHead.startVerifyHead({ ...input, requestedVia: "mcp" })),
+        ),
+        getVerifyHeadForOwner: Effect.fn("ExecutionRpcGateway.getVerifyHeadForOwner")((input) =>
+          runVerifyHead(VerifyHead.readVerifyHead(input.verificationId)),
         ),
       });
     }),

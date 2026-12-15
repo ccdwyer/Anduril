@@ -1,0 +1,326 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Verifies heads of a real git repository.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { assert, it } from "@effect/vitest";
+import { type CriterionSpec, FactoryIntentRevision } from "@t3tools/contracts";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import { SourceControlProviderRegistry } from "../../sourceControl/SourceControlProviderRegistry.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
+import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import { runFactoryMigrations } from "../FactoryMigrations.ts";
+import * as Ledger from "../execution/ExecutionLedgerStore.ts";
+import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
+import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
+import * as LeaseStore from "../fleet/leases/LeaseStore.ts";
+import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
+import * as WorkerRegistry from "../fleet/registry/WorkerRegistry.ts";
+import { runFactoryPluginMigrations } from "../plugins/host/PluginMigrations.ts";
+import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
+import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
+import { isCurrentCandidate } from "./CandidateRerun.ts";
+import { verifyNextCandidate } from "./CandidateVerification.ts";
+import { makeFakeVerdictPort } from "./fakes/FakeVerificationPorts.ts";
+import { FactoryVerificationPipeline } from "./VerificationRuntime.ts";
+import { parseCriteriaText, readVerifyHead, startVerifyHead } from "./VerifyHead.ts";
+
+const git = (cwd: string, ...args: string[]) =>
+  NodeChildProcess.execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Dev",
+      GIT_AUTHOR_EMAIL: "dev@example.com",
+      GIT_COMMITTER_NAME: "Dev",
+      GIT_COMMITTER_EMAIL: "dev@example.com",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+    },
+  }).trim();
+
+const commit = (repo: string, file: string, text: string, message: string) => {
+  NodeFS.mkdirSync(NodePath.dirname(NodePath.join(repo, file)), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(repo, file), text);
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", message);
+  return git(repo, "rev-parse", "HEAD");
+};
+
+/** A project repository with `main`, a `feature` branch, and a remote holding PR 7's head. */
+const makeRepos = () => {
+  const root = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "verify-head-")),
+  );
+  const remote = NodePath.join(root, "remote.git");
+  const repo = NodePath.join(root, "repo");
+  NodeFS.mkdirSync(repo);
+  git(repo, "init", "-q", "-b", "main");
+  const base = commit(repo, "index.html", "<h1>Store</h1>", "base");
+  git(repo, "checkout", "-q", "-b", "feature");
+  const feature = commit(repo, "web/banner.html", "<p>Spring sale</p>", "banner");
+  git(repo, "checkout", "-q", "main");
+  git(root, "init", "-q", "--bare", remote);
+  git(repo, "remote", "add", "origin", remote);
+  git(repo, "push", "-q", "origin", "main");
+  // A pull request head that only the host has.
+  git(repo, "checkout", "-q", "-b", "pr-only");
+  const prHead = commit(repo, "web/footer.html", "<p>Footer</p>", "footer");
+  git(repo, "push", "-q", "origin", `${prHead}:refs/pull/7/head`);
+  git(repo, "checkout", "-q", "main");
+  git(repo, "branch", "-q", "-D", "pr-only");
+  git(repo, "reflog", "expire", "--expire=now", "--all");
+  git(repo, "gc", "-q", "--prune=now");
+  return { root, repo, base, feature, prHead, worktreeRoot: NodePath.join(root, "worktrees") };
+};
+
+const PROJECT = "project-shop";
+
+const servicesFor = (
+  repos: ReturnType<typeof makeRepos>,
+  roles: ReturnType<typeof makeFakeProjectRoleStore>,
+) => {
+  const verdicts = makeFakeVerdictPort();
+  return Layer.mergeAll(
+    Ledger.layer,
+    FactoryCoordinator.layer,
+    WorkerRegistry.layer,
+    LeaseStore.layer,
+    Layer.succeed(VerdictPort, verdicts),
+    Layer.succeed(ProjectRolePort, roles.service),
+    Layer.succeed(
+      SourceControlProviderRegistry,
+      SourceControlProviderRegistry.of({
+        resolveLink: () => Effect.die("unused"),
+        get: () => Effect.die("unused"),
+        resolve: () => Effect.die("unused"),
+        discover: Effect.succeed([]),
+        resolveHandle: () =>
+          Effect.succeed({
+            context: null,
+            provider: {
+              getChangeRequest: ({ reference }: { reference: string }) =>
+                Effect.succeed({
+                  provider: "github",
+                  number: Number(reference),
+                  title: "Footer",
+                  url: `https://example.com/shop/pull/${reference}`,
+                  baseRefName: "main",
+                  headRefName: "footer",
+                  headSha: repos.prHead,
+                  state: "open",
+                  updatedAt: Option.none(),
+                }),
+            } as never,
+          }),
+      }),
+    ),
+  ).pipe(
+    Layer.provideMerge(
+      Layer.effectDiscard(
+        Effect.gen(function* () {
+          yield* runFactoryMigrations();
+          yield* runFleetMigrations();
+          yield* runFactoryExecutionMigrations();
+          yield* runFactoryPluginMigrations();
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+            INSERT INTO factory_plugins (
+              name, version, kind, capabilities_json, secret_names_json, config_schema_json,
+              registered_at_ms
+            ) VALUES ('factory.verifier.web', '1', 'verifier', '[]', '[]', '{}', 0),
+              ('factory.verifier.ios', '1', 'verifier', '[]', '[]', '{}', 0)`;
+          yield* sql`
+            INSERT INTO factory_plugin_project_bindings (
+              project_id, plugin_name, enabled, config_json, secret_bindings_json, updated_at_ms
+            ) VALUES (${PROJECT}, 'factory.verifier.web', 1, '{}', '{}', 0),
+              (${PROJECT}, 'factory.verifier.ios', 0, '{}', '{}', 0)`;
+        }),
+      ),
+    ),
+    Layer.provideMerge(Sqlite.layerMemory),
+    Layer.provideMerge(
+      Layer.succeed(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({
+          T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({
+            [PROJECT]: {
+              repoPath: repos.repo,
+              worktreeRoot: repos.worktreeRoot,
+              baseBranch: "main",
+            },
+          }),
+        }),
+      ),
+    ),
+  );
+};
+
+const withRepos = <A, E>(
+  body: (
+    repos: ReturnType<typeof makeRepos>,
+    roles: ReturnType<typeof makeFakeProjectRoleStore>,
+  ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof servicesFor>>>,
+) =>
+  Effect.gen(function* () {
+    const repos = makeRepos();
+    const roles = makeFakeProjectRoleStore();
+    return yield* body(repos, roles).pipe(
+      Effect.provide(servicesFor(repos, roles)),
+      Effect.ensuring(
+        Effect.sync(() => NodeFS.rmSync(repos.root, { recursive: true, force: true })),
+      ),
+    );
+  });
+
+const BANNER = 'The screen shows "Spring sale".';
+
+const start = (ref: string, extra: Partial<Parameters<typeof startVerifyHead>[0]> = {}) =>
+  startVerifyHead({
+    projectId: PROJECT,
+    ref,
+    criteria: BANNER,
+    commandId: `cmd-${ref}`,
+    requestedBy: "owner",
+    requestedVia: "rpc",
+    ...extra,
+  });
+
+it("reads one criterion per line, with platform tags and comments", () => {
+  const parsed = parseCriteriaText(
+    `# Banner\n- ${BANNER}\n\n[ios] The home screen shows "Sale" and does not show "Old".\nBanner is visible`,
+  );
+  assert.deepStrictEqual(parsed.criteria, [
+    { text: BANNER, platform: null },
+    { text: 'The home screen shows "Sale" and does not show "Old".', platform: "ios" },
+    { text: "Banner is visible", platform: null },
+  ]);
+  assert.strictEqual(parsed.warnings.length, 1);
+  assert.match(parsed.warnings[0]!, /Banner is visible.*blocked/);
+});
+
+it.effect("verifies a branch through the candidate job loop, as an external head", () =>
+  withRepos((repos, roles) =>
+    Effect.gen(function* () {
+      const run = yield* start("feature");
+      assert.strictEqual(run.origin, "verify_head");
+      assert.strictEqual(run.refKind, "branch");
+      assert.strictEqual(run.headSha, repos.feature);
+      assert.strictEqual(run.baseSha, repos.base);
+      assert.strictEqual(run.status, "pending");
+      assert.deepStrictEqual(run.platforms, ["web"]);
+      assert.strictEqual(run.requestedBy, "owner");
+      assert.deepStrictEqual(
+        run.criteria.map((c: CriterionSpec) => [c.platform, c.expectationText]),
+        [["web", BANNER]],
+      );
+      assert.deepStrictEqual(
+        yield* roles.service.getProjectForRequest(run.requestId),
+        Option.some(PROJECT),
+      );
+
+      const ledger = yield* Ledger.ExecutionLedgerStore;
+      const manifest = Option.getOrThrow(
+        yield* ledger.getCandidateManifestById(run.verificationId),
+      );
+      assert.deepStrictEqual(manifest.changedPaths, ["web/banner.html"]);
+      assert.strictEqual(git(manifest.workspacePath, "rev-parse", "HEAD"), repos.feature);
+      const coordinator = yield* FactoryCoordinator.FactoryCoordinator;
+      assert.isTrue(
+        yield* isCurrentCandidate(ledger, coordinator, manifest, FactoryIntentRevision.make(1)),
+      );
+
+      const launched: Array<string | undefined> = [];
+      const status = yield* verifyNextCandidate().pipe(
+        Effect.provideService(FactoryVerificationPipeline, {
+          runVerificationForAttempt: (input) =>
+            Effect.sync(() => {
+              launched.push(input.candidateId);
+              return {
+                skipped: true,
+                reason: "no_enabled_verifier_bindings",
+                launchedPlugins: [],
+                evaluation: null,
+              };
+            }),
+        }),
+      );
+      assert.deepStrictEqual(launched, [run.verificationId]);
+      assert.strictEqual(status, "blocked");
+      const finished = yield* readVerifyHead(run.verificationId);
+      assert.strictEqual(finished.status, "blocked");
+      assert.strictEqual(finished.detail, "no_enabled_verifier_bindings");
+      assert.isFalse(NodeFS.existsSync(manifest.workspacePath));
+    }),
+  ),
+);
+
+it.effect("verifies a pull request at the head its host reports", () =>
+  withRepos((repos) =>
+    Effect.gen(function* () {
+      const run = yield* start("pr:7");
+      assert.strictEqual(run.refKind, "pull_request");
+      assert.strictEqual(run.headSha, repos.prHead);
+      assert.strictEqual(run.baseSha, repos.base);
+      assert.strictEqual(run.pullRequestUrl, "https://example.com/shop/pull/7");
+    }),
+  ),
+);
+
+it.effect("verifies a merged commit against its first parent", () =>
+  withRepos((repos) =>
+    Effect.gen(function* () {
+      git(repos.repo, "merge", "-q", "--no-ff", "-m", "merge feature", "feature");
+      const merged = git(repos.repo, "rev-parse", "HEAD");
+      const run = yield* start(merged);
+      assert.strictEqual(run.refKind, "commit");
+      assert.strictEqual(run.headSha, merged);
+      assert.strictEqual(run.baseSha, repos.base);
+    }),
+  ),
+);
+
+it.effect("replays a command, and refuses one reused for another head", () =>
+  withRepos(() =>
+    Effect.gen(function* () {
+      const first = yield* start("feature", { commandId: "same" });
+      const again = yield* start("feature", { commandId: "same" });
+      assert.strictEqual(again.verificationId, first.verificationId);
+      const other = yield* start("main", { commandId: "same" }).pipe(Effect.flip);
+      assert.strictEqual(other.reason, "conflict");
+    }),
+  ),
+);
+
+it.effect.each([
+  ["an unknown branch", "nope", {}, "not_found", /not a branch or commit/],
+  ["an option-like ref", "--upload-pack=x", {}, "invalid_input", /not a commit, branch/],
+  ["no criteria", "feature", { criteria: "# nothing" }, "invalid_input", /at least one/],
+  ["a platform that is off", "feature", { platforms: ["ios"] }, "invalid_input", /iOS/],
+  ["another project", "feature", { projectId: "elsewhere" }, "not_found", /no repository/],
+] as const)("refuses %s", ([, ref, extra, reason, message]) =>
+  withRepos((repos) =>
+    Effect.gen(function* () {
+      const error = yield* start(ref, extra as never).pipe(Effect.flip);
+      assert.strictEqual(error.reason, reason);
+      assert.match(error.message, message);
+      const sql = yield* SqlClient.SqlClient;
+      const [row] = yield* sql<{
+        n: number;
+      }>`SELECT COUNT(*) AS n FROM factory_candidate_manifests`;
+      assert.strictEqual(row?.n, 0);
+      assert.deepStrictEqual(
+        NodeFS.existsSync(NodePath.join(repos.worktreeRoot, "verify-head"))
+          ? NodeFS.readdirSync(NodePath.join(repos.worktreeRoot, "verify-head"))
+          : [],
+        [],
+      );
+    }),
+  ),
+);
