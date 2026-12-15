@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { parseSkips, skipPattern } from "./test-skips.ts";
+import { parseSkips, partPattern, skipPattern } from "./test-skips.ts";
 
 describe("parseSkips", () => {
   it("reads project, name and reason, ignoring comments and blank lines", () => {
@@ -51,5 +51,19 @@ describe("skipPattern", () => {
 
   it("returns nothing for a project with no skips", () => {
     expect(skipPattern(skips, "mobile")).toBeUndefined();
+  });
+});
+
+describe("partPattern", () => {
+  const names = ["a (1)", "b", "c", "d", "e"];
+  const skips = parseSkips("server | c | upstream: example\nweb | a (1) | upstream: example\n");
+
+  it("runs every test exactly once across the parts, leaving out the project's skips", () => {
+    const parts = [1, 2].map((index) => new RegExp(partPattern(names, skips, "server", index, 2)));
+    const runs = (name: string) => parts.filter((part) => part.test(name)).length;
+
+    expect(names.map(runs)).toEqual([1, 1, 0, 1, 1]);
+    expect(parts[0]!.test("b")).toBe(false);
+    expect(parts[0]!.test("a (1) and more")).toBe(false);
   });
 });
