@@ -122,7 +122,7 @@ type EntryCheck =
     };
 
 /** Checks an EAS build entry against what our own submit path recorded for that build id. */
-export function checkEasBuildEntry(entry: unknown, submitted: SubmittedMobileBuild): EntryCheck {
+function checkEasBuildEntry(entry: unknown, submitted: SubmittedMobileBuild): EntryCheck {
   const build = asObject(entry);
   if (!build || build.id !== submitted.easBuildId) {
     return {

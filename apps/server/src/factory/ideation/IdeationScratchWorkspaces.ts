@@ -38,7 +38,7 @@ export class IdeationScratchWorkspaces extends Context.Service<
   }
 >()("t3/factory/ideation/IdeationScratchWorkspaces") {}
 
-export const SWEEP_INTERVAL = "10 minutes";
+const SWEEP_INTERVAL = "10 minutes";
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

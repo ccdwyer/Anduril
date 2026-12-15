@@ -40,7 +40,7 @@ const readRoutes = Effect.fn("Factory.readRoutes")(
 );
 
 export const reviewRoutes = readRoutes("REVIEWS");
-export const builderRoutes = readRoutes("BUILDERS");
+const builderRoutes = readRoutes("BUILDERS");
 
 type Transport = AgentTurnTransportPort["Service"];
 export const routeReviews = Effect.fn("Factory.routeReviews")(function* (

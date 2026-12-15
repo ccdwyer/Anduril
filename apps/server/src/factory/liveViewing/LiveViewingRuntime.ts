@@ -36,7 +36,7 @@ export interface LiveViewingRuntimeOptions {
   readonly sessionPruner?: LiveViewingSessionPrunerOptions;
 }
 
-export const relayOptionsFromEnvironment = (
+const relayOptionsFromEnvironment = (
   env: NodeJS.ProcessEnv,
 ): LiveViewingRelayService.LiveViewingRelayServiceOptions => {
   const relayEndpointUrl = env.T3CODE_FACTORY_LIVE_VIEWING_RELAY_URL?.trim();

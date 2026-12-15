@@ -84,24 +84,10 @@
         "src/factory/features/FeatureScheduler.ts": ["exports"], // runIdOf
         "src/factory/sources/SourceIntake.ts": ["exports"], // SOURCES_OBSERVER_NAME, liveLayer
         "src/factory/sources/fixtures/sourceFixtures.ts": ["exports"], // GITHUB_FIXTURE_KEY, SLACK_FIXTURE_KEY, signGitHub, signSlack
-        "src/factory/builder/BuilderIsolation.ts": ["exports"], // BUILDER_CLAUDE_CHECKED_VERSIONS
         "src/factory/concurrency/ConcurrencyGate.ts": ["exports"], // OVERLAP_ADMISSION_WIRED
         "src/factory/concurrency/ThreadCleanup.ts": ["exports"], // layerOrchestrationArchiver
-        "src/factory/distributed/ReviewRouting.ts": ["exports"], // builderRoutes
         "src/factory/execution/ExecutionRpc.ts": ["exports"], // layer
-        "src/factory/execution/WorktreeSessionCoordinator.ts": ["exports"], // WorktreeBaseRemote, layerLiveBaseRemote
-        "src/factory/ideation/IdeationPlatforms.ts": ["exports"], // choosesPlatform
-        "src/factory/ideation/IdeationRoundRunner.testSupport.ts": ["exports"], // FIXTURE, runFixtureTurn, makeFixtureTransport, PROJ_A, PROJ_B, REQUEST, ALICE
-        "src/factory/ideation/IdeationScratchWorkspaces.ts": ["exports"], // SWEEP_INTERVAL
-        "src/factory/inbox/InboxChanges.ts": ["exports"], // INBOX_TICK_WINDOW
-        "src/factory/inbox/NeedsYouInbox.ts": ["exports"], // currentDeciders
-        "src/factory/intake/core/IntakePollerScheduler.ts": ["exports"], // ALLOWED_INTAKE_SECRET_ENV_PREFIX
         "src/factory/intake/manual/ManualPmPushPlugin.ts": ["exports"], // requiresWebVerification
-        "src/factory/liveViewing/LiveViewingRuntime.ts": ["exports"], // relayOptionsFromEnvironment
-        "src/factory/mobileDelivery/MobileArtifactStore.ts": ["exports"], // checkEasBuildEntry
-        "src/factory/mobileDelivery/MobileInstallLinks.ts": ["exports"], // MAX_INSTALL_LINK_TTL_MS
-        "src/factory/preview/NativeChangeDetector.ts": ["exports"], // DEFAULT_NATIVE_SCAN_LIMITS
-        "src/factory/steering/FactoryStockSendGate.ts": ["exports"], // STOCK_SEND_SETTLED, STOCK_SEND_DEFERRED
       },
       // Keep the transitive Effect runtime pinned for standalone npm installs.
       // The Vite+ web build prerequisite.

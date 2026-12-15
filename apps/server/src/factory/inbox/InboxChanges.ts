@@ -7,7 +7,7 @@ import * as Stream from "effect/Stream";
 import { ProjectRolePort, type ProjectRoleSession } from "../roles/ProjectRolePort.ts";
 
 /** One tick per burst of commits, so a busy factory cannot make every client re-read per event. */
-export const INBOX_TICK_WINDOW = "500 millis";
+const INBOX_TICK_WINDOW = "500 millis";
 
 /**
  * M5-1: tells a client that something it can read changed, after the change commits. The tick
