@@ -209,6 +209,7 @@ it("writes a private registry's npmrc for a scope or for every package", () => {
     "registry=http://127.0.0.1:4873/\n//127.0.0.1:4873/:_authToken=tok\n",
   );
   assert.strictEqual(privateRegistryNpmrc("file:///etc/passwd", undefined, "tok"), null);
+  assert.strictEqual(privateRegistryNpmrc("http://npm.example.test", undefined, "tok"), null);
 });
 
 it("builds an Expo app for the simulator and the emulator from its generated native folders", () => {

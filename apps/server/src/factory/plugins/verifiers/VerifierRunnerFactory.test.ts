@@ -2550,7 +2550,7 @@ it.effect(
       // A stand-in pnpm: it logs each call, and the install prints the npmrc it was given.
       NodeFS.writeFileSync(
         NodePath.join(tools, "pnpm"),
-        `#!/bin/sh\necho "$1 $2" >> pnpm-calls\nif [ "$1" = install ]; then mkdir -p node_modules; cat "$npm_config_userconfig"; dirname "$npm_config_userconfig" > "$HOME/registry-dir"; case "$*" in *--ignore-pnpmfile*) ;; *) exit 8 ;; esac; fi\nif [ "$1" = run ] && [ -e "$(cat "$HOME/registry-dir")" ]; then exit 9; fi\n`,
+        `#!/bin/sh\necho "$1 $2" >> pnpm-calls\nif [ "$1" = install ]; then mkdir -p node_modules; cat "$npm_config_userconfig"; dirname "$npm_config_userconfig" > "$HOME/registry-dir"; case "$*" in *--ignore-pnpmfile*) ;; *) exit 8 ;; esac; [ "$npm_config_noproxy" = "*" ] && [ "$npm_config_strict_ssl" = true ] && [ "$npm_config_git" = git ] || exit 10; fi\nif [ "$1" = run ] && [ -e "$(cat "$HOME/registry-dir")" ]; then exit 9; fi\n`,
         { mode: 0o755 },
       );
       vi.stubEnv(

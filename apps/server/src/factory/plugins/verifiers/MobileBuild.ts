@@ -446,9 +446,17 @@ export const reservedBuildEnvNames = (env: Readonly<Record<string, string>>) =>
   );
 
 /** The user npmrc that lets the restore read a private registry. */
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
 export const privateRegistryNpmrc = (url: string, scope: string | undefined, token: string) => {
   const parsed = URL.parse(url);
-  if (!parsed || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) return null;
+  if (!parsed) return null;
+  // Over plain http anyone on the path reads the token; only a registry on this machine may use it.
+  if (
+    parsed.protocol !== "https:" &&
+    !(parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname))
+  )
+    return null;
   const base = `${parsed.host}${parsed.pathname.replace(/\/*$/, "/")}`;
   const registry = `${parsed.protocol}//${base}`;
   return [
@@ -459,6 +467,27 @@ export const privateRegistryNpmrc = (url: string, scope: string | undefined, tok
     "",
   ].join("\n");
 };
+
+/**
+ * The token install's network settings. Environment settings outrank a project `.npmrc`, which
+ * could otherwise send the request through its own proxy, trust its own certificate authority,
+ * or name its own git program.
+ */
+export const REGISTRY_INSTALL_ENV = {
+  npm_config_git: "git",
+  npm_config_noproxy: "*",
+  npm_config_proxy: "",
+  npm_config_https_proxy: "",
+  npm_config_strict_ssl: "true",
+  HTTP_PROXY: undefined,
+  HTTPS_PROXY: undefined,
+  ALL_PROXY: undefined,
+  http_proxy: undefined,
+  https_proxy: undefined,
+  all_proxy: undefined,
+  NODE_EXTRA_CA_CERTS: undefined,
+  NODE_TLS_REJECT_UNAUTHORIZED: undefined,
+} satisfies NodeJS.ProcessEnv;
 
 /** Gradle's ABI for this host, so an emulator build compiles native code once. */
 export const hostAndroidAbi = (arch: string) => (arch === "x64" ? "x86_64" : "arm64-v8a");
