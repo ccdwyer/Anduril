@@ -2,11 +2,12 @@
 
 Operator and qualification notes for the Anduril software factory. The product overview, local setup, and the flags the server actually reads are in the [repository README](../../README.md).
 
-These pages were written across the factory milestones. When a version pin or an environment-variable name disagrees with the root `package.json` or with `apps/server`, follow the code. The application engine is Node `26.13.1`. Factory services stay off unless `T3CODE_FACTORY=1`.
+These pages were written across the factory milestones. When a version pin or an environment-variable name disagrees with the root `package.json` or with `apps/server`, follow the code. The application engine is Node `26.13.1`. Factory services stay off unless `ANDURIL_FACTORY=1`.
 
 ## Start here
 
 - [Set up a Factory team](team-setup.md) — first owner, invitations, repository binding, web verification, provider pins.
+- [Set up Factory from a terminal](setup-from-terminal.md) — `anduril factory` commands for a new machine or an agent: repository, verifier presets, workflow.
 - [Factory visual workflows](visual-workflows.md) — Board, Designer, the recommended web workflow, and queueing a request.
 - [Operating the distributed Factory](distributed-architecture.md) — one coordinator, optional PostgreSQL, NATS, Redis, snapshots, OIDC, and cleanup.
 - [Run trusted workflow checks on a separate worker](distributed-checks.md) — enrolled workers and pinned scripts.

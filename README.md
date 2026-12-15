@@ -347,13 +347,13 @@ vp run dev --share
 First-time factory, in the same shell as the dev server:
 
 ```sh
-export T3CODE_FACTORY=1
-export T3CODE_FACTORY_EXECUTION_ENABLED=1
-export T3CODE_FACTORY_VERIFIERS_ENABLED=1
+export ANDURIL_FACTORY=1
+export ANDURIL_FACTORY_EXECUTION_ENABLED=1
+export ANDURIL_FACTORY_VERIFIERS_ENABLED=1
 vp run dev
 ```
 
-Add `T3CODE_FACTORY_IOS_VERIFIER=1` or `T3CODE_FACTORY_ANDROID_VERIFIER=1` only on a host that can actually run that verifier. Open the printed pairing URL, then **Open Factory workspace**. On a server with no members and no pre-assigned owner, the browser that opened the startup link can **Become the first owner of this project** once. After that, owners invite people from **Team**. The steps are in [team setup](docs/factory/team-setup.md).
+Add `ANDURIL_FACTORY_IOS_VERIFIER=1` or `ANDURIL_FACTORY_ANDROID_VERIFIER=1` only on a host that can actually run that verifier. Open the printed pairing URL, then **Open Factory workspace**. On a server with no members and no pre-assigned owner, the browser that opened the startup link can **Become the first owner of this project** once. After that, owners invite people from **Team**. The steps are in [team setup](docs/factory/team-setup.md).
 
 `Replay (dev)` is registered by `vp run dev` so a thread can stream a recorded transcript without a paid model. Factory execution still needs a real provider when you want a live builder turn.
 

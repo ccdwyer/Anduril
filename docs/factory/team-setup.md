@@ -10,7 +10,7 @@ Select **Add project → Local folder** and confirm the folder on the server, or
 
 On a server without an identity provider and without a configured initial owner, open Anduril from the link the server prints when it starts, then select **Open Factory workspace** and **Become the first owner of this project**. You become the project’s owner and an administrator of the server who can manage every project on it. This works only in the browser opened from that link, only while Factory has no members, and only once. That browser stays eligible after a server restart on the same data directory, because whoever holds the startup link already administers the machine. Afterwards, on another project without an owner, the same browser offers **Become owner of this project**. Other browsers wait for an invitation.
 
-To name the first owner in advance instead, the server administrator sets `T3CODE_FACTORY_INITIAL_OWNER_SUBJECT` to one person’s sign-in subject and restarts the server. With an identity provider, that is the person’s subject at the provider. A shared sign-in such as `administrative-bootstrap` is refused, and the Board says so.
+To name the first owner in advance instead, the server administrator sets `ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT` to one person’s sign-in subject and restarts the server. With an identity provider, that is the person’s subject at the provider. A shared sign-in such as `administrative-bootstrap` is refused, and the Board says so.
 
 If you’re a global operator assigning the first owner to someone else, follow **Team** or **Role Policies** in the ownership notice. Select **owner**, review the member and their new permissions, then select **Grant owner**. Opening the link leaves permissions unchanged.
 
@@ -47,7 +47,7 @@ For a disabled preset, select **Enable web verification** to reuse the saved set
 
 For an invalid preset, select **Repair web preset**, check the suggested build command, preview URL or both, then select **Save and enable**. Repairing these fields keeps your other settings. If the entire preset needs replacement, the Board warns you before resetting it to the standard web preset without login.
 
-If no build command appears, follow **Review repository settings** to confirm the repository first. Factory looks for a build script in the project’s root `package.json` or a root `build.mjs` file. After adding one, select **Refresh** under **Web verification**. With a build script and a `package-lock.json`, the suggested command installs locked dependencies before building. If the server has verification turned off, its administrator must set `T3CODE_FACTORY_VERIFIERS_ENABLED=1` and remove `T3CODE_FACTORY_WEB_VERIFIER=0`, then restart the server. Enabling the server feature alone does not configure a project.
+If no build command appears, follow **Review repository settings** to confirm the repository first. Factory looks for a build script in the project’s root `package.json` or a root `build.mjs` file. After adding one, select **Refresh** under **Web verification**. With a build script and a `package-lock.json`, the suggested command installs locked dependencies before building. If the server has verification turned off, its administrator must set `ANDURIL_FACTORY_VERIFIERS_ENABLED=1` and remove `ANDURIL_FACTORY_WEB_VERIFIER=0`, then restart the server. Enabling the server feature alone does not configure a project.
 
 ## Coordinate work
 
@@ -59,7 +59,7 @@ For live viewing, follow the [sharing guide](lv/live-viewing-runbook.md). Removi
 
 New setup conversations use the member’s choice, then the shared project choice, then the server-wide organization choice, then existing project settings. Only a global operator can set the organization choice. These preferences select configured models and do not create provider accounts.
 
-To restrict metered workflow execution, provision separate authenticated provider instances and set the server environment variable `T3CODE_FACTORY_MEMBER_PROVIDERS` to a JSON array. Each mapping needs a unique instance ID. For example, a two-person test project could use this value.
+To restrict metered workflow execution, provision separate authenticated provider instances and set the server environment variable `ANDURIL_FACTORY_MEMBER_PROVIDERS` to a JSON array. Each mapping needs a unique instance ID. For example, a two-person test project could use this value.
 
 ```json
 [
