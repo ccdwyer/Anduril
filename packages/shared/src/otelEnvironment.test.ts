@@ -8,9 +8,9 @@ const load = (env: Record<string, string>) =>
   OtelEnvironment.load.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
 
 const SPEC_OFF =
-  "OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it; set T3CODE_OTEL_SDK_DISABLED=false to export anyway";
+  "OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it; set ANDURIL_OTEL_SDK_DISABLED=false to export anyway";
 const T3_OFF =
-  "T3CODE_OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it";
+  "ANDURIL_OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it";
 
 describe("OtelEnvironment", () => {
   it.effect.each([
@@ -161,7 +161,7 @@ describe("OtelEnvironment", () => {
           url: "http://t3:4318/v1/logs",
           export: t3Export,
           source: "environment" as const,
-          variable: "T3CODE_OTLP_LOGS_URL",
+          variable: "ANDURIL_OTLP_LOGS_URL",
         },
       },
       {

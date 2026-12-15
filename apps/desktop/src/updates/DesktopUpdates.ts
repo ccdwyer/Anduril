@@ -1,3 +1,4 @@
+import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import {
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
@@ -380,7 +381,7 @@ function getAutoUpdateDisabledReason(args: {
     return "Automatic updates are only available in packaged production builds.";
   }
   if (args.disabledByEnv) {
-    return "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
+    return `Automatic updates are disabled by the ${APP_ENV_PREFIX}DISABLE_AUTO_UPDATE setting.`;
   }
   if (args.manualInstall) return null;
   if (args.platform === "linux" && !args.appImage && !args.isDebPackage) {

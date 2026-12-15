@@ -1,3 +1,4 @@
+import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import {
   ProjectId,
   ProviderInstanceId,
@@ -85,7 +86,7 @@ export const executionDefaults = (provider: string | undefined, model: string | 
 };
 
 export const defaultModelUnsetMessage = (family: string) =>
-  `No default model is set for Factory builds, so no turn was sent. Ask the server administrator to set T3CODE_FACTORY_DEFAULT_MODEL to a model the ${family} provider offers, then start again.`;
+  `No default model is set for Factory builds, so no turn was sent. Ask the server administrator to set ${APP_ENV_PREFIX}FACTORY_DEFAULT_MODEL to a model the ${family} provider offers, then start again.`;
 
 // Catalog selection and receipt readback must agree before spending a turn.
 export const matchesMeteredModel = (requested: string, reported: string) => {

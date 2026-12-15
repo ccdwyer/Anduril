@@ -14,6 +14,7 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { APP_DEFAULT_PORT } from "@t3tools/contracts/appIdentity";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, View } from "react-native";
@@ -296,7 +297,7 @@ function PairingForm({
               <PairingInputRow
                 label={gt`Address`}
                 keyboardType="url"
-                placeholder="192.168.1.100:3773"
+                placeholder={`192.168.1.100:${APP_DEFAULT_PORT}`}
                 value={hostInput}
                 onChangeText={handleHostChange}
               />

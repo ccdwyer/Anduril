@@ -45,38 +45,38 @@
   "8860e3ad30f5ad2f": "Anduril will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "WSL backend couldn't start",
   "0a6afb675dd566d4": "Falling back to the Windows backend so Anduril can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
-  "4d0c492aa3f1973b": "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's T3 home to each command. Then reopen Anduril. You can also set a separate T3CODE_HOME and pair with the running server.",
-  "91faf339ea7f0a92": [
-    "The Anduril background service is using this T3 home (PID ",
+  "41df1db2d3b99a67": "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `--base-dir` with the service's Anduril home to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server.",
+  "dad8a11629352947": [
+    "The Anduril background service is using this Anduril home (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Stop it with `t3 service uninstall`, passing `--base-dir` with this T3 home, and reopen Anduril. You can also set a separate T3CODE_HOME and pair with the running server."
+    "). Stop it with `anduril service uninstall`, passing `--base-dir` with this Anduril home, and reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server."
   ],
-  "aa4881d60e03fda7": [
-    "The Anduril background service is using this T3 home (PID ",
+  "abdd04627dc31dfd": [
+    "The Anduril background service is using this Anduril home (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Stop it with `t3 service uninstall`, passing `--base-dir` with this T3 home, and reopen Anduril. You can also set a separate T3CODE_HOME and pair with the running server."
+    "). Stop it with `anduril service uninstall`, passing `--base-dir` with this Anduril home, and reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server."
   ],
-  "86d2361754926ff7": [
-    "Another Anduril server (for example `t3 serve`, or one started over SSH) is using this T3 home (PID ",
+  "0bd0541cfe2b7e31": [
+    "Another Anduril server (for example `anduril serve`, or one started over SSH) is using this Anduril home (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). If a Anduril app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Anduril. You can also set a separate T3CODE_HOME and pair with the running server."
+    "). If a Anduril app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server."
   ],
-  "1307c9d800f05809": [
-    "Another Anduril server (for example `t3 serve`, or one started over SSH) is using this T3 home (PID ",
+  "e6b3b2dfb0c30668": [
+    "Another Anduril server (for example `anduril serve`, or one started over SSH) is using this Anduril home (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). If a Anduril app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Anduril. You can also set a separate T3CODE_HOME and pair with the running server."
+    "). If a Anduril app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server."
   ],
   "8d0e24a49eef1cd1": "Check the dev server, then try again.",
   "84da4a267b180590": "Build the web app into this folder. The window reloads when index.html appears.",

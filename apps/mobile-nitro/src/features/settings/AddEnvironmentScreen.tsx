@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { hasRelayRoute } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { APP_DEFAULT_PORT } from "@t3tools/contracts/appIdentity";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
@@ -274,7 +275,7 @@ export function AddEnvironmentScreen() {
             <PairingInputRow
               key={`host:${fieldsKey}`}
               label={m(msg("Address"))}
-              placeholder="192.168.1.100:3773"
+              placeholder={`192.168.1.100:${APP_DEFAULT_PORT}`}
               defaultValue={host}
               onChange={onHostChange}
             />
