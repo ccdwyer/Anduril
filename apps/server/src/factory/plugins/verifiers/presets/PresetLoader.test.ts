@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Lists the committed reference presets.
+import * as NodeFS from "node:fs";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves repository root to load committed B2-8 JSON preset files in tests.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -5,6 +7,8 @@ import * as NodeURL from "node:url";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
+import { parseMobileBuildCommand } from "../MobileBuild.ts";
+import { parseWebBuildCommand } from "../VerifierRunnerFactory.ts";
 import * as PresetLoader from "./PresetLoader.ts";
 
 const REPO_ROOT = NodePath.resolve(
@@ -36,6 +40,30 @@ it.effect("loads and strictly validates both built-in B2-8 reference presets", (
       assert.strictEqual(iosPreset.resetMode, "uninstall_reinstall");
       assert.strictEqual(iosPreset.accountProvider.mode, "none");
       assert.strictEqual(iosPreset.login.mode, "none");
+    }
+  }).pipe(Effect.provide(PresetLoader.layer)),
+);
+
+it.effect("every reference preset under docs loads and has a build the verifier runs", () =>
+  Effect.gen(function* () {
+    const loader = yield* PresetLoader.PresetLoader;
+    const files = NodeFS.globSync("docs/**/*.preset.json", { cwd: REPO_ROOT });
+    assert.isAbove(files.length, 1);
+    for (const file of files) {
+      const preset = yield* loader.loadFile(NodePath.join(REPO_ROOT, file));
+      if (preset.platform === "web") {
+        assert.isNotNull(parseWebBuildCommand(preset.buildCommand), file);
+        continue;
+      }
+      assert.notStrictEqual(
+        preset.buildCommand === undefined,
+        preset.buildRecipe === undefined,
+        `${file} sets exactly one of buildCommand and buildRecipe`,
+      );
+      if (preset.buildCommand !== undefined) {
+        const parsed = parseMobileBuildCommand(preset.buildCommand);
+        assert.notProperty(parsed, "refusal", `${file}: ${JSON.stringify(parsed)}`);
+      }
     }
   }).pipe(Effect.provide(PresetLoader.layer)),
 );

@@ -3,7 +3,7 @@
   "presetId": "expo-ios-blank",
   "platform": "ios",
   "description": "Config-only verifier preset for an unmodified create-expo-app blank-typescript application verified against a local iOS Simulator .app build ($0 EAS credits).",
-  "buildCommand": "npm ci && npx expo prebuild --platform ios --no-install && xcodebuild -workspace ios/App.xcworkspace -scheme App -configuration Release -sdk iphonesimulator -derivedDataPath ios/build",
+  "buildRecipe": { "kind": "expo", "configuration": "Release" },
   "bundleId": "com.example.expoblank",
   "appLinkSchemes": ["expoblank"],
   "simulatorDriver": "simctl",
