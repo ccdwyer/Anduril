@@ -1352,9 +1352,10 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
         step: "restore",
       });
     };
-    // The registry's npmrc exists only while the locked install runs with scripts off, in a new
-    // private folder outside the build's home. It is gone before any allowed install script or
-    // postinstall runs, and on every way out of the install.
+    // The registry's npmrc exists only while a locked install runs with scripts off, in a new
+    // private folder outside the build's home, and is gone on every way out of the install. Every
+    // folder is installed before any repository code runs, so no process it starts can be alive
+    // while the token is readable.
     const withRegistry = <A, E, R>(install: (env: NodeJS.ProcessEnv) => Effect.Effect<A, E, R>) => {
       const config = registryConfig;
       return config === undefined
@@ -1377,6 +1378,11 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
               Effect.promise(() => NodeFS.promises.rm(dir, { recursive: true, force: true })),
           );
     };
+    const installed: Array<{
+      readonly dir: string;
+      readonly binary: string;
+      readonly manifest: { readonly scripts?: Readonly<Record<string, unknown>> };
+    }> = [];
     for (const dir of restoreDir === "." ? ["."] : [".", restoreDir]) {
       const manifestPath = dir === "." ? "package.json" : `${dir}/package.json`;
       if (!(yield* isFile(manifestPath))) continue;
@@ -1476,8 +1482,11 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
         ),
       );
       if (installFailure) return failed(installFailure);
-      // Install scripts the repository allows by name, then its own postinstall; nothing else.
-      if (pnpm) {
+      installed.push({ dir, binary: locked.binary, manifest });
+    }
+    // Install scripts the repository allows by name, then its own postinstall; nothing else.
+    for (const { dir, binary, manifest } of installed) {
+      if (binary === "pnpm") {
         const workspace =
           (yield* readText(NodePath.posix.join(dir, "pnpm-workspace.yaml"))) ??
           (yield* readText("pnpm-workspace.yaml"));
@@ -1488,7 +1497,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
         }
       }
       if (typeof manifest.scripts?.postinstall === "string") {
-        const postinstallFailure = yield* restore(dir, locked.binary, ["run", "postinstall"]);
+        const postinstallFailure = yield* restore(dir, binary, ["run", "postinstall"]);
         if (postinstallFailure) return failed(postinstallFailure);
       }
     }
