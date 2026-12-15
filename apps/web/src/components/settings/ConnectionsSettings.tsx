@@ -1,3 +1,4 @@
+import { APP_TAILSCALE_SERVE_PORT } from "@t3tools/contracts/appIdentity";
 import { JoinProject } from "../../factory/org/ProjectInvitations";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -166,7 +167,7 @@ import {
 
 // Sessions Anduril Connect minted for a device signed in to the linked account.
 const CLOUD_CONNECT_SESSION_SUBJECT = "cloud-connect";
-const DEFAULT_TAILSCALE_SERVE_PORT = 443;
+const DEFAULT_TAILSCALE_SERVE_PORT = APP_TAILSCALE_SERVE_PORT;
 const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
 
 // Colons are invalid in distro names, keeping picker sentinels collision-free.
