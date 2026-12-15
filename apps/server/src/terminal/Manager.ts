@@ -1,3 +1,4 @@
+import { APP_ENV_ADOPTED, appEnvName } from "@t3tools/contracts/appIdentity";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto digest is effectful; a sync hash keeps historyPath a plain function.
 import * as NodeCrypto from "node:crypto";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- an aborted executable probe must not wait for the child to exit a stalled mount.
@@ -1924,7 +1925,8 @@ function toSessionKey(threadId: string, terminalId: string): string {
 
 function shouldExcludeTerminalEnvKey(key: string): boolean {
   const normalizedKey = key.toUpperCase();
-  if (normalizedKey.startsWith("T3CODE_")) {
+  // Without the adoption mark, `anduril` run here drops T3CODE_* a login shell exported.
+  if (normalizedKey.startsWith("T3CODE_") || normalizedKey === APP_ENV_ADOPTED) {
     return true;
   }
   if (normalizedKey.startsWith("VITE_")) {
@@ -1983,6 +1985,7 @@ function createTerminalSpawnEnv(
     }
   }
   spawnEnv[PortScanner.AGENT_THREAD_ENV] = threadId;
+  spawnEnv[appEnvName(PortScanner.AGENT_THREAD_ENV)] = threadId;
   // launchd starts the background service with no locale; shells in the C locale mismeasure non-ASCII prompts.
   if (platform === "darwin" && !spawnEnv.LC_ALL && !spawnEnv.LC_CTYPE && !spawnEnv.LANG) {
     spawnEnv.LC_CTYPE = "en_US.UTF-8";

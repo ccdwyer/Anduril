@@ -1,6 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the launcher must survive unloadable server versions, so it uses Node built-ins without Effect
 // oxlint-disable effecttsgo/global-timers -- the launcher has no Effect runtime; its kill grace, lock retries and polls are plain timers
 // The launcher must survive unloadable server versions; use Node built-ins without Effect.
+import {
+  APP_CLI_NAME,
+  APP_SLUG,
+  appEnvName,
+  cliExecutableName,
+} from "@t3tools/contracts/appIdentity";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -77,7 +83,7 @@ interface ManagedChild {
 const runtimePaths = (baseDir: string, version: string) => {
   const versionDir = NodePath.join(baseDir, "runtime", "versions", version);
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
-  const executableName = process.platform === "win32" ? "t3.exe" : "t3";
+  const executableName = cliExecutableName(process.platform);
   return {
     versionDir,
     entryPath: NodePath.join(versionDir, executableName),
@@ -204,7 +210,7 @@ async function serviceUnitFromEnvironment(
   if (unitName.endsWith(".xml")) {
     const localAppData = env.LOCALAPPDATA?.trim();
     if (!localAppData) return undefined;
-    const path = NodePath.win32.join(localAppData, "t3code", unitName);
+    const path = NodePath.win32.join(localAppData, APP_SLUG, unitName);
     const taskName = serviceTaskName(env.USERDOMAIN ?? "", env.USERNAME ?? "");
     return { path, reload: () => registerServiceTask(path, taskName) };
   }
@@ -257,12 +263,20 @@ async function serviceUnitFromEnvironment(
 // Only the version segment changes, so quoted or escaped paths stay as rendered.
 // The launch agent's PATH names a versions directory without the executable; leave it.
 const SERVICE_UNIT_PROGRAMS = [
-  /^(ExecStart=.*?[\\/]runtime[\\/]versions[\\/])([^\\/\s"]+)([\\/]t3)(?=["\s])/m,
-  /(<string>[^<]*?[\\/]runtime[\\/]versions[\\/])([^\\/<]+)([\\/]t3<\/string>\s*<string>__service-launcher<\/string>)/,
-  /(<Arguments>--headless "[^"<]*?[\\/]runtime[\\/]versions[\\/])([^\\/"<]+)([\\/]t3\.exe" "__service-launcher")/,
+  new RegExp(
+    String.raw`^(ExecStart=.*?[\\/]runtime[\\/]versions[\\/])([^\\/\s"]+)([\\/]${APP_CLI_NAME})(?=["\s])`,
+    "m",
+  ),
+  new RegExp(
+    String.raw`(<string>[^<]*?[\\/]runtime[\\/]versions[\\/])([^\\/<]+)([\\/]${APP_CLI_NAME}<\/string>\s*<string>__service-launcher<\/string>)`,
+  ),
+  new RegExp(
+    String.raw`(<Arguments>--headless "[^"<]*?[\\/]runtime[\\/]versions[\\/])([^\\/"<]+)([\\/]${APP_CLI_NAME}\.exe" "__service-launcher")`,
+  ),
 ] as const;
-const SERVICE_UNIT_LAUNCHER_COPY =
-  /[\\/]runtime[\\/]launcher[\\/]t3<\/string>\s*<string>__service-launcher<\/string>/;
+const SERVICE_UNIT_LAUNCHER_COPY = new RegExp(
+  String.raw`[\\/]runtime[\\/]launcher[\\/]${APP_CLI_NAME}<\/string>\s*<string>__service-launcher<\/string>`,
+);
 
 /**
  * The unit contents with their program pointed at `version`'s runtime. A unit
@@ -925,7 +939,8 @@ async function terminateChild(
 }
 
 /** Task Scheduler names are machine-wide, so each Windows account runs its own task. */
-export const serviceTaskName = (domain: string, userName: string) => `t3code-${domain}-${userName}`;
+export const serviceTaskName = (domain: string, userName: string) =>
+  `${APP_SLUG}-${domain}-${userName}`;
 
 export const serviceLauncherLockPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_LAUNCHER_LOCK_FILE);
@@ -1785,7 +1800,7 @@ export interface LauncherOptions {
 export async function main(options: LauncherOptions = {}): Promise<void> {
   const baseDir = options.baseDir ?? process.env.T3CODE_HOME;
   if (baseDir === undefined || baseDir.trim() === "") {
-    throw new Error("T3CODE_HOME is required by the Anduril service launcher.");
+    throw new Error(`${appEnvName("T3CODE_HOME")} is required by the Anduril service launcher.`);
   }
   const output =
     options.logFile === undefined ? undefined : NodeFS.openSync(options.logFile, "a", 0o600);

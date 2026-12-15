@@ -2208,6 +2208,8 @@ it.layer(
           PORT: "5173",
           T3CODE_PORT: "3773",
           T3CODE_THREAD_ID: "server-thread",
+          ANDURIL_ENV_ADOPTED: "1",
+          ANDURIL_HOME: "/home/user/.anduril",
           FACTORY_LIVE_SFU_TOKEN: "canary",
           VITE_DEV_SERVER_URL: "http://localhost:5173",
           TEST_TERMINAL_KEEP: "keep-me",
@@ -2237,6 +2239,10 @@ it.layer(
       expect(spawnInput.env.FACTORY_LIVE_SFU_TOKEN).toBeUndefined();
       expect(ptyAdapter.spawnInputs[1]?.env.factory_worker_signing_secret).toBeUndefined();
       expect(spawnInput.env.T3CODE_THREAD_ID).toBe("thread-1");
+      // `anduril` started in the terminal adopts its env again and maps the thread back.
+      expect(spawnInput.env.ANDURIL_ENV_ADOPTED).toBeUndefined();
+      expect(spawnInput.env.ANDURIL_THREAD_ID).toBe("thread-1");
+      expect(spawnInput.env.ANDURIL_HOME).toBe("/home/user/.anduril");
       expect(ptyAdapter.spawnInputs[1]?.env.T3CODE_THREAD_ID).toBe("thread-1");
       expect(spawnInput.env.VITE_DEV_SERVER_URL).toBeUndefined();
       expect(spawnInput.env.TEST_TERMINAL_KEEP).toBe("keep-me");
