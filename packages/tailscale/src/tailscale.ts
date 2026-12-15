@@ -1,3 +1,4 @@
+import { APP_TAILSCALE_SERVE_PORT } from "@t3tools/contracts/appIdentity";
 import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
@@ -11,7 +12,7 @@ import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-export const DEFAULT_TAILSCALE_SERVE_PORT = 443;
+export const DEFAULT_TAILSCALE_SERVE_PORT = APP_TAILSCALE_SERVE_PORT;
 /**
  * Bounds `tailscale status` and `tailscale debug prefs`. Allows the 1.8-2.6 s
  * `tailscale status` has been measured at when Anduril spawns it on Windows.
@@ -389,10 +390,8 @@ export function buildTailscaleHttpsBaseUrl(input: {
   readonly servePort?: number;
 }): string {
   const url = new URL(`https://${input.magicDnsName}`);
-  const servePort = input.servePort ?? DEFAULT_TAILSCALE_SERVE_PORT;
-  if (servePort !== DEFAULT_TAILSCALE_SERVE_PORT) {
-    url.port = String(servePort);
-  }
+  // URL drops 443 itself; the default Serve port is not the HTTPS default.
+  url.port = String(input.servePort ?? DEFAULT_TAILSCALE_SERVE_PORT);
   url.pathname = "/";
   return url.toString();
 }
