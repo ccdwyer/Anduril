@@ -21,9 +21,11 @@ import {
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import { FactoryCoordinator } from "../FactoryCoordinator.ts";
 import { LeasePort, LeasePortError } from "../fleet/leases/LeasePort.ts";
 import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
@@ -598,6 +600,93 @@ it.effect.each(["worker_draining", "store"] as const)(
         Ledger.layer.pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
       ),
     ),
+);
+
+it.effect.each([
+  [
+    "a mobile preset's default budget",
+    { platform: "android" },
+    12,
+    "No verifier returned evidence",
+  ],
+  [
+    "a mobile preset's own budget",
+    { platform: "ios", verificationBudgetMs: 360_000 },
+    12,
+    "6 minute budget",
+  ],
+  ["a web project's single lease", { platform: "web" }, 6, "5 minute budget"],
+  ["a refused renewal", { platform: "android" }, 12, "Verification lease expired or was revoked"],
+] as const)(
+  "a long verification renews its lease and stops at its budget (%s)",
+  ([scenario, config, minutes, detail]) =>
+    Effect.gen(function* () {
+      yield* runFleetMigrations();
+      yield* runFactoryExecutionMigrations();
+      yield* runFactoryEvidenceMigrations();
+      yield* runFactoryPluginMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const ledger = yield* Ledger.ExecutionLedgerStore;
+      yield* sql`
+        INSERT INTO factory_plugins (
+          name, version, kind, capabilities_json, secret_names_json, config_schema_json,
+          registered_at_ms
+        ) VALUES ('verifier', '1', 'verifier', '[]', '[]', '{}', 0)
+      `;
+      yield* sql`
+        INSERT INTO factory_plugin_project_bindings (
+          project_id, plugin_name, enabled, config_json, secret_bindings_json, updated_at_ms
+        ) VALUES (${baseCandidate.projectId}, 'verifier', 1, ${JSON.stringify(config)}, '{}', 0)
+      `;
+      yield* enqueueCandidate(baseCandidate);
+      const lease = yield* decodeLease({
+        ...baseCandidate,
+        leaseId: "verify",
+        slotId: "verify:candidate",
+        poolKind: "headless",
+        fenceToken: 2,
+        emitterId: "verify:candidate",
+        emitterEpoch: 1,
+        acquiredAtMs: 0,
+        expiresAtMs: 300_000,
+        revokedAtMs: null,
+        releasedAtMs: null,
+      });
+      let renewals = 0;
+      let stopped = false;
+      const fiber = yield* verifyNextCandidate().pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(FactoryCoordinator, {
+              currentIntentRevision: () => Effect.succeed(FactoryIntentRevision.make(1)),
+            }),
+            Layer.mock(LeasePort, {
+              acquire: () => Effect.succeed(lease),
+              renew: () =>
+                ++renewals === 3 && scenario === "a refused renewal"
+                  ? Effect.fail(new LeasePortError({ reason: "lease_expired", message: "gone" }))
+                  : Effect.succeed(lease),
+              release: () => Effect.succeed(lease),
+              verifyActiveFence: () => Effect.succeed({ valid: true }),
+            }),
+            Layer.mock(FactoryVerificationPipeline, {
+              runVerificationForAttempt: () =>
+                Effect.sleep(`${minutes} minutes`).pipe(
+                  Effect.as({ skipped: true, launchedPlugins: [], evaluation: null, reason: null }),
+                  Effect.onInterrupt(() => Effect.sync(() => (stopped = true))),
+                ),
+            }),
+          ),
+        ),
+        Effect.forkChild,
+      );
+      for (let minute = 0; minute <= minutes; minute++) yield* TestClock.adjust("1 minute");
+      assert.strictEqual(yield* Fiber.join(fiber), "blocked");
+      const row = yield* ledger.getCandidateVerification(baseCandidate.candidateId);
+      assert.include(row?.detail ?? "", detail);
+      if (scenario === "a mobile preset's default budget") assert.isAtLeast(renewals, 11);
+      assert.strictEqual(stopped, scenario !== "a mobile preset's default budget");
+    }).pipe(Effect.provide(inMemoryLedger)),
 );
 
 it.effect.each(["before claim", "during acquisition", "during verifier setup"] as const)(
