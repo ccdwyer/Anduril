@@ -1,0 +1,6 @@
+# The only GitHub Actions workflows that may run on Anduril.
+# scripts/anduril/github-workflows.ts disables every other workflow in
+# .github/workflows/, including the upstream ones the daily sync brings in,
+# and the anduril-checks workflow fails while any of them is still enabled.
+# One path per line.
+.github/workflows/anduril-checks.yml
