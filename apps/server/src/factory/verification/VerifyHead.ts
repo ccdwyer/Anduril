@@ -657,7 +657,7 @@ export const readVerifyHead = Effect.fn("VerifyHead.readVerifyHead")(function* (
         .listCriteria(FactoryRequestId.make(row.request_id))
         .pipe(Effect.orElseSucceed(() => []))),
     verdicts: report?.verdicts ?? [],
-    accounting: report?.accounting ?? null,
+    acceptance: report?.acceptance ?? null,
     warnings: [] as Array<string>,
   } satisfies FactoryVerifyHeadRun;
 });
