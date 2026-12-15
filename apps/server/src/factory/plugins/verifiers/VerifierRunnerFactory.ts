@@ -407,12 +407,13 @@ export const makeUnavailableVerifierRunner = (
 
 const resolveBoundSecrets = (
   secretBindings: Readonly<Record<string, string>>,
-  secretResolver?: (secretRef: string) => string | undefined,
+  projectId: string,
+  secretResolver?: (secretRef: string, projectId: string) => string | undefined,
 ): Readonly<Record<string, string>> => {
   if (secretResolver === undefined) return {};
   const resolved: Record<string, string> = {};
   for (const [secretName, secretRef] of Object.entries(secretBindings)) {
-    const value = secretResolver(secretRef);
+    const value = secretResolver(secretRef, projectId);
     if (value !== undefined) {
       resolved[secretName] = value;
     }
@@ -485,8 +486,11 @@ export interface ProductionVerifierRunnersOptions {
    * - `"blocked_runner"`: emits an explicit `driver_unavailable` runner entry.
    */
   readonly disabledBehavior?: "omit" | "blocked_runner";
-  /** Optional secret resolver mapping binding refs -> runtime secret values (never ambient publication tokens). */
-  readonly secretResolver?: (secretRef: string) => string | undefined;
+  /**
+   * Optional secret resolver mapping binding refs -> runtime secret values (never ambient
+   * publication tokens). It is given the run's project, so it can refuse another project's ref.
+   */
+  readonly secretResolver?: (secretRef: string, projectId: string) => string | undefined;
   readonly validation?: CandidateValidationOptions;
   readonly web?: ProductionWebRunnerOptions;
   readonly ios?: ProductionIosRunnerOptions;
@@ -2074,7 +2078,11 @@ const makeWebVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
               }),
             ).pipe(Layer.provide(inspectorLayer));
 
-      const secrets = resolveBoundSecrets(ctx.secretBindings, options.secretResolver);
+      const secrets = resolveBoundSecrets(
+        ctx.secretBindings,
+        runInput.projectId,
+        options.secretResolver,
+      );
       const review = yield* pendingReview(options.reviewStore, runInput, ctx, options.reviewProof);
       if (review?.block) return yield* review.block(WEB_VERIFIER_MANIFEST, ctx);
       const marks = review?.marks ?? webOpts.marksResolver?.(runInput);
@@ -2302,7 +2310,11 @@ const makeIosVerifierRunner = (
         );
       }
 
-      const secrets = resolveBoundSecrets(ctx.secretBindings, options.secretResolver);
+      const secrets = resolveBoundSecrets(
+        ctx.secretBindings,
+        runInput.projectId,
+        options.secretResolver,
+      );
       const review = yield* pendingReview(options.reviewStore, runInput, ctx, options.reviewProof);
       if (review?.block) return yield* review.block(IOS_VERIFIER_MANIFEST, ctx);
       const build = yield* buildForRun(
@@ -2390,6 +2402,11 @@ const makeAndroidVerifierRunner = (
 
       const review = yield* pendingReview(options.reviewStore, runInput, ctx, options.reviewProof);
       if (review?.block) return yield* review.block(ANDROID_VERIFIER_MANIFEST, ctx);
+      const secrets = resolveBoundSecrets(
+        ctx.secretBindings,
+        runInput.projectId,
+        options.secretResolver,
+      );
       const build = yield* buildForRun(
         runInput,
         ctx,
@@ -2397,7 +2414,7 @@ const makeAndroidVerifierRunner = (
         review,
         recordedAtMs,
         options.mobileToolCacheDir,
-        resolveBoundSecrets(ctx.secretBindings, options.secretResolver),
+        secrets,
         reuse,
       );
       if (build.blocked) return build.blocked;
@@ -2417,6 +2434,7 @@ const makeAndroidVerifierRunner = (
         return yield* plugin.verify({
           ...runInput,
           ...build.input,
+          secrets,
           ...(androidOpts.evaluator !== undefined ? { evaluator: androidOpts.evaluator } : {}),
           ...(review?.marks !== undefined ? { marks: review.marks } : {}),
         });

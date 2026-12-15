@@ -57,6 +57,13 @@ import {
   UNBUILT_BINARY,
   type FreshMobileBuild,
 } from "../MobileBuild.ts";
+import {
+  REDACTED_FIELD_VALUE,
+  refuseDataChangingPreset,
+  resolveMobileSignIn,
+  scrubDeep,
+  scrubSecrets,
+} from "../MobileSignIn.ts";
 import { readApkPackageName } from "./ApkManifest.ts";
 import {
   AndroidEmulatorDriver,
@@ -70,6 +77,21 @@ import {
   ANDROID_VERIFIER_PLUGIN_NAME,
   ANDROID_VERIFIER_PLUGIN_VERSION,
 } from "./manifest.ts";
+
+/** What is stored and judged of a screen read: no secret, and no password field's text. */
+const storedAndroidObservation = (
+  observation: AndroidEmulatorObservation,
+  secretValues: ReadonlyArray<string>,
+): AndroidEmulatorObservation =>
+  scrubDeep(
+    {
+      ...observation,
+      uiHierarchy: observation.uiHierarchy.map((node) =>
+        node.password && node.text ? { ...node, text: REDACTED_FIELD_VALUE } : node,
+      ),
+    },
+    secretValues,
+  );
 
 export class AndroidVerifierError extends Schema.TaggedError<AndroidVerifierError>()(
   "AndroidVerifierError",
@@ -576,6 +598,7 @@ export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
   }
   let assertionsExecuted = back || failures.length > 0 ? 1 : 0;
   if (failures.length === 0) {
+    if (observation.setupBlocked !== undefined) return noCheck(criterion, observation.setupBlocked);
     if (observation.starting !== undefined) return noCheck(criterion, observation.starting);
     if (!unjudged)
       return noCheck(
@@ -592,6 +615,7 @@ export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
           ids: shownNodes.flatMap((node) =>
             node.resourceId ? [node.resourceId, node.resourceId.replace(/^[\w.]+:id\//, "")] : [],
           ),
+          secureField: shownNodes.some((node) => node.password === true),
         },
         context,
       );
@@ -749,6 +773,7 @@ const evaluateAndroidMarkDispositions = (
 };
 
 export interface VerifyAndroidRunInput extends VerifierRunInput {
+  readonly secrets?: Readonly<Record<string, string>>;
   readonly evaluator?: AndroidCriterionEvaluator;
   /** The APK the runner built at this head; without it no in-tree binary is checked. */
   readonly freshBuild?: FreshMobileBuild;
@@ -867,9 +892,34 @@ const make = Effect.gen(function* () {
       );
     }
 
+    const dataChanging = refuseDataChangingPreset(preset);
+    if (dataChanging !== undefined)
+      return yield* submitBlockedForAll(
+        input,
+        androidCriteria,
+        "no_check_executed",
+        dataChanging,
+        recordedAtMs,
+      );
+    const resolved = resolveMobileSignIn(preset, input.secrets);
+    if ("refusal" in resolved)
+      return yield* submitBlockedForAll(
+        input,
+        androidCriteria,
+        "no_check_executed",
+        resolved.refusal,
+        recordedAtMs,
+      );
+    const signInPlan = resolved.plan;
+    // Nothing stored or reported may hold a secret the run used.
+    const scrub = (text: string) => scrubSecrets(text, signInPlan.secretValues);
+
     // 1. Validate optional deep-link launchUrl against configured appLinkSchemes.
     const launchUrlExit = yield* Effect.result(
-      validateAndroidLaunchUrl(preset.launchUrl, preset.appLinkSchemes),
+      validateAndroidLaunchUrl(
+        preset.session?.launchUrl?.replaceAll("{token}", "token") ?? preset.launchUrl,
+        preset.appLinkSchemes,
+      ),
     );
     if (launchUrlExit._tag === "Failure") {
       return yield* submitBlockedForAll(
@@ -880,7 +930,7 @@ const make = Effect.gen(function* () {
         recordedAtMs,
       );
     }
-    const validatedLaunchUrl = launchUrlExit.success;
+    const validatedLaunchUrl = signInPlan.launchUrl ?? null;
 
     // 2. Verify target git headRevision and .apk buildId before running any check.
     const actualTarget = yield* targetInspector.inspectTarget({
@@ -982,6 +1032,10 @@ const make = Effect.gen(function* () {
           launchUrl: validatedLaunchUrl,
           ...(preset.readyMarker ? { readyMarker: preset.readyMarker } : {}),
           ...(preset.setupSteps ? { setupSteps: preset.setupSteps } : {}),
+          ...(Object.keys(signInPlan.launchEnv).length > 0 ? { extras: signInPlan.launchEnv } : {}),
+          ...(signInPlan.signIn ? { signIn: signInPlan.signIn } : {}),
+          ...(signInPlan.sessionSignedIn ? { signedIn: signInPlan.sessionSignedIn } : {}),
+          allowDataChangingTaps: preset.allowDataChangingTaps === true,
         }),
       );
       if (launchExit._tag === "Failure") {
@@ -989,7 +1043,9 @@ const make = Effect.gen(function* () {
           input,
           androidCriteria,
           "driver_unavailable",
-          `Android app launch failed for ${preset.packageName}: ${launchExit.failure.message}`,
+          scrub(
+            `Android app launch failed for ${preset.packageName}: ${launchExit.failure.message}`,
+          ),
           recordedAtMs,
         );
       }
@@ -1015,7 +1071,9 @@ const make = Effect.gen(function* () {
           }),
         );
         if (inspectExit._tag === "Failure") {
-          const observed = `Android Emulator inspection failed: ${inspectExit.failure.message}`;
+          const observed = scrub(
+            `Android Emulator inspection failed: ${inspectExit.failure.message}`,
+          );
           for (const mark of applicableMarks) {
             resolvedMarks.set(mark.markId, {
               ...markBase(mark, criterion.criterionId),
@@ -1053,22 +1111,23 @@ const make = Effect.gen(function* () {
           continue;
         }
 
-        const emuObs = inspectExit.success;
-        const evaluation: AndroidCriterionEvaluationResult =
-          emuObs.packageName === preset.packageName &&
-          emuObs.emulatorSerial === session.emulatorSerial &&
-          emuObs.driverKind === session.driverKind &&
-          emuObs.launchUrl === validatedLaunchUrl
-            ? (yield* completePng(emuObs.screenshotPng))
-              ? evaluator(criterion, emuObs, { screens: preset.screens })
-              : missingScreenshot(criterion)
-            : {
-                ...noCheck(
-                  criterion,
-                  "The Android observation does not match the launched app and emulator.",
-                ),
-                blockedCause: "build_mismatch",
-              };
+        const launchedApp =
+          inspectExit.success.packageName === preset.packageName &&
+          inspectExit.success.emulatorSerial === session.emulatorSerial &&
+          inspectExit.success.driverKind === session.driverKind &&
+          inspectExit.success.launchUrl === validatedLaunchUrl;
+        const emuObs = storedAndroidObservation(inspectExit.success, signInPlan.secretValues);
+        const evaluation: AndroidCriterionEvaluationResult = launchedApp
+          ? (yield* completePng(emuObs.screenshotPng))
+            ? evaluator(criterion, emuObs, { screens: preset.screens })
+            : missingScreenshot(criterion)
+          : {
+              ...noCheck(
+                criterion,
+                "The Android observation does not match the launched app and emulator.",
+              ),
+              blockedCause: "build_mismatch",
+            };
         const markDispositions = evaluation.executed
           ? evaluateAndroidMarkDispositions(applicableMarks, emuObs, criterion)
           : applicableMarks.map((mark): AndroidMarkDisposition => ({

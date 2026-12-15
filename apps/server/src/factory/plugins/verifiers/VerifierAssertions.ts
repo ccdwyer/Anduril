@@ -171,6 +171,15 @@ const markerSchema = {
   },
 } as const;
 
+const selectorSchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    text: { type: "string", minLength: 1 },
+    id: { type: "string", minLength: 1 },
+  },
+} as const;
+
 /** The mobile manifests' config schema for `MobileScreenMarker` and setup step preset fields. */
 export const MOBILE_SCREEN_CONFIG_PROPERTIES = {
   readyMarker: markerSchema,
@@ -182,18 +191,35 @@ export const MOBILE_SCREEN_CONFIG_PROPERTIES = {
       additionalProperties: false,
       required: ["tap"],
       properties: {
-        tap: {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            text: { type: "string", minLength: 1 },
-            id: { type: "string", minLength: 1 },
-          },
-        },
+        tap: selectorSchema,
         maxTries: { type: "integer", minimum: 1, maximum: 5 },
       },
     },
   },
+  signIn: {
+    type: "object",
+    additionalProperties: false,
+    required: ["usernameField", "secureField", "submitButton", "signedIn"],
+    properties: {
+      usernameField: selectorSchema,
+      secureField: selectorSchema,
+      submitButton: selectorSchema,
+      signedIn: markerSchema,
+      failed: markerSchema,
+    },
+  },
+  session: {
+    type: "object",
+    additionalProperties: false,
+    required: ["binding"],
+    properties: {
+      binding: { type: "string", minLength: 1 },
+      launchUrl: { type: "string", minLength: 1 },
+      launchEnv: { type: "string", pattern: "^[A-Za-z_][A-Za-z0-9_]*$" },
+      signedIn: markerSchema,
+    },
+  },
+  allowDataChangingTaps: { type: "boolean" },
 } as const;
 
 /** How a mobile preset lets the verifier tell which screen is in front. */
@@ -232,6 +258,9 @@ const INTERSTITIALS: ReadonlyArray<readonly [string, RegExp]> = [
   ["an onboarding screen", /\b(?:get started|welcome to)\b/i],
 ];
 
+// A screen, or a control, that asks the person to sign in. English only, like the interstitials.
+const SIGN_IN_NAME = /^(?:sign[ -]?in|log[ -]?in|login)(?: to .+)?$/i;
+
 const interstitialKind = (texts: ReadonlyArray<string>) => {
   const all = texts.join(" \n ");
   return INTERSTITIALS.find(([, pattern]) => pattern.test(all))?.[0];
@@ -252,6 +281,8 @@ export const screenGate = (
     readonly visible: string;
     readonly texts: ReadonlyArray<string>;
     readonly ids: ReadonlyArray<string>;
+    /** A secure (password) field is on screen. */
+    readonly secureField?: boolean;
   },
   context: MobileJudgingContext = {},
 ): string | undefined => {
@@ -268,15 +299,21 @@ export const screenGate = (
     const marker = Object.entries(context.screens ?? {}).find(
       ([key]) => key.toLowerCase().replace(/ (?:screen|page)$/, "") === name,
     )?.[1];
+    const signInWall =
+      !SIGN_IN_NAME.test(name) &&
+      (shown.secureField || shown.texts.some((text) => SIGN_IN_NAME.test(text.trim()))) &&
+      `A sign-in screen is in the way (${seen}): the ${name} screen was not reached, so "${assertion.present}" was not checked. Describe the sign-in screen in the preset's signIn, or inject a session with its session field, so the verifier signs in first.`;
     if (marker !== undefined) {
       if (!showsMarker(marker, shown.visible, shown.ids))
         return (
           interstitial ||
+          signInWall ||
           `The ${name} screen was not reached; the app showed: ${seen}. So the criterion was not checked.`
         );
     } else if (!present)
       return (
         interstitial ||
+        signInWall ||
         `The ${name} screen could not be confirmed, and "${assertion.present}" was not visible, so the criterion was not checked; the app showed: ${seen}. Add a "${name}" entry to the preset's screens so the verifier can tell that screen apart.`
       );
   }

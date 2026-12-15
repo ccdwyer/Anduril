@@ -85,6 +85,18 @@ How the verifier knows the app has started and which screen is in front. See [Wh
 
 To point the app at a test backend, or to turn a prompt off, use a launch URL the app reads (`"launchUrl": "myapp://home?env=test"`) or, on iOS, `launchEnv` from the account provider.
 
+### Signing In on Mobile
+
+A mobile app behind a sign-in screen can be checked signed in, in one of two ways. Either way the verifier signs in after launch and setup steps, and confirms the signed-in marker before it judges any criterion. If it cannot, every criterion is blocked with "Sign-in failed" and what the app showed.
+
+**Use a dedicated test account on a test or development backend**, never a real person's account or a production backend. Sign-in and setup steps must not change data.
+
+- `signIn` (`{ "usernameField", "secureField", "submitButton": { "text"?: string, "id"?: string }, "signedIn": marker, "failed"?: marker }`): Drives the sign-in screen with the account `login` names (`"mode": "credentials"` with `usernameSecretName` and `passwordSecretName`). The verifier types into the two fields (WebDriverAgent on iOS, adb on Android) and taps the button. `signedIn` is on screen once signed in. `failed` is on screen when the app refuses the account, so the verifier need not wait out its timeout. The password is only typed into a secure (masked) field.
+- `session` (`{ "binding": string, "launchUrl"?: string, "launchEnv"?: string, "signedIn"?: marker }`): Starts the app already signed in, with a session token instead of the sign-in screen. `launchUrl` is a link with `{token}` where the token goes (`"myapp://account?session={token}"`). `launchEnv` names the variable the token is put in: an environment variable on iOS, or an intent string extra on Android. `signedIn` confirms the session took.
+- `allowDataChangingTaps` (boolean): The verifier refuses a setup step or sign-in element whose label reads like it changes data (delete, remove, buy, pay, checkout, confirm order, unsubscribe, sign out, log out, and similar). The run is blocked before anything is tapped. Set this only when such a tap is truly harmless on the test backend.
+
+Secrets are never in the preset. A mobile verifier has three secret slots: `SIGN_IN_USERNAME`, `SIGN_IN_PASSWORD` and `SESSION_TOKEN`. `login` and `session.binding` name the slots, and the project's plugin binding (`secretBindings`) maps each slot to a server-only variable on the server that runs verification. The variable must be scoped to the project, with the same scheme as intake secrets: `FACTORY_SECRET_<PROJECT>_<HASH8>__<NAME>`. `<PROJECT>` is the project id in upper case, with each run of other characters replaced by `_`. `<HASH8>` is the first 8 hex digits, in upper case, of the SHA-256 of the project id. A reference to any other variable resolves to nothing, so a project cannot use another project's secret. No secret value appears in a verdict, an observed summary, a stored accessibility tree or any other stored artifact. Each value is replaced with `[redacted]`, and a secure field's value is always redacted. When no sign-in is configured and a criterion names another screen while a sign-in screen is in front, that criterion is blocked with "A sign-in screen is in the way".
+
 Like the iOS simulator, the emulator must be kept for verification only. In particular, never open it in T3 Code's Device panel: the panel's helper holds Android's one UI Automator session, so every screen read the verifier makes fails while it does. See [Devices for mobile verification](../../../../README.md#devices-for-mobile-verification).
 
 ## Onboarding a Third Repository (Zero Factory Source Edits)

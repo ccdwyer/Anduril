@@ -6,10 +6,11 @@ import {
   REGISTRY_TOKEN_SECRET,
   RELATIVE_PATH_PATTERN,
 } from "../MobileBuild.ts";
+import { MOBILE_SIGN_IN_SECRET_NAMES } from "../MobileSignIn.ts";
 import { MOBILE_SCREEN_CONFIG_PROPERTIES } from "../VerifierAssertions.ts";
 
 export const ANDROID_VERIFIER_PLUGIN_NAME = TrimmedNonEmptyString.make("factory.verifier.android");
-export const ANDROID_VERIFIER_PLUGIN_VERSION = TrimmedNonEmptyString.make("1.2.0");
+export const ANDROID_VERIFIER_PLUGIN_VERSION = TrimmedNonEmptyString.make("1.3.0");
 
 /**
  * Milestone E (`E-4`) plugin manifest for the independent Android Emulator verifier.
@@ -25,7 +26,10 @@ export const ANDROID_VERIFIER_MANIFEST: PluginManifest = {
     TrimmedNonEmptyString.make("android.emulator"),
     TrimmedNonEmptyString.make("evidence.write"),
   ],
-  secretNames: [TrimmedNonEmptyString.make(REGISTRY_TOKEN_SECRET)],
+  // The registry token for builds, then a test account and a session token (MobileSignIn.ts).
+  secretNames: [REGISTRY_TOKEN_SECRET, ...MOBILE_SIGN_IN_SECRET_NAMES].map((name) =>
+    TrimmedNonEmptyString.make(name),
+  ),
   configSchema: {
     type: "object",
     additionalProperties: false,

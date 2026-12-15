@@ -96,7 +96,9 @@ const makeIosCriterion = (id: string, title: string, expectationText: string): C
 
 it("exposes the B2-6 plugin manifest with local simulator capabilities and zero EAS/publication secrets", () => {
   assert.strictEqual(IOS_VERIFIER_MANIFEST.name, "factory.verifier.ios");
-  assert.strictEqual(IOS_VERIFIER_MANIFEST.version, "1.2.0");
+  assert.strictEqual(IOS_VERIFIER_MANIFEST.version, "1.3.0");
+  assert.property(IOS_VERIFIER_MANIFEST.configSchema.properties ?? {}, "signIn");
+  assert.property(IOS_VERIFIER_MANIFEST.configSchema.properties ?? {}, "session");
   assert.property(IOS_VERIFIER_MANIFEST.configSchema.properties ?? {}, "sourcePaths");
   assert.property(IOS_VERIFIER_MANIFEST.configSchema.properties ?? {}, "wdaPort");
   assert.strictEqual(IOS_VERIFIER_MANIFEST.kind, "verifier");
@@ -104,8 +106,12 @@ it("exposes the B2-6 plugin manifest with local simulator capabilities and zero 
     [...IOS_VERIFIER_MANIFEST.capabilities],
     ["ios.simulator", "evidence.write"],
   );
-  // Only a private registry's read token; never an EAS or publication credential.
-  assert.deepStrictEqual([...IOS_VERIFIER_MANIFEST.secretNames], [REGISTRY_TOKEN_SECRET]);
+  // A private registry's read token, then the test account and session token a project binds;
+  // never an EAS or publication credential.
+  assert.deepStrictEqual(
+    [...IOS_VERIFIER_MANIFEST.secretNames],
+    [REGISTRY_TOKEN_SECRET, "SIGN_IN_USERNAME", "SIGN_IN_PASSWORD", "SESSION_TOKEN"],
+  );
 });
 
 it("computes deterministic ios-sim-build digest from Info.plist and app binary", () => {
@@ -1915,4 +1921,157 @@ it("keeps console errors and LogBox as evidence; fails only crashes, exits and r
     closed.observedSummary,
     `closed React Native's LogBox, which is not a crash: notice "Fixture logged error: the price feed is unavailable"`,
   );
+});
+
+it.effect("signs in with the bound account, stores none of it, and names a sign-in wall", () => {
+  const R = { x: 20, y: 300, width: 300, height: 40 };
+  const source = (...children: ReadonlyArray<Record<string, unknown>>) =>
+    JSON.stringify({
+      value: {
+        type: "XCUIElementTypeApplication",
+        name: "Expo Blank",
+        label: "Expo Blank",
+        rect: { x: 0, y: 0, width: 390, height: 844 },
+        isEnabled: true,
+        children: [
+          {
+            type: "XCUIElementTypeWindow",
+            rect: { x: 0, y: 0, width: 390, height: 844 },
+            isEnabled: true,
+            children: children.map((child, index) => ({
+              rect: { ...R, y: 100 + index * 60 },
+              isEnabled: true,
+              ...child,
+            })),
+          },
+        ],
+      },
+    });
+  const text = (label: string) => ({ type: "XCUIElementTypeStaticText", name: label, label });
+  const username = "example-tester";
+  const phrase = ["example", "phrase", "1"].join("-");
+  const secureField = { type: "XCUIElementTypeSecureTextField", label: "", value: phrase };
+  const verifyWith = (
+    preset: Partial<IosVerifierPresetConfig>,
+    secrets: Readonly<Record<string, string>>,
+    screen: string,
+    expectation: string,
+  ) => {
+    const fakeB2 = makeFakeB2Layer();
+    const parsed = parseWdaSourceTree(screen);
+    const fakeSim = makeFakeIosSimulatorDriver({
+      simulatorUdid: "SIM-UDID-SIGNIN",
+      inspect: (inspectInput) => ({
+        simulatorUdid: "SIM-UDID-SIGNIN",
+        bundleId: "com.example.expoblank",
+        launchUrl: inspectInput.launchUrl,
+        activeScreen: parsed.activeScreen,
+        visibleTexts: parsed.visibleTexts,
+        accessibilityTree: parsed.accessibilityTree,
+        crashReports: [],
+        consoleErrors: [],
+        layoutIssues: [],
+        foregroundBundleId: "com.example.expoblank",
+        appProcessAlive: true,
+        screenshotPng: MINIMAL_PNG_BYTES,
+        assertionsExecuted: 1,
+      }),
+    });
+    const testLayer = IosVerifierPlugin.layer.pipe(
+      Layer.provideMerge(fakeB2.layer),
+      Layer.provideMerge(fakeSim.layer),
+      Layer.provideMerge(layerFakeIosAccountProvider()),
+      Layer.provideMerge(
+        IosVerifierPlugin.layerFakeIosAppTargetInspector(() => ({
+          headRevision: HEAD_REV,
+          buildId: BUILD_ID,
+          appPath: "/workspace/expo-blank/ios/build/App.app",
+          bundleId: "com.example.expoblank",
+          binaryKind: "ios_simulator_build",
+          appVersion: "1.0.0",
+        })),
+      ),
+    );
+    return Effect.gen(function* () {
+      const verdictPort = yield* VerdictPort;
+      const artifactStore = yield* ArtifactStorePort;
+      const plugin = yield* IosVerifierPlugin.IosVerifierPlugin;
+      const criterion = makeIosCriterion("crit:ios:signin", "Home", expectation);
+      yield* verdictPort.freezeCriteria({
+        requestId: REQUEST_ID,
+        intentRevision: INTENT_REV,
+        criteria: [criterion],
+      });
+      const output = yield* plugin.verify({
+        requestId: REQUEST_ID,
+        runId: RUN_ID,
+        stepId: STEP_ID,
+        attemptId: ATTEMPT_ID,
+        projectId: PROJECT_ID,
+        intentRevision: INTENT_REV,
+        headRevision: HEAD_REV,
+        buildId: BUILD_ID,
+        repoPath: TrimmedNonEmptyString.make("/workspace/expo-blank"),
+        viewers: [OWNER],
+        criteria: [criterion],
+        preset: {
+          ...PUBLIC_EXPO_PRESET,
+          screens: { home: { texts: ["Cellar list"] } },
+          ...preset,
+        } as IosVerifierPresetConfig,
+        secrets,
+      });
+      const stored: Array<string> = [JSON.stringify(output)];
+      for (const artifact of fakeB2.handles.artifacts.snapshot())
+        stored.push(
+          new TextDecoder().decode(
+            (yield* artifactStore.readBytes(artifact.artifactId, OWNER)).bytes,
+          ),
+        );
+      const launch = fakeSim.stats().launches[0] as
+        | { readonly signIn?: { readonly credentials: { readonly username: string } } }
+        | undefined;
+      return { observation: output.observations[0], stored: stored.join("\n"), launch };
+    }).pipe(Effect.provide(testLayer));
+  };
+  const signInPreset = {
+    login: Object.fromEntries([
+      ["mode", "credentials"],
+      ["usernameSecretName", "SIGN_IN_USERNAME"],
+      ["passwordSecretName", "SIGN_IN_PASSWORD"],
+    ]),
+    signIn: {
+      usernameField: { id: "sign-in-username" },
+      secureField: { id: "sign-in-password" },
+      submitButton: { id: "sign-in-submit" },
+      signedIn: { texts: ["Signed in"] },
+    },
+  } as unknown as Partial<IosVerifierPresetConfig>;
+  const bound = Object.fromEntries([
+    ["SIGN_IN_USERNAME", username],
+    ["SIGN_IN_PASSWORD", phrase],
+  ]);
+
+  return Effect.gen(function* () {
+    // An app that echoes the account into its tree: none of it is stored.
+    const signedIn = yield* verifyWith(
+      signInPreset,
+      bound,
+      source(text("Signed in"), text("Cellar list"), text(`Hello ${username}`), secureField),
+      'The home screen shows "Signed in"',
+    );
+    assert.strictEqual(signedIn.observation?.verdict, "pass");
+    assert.strictEqual(signedIn.launch?.signIn?.credentials.username, username);
+    assert.notInclude(signedIn.stored, username);
+    assert.notInclude(signedIn.stored, phrase);
+
+    const wall = yield* verifyWith(
+      {},
+      {},
+      source(text("Sign in to Expo Blank"), secureField),
+      'The home screen shows "Cellar list"',
+    );
+    assert.strictEqual(wall.observation?.verdict, "blocked");
+    assert.include(wall.observation?.observed, "A sign-in screen is in the way");
+  });
 });
