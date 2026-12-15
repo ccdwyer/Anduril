@@ -407,11 +407,11 @@ Capabilities: `browser.chromium`, `evidence.write`. The runner checks the git re
 
 Board setup looks for a root `package.json` build script or a root `build.mjs`. With a `package-lock.json`, the suggested command installs locked dependencies before building. Linux workers use Chromium under a display such as Xvfb ([docs/factory/c1/linux-web-worker.md](docs/factory/c1/linux-web-worker.md)). A Windows browser worker is documented in [docs/factory/e/platforms/windows-worker.md](docs/factory/e/platforms/windows-worker.md). The compatibility matrix still marks Windows untested.
 
-### iOS (`factory.verifier.ios`, 1.1.0)
+### iOS (`factory.verifier.ios`, 1.2.0)
 
 Capabilities: `ios.simulator`, `evidence.write`. This plugin builds a local simulator `.app` at the pinned commit. It does not hold EAS or publication credentials. The preset requires a bundle id, link schemes, and, for a production binding, `simulatorUdid`. The driver is `xcrun simctl` (`boot`, `install`, `launch`, screenshot). Inspecting the UI needs an accessibility bridge: WebDriverAgent on `127.0.0.1` at the preset's `wdaPort`, or a configured `agent-device` or `ax_cli` path. The Board's mobile verifier form asks for the UDID. `wdaPort` stays in the preset JSON. Reference preset: [docs/factory/b2/presets/expo-ios-blank.preset.json](docs/factory/b2/presets/expo-ios-blank.preset.json).
 
-### Android (`factory.verifier.android`, 1.1.0)
+### Android (`factory.verifier.android`, 1.2.0)
 
 Capabilities: `android.emulator`, `evidence.write`. The plugin checks an APK digest (`android-apk-build:<24 hex chars>`), installs on the preset's emulator serial, and reads the UI with `adb` (`dumpsys`, `screencap`, UIAutomator, `KEYCODE_BACK`). The preset must name `emulatorSerial` or `deviceId`. There is no default device.
 
@@ -426,7 +426,9 @@ The iOS and Android verifiers each need a simulator or emulator that is used for
 
 Create a device for verification, for example `xcrun simctl create anduril-verify "iPhone 17 Pro"` or a new AVD, and put it in the preset: its UDID and `simulatorDeviceName`, or its serial and `emulatorAvdName`. With the name set, the verifier first checks that the device is that one and touches nothing otherwise. The [mobile live check](apps/server/scripts/mobile-live-check/README.md) works this way: it creates its own devices and deletes them when it ends.
 
-Mobile builds keep Gradle, CocoaPods, npm and Node downloads in `<base dir>/caches/verifier-mobile-builds`, one folder per project, never in your own home folder. The cache can be deleted at any time; the next build fills it again.
+Mobile builds keep Gradle, CocoaPods, npm, pnpm, Swift packages and Node downloads in `<base dir>/caches/verifier-mobile-builds`, one folder per project, never in your own home folder. The cache can be deleted at any time; the next build fills it again.
+
+A mobile preset builds with a command or with the built-in Expo recipe, which runs prebuild, CocoaPods and `xcodebuild` or Gradle itself. The verifier restores dependencies from the lockfile first and runs only the install scripts the repository allows. The [preset reference](docs/factory/b2/presets/README.md#mobile-build-fields) lists what runs and the build fields. Each build's whole log, with secrets removed, is attached to its verdicts.
 
 iOS verdicts do not satisfy Android criteria, and Android verdicts do not satisfy iOS criteria.
 

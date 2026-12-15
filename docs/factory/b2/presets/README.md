@@ -15,9 +15,9 @@ Milestone B2 verifiers are strictly **config-only**: onboarding a new web or Exp
 
 - `schemaVersion` (`1`, required): Preset schema version.
 - `presetId` (string, required): Unique identifier for this preset.
-- `platform` (`"web" | "ios"`, required): Discriminator selecting the verifier plugin (`factory.verifier.web` or `factory.verifier.ios`).
+- `platform` (`"web" | "ios" | "android"`, required): Discriminator selecting the verifier plugin (`factory.verifier.web`, `factory.verifier.ios` or `factory.verifier.android`).
 - `description` (string, optional): Human-readable summary.
-- `buildCommand` (string, required): Command that produces the verifiable build artifact inside the target repo.
+- `buildCommand` (string): Command that produces the verifiable build artifact inside the target repo. Required for web. A mobile preset sets either `buildCommand` or `buildRecipe`; see [Mobile build fields](#mobile-build-fields).
 - `accountProvider` (object, required):
   - `{ "mode": "none" }`: Default for public apps with no test-account backend.
   - `{ "mode": "script", "command": "...", "args": [...], "envSecretNames": [...], "timeoutMs": 15000 }`: Project-supplied setup script printing JSON `{ headers?, cookies?, launchEnv?, credentials? }`.
@@ -27,6 +27,22 @@ Milestone B2 verifiers are strictly **config-only**: onboarding a new web or Exp
   - `{ "mode": "credentials", "usernameSecretName": "...", "passwordSecretName": "...", "loginPath"?: "...", "usernameSelector"?: "...", "passwordSelector"?: "...", "submitSelector"?: "..." }`: Optional form login using secret names bound per project.
   - `{ "mode": "custom", "scriptCommand": "...", "args"?: [...], "envSecretNames"?: [...] }`: Project-supplied custom login step.
 - `timeoutMs` (positive integer, optional): Timeout for browser or simulator verification steps.
+
+### Mobile Build Fields
+
+Both mobile platforms build the head in a fresh clone with a throwaway home folder. Before any build step, the verifier restores dependencies from the committed lockfile itself, so a build command must not install them. The restore runs, in this order and nothing else:
+
+1. The locked install with install scripts off (`npm ci --ignore-scripts`, `pnpm install --frozen-lockfile --ignore-scripts`, and the Yarn and Bun equivalents).
+2. For pnpm, `pnpm rebuild <names>` for the dependencies the repository allows to run install scripts: `onlyBuiltDependencies` and `allowBuilds: { name: true }` from `pnpm-workspace.yaml` or package.json's `pnpm` field, less `neverBuiltDependencies` and `allowBuilds: { name: false }`. Other dependencies' scripts never run. npm, Yarn and Bun have no such list, so no dependency script runs there.
+3. The repository's own `postinstall` script, if package.json has one (for example `patch-package`).
+
+- `buildRecipe` (object, optional): `{ "kind": "expo", "configuration": "Release" | "Debug" }` builds an Expo app with no build script in the repository. It runs `npx expo prebuild` when `ios/` or `android/` is not committed, then `pod install` and `xcodebuild` for the iOS Simulator, or `./gradlew assemble<Configuration>` for the emulator's ABI. A Debug build bundles its JavaScript so it runs without Metro.
+- `buildCommand` (string, optional): One command, or several joined by `&&`, each starting with `./gradlew`, `gradle`, `xcodebuild`, `pod`, `npx`, `expo`, `eas`, `node`, `npm`, `pnpm`, `yarn` or `bun`. No other shell syntax. A step may run only files in the checkout: a script named by an absolute path, by `..` or through a symlink that leaves the checkout is refused.
+- `buildEnv` (record of string to string, optional): Extra variables for the restore and build, for example `{ "APP_VARIANT": "staging" }` to pick a flavor. Names the verifier sets itself (`PATH`, `HOME`, `NODE_OPTIONS`, `JAVA_HOME`, `DYLD_*`, `NPM_CONFIG_*` and similar) are refused.
+- `privateRegistry` (object, optional): `{ "url": "https://npm.example.com/", "scope": "@example" }` lets the restore read a private registry. The token comes from the verifier's bound `REGISTRY_TOKEN` secret, never from the preset. It is written to the throwaway home only for the restore and removed from build logs.
+- `verificationBudgetMs` (positive integer, optional): How long one verification of this platform may take, build included. Defaults to 20 minutes.
+
+The verifier reads the app id from the built binary and refuses a build whose id differs from `bundleId` or `packageName`. Each build's whole log, with secrets removed, is attached to its verdicts.
 
 ### Web-Specific Fields (`platform: "web"`)
 
@@ -73,6 +89,6 @@ Like the iOS simulator, the emulator must be kept for verification only. In part
 ## Onboarding a Third Repository (Zero Factory Source Edits)
 
 1. Copy either `react-web-vite.preset.json` or `expo-ios-blank.preset.json` into your project configuration.
-2. Update `presetId`, `buildCommand`, `targetUrl` / `bundleId`, and `appLinkSchemes`.
+2. Update `presetId`, `buildCommand` or `buildRecipe`, `targetUrl` / `bundleId`, and `appLinkSchemes`.
 3. Leave `accountProvider.mode` and `login.mode` set to `"none"` for public apps, or configure `"script"` / `"http_fixture"` and secret names (never raw secret values) for authenticated apps.
 4. Validate your preset with `PresetLoader.loadFile(...)` and bind it via `factory.plugins.bindProject` without editing any factory source code.
