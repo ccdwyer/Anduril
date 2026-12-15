@@ -37,9 +37,9 @@ Each scenario is one verifier run at one head and one screen. Each of its checks
 | `home`                | home                        | Visible text passes, missing or forbidden text fails, unchecked phrasing blocks |
 | `home-without-link`   | launched with no link       | The app can be launched and read without a deep link                            |
 | `renamed-heading`     | home, at the `renamed` head | The build really is the head under test                                         |
-| `media`               | video and WebViews          | Web text is read (iOS) or reported as not checked (Android), never passed       |
-| `transparent-overlay` | RN `Modal`, transparent     | Text under a dimmed overlay is never reported as not shown                      |
-| `opaque-modal`        | RN `Modal`, opaque          | Text covered by a full-screen modal is not visible                              |
+| `media`               | video and WebViews          | Web text is reported as not checked, never passed or failed                     |
+| `transparent-overlay` | RN `Modal`, transparent     | The absence of text under a dimmed overlay is reported as not checked           |
+| `opaque-modal`        | RN `Modal`, opaque          | The absence of text under a modal is reported as not checked                    |
 
 ## The fixture
 
