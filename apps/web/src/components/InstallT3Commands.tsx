@@ -1,6 +1,8 @@
 import { T } from "gt-react";
 import { cn } from "~/lib/utils";
 
+import { APP_INSTALL_PS1_URL, APP_INSTALL_SH_URL } from "@t3tools/contracts/appIdentity";
+
 import { CommandBlock } from "./CommandBlock";
 
 /**
@@ -17,9 +19,9 @@ export function InstallT3Commands({
   return (
     <div className={cn("space-y-2", className)}>
       <p className="text-xs text-muted-foreground">macOS, Linux</p>
-      <CommandBlock command="curl -fsSL https://t3.codes/install.sh | sh" />
+      <CommandBlock command={`curl -fsSL ${APP_INSTALL_SH_URL} | sh`} />
       <p className="text-xs text-muted-foreground">Windows (PowerShell)</p>
-      <CommandBlock command="irm https://t3.codes/install.ps1 | iex" />
+      <CommandBlock command={`irm ${APP_INSTALL_PS1_URL} | iex`} />
       <p className="text-xs text-muted-foreground">
         <T>Then</T>
       </p>
