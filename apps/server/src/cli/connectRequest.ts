@@ -1,3 +1,4 @@
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { hostRequestCode } from "@t3tools/shared/hostRequest";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import * as Console from "effect/Console";
@@ -249,6 +250,6 @@ const requestCancelCommand = Command.make("cancel", {
 );
 
 export const connectRequestCommand = Command.make("request").pipe(
-  Command.withDescription("Check or cancel a request made with `t3 connect --for`."),
+  Command.withDescription(`Check or cancel a request made with \`${APP_CLI_NAME} connect --for\`.`),
   Command.withSubcommands([requestStatusCommand, requestCancelCommand]),
 );

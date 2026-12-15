@@ -28,7 +28,7 @@ export const T3ProjectFileScript = Schema.Struct({
     description: "Display name for the script, shown in the Anduril scripts menu.",
   }),
   command: trimmedNonEmpty({
-    description: "Shell command executed in a Anduril terminal at the project root.",
+    description: "Shell command executed in an Anduril terminal at the project root.",
   }),
   icon: Schema.optionalKey(
     ProjectScriptIcon.annotate({
