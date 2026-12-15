@@ -1779,8 +1779,12 @@ it.effect("builds the mobile app at the verified head and verifies only that bui
     assert.strictEqual(iosOut.observations[0]?.verdict, "pass", iosOut.observations[0]?.observed);
 
     const refusals: Array<[string, string, string]> = [
-      ["node fail.mjs", "other", "The build failed (exit 3)"],
-      ["node none.mjs", "other", "made no android/app/build/outputs/apk/release/app-release.apk"],
+      ["node fail.mjs", "build_failed", "The build failed (exit 3)"],
+      [
+        "node none.mjs",
+        "build_failed",
+        "made no android/app/build/outputs/apk/release/app-release.apk",
+      ],
       ["node build.mjs && true", "other", "is not a supported build command"],
       ["node garbage.mjs", "missing_artifact", "The built APK's package could not be read"],
       ["node other.mjs", "build_mismatch", "observed com.attacker.other"],
@@ -1817,6 +1821,66 @@ it.effect("builds the mobile app at the verified head and verifies only that bui
     assert.include(dirty.observations[0]?.observed ?? "", "uncommitted changes");
     // Only the build made at the head was ever installed.
     assert.strictEqual(emulator.stats().resets.length, 1);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("stores every mobile build's whole scrubbed log and links it from each verdict", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    const repo = mobileRepo({
+      "build.mjs": `for (let i = 1; i <= 500; i++) console.log("compiling unit " + i);\n${writeApk}`,
+      "fail.mjs":
+        'for (let i = 1; i <= 500; i++) console.log("note: unit " + i);\nconsole.error("/Users/dev/app/App.swift:3:1: error: cannot find \'thing\' in scope");\nfor (let i = 1; i <= 300; i++) console.log("note: after " + i);\nprocess.exit(65);\n',
+    });
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => NodeFS.rmSync(repo.dir, { recursive: true, force: true })),
+    );
+    const fakeB2 = makeFakeB2Layer();
+    const runners = makeProductionVerifierRunners({
+      android: { emulatorDriver: makeFakeAndroidEmulatorDriver().service },
+    });
+    const run = (buildCommand: string) =>
+      runners
+        .get(ANDROID_VERIFIER_PLUGIN_NAME)!
+        .run(androidRunInput(repo, buildCommand, "crit:android:log"), {
+          env: {},
+          templateRef: "verifier@1",
+          artifacts: fakeB2.handles.artifacts.service,
+          verdicts: makeFakeVerdictPort({ artifacts: fakeB2.handles.artifacts }),
+          secretBindings: {},
+        });
+    const logOf = (observation: { readonly artifactIds: ReadonlyArray<string> } | undefined) =>
+      Effect.gen(function* () {
+        const log = fakeB2.handles.artifacts
+          .snapshot()
+          .find((a) => a.kind === "console_log" && observation?.artifactIds.includes(a.artifactId));
+        assert.isDefined(log, "the verdict links a build log");
+        assert.strictEqual(log?.mimeType, "text/plain; charset=utf-8");
+        assert.strictEqual(log?.binding.criterionId, "crit:android:log");
+        return new TextDecoder().decode(
+          (yield* fakeB2.handles.artifacts.service.readBytes(log!.artifactId, OWNER)).bytes,
+        );
+      });
+
+    const passed = (yield* run("node build.mjs")).observations[0];
+    assert.strictEqual(passed?.verdict, "pass", passed?.observed);
+    const passedLog = yield* logOf(passed);
+    assert.include(passedLog, "$ node build.mjs");
+    assert.include(passedLog, "compiling unit 1\n");
+    assert.include(passedLog, "compiling unit 500\n");
+
+    const failed = (yield* run("node fail.mjs")).observations[0];
+    assert.strictEqual(failed?.verdict, "blocked");
+    assert.strictEqual(failed?.blockedCause, "build_failed");
+    // The error is far from the end, and the verdict still names it.
+    assert.include(
+      failed?.observed ?? "",
+      "What went wrong (secrets removed):\n/Users/dev/app/App.swift:3:1: error: cannot find 'thing' in scope",
+    );
+    const failedLog = yield* logOf(failed);
+    assert.include(failedLog, "note: unit 1\n");
+    assert.include(failedLog, "note: after 300\n");
+    assert.include(failedLog, "[exit 65]");
   }).pipe(Effect.scoped),
 );
 
@@ -2000,6 +2064,29 @@ it.effect("restores the head's locked dependencies before a mobile build", () =>
   }).pipe(Effect.scoped),
 );
 
+const androidRunInput = (
+  repo: { readonly dir: string; readonly head: string },
+  command: string,
+  criterionId: string,
+) =>
+  makeValidWebInput({
+    headRevision: TrimmedNonEmptyString.make(repo.head),
+    buildId: TrimmedNonEmptyString.make(`build:${repo.head.slice(0, 12)}:0123456789ab`),
+    repoPath: TrimmedNonEmptyString.make(repo.dir),
+    criteria: [{ ...makeWebCriterion(criterionId, 'Displays "Home Feed"'), platform: "android" }],
+    preset: {
+      schemaVersion: 1,
+      presetId: TrimmedNonEmptyString.make("fixture-android"),
+      platform: "android",
+      buildCommand: TrimmedNonEmptyString.make(command),
+      packageName: TrimmedNonEmptyString.make("com.example.mobileapp"),
+      appLinkSchemes: [],
+      emulatorSerial: TrimmedNonEmptyString.make("emulator-5554"),
+      accountProvider: { mode: "none" },
+      login: { mode: "none" },
+    },
+  });
+
 const androidPreset = (repo: { readonly dir: string; readonly head: string }, command: string) =>
   makeValidWebInput({
     headRevision: TrimmedNonEmptyString.make(repo.head),
@@ -2166,72 +2253,76 @@ fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk")
     }).pipe(Effect.scoped),
 );
 
-it.effect("says why a mobile build failed with the scrubbed end of its output", () =>
-  Effect.gen(function* () {
-    if ((yield* HostProcess.Platform) === "win32") return;
-    const server = serverHomeWithSdk();
-    const printed = [
-      // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- split so secret scanners do not flag a fabricated npm token line.
-      `npm ERR! //registry.npmjs.org/:_auth${"Token"}=${FAKE.npm}`,
-      `remote: https://deploy:${FAKE.password}@git.example.com/repo.git`,
-      `Using key ${FAKE.envValue}`,
-      `Authorization: Bearer ${FAKE.bearer}`,
-      "\u001b[31mFAILURE:\u001b[0m Build failed with an exception.",
-      `sdk.dir=${server.home}/Library/Android/sdk`,
-      ["-----BEGIN OPENSSH PRIVATE", "KEY-----"].join(" "),
-      FAKE.keyBody,
-    ];
-    const repo = mobileRepo({
-      "noisy.mjs": `for (let i = 1; i <= 300; i++) process.stdout.write("line " + i + "\\n");
+it.effect(
+  "says why a mobile build failed with its key lines and the scrubbed end of its output",
+  () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const server = serverHomeWithSdk();
+      const printed = [
+        // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- split so secret scanners do not flag a fabricated npm token line.
+        `npm ERR! //registry.npmjs.org/:_auth${"Token"}=${FAKE.npm}`,
+        `remote: https://deploy:${FAKE.password}@git.example.com/repo.git`,
+        `Using key ${FAKE.envValue}`,
+        `Authorization: Bearer ${FAKE.bearer}`,
+        "\u001b[31mFAILURE:\u001b[0m Build failed with an exception.",
+        `sdk.dir=${server.home}/Library/Android/sdk`,
+        ["-----BEGIN OPENSSH PRIVATE", "KEY-----"].join(" "),
+        FAKE.keyBody,
+      ];
+      const repo = mobileRepo({
+        "noisy.mjs": `for (let i = 1; i <= 300; i++) process.stdout.write("line " + i + "\\n");
 process.stderr.write(${JSON.stringify(printed.join("\n") + "\n")});
 process.exitCode = 1;
 `,
-      "quiet.mjs": "process.exitCode = 2;\n",
-    });
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        for (const dir of [repo.dir, server.home])
-          NodeFS.rmSync(dir, { recursive: true, force: true });
-      }),
-    );
-    const detail = (command: string) =>
-      buildMobileAtHead(
-        androidPreset(repo, command),
-        "android",
-        "android/app/build/outputs/apk/release/app-release.apk",
-      ).pipe(
-        Effect.provideService(HostProcess.HomeDirectory, server.home),
-        Effect.provideService(HostProcess.Environment, server.env),
-        Effect.map((built) => ("detail" in built ? built.detail : "built")),
+        "quiet.mjs": "process.exitCode = 2;\n",
+      });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const dir of [repo.dir, server.home])
+            NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
       );
+      const detail = (command: string) =>
+        buildMobileAtHead(
+          androidPreset(repo, command),
+          "android",
+          "android/app/build/outputs/apk/release/app-release.apk",
+        ).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, server.home),
+          Effect.provideService(HostProcess.Environment, server.env),
+          Effect.map((built) => ("detail" in built ? built.detail : "built")),
+        );
 
-    const noisy = yield* detail("node noisy.mjs");
-    assert.include(
-      noisy,
-      "The build failed (exit 1), so nothing was verified. Reproduce it in a clean checkout of the head.\nLast lines of its output (secrets removed):\n",
-    );
-    assert.include(noisy, "\nline 300\n");
-    assert.include(noisy, "FAILURE: Build failed with an exception.");
-    assert.include(noisy, "sdk.dir=~/Library/Android/sdk");
-    assert.include(noisy, "[redacted]");
-    // About the last 200 lines, so the start of a long log is dropped.
-    assert.notInclude(noisy, "\nline 60\n");
-    assert.isAtMost(noisy.split("\n").length, 202);
-    for (const secret of [
-      FAKE.npm,
-      FAKE.password,
-      FAKE.envValue,
-      FAKE.bearer,
-      FAKE.keyBody,
-      "\u001b[",
-      server.home,
-    ])
-      assert.notInclude(noisy, secret);
-    assert.include(
-      yield* detail("node quiet.mjs"),
-      "The build failed (exit 2), so nothing was verified. Reproduce it in a clean checkout of the head. It wrote no output.",
-    );
-  }).pipe(Effect.scoped),
+      const noisy = yield* detail("node noisy.mjs");
+      assert.include(
+        noisy,
+        "The build failed (exit 1), so nothing was verified. Reproduce it in a clean checkout of the head.\nWhat went wrong (secrets removed):\nnpm ERR! //registry.npmjs.org/:_auth",
+      );
+      assert.include(noisy, "\nLast lines of its output (secrets removed):\n");
+      assert.include(noisy, "\nline 300\n");
+      assert.isTrue(noisy.endsWith("\nThe full build log is attached to this verdict."), noisy);
+      assert.include(noisy, "FAILURE: Build failed with an exception.");
+      assert.include(noisy, "sdk.dir=~/Library/Android/sdk");
+      assert.include(noisy, "[redacted]");
+      // About the last 200 lines, so the start of a long log is dropped.
+      assert.notInclude(noisy, "\nline 60\n");
+      assert.isAtMost(noisy.split("\n").length, 202);
+      for (const secret of [
+        FAKE.npm,
+        FAKE.password,
+        FAKE.envValue,
+        FAKE.bearer,
+        FAKE.keyBody,
+        "\u001b[",
+        server.home,
+      ])
+        assert.notInclude(noisy, secret);
+      assert.include(
+        yield* detail("node quiet.mjs"),
+        "The build failed (exit 2), so nothing was verified. Reproduce it in a clean checkout of the head. It wrote no output.",
+      );
+    }).pipe(Effect.scoped),
 );
 
 it.effect("restores where the app's package is, with the package manager it names", () =>
