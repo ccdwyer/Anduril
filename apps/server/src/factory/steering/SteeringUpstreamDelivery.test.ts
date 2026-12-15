@@ -642,21 +642,27 @@ it.effect("continues as a queued system run on the run's own selection, naming r
         ),
     });
     const runOf = (id: string, ordinal: number, status: string) => ({ id, ordinal, status });
+    // What a read with messages sees once sendToThread has queued the continuation.
+    let afterSend: unknown;
     const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
-      getThreadRecords: () =>
-        Effect.succeed({
-          thread: { projectId: threadProject, deletedAt },
-          runs: [
-            {
-              ...runOf(target.runId, 1, "completed"),
-              providerInstanceId: "codex",
-              modelSelection: runSelection,
-            },
-            runOf("run:running", 3, "running"),
-            runOf("run:waiting", 2, "queued"),
-            runOf("run:done", 0, "failed"),
-          ],
-        } as never),
+      getThreadRecords: (_threadId, fields) =>
+        Effect.succeed(
+          (fields as ReadonlyArray<string>).includes("messages") && afterSend !== undefined
+            ? afterSend
+            : {
+                thread: { projectId: threadProject, deletedAt },
+                runs: [
+                  {
+                    ...runOf(target.runId, 1, "completed"),
+                    providerInstanceId: "codex",
+                    modelSelection: runSelection,
+                  },
+                  runOf("run:running", 3, "running"),
+                  runOf("run:waiting", 2, "queued"),
+                  runOf("run:done", 0, "failed"),
+                ],
+              },
+        ) as never,
       sendToThread: (input) =>
         Effect.sync(() => {
           sent.push(input);
@@ -665,29 +671,27 @@ it.effect("continues as a queued system run on the run's own selection, naming r
             threadId: input.threadId,
             userMessageId: mismatched ? "another-message" : input.messageId,
           };
-          return {
-            run,
-            projection: {
-              messages: [
-                {
-                  id: input.messageId,
-                  runId: run.id,
-                  threadId: input.threadId,
-                  role: "user",
-                  createdBy: input.createdBy,
-                  creationSource: input.creationSource,
-                  text: replayedText ?? input.text,
-                },
-              ],
-              runs: [
-                runOf(target.runId, 1, "completed"),
-                runOf("run:waiting", 2, "queued"),
-                runOf("run:running", 3, "running"),
-                run,
-                runOf("run:after", 5, "queued"),
-              ],
-            },
-          } as never;
+          afterSend = {
+            messages: [
+              {
+                id: input.messageId,
+                runId: run.id,
+                threadId: input.threadId,
+                role: "user",
+                createdBy: input.createdBy,
+                creationSource: input.creationSource,
+                text: replayedText ?? input.text,
+              },
+            ],
+            runs: [
+              runOf(target.runId, 1, "completed"),
+              runOf("run:waiting", 2, "queued"),
+              runOf("run:running", 3, "running"),
+              run,
+              runOf("run:after", 5, "queued"),
+            ],
+          };
+          return { run } as never;
         }),
     });
     const instances = Layer.mock(ProviderInstanceRegistry)({
