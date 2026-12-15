@@ -105,15 +105,30 @@ jobs:
   # apps/server runs one test file at a time (fileParallelism: false), so shards spread
   # the files over runners. Its weighted sequencer splits them by recorded duration.
   # The suite takes about 40 minutes end to end, so ten shards keep each near 5.
+  # Files too long for one shard (SPLIT_FILES in scripts/anduril/test-skips.ts) run
+  # in parts instead, split by test.
   test_server:
-    name: Server tests ${{ matrix.shard }}
+    name: Server tests ${{ matrix.name }}
     runs-on: ubuntu-latest
     # The slowest shard takes about 12 minutes, setup included, so a hang fails in 15.
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        include:
+          - { name: "1", args: "--shard 1/10" }
+          - { name: "2", args: "--shard 2/10" }
+          - { name: "3", args: "--shard 3/10" }
+          - { name: "4", args: "--shard 4/10" }
+          - { name: "5", args: "--shard 5/10" }
+          - { name: "6", args: "--shard 6/10" }
+          - { name: "7", args: "--shard 7/10" }
+          - { name: "8", args: "--shard 8/10" }
+          - { name: "9", args: "--shard 9/10" }
+          - { name: "10", args: "--shard 10/10" }
+          - { name: "split 1", args: "--part 1/3" }
+          - { name: "split 2", args: "--part 2/3" }
+          - { name: "split 3", args: "--part 3/3" }
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -154,7 +169,7 @@ jobs:
           fi
 
       - name: Test
-        run: node scripts/anduril/test-skips.ts server --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: node scripts/anduril/test-skips.ts server ${{ matrix.args }}
 
   test_web:
     name: Web tests ${{ matrix.shard }}
