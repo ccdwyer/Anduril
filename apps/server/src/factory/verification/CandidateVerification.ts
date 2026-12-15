@@ -26,6 +26,14 @@ import { FactoryVerificationPipeline } from "./VerificationRuntime.ts";
 import { isCurrentCandidate } from "./CandidateRerun.ts";
 import { mobileCoverage } from "../evidence/mobileCoverage.ts";
 
+const BUILD_FAILURE_CAUSES = new Set<string>([
+  "restore_failed",
+  "registry_auth",
+  "pods_failed",
+  "build_failed",
+  "timeout",
+]);
+
 export const trackCandidateVerdicts = Effect.fn("CandidateVerification.trackCandidateVerdicts")(
   function* (requestId: FactoryRequestId, runId: FactoryRunId, attemptId: FactoryAttemptId) {
     const sql = yield* SqlClient.SqlClient;
@@ -186,10 +194,13 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
             accounting.excepted
           ) {
             const blocked = verdicts.find((v) => v.verdict === "blocked");
+            const cause = blocked?.blockedCause;
             const action =
-              blocked?.blockedCause === "build_mismatch"
+              cause === "build_mismatch"
                 ? "Build verification blocked. Check the preset, committed lockfile and output directory in the verification details."
-                : "Verification needs fresh evidence for every criterion. Check the verifier details and rerun.";
+                : cause !== undefined && cause !== null && BUILD_FAILURE_CAUSES.has(cause)
+                  ? "The verifier's build of this head failed. Its full build log is attached to each verdict."
+                  : "Verification needs fresh evidence for every criterion. Check the verifier details and rerun.";
             return yield* finish(
               "blocked",
               [action, ...acceptance.blockingReasons].join(" ").slice(0, 1000),

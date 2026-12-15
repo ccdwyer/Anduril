@@ -8,6 +8,7 @@ import * as NodeUtil from "node:util";
 
 import {
   ArtifactId,
+  Sha256Hex,
   SteeringAuthorId,
   TrimmedNonEmptyString,
   VerdictId,
@@ -15,6 +16,7 @@ import {
   type CriterionPlatform,
   type PluginManifest,
   type VerdictRecord,
+  type VerifierCriterionObservation,
   type VerifierRunInput,
   type VerifierRunOutput,
 } from "@t3tools/contracts";
@@ -36,8 +38,11 @@ import {
   LSOF_BIN,
   androidSdkFolder,
   lsofListenerArgs,
-  makeBuildOutputTail,
+  buildFailureCause,
+  buildFailureHighlights,
+  makeBuildLog,
   scrubBuildOutput,
+  scrubBuildText,
   singleListenerPid,
   type FreshMobileBuild,
   type MobileBuildRecipe,
@@ -321,6 +326,7 @@ const makeBlockedRunOutput = (
   blockedCause: BlockedCause,
   detail: string,
   recordedAtMs: number,
+  artifactIdsFor: (criterionId: string) => ReadonlyArray<ArtifactId> = () => [],
 ): ProductionVerifierRunOutput => ({
   pluginName: manifest.name,
   pluginVersion: manifest.version,
@@ -337,7 +343,7 @@ const makeBlockedRunOutput = (
       verdict: "blocked" as const,
       executed: false,
       blockedCause,
-      artifactIds: [],
+      artifactIds: [...artifactIdsFor(criterion.criterionId)],
     })),
   recordedAtMs,
   blockedReason: reason,
@@ -839,6 +845,8 @@ const mobileToolCacheEnv = (dir: string) =>
 export interface MobileBuildRefusal {
   readonly cause: BlockedCause;
   readonly detail: string;
+  /** The scrubbed log of every step that ran, when any did. */
+  readonly log?: string;
 }
 
 const gitOutput = (cwd: string, args: ReadonlyArray<string>) =>
@@ -855,34 +863,62 @@ const gitOutput = (cwd: string, args: ReadonlyArray<string>) =>
 
 const MOBILE_OUTPUT_DRAIN_MS = 2_000;
 
+type MobileBuildLog = ReturnType<typeof makeBuildLog>;
+
 interface MobileBuildStep {
-  readonly restoring?: boolean;
+  /** What the step does, which decides its time limit and how a failure is named. */
+  readonly step: "restore" | "pods" | "build";
   /** The build's own throwaway HOME. */
   readonly home: string;
   /** Toolchain, locale and tool-cache variables added to the scrubbed environment. */
   readonly env: NodeJS.ProcessEnv;
+  /** The whole build's log, shared by its steps. */
+  readonly log: MobileBuildLog;
+  /** Values handed to the build that must never be shown, such as a registry token. */
+  readonly secrets: ReadonlyArray<string>;
+}
+
+interface MobileStepFailure {
+  readonly cause: BlockedCause;
+  readonly detail: string;
 }
 
 const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCommand")(function* (
   cwd: string,
   binary: string,
   args: ReadonlyArray<string>,
-  { restoring = false, home, env: added }: MobileBuildStep,
+  { step, home, env: added, log, secrets }: MobileBuildStep,
 ) {
   const platform = yield* HostProcess.Platform;
   const serverEnv = yield* HostProcess.Environment;
   const serverHome = yield* HostProcess.HomeDirectory;
-  const step = restoring ? "dependency restore" : "build";
-  // The end of the output says why a step failed. It is scrubbed before anyone sees it.
-  const tail = makeBuildOutputTail();
-  const withOutput = (failure: string) => {
-    const output = scrubBuildOutput(tail.text(), { env: serverEnv, home: serverHome });
-    return output
-      ? `${failure}\nLast lines of its output (secrets removed):\n${output}`
-      : `${failure} It wrote no output.`;
+  const name =
+    step === "restore" ? "dependency restore" : step === "pods" ? "pod install" : "build";
+  // This step's own output says why it failed. It is scrubbed before anyone sees it.
+  const own = makeBuildLog(4 * 1024 * 1024);
+  log.push(Buffer.from(`\n$ ${[binary, ...args].join(" ")}\n`));
+  const withOutput = (failure: string, cause: BlockedCause): MobileStepFailure => {
+    const options = { env: serverEnv, home: serverHome, secrets };
+    const text = scrubBuildText(own.text(), options);
+    const highlights = buildFailureHighlights(text);
+    // The key lines come first; the end of the output follows, shorter when there are key lines.
+    const tail = scrubBuildOutput(text, options, highlights.length > 0 ? 20 : 200);
+    if (highlights.length === 0 && !tail)
+      return { cause, detail: `${failure} It wrote no output.` };
+    return {
+      cause,
+      detail: [
+        failure,
+        ...(highlights.length > 0
+          ? [`What went wrong (secrets removed):\n${highlights.join("\n")}`]
+          : []),
+        ...(tail ? [`Last lines of its output (secrets removed):\n${tail}`] : []),
+        "The full build log is attached to this verdict.",
+      ].join("\n"),
+    };
   };
-  const limitMs = restoring ? MOBILE_RESTORE_TIMEOUT_MS : MOBILE_BUILD_TIMEOUT_MS;
-  return yield* Effect.callback<string | null>((resume) => {
+  const limitMs = step === "restore" ? MOBILE_RESTORE_TIMEOUT_MS : MOBILE_BUILD_TIMEOUT_MS;
+  return yield* Effect.callback<MobileStepFailure | null>((resume) => {
     const env: NodeJS.ProcessEnv = {
       ...buildWebBuildEnv(home),
       NODE_ENV: undefined,
@@ -906,45 +942,46 @@ const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCom
       }
     };
     let settled = false;
-    const settle = (result: Effect.Effect<string | null>) => {
+    const settle = (result: Effect.Effect<MobileStepFailure | null>) => {
       if (settled) return;
       settled = true;
       endGroup();
       resume(result);
     };
-    const finish = (failure: string | null) => settle(Effect.succeed(failure));
     let closed = false;
     let onClosed: (() => void) | undefined;
     child.once("close", () => {
       closed = true;
       onClosed?.();
     });
-    let written = 0;
     const keep = (chunk: Buffer) => {
-      tail.push(chunk);
-      written += chunk.length;
-      if (written > 8 * 1024 * 1024)
-        finish(
-          withOutput(`The ${step} did not finish: it wrote more output than the verifier keeps.`),
-        );
+      own.push(chunk);
+      log.push(chunk);
     };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
     child.once("error", (error: NodeJS.ErrnoException) =>
-      finish(
-        error.code === "ENOENT"
-          ? `The ${step} did not run: ${binary} is not installed on the verification worker.`
-          : `The ${step} did not run: ${binary} could not start.`,
+      settle(
+        Effect.succeed({
+          cause: "other",
+          detail:
+            error.code === "ENOENT"
+              ? `The ${name} did not run: ${binary} is not installed on the verification worker.`
+              : `The ${name} did not run: ${binary} could not start.`,
+        }),
       ),
     );
     child.once("exit", (code, signal) => {
       const exit = code ?? signal ?? "unknown";
+      log.push(Buffer.from(`[exit ${exit}]\n`));
       const failure =
         code === 0
           ? null
-          : restoring
-            ? `The dependency restore failed (exit ${exit}), so nothing was built. Check that the committed lockfile matches package.json and that the worker can reach the registry; install scripts are off and no registry token is passed.`
-            : `The build failed (exit ${exit}), so nothing was verified. Reproduce it in a clean checkout of the head.`;
+          : step === "restore"
+            ? `The dependency restore failed (exit ${exit}), so nothing was built. Check that the committed lockfile matches package.json and that the worker can reach the registry.`
+            : step === "pods"
+              ? `pod install failed (exit ${exit}), so nothing was built.`
+              : `The build failed (exit ${exit}), so nothing was verified. Reproduce it in a clean checkout of the head.`;
       // Output still in the pipes arrives before "close"; the timeout covers a process that
       // left the group still holding them.
       const drained = Effect.callback<void>((done) => {
@@ -954,7 +991,9 @@ const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCom
       settle(
         drained.pipe(
           Effect.timeoutOption(MOBILE_OUTPUT_DRAIN_MS),
-          Effect.map(() => (failure === null ? null : withOutput(failure))),
+          Effect.map(() =>
+            failure === null ? null : withOutput(failure, buildFailureCause(step, own.text())),
+          ),
         ),
       );
     });
@@ -966,9 +1005,13 @@ const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCom
     Effect.timeoutOrElse({
       duration: limitMs,
       orElse: () =>
-        Effect.succeed(
-          withOutput(`The ${step} did not finish within ${limitMs / 60_000} minutes.`),
-        ),
+        Effect.sync(() => {
+          log.push(Buffer.from(`[stopped after ${limitMs / 60_000} minutes]\n`));
+          return withOutput(
+            `The ${name} did not finish within ${limitMs / 60_000} minutes.`,
+            "timeout",
+          );
+        }),
     }),
   );
 });
@@ -1102,7 +1145,18 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     return refuse(
       `The build did not run: the verifier's build tool cache ${cacheDir} could not be prepared. Check that the server can write to it.`,
     );
-  const buildStep = { home, env: { ...toolchain, ...toolCache } };
+  const log = makeBuildLog();
+  const secrets: Array<string> = [];
+  const buildStep = { home, env: { ...toolchain, ...toolCache }, log, secrets };
+  const serverEnv = yield* HostProcess.Environment;
+  const serverHome = yield* HostProcess.HomeDirectory;
+  const scrubbedLog = () =>
+    scrubBuildText(log.text(), { env: serverEnv, home: serverHome, secrets });
+  // Every refusal after the first step ran carries the whole log so far.
+  const failed = (failure: MobileStepFailure | string, cause: BlockedCause = "other") =>
+    typeof failure === "string"
+      ? { cause, detail: failure, log: scrubbedLog() }
+      : { ...failure, log: scrubbedLog() };
   const isFile = (name: string) =>
     Effect.promise(() =>
       NodeFS.promises.lstat(NodePath.join(snapshot, name)).then(
@@ -1163,26 +1217,29 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
       NodePath.join(snapshot, dir),
       restore.binary,
       restore.args,
-      { ...buildStep, restoring: true },
+      { ...buildStep, step: "restore" },
     );
-    if (restoreFailure) return refuse(restoreFailure);
+    if (restoreFailure) return failed(restoreFailure);
   }
   if (restores.length > 0) {
     recipe = { ...recipe, restore: restores };
     if (!(yield* isUnusedOutputDir(snapshot, artifact)))
-      return refuse(
+      return failed(
         "Dependency restore populated the build output. Choose an unused output directory and rebuild.",
       );
   }
-  const failure = yield* runMobileBuildCommand(snapshot, binary, parts.slice(1), buildStep);
-  if (failure) return refuse(failure);
+  const failure = yield* runMobileBuildCommand(snapshot, binary, parts.slice(1), {
+    ...buildStep,
+    step: "build",
+  });
+  if (failure) return failed(failure);
   const wdaListenerAfter = wdaPort === undefined ? undefined : yield* wdaListenerPid(wdaPort);
   if (wdaListenerAfter !== wdaListener)
-    return refuse(
+    return failed(
       `WebDriverAgent's listener changed during the build (process ${wdaListener} before, ${wdaListenerAfter ?? "none or several"} after), so the screen it reports could come from the build. Nothing was verified.`,
     );
   if ((yield* gitOutput(runInput.repoPath, ["rev-parse", "HEAD"]))?.trim() !== head)
-    return refuse(
+    return failed(
       `The head moved during the build, so its output cannot be tied to ${head.slice(0, 12)}.`,
       "head_mismatch",
     );
@@ -1192,7 +1249,10 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     made.isSymbolicLink() ||
     (platform === "android" ? !made.isFile() : !made.isDirectory())
   )
-    return refuse(`The build finished but made no ${artifactPath}, so there is nothing to verify.`);
+    return failed(
+      `The build finished but made no ${artifactPath}, so there is nothing to verify.`,
+      "build_failed",
+    );
   // A folder on the way may be a symlink out of the checkout, onto an older build.
   const [realSnapshot, realArtifact] = yield* Effect.promise(() =>
     Promise.all([
@@ -1201,7 +1261,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     ]),
   );
   if (!realSnapshot || !realArtifact?.startsWith(`${realSnapshot}${NodePath.sep}`))
-    return refuse(
+    return failed(
       `The build's ${artifactPath} resolves outside the verifier's checkout, so it may be an older build and was not used.`,
     );
   return {
@@ -1212,6 +1272,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
       recipe,
       ...(wdaListener === undefined ? {} : { wdaListenerPid: wdaListener }),
     } satisfies FreshMobileBuild,
+    log: scrubbedLog(),
   };
 });
 
@@ -1713,6 +1774,13 @@ const buildForRun = Effect.fn("VerifierRunnerFactory.buildForRun")(function* (
           `${preset.derivedDataDir ?? "ios/build"}/Build/Products/Release-iphonesimulator/App.app`),
     toolCacheDir,
   );
+  const logs = built.log
+    ? yield* recordBuildLog(runInput, ctx, built.log, recordedAtMs)
+    : new Map();
+  const logFor = (criterionId: string): ReadonlyArray<ArtifactId> => {
+    const id = logs.get(criterionId);
+    return id ? [id] : [];
+  };
   if ("detail" in built) {
     if (review) yield* review.record([], ctx.verifyAuthority, built.detail);
     return {
@@ -1725,12 +1793,79 @@ const buildForRun = Effect.fn("VerifierRunnerFactory.buildForRun")(function* (
         built.cause,
         built.detail,
         recordedAtMs,
+        logFor,
       ),
     };
   }
   return {
     input: { repoPath: TrimmedNonEmptyString.make(built.repoPath), freshBuild: built.freshBuild },
+    logFor,
   };
+});
+
+/** Every verdict of a verified build links its full build log, pass or not. */
+const withBuildLog = <
+  O extends { readonly observations: ReadonlyArray<VerifierCriterionObservation> },
+>(
+  output: O,
+  logFor: ((criterionId: string) => ReadonlyArray<ArtifactId>) | undefined,
+): O =>
+  logFor
+    ? {
+        ...output,
+        observations: output.observations.map((observation) => ({
+          ...observation,
+          artifactIds: [...observation.artifactIds, ...logFor(observation.criterionId)],
+        })),
+      }
+    : output;
+
+// Proof is bound to one criterion, so each criterion gets its own record of the same bytes.
+const recordBuildLog = Effect.fn("VerifierRunnerFactory.recordBuildLog")(function* (
+  runInput: VerifierRunInput,
+  ctx: VerifierExecutionContext,
+  log: string,
+  recordedAtMs: number,
+) {
+  const bytes = new TextEncoder().encode(log.trim() ? log : "The build wrote no output.\n");
+  const contentSha256 = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+  const ids = new Map<string, ArtifactId>();
+  for (const criterion of runInput.criteria) {
+    if (criterion.platform !== runInput.preset.platform) continue;
+    const artifact = yield* ctx.artifacts
+      .record({
+        requestId: runInput.requestId,
+        runId: runInput.runId,
+        stepId: runInput.stepId,
+        kind: "console_log",
+        mimeType: "text/plain; charset=utf-8",
+        binding: {
+          buildId: runInput.buildId,
+          headRevision: runInput.headRevision,
+          attemptId: runInput.attemptId,
+          criterionId: criterion.criterionId,
+          toolCallId: TrimmedNonEmptyString.make(
+            `build-log:${NodeCrypto.createHash("sha256").update(`${runInput.attemptId}:${criterion.criterionId}`).digest("hex").slice(0, 16)}`,
+          ),
+          contentSha256: Sha256Hex.make(contentSha256),
+          intentRevision: runInput.intentRevision,
+          viewers: runInput.viewers,
+        },
+        bytes,
+        recordedAtMs,
+      })
+      .pipe(
+        Effect.map((recorded) => recorded.artifactId),
+        // A log that cannot be stored must not hide the build's own verdict.
+        Effect.catch((error) =>
+          Effect.logWarning("Could not store a mobile build log", { error }).pipe(
+            Effect.as(undefined),
+          ),
+        ),
+      );
+    if (artifact) ids.set(criterion.criterionId, artifact);
+  }
+  return ids;
 });
 
 const makeIosVerifierRunner = (options: ProductionVerifierRunnersOptions): VerifierPluginRunner => {
@@ -1809,7 +1944,7 @@ const makeIosVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
       if (review) yield* review.record(output.markDispositions, ctx.verifyAuthority);
 
       return {
-        ...output,
+        ...withBuildLog(output, build.logFor),
         templateRef: TrimmedNonEmptyString.make(ctx.templateRef),
       };
     }, Effect.scoped),
@@ -1887,7 +2022,7 @@ const makeAndroidVerifierRunner = (
       if (review) yield* review.record(output.markDispositions, ctx.verifyAuthority);
 
       return {
-        ...output,
+        ...withBuildLog(output, build.logFor),
         templateRef: TrimmedNonEmptyString.make(ctx.templateRef),
       };
     }, Effect.scoped),

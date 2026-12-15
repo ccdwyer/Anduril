@@ -117,6 +117,12 @@ export const BlockedCause = Schema.Literals([
   "driver_unavailable",
   "missing_artifact",
   "invalidated",
+  // Why a verifier's own build of the head failed; its full log is attached to the verdict.
+  "restore_failed",
+  "registry_auth",
+  "pods_failed",
+  "build_failed",
+  "timeout",
   "other",
 ]);
 export type BlockedCause = typeof BlockedCause.Type;
