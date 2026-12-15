@@ -172,8 +172,6 @@ const layerProviderEventIngestorProvided = ProviderEventIngestor.layer.pipe(
       IdAllocator.layer,
       ThreadCommandExecutor.layer,
       GitVcsDriver.layer,
-      // B1 Steering: native steer receipts, queued for SteeringRuntime's acknowledger.
-      SteeringSignals.layer.pipe(Layer.provide(SteeringSignals.layerReceipts)),
     ),
   ),
 );
@@ -470,7 +468,17 @@ const layerLeaves = Layer.mergeAll(
 // Kept out of layerCore so test graphs built on it need no factory services.
 const layerCoreWithFactoryCoordinator = Layer.mergeAll(layerCore, FactoryCoordinator.layer);
 
-export const layer = layerCoreWithFactoryCoordinator.pipe(Layer.provideMerge(layerLeaves));
+// B1 Steering: native steer receipts, queued for SteeringRuntime's acknowledger. Provided over a
+// whole graph, never inside layerCore, so the ingestor every sibling memoizes gets it and test
+// graphs built on layerCore can provide their own.
+const layerSteeringSignals = SteeringSignals.layer.pipe(
+  Layer.provide(SteeringSignals.layerReceipts),
+);
+
+export const layer = layerCoreWithFactoryCoordinator.pipe(
+  Layer.provideMerge(layerLeaves),
+  Layer.provide(layerSteeringSignals),
+);
 
 export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(layerLeaves));
 
@@ -807,4 +815,5 @@ export const layerProduction = Layer.mergeAll(
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
   Layer.provideMerge(layerEventInfrastructure),
+  Layer.provide(layerSteeringSignals),
 );
