@@ -139,6 +139,8 @@ export const validateWebTargetUrl = (rawUrl: string): Effect.Effect<URL, WebBrow
 // Minimal valid 1x1 transparent PNG bytes for deterministic HTTP-DOM or fake screenshots.
 // Default post-click wait for a result, which the no-click control run also spends.
 const DEFAULT_RESULT_WAIT_MS = 5_000;
+// Playwright's own default launch timeout.
+const CHROMIUM_LAUNCH_TIMEOUT_MS = 30_000;
 
 export const MINIMAL_PNG_BYTES = new Uint8Array([
   137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0,
@@ -1107,9 +1109,11 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
     const browser = yield* Effect.tryPromise({
       try: async () => {
         const pw = await import("playwright-core");
+        // timeoutMs bounds the page under test. A cold Chromium start on a busy host can
+        // take longer than a short page timeout, and blocking then would blame no real fault.
         return await pw.chromium.launch({
           headless: input.headless,
-          timeout: input.timeoutMs,
+          timeout: Math.max(input.timeoutMs, CHROMIUM_LAUNCH_TIMEOUT_MS),
         });
       },
       catch: (cause) =>
