@@ -77,6 +77,14 @@ function recovery(record: VerdictRecord | undefined, gt: Translate) {
     case "no_check_executed":
     case "no_verdict_recorded":
       return gt`No check completed. Review the verifier setup and retry.`;
+    case "registry_auth":
+      return gt`The build could not download a private package. Bind a registry token to the verifier, then verify again.`;
+    case "restore_failed":
+    case "pods_failed":
+    case "build_failed":
+      return gt`The verifier's build of this commit failed. Open the build log attached to this check to see why, fix the build, and verify again.`;
+    case "timeout":
+      return gt`The verifier's build of this commit did not finish in time. Open the build log attached to this check, then verify again.`;
     default:
       return gt`Review the verifier output. The build review shows whether this build can be verified again.`;
   }

@@ -1,0 +1,8 @@
+Error: ERR_PNPM_FETCH_401
+
+  × installing dependencies
+  ╰─▶ Failed to resolve dependency tree: GET http://127.0.0.1:48731/@types%2Fnode: Unauthorized - 401
+
+      Failed to resolve @types/node@24.0.0
+  help: No authorization header was set for the request.
+
