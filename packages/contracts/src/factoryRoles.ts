@@ -11,8 +11,6 @@ import { SteeringAuthorId } from "./factorySteering.ts";
 
 export {
   CHAT_RELEASE_DECISION_SUFFIX,
-  CHAT_RELEASE_GATE_ID,
-  CHAT_RELEASE_NODE_ID,
   CHAT_RELEASE_STEP_ID,
   chatReleaseDecisionId,
   chatReleaseProblem,
@@ -21,7 +19,6 @@ export {
   FactoryProjectRole,
   isReleaseGateRole,
   meetsGateRole,
-  RELEASE_GATE_MIN_ROLE,
   STRICT_ROLE_STRENGTH,
 } from "./factoryProjectRole.ts";
 
