@@ -283,6 +283,10 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
 export const layerTest = (cwd: string, baseDirOrPrefix: string | { readonly prefix: string }) =>
   Layer.effect(ServerConfig, makeTest(cwd, baseDirOrPrefix));
 
+/** Run from source, the web UI comes from apps/web/dist; nothing builds it on the server's behalf. */
+export const MISSING_WEB_BUILD_NOTICE =
+  "No built web UI found, so this server answers only its API. Run `vp run --filter @t3tools/web build` in the Anduril checkout, then restart the server.";
+
 export const resolveStaticDir = Effect.fn(function* () {
   const { join, resolve } = yield* Path.Path;
   const { exists } = yield* FileSystem.FileSystem;
