@@ -26,6 +26,7 @@ import { readInstalledControlMode } from "../steering/FactoryDrainControl.ts";
 import { FactoryVerificationPipeline } from "./VerificationRuntime.ts";
 import { isCurrentCandidate } from "./CandidateRerun.ts";
 import { mobileCoverage } from "../evidence/mobileCoverage.ts";
+import { raiseOperatorAlertLogged } from "../notifications/OperatorAlerts.ts";
 
 const BUILD_FAILURE_CAUSES = new Set<string>([
   "restore_failed",
@@ -145,15 +146,30 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
       ),
     );
     if (!job) return null;
-    const finish = (status: string, detail: string | null) =>
-      sql<{ status: string }>`
-    UPDATE factory_candidate_jobs SET status=${status}, detail=${detail}
-    WHERE candidate_id=${job.candidate_id} AND status='running' AND claimed_at_ms=${now}
-    RETURNING status
-  `.pipe(Effect.map(([row]) => row?.status ?? "superseded"));
     const candidate = Option.getOrUndefined(
       yield* ledger.getCandidateManifestById(job.candidate_id),
     );
+    // A blocked result needs a person, never the builder, and reruns stay manual.
+    const finish = Effect.fn("CandidateVerification.finish")(function* (
+      status: string,
+      detail: string | null,
+    ) {
+      const [row] = yield* sql<{ status: string }>`
+    UPDATE factory_candidate_jobs SET status=${status}, detail=${detail}
+    WHERE candidate_id=${job.candidate_id} AND status='running' AND claimed_at_ms=${now}
+    RETURNING status
+  `;
+      if (row?.status === "blocked" && candidate)
+        yield* raiseOperatorAlertLogged({
+          projectId: candidate.projectId,
+          kind: "verify_blocked",
+          subject: candidate.candidateId,
+          reason: detail ?? "Verification blocked without a reason.",
+          requestId: candidate.requestId,
+          runId: candidate.runId,
+        });
+      return row?.status ?? "superseded";
+    });
     if (!candidate || job.intent_revision === null)
       return yield* finish("blocked", "missing_correlation");
     const projectId = ProjectId.make(candidate.projectId);
