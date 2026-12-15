@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 digests for restore audit events.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 digests for restore audit events.
 import * as NodeCrypto from "node:crypto";
 
 import {

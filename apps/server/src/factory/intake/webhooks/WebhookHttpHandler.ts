@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 hashing of raw webhook delivery bytes for audit receipts.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 hashing of raw webhook delivery bytes for audit receipts.
 import * as NodeCrypto from "node:crypto";
 
 import type { IntakeWebhookRequest } from "@t3tools/factory-intake-sdk";

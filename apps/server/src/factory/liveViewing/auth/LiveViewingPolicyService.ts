@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Cryptographically random nonces, HMAC-SHA256 signing, and constant-time verification for LV-1 media grants.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Cryptographically random nonces, HMAC-SHA256 signing, and constant-time verification for LV-1 media grants.
 import * as NodeCrypto from "node:crypto";
 
 import {

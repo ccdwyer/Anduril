@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Spawns real child Node process driving shipped CrashSafeUpgradeRunner and sends real SIGKILL mid-migration.
+// oxlint-disable effecttsgo/node-builtin-import -- Spawns real child Node process driving shipped CrashSafeUpgradeRunner and sends real SIGKILL mid-migration.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -239,7 +239,7 @@ const spawnAndSigkillMidMigration = (
     let stdoutBuf = "";
     let killed = false;
 
-    // @effect-diagnostics-next-line globalTimers:off -- Child-process SIGKILL test deadline.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Child-process SIGKILL test deadline.
     const timer = setTimeout(() => {
       if (!killed) {
         child.kill("SIGKILL");

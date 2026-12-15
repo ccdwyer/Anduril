@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/crypto/fs/os/path for deterministic test workspaces and SHA-256 hashes.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/crypto/fs/os/path for deterministic test workspaces and SHA-256 hashes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -2051,6 +2051,7 @@ it("removes a private key from build output even when its start was cut off", ()
       pgpBegin,
       `${FAKE.keyBody}PGP`,
       pgpEnd,
+      // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- split so secret scanners do not flag a fabricated npm token line.
       `//registry.example.com/:_auth${"Token"}=${npmrcToken}`,
       "BUILD FAILED in 4s",
     ].join("\n"),
@@ -2170,6 +2171,7 @@ it.effect("says why a mobile build failed with the scrubbed end of its output", 
     if ((yield* HostProcess.Platform) === "win32") return;
     const server = serverHomeWithSdk();
     const printed = [
+      // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- split so secret scanners do not flag a fabricated npm token line.
       `npm ERR! //registry.npmjs.org/:_auth${"Token"}=${FAKE.npm}`,
       `remote: https://deploy:${FAKE.password}@git.example.com/repo.git`,
       `Using key ${FAKE.envValue}`,

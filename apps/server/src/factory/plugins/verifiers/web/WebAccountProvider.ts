@@ -1,12 +1,12 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Executes optional project-supplied account setup script configured in preset.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Executes optional project-supplied account setup script configured in preset.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves realpath for repository containment check on account setup scripts.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves realpath for repository containment check on account setup scripts.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Calls optional project-supplied HTTP fixture endpoint for test accounts.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Calls optional project-supplied HTTP fixture endpoint for test accounts.
 import * as NodeHttp from "node:http";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Calls optional project-supplied HTTPS fixture endpoint for test accounts.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Calls optional project-supplied HTTPS fixture endpoint for test accounts.
 import * as NodeHttps from "node:https";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes normalized paths for repository containment check on account setup scripts.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes normalized paths for repository containment check on account setup scripts.
 import * as NodePath from "node:path";
 
 import type { VerifierAccountProviderConfig, VerifierLoginConfig } from "@t3tools/contracts";

@@ -294,11 +294,9 @@ const make = Effect.gen(function* () {
 
   const apply: ThreadCleanupShape["apply"] = Effect.fn("ThreadCleanup.apply")(function* (input) {
     const nowMs = yield* now(input.nowMs);
-    const outcomes: Array<ApplyOutcome> = [];
-    for (const threadId of new Set(input.threadIds)) {
-      outcomes.push(yield* archiveOne(threadId, nowMs));
-    }
-    return outcomes;
+    return yield* Effect.forEach(new Set(input.threadIds), (threadId) =>
+      archiveOne(threadId, nowMs),
+    );
   });
 
   const list: ThreadCleanupShape["list"] = Effect.fn("ThreadCleanup.list")(
@@ -334,11 +332,7 @@ const make = Effect.gen(function* () {
 
   const undo: ThreadCleanupShape["undo"] = Effect.fn("ThreadCleanup.undo")(function* (input) {
     const nowMs = yield* now(input.nowMs);
-    const outcomes: Array<UndoOutcome> = [];
-    for (const threadId of new Set(input.threadIds)) {
-      outcomes.push(yield* undoOne(threadId, nowMs));
-    }
-    return outcomes;
+    return yield* Effect.forEach(new Set(input.threadIds), (threadId) => undoOne(threadId, nowMs));
   });
 
   return ThreadCleanup.of({ propose, apply, list, undo });

@@ -165,10 +165,9 @@ describe("ErrorWatchRecorder intake", () => {
       // The store refuses writes mid-burst, after the event row and before the link row.
       yield* sql`CREATE TEMP TRIGGER throttle BEFORE UPDATE ON factory_error_watch_links
         BEGIN SELECT RAISE(ABORT, 'throttled'); END`;
-      const refused = [];
-      for (const payload of burst.slice(8)) {
-        refused.push(yield* Effect.flip(deliver(SENTRY_PLUGIN_NAME, payload)));
-      }
+      const refused = yield* Effect.forEach(burst.slice(8), (payload) =>
+        Effect.flip(deliver(SENTRY_PLUGIN_NAME, payload)),
+      );
       assert.strictEqual(refused.length, 12);
       assert.strictEqual((yield* counts).events, 8);
 

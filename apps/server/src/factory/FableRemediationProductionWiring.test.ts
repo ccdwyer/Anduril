@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Deterministic SHA-256 digests and disk-deletion assertions in production wiring tests.
+// oxlint-disable effecttsgo/node-builtin-import -- Deterministic SHA-256 digests and disk-deletion assertions in production wiring tests.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

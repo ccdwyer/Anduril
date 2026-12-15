@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Bind each approved target to its server-only endpoint digest.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind each approved target to its server-only endpoint digest.
 import * as NodeCrypto from "node:crypto";
 
 import {

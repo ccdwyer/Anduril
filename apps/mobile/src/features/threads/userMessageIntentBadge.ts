@@ -2,9 +2,9 @@ import type {
   OrchestrationV2TurnItemStatus,
   OrchestrationV2UserMessageInputIntent,
 } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export interface UserMessageIntentBadgePresentation {
   readonly label: string;
@@ -14,7 +14,7 @@ export interface UserMessageIntentBadgePresentation {
 export function resolveUserMessageIntentBadge(
   intent: OrchestrationV2UserMessageInputIntent | undefined,
   status?: OrchestrationV2TurnItemStatus,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): UserMessageIntentBadgePresentation | null {
   // The turn ended first: Stop dropped it, or factory routing carries it to a later turn.
   if (status === "cancelled" && (intent === "steer" || intent === "promoted_queued_to_steer")) {

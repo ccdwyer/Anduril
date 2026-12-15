@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off globalTimers:off globalFetch:off - A one-shot capture script.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-timers, effecttsgo/global-fetch -- A one-shot capture script.
 /**
  * A gate evidence: live worker captures on disposable public workloads. The coordinator forks this
  * file as the runner and stamps receipts on its monotonic clock; the runner checks in, probes open

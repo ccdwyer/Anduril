@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 payload digests for memory audit log entries.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 payload digests for memory audit log entries.
 import * as NodeCrypto from "node:crypto";
 
 import {

@@ -613,7 +613,7 @@ const makeWith = Effect.fn("SteeringClassification.make")(function* (
       options?.onMaterialRevision ??
       (Option.isSome(invalidationHook) ? invalidationHook.value.onMaterialRevision : undefined);
     if (notifyInvalidation !== undefined) {
-      // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- EvidenceInvalidationHook error channel is intentionally open (unknown) and immediately wrapped into SteeringClassificationStoreError.
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- EvidenceInvalidationHook error channel is intentionally open (unknown) and immediately wrapped into SteeringClassificationStoreError.
       yield* notifyInvalidation(materialEvent).pipe(
         Effect.tapCause((cause) =>
           Effect.logWarning("factory.steering.evidence-invalidation-failed", {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalConsole:off globalDate:off globalFetch:off - A host-side trial driver; plain Node keeps it small.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-fetch -- A host-side trial driver; plain Node keeps it small.
 /**
  * B1-20 live trials, unscored, one guarded pilot home per trial. Commands: `run`, `steer`, `race`,
  * `continuation`, `drill`, `stop`, `fence` and `hashes`; each has a `-report` command, plus

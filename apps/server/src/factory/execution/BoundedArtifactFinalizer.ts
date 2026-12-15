@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto/fs/path for bounded scratch directory scanning and SHA-256 hashing.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto/fs/path for bounded scratch directory scanning and SHA-256 hashing.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

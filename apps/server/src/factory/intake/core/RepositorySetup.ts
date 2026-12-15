@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Read the same effective origin URLs as the GitHub transport.
+// oxlint-disable effecttsgo/node-builtin-import -- Read the same effective origin URLs as the GitHub transport.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";

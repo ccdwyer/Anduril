@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Disposable Vault endpoint bound only to loopback.
+// oxlint-disable effecttsgo/node-builtin-import -- Disposable Vault endpoint bound only to loopback.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

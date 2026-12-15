@@ -13,7 +13,7 @@ import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import * as ClaudeAdapter from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as ClaudeSteerObserver from "./ClaudeSteerObserver.ts";
 import {
@@ -124,7 +124,7 @@ const openScripted = (gate?: OfferGate, recipient: string = threadId) =>
               Effect.andThen(
                 gate.fail === true
                   ? Effect.fail(
-                      new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                      new ClaudeAdapter.ClaudeAgentSdkQueryRunnerError({
                         method: "offer",
                         cause: "closed",
                       }),
@@ -134,14 +134,14 @@ const openScripted = (gate?: OfferGate, recipient: string = threadId) =>
             )
         ).pipe(Effect.andThen(Effect.sync(() => void offered.push(message.uuid)))),
       interrupt: Effect.void,
-    } as unknown as ClaudeAdapterV2.ClaudeAgentSdkQuerySession;
+    } as unknown as ClaudeAdapter.ClaudeAgentSdkQuerySession;
     const stock = {
       open: () => Effect.succeed(session),
-    } as unknown as ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape;
+    } as unknown as ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape;
     const runner = (yield* ClaudeSteerObserver.makeObserver)(stock);
     const observed = yield* runner.open({
       threadId: recipient,
-    } as unknown as ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput);
+    } as unknown as ClaudeAdapter.ClaudeAgentSdkQueryOpenInput);
     const reading = yield* observed.messages.pipe(
       Stream.runForEach((message) => Queue.offer(seen, message)),
       Effect.forkChild,
@@ -160,7 +160,7 @@ const openScripted = (gate?: OfferGate, recipient: string = threadId) =>
 const proveOn = (session: {
   readonly offer: (
     message: SDKUserMessage,
-  ) => Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+  ) => Effect.Effect<void, ClaudeAdapter.ClaudeAgentSdkQueryRunnerError>;
   readonly emit: (message: SDKMessage) => Effect.Effect<void>;
 }) =>
   session

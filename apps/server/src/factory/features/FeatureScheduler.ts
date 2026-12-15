@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for deterministic child keys and ticket digests.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic child keys and ticket digests.
 import * as NodeCrypto from "node:crypto";
 
 import type { FactoryRequestId, FactoryRunId, ProjectId } from "@t3tools/contracts";

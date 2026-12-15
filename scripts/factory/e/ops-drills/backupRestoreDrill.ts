@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- End-to-end E-10 drill driving shipped BackupBundleCreator, RestoreVerifier, and ReadOnlyRecoveryGuard.
+// oxlint-disable effecttsgo/node-builtin-import -- End-to-end E-10 drill driving shipped BackupBundleCreator, RestoreVerifier, and ReadOnlyRecoveryGuard.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

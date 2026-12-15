@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Launch the real CLI against disposable storage and a local Git repository.
+// oxlint-disable effecttsgo/node-builtin-import -- Launch the real CLI against disposable storage and a local Git repository.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

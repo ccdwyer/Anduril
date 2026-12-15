@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off -- Uses node:crypto/fs/http/os/path and fetch for deterministic test fixtures and loopback server.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch-in-effect -- Uses node:crypto/fs/http/os/path and fetch for deterministic test fixtures and loopback server.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot report script.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot report script.
 /**
  * Prints the A-8 silence table and the A-9 wait distribution table as Markdown, from the
  * synthetic fixtures and every live capture in captures/.

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reopen a disposable SQLite ledger on separate connections.
+// oxlint-disable effecttsgo/node-builtin-import -- Reopen a disposable SQLite ledger on separate connections.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

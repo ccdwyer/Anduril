@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Hashes a script in the project checkout before registering it.
+// oxlint-disable effecttsgo/node-builtin-import -- Hashes a script in the project checkout before registering it.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -201,6 +201,9 @@ export const removeTrustedCheck = Effect.fn("TrustedChecks.remove")(function* (
     DELETE FROM factory_trusted_actions
     WHERE action_id = ${input.actionId} AND content_sha256 = ${input.contentSha256}
     RETURNING version`.pipe(
+    Effect.tapError((cause) =>
+      Effect.logWarning("factory.fleet.trusted-check-remove-failed", { cause }),
+    ),
     Effect.mapError(
       () => new FactoryFleetError({ reason: "store", message: "The check could not be removed." }),
     ),
@@ -214,6 +217,9 @@ export const removeTrustedCheck = Effect.fn("TrustedChecks.remove")(function* (
     input.contentSha256,
   ).pipe(
     Effect.provideService(SqlClient.SqlClient, queue),
+    Effect.tapError((cause) =>
+      Effect.logWarning("factory.fleet.trusted-check-cancel-jobs-failed", { cause }),
+    ),
     Effect.mapError(
       () =>
         new FactoryFleetError({

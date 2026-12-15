@@ -132,7 +132,7 @@ it.effect(
             }),
           );
         const oversized = "A".repeat(100_000);
-        const [ok, unknown, huge, encoded] = yield* Effect.promise(async () => {
+        const responses = yield* Effect.promise(async () => {
           const responses = [
             await get(issued.token),
             await get("B".repeat(43)),
@@ -140,15 +140,16 @@ it.effect(
             await get(`%E0%A4%A${"A".repeat(40)}`),
           ];
           await web.dispose();
-          return Promise.all(
-            responses.map(async (response) => ({
-              status: response.status,
-              cacheControl: response.headers.get("cache-control"),
-              location: response.headers.get("location"),
-              body: await response.text(),
-            })),
-          );
+          return responses;
         });
+        const [ok, unknown, huge, encoded] = yield* Effect.forEach(responses, (response) =>
+          Effect.promise(async () => ({
+            status: response.status,
+            cacheControl: response.headers.get("cache-control"),
+            location: response.headers.get("location"),
+            body: await response.text(),
+          })),
+        );
 
         assert.strictEqual(ok!.status, 302);
         assert.strictEqual(ok!.location, artifactUrl);

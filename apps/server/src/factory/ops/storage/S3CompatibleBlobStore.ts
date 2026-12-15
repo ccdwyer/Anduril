@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 content verification & AWS SigV4 HMAC-SHA256 signing.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 content verification & AWS SigV4 HMAC-SHA256 signing.
 import * as NodeCrypto from "node:crypto";
 
 import { type Sha256Hex } from "@t3tools/contracts";
@@ -142,7 +142,7 @@ const makeDefaultS3HttpTransport = (options: {
             ),
           )
         : undefined;
-    // @effect-diagnostics-next-line globalFetch:off -- Default S3 HTTP transport when no custom transport is injected.
+    // oxlint-disable-next-line effecttsgo/global-fetch -- Default S3 HTTP transport when no custom transport is injected.
     const response = await fetch(request.url, {
       method: request.method,
       headers: request.headers,

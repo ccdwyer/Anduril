@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Random UUIDs for in-process workflow run IDs.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Random UUIDs for in-process workflow run IDs.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -380,6 +380,9 @@ export const makeInProcessWorkflowStarterLayer = (
                     WHERE type = 'table' AND name = 'factory_ideation_sessions'
                   `.pipe(
                     Effect.map((rows) => rows.length > 0),
+                    Effect.tapError((cause) =>
+                      Effect.logWarning("Failed to check specification storage", { cause }),
+                    ),
                     Effect.mapError(
                       () =>
                         new WorkflowStarterError({
@@ -412,6 +415,9 @@ export const makeInProcessWorkflowStarterLayer = (
                       WHERE request_id = ${rawRequestId}
                       LIMIT 1
                     `.pipe(
+                      Effect.tapError((cause) =>
+                        Effect.logWarning("Failed to read specification storage", { cause }),
+                      ),
                       Effect.mapError(
                         () =>
                           new WorkflowStarterError({
@@ -873,6 +879,9 @@ export const makeInProcessWorkflowStarterLayer = (
                   ? sqlOpt.value.withTransaction(saveReceipt)
                   : saveReceipt
               ).pipe(
+                Effect.tapError((cause) =>
+                  Effect.logWarning("Failed to save the workflow receipt", { cause }),
+                ),
                 Effect.mapError(
                   () =>
                     new WorkflowStarterError({
@@ -1102,6 +1111,9 @@ export const makeInProcessWorkflowStarterLayer = (
             );
             yield* sql`UPDATE factory_workflow_starter_runs SET status='running', error_message=NULL
               WHERE run_id=${result.runId} AND status='pending'`.pipe(
+              Effect.tapError((cause) =>
+                Effect.logWarning("Failed to acknowledge admitted run", { cause }),
+              ),
               Effect.mapError(
                 () =>
                   new WorkflowStarterError({
@@ -1499,6 +1511,9 @@ export const makeInProcessWorkflowStarterLayer = (
               }),
             )
             .pipe(
+              Effect.tapError((cause) =>
+                Effect.logWarning("Workflow admission storage failed", { cause }),
+              ),
               Effect.mapError(
                 () =>
                   new WorkflowStarterError({

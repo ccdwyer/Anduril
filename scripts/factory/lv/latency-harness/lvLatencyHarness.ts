@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Drives REAL LiveViewingSessionManager, LiveViewingRelayService, and LiveViewingHttpHandler over loopback HTTP for § 3.8 LV-2 latency evidence.
+// oxlint-disable effecttsgo/node-builtin-import -- Drives REAL LiveViewingSessionManager, LiveViewingRelayService, and LiveViewingHttpHandler over loopback HTTP for § 3.8 LV-2 latency evidence.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import * as NodePerfHooks from "node:perf_hooks";

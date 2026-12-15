@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/crypto/os for real git-reading Partial YOLO checks.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/crypto/os for real git-reading Partial YOLO checks.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";

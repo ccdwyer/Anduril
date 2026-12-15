@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Deterministic SHA-256 readback keys for EAS submissions.
+// oxlint-disable effecttsgo/node-builtin-import -- Deterministic SHA-256 readback keys for EAS submissions.
 import * as NodeCrypto from "node:crypto";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "@t3tools/contracts";

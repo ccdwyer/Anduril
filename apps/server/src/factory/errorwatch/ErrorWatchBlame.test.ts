@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Builds a disposable local git repository as the release history fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds a disposable local git repository as the release history fixture.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

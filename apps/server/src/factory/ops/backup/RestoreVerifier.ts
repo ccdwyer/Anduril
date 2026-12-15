@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- File-backed SQLite backup verification, SHA-256 checking, and restore.
+// oxlint-disable effecttsgo/node-builtin-import -- File-backed SQLite backup verification, SHA-256 checking, and restore.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

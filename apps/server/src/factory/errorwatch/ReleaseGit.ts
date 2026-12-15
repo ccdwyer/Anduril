@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads release history from the project's local git repository.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads release history from the project's local git repository.
 import * as NodeChildProcess from "node:child_process";
 
 import * as Effect from "effect/Effect";

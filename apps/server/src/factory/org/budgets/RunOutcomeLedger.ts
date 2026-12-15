@@ -210,11 +210,7 @@ const make = Effect.gen(function* () {
       LIMIT ${sqlLimit}
     `.pipe(Effect.mapError(mapLedgerError("List attributable run outcomes")));
 
-    const results: Array<AttributableRunOutcome> = [];
-    for (const row of rows) {
-      results.push(yield* rowToOutcome(row));
-    }
-    return results;
+    return yield* Effect.forEach(rows, (row) => rowToOutcome(row));
   });
 
   const getRunOutcomeByRunId: RunOutcomeLedger["Service"]["getRunOutcomeByRunId"] = Effect.fn(

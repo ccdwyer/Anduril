@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 digests and dynamic loading of real Milestone F server services.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 digests and dynamic loading of real Milestone F server services.
 import * as NodeCrypto from "node:crypto";
 import * as NodeURL from "node:url";
 

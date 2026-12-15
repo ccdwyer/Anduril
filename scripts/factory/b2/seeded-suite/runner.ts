@@ -1,8 +1,8 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic SHA-256 hashes for verification artifacts and manifest lockfile.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 hashes for verification artifacts and manifest lockfile.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Reads raw bytes of sealed-labels.manifest.json solely to stamp manifestSha256 without inspecting labels.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Reads raw bytes of sealed-labels.manifest.json solely to stamp manifestSha256 without inspecting labels.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves path to sealed-labels.manifest.json relative to this module.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves path to sealed-labels.manifest.json relative to this module.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 

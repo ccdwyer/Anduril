@@ -13,7 +13,7 @@ import {
   type IntakeCursorState,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { ArrowDownLeftIcon, ArrowUpRightIcon, RefreshCwIcon } from "lucide-react";
 import { useContext, useState } from "react";
 
@@ -114,6 +114,7 @@ function Connections({
   refreshActor: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const roles = principal.rolesByProject[projectId] ?? [];
   const admin = principal.globalOperator || roles.includes("operator") || roles.includes("owner");
   const allowed = useAtomValue(connectionQueries.save.permissionAtom(environmentId));
@@ -154,7 +155,7 @@ function Connections({
     if (!AsyncResult.isSuccess(result))
       throw new Error(
         AsyncResult.isFailure(result)
-          ? formatEnvironmentQueryError(result.cause)
+          ? formatEnvironmentQueryError(result.cause, m)
           : gt`Could not save the connection.`,
       );
     refresh();
@@ -310,6 +311,7 @@ function SourceCard({
   onRefresh: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const canPoll = useAtomValue(
     factoryIntakeEnvironment.triggerPollNow.permissionAtom(environmentId),
@@ -351,7 +353,7 @@ function SourceCard({
       } else
         setNotice(
           AsyncResult.isFailure(result)
-            ? formatEnvironmentQueryError(result.cause)
+            ? formatEnvironmentQueryError(result.cause, m)
             : gt`Polling failed.`,
         );
     } catch {

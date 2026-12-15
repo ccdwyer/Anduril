@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Full SHA-256 digests of downloaded build artifacts.
+// oxlint-disable effecttsgo/node-builtin-import -- Full SHA-256 digests of downloaded build artifacts.
 import * as NodeCrypto from "node:crypto";
 
 import * as Clock from "effect/Clock";

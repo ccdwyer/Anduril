@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:path for server-side worktree root derivation.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:path for server-side worktree root derivation.
 import * as NodePath from "node:path";
 
 import {

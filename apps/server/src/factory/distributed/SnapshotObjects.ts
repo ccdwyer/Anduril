@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Scope immutable object keys and verify downloaded Git packs.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Scope immutable object keys and verify downloaded Git packs.
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -61,7 +61,7 @@ const scopeFor = (value: Settings) => sha([value.endpoint, value.bucket, value.r
 
 async function send(req: S3HttpRequest, size: number, digest: string, signal: AbortSignal) {
   const { method, body: payload } = req;
-  // @effect-diagnostics-next-line globalFetch:off -- Signed conditional upload and cancellable, bounded S3 reads.
+  // oxlint-disable-next-line effecttsgo/global-fetch -- Signed conditional upload and cancellable, bounded S3 reads.
   const response = await fetch(req.url, {
     method,
     redirect: "error",

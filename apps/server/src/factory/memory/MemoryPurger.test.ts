@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 test digest for artifact integration test.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 test digest for artifact integration test.
 import * as NodeCrypto from "node:crypto";
 
 import {

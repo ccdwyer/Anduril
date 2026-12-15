@@ -14,12 +14,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { SidebarProvider } from "../../components/ui/sidebar";
 import { environmentSession } from "../../state/session";
-import {
-  subscribeConfirmDialogHost,
-  respondToConfirmDialog,
-  completeConfirmDialogClose,
-  readConfirmDialogState,
-} from "../../confirmDialog";
+import { confirmDialogsFor } from "../../confirmDialog";
 import FactoryWorkspace from "./FactoryWorkspace";
 import { factoryAuthoringEnvironment } from "../authoring/authoringRpc";
 import type { OperationsBoardProps } from "./OperationsBoard";
@@ -2178,15 +2173,16 @@ it("preserves edits through cancellation and resync, then clears the request on 
   await userEvent.click(screen.getByTestId("workflow-template-review"));
   await expect.element(screen.getByText("Unsaved changes", { exact: true }).first()).toBeVisible();
   await userEvent.fill(screen.getByTestId("workflow-new-id"), "draft-to-keep");
-  const unsubscribe = subscribeConfirmDialogHost(() => {});
+  const dialogs = confirmDialogsFor(window);
+  const unsubscribe = dialogs.subscribe(() => {});
   using _host = { [Symbol.dispose]: unsubscribe };
   await userEvent.selectOptions(
     screen.getByRole("combobox", { name: "Project" }),
     "Remote checkout",
   );
-  await vi.waitFor(() => expect(readConfirmDialogState().status).toBe("confirming"));
-  respondToConfirmDialog(false);
-  completeConfirmDialogClose();
+  await vi.waitFor(() => expect(dialogs.read().status).toBe("confirming"));
+  dialogs.respond(dialogs.read(), false);
+  dialogs.completeClose(dialogs.read());
   expect(screen.router?.history.location.pathname).toBe("/");
   state.live = false;
   state.role = "";
@@ -2203,9 +2199,9 @@ it("preserves edits through cancellation and resync, then clears the request on 
     screen.getByRole("combobox", { name: "Project" }),
     "Remote checkout",
   );
-  await vi.waitFor(() => expect(readConfirmDialogState().status).toBe("confirming"));
-  respondToConfirmDialog(true);
-  completeConfirmDialogClose();
+  await vi.waitFor(() => expect(dialogs.read().status).toBe("confirming"));
+  dialogs.respond(dialogs.read(), true);
+  dialogs.completeClose(dialogs.read());
   await vi.waitFor(() => expect(screen.router?.history.location.pathname).toBe("/workflows"));
   expect(Object.fromEntries(new URLSearchParams(screen.router?.history.location.search))).toEqual({
     env: "remote",

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercise native implicit environment inheritance in a fresh process.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise native implicit environment inheritance in a fresh process.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";
 import { expect, it } from "@effect/vitest";

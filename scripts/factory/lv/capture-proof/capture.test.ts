@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Launch the standalone synthetic Chromium fixture in an isolated Node process.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Launch the standalone synthetic Chromium fixture in an isolated Node process.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";
 import * as Schema from "effect/Schema";

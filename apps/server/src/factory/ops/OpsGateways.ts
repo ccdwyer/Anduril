@@ -292,16 +292,16 @@ export const layerRpcStub = Layer.succeed(
 export const layerHttpStub = Layer.succeed(
   EHttpGateway,
   EHttpGateway.of({
-    exportAuditLog: Effect.fn("EHttpGateway.exportAuditLog")(function* () {
-      return {
+    exportAuditLog: Effect.fn("EHttpGateway.exportAuditLog")(() =>
+      Effect.succeed({
         _tag: "Error" as const,
         status: 501,
         code: "unimplemented",
         message: "GET /api/factory/ops/audit/export is not wired yet (E Wave 0 stub).",
-      };
-    }),
-    getRecoveryHealth: Effect.fn("EHttpGateway.getRecoveryHealth")(function* () {
-      return {
+      }),
+    ),
+    getRecoveryHealth: Effect.fn("EHttpGateway.getRecoveryHealth")(() =>
+      Effect.succeed({
         _tag: "Ok" as const,
         recovery: {
           mode: "normal" as const,
@@ -309,7 +309,7 @@ export const layerHttpStub = Layer.succeed(
           pendingReconciliationRequestIds: [],
           missingBlobCount: 0,
         },
-      };
-    }),
+      }),
+    ),
   }),
 );

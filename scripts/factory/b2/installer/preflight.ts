@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- CLI preflight checker inspects host toolchain and filesystem.
+// oxlint-disable effecttsgo/node-builtin-import -- CLI preflight checker inspects host toolchain and filesystem.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

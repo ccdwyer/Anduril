@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Mint random leases and store only their SHA-256 digests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Mint random leases and store only their SHA-256 digests.
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

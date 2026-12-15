@@ -7,8 +7,8 @@ import {
   WorkflowNodeId,
   type WorkflowExportFormat,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
-import { m } from "../../i18n/messages";
+import { mSource, msg } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 import { decodeJsonWorkflow, WorkflowFileError } from "./workflowFilesValidation";
 
 export const MAX_WORKFLOW_BYTES = 1024 * 1024;
@@ -16,6 +16,7 @@ export const MAX_WORKFLOW_BYTES = 1024 * 1024;
 export function workflowTemplate(
   projectId: ProjectId,
   kind: "build" | "review" | "plan",
+  m: MessageResolver = mSource,
 ): WorkflowDefinitionV1 {
   const starter = createIntakeWorkflow(projectId);
   if (kind === "build") return starter;

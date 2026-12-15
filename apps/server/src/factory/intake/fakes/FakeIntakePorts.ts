@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic in-memory HMAC/SHA-256 helpers for C2 test fakes.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic in-memory HMAC/SHA-256 helpers for C2 test fakes.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -314,25 +314,27 @@ export const makeFakeIntakeStore = (options?: {
       };
     }),
 
-    claimPendingOutbox: Effect.fn("FakeIntakeStore.claimPendingOutbox")(function* (claimOptions) {
-      const nowMs = claimOptions?.nowMs ?? clock.now();
-      const limit = claimOptions?.limit ?? 50;
-      const claimed: Array<IntakeOutboxRow> = [];
-      for (const row of state.outboxById.values()) {
-        if (claimed.length >= limit) break;
-        if (row.status !== "pending") continue;
-        const next: IntakeOutboxRow = {
-          ...row,
-          status: "claimed",
-          attempts: row.attempts + 1,
-          claimedAtMs: nowMs,
-          updatedAtMs: nowMs,
-        };
-        state.outboxById.set(row.outboxId, next);
-        claimed.push(next);
-      }
-      return claimed;
-    }),
+    claimPendingOutbox: Effect.fn("FakeIntakeStore.claimPendingOutbox")((claimOptions) =>
+      Effect.sync(() => {
+        const nowMs = claimOptions?.nowMs ?? clock.now();
+        const limit = claimOptions?.limit ?? 50;
+        const claimed: Array<IntakeOutboxRow> = [];
+        for (const row of state.outboxById.values()) {
+          if (claimed.length >= limit) break;
+          if (row.status !== "pending") continue;
+          const next: IntakeOutboxRow = {
+            ...row,
+            status: "claimed",
+            attempts: row.attempts + 1,
+            claimedAtMs: nowMs,
+            updatedAtMs: nowMs,
+          };
+          state.outboxById.set(row.outboxId, next);
+          claimed.push(next);
+        }
+        return claimed;
+      }),
+    ),
 
     markOutboxDispatched: Effect.fn("FakeIntakeStore.markOutboxDispatched")(function* (input) {
       const nowMs = input.nowMs ?? clock.now();
@@ -363,85 +365,97 @@ export const makeFakeIntakeStore = (options?: {
       return next;
     }),
 
-    getCursor: Effect.fn("FakeIntakeStore.getCursor")(function* (projectId, pluginName) {
-      const found = state.cursors.get(cursorMapKey(projectId, pluginName));
-      return found === undefined ? Option.none() : Option.some(found);
-    }),
+    getCursor: Effect.fn("FakeIntakeStore.getCursor")((projectId, pluginName) =>
+      Effect.sync(() => {
+        const found = state.cursors.get(cursorMapKey(projectId, pluginName));
+        return found === undefined ? Option.none() : Option.some(found);
+      }),
+    ),
 
-    listCursors: Effect.fn("FakeIntakeStore.listCursors")(function* (filter) {
-      const result: Array<IntakeCursorState> = [];
-      for (const cursor of state.cursors.values()) {
-        if (filter?.allowedProjectIds && !filter.allowedProjectIds.includes(cursor.projectId))
-          continue;
-        if (filter?.projectId !== undefined && cursor.projectId !== filter.projectId) continue;
-        if (filter?.pluginName !== undefined && cursor.pluginName !== filter.pluginName) continue;
-        result.push(cursor);
-      }
-      return result;
-    }),
+    listCursors: Effect.fn("FakeIntakeStore.listCursors")((filter) =>
+      Effect.sync(() => {
+        const result: Array<IntakeCursorState> = [];
+        for (const cursor of state.cursors.values()) {
+          if (filter?.allowedProjectIds && !filter.allowedProjectIds.includes(cursor.projectId))
+            continue;
+          if (filter?.projectId !== undefined && cursor.projectId !== filter.projectId) continue;
+          if (filter?.pluginName !== undefined && cursor.pluginName !== filter.pluginName) continue;
+          result.push(cursor);
+        }
+        return result;
+      }),
+    ),
 
-    recordRateLimitBackoff: Effect.fn("FakeIntakeStore.recordRateLimitBackoff")(function* (input) {
-      const pluginName = input.pluginName.trim();
-      const cKey = cursorMapKey(input.projectId, pluginName);
-      const existing = state.cursors.get(cKey);
-      const next: IntakeCursorState = {
-        projectId: input.projectId,
-        pluginName: TrimmedNonEmptyString.make(pluginName),
-        cursorToken: existing?.cursorToken ?? null,
-        lastPolledAtMs: existing?.lastPolledAtMs ?? null,
-        rateLimitResetAtMs: input.resetAtMs,
-        backoffAttempt: (existing?.backoffAttempt ?? 0) + 1,
-        enabled: existing?.enabled ?? true,
-      };
-      state.cursors.set(cKey, next);
-      return next;
-    }),
+    recordRateLimitBackoff: Effect.fn("FakeIntakeStore.recordRateLimitBackoff")((input) =>
+      Effect.sync(() => {
+        const pluginName = input.pluginName.trim();
+        const cKey = cursorMapKey(input.projectId, pluginName);
+        const existing = state.cursors.get(cKey);
+        const next: IntakeCursorState = {
+          projectId: input.projectId,
+          pluginName: TrimmedNonEmptyString.make(pluginName),
+          cursorToken: existing?.cursorToken ?? null,
+          lastPolledAtMs: existing?.lastPolledAtMs ?? null,
+          rateLimitResetAtMs: input.resetAtMs,
+          backoffAttempt: (existing?.backoffAttempt ?? 0) + 1,
+          enabled: existing?.enabled ?? true,
+        };
+        state.cursors.set(cKey, next);
+        return next;
+      }),
+    ),
 
-    listWorkItems: Effect.fn("FakeIntakeStore.listWorkItems")(function* (filter) {
-      let items = [...state.workItemsById.values()];
-      if (filter?.allowedProjectIds) {
-        const allowed = new Set(filter.allowedProjectIds);
-        items = items.filter((item) => allowed.has(item.projectId));
-      }
-      if (filter?.projectId !== undefined) {
-        items = items.filter((item) => item.projectId === filter.projectId);
-      }
-      if (filter?.source !== undefined) {
-        items = items.filter((item) => item.source === filter.source);
-      }
-      if (filter?.severity !== undefined) {
-        items = items.filter((item) => item.severity === filter.severity);
-      }
-      if (filter?.oldestFirst) {
-        items.sort(
-          (a, b) => a.createdAtMs - b.createdAtMs || a.workItemId.localeCompare(b.workItemId),
-        );
-      }
-      if (filter?.limit !== undefined) {
-        items = items.slice(0, filter.limit);
-      }
-      return items;
-    }),
+    listWorkItems: Effect.fn("FakeIntakeStore.listWorkItems")((filter) =>
+      Effect.sync(() => {
+        let items = [...state.workItemsById.values()];
+        if (filter?.allowedProjectIds) {
+          const allowed = new Set(filter.allowedProjectIds);
+          items = items.filter((item) => allowed.has(item.projectId));
+        }
+        if (filter?.projectId !== undefined) {
+          items = items.filter((item) => item.projectId === filter.projectId);
+        }
+        if (filter?.source !== undefined) {
+          items = items.filter((item) => item.source === filter.source);
+        }
+        if (filter?.severity !== undefined) {
+          items = items.filter((item) => item.severity === filter.severity);
+        }
+        if (filter?.oldestFirst) {
+          items.sort(
+            (a, b) => a.createdAtMs - b.createdAtMs || a.workItemId.localeCompare(b.workItemId),
+          );
+        }
+        if (filter?.limit !== undefined) {
+          items = items.slice(0, filter.limit);
+        }
+        return items;
+      }),
+    ),
 
-    getWorkItem: Effect.fn("FakeIntakeStore.getWorkItem")(function* (workItemId) {
-      const found = state.workItemsById.get(workItemId);
-      return found === undefined ? Option.none() : Option.some(found);
-    }),
+    getWorkItem: Effect.fn("FakeIntakeStore.getWorkItem")((workItemId) =>
+      Effect.sync(() => {
+        const found = state.workItemsById.get(workItemId);
+        return found === undefined ? Option.none() : Option.some(found);
+      }),
+    ),
 
-    recordWebhookReceipt: Effect.fn("FakeIntakeStore.recordWebhookReceipt")(function* (input) {
-      const receipt: WebhookReceiptRecord = {
-        receiptId: input.receiptId ?? `wh-${++seq}`,
-        projectId: input.projectId,
-        pluginName: input.pluginName,
-        deliveryId: input.deliveryId,
-        payloadSha256: input.payloadSha256,
-        verified: input.verified,
-        workItemIds: [...input.workItemIds],
-        receivedAtMs: input.receivedAtMs ?? clock.now(),
-      };
-      state.webhookReceipts.push(receipt);
-      return receipt;
-    }),
+    recordWebhookReceipt: Effect.fn("FakeIntakeStore.recordWebhookReceipt")((input) =>
+      Effect.sync(() => {
+        const receipt: WebhookReceiptRecord = {
+          receiptId: input.receiptId ?? `wh-${++seq}`,
+          projectId: input.projectId,
+          pluginName: input.pluginName,
+          deliveryId: input.deliveryId,
+          payloadSha256: input.payloadSha256,
+          verified: input.verified,
+          workItemIds: [...input.workItemIds],
+          receivedAtMs: input.receivedAtMs ?? clock.now(),
+        };
+        state.webhookReceipts.push(receipt);
+        return receipt;
+      }),
+    ),
   };
 
   return {
@@ -475,14 +489,16 @@ export const makeFakeIntakePluginRegistry = () => {
       return adapter;
     }),
 
-    getAdapter: Effect.fn("FakeIntakePluginRegistry.getAdapter")(function* (pluginName) {
-      const found = adapters.get(pluginName);
-      return found === undefined ? Option.none() : Option.some(found);
-    }),
+    getAdapter: Effect.fn("FakeIntakePluginRegistry.getAdapter")((pluginName) =>
+      Effect.sync(() => {
+        const found = adapters.get(pluginName);
+        return found === undefined ? Option.none() : Option.some(found);
+      }),
+    ),
 
-    listAdapters: Effect.fn("FakeIntakePluginRegistry.listAdapters")(function* () {
-      return [...adapters.values()];
-    }),
+    listAdapters: Effect.fn("FakeIntakePluginRegistry.listAdapters")(() =>
+      Effect.sync(() => [...adapters.values()]),
+    ),
   };
 
   return {
@@ -529,37 +545,39 @@ export const makeFakeWorkflowStarter = (options?: {
   };
 
   const service: WorkflowStarterPort["Service"] = {
-    startWorkflow: Effect.fn("FakeWorkflowStarter.startWorkflow")(function* (input) {
-      const dedupKey = `${input.workflowName}\0${input.idempotencyKey}`;
-      const existingId = runIdByWorkflowAndKey.get(dedupKey);
-      if (existingId !== undefined) {
-        const existing = runsById.get(existingId)!;
+    startWorkflow: Effect.fn("FakeWorkflowStarter.startWorkflow")((input) =>
+      Effect.sync(() => {
+        const dedupKey = `${input.workflowName}\0${input.idempotencyKey}`;
+        const existingId = runIdByWorkflowAndKey.get(dedupKey);
+        if (existingId !== undefined) {
+          const existing = runsById.get(existingId)!;
+          return {
+            runId: existing.runId,
+            deduplicated: true,
+            version: existing.version,
+          };
+        }
+
+        const nowMs = clock.now();
+        const version = input.version ?? 1;
+        const runId = input.runId ?? FactoryRunId.make(`run-${++seq}`);
+        runsById.set(runId, {
+          runId,
+          workflowName: input.workflowName,
+          version,
+          status: "running",
+          startedAtMs: nowMs,
+          endedAtMs: null,
+        });
+        runIdByWorkflowAndKey.set(dedupKey, runId);
+
         return {
-          runId: existing.runId,
-          deduplicated: true,
-          version: existing.version,
+          runId,
+          deduplicated: false,
+          version,
         };
-      }
-
-      const nowMs = clock.now();
-      const version = input.version ?? 1;
-      const runId = input.runId ?? FactoryRunId.make(`run-${++seq}`);
-      runsById.set(runId, {
-        runId,
-        workflowName: input.workflowName,
-        version,
-        status: "running",
-        startedAtMs: nowMs,
-        endedAtMs: null,
-      });
-      runIdByWorkflowAndKey.set(dedupKey, runId);
-
-      return {
-        runId,
-        deduplicated: false,
-        version,
-      };
-    }),
+      }),
+    ),
 
     invokeChildWorkflow: Effect.fn("FakeWorkflowStarter.invokeChildWorkflow")(function* (input) {
       const versions = childHandlers.get(input.child.workflowName);
@@ -613,10 +631,12 @@ export const makeFakeWorkflowStarter = (options?: {
       }
     }),
 
-    getRunStatus: Effect.fn("FakeWorkflowStarter.getRunStatus")(function* (runId) {
-      const found = runsById.get(runId);
-      return found === undefined ? Option.none() : Option.some(found);
-    }),
+    getRunStatus: Effect.fn("FakeWorkflowStarter.getRunStatus")((runId) =>
+      Effect.sync(() => {
+        const found = runsById.get(runId);
+        return found === undefined ? Option.none() : Option.some(found);
+      }),
+    ),
   };
 
   return {
@@ -838,8 +858,8 @@ export const makeFakeWorkflowComposition = (options: {
       },
     ),
 
-    getCompositionTree: Effect.fn("FakeWorkflowComposition.getCompositionTree")(
-      function* (rootRunId) {
+    getCompositionTree: Effect.fn("FakeWorkflowComposition.getCompositionTree")((rootRunId) =>
+      Effect.sync(() => {
         const includedRuns = new Set<FactoryRunId>([rootRunId]);
         const result: Array<WorkflowCompositionNode> = [];
         let changed = true;
@@ -858,12 +878,12 @@ export const makeFakeWorkflowComposition = (options: {
           }
         }
         return result;
-      },
+      }),
     ),
 
-    listPilotWorkflows: Effect.fn("FakeWorkflowComposition.listPilotWorkflows")(function* () {
-      return pilotWorkflows;
-    }),
+    listPilotWorkflows: Effect.fn("FakeWorkflowComposition.listPilotWorkflows")(() =>
+      Effect.succeed(pilotWorkflows),
+    ),
   };
 
   return {

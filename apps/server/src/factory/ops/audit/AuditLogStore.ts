@@ -1,5 +1,5 @@
 import { serverValue } from "../../ServerEnvironment.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- Deterministic HMAC-SHA256 hash chaining, optional anchor file, & export digests.
+// oxlint-disable effecttsgo/node-builtin-import -- Deterministic HMAC-SHA256 hash chaining, optional anchor file, & export digests.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

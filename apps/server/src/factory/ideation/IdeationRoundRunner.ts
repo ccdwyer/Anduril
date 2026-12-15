@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for deterministic per-round question ids.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic per-round question ids.
 import * as NodeCrypto from "node:crypto";
 
 import {

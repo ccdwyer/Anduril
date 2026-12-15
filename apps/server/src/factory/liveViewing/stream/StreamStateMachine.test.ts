@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 test frame digests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 test frame digests.
 import * as NodeCrypto from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";

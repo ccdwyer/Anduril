@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 digests for decision IDs and audit payloads.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 digests for decision IDs and audit payloads.
 import * as NodeCrypto from "node:crypto";
 
 import {

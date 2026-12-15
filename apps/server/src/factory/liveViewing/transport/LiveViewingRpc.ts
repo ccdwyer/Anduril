@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 payload digest for audited viewer grants.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 payload digest for audited viewer grants.
 import * as NodeCrypto from "node:crypto";
 
 import {

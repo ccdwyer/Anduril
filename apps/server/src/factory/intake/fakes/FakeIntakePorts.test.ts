@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic HMAC signing in webhook tests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic HMAC signing in webhook tests.
 import * as NodeCrypto from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";

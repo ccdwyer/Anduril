@@ -1,8 +1,8 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- HMAC-SHA256 signed worker tokens, SHA-256 credential digests, and timing-safe comparison.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- HMAC-SHA256 signed worker tokens, SHA-256 credential digests, and timing-safe comparison.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Persists generated worker signing key to stateDir with mode 0600 across restarts.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Persists generated worker signing key to stateDir with mode 0600 across restarts.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves signing key path under stateDir.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves signing key path under stateDir.
 import * as NodePath from "node:path";
 
 import {
@@ -22,6 +22,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -394,12 +395,13 @@ const mapStoreError =
 
 const make = Effect.fn("WorkerRegistry.make")(function* (options: WorkerRegistryOptions = {}) {
   const sql = yield* SqlClient.SqlClient;
-  const envSecretOpt = yield* Config.String("FACTORY_WORKER_SIGNING_SECRET").pipe(
+  const envSecretOpt = yield* Config.Redacted("FACTORY_WORKER_SIGNING_SECRET").pipe(
     Config.option,
-    Effect.orElseSucceed(() => Option.none<string>()),
+    Effect.orElseSucceed(() => Option.none<Redacted.Redacted>()),
   );
   const configuredSecret =
-    options.signingSecret ?? (Option.isSome(envSecretOpt) ? envSecretOpt.value.trim() : undefined);
+    options.signingSecret ??
+    (Option.isSome(envSecretOpt) ? Redacted.value(envSecretOpt.value).trim() : undefined);
   const signingSecret =
     configuredSecret !== undefined && configuredSecret.length > 0
       ? configuredSecret

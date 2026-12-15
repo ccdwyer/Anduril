@@ -1,6 +1,6 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Local HTTP/HTTPS DOM probe adapter for http:// and https:// preview targets.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Local HTTP/HTTPS DOM probe adapter for http:// and https:// preview targets.
 import * as NodeHttp from "node:http";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Local HTTPS DOM probe adapter for https:// preview targets.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Local HTTPS DOM probe adapter for https:// preview targets.
 import * as NodeHttps from "node:https";
 
 import type { CriterionSpec, VerifierLoginConfig } from "@t3tools/contracts";

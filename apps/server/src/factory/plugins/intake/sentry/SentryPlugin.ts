@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Constant-time HMAC-SHA256 verification for Sentry-Hook-Signature webhooks.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Constant-time HMAC-SHA256 verification for Sentry-Hook-Signature webhooks.
 import * as NodeCrypto from "node:crypto";
 
 import {

@@ -1,4 +1,3 @@
-// @effect-diagnostics globalTimers:off - The retry backoff runs outside an Effect runtime.
 import { createFactoryDeliveryEnvironmentAtoms } from "@t3tools/client-runtime/state/factory-delivery";
 import {
   createFactoryDeliveryReceipts,

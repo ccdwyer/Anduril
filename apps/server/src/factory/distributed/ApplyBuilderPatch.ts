@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Isolated Git index and atomic branch compare-and-swap for leased worktrees.
+// oxlint-disable effecttsgo/node-builtin-import -- Isolated Git index and atomic branch compare-and-swap for leased worktrees.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

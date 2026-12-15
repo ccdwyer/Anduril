@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Signs recorded Bugsnag webhook fixtures deterministically.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Signs recorded Bugsnag webhook fixtures deterministically.
 import * as NodeCrypto from "node:crypto";
 
 import type { BugsnagErrorPayload, BugsnagWebhookPayload } from "../BugsnagPlugin.ts";

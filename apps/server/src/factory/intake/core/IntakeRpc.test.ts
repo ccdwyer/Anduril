@@ -1941,24 +1941,22 @@ describe("C2-3 IntakeRpc", () => {
           ["b-later", "a-first"],
         );
         // Source intake has no request id: its run is keyed by the starter run, as the board keys it.
-        const fronted = yield* Effect.gen(function* () {
-          yield* sql`INSERT INTO factory_work_items(work_item_id,project_id,source,incident_key,occurrence_key,
-            trigger_kind,idempotency_key,redacted_summary,payload_digest_sha256,redacted_field_count,severity,
-            first_seen_at_ms,last_seen_at_ms,occurrence_count,workflow_run_id,request_id,created_at_ms,updated_at_ms)
-            VALUES ('src-held',${PROJECT_ALPHA},'sentry','src-held','first','first_seen','key-src-held','summary',
-              ${"a".repeat(64)},0,'high',1,1,1,NULL,NULL,3,3)`;
-          yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,
-            project_id,status,error_message,started_at_ms)
-            VALUES ('outer-src-held','build',1,'key-src-held',${PROJECT_ALPHA},'pending','[budget_cap_reached]',1)`;
-          yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,pm_thread_id,
-            outer_run_id,interpreted_run_id,status,created_at_ms,updated_at_ms)
-            VALUES ('corr-src-held',${PROJECT_ALPHA},'outer-src-held','outer-src-held','outer-src-held',
-              'run-src-held','running',1,1)`;
-          return yield* rpc.listWorkItems(
-            { includeOperations: true, inboxActorId: operator, limit: 3 },
-            OPERATOR_SESSION,
-          );
-        });
+        yield* sql`INSERT INTO factory_work_items(work_item_id,project_id,source,incident_key,occurrence_key,
+          trigger_kind,idempotency_key,redacted_summary,payload_digest_sha256,redacted_field_count,severity,
+          first_seen_at_ms,last_seen_at_ms,occurrence_count,workflow_run_id,request_id,created_at_ms,updated_at_ms)
+          VALUES ('src-held',${PROJECT_ALPHA},'sentry','src-held','first','first_seen','key-src-held','summary',
+            ${"a".repeat(64)},0,'high',1,1,1,NULL,NULL,3,3)`;
+        yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,
+          project_id,status,error_message,started_at_ms)
+          VALUES ('outer-src-held','build',1,'key-src-held',${PROJECT_ALPHA},'pending','[budget_cap_reached]',1)`;
+        yield* sql`INSERT INTO factory_execution_correlations(correlation_id,project_id,request_id,pm_thread_id,
+          outer_run_id,interpreted_run_id,status,created_at_ms,updated_at_ms)
+          VALUES ('corr-src-held',${PROJECT_ALPHA},'outer-src-held','outer-src-held','outer-src-held',
+            'run-src-held','running',1,1)`;
+        const fronted = yield* rpc.listWorkItems(
+          { includeOperations: true, inboxActorId: operator, limit: 3 },
+          OPERATOR_SESSION,
+        );
         assert.deepStrictEqual(
           fronted.workItems.map((workItem) => workItem.workItemId).toSorted(),
           ["a-first", "b-later", "src-held"],

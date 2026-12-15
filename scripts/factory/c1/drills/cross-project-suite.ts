@@ -1,11 +1,11 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Generates deterministic tokens and digests for cross-project probes.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Generates deterministic tokens and digests for cross-project probes.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Creates isolated 0700 project boundaries and verifies filesystem isolation.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Creates isolated 0700 project boundaries and verifies filesystem isolation.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Runs real loopback HTTP isolation server for artifact and checkpoint bundle probes.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Runs real loopback HTTP isolation server for artifact and checkpoint bundle probes.
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Constructs boundary and probe paths cleanly.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Constructs boundary and probe paths cleanly.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 

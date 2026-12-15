@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reject symlinks before accessing local recovery files.
+// oxlint-disable effecttsgo/node-builtin-import -- Reject symlinks before accessing local recovery files.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

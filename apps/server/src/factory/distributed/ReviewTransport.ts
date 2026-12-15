@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Pin a clean Git revision without a shell or inherited credentials.
+// oxlint-disable effecttsgo/node-builtin-import -- Pin a clean Git revision without a shell or inherited credentials.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
