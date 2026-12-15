@@ -6,6 +6,7 @@ import {
   type ScreenText,
 } from "../VerifierAssertions.ts";
 import type { AndroidUiNode } from "./AndroidEmulatorDriver.ts";
+import { androidLogBoxNodes, reactNativeDevOverlays, readLogBox } from "../LogBox.ts";
 
 const CONTENT_CLASS = /(?:ImageView|ProgressBar|Image)$/;
 // Views that draw pixels the accessibility tree does not describe.
@@ -31,10 +32,14 @@ const boundsOf = (raw: string | undefined): ScreenFrame | undefined => {
     : undefined;
 };
 
-const NODE_TAG = /<node((?:\s+[\w:-]+="[^"]*")*)\s*(\/?)>|<\/node>/g;
+// uiautomator quotes a value that holds a double quote with single quotes instead.
+const NODE_TAG = /<node((?:\s+[\w:-]+=(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|<\/node>/g;
 const attrsOf = (raw: string) =>
   new Map(
-    [...raw.matchAll(/([\w:-]+)="([^"]*)"/g)].map(([, key, value]) => [key!, unescape(value!)]),
+    [...raw.matchAll(/([\w:-]+)=(?:"([^"]*)"|'([^']*)')/g)].map(([, key, double, single]) => [
+      key!,
+      unescape(double ?? single!),
+    ]),
   );
 
 interface DumpWindow {
@@ -68,9 +73,12 @@ export const parseUiAutomatorDump = (
   xml: string,
   screenSize?: { readonly width: number; readonly height: number },
   packageName?: string,
+  // The driver closed LogBox on this screen, so the app is a React Native dev build.
+  options?: { readonly reactNativeDev?: boolean },
 ): { readonly nodes: ReadonlyArray<AndroidUiNode>; readonly screenText?: ScreenText } => {
   const windows = [...xml.matchAll(/<window((?:\s+[\w:-]+="[^"]*")*)\s*>([\s\S]*?)<\/window>/g)];
-  if (windows.length === 0) return parseNodes(xml, screenSize, packageName);
+  if (windows.length === 0)
+    return parseNodes(xml, screenSize, packageName, options?.reactNativeDev);
   const listed: Array<DumpWindow> = windows.map(([, raw, body]) => {
     const attrs = attrsOf(raw!);
     return {
@@ -109,7 +117,12 @@ export const parseUiAutomatorDump = (
     combined += inner;
     count += nodes;
   });
-  const parsed = parseNodes(`<hierarchy>${combined}</hierarchy>`, screenSize, packageName);
+  const parsed = parseNodes(
+    `<hierarchy>${combined}</hierarchy>`,
+    screenSize,
+    packageName,
+    options?.reactNativeDev,
+  );
   return {
     ...parsed,
     nodes: parsed.nodes.map((node, index) =>
@@ -151,6 +164,7 @@ const parseNodes = (
   xml: string,
   screenSize?: { readonly width: number; readonly height: number },
   packageName?: string,
+  reactNativeDev = false,
 ): { readonly nodes: ReadonlyArray<AndroidUiNode>; readonly screenText?: ScreenText } => {
   const screen = screenSize && { x: 0, y: 0, ...screenSize };
   const nodes: Array<AndroidUiNode> = [];
@@ -248,7 +262,12 @@ const parseNodes = (
     )
       nodes[index] = { ...nodes[index]!, unreadable: true };
   });
-  // Another package's view still hides the app's text under it.
+  // Another package's view still hides the app's text under it. Where LogBox shows a dev build,
+  // React Native's empty debugging overlays cover nothing.
+  const devOverlays =
+    reactNativeDev || readLogBox(androidLogBoxNodes(nodes)) !== undefined
+      ? reactNativeDevOverlays(placed, screen)
+      : new Set<number>();
   const order = drawnFirst(placed);
   const position = new Map(order.map((index, at) => [index, at]));
   for (const at of underLaterLayers(
@@ -256,7 +275,7 @@ const parseNodes = (
       const node = placed[index]!;
       return {
         parent: node.parent < 0 ? -1 : position.get(node.parent)!,
-        visible: node.shown,
+        visible: node.shown && !devOverlays.has(index),
         frame: node.frame,
         text: node.text,
         content: node.text !== "" || CONTENT_CLASS.test(nodes[index]!.className),

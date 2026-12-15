@@ -48,6 +48,7 @@ import {
   validAssertionCount,
   type ScreenText,
 } from "../VerifierAssertions.ts";
+import { judgeLogBox, logBoxDismissedNote } from "../LogBox.ts";
 import {
   bindsToManifest,
   MobileBuildRecipe,
@@ -202,6 +203,8 @@ const CrashArtifactPayload = Schema.Struct({
   foregroundBundleId: Schema.NullOr(Schema.String),
   appProcessAlive: Schema.NullOr(Schema.Boolean),
   crashSettleMs: Schema.NullOr(Schema.Number),
+  /** React Native LogBox notices and panels closed before the screen was read; not crashes. */
+  logBoxDismissed: Schema.optional(Schema.Array(Schema.String)),
 });
 const encodeCrashJson = Schema.encodeSync(Schema.fromJsonString(CrashArtifactPayload));
 
@@ -393,7 +396,9 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (
     ["layout issues", observation.layoutIssues],
   ] as const) {
     if (found === null) unread.push(label);
-    else if (found.length > 0) failures.push(`${label}: ${found.join("; ")}`);
+    // A dev build logs errors and keeps running, as Android's logcat errors do: evidence only.
+    else if (found.length > 0 && label !== "console errors")
+      failures.push(`${label}: ${found.join("; ")}`);
   }
   if (observation.appProcessAlive === false)
     failures.push("the app's process was not running when checked, so it exited after launch");
@@ -422,6 +427,28 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (
     );
 
   if (observation.starting !== undefined) return noCheck(criterion, observation.starting);
+  const logBox = judgeLogBox(observation.accessibilityTree);
+  if ("fatal" in logBox)
+    return {
+      verdict: "fail",
+      executed: true,
+      assertionsExecuted: 1,
+      expectedSummary: criterion.expectationText,
+      observedSummary: `Observed iOS Simulator failure on ${observation.bundleId} (${observation.simulatorUdid}): ${logBox.fatal}.${logBoxDismissedNote(observation.logBoxDismissed)}`,
+      blockedCause: null,
+    };
+  if ("covered" in logBox) return noCheck(criterion, logBox.covered);
+  if (logBox.noticeNodes.size > 0) {
+    const tree = observation.accessibilityTree;
+    const notices = new Set(
+      tree.flatMap((node, index) => (logBox.noticeNodes.has(index) ? [node.label] : [])),
+    );
+    observation = {
+      ...observation,
+      accessibilityTree: tree.filter((_, index) => !logBox.noticeNodes.has(index)),
+      visibleTexts: observation.visibleTexts.filter((text) => !notices.has(text)),
+    };
+  }
   const assertion = parseVisibleAssertion(criterion.expectationText, { namedScreens: true });
   if (!assertion) return noCheck(criterion, unsupportedAssertion(criterion, "iOS"));
   const visible = screenLabels(observation).join(" ").trim();
@@ -463,6 +490,9 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (
       criterion,
       `On this run ${healthUnread.join(" and ")} could not be read, so "${assertion.health}" was not checked.`,
     );
+  const consoleErrors = observation.consoleErrors ?? [];
+  if (assertion.health === "console errors" && consoleErrors.length > 0)
+    failures.push(`console errors: ${consoleErrors.join("; ")}`);
   const undecided = checkVisibleText(assertion, visible, failures, observation.visibleTexts, {
     unjudged,
     screen: true,
@@ -470,7 +500,7 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (
   });
   if (failures.length === 0 && undecided.length > 0) return noCheck(criterion, undecided.join(" "));
   const assertionsExecuted = 1 + Number(!!assertion.absent) + Number(!!assertion.health);
-  const unsettled = observation.unsettled === undefined ? "" : ` ${observation.unsettled}`;
+  const unsettled = `${observation.unsettled === undefined ? "" : ` ${observation.unsettled}`}${logBoxDismissedNote(observation.logBoxDismissed)}`;
 
   if (failures.length > 0) {
     return {
@@ -489,7 +519,11 @@ export const evaluateIosCriterionObservation: IosCriterionEvaluator = (
       : "until the screen was read";
   const clean = [
     ...(unread.includes("crash reports") ? [] : [`no crash report from launch ${crashWindow}`]),
-    ...(unread.includes("console errors") ? [] : ["no console errors"]),
+    ...(unread.includes("console errors")
+      ? []
+      : consoleErrors.length === 0
+        ? ["no console errors"]
+        : [`console errors, kept as evidence and not failures: ${consoleErrors.join("; ")}`]),
     ...(unread.includes("layout issues") ? [] : ["no layout issues"]),
   ];
   return {
@@ -1040,6 +1074,7 @@ const make = Effect.gen(function* () {
               foregroundBundleId: simObs.foregroundBundleId ?? null,
               appProcessAlive: simObs.appProcessAlive ?? null,
               crashSettleMs: simObs.crashSettleMs ?? null,
+              ...(simObs.logBoxDismissed ? { logBoxDismissed: [...simObs.logBoxDismissed] } : {}),
             });
             yield* recordProof("crash_log", "application/json", textBytes(crashJson));
           }

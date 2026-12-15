@@ -29,6 +29,12 @@ import {
   underLaterLayers,
   type ScreenText,
 } from "../VerifierAssertions.ts";
+import {
+  LOGBOX_DISMISS_LIMIT,
+  nextLogBoxDismissal,
+  reactNativeDevOverlays,
+  readLogBox,
+} from "../LogBox.ts";
 import { MINIMAL_PNG_BYTES } from "../web/WebBrowserDriver.ts";
 
 export class IosSimulatorDriverError extends Schema.TaggedError<IosSimulatorDriverError>()(
@@ -97,6 +103,8 @@ export interface IosSimulatorObservation {
   readonly unsettled?: string;
   /** Why the app had not finished starting when the screen was read; nothing on it is judged. */
   readonly starting?: string;
+  /** React Native LogBox notices and panels closed before the screen was read; evidence only. */
+  readonly logBoxDismissed?: ReadonlyArray<string>;
   /** The tool that read the screen, and its version. */
   readonly inspector?: IosInspector;
 }
@@ -700,13 +708,25 @@ const markUnderLaterLayers = (
   placed: FlattenState["placed"],
   screen: IosFrame | undefined,
   indicators: ReadonlySet<number>,
+  reactNativeDev: boolean,
 ) => {
+  // Where LogBox shows a dev build, React Native's empty debugging overlays cover nothing.
+  const devOverlays = reactNativeDev
+    ? reactNativeDevOverlays(
+        placed.map(({ node, parent }) => ({
+          text: node.label || (node.value ?? ""),
+          parent,
+          ...(node.frame ? { frame: node.frame } : {}),
+        })),
+        screen,
+      )
+    : new Set<number>();
   const layered = underLaterLayers(
     placed.map(({ node, parent }, index) => {
       const text = indicators.has(index) ? "" : `${node.label} ${node.value ?? ""}`.trim();
       return {
         parent,
-        visible: node.visible,
+        visible: node.visible && !devOverlays.has(index),
         frame: node.frame,
         text,
         content: text !== "" || CONTENT_ROLE.test(node.role),
@@ -717,7 +737,7 @@ const markUnderLaterLayers = (
   for (const index of layered) placed[index]!.node = { ...placed[index]!.node, underLayer: true };
 };
 
-const flattenTree = (parsed: Record<string, unknown>, roots: unknown) => {
+const flattenTree = (parsed: Record<string, unknown>, roots: unknown, reactNativeDev = false) => {
   const screen = screenOf(parsed, roots);
   const state: FlattenState = { placed: [], byIndex: new Map(), screen };
   flattenAccessibilityNodes(roots, state);
@@ -725,7 +745,12 @@ const flattenTree = (parsed: Record<string, unknown>, roots: unknown) => {
   const modal = presentsModal(state.placed, screen);
   coverUnderModals(state.placed);
   const indicators = scrollIndicators(state.placed);
-  markUnderLaterLayers(state.placed, screen, indicators);
+  markUnderLaterLayers(
+    state.placed,
+    screen,
+    indicators,
+    reactNativeDev || readLogBox(state.placed.map(({ node }) => node)) !== undefined,
+  );
   const kept = state.placed.filter((_, index) => !indicators.has(index));
   const nodes = kept
     .map(({ node }) => node)
@@ -876,11 +901,17 @@ export const parseAxSnapshotJson = (rawJson: string): ParsedAxSnapshot => {
   };
 };
 
-/** Parses WebDriverAgent `/source?format=json` output into a flat accessibility tree + visible texts. */
-export const parseWdaSourceTree = (rawJson: string): ParsedAxSnapshot => {
+/**
+ * Parses WebDriverAgent `/source?format=json` output into a flat accessibility tree + visible texts.
+ * `reactNativeDev`: the driver closed LogBox on this screen, so the app is a React Native dev build.
+ */
+export const parseWdaSourceTree = (
+  rawJson: string,
+  options?: { readonly reactNativeDev?: boolean },
+): ParsedAxSnapshot => {
   const parsed = JSON.parse(rawJson) as Record<string, unknown>;
   const root = parsed["value"] ?? parsed;
-  const { nodes, screenText, unreadSurface } = flattenTree(parsed, root);
+  const { nodes, screenText, unreadSurface } = flattenTree(parsed, root, options?.reactNativeDev);
   const visibleTexts = Array.from(new Set(shownTexts(nodes)));
   const unreadable =
     root === null || typeof root !== "object"
@@ -1369,6 +1400,8 @@ export const makeSimctlIosSimulatorDriver = (
       let unsettled: string | undefined;
       // Why no screen read can be the one the launch URL asked for.
       let urlUnopened: string | undefined;
+      // Once LogBox was closed the app is known to be a React Native dev build for the session.
+      let reactNativeDev = false;
       // Why the last launch never reached the app's started screen, with the marker it waited for.
       let starting:
         | { readonly reason: string; readonly marker?: MobileScreenMarker | undefined }
@@ -1630,6 +1663,35 @@ export const makeSimctlIosSimulatorDriver = (
         return { tapped, note: notes.length > 0 ? notes.join(" ") : undefined };
       });
 
+      // Closes a dev build's non-fatal LogBox notices and panels, one tap per log, so the screen
+      // under them is read; a fatal one stays for the judge. Returns what it closed.
+      const dismissLogBox = Effect.fn("IosSimulatorDriver.simctl.dismissLogBox")(function* (
+        baseUrl: string,
+      ) {
+        const dismissed: Array<string> = [];
+        for (let tap = 0; tap < LOGBOX_DISMISS_LIMIT; tap++) {
+          const source = yield* Effect.promise(() =>
+            fetchHttp(`${baseUrl}/source?format=json`, timeoutMs).catch(() => null),
+          );
+          if (source === null || source.status < 200 || source.status >= 300) break;
+          const next = nextLogBoxDismissal(
+            readLogBox(parseWdaSourceTree(source.body).accessibilityTree),
+          );
+          // Still there after its tap: LogBox merges repeats, so the tap did not close it.
+          if (next === undefined || next.what === dismissed.at(-1)) break;
+          const tapped = yield* Effect.promise(() =>
+            wdaTap(baseUrl, next.point).then(
+              () => true,
+              () => false,
+            ),
+          );
+          if (!tapped) break;
+          dismissed.push(next.what);
+          if (pollMs > 0) yield* Effect.sleep(pollMs);
+        }
+        return dismissed;
+      });
+
       const session: IosSimulatorSession = {
         simulatorUdid: udid,
         resetAppState,
@@ -1809,7 +1871,7 @@ export const makeSimctlIosSimulatorDriver = (
                   () => inspectorOf("WebDriverAgent", null),
                 )),
             );
-            const parsed = yield* Effect.tryPromise({
+            const readScreen = Effect.tryPromise({
               try: async () => {
                 const activeApp = async () =>
                   wdaActiveApp(
@@ -1831,7 +1893,7 @@ export const makeSimctlIosSimulatorDriver = (
                 if (sourceRes.status < 200 || sourceRes.status >= 300) {
                   throw new Error(`WDA /source returned HTTP ${sourceRes.status}`);
                 }
-                const snapshot = parseWdaSourceTree(sourceRes.body);
+                const snapshot = parseWdaSourceTree(sourceRes.body, { reactNativeDev });
                 let screenshotPng = snapshot.screenshotPng;
                 if (screenshotPng === null) {
                   try {
@@ -1866,6 +1928,16 @@ export const makeSimctlIosSimulatorDriver = (
                   message: `WebDriverAgent inspection failed on ${baseUrl} for ${inspectInput.bundleId}: ${String(cause)}`,
                 }),
             });
+            let parsed = yield* readScreen;
+            // A dev build's LogBox is closed and the screen under it read again.
+            const logBoxDismissed =
+              nextLogBoxDismissal(readLogBox(parsed.accessibilityTree)) === undefined
+                ? []
+                : yield* dismissLogBox(baseUrl);
+            if (logBoxDismissed.length > 0) {
+              reactNativeDev = true;
+              parsed = yield* readScreen;
+            }
 
             if (parsed.unreadable !== undefined)
               return yield* unreadableScreen(
@@ -1916,6 +1988,7 @@ export const makeSimctlIosSimulatorDriver = (
               ...(unsettled === undefined ? {} : { unsettled }),
               ...(stillStarting === undefined ? {} : { starting: stillStarting }),
               inspector,
+              ...(logBoxDismissed.length > 0 ? { logBoxDismissed } : {}),
             };
           }
 
