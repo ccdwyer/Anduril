@@ -424,7 +424,7 @@ it("previews a detected manifest and requires approval before installing a check
   const missing = await run("", "--setup", payload("fws1_" + "x".repeat(43)));
   expect(missing.status).toBe(1);
   expect(missing.output).not.toContain("Check-in confirmed");
-  expect(missing.output).toContain("T3CODE_FACTORY_REMOTE_CHECKS");
+  expect(missing.output).toContain("ANDURIL_FACTORY_REMOTE_CHECKS");
   expect(calls.map((call) => call.operation)).toEqual(["setup", "manifest"]);
   const profile = missing.output.match(/--start ([a-f0-9]+)/)?.[1];
   const approvedTool = NodePath.join(home, "approved");

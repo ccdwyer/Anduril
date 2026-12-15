@@ -4,6 +4,7 @@
  * and the dev-only behavior probe (`apps/mobile/src/features/development/behavior-probe.ts`)
  * through Metro's Hermes inspector for exact app state.
  */
+import { APP_DEV_REVERSE_DNS, APP_DEV_URL_SCHEME } from "@t3tools/contracts/appIdentity";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -30,8 +31,8 @@ export class DeviceError extends Schema.TaggedError<DeviceError>()("DeviceError"
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-export const APP_ID = "com.t3tools.t3code.dev";
-export const SCHEME = "t3code-dev";
+export const APP_ID = APP_DEV_REVERSE_DNS;
+export const SCHEME = APP_DEV_URL_SCHEME;
 
 export interface ProbeState {
   readonly route: {

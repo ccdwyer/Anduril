@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Host-side device automation.
 
+import { APP_DEV_URL_SCHEME } from "@t3tools/contracts/appIdentity";
 import * as NodePath from "node:path";
 
 import {
@@ -143,7 +144,7 @@ export async function runJourney(
   let threads: Snapshot | null = null;
   for (let attempt = 1; attempt <= 2 && !threads; attempt++) {
     const pairing = new URLSearchParams({ pairingUrl: await pair(), autoConnect: "1" });
-    await device.openUrl(`t3code-dev://connections/new?${pairing}`);
+    await device.openUrl(`${APP_DEV_URL_SCHEME}://connections/new?${pairing}`);
     threads = await settle(
       (snapshot) => threadRow(snapshot) !== undefined,
       "the paired thread list",
