@@ -1237,15 +1237,11 @@ export const makeSimctlIosSimulatorDriver = (
         const appProcessAlive = readable ? parseLaunchctlAppAlive(listed.stdout, bundleId) : null;
         let after = scanCrashesSinceLaunch(bundleId);
         // An exited app's report lands up to seconds later, so the verdict can say what crashed.
-        for (
-          let poll = 0;
-          appProcessAlive === false &&
-          after !== null &&
-          after.length === 0 &&
-          (before ?? []).length === 0 &&
-          poll < (crashReportWaitMs > 0 ? polls(crashReportWaitMs) : 0);
-          poll++
-        ) {
+        const reportPolls =
+          appProcessAlive === false && (before ?? []).length === 0 && crashReportWaitMs > 0
+            ? polls(crashReportWaitMs)
+            : 0;
+        for (let poll = 0; poll < reportPolls && after?.length === 0; poll++) {
           if (pollMs > 0) yield* Effect.sleep(pollMs);
           after = scanCrashesSinceLaunch(bundleId);
         }
