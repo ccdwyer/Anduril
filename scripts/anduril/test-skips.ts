@@ -16,6 +16,13 @@ export interface TestSkip {
 const root = NodePath.join(import.meta.dirname, "../..");
 const SKIPS_PATH = NodePath.join(root, ".github/anduril/test-skips.txt");
 
+// In CI, also print each file as it starts and name long-running tests, so a hang shows where it is.
+const CI_REPORTERS = [
+  "default",
+  "github-actions",
+  NodePath.join(import.meta.dirname, "ci-progress-reporter.ts"),
+].flatMap((reporter) => ["--reporter", reporter]);
+
 export const PROJECTS = {
   server: { dir: "apps/server", args: ["test", "run"] },
   web: {
@@ -70,7 +77,12 @@ const main = () => {
   );
   const result = NodeChildProcess.spawnSync(
     "vp",
-    [...config.args, ...(pattern ? ["--testNamePattern", pattern] : []), ...vitestArgs],
+    [
+      ...config.args,
+      ...(pattern ? ["--testNamePattern", pattern] : []),
+      ...(process.env.CI ? CI_REPORTERS : []),
+      ...vitestArgs,
+    ],
     { cwd: NodePath.join(root, config.dir), stdio: "inherit" },
   );
   if (result.error) throw result.error;
