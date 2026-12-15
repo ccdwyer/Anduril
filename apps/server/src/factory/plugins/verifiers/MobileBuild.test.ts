@@ -11,7 +11,10 @@ import {
   expoRecipeCommands,
   fileOutsideCheckout,
   makeBuildLog,
+  ANDROID_DEBUG_BUNDLE_INIT_SCRIPT,
   parseMobileBuildCommand,
+  pinsNodeVersion,
+  setViteNodeMode,
   pnpmAllowedBuilds,
   privateRegistryNpmrc,
   reservedBuildEnvNames,
@@ -221,6 +224,17 @@ it("builds an Expo app for the simulator and the emulator from its generated nat
     "assembleRelease",
     "-PreactNativeArchitectures=arm64-v8a",
   ]);
+  // A Debug build carries its JavaScript and asks no Metro for it, so another app's cannot answer.
+  assert.deepStrictEqual(expoRecipeCommands.gradle("Debug", "x86_64", "/tmp/home/bundle.gradle"), [
+    "./gradlew",
+    "assembleDebug",
+    "-PreactNativeArchitectures=x86_64",
+    "-PreactNativeDevServerPort=1",
+    "-I",
+    "/tmp/home/bundle.gradle",
+  ]);
+  assert.include(ANDROID_DEBUG_BUNDLE_INIT_SCRIPT, "debuggableVariants.set([])");
+  assert.include(xcodebuild, "RCT_METRO_PORT=1");
   assert.strictEqual(
     expoRecipeCommands.appPath("FixtureApp", "Release"),
     "ios/build/Build/Products/Release-iphonesimulator/FixtureApp.app",
@@ -229,4 +243,45 @@ it("builds an Expo app for the simulator and the emulator from its generated nat
     expoRecipeCommands.apkPath("Debug"),
     "android/app/build/outputs/apk/debug/app-debug.apk",
   );
+});
+
+it("uses the machine's Node for a build unless the app pins a version", async () => {
+  const base = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "node-pin-"));
+  try {
+    const app = NodePath.join(base, "app");
+    NodeFS.mkdirSync(app);
+    NodeFS.writeFileSync(NodePath.join(app, "package.json"), '{"name":"app"}');
+    assert.isFalse(await pinsNodeVersion([app]));
+    for (const [name, body] of [
+      [".nvmrc", "22\n"],
+      [".node-version", "22.12.0\n"],
+      ["package.json", '{"engines":{"node":">=22"}}'],
+      ["package.json", '{"devEngines":{"runtime":{"name":"node","version":"22"}}}'],
+    ] as const) {
+      const dir = NodeFS.mkdtempSync(NodePath.join(base, "pinned-"));
+      NodeFS.writeFileSync(NodePath.join(dir, name), body);
+      assert.isTrue(await pinsNodeVersion([app, dir]), name);
+    }
+    const vpHome = NodePath.join(base, "vite-plus");
+    NodeFS.mkdirSync(vpHome);
+    NodeFS.writeFileSync(
+      NodePath.join(vpHome, "config.json"),
+      '{"packageManagerShimModes":{"pnpm":"managed"}}',
+    );
+    await setViteNodeMode(vpHome, false);
+    assert.deepStrictEqual(
+      JSON.parse(NodeFS.readFileSync(NodePath.join(vpHome, "config.json"), "utf8")),
+      {
+        packageManagerShimModes: { pnpm: "managed" },
+        nodeShimMode: "system_first",
+      },
+    );
+    await setViteNodeMode(vpHome, true);
+    assert.strictEqual(
+      JSON.parse(NodeFS.readFileSync(NodePath.join(vpHome, "config.json"), "utf8")).nodeShimMode,
+      "managed",
+    );
+  } finally {
+    NodeFS.rmSync(base, { recursive: true, force: true });
+  }
 });
