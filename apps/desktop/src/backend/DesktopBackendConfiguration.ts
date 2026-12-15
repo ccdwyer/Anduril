@@ -1,3 +1,4 @@
+import { APP_ENV_ADOPTED } from "@t3tools/contracts/appIdentity";
 import * as NodeOS from "node:os";
 
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
@@ -91,6 +92,8 @@ const DESKTOP_BACKEND_ENV_NAMES = [
 
 // Windows forwards these variables into WSL only through WSLENV.
 const WSL_FORWARDED_ENV_NAMES = [
+  // Keeps the T3CODE_* names below, which the WSL server would otherwise drop as T3 Code's.
+  APP_ENV_ADOPTED,
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
   "T3CODE_TELEMETRY_ENABLED",
