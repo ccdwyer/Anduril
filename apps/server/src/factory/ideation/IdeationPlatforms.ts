@@ -13,7 +13,7 @@ import {
  * A project with this mobile verifier set up, even one not usable yet, names the app each change
  * is for. The web slot applies the same rule to the statuses it is sent, so the two agree.
  */
-export const choosesPlatform = (hold: MobileHold | null) =>
+const choosesPlatform = (hold: MobileHold | null) =>
   hold !== "missing" && hold !== "disabled" && hold !== "server";
 
 /** The mobile apps a change on this project may be for; empty means it is for web, as before. */

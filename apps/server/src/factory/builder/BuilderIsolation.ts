@@ -78,7 +78,7 @@ export const BUILDER_CLAUDE_DISALLOWED_TOOLS: ReadonlyArray<string> = [
  * Claude Code builds whose code was searched for the switch, tool and settings names above (the SDK
  * bundle and the CLI installed on the build Mac). Behaviour is confirmed only by the manual check.
  */
-export const BUILDER_CLAUDE_CHECKED_VERSIONS: ReadonlySet<string> = new Set(["2.1.321", "2.1.337"]);
+const BUILDER_CLAUDE_CHECKED_VERSIONS: ReadonlySet<string> = new Set(["2.1.321", "2.1.337"]);
 
 /** The plain warning a builder logs when its CLI is not one of those builds. */
 export const builderClaudeVersionWarning = (version: string | undefined): string | undefined =>

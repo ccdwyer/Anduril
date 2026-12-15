@@ -44,7 +44,7 @@ import { IdeationEngine, layer as IdeationEngineLayer } from "./IdeationEngine.t
 import { runFactoryIdeationMigrations } from "./IdeationMigrations.ts";
 import * as IdeationRoundRunner from "./IdeationRoundRunner.ts";
 
-export const FIXTURE = NodePath.resolve(
+const FIXTURE = NodePath.resolve(
   import.meta.dirname,
   "../execution/testkit/FakeCodexTurn.fixture.mjs",
 );
@@ -57,11 +57,7 @@ export interface TurnControl {
 }
 
 /** One real fake-Codex app-server process per turn, speaking its JSON-RPC over stdio. */
-export const runFixtureTurn = (
-  controlPath: string,
-  prompt: string,
-  resumeThreadId: string | null,
-) =>
+const runFixtureTurn = (controlPath: string, prompt: string, resumeThreadId: string | null) =>
   Effect.callback<{
     threadId: string;
     turnId: string;
@@ -125,7 +121,7 @@ export const runFixtureTurn = (
 
 const encodeControl = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-export const makeFixtureTransport = () => {
+const makeFixtureTransport = () => {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ideation-round-"));
   const controlPath = NodePath.join(dir, "turn.json");
   const queue: Array<TurnControl> = [];
@@ -214,12 +210,12 @@ export const PLAN_CYCLE = {
   ],
 };
 
-export const PROJ_A = ProjectId.make("proj:alpha");
-export const PROJ_B = ProjectId.make("proj:beta");
-export const REQUEST = FactoryRequestId.make("req:orders-csv");
+const PROJ_A = ProjectId.make("proj:alpha");
+const PROJ_B = ProjectId.make("proj:beta");
+const REQUEST = FactoryRequestId.make("req:orders-csv");
 export const SESSION_ID = "ideation:orders-csv";
 export const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope] as const;
-export const ALICE = { subject: "subj-alice", scopes };
+const ALICE = { subject: "subj-alice", scopes };
 export const BOB_ENG = { subject: "subj-bob", scopes };
 export const MALLORY = { subject: "subj-mallory", scopes };
 export const MCP = { subject: MCP_CLIENT_SUBJECT, scopes };

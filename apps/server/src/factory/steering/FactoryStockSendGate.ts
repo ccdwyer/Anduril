@@ -42,11 +42,11 @@ export const STOCK_SEND_REFUSED =
   "This thread belongs to a running factory request. Send corrections from the factory composer.";
 
 /** Shown to the client as is once a project owner settled the request. */
-export const STOCK_SEND_SETTLED =
+const STOCK_SEND_SETTLED =
   "This factory request was settled. A project owner can reopen it to continue.";
 
 /** Shown to the client as is while the request is deferred. */
-export const STOCK_SEND_DEFERRED =
+const STOCK_SEND_DEFERRED =
   "This factory request is deferred. Send again once its time comes or someone resumes it.";
 
 /** Shown to the client as is while a person's Stop holds the thread's step (Fable 02:47 UTC). */
