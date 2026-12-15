@@ -11,9 +11,7 @@ import {
   type ProjectMemberEntry,
   type FactoryRolesSetProjectRoleInput,
   FACTORY_ROLES_WS_METHODS,
-  ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
-  type OrchestrationV2ShellStreamItem,
   type ProjectMutation,
   type ProjectId,
 } from "@t3tools/contracts";
@@ -35,6 +33,7 @@ import {
   PROJECT_ID,
   answerRpc,
   installFakeEnvironment,
+  publishProject,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../../test/render";
@@ -52,7 +51,7 @@ vi.mock(
 );
 
 it("leads a first-time owner from an empty app to Factory through the selected project", async () => {
-  using _environment = installFakeEnvironment([]);
+  using _environment = installFakeEnvironment([], { withoutProject: true });
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, onboardingCompletedAt: null });
   using _welcome = answerRpc(WS_METHODS.subscribeServerLifecycle, () =>
     Stream.concat(
@@ -66,25 +65,6 @@ it("leads a first-time owner from an empty app to Factory through the selected p
         },
       }),
       Stream.never,
-    ),
-  );
-  const created = Promise.withResolvers<OrchestrationV2ShellStreamItem>();
-  using _shell = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeShell, () =>
-    Stream.concat(
-      Stream.make(
-        {
-          kind: "snapshot",
-          snapshot: {
-            schemaVersion: 1,
-            snapshotSequence: 0,
-            projects: [],
-            threads: [],
-            archivedThreads: [],
-          },
-        } satisfies OrchestrationV2ShellStreamItem,
-        { kind: "synchronized" } as const,
-      ),
-      Stream.concat(Stream.fromEffect(Effect.promise(() => created.promise)), Stream.never),
     ),
   );
   using _browse = answerRpc(WS_METHODS.filesystemBrowse, () =>
@@ -108,7 +88,7 @@ it("leads a first-time owner from an empty app to Factory through the selected p
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
     };
-    created.resolve({ kind: "project.updated", sequence: 1, project });
+    publishProject(project);
     return Effect.succeed(project);
   });
   let signedIn = false;

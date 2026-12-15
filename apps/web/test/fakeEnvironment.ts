@@ -629,6 +629,8 @@ export function installFakeEnvironment(
   options?: {
     readonly acceptCommands?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
+    /** Starts the shell without the render project, as a server nobody has added one to. */
+    readonly withoutProject?: true;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
@@ -650,7 +652,7 @@ export function installFakeEnvironment(
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [
-    project,
+    ...(options?.withoutProject ? [] : [project]),
     ...(options?.extraProjects ?? []).map((extra) => ({
       ...project,
       ...extra,
@@ -705,6 +707,16 @@ export async function rejectPendingCommand(message: string): Promise<void> {
         message,
       }),
     ),
+  );
+}
+
+/** Adds a project the server just created and delivers it to the shell subscription. */
+export function publishProject(created: OrchestrationProjectShell): void {
+  projects = [...projects, created];
+  if (shellSubscriber === null) return;
+  sequence += 1;
+  Effect.runSync(
+    Queue.offer(shellSubscriber, { kind: "project.updated", sequence, project: created }),
   );
 }
 
