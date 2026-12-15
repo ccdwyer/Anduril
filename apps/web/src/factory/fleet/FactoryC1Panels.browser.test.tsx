@@ -265,7 +265,7 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
 
   it.each([
     [{ reason: "no_routes" }, "No remote check is set up for this project."],
-    [{ reason: "invalid_routes" }, "T3CODE_FACTORY_REMOTE_CHECKS setting is invalid"],
+    [{ reason: "invalid_routes" }, "ANDURIL_FACTORY_REMOTE_CHECKS setting is invalid"],
     [{ reason: "not_registered" }, "Ask the server owner to register the routed check"],
     [{ capabilities: ["xcode.build"] }, "xcode.build"],
   ] as const)("explains setup prerequisites before Add for %j", async (setup, expected) => {
@@ -401,7 +401,7 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
       });
       await userEvent.click(screen.getByRole("button", { name: "Send to added workers" }));
       const overridden = screen.getByText(
-        "The server’s T3CODE_FACTORY_REMOTE_CHECKS setting also routes this check, and its route stays in effect until it is removed from the setting and the server restarts.",
+        "The server’s ANDURIL_FACTORY_REMOTE_CHECKS setting also routes this check, and its route stays in effect until it is removed from the setting and the server restarts.",
       );
       await expect.element(overridden).toBeVisible();
       await userEvent.click(screen.getByRole("button", { name: "Send to added workers" }));

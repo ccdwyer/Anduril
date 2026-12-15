@@ -41,38 +41,38 @@
   "8860e3ad30f5ad2f": "本次启动 Anduril 将使用 Windows 后端，并在下次启动应用时重试 WSL。",
   "1d2cdba7f33a334f": "WSL 后端无法启动",
   "0a6afb675dd566d4": "正在回退到 Windows 后端，以便打开 Anduril。修复 WSL 发行版后，请在“设置 > 共享与访问”中重新启用 WSL 后端。",
-  "4d0c492aa3f1973b": "另一个 Anduril 服务器（例如后台服务）正在使用此数据目录，或此目录已配置旧版后台服务。请停止该服务器，或尝试 `t3 update`。如果旧版启动器无法更新，请运行 `t3 service uninstall`，并可使用当前 CLI 运行 `t3 service install` 重新安装。如果 `t3` 缺失或过旧，请使用 `npx t3@latest`，并在每条命令中通过 `--base-dir` 指定该服务的 T3 主目录。然后重新打开 Anduril。你也可以设置单独的 T3CODE_HOME，并与正在运行的服务器配对。",
-  "91faf339ea7f0a92": [
+  "41df1db2d3b99a67": "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `--base-dir` with the service's Anduril home to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server.",
+  "dad8a11629352947": [
     "Anduril 后台服务正在使用此 T3 主目录（PID ",
     ["pid"],
     "，端口 ",
     ["port"],
     "，版本 ",
     ["version"],
-    "）。请使用 `t3 service uninstall` 停止它，并通过 `--base-dir` 传入此 T3 主目录，然后重新打开 Anduril。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
+    "）。请使用 `anduril service uninstall` 停止它，并通过 `--base-dir` 传入此 T3 主目录，然后重新打开 Anduril。你也可以设置单独的 ANDURIL_HOME 并与正在运行的服务器配对。"
   ],
-  "aa4881d60e03fda7": [
+  "abdd04627dc31dfd": [
     "Anduril 后台服务正在使用此 T3 主目录（PID ",
     ["pid"],
     "，端口 ",
     ["port"],
-    "）。请使用 `t3 service uninstall` 停止它，并通过 `--base-dir` 传入此 T3 主目录，然后重新打开 Anduril。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
+    "）。请使用 `anduril service uninstall` 停止它，并通过 `--base-dir` 传入此 T3 主目录，然后重新打开 Anduril。你也可以设置单独的 ANDURIL_HOME 并与正在运行的服务器配对。"
   ],
-  "86d2361754926ff7": [
-    "另一个 Anduril 服务器（例如 `t3 serve`，或通过 SSH 启动的服务器）正在使用此 T3 主目录（PID ",
+  "0bd0541cfe2b7e31": [
+    "另一个 Anduril 服务器（例如 `anduril serve`，或通过 SSH 启动的服务器）正在使用此 T3 主目录（PID ",
     ["pid"],
     "，端口 ",
     ["port"],
     "，版本 ",
     ["version"],
-    "）。如果是另一台机器上的 Anduril 应用通过 SSH 启动了它，该应用会重新启动它：请在那里移除或断开该 SSH 环境，或退出该应用。然后停止该服务器，并重新打开 Anduril。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
+    "）。如果是另一台机器上的 Anduril 应用通过 SSH 启动了它，该应用会重新启动它：请在那里移除或断开该 SSH 环境，或退出该应用。然后停止该服务器，并重新打开 Anduril。你也可以设置单独的 ANDURIL_HOME 并与正在运行的服务器配对。"
   ],
-  "1307c9d800f05809": [
-    "另一个 Anduril 服务器（例如 `t3 serve`，或通过 SSH 启动的服务器）正在使用此 T3 主目录（PID ",
+  "e6b3b2dfb0c30668": [
+    "另一个 Anduril 服务器（例如 `anduril serve`，或通过 SSH 启动的服务器）正在使用此 T3 主目录（PID ",
     ["pid"],
     "，端口 ",
     ["port"],
-    "）。如果是另一台机器上的 Anduril 应用通过 SSH 启动了它，该应用会重新启动它：请在那里移除或断开该 SSH 环境，或退出该应用。然后停止该服务器，并重新打开 Anduril。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
+    "）。如果是另一台机器上的 Anduril 应用通过 SSH 启动了它，该应用会重新启动它：请在那里移除或断开该 SSH 环境，或退出该应用。然后停止该服务器，并重新打开 Anduril。你也可以设置单独的 ANDURIL_HOME 并与正在运行的服务器配对。"
   ],
   "8d0e24a49eef1cd1": "请检查开发服务器，然后重试。",
   "84da4a267b180590": "将 Web 应用构建到此文件夹。出现 index.html 后窗口会重新加载。",

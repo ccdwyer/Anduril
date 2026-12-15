@@ -300,7 +300,7 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
       <WorkerAdminDrawer {...props} checkSetup={{ reason: "invalid_routes" }} />,
     );
     expect(missing()).toContain(
-      "The server’s T3CODE_FACTORY_REMOTE_CHECKS setting is invalid. Correct it and restart the server.",
+      "The server’s ANDURIL_FACTORY_REMOTE_CHECKS setting is invalid. Correct it and restart the server.",
     );
     expect(missing()).not.toMatch(/\bask\b/i);
   });

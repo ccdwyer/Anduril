@@ -228,14 +228,14 @@ function CoordinatorSettings({
             </select>
             {route && (
               <>
-                <p>{gt`For a trusted, read-only check, add this entry to the T3CODE_FACTORY_REMOTE_CHECKS array on the server and restart the server. Change node.build if the check needs another capability.`}</p>
+                <p>{gt`For a trusted, read-only check, add this entry to the ANDURIL_FACTORY_REMOTE_CHECKS array on the server and restart the server. Change node.build if the check needs another capability.`}</p>
                 <WorkerCopy key={route.json} kind="route" text={route.json} />
               </>
             )}
           </>
         ) : (
           <p>
-            {gt`No check is registered yet. Commit the check script to the project, add its route to T3CODE_FACTORY_REMOTE_CHECKS on the server and restart it, then register it here.`}{" "}
+            {gt`No check is registered yet. Commit the check script to the project, add its route to ANDURIL_FACTORY_REMOTE_CHECKS on the server and restart it, then register it here.`}{" "}
             <code className="select-all break-all">{projectId}</code>
           </p>
         ))}
@@ -911,7 +911,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                 {setup && "reason" in setup ? (
                   <p data-testid="worker-check-setup" className="text-muted-foreground">
                     {setup.reason === "invalid_routes"
-                      ? gt`The server’s T3CODE_FACTORY_REMOTE_CHECKS setting is invalid. Correct it and restart the server.`
+                      ? gt`The server’s ANDURIL_FACTORY_REMOTE_CHECKS setting is invalid. Correct it and restart the server.`
                       : setup.reason === "not_registered"
                         ? props.onRegisterCheck
                           ? gt`Register the routed check below. Registered checks apply to every project on this server.`

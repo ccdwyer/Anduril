@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Live GitHub PR transport invokes git and gh via execFile.
+import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeChildProcess from "node:child_process";
 
 import * as Config from "effect/Config";
@@ -65,7 +66,7 @@ export const makeFailClosedGitHubPrTransport = (
 ): GitHubPrDeliveryService.GitHubPrTransportPort["Service"] => {
   const msg =
     detail ??
-    "GitHub PR transport is disabled (unimplemented). Set T3CODE_FACTORY_GITHUB_PR_ENABLED=1 to enable live git/gh PR delivery.";
+    `GitHub PR transport is disabled (unimplemented). Set ${APP_ENV_PREFIX}FACTORY_GITHUB_PR_ENABLED=1 to enable live git/gh PR delivery.`;
   return GitHubPrDeliveryService.GitHubPrTransportPort.of({
     pushBranch: Effect.fn("ExecutionRuntime.FailClosedGitHubPrTransport.pushBranch")(() =>
       Effect.fail(

@@ -375,8 +375,8 @@ export function PublishedStarterStatus({
         current.defaultPricing === null
           ? gt`Ask the server administrator to choose a default model with a known price.`
           : gt`Project setup unavailable. Refresh or check the server version.`,
-      unassigned: gt`Ask the server administrator to assign your project account in T3CODE_FACTORY_MEMBER_PROVIDERS.`,
-      ambiguous: gt`Several providers match. Ask the server administrator to select one in T3CODE_FACTORY_MEMBER_PROVIDERS.`,
+      unassigned: gt`Ask the server administrator to assign your project account in ANDURIL_FACTORY_MEMBER_PROVIDERS.`,
+      ambiguous: gt`Several providers match. Ask the server administrator to select one in ANDURIL_FACTORY_MEMBER_PROVIDERS.`,
       unsupported: gt`Ask the server administrator to connect a provider that supports the default model and full access.`,
       unavailable: gt`Provider list unavailable. Refresh or contact the server administrator.`,
       checking: gt`Checking providers…`,

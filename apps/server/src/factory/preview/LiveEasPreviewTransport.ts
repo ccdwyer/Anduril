@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Runs parameterized `eas` CLI commands via execFile without shell interpolation.
+import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -430,7 +431,7 @@ export function makeLiveEasPreviewTransport(
       catch: () =>
         failure(
           "invalid_config",
-          `Device builds are off until an owner sets up a build profile. In eas.json, give the "${name}" profile developmentClient: true and distribution: "internal" with simulator off, or set T3CODE_FACTORY_EAS_PROFILE to a profile that has them (for apps/mobile that is "preview:dev", whose fingerprint runtime also lets it take updates).`,
+          `Device builds are off until an owner sets up a build profile. In eas.json, give the "${name}" profile developmentClient: true and distribution: "internal" with simulator off, or set ${APP_ENV_PREFIX}FACTORY_EAS_PROFILE to a profile that has them (for apps/mobile that is "preview:dev", whose fingerprint runtime also lets it take updates).`,
         ),
     });
 

@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pin a clean Git revision without a shell or inherited credentials.
+import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
@@ -94,7 +95,7 @@ const notStarted = (stateSql: SqlClient.SqlClient, view: JobView, workerId: stri
         worker?.status === "draining"
           ? "is paused. Resume it in Connections → Workers, then start again."
           : worker === undefined || worker.status === "revoked"
-            ? `was removed. Add a worker for this project and set T3CODE_FACTORY_REMOTE_${builder ? "BUILDERS" : "REVIEWS"} to it on the server, then start again.`
+            ? `was removed. Add a worker for this project and set ${APP_ENV_PREFIX}FACTORY_REMOTE_${builder ? "BUILDERS" : "REVIEWS"} to it on the server, then start again.`
             : "did not take it in time. Check that the worker is running, then start again.";
       return `Remote ${builder ? "build" : "review"} did not start: its worker ${worker?.host_name ?? workerId} ${why} Nothing was charged.`;
     }),

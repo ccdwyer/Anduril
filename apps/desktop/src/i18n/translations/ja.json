@@ -50,38 +50,38 @@
   "8860e3ad30f5ad2f": "今回の起動では Windows バックエンドを使用し、次回アプリの起動時に WSL を再試行します。",
   "1d2cdba7f33a334f": "WSL バックエンドを起動できませんでした",
   "0a6afb675dd566d4": "Anduril を開けるように Windows バックエンドに切り替えます。WSL ディストリビューションを修正したら、設定 > 共有とアクセスで WSL バックエンドを再度有効にしてください。",
-  "4d0c492aa3f1973b": "バックグラウンドサービスなどの別の Anduril サーバーがこのデータディレクトリを使用しているか、古いバックグラウンドサービスがこのディレクトリ用に設定されています。そのサーバーを停止するか、`t3 update` を試してください。古いランチャーが更新できない場合は、`t3 service uninstall` を実行し、必要に応じて最新の CLI から `t3 service install` で再インストールしてください。`t3` がない、または古い場合は `npx t3@latest` を使い、各コマンドにサービスの T3 ホームを指定した `--base-dir` を渡してください。その後、Anduril を開き直してください。別の T3CODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。",
-  "91faf339ea7f0a92": [
+  "41df1db2d3b99a67": "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `--base-dir` with the service's Anduril home to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server.",
+  "dad8a11629352947": [
     "Anduril のバックグラウンドサービスがこの T3 ホームを使用しています (PID ",
     ["pid"],
     "、ポート ",
     ["port"],
     "、バージョン ",
     ["version"],
-    ")。この T3 ホームを指定した `--base-dir` を付けて `t3 service uninstall` で停止し、Anduril を開き直してください。別の T3CODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
+    ")。この T3 ホームを指定した `--base-dir` を付けて `anduril service uninstall` で停止し、Anduril を開き直してください。別の ANDURIL_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
   ],
-  "aa4881d60e03fda7": [
+  "abdd04627dc31dfd": [
     "Anduril のバックグラウンドサービスがこの T3 ホームを使用しています (PID ",
     ["pid"],
     "、ポート ",
     ["port"],
-    ")。この T3 ホームを指定した `--base-dir` を付けて `t3 service uninstall` で停止し、Anduril を開き直してください。別の T3CODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
+    ")。この T3 ホームを指定した `--base-dir` を付けて `anduril service uninstall` で停止し、Anduril を開き直してください。別の ANDURIL_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
   ],
-  "86d2361754926ff7": [
-    "別の Anduril サーバー (`t3 serve` や SSH 経由で起動したものなど) がこの T3 ホームを使用しています (PID ",
+  "0bd0541cfe2b7e31": [
+    "別の Anduril サーバー (`anduril serve` や SSH 経由で起動したものなど) がこの T3 ホームを使用しています (PID ",
     ["pid"],
     "、ポート ",
     ["port"],
     "、バージョン ",
     ["version"],
-    ")。別のマシンの Anduril アプリが SSH 経由で起動した場合、そのアプリが再起動します。そのアプリで SSH 環境を削除するか切断するか、アプリを終了してください。その後サーバーを停止し、Anduril を開き直してください。別の T3CODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
+    ")。別のマシンの Anduril アプリが SSH 経由で起動した場合、そのアプリが再起動します。そのアプリで SSH 環境を削除するか切断するか、アプリを終了してください。その後サーバーを停止し、Anduril を開き直してください。別の ANDURIL_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
   ],
-  "1307c9d800f05809": [
-    "別の Anduril サーバー (`t3 serve` や SSH 経由で起動したものなど) がこの T3 ホームを使用しています (PID ",
+  "e6b3b2dfb0c30668": [
+    "別の Anduril サーバー (`anduril serve` や SSH 経由で起動したものなど) がこの T3 ホームを使用しています (PID ",
     ["pid"],
     "、ポート ",
     ["port"],
-    ")。別のマシンの Anduril アプリが SSH 経由で起動した場合、そのアプリが再起動します。そのアプリで SSH 環境を削除するか切断するか、アプリを終了してください。その後サーバーを停止し、Anduril を開き直してください。別の T3CODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
+    ")。別のマシンの Anduril アプリが SSH 経由で起動した場合、そのアプリが再起動します。そのアプリで SSH 環境を削除するか切断するか、アプリを終了してください。その後サーバーを停止し、Anduril を開き直してください。別の ANDURIL_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
   ],
   "8d0e24a49eef1cd1": "開発サーバーを確認してから、もう一度お試しください。",
   "84da4a267b180590": "このフォルダーに Web アプリをビルドしてください。index.html が現れるとウィンドウが再読み込みされます。",

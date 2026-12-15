@@ -606,7 +606,7 @@ it("distinguishes an unconfigured Factory from a missing invitation without expo
   await using screen = await render(workspace());
   const join = screen.getByRole("link", { name: "Join a Factory project" });
   expect(join.query()).toBeNull();
-  expect(screen.container.textContent).toContain("T3CODE_FACTORY_INITIAL_OWNER_SUBJECT");
+  expect(screen.container.textContent).toContain("ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT");
   expect(screen.container.textContent).toContain("server administrator");
   state.failure = new FactoryRolesError({
     reason: "not_found",
@@ -619,7 +619,7 @@ it("distinguishes an unconfigured Factory from a missing invitation without expo
   expect(join.query()).toBeNull();
   state.failure = new FactoryRolesError({ reason: "not_found", message: "unregistered" });
   await screen.rerender(workspace());
-  expect(screen.container.textContent).not.toContain("T3CODE_FACTORY_INITIAL_OWNER_SUBJECT");
+  expect(screen.container.textContent).not.toContain("ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT");
   expect(screen.container.textContent).toContain("Settings → Access");
   expect(screen.container.textContent).toContain("project owner");
   expect(join.query()?.getAttribute("href")).toBe("/settings/access?machine=env#factory-join");
@@ -1530,7 +1530,7 @@ it("keeps a bound mobile verifier optional and visible when its server switch is
   state.mobileVerifierBindings = ["ios"];
   await using screen = await render(setupBoard());
   const row = screen.container.querySelector("#factory-ios-verifier");
-  expect(row?.textContent).toContain("T3CODE_FACTORY_IOS_VERIFIER=1");
+  expect(row?.textContent).toContain("ANDURIL_FACTORY_IOS_VERIFIER=1");
   // Both platforms always show, so a new owner can see why mobile verification is off.
   expect(screen.container.querySelector("#factory-android-verifier")?.textContent).toContain(
     "Not set up",
@@ -1548,7 +1548,7 @@ it.each(["ios", "android", "web"])(
     const row = screen.container.querySelector("#factory-" + platform + "-verifier");
     expect(row?.closest("details")?.open).toBe(true);
     expect(screen.container.querySelector("#factory-ios-verifier")?.textContent).toContain(
-      "T3CODE_FACTORY_IOS_VERIFIER=1",
+      "ANDURIL_FACTORY_IOS_VERIFIER=1",
     );
     expect(screen.container.querySelector("#factory-android-verifier")?.textContent).toContain(
       "factory.verifier.android",
@@ -1592,7 +1592,7 @@ it("tells the server administrator what to set instead of asking them to ask the
   expect(ios?.textContent).toContain(
     "Set this in the server environment, then restart the server.",
   );
-  expect(ios?.textContent).toContain("T3CODE_FACTORY_IOS_VERIFIER=1");
+  expect(ios?.textContent).toContain("ANDURIL_FACTORY_IOS_VERIFIER=1");
   expect(ios?.textContent).not.toContain("Ask the server administrator");
   const preview = screen.getByText("Web preview directory").element().nextElementSibling;
   expect(preview?.textContent).toContain(
@@ -1600,7 +1600,7 @@ it("tells the server administrator what to set instead of asking them to ask the
   );
   const provider = screen.getByText("Your default provider").element().nextElementSibling;
   expect(provider?.textContent).toContain(
-    "Assign your project account in T3CODE_FACTORY_MEMBER_PROVIDERS, then restart the server.",
+    "Assign your project account in ANDURIL_FACTORY_MEMBER_PROVIDERS, then restart the server.",
   );
   for (const row of [preview, provider])
     expect(row?.textContent).not.toContain("Ask the server administrator");
@@ -1611,7 +1611,7 @@ it("tells the server administrator what to set instead of asking them to ask the
     "Restrict the server state directory to its owner.",
   );
   expect(screen.container.textContent).toContain(
-    "For remote access, set T3CODE_FACTORY_WEB_PREVIEW_BASE_URL, then restart the server.",
+    "For remote access, set ANDURIL_FACTORY_WEB_PREVIEW_BASE_URL, then restart the server.",
   );
   state.localWorker = "inactive";
   state.webOff = "web";
@@ -1866,7 +1866,7 @@ it("finishes required setup without pull requests and notices missing ownership 
   expect(summary?.textContent).toContain("13/13");
   await userEvent.click(screen.getByText("Project setup"));
   const optional = screen.getByText("Optional", { exact: true }).element().nextElementSibling;
-  expect(optional?.textContent).toContain("T3CODE_FACTORY_GITHUB_PR_ENABLED=1");
+  expect(optional?.textContent).toContain("ANDURIL_FACTORY_GITHUB_PR_ENABLED=1");
   expect(optional?.textContent).toContain("owner/repository");
   const next = () => readinessStart(summary?.closest("details"));
   expect(next()?.textContent).toContain("New request");
@@ -1956,16 +1956,16 @@ it("keeps the web preset read-only for PMs and reports a server block even with 
   expect(row?.textContent).toContain("Configured");
   state.webOff = "web";
   await act(state.change);
-  expect(row?.textContent).toContain("Remove T3CODE_FACTORY_WEB_VERIFIER=0");
-  expect(row?.textContent).not.toContain("T3CODE_FACTORY_VERIFIERS_ENABLED");
+  expect(row?.textContent).toContain("Remove ANDURIL_FACTORY_WEB_VERIFIER=0");
+  expect(row?.textContent).not.toContain("ANDURIL_FACTORY_VERIFIERS_ENABLED");
   state.webOff = "all";
   await act(state.change);
-  expect(row?.textContent).toContain("Set T3CODE_FACTORY_VERIFIERS_ENABLED=1");
-  expect(row?.textContent).not.toContain("T3CODE_FACTORY_WEB_VERIFIER");
+  expect(row?.textContent).toContain("Set ANDURIL_FACTORY_VERIFIERS_ENABLED=1");
+  expect(row?.textContent).not.toContain("ANDURIL_FACTORY_WEB_VERIFIER");
   state.webOff = "both";
   await act(state.change);
-  expect(row?.textContent).toContain("Remove T3CODE_FACTORY_WEB_VERIFIER=0");
-  expect(row?.textContent).toContain("Set T3CODE_FACTORY_VERIFIERS_ENABLED=1");
+  expect(row?.textContent).toContain("Remove ANDURIL_FACTORY_WEB_VERIFIER=0");
+  expect(row?.textContent).toContain("Set ANDURIL_FACTORY_VERIFIERS_ENABLED=1");
   expect(row?.textContent).toContain("server administrator");
   expect(row?.textContent).not.toContain("Configured");
   state.role = "owner";
@@ -2031,14 +2031,14 @@ it("sends a PM to the right person for repository and worktree setup", async () 
     expect(row?.textContent).toContain("Olivia");
     expect(row?.textContent).not.toContain("(olivia)");
     expect(row?.textContent).toContain("Ask a project owner");
-    expect(row?.textContent).not.toContain("T3CODE_FACTORY_");
+    expect(row?.textContent).not.toContain("ANDURIL_FACTORY_");
   }
   state.managed = true;
   await act(state.change);
   for (const row of [repository, worktree]) {
     expect(row?.textContent).toContain("Server administrator");
     expect(row?.textContent).not.toContain("Olivia");
-    expect(row?.textContent).toContain("T3CODE_FACTORY_");
+    expect(row?.textContent).toContain("ANDURIL_FACTORY_");
   }
   state.repositoryIssue = "origin";
   await act(state.change);
@@ -2080,11 +2080,11 @@ it("shows separate server setup fixes on the board and drops stale member checks
   await using screen = await render(board());
   expect(screen.container.textContent).toContain("Project setup");
   await userEvent.click(screen.getByText("Project setup"));
-  await expect.element(screen.getByText("T3CODE_FACTORY_EXECUTION_ENABLED=1")).toBeVisible();
+  await expect.element(screen.getByText("ANDURIL_FACTORY_EXECUTION_ENABLED=1")).toBeVisible();
   const panel = screen.getByText("Project setup").element().closest("details")!;
   expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth + 1);
   expect(screen.container.textContent).toContain("server administrator");
-  expect(screen.container.textContent).toContain("T3CODE_FACTORY_WORKTREE_ROOT");
+  expect(screen.container.textContent).toContain("ANDURIL_FACTORY_WORKTREE_ROOT");
   expect(screen.container.textContent).toContain("absolute path to the repository root");
   expect(screen.container.textContent).toContain("dedicated directory outside the repository");
   const worktree = screen.getByText("Worktree directory").element().nextElementSibling;
@@ -2097,11 +2097,11 @@ it("shows separate server setup fixes on the board and drops stale member checks
   expect(screen.container.textContent).toContain(
     "Ask a project owner to configure factory.verifier.web",
   );
-  expect(screen.container.textContent).toContain("T3CODE_FACTORY_PROJECT_REPOS_JSON");
-  expect(screen.container.textContent).toContain("T3CODE_FACTORY_MEMBER_PROVIDERS");
+  expect(screen.container.textContent).toContain("ANDURIL_FACTORY_PROJECT_REPOS_JSON");
+  expect(screen.container.textContent).toContain("ANDURIL_FACTORY_MEMBER_PROVIDERS");
   expect(screen.container.textContent).toContain("model with a known price");
   expect(screen.container.textContent).toContain("registers on the first build");
-  expect(screen.container.textContent).toContain("T3CODE_FACTORY_WEB_PREVIEW_DIR");
+  expect(screen.container.textContent).toContain("ANDURIL_FACTORY_WEB_PREVIEW_DIR");
   const preview = screen.getByText("Web preview directory").element().nextElementSibling;
   expect(preview?.textContent).toContain(
     "Ask the server administrator to choose a directory the server can write to.",
@@ -2115,8 +2115,8 @@ it("shows separate server setup fixes on the board and drops stale member checks
   expect(screen.container.textContent).toContain("owner/repository");
   expect(screen.container.textContent).toContain("grant this permission");
   expect(screen.container.textContent).toContain("Permission check unavailable");
-  expect(screen.container.textContent).toContain("T3CODE_FACTORY_GITHUB_PR_ENABLED=1");
-  expect(screen.container.textContent).not.toContain("T3CODE_FACTORY_VERIFIERS_ENABLED");
+  expect(screen.container.textContent).toContain("ANDURIL_FACTORY_GITHUB_PR_ENABLED=1");
+  expect(screen.container.textContent).not.toContain("ANDURIL_FACTORY_VERIFIERS_ENABLED");
   state.execution = true;
   state.prs = true;
   state.workflowVersion = 4;
@@ -2127,14 +2127,14 @@ it("shows separate server setup fixes on the board and drops stale member checks
   state.proofStorage = "protected";
   state.deliveryAccess = "read_only";
   await userEvent.click(screen.getByRole("button", { name: "Refresh members" }));
-  expect(screen.container.textContent).not.toContain("T3CODE_FACTORY_EXECUTION_ENABLED");
+  expect(screen.container.textContent).not.toContain("ANDURIL_FACTORY_EXECUTION_ENABLED");
   expect(screen.container.textContent).toContain("factory.intake.triage v4");
   expect(screen.container.textContent).not.toContain("configure factory.verifier.web");
-  expect(screen.container.textContent).not.toContain("T3CODE_FACTORY_MEMBER_PROVIDERS");
+  expect(screen.container.textContent).not.toContain("ANDURIL_FACTORY_MEMBER_PROVIDERS");
   expect(screen.container.textContent).toContain("USD per million tokens");
   expect(screen.container.textContent).toContain("0.375");
   expect(screen.container.textContent).toContain("All local build slots are busy");
-  expect(screen.container.textContent).toContain("T3CODE_FACTORY_WEB_PREVIEW_BASE_URL");
+  expect(screen.container.textContent).toContain("ANDURIL_FACTORY_WEB_PREVIEW_BASE_URL");
   expect(screen.container.textContent).toContain("without a query or fragment");
   expect(screen.container.textContent).toContain("Local proof storage");
   expect(screen.container.textContent).toContain("read-only connection");
@@ -2152,7 +2152,7 @@ it("shows separate server setup fixes on the board and drops stale member checks
   expect(screen.container.textContent).not.toContain("factory.intake.triage v4");
   state.setupActor = "other";
   await userEvent.click(screen.getByRole("button", { name: "Refresh members" }));
-  expect(screen.container.textContent).not.toContain("T3CODE_FACTORY_WORKTREE_ROOT");
+  expect(screen.container.textContent).not.toContain("ANDURIL_FACTORY_WORKTREE_ROOT");
   expect(screen.container.textContent).toContain("Project setup unavailable");
 });
 
@@ -2401,7 +2401,7 @@ it("lets the browser opened from the server's startup link become the first owne
   await screen.rerender(workspace());
   expect(claim.query()).toBeNull();
   expect(screen.container.textContent).toContain(
-    "The server refused T3CODE_FACTORY_INITIAL_OWNER_SUBJECT",
+    "The server refused ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT",
   );
   expect(screen.container.textContent).toContain("identity provider subject");
 });
@@ -2589,7 +2589,7 @@ it("points someone with no owner path to the startup link or, on a desktop host,
   await using screen = await render(workspace());
   expect(screen.container.textContent).toContain("startup link, in this browser");
   expect(screen.container.textContent).toContain("Restarting the server prints a new link.");
-  expect(screen.container.textContent).toContain("T3CODE_FACTORY_INITIAL_OWNER_SUBJECT");
+  expect(screen.container.textContent).toContain("ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT");
   state.failure = noOwner({ initialOwnerOnDesktopHost: true });
   await screen.rerender(workspace());
   expect(screen.container.textContent).toContain(
@@ -2631,7 +2631,7 @@ it("lets a chat session that may claim become the first owner without leaving th
   );
   const claim = screen.getByRole("button", { name: "Become the first owner of this project" });
   await expect.element(claim).toBeVisible();
-  expect(screen.container.textContent).not.toContain("T3CODE_FACTORY_INITIAL_OWNER_SUBJECT");
+  expect(screen.container.textContent).not.toContain("ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT");
   await userEvent.click(claim);
   expect(state.claim).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env", {
     projectId: "alpha",

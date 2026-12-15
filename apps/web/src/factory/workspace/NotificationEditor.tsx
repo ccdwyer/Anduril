@@ -187,7 +187,7 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
         >{gt`Add rule`}</Button>
       </div>
       {!targets.length ? (
-        <p className="break-words text-muted-foreground">{gt`No usable destinations. Ask the server administrator to check T3CODE_FACTORY_NOTIFICATION_TARGETS_JSON for valid JSON, the project ID, unique aliases and HTTPS URLs, then refresh.`}</p>
+        <p className="break-words text-muted-foreground">{gt`No usable destinations. Ask the server administrator to check ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON for valid JSON, the project ID, unique aliases and HTTPS URLs, then refresh.`}</p>
       ) : (
         <p className="text-muted-foreground">{gt`Use server-managed aliases only. Notifications share the event, workflow and run IDs. Webhooks also include project and step IDs. Leave filters blank to match all workflows and steps.`}</p>
       )}

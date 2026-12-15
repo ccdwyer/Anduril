@@ -50,38 +50,38 @@
   "8860e3ad30f5ad2f": "Anduril använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
   "0a6afb675dd566d4": "Faller tillbaka på Windows-backend så att Anduril kan öppnas. Aktivera WSL-backend igen i Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
-  "4d0c492aa3f1973b": "En annan Anduril-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3 update`. Om den äldre startaren inte kan uppdatera kör du `t3 service uninstall` och installerar eventuellt om med `t3 service install` från ett aktuellt CLI. Använd `npx t3@latest` om `t3` saknas eller är inaktuellt, och skicka med `--base-dir` med tjänstens T3-hemkatalog till varje kommando. Öppna sedan Anduril igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs.",
-  "91faf339ea7f0a92": [
+  "41df1db2d3b99a67": "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `--base-dir` with the service's Anduril home to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server.",
+  "dad8a11629352947": [
     "Andurils bakgrundstjänst använder den här T3-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Stoppa den med `t3 service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna Anduril igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+    "). Stoppa den med `anduril service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna Anduril igen. Du kan också ange en separat ANDURIL_HOME och parkoppla med servern som körs."
   ],
-  "aa4881d60e03fda7": [
+  "abdd04627dc31dfd": [
     "Andurils bakgrundstjänst använder den här T3-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Stoppa den med `t3 service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna Anduril igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+    "). Stoppa den med `anduril service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna Anduril igen. Du kan också ange en separat ANDURIL_HOME och parkoppla med servern som körs."
   ],
-  "86d2361754926ff7": [
-    "En annan Anduril-server (till exempel `t3 serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
+  "0bd0541cfe2b7e31": [
+    "En annan Anduril-server (till exempel `anduril serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Om en Anduril-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna Anduril igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+    "). Om en Anduril-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna Anduril igen. Du kan också ange en separat ANDURIL_HOME och parkoppla med servern som körs."
   ],
-  "1307c9d800f05809": [
-    "En annan Anduril-server (till exempel `t3 serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
+  "e6b3b2dfb0c30668": [
+    "En annan Anduril-server (till exempel `anduril serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Om en Anduril-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna Anduril igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+    "). Om en Anduril-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna Anduril igen. Du kan också ange en separat ANDURIL_HOME och parkoppla med servern som körs."
   ],
   "8d0e24a49eef1cd1": "Kontrollera utvecklingsservern och försök igen.",
   "84da4a267b180590": "Bygg webbappen till den här mappen. Fönstret laddas om när index.html dyker upp.",

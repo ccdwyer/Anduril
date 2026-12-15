@@ -350,8 +350,8 @@ function WebVerifierSetup({
     const reason = setup.webVerifierDisabledBy;
     return (
       <>
-        {(reason === "web" || reason === "both") && gt`Remove T3CODE_FACTORY_WEB_VERIFIER=0.`}{" "}
-        {(reason === "all" || reason === "both") && gt`Set T3CODE_FACTORY_VERIFIERS_ENABLED=1.`}{" "}
+        {(reason === "web" || reason === "both") && gt`Remove ANDURIL_FACTORY_WEB_VERIFIER=0.`}{" "}
+        {(reason === "all" || reason === "both") && gt`Set ANDURIL_FACTORY_VERIFIERS_ENABLED=1.`}{" "}
         {serverAdmin
           ? gt`Then restart the server.`
           : gt`Ask the server administrator to enable web verification and restart the server.`}
@@ -542,12 +542,12 @@ function ProjectSetup({
   };
   const previewStatus = {
     local: serverAdmin
-      ? gt`Previews open only on the server. For remote access, set T3CODE_FACTORY_WEB_PREVIEW_BASE_URL, then restart the server.`
-      : gt`Previews open only on the server. For remote access, ask the administrator to configure T3CODE_FACTORY_WEB_PREVIEW_BASE_URL.`,
+      ? gt`Previews open only on the server. For remote access, set ANDURIL_FACTORY_WEB_PREVIEW_BASE_URL, then restart the server.`
+      : gt`Previews open only on the server. For remote access, ask the administrator to configure ANDURIL_FACTORY_WEB_PREVIEW_BASE_URL.`,
     external: gt`External preview URL configured. Reachability was not tested.`,
     invalid: serverAdmin
-      ? gt`Set T3CODE_FACTORY_WEB_PREVIEW_BASE_URL to an HTTPS directory without a query or fragment, then restart the server.`
-      : gt`Ask the administrator to set T3CODE_FACTORY_WEB_PREVIEW_BASE_URL to an HTTPS directory without a query or fragment.`,
+      ? gt`Set ANDURIL_FACTORY_WEB_PREVIEW_BASE_URL to an HTTPS directory without a query or fragment, then restart the server.`
+      : gt`Ask the administrator to set ANDURIL_FACTORY_WEB_PREVIEW_BASE_URL to an HTTPS directory without a query or fragment.`,
   };
   const workerStatus = {
     on_demand: gt`The local worker registers on the first build with free build slots. No need to add a worker.`,
@@ -564,11 +564,11 @@ function ProjectSetup({
   const providerStatus = {
     configured: gt`Configured`,
     unassigned: serverAdmin
-      ? gt`Assign your project account in T3CODE_FACTORY_MEMBER_PROVIDERS, then restart the server.`
-      : gt`Ask the server administrator to assign your project account in T3CODE_FACTORY_MEMBER_PROVIDERS.`,
+      ? gt`Assign your project account in ANDURIL_FACTORY_MEMBER_PROVIDERS, then restart the server.`
+      : gt`Ask the server administrator to assign your project account in ANDURIL_FACTORY_MEMBER_PROVIDERS.`,
     ambiguous: serverAdmin
-      ? gt`Several providers match. Select one in T3CODE_FACTORY_MEMBER_PROVIDERS, then restart the server.`
-      : gt`Several providers match. Ask the server administrator to select one in T3CODE_FACTORY_MEMBER_PROVIDERS.`,
+      ? gt`Several providers match. Select one in ANDURIL_FACTORY_MEMBER_PROVIDERS, then restart the server.`
+      : gt`Several providers match. Ask the server administrator to select one in ANDURIL_FACTORY_MEMBER_PROVIDERS.`,
     unsupported: serverAdmin
       ? gt`Connect a provider that supports the default model and full access in Settings → Providers.`
       : gt`Ask the server administrator to connect a provider that supports the default model and full access.`,
@@ -638,7 +638,7 @@ function ProjectSetup({
         gt`Ask a project owner to confirm the repository and base branch on the Board.`)
       ) : (
         <>
-          <code>T3CODE_FACTORY_PROJECT_REPOS_JSON</code>{" "}
+          <code>ANDURIL_FACTORY_PROJECT_REPOS_JSON</code>{" "}
           {gt`Set repoPath to the absolute path to the repository root and check baseBranch.`}
         </>
       ),
@@ -658,9 +658,9 @@ function ProjectSetup({
         gt`Ask a project owner to confirm the worktree directory in the repository settings.`)
       ) : (
         <>
-          <code>T3CODE_FACTORY_WORKTREE_ROOT</code>{" "}
+          <code>ANDURIL_FACTORY_WORKTREE_ROOT</code>{" "}
           {gt`Use an absolute path to a dedicated directory outside the repository.`}{" "}
-          {gt`The worktreeRoot setting in T3CODE_FACTORY_PROJECT_REPOS_JSON takes precedence over the server default.`}
+          {gt`The worktreeRoot setting in ANDURIL_FACTORY_PROJECT_REPOS_JSON takes precedence over the server default.`}
         </>
       ),
     },
@@ -775,7 +775,7 @@ function ProjectSetup({
         </span>
       ) : pricing === null ? (
         serverAdmin ? (
-          gt`Set T3CODE_FACTORY_DEFAULT_MODEL to a model with a known price, then restart the server.`
+          gt`Set ANDURIL_FACTORY_DEFAULT_MODEL to a model with a known price, then restart the server.`
         ) : (
           gt`Ask the server administrator to choose a default model with a known price.`
         )
@@ -839,7 +839,7 @@ function ProjectSetup({
       label: gt`Live execution`,
       ready: setup.execution,
       responsible: administrator,
-      detail: setup.execution ? configured : <code>T3CODE_FACTORY_EXECUTION_ENABLED=1</code>,
+      detail: setup.execution ? configured : <code>ANDURIL_FACTORY_EXECUTION_ENABLED=1</code>,
     },
     {
       id: "factory-proof-storage",
@@ -857,7 +857,7 @@ function ProjectSetup({
         configured
       ) : (
         <>
-          <code>T3CODE_FACTORY_WEB_PREVIEW_DIR</code>{" "}
+          <code>ANDURIL_FACTORY_WEB_PREVIEW_DIR</code>{" "}
           {serverAdmin
             ? gt`Set it to a directory the server can write to, then restart the server. Check the path for files or broken links.`
             : gt`Ask the server administrator to choose a directory the server can write to. Check the path for files or broken links.`}
@@ -905,11 +905,11 @@ function ProjectSetup({
       panel.current.open = true;
   }, [opensForOwner, inChat]);
   const optional = [
-    [gt`Pull requests (optional)`, setup.pullRequests, "T3CODE_FACTORY_GITHUB_PR_ENABLED=1"],
+    [gt`Pull requests (optional)`, setup.pullRequests, "ANDURIL_FACTORY_GITHUB_PR_ENABLED=1"],
     [
       gt`Pull request destination (optional)`,
       setup.pullRequestTarget,
-      "T3CODE_FACTORY_PROJECT_REPOS_JSON · repo = owner/repository",
+      "ANDURIL_FACTORY_PROJECT_REPOS_JSON · repo = owner/repository",
     ],
   ] as const;
   if (inChat && remaining.every((item) => item.waiting)) return null;
@@ -1014,8 +1014,8 @@ function ProjectSetup({
                     <code>
                       {(setup.webVerifierDisabledBy === "all" ||
                         setup.webVerifierDisabledBy === "both") &&
-                        "T3CODE_FACTORY_VERIFIERS_ENABLED=1 · "}
-                      T3CODE_FACTORY_{platform.toUpperCase()}_VERIFIER=1
+                        "ANDURIL_FACTORY_VERIFIERS_ENABLED=1 · "}
+                      ANDURIL_FACTORY_{platform.toUpperCase()}_VERIFIER=1
                     </code>
                   )}
                   {/* No device read exists before verify time; never imply one was checked. */}
@@ -1210,14 +1210,14 @@ export function FactoryAccessIssue({
   return failure.initialOwnerRequired ? (
     failure.initialOwnerRefused ? (
       desktopHost ? (
-        gt`The server refused T3CODE_FACTORY_INITIAL_OWNER_SUBJECT because it names a shared sign-in, not a person. Set it to the first owner’s identity provider subject, or remove it, restart the desktop app and open this project there.`
+        gt`The server refused ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT because it names a shared sign-in, not a person. Set it to the first owner’s identity provider subject, or remove it, restart the desktop app and open this project there.`
       ) : (
-        gt`The server refused T3CODE_FACTORY_INITIAL_OWNER_SUBJECT because it names a shared sign-in, not a person. Ask the server administrator to set it to the first owner’s identity provider subject, or to remove it and open Factory from the server’s startup link, then restart the server.`
+        gt`The server refused ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT because it names a shared sign-in, not a person. Ask the server administrator to set it to the first owner’s identity provider subject, or to remove it and open Factory from the server’s startup link, then restart the server.`
       )
     ) : desktopHost ? (
       gt`Factory has no owner yet. To take ownership, open this project in the Anduril desktop app on the computer running this server.`
     ) : (
-      gt`Factory has no owner yet. To take ownership, open Anduril from the link the server prints when it starts: the startup link, in this browser. Restarting the server prints a new link. If the server runs as a background service, ask the server administrator to set T3CODE_FACTORY_INITIAL_OWNER_SUBJECT and restart it.`
+      gt`Factory has no owner yet. To take ownership, open Anduril from the link the server prints when it starts: the startup link, in this browser. Restarting the server prints a new link. If the server runs as a background service, ask the server administrator to set ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT and restart it.`
     )
   ) : (
     <>

@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The sweep checks whether bound workspace directories still exist.
+import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeFS from "node:fs";
 
 import * as Clock from "effect/Clock";
@@ -50,7 +51,7 @@ export const settings = Effect.gen(function* () {
   const hours = raw === undefined ? defaultGraceHours : Number(raw);
   if (!Number.isFinite(hours) || hours <= 0) {
     yield* Effect.logWarning("factory.execution.workspace-cleanup-disabled", {
-      action: "Set T3CODE_FACTORY_WORKSPACE_CLEANUP_GRACE_HOURS to a positive number of hours.",
+      action: `Set ${APP_ENV_PREFIX}FACTORY_WORKSPACE_CLEANUP_GRACE_HOURS to a positive number of hours.`,
     });
     return Option.none();
   }
