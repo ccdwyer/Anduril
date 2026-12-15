@@ -64,6 +64,8 @@
         "scripts/probe-claude-fork-local-rollback-replay.ts",
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
+        // Run by hand against devices it creates; never part of tests or CI.
+        "scripts/mobile-live-check.ts",
         "src/provider/testFixtures/*.mjs",
         // graphqlgen reads its config.
         "graphql.config.ts",
@@ -122,6 +124,8 @@
         "ffi-rs",
         "transcribe-cpp",
       ],
+      // The mobile live check's Expo app, copied out and built with its own dependencies.
+      "ignore": ["scripts/mobile-live-check/fixture/**"],
     },
     "apps/desktop": {
       // Electron loads these bundles by filename rather than importing them.
