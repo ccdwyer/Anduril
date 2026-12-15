@@ -13,6 +13,7 @@ import {
   type FactoryExecutionRerunCandidateVerificationInput,
   type FactoryExecutionRevertRunInput,
   type FactoryExecutionSettleUnresolvedDispatchInput,
+  type FactoryExecutionVerifyHeadInput,
 } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
 
@@ -65,7 +66,33 @@ export const factoryExecutionEnvironment = {
     label: "environment-data:factory:execution-settle-unresolved",
     tag: FACTORY_EXECUTION_WS_METHODS.settleUnresolvedDispatch,
   }),
+  verifyHead: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:factory:execution-verify-head",
+    tag: FACTORY_EXECUTION_WS_METHODS.verifyHead,
+  }),
+  getVerifyHead: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:factory:execution-verify-head-run",
+    tag: FACTORY_EXECUTION_WS_METHODS.getVerifyHead,
+    refreshIntervalMs: 5000,
+    isFinal: ({ status }) =>
+      status === "verified" ||
+      status === "failed" ||
+      status === "blocked" ||
+      status === "superseded",
+  }),
 };
+
+export const verifyFactoryHead = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryExecutionVerifyHeadInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryExecutionEnvironment.verifyHead,
+    { environmentId, input },
+    { reportFailure: false },
+  );
 
 export const openFactoryPr = (
   registry: AtomRegistry.AtomRegistry,
