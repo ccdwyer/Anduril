@@ -2709,6 +2709,7 @@ it("sends shared source folders only when the server's verifier accepts them", a
     platform: "android",
     buildCommand: "./gradlew assembleDebug",
     packageName: "com.example.app",
+    emulatorSerial: "emulator-5554",
     appLinkSchemes: [],
     apkPath: "apps/phone/android/app/build/outputs/apk/debug/app-debug.apk",
     sourcePaths: ["packages/shared"],
