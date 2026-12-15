@@ -27,6 +27,7 @@ describe("InterpreterMigrations", () => {
           [4, "WorkflowNotifications"],
           [5, "NotificationAccessRetry"],
           [6, "LocalActionReceipts"],
+          [7, "OperatorAlerts"],
         ]);
         assert.isFalse(yield* hasPendingInterpreterMigrations());
 
