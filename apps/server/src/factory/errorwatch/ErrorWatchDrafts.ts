@@ -4,8 +4,7 @@ import * as Effect from "effect/Effect";
 
 import { ErrorWatchError } from "./ErrorWatchRecorder.ts";
 
-export const NOTE_RULE =
-  "Keep the note to one line of up to 500 characters, without HTML comments.";
+const NOTE_RULE = "Keep the note to one line of up to 500 characters, without HTML comments.";
 
 /** An owner's note may end up in a rollback reason, which Delivery takes as one plain line. */
 export const checkNote = (note: string) =>

@@ -88,9 +88,6 @@
         "src/factory/concurrency/ConcurrencyGate.ts": ["exports"], // OVERLAP_ADMISSION_WIRED
         "src/factory/concurrency/ThreadCleanup.ts": ["exports"], // layerOrchestrationArchiver
         "src/factory/distributed/ReviewRouting.ts": ["exports"], // builderRoutes
-        "src/factory/errorwatch/ErrorWatchAccess.ts": ["exports"], // NOT_PROJECT_OWNER
-        "src/factory/errorwatch/ErrorWatchDraftBoard.ts": ["exports"], // FIX_NEEDS_SPEC, revertReason
-        "src/factory/errorwatch/ErrorWatchDrafts.ts": ["exports"], // NOTE_RULE
         "src/factory/execution/ExecutionRpc.ts": ["exports"], // layer
         "src/factory/execution/WorktreeSessionCoordinator.ts": ["exports"], // WorktreeBaseRemote, layerLiveBaseRemote
         "src/factory/ideation/IdeationPlatforms.ts": ["exports"], // choosesPlatform

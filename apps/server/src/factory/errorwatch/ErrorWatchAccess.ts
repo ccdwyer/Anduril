@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import type { ProjectRolePort, ProjectRoleSession } from "../roles/ProjectRolePort.ts";
 import { ErrorWatchError } from "./ErrorWatchRecorder.ts";
 
-export const NOT_PROJECT_OWNER = "Only an owner of this project can see or decide its error watch.";
+const NOT_PROJECT_OWNER = "Only an owner of this project can see or decide its error watch.";
 
 /**
  * Resolves the whole session through the role store. A subject alone never identifies anyone, and
