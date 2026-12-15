@@ -1834,8 +1834,9 @@ it.effect("stores every mobile build's whole scrubbed log and links it from each
     if ((yield* HostProcess.Platform) === "win32") return;
     const repo = mobileRepo({
       "build.mjs": `for (let i = 1; i <= 500; i++) console.log("compiling unit " + i);\n${writeApk}`,
+      // exitCode, not exit(): Node drops stdout still queued for a pipe when process.exit runs.
       "fail.mjs":
-        'for (let i = 1; i <= 500; i++) console.log("note: unit " + i);\nconsole.error("/Users/dev/app/App.swift:3:1: error: cannot find \'thing\' in scope");\nfor (let i = 1; i <= 300; i++) console.log("note: after " + i);\nprocess.exit(65);\n',
+        'for (let i = 1; i <= 500; i++) console.log("note: unit " + i);\nconsole.error("/Users/dev/app/App.swift:3:1: error: cannot find \'thing\' in scope");\nfor (let i = 1; i <= 300; i++) console.log("note: after " + i);\nprocess.exitCode = 65;\n',
     });
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => NodeFS.rmSync(repo.dir, { recursive: true, force: true })),
