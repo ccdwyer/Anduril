@@ -493,26 +493,67 @@ export const REGISTRY_INSTALL_ENV = {
   NODE_TLS_REJECT_UNAUTHORIZED: undefined,
 } satisfies NodeJS.ProcessEnv;
 
-// .npmrc keys that could send the token elsewhere, through a proxy, or under another certificate.
-const TOKEN_GUARDED_NPMRC_KEY =
-  /^(?:@[^:=\s]+:)?registry$|^(?:https?-)?proxy$|^no-?proxy$|^strict-ssl$|^ca(?:file)?$|^cert$|^key$|^\/\/|^_auth/;
+const registryBase = (url: string) => {
+  const parsed = URL.parse(url);
+  return parsed
+    ? `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/*$/, "/")}`
+    : null;
+};
 
-/** What in a repository's .npmrc or lockfile could expose the registry token, if anything. */
+// pnpm settings that could send the token's requests elsewhere or load another config file.
+const NETWORK_SETTING =
+  /^(?:registry|registries|proxy|httpproxy|httpsproxy|noproxy|strictssl|ca|cafile|cert|key|userconfig|globalconfig|npmrcauthfile)$|:registry$|^\/\//;
+
+/**
+ * What in a repository's package manager files could expose the registry token, if anything.
+ * While the token is readable, an `.npmrc` may only name the preset's own registry, and pnpm
+ * settings may not touch the network. The token is keyed by host and path, not scheme, so no
+ * lockfile URL may reach the registry's host over plain http.
+ */
 export const registryTokenExposure = (
-  npmrc: string | undefined,
-  lockfile: string | undefined,
+  files: {
+    readonly npmrc?: string | undefined;
+    readonly pnpmSettings?: ReadonlyArray<unknown>;
+    readonly lockfiles?: ReadonlyArray<unknown>;
+  },
   registryUrl: string,
 ) => {
-  for (const line of (npmrc ?? "").split(/\r?\n/)) {
-    const key = line.split("=")[0]?.trim().toLowerCase() ?? "";
-    if (key && !/^[#;[]/.test(key) && TOKEN_GUARDED_NPMRC_KEY.test(key)) return `sets ${key}`;
+  const ours = registryBase(registryUrl);
+  for (const line of (files.npmrc ?? "").split(/\r?\n/)) {
+    const text = line.trim();
+    if (!text || text.startsWith("#") || text.startsWith(";")) continue;
+    const match = /^(@[a-z0-9][\w.-]*:)?registry\s*=\s*(\S+)$/i.exec(text);
+    if (!match?.[2] || registryBase(match[2]) !== ours)
+      return `.npmrc has a line other than the preset's own registry (${text.split("=")[0]?.trim().slice(0, 60)})`;
+  }
+  for (const settings of files.pnpmSettings ?? []) {
+    if (typeof settings !== "object" || settings === null) continue;
+    for (const key of Object.keys(settings))
+      if (NETWORK_SETTING.test(key.toLowerCase().replaceAll(/[-_]/g, "")))
+        return `pnpm settings set ${key.slice(0, 60)}`;
   }
   const registry = URL.parse(registryUrl);
-  // The token is keyed by host and path, not scheme, so an http URL for the host would carry it.
-  const downgrade =
-    registry?.protocol === "https:" ? `http://${registry.host.toLowerCase()}` : null;
-  if (downgrade && lockfile?.toLowerCase().includes(downgrade)) return `fetches from ${downgrade}`;
+  if (registry?.protocol !== "https:") return undefined;
+  const plain: Array<unknown> = [...(files.lockfiles ?? [])];
+  while (plain.length > 0) {
+    const value = plain.pop();
+    if (typeof value === "string") {
+      const url = value.startsWith("http:") ? URL.parse(value) : null;
+      if (url && url.host.toLowerCase() === registry.host.toLowerCase())
+        return `lockfile fetches from http://${registry.host}`;
+    } else if (typeof value === "object" && value !== null) plain.push(...Object.values(value));
+  }
   return undefined;
+};
+
+/** A JSON lockfile's contents; npm refuses one that does not parse, so it fetches nothing. */
+export const parseJsonLockfile = (text: string | undefined): unknown => {
+  if (text === undefined) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
 };
 
 /** Gradle's ABI for this host, so an emulator build compiles native code once. */
