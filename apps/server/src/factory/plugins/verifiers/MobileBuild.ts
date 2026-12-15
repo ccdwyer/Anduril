@@ -535,7 +535,8 @@ export const registryTokenExposure = (
   registryUrl: string,
 ) => {
   const ours = registryBase(registryUrl);
-  for (const line of (files.npmrc ?? "").split(/\r?\n/)) {
+  // npm's ini parser ends a line at a bare \r as well.
+  for (const line of (files.npmrc ?? "").split(/[\r\n]+/)) {
     const text = line.trim();
     if (!text || text.startsWith("#") || text.startsWith(";")) continue;
     const match = /^(@[a-z0-9][\w.-]*:)?registry\s*=\s*(\S+)$/i.exec(text);
@@ -558,8 +559,8 @@ export const registryTokenExposure = (
   while (plain.length > 0) {
     const value = plain.pop();
     if (typeof value === "string") {
-      // The URL parser trims and lower-cases the scheme as the package manager's does.
-      const url = /http/i.test(value) ? URL.parse(value) : null;
+      // The URL parser drops tabs and newlines anywhere, trims, and lower-cases the scheme.
+      const url = /http/i.test(value.replaceAll(/[\t\r\n]/g, "")) ? URL.parse(value) : null;
       if (url?.protocol === "http:" && url.host === registry.host)
         return `lockfile fetches from http://${registry.host}`;
     } else if (typeof value === "object" && value !== null) plain.push(...Object.values(value));
