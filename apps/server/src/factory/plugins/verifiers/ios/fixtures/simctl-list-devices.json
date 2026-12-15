@@ -1,0 +1,18 @@
+{
+  "devices": {
+    "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [
+      {
+        "dataPath": "/Users/dev/Library/Developer/CoreSimulator/Devices/11111111-2222-3333-4444-555555555555/data",
+        "dataPathSize": 1926680576,
+        "logPath": "/Users/dev/Library/Logs/CoreSimulator/11111111-2222-3333-4444-555555555555",
+        "udid": "11111111-2222-3333-4444-555555555555",
+        "lastUsedAt": "2026-12-15T21:50:28Z",
+        "isAvailable": true,
+        "logPathSize": 172032,
+        "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro",
+        "state": "Booted",
+        "name": "anduril-laned-ios"
+      }
+    ]
+  }
+}

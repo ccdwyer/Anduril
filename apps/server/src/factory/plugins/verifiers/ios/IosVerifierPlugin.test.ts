@@ -42,6 +42,7 @@ import {
   makeLiveIosAccountProvider,
 } from "./IosAccountProvider.ts";
 import {
+  IosSimulatorDriver,
   makeFakeIosSimulatorDriver,
   makeSimctlIosSimulatorDriver,
   parseAxSnapshotJson,
@@ -175,6 +176,7 @@ it.effect(
         foregroundBundleId: "com.example.expoblank",
         appProcessAlive: true,
         screenshotPng: MINIMAL_PNG_BYTES,
+        inspector: { name: "WebDriverAgent", version: "16.15.3" },
       }),
     });
     const testLayer = IosVerifierPlugin.layer.pipe(
@@ -237,8 +239,13 @@ it.effect(
         readonly binaryKind: string;
         readonly simulatorUdid: string;
         readonly assertionsExecuted: number;
+        readonly inspector: unknown;
       };
       assert.strictEqual(decodedA11y.assertionsExecuted, 2);
+      assert.deepStrictEqual(decodedA11y.inspector, {
+        name: "WebDriverAgent",
+        version: "16.15.3",
+      });
       assert.strictEqual(decodedA11y.binaryKind, "ios_simulator_build");
       assert.strictEqual(decodedA11y.simulatorUdid, "SIM-UDID-TEST-42");
 
@@ -1738,3 +1745,101 @@ it("reads scroll indicators in any language as nothing a person reads (non-Engli
     expectReal(source, `Shows "Cellar list" and does not show "${percent}"`, "pass");
   }
 });
+
+// The real driver against WebDriverAgent trees with no text: the run blocks, it never fails.
+it.effect("blocks a criterion whose screen came back with no text, never failing it", () =>
+  Effect.gen(function* () {
+    const udid = "11111111-2222-3333-4444-555555555555";
+    const sources = [
+      {
+        value: { type: "XCUIElementTypeApplication", children: [{ type: "XCUIElementTypeOther" }] },
+      },
+      { value: "ok" },
+    ];
+    for (const source of sources) {
+      const fakeB2 = makeFakeB2Layer();
+      const driver = makeSimctlIosSimulatorDriver({
+        axBridge: { kind: "wda", wdaUrl: "http://127.0.0.1:8100" },
+        crashSettleMs: 0,
+        launchSettleTimeoutMs: 0,
+        pollMs: 0,
+        scanCrashReports: () => [],
+        execCommand: async (_binary, args) =>
+          args[1] === "list"
+            ? {
+                exitCode: 0,
+                stdout: JSON.stringify({
+                  devices: { "iOS-27-0": [{ udid, name: "iPhone 17 Pro", state: "Booted" }] },
+                }),
+                stderr: "",
+              }
+            : { exitCode: 0, stdout: "", stderr: "" },
+        fetchHttp: async (url) =>
+          url.endsWith("/wda/activeAppInfo")
+            ? {
+                status: 200,
+                body: JSON.stringify({ value: { bundleId: "com.example.expoblank" } }),
+              }
+            : url.endsWith("/screenshot")
+              ? {
+                  status: 200,
+                  body: JSON.stringify({
+                    value: Buffer.from(MINIMAL_PNG_BYTES).toString("base64"),
+                  }),
+                }
+              : { status: 200, body: JSON.stringify(source) },
+      });
+      const testLayer = IosVerifierPlugin.layer.pipe(
+        Layer.provideMerge(fakeB2.layer),
+        Layer.provideMerge(Layer.succeed(IosSimulatorDriver, driver)),
+        Layer.provideMerge(layerFakeIosAccountProvider()),
+        Layer.provideMerge(
+          IosVerifierPlugin.layerFakeIosAppTargetInspector(() => ({
+            headRevision: HEAD_REV,
+            buildId: BUILD_ID,
+            appPath: "/workspace/expo-blank/ios/build/App.app",
+            bundleId: "com.example.expoblank",
+            binaryKind: "ios_simulator_build",
+            appVersion: "1.0.0",
+          })),
+        ),
+      );
+      const observation = yield* Effect.gen(function* () {
+        const verdictPort = yield* VerdictPort;
+        const plugin = yield* IosVerifierPlugin.IosVerifierPlugin;
+        const criterion = makeIosCriterion(
+          "crit:ios:gone",
+          "Banner gone",
+          "The app does not display 'Error'.",
+        );
+        yield* verdictPort.freezeCriteria({
+          requestId: REQUEST_ID,
+          intentRevision: INTENT_REV,
+          criteria: [criterion],
+        });
+        const output = yield* plugin.verify({
+          requestId: REQUEST_ID,
+          runId: RUN_ID,
+          stepId: STEP_ID,
+          attemptId: ATTEMPT_ID,
+          projectId: PROJECT_ID,
+          intentRevision: INTENT_REV,
+          headRevision: HEAD_REV,
+          buildId: BUILD_ID,
+          repoPath: TrimmedNonEmptyString.make("/workspace/expo-blank"),
+          viewers: [OWNER],
+          criteria: [criterion],
+          preset: {
+            ...PUBLIC_EXPO_PRESET,
+            launchUrl: undefined,
+            simulatorUdid: TrimmedNonEmptyString.make(udid),
+          },
+        });
+        return output.observations[0];
+      }).pipe(Effect.provide(testLayer));
+      assert.strictEqual(observation?.verdict, "blocked", observation?.observed);
+      assert.strictEqual(observation?.blockedCause, "driver_unavailable");
+      assert.include(observation?.observed, "nothing on it was judged");
+    }
+  }),
+);
