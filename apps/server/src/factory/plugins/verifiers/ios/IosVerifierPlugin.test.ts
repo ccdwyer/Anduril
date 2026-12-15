@@ -50,6 +50,7 @@ import {
 } from "./IosSimulatorDriver.ts";
 import * as IosVerifierPlugin from "./IosVerifierPlugin.ts";
 import { IOS_VERIFIER_MANIFEST } from "./manifest.ts";
+import { REGISTRY_TOKEN_SECRET } from "../MobileBuild.ts";
 
 const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 
@@ -94,7 +95,7 @@ const makeIosCriterion = (id: string, title: string, expectationText: string): C
 
 it("exposes the B2-6 plugin manifest with local simulator capabilities and zero EAS/publication secrets", () => {
   assert.strictEqual(IOS_VERIFIER_MANIFEST.name, "factory.verifier.ios");
-  assert.strictEqual(IOS_VERIFIER_MANIFEST.version, "1.1.0");
+  assert.strictEqual(IOS_VERIFIER_MANIFEST.version, "1.2.0");
   assert.property(IOS_VERIFIER_MANIFEST.configSchema.properties ?? {}, "sourcePaths");
   assert.property(IOS_VERIFIER_MANIFEST.configSchema.properties ?? {}, "wdaPort");
   assert.strictEqual(IOS_VERIFIER_MANIFEST.kind, "verifier");
@@ -102,7 +103,8 @@ it("exposes the B2-6 plugin manifest with local simulator capabilities and zero 
     [...IOS_VERIFIER_MANIFEST.capabilities],
     ["ios.simulator", "evidence.write"],
   );
-  assert.deepStrictEqual([...IOS_VERIFIER_MANIFEST.secretNames], []);
+  // Only a private registry's read token; never an EAS or publication credential.
+  assert.deepStrictEqual([...IOS_VERIFIER_MANIFEST.secretNames], [REGISTRY_TOKEN_SECRET]);
 });
 
 it("computes deterministic ios-sim-build digest from Info.plist and app binary", () => {

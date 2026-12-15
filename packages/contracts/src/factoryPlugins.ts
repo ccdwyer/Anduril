@@ -85,6 +85,38 @@ export const VerifierLoginConfig = Schema.Union([
 ]);
 export type VerifierLoginConfig = typeof VerifierLoginConfig.Type;
 
+/**
+ * Mobile build fields shared by the iOS and Android presets. A preset names either a
+ * `buildCommand` (one command, or several joined by `&&`, run without a shell) or a built-in
+ * `buildRecipe`.
+ */
+export const MobileBuildRecipeConfig = Schema.Struct({
+  /** `expo`: prebuild when the platform folder is not committed, then pods, then xcodebuild or Gradle. */
+  kind: Schema.Literal("expo"),
+  configuration: Schema.optional(Schema.Literals(["Release", "Debug"])),
+});
+export type MobileBuildRecipeConfig = typeof MobileBuildRecipeConfig.Type;
+
+/** An environment variable name a preset may set for its build. */
+export const BuildEnvName = Schema.String.check(Schema.isPattern(/^[A-Z_][A-Z0-9_]*$/));
+
+/** A private npm registry the restore reads from, with the token bound to the verifier. */
+export const MobilePrivateRegistry = Schema.Struct({
+  url: TrimmedNonEmptyString,
+  /** A package scope served by this registry, such as `@acme`; without one it serves every package. */
+  scope: Schema.optional(TrimmedNonEmptyString),
+});
+export type MobilePrivateRegistry = typeof MobilePrivateRegistry.Type;
+
+const mobileBuildFields = {
+  buildCommand: Schema.optional(TrimmedNonEmptyString),
+  buildRecipe: Schema.optional(MobileBuildRecipeConfig),
+  buildEnv: Schema.optional(Schema.Record(BuildEnvName, Schema.String)),
+  privateRegistry: Schema.optional(MobilePrivateRegistry),
+  /** The whole verification's time limit, build included (default 20 minutes). */
+  verificationBudgetMs: Schema.optional(PositiveInt),
+};
+
 export const WebVerifierPresetConfig = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   presetId: TrimmedNonEmptyString,
@@ -145,7 +177,7 @@ export const IosVerifierPresetConfig = Schema.Struct({
   presetId: TrimmedNonEmptyString,
   platform: Schema.Literal("ios"),
   description: Schema.optional(Schema.String),
-  buildCommand: TrimmedNonEmptyString,
+  ...mobileBuildFields,
   bundleId: TrimmedNonEmptyString,
   appLinkSchemes: Schema.Array(TrimmedNonEmptyString),
   launchUrl: Schema.optional(TrimmedNonEmptyString),
@@ -173,7 +205,7 @@ export const AndroidVerifierPresetConfig = Schema.Struct({
   presetId: TrimmedNonEmptyString,
   platform: Schema.Literal("android"),
   description: Schema.optional(Schema.String),
-  buildCommand: TrimmedNonEmptyString,
+  ...mobileBuildFields,
   packageName: TrimmedNonEmptyString,
   appLinkSchemes: Schema.Array(TrimmedNonEmptyString),
   launchUrl: Schema.optional(TrimmedNonEmptyString),
