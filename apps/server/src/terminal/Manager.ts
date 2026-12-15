@@ -1,4 +1,4 @@
-import { APP_ENV_ADOPTED, appEnvName } from "@t3tools/contracts/appIdentity";
+import { APP_ENV_PREFIX, appEnvName } from "@t3tools/contracts/appIdentity";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto digest is effectful; a sync hash keeps historyPath a plain function.
 import * as NodeCrypto from "node:crypto";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- an aborted executable probe must not wait for the child to exit a stalled mount.
@@ -1925,8 +1925,8 @@ function toSessionKey(threadId: string, terminalId: string): string {
 
 function shouldExcludeTerminalEnvKey(key: string): boolean {
   const normalizedKey = key.toUpperCase();
-  // Without the adoption mark, `anduril` run here drops T3CODE_* a login shell exported.
-  if (normalizedKey.startsWith("T3CODE_") || normalizedKey === APP_ENV_ADOPTED) {
+  // ANDURIL_* holds the server's own config (and the adoption mark), like T3CODE_*.
+  if (normalizedKey.startsWith("T3CODE_") || normalizedKey.startsWith(APP_ENV_PREFIX)) {
     return true;
   }
   if (normalizedKey.startsWith("VITE_")) {
