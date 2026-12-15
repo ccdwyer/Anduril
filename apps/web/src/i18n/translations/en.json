@@ -4521,6 +4521,15 @@
   "2b7d31f27255f001": "timed out",
   "bad631e30269beeb": "cancel with parent",
   "f9ca5fe28e3584e9": "No limits set",
+  "a87093e1a321f6c6": "Some alerts were not delivered",
+  "206b6009cc75e8e6": "Alerts go nowhere",
+  "801cc839d88fbdf0": [
+    "Alerts not delivered in the last 7 days: ",
+    ["_gt_1"],
+    ". Check the delivery history."
+  ],
+  "2d6267c6e65d3390": "Budget breaches and blocked verifications reach no one. Add an active “Failed or over budget” rule without filters and a working destination.",
+  "63a897893f1c2cf6": "Open notification settings",
   "00c00b281e46263d": ["Blocked command escalated at ", ["time"], ". Review it in chat."],
   "b8b88bbf0b793e1a": [
     "Work restarted after a Stop. Escalated at ",
@@ -14087,6 +14096,7 @@
   "9bea86a0b29eceef": "Failed or over budget",
   "b1db077cc27e4b9b": "Run completed",
   "59fbf36040f48dec": "Step entered",
+  "c892faccab6141ec": "Budget cap reached",
   "5fd3e9d8430ef53c": "Queued",
   "f0dbf2f3f1b238a1": "Waiting for dispatch. Saving rules cancels queued events.",
   "d3c941f564b40df8": "Access check unavailable. Factory will recheck the rule owner’s permissions in one minute.",
@@ -14104,7 +14114,7 @@
   "8227e4f46809a2de": "Send workflow notifications",
   "7df20d143cb88f8d": "Add rule",
   "b988b1e3f37ea673": "No usable destinations. Ask the server administrator to check ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON for valid JSON, the project ID, unique aliases and HTTPS URLs, then refresh.",
-  "d51e1089c4c7f644": "Use server-managed aliases only. Notifications share the event, workflow and run IDs. Webhooks also include project and step IDs. Leave filters blank to match all workflows and steps.",
+  "af06a5787f7e715a": "Use server-managed aliases only. Notifications share the event, workflow and run IDs. Webhooks also include project and step IDs. Leave filters blank to match all workflows and steps. Budget breaches and blocked verifications go to every active “Failed or over budget” rule without filters.",
   "037da3e7062cd983": "Unsaved changes · Notifications will be on after saving.",
   "20006e27028fa997": "Unsaved changes · Notifications will be paused after saving.",
   "be07bbebfdc0ce1c": "Notifications enabled",

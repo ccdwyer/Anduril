@@ -1465,7 +1465,9 @@ it("directs a PM to the reviewer and blocks stale owner approvals", async () => 
   const row = screen.container.querySelector("#factory-web-verifier");
   expect(row?.textContent).toContain("Olivia");
   expect(row?.querySelector("a")?.getAttribute("href")).toContain("factory-web-verifier");
-  expect(state.listVerifier).not.toHaveBeenCalled();
+  expect(state.listVerifier).not.toHaveBeenCalledWith(
+    expect.objectContaining({ input: expect.objectContaining({ kind: "verifier" }) }),
+  );
   state.role = "owner";
   state.savedVersion = 8;
   await act(state.change);
@@ -2577,7 +2579,9 @@ it("shows a PM the configured web verifier read-only with who can change it", as
   const row = screen.container.querySelector("#factory-web-verifier");
   expect(row?.textContent).toContain("Only a project owner can change web verification settings.");
   expect(row?.querySelectorAll("button")).toHaveLength(0);
-  expect(state.listVerifier).not.toHaveBeenCalled();
+  expect(state.listVerifier).not.toHaveBeenCalledWith(
+    expect.objectContaining({ input: expect.objectContaining({ kind: "verifier" }) }),
+  );
 });
 
 it("points someone with no owner path to the startup link or, on a desktop host, the desktop app", async () => {

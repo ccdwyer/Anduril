@@ -1,3 +1,4 @@
+import { AlertChannelNotice } from "./AlertChannelNotice";
 import { FactoryIdentity } from "./FactoryIdentity";
 import { FactoryAccessIssue, JoinFactoryLink, ProjectOwnerCheck } from "./FactoryEntry";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -488,6 +489,7 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
                     onOpenChat={openChat}
                   />
                 )}
+                <AlertChannelNotice environmentId={environmentId} projectId={projectId} />
                 <OperationsBoard
                   environmentId={environmentId}
                   projectId={projectId}

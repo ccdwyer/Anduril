@@ -4678,6 +4678,15 @@
   "2b7d31f27255f001": "Zeitüberschreitung",
   "bad631e30269beeb": "mit übergeordnetem Lauf abbrechen",
   "f9ca5fe28e3584e9": "Keine Limits festgelegt",
+  "a87093e1a321f6c6": "Einige Warnungen wurden nicht zugestellt",
+  "206b6009cc75e8e6": "Warnungen erreichen niemanden",
+  "801cc839d88fbdf0": [
+    "Nicht zugestellte Warnungen in den letzten 7 Tagen: ",
+    ["_gt_1"],
+    ". Prüfe den Zustellungsverlauf."
+  ],
+  "2d6267c6e65d3390": "Budgetüberschreitungen und blockierte Verifizierungen erreichen niemanden. Füge eine aktive Regel „Fehlgeschlagen oder über Budget“ ohne Filter und mit einem funktionierenden Ziel hinzu.",
+  "63a897893f1c2cf6": "Benachrichtigungseinstellungen öffnen",
   "00c00b281e46263d": ["Blockierter Befehl eskaliert um ", ["time"], ". Prüfe ihn im Chat."],
   "b8b88bbf0b793e1a": [
     "Die Arbeit wurde nach einem Stopp fortgesetzt. Eskaliert um ",
@@ -14461,6 +14470,7 @@
   "9bea86a0b29eceef": "Fehlgeschlagen oder über Budget",
   "b1db077cc27e4b9b": "Lauf abgeschlossen",
   "59fbf36040f48dec": "Schritt begonnen",
+  "c892faccab6141ec": "Budgetgrenze erreicht",
   "5fd3e9d8430ef53c": "In Warteschlange",
   "f0dbf2f3f1b238a1": "Wartet auf Zuteilung. Das Speichern von Regeln bricht eingereihte Ereignisse ab.",
   "d3c941f564b40df8": "Zugriffsprüfung nicht verfügbar. Factory prüft die Berechtigungen des Regelinhabers in einer Minute erneut.",
@@ -14478,7 +14488,7 @@
   "8227e4f46809a2de": "Workflow-Benachrichtigungen senden",
   "7df20d143cb88f8d": "Regel hinzufügen",
   "b988b1e3f37ea673": "Keine nutzbaren Ziele. Bitte den Serveradministrator, ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON auf gültiges JSON, die Projekt-ID, eindeutige Aliase und HTTPS-URLs zu prüfen, und aktualisiere dann.",
-  "d51e1089c4c7f644": "Verwende nur vom Server verwaltete Aliase. Benachrichtigungen enthalten die Ereignis-, Workflow- und Lauf-IDs. Webhooks enthalten zusätzlich Projekt- und Schritt-IDs. Lass Filter leer, um alle Workflows und Schritte zu erfassen.",
+  "af06a5787f7e715a": "Verwende nur vom Server verwaltete Aliase. Benachrichtigungen enthalten die Ereignis-, Workflow- und Lauf-IDs. Webhooks enthalten zusätzlich Projekt- und Schritt-IDs. Lass Filter leer, um alle Workflows und Schritte zu erfassen. Budgetüberschreitungen und blockierte Verifizierungen gehen an jede aktive Regel „Fehlgeschlagen oder über Budget“ ohne Filter.",
   "037da3e7062cd983": "Ungespeicherte Änderungen · Benachrichtigungen sind nach dem Speichern aktiv.",
   "20006e27028fa997": "Ungespeicherte Änderungen · Benachrichtigungen sind nach dem Speichern pausiert.",
   "be07bbebfdc0ce1c": "Benachrichtigungen aktiviert",
