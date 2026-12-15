@@ -863,13 +863,13 @@ const launchctlAppPids = (output: string, bundleId: string): ReadonlyArray<strin
  * "PID\tStatus\tLabel" rows, one `UIKitApplication:<bundle id>[...]` per launch, with "-" for an
  * old launch with no process. Null when the output is not that table, or when two launches run.
  */
-export const parseLaunchctlAppAlive = (output: string, bundleId: string): boolean | null => {
+const parseLaunchctlAppAlive = (output: string, bundleId: string): boolean | null => {
   const pids = launchctlAppPids(output, bundleId);
   return pids === null || pids.length > 1 ? null : pids.length === 1;
 };
 
 /** The app's process id in `launchctl list` inside the simulator; null unless exactly one runs. */
-export const parseLaunchctlAppPid = (output: string, bundleId: string): number | null => {
+const parseLaunchctlAppPid = (output: string, bundleId: string): number | null => {
   const pids = launchctlAppPids(output, bundleId);
   return pids?.length === 1 ? Number(pids[0]) : null;
 };

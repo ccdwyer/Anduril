@@ -595,7 +595,7 @@ export type WebCriterionEvaluator = (
  * expectations directly from the frozen criterion (never builder notes).
  */
 /** What a passing text check does not cover, stated with every pass so it is not read as covering it. */
-export const WEB_TEXT_CHECK_LIMITS =
+const WEB_TEXT_CHECK_LIMITS =
   "Not covered: words inside images, canvases inside closed shadow roots or drawn with OffscreenCanvas, and layers that @layer rules keep out of hit testing.";
 
 export const evaluateWebCriterionObservation: WebCriterionEvaluator = (criterion, observation) => {

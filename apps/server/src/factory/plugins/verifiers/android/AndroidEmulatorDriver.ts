@@ -364,7 +364,7 @@ export const parseFocusedWindowType = (output: string): string | null => {
 };
 
 /** The component `cmd package resolve-activity --brief` names on its last line, or null. */
-export const parseLauncherActivity = (output: string): string | null => {
+const parseLauncherActivity = (output: string): string | null => {
   const last = output.trim().split(/\r?\n/).at(-1)?.trim() ?? "";
   return /^[\w.]+\/[\w.$]+$/.test(last) ? last : null;
 };
@@ -376,7 +376,7 @@ const AGENT_DEVICE_HELPER = /com\.callstack\.agentdevice\.snapshothelper|Snapsho
  * process, or the long-lived `am instrument … SnapshotInstrumentation` session. While it runs it
  * holds Android's UiAutomation, so any `uiautomator dump` here may be killed.
  */
-export const findDevicePanelHelper = (psOutput: string): string | null =>
+const findDevicePanelHelper = (psOutput: string): string | null =>
   psOutput
     .split("\n")
     .map((line) => line.trim())
@@ -452,14 +452,14 @@ const setupTapTarget = (xml: string, packageName: string, tap: MobileSetupStep["
     : null;
 };
 
-export const devicePanelAttached = (serial: string) =>
+const devicePanelAttached = (serial: string) =>
   `The T3 Device panel (agent-device) is attached to ${serial} and holds Android's screen reader; close the panel or give the verifier its own emulator.`;
 
 /**
  * Reads `uiautomator dump` output. A dump killed by another UiAutomation client still exits 0 and
  * prints "Killed", so success is the XML, never the exit code alone.
  */
-export const readUiAutomatorOutput = (
+const readUiAutomatorOutput = (
   output: string,
 ): { readonly xml: string } | { readonly failure: string } =>
   /<hierarchy[\s>]|<displays[\s>]/.test(output)

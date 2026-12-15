@@ -227,7 +227,7 @@ export const computeAndroidApkBuildIdentity = (
   };
 };
 
-export const UNREADABLE_APK_PACKAGE =
+const UNREADABLE_APK_PACKAGE =
   "The built APK's package could not be read, so which app it installs is unknown and nothing was checked.";
 
 export const layerLiveAndroidApkTargetInspector: Layer.Layer<AndroidApkTargetInspector> =
@@ -651,7 +651,7 @@ const markBase = (mark: AndroidAnnotationMark, criterionId?: string) => {
 };
 
 /** One disposition per review mark, comparing the marked place with the reviewed screenshot. */
-export const evaluateAndroidMarkDispositions = (
+const evaluateAndroidMarkDispositions = (
   marks: ReadonlyArray<AndroidAnnotationMark>,
   observation: AndroidEmulatorObservation,
   criterion: CriterionSpec,
