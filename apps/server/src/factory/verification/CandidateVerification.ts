@@ -36,7 +36,7 @@ const BUILD_FAILURE_CAUSES = new Set<string>([
 ]);
 
 /** A mobile build plus judging: an Android Release build takes about ten minutes. */
-export const DEFAULT_MOBILE_VERIFICATION_BUDGET_MS = 20 * 60_000;
+const DEFAULT_MOBILE_VERIFICATION_BUDGET_MS = 20 * 60_000;
 const MAX_VERIFICATION_BUDGET_MS = 2 * 60 * 60_000;
 // The lease is renewed well inside its TTL, so a slow renewal never lets another worker in.
 const LEASE_RENEW_INTERVAL_MS = MAX_LEASE_TTL_MS / 5;
@@ -54,32 +54,32 @@ const decodeBudgetConfig = Schema.decodeUnknownEffect(
  * How long one verification of the project may take: the longest budget of its enabled mobile
  * presets, or one lease TTL when it has none.
  */
-export const verificationBudgetMs = Effect.fn("CandidateVerification.verificationBudgetMs")(
-  function* (projectId: string) {
-    const sql = yield* SqlClient.SqlClient;
-    const [installed] = yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table'
+const verificationBudgetMs = Effect.fn("CandidateVerification.verificationBudgetMs")(function* (
+  projectId: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [installed] = yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table'
       AND name = 'factory_plugin_project_bindings'`;
-    let budget = MAX_LEASE_TTL_MS - 5000;
-    if (!installed) return budget;
-    const bindings = yield* sql<{ configJson: string }>`
+  let budget = MAX_LEASE_TTL_MS - 5000;
+  if (!installed) return budget;
+  const bindings = yield* sql<{ configJson: string }>`
       SELECT b.config_json AS configJson
       FROM factory_plugin_project_bindings b JOIN factory_plugins p ON p.name = b.plugin_name
       WHERE b.project_id = ${projectId} AND p.kind = 'verifier'
         AND b.enabled = 1 AND b.requires_review = 0`;
-    for (const { configJson } of bindings) {
-      const config = yield* decodeBudgetConfig(configJson).pipe(Effect.orElseSucceed(() => null));
-      if (config?.platform !== "ios" && config?.platform !== "android") continue;
-      const own = config.verificationBudgetMs;
-      budget = Math.max(
-        budget,
-        typeof own === "number" && Number.isInteger(own) && own > 0
-          ? Math.min(own, MAX_VERIFICATION_BUDGET_MS)
-          : DEFAULT_MOBILE_VERIFICATION_BUDGET_MS,
-      );
-    }
-    return budget;
-  },
-);
+  for (const { configJson } of bindings) {
+    const config = yield* decodeBudgetConfig(configJson).pipe(Effect.orElseSucceed(() => null));
+    if (config?.platform !== "ios" && config?.platform !== "android") continue;
+    const own = config.verificationBudgetMs;
+    budget = Math.max(
+      budget,
+      typeof own === "number" && Number.isInteger(own) && own > 0
+        ? Math.min(own, MAX_VERIFICATION_BUDGET_MS)
+        : DEFAULT_MOBILE_VERIFICATION_BUDGET_MS,
+    );
+  }
+  return budget;
+});
 
 export const trackCandidateVerdicts = Effect.fn("CandidateVerification.trackCandidateVerdicts")(
   function* (requestId: FactoryRequestId, runId: FactoryRunId, attemptId: FactoryAttemptId) {

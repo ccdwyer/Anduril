@@ -286,7 +286,7 @@ export const MOBILE_BUILD_CONFIG_PROPERTIES = {
 } as const;
 
 /** The programs a mobile build step may start. Each step is run directly, never by a shell. */
-export const MOBILE_BUILD_BINARIES: ReadonlySet<string> = new Set([
+const MOBILE_BUILD_BINARIES: ReadonlySet<string> = new Set([
   "./gradlew",
   "gradle",
   "xcodebuild",
@@ -572,7 +572,7 @@ export const mobileBuildReuseKey = (input: {
     .digest("hex");
 
 /** A digest of an APK, or of every file, folder and link in an app bundle. */
-export const mobileArtifactDigest = async (path: string): Promise<string> => {
+const mobileArtifactDigest = async (path: string): Promise<string> => {
   const hash = NodeCrypto.createHash("sha256");
   const walk = async (current: string, relative: string): Promise<void> => {
     const stat = await NodeFS.promises.lstat(current);
