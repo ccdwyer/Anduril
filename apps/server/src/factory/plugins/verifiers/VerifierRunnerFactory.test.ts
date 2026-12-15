@@ -2069,6 +2069,98 @@ it.effect("restores the head's locked dependencies before a mobile build", () =>
   }).pipe(Effect.scoped),
 );
 
+// What vite-plus's `env` setup and other installers do: append to every shell profile in HOME.
+const PROFILE_WRITES = [
+  '[ "${ZDOTDIR:-$HOME}" ] || exit 7',
+  'for f in .zshenv .zshrc; do printf "# installer\\n" >> "${ZDOTDIR:-$HOME}/$f"; done',
+  'for f in .bash_profile .profile; do printf "# installer\\n" >> "$HOME/$f"; done',
+  'mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/installer" && touch "${XDG_CONFIG_HOME:-$HOME/.config}/installer/env"',
+];
+
+it.effect("a mobile restore and build never write to the server user's real home", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    const realHome = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "real-home-"));
+    const profiles = [".zshenv", ".zshrc", ".bash_profile", ".profile", ".config/sentinel"];
+    for (const name of profiles) {
+      NodeFS.mkdirSync(NodePath.dirname(NodePath.join(realHome, name)), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(realHome, name), `${name} sentinel\n`);
+    }
+    const snapshotHome = () =>
+      profiles.map((name) => NodeFS.readFileSync(NodePath.join(realHome, name), "utf8"));
+    const before = snapshotHome();
+    const tools = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-tools-"));
+    const seen = NodePath.join(tools, "seen");
+    const record = (step: string) =>
+      `printf '${step} %s|%s|%s\\n' "$HOME" "$ZDOTDIR" "$XDG_CONFIG_HOME" >> "${seen}"`;
+    const repo = mobileRepo({
+      "package.json": '{"name":"fixture"}',
+      "package-lock.json": "{}",
+      "build.sh": ["#!/bin/sh", record("build"), ...PROFILE_WRITES].join("\n"),
+      "build.mjs": `import { execFileSync as runShell } from "node:child_process";\nrunShell("sh", ["build.sh"], { stdio: "inherit" });\n${writeApk}`,
+    });
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        vi.unstubAllEnvs();
+        for (const dir of [repo.dir, tools, realHome])
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+      }),
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(tools, "npm"),
+      ["#!/bin/sh", record("restore"), ...PROFILE_WRITES, "mkdir -p node_modules"].join("\n"),
+      { mode: 0o755 },
+    );
+    const serverEnv: NodeJS.ProcessEnv = {
+      ...(yield* HostProcess.Environment),
+      HOME: realHome,
+      ZDOTDIR: realHome,
+      XDG_CONFIG_HOME: NodePath.join(realHome, ".config"),
+    };
+    vi.stubEnv("PATH", tools + NodePath.delimiter + (serverEnv["PATH"] ?? ""));
+    // Should anything read the server's own environment, it finds only the stand-in home.
+    vi.stubEnv("HOME", realHome);
+    vi.stubEnv("ZDOTDIR", realHome);
+    vi.stubEnv("XDG_CONFIG_HOME", NodePath.join(realHome, ".config"));
+    const built = yield* buildMobileAtHead(
+      makeValidWebInput({
+        headRevision: TrimmedNonEmptyString.make(repo.git("rev-parse", "HEAD")),
+        repoPath: TrimmedNonEmptyString.make(repo.dir),
+        preset: {
+          schemaVersion: 1,
+          presetId: TrimmedNonEmptyString.make("fixture-android"),
+          platform: "android",
+          buildCommand: TrimmedNonEmptyString.make("node build.mjs"),
+          packageName: TrimmedNonEmptyString.make("com.example.mobileapp"),
+          appLinkSchemes: [],
+          accountProvider: { mode: "none" },
+          login: { mode: "none" },
+        },
+      }),
+      "android",
+      "android/app/build/outputs/apk/release/app-release.apk",
+      tools,
+    ).pipe(
+      Effect.provideService(HostProcess.HomeDirectory, realHome),
+      Effect.provideService(HostProcess.Environment, serverEnv),
+    );
+
+    assert.isTrue("freshBuild" in built, "detail" in built ? built.detail : "");
+    assert.deepStrictEqual(snapshotHome(), before);
+    const steps = NodeFS.readFileSync(seen, "utf8").trim().split("\n");
+    assert.deepStrictEqual(
+      steps.map((line) => line.split(" ")[0]),
+      ["restore", "build"],
+    );
+    for (const line of steps) {
+      const [home, zdotdir, xdg] = line.slice(line.indexOf(" ") + 1).split("|");
+      assert.notInclude(home, realHome);
+      assert.strictEqual(zdotdir, home);
+      assert.strictEqual(xdg, NodePath.join(home ?? "", ".config"));
+    }
+  }).pipe(Effect.scoped),
+);
+
 const androidRunInput = (
   repo: { readonly dir: string; readonly head: string },
   command: string,

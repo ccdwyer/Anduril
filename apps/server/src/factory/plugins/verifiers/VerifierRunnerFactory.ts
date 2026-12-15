@@ -930,8 +930,14 @@ const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCom
   };
   const limitMs = step === "restore" ? MOBILE_RESTORE_TIMEOUT_MS : MOBILE_BUILD_TIMEOUT_MS;
   return yield* Effect.callback<MobileStepFailure | null>((resume) => {
+    // Installers write shell profiles and config under these, never the server user's own.
     const env: NodeJS.ProcessEnv = {
       ...buildWebBuildEnv(home),
+      ZDOTDIR: home,
+      XDG_CONFIG_HOME: NodePath.join(home, ".config"),
+      XDG_DATA_HOME: NodePath.join(home, ".local", "share"),
+      XDG_STATE_HOME: NodePath.join(home, ".local", "state"),
+      XDG_CACHE_HOME: NodePath.join(home, ".cache"),
       NODE_ENV: undefined,
       ...added,
     };
