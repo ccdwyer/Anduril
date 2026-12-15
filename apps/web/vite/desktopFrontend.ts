@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { Plugin } from "vite-plus";
 
+import { APP_HOME_DIR_NAME } from "@t3tools/contracts/appIdentity";
 import {
   DESKTOP_FRONTEND_HEADER,
   DESKTOP_FRONTEND_HEARTBEAT_MS,
@@ -46,7 +47,7 @@ function worktreeKey(root: string, directory: string) {
 }
 
 export function desktopFrontendPlugin(
-  keyDirectory = NodePath.join(NodeOS.homedir(), ".t3", "frontend-keys"),
+  keyDirectory = NodePath.join(NodeOS.homedir(), APP_HOME_DIR_NAME, "frontend-keys"),
 ): Plugin {
   return {
     name: "t3code:desktop-frontend",
