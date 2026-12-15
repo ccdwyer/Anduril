@@ -476,6 +476,24 @@ export const ANDROID_DEBUG_BUNDLE_INIT_SCRIPT = `allprojects {
 }
 `;
 
+/**
+ * Appended to a Debug build's `.xcode.env.local`, which Expo's bundle phase sources after it skips
+ * Debug bundling. The JavaScript is built without dev tools, as React Native does for Android.
+ * React Core ships prebuilt with Metro on 8081, so `ip.txt` names the closed port.
+ */
+export const IOS_DEBUG_BUNDLE_ENV = `
+unset SKIP_BUNDLING
+export FORCE_BUNDLING=1
+case " $EXTRA_PACKAGER_ARGS " in
+  *" --dev false "*) ;;
+  *) export EXTRA_PACKAGER_ARGS="$EXTRA_PACKAGER_ARGS --dev false" ;;
+esac
+if [ "$WRAPPER_EXTENSION" = app ] && [ -n "$UNLOCALIZED_RESOURCES_FOLDER_PATH" ]; then
+  mkdir -p "$CONFIGURATION_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+  printf '127.0.0.1:${CLOSED_DEV_SERVER_PORT}' > "$CONFIGURATION_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ip.txt"
+fi
+`;
+
 /** The Expo recipe's commands for one platform, run in the app's folder or its native folder. */
 export const expoRecipeCommands = {
   prebuild: (platform: "ios" | "android") => [
@@ -509,7 +527,6 @@ export const expoRecipeCommands = {
     "-derivedDataPath",
     "build",
     ...(input.packageCache ? ["-packageCachePath", input.packageCache] : []),
-    ...(input.configuration === "Debug" ? [`RCT_METRO_PORT=${CLOSED_DEV_SERVER_PORT}`] : []),
     `ARCHS=${input.arch}`,
     "ONLY_ACTIVE_ARCH=YES",
     "CODE_SIGNING_ALLOWED=NO",
