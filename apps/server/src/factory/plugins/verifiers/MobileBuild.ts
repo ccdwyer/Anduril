@@ -97,6 +97,10 @@ export const makeBuildOutputTail = (maxBytes = BUILD_OUTPUT_TAIL_BYTES) => {
 const SECRET_NAME =
   /token|secret|password|passwd|credential|auth|api_?key|private_?key|cookie|session/i;
 const SECRET_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+    "[redacted]",
+  ],
   [/(authorization\s*[:=]\s*)[^\r\n]+/gi, "$1[redacted]"],
   [/\b(bearer|basic)\s+[A-Za-z0-9._~+/-]{8,}=*/gi, "$1 [redacted]"],
   [
