@@ -313,6 +313,8 @@ export const runSignIn = Effect.fn("MobileSignIn.runSignIn")(function* (
     return failure("the password could not be typed", first);
   // Typing can raise a keyboard that moves or covers the button.
   const filled = yield* device.read();
+  // A keyboard's return key can submit the form as it closes.
+  if (filled !== null && shows(filled, config.signedIn)) return undefined;
   const submit = find(filled, config.submitButton);
   if (submit === undefined)
     return failure(
