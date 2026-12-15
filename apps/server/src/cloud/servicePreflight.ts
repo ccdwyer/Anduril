@@ -2,6 +2,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { APP_CLI_NAME, APP_INSTALL_SH_URL, appEnvName } from "@t3tools/contracts/appIdentity";
 import packageJson from "../../package.json" with { type: "json" };
 import { recordedMigrations } from "../persistence/databaseMigrationHead.ts";
 import { checkMigrationHistory } from "../persistence/Migrations.ts";
@@ -50,10 +51,10 @@ export function runServicePreflight(input: {
       // A stale `t3` earlier on PATH (an old npm/nvm global) makes `t3 service install`
       // reinstall itself and report success, so name the exact install and the path check.
       reason: [
-        `The installed service launcher speaks protocol ${launcherProtocol}, but t3@${version} requires protocol ${SERVICE_LAUNCHER_PROTOCOL}.`,
-        `On the server machine, install this exact CLI: \`curl -fsSL https://t3.codes/install.sh | T3CODE_VERSION=${version} sh\`.`,
-        `Check that \`t3 --version\` prints ${version} and that \`which -a t3\` lists no older t3 (such as an npm or nvm install) first, then run \`~/.local/bin/t3 service install\` (the installer's default path).`,
-        "Updating the desktop app does not update this CLI, and `t3 service update` only repairs the service with whichever CLI runs it.",
+        `The installed service launcher speaks protocol ${launcherProtocol}, but ${APP_CLI_NAME}@${version} requires protocol ${SERVICE_LAUNCHER_PROTOCOL}.`,
+        `On the server machine, install this exact CLI: \`curl -fsSL ${APP_INSTALL_SH_URL} | ${appEnvName("T3CODE_VERSION")}=${version} sh\`.`,
+        `Check that \`${APP_CLI_NAME} --version\` prints ${version} and that \`which -a ${APP_CLI_NAME}\` lists no older ${APP_CLI_NAME} (such as an npm or nvm install) first, then run \`~/.local/bin/${APP_CLI_NAME} service install\` (the installer's default path).`,
+        `Updating the desktop app does not update this CLI, and \`${APP_CLI_NAME} service update\` only repairs the service with whichever CLI runs it.`,
       ].join(" "),
     };
   }
