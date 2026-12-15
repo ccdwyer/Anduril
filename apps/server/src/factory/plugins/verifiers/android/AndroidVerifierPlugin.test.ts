@@ -23,6 +23,8 @@ import {
   type AndroidVerifierPresetConfig,
   type CriterionSpec,
   type IosVerifierPresetConfig,
+  type MobileScreenMarker,
+  type MobileSetupStep,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -42,7 +44,11 @@ import {
   makeFakeAndroidEmulatorDriver,
   type AndroidEmulatorObservation,
 } from "./AndroidEmulatorDriver.ts";
-import { recordedScreenText, type ScreenText } from "../VerifierAssertions.ts";
+import {
+  recordedScreenText,
+  type MobileJudgingContext,
+  type ScreenText,
+} from "../VerifierAssertions.ts";
 import { binaryManifest, testApk, zipArchive } from "./apkFixture.ts";
 import { parseUiAutomatorDump } from "./AndroidUiDump.ts";
 import * as AndroidVerifierPlugin from "./AndroidVerifierPlugin.ts";
@@ -1264,7 +1270,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
           assert.strictEqual(covered.verdict, "blocked", covered.observedSummary);
           assert.include(
             covered.observedSummary,
-            "A dialog or modal window of the app (APPLICATION) has focus",
+            "a dialog or modal window of the app (APPLICATION) with focus",
           );
         }
 
@@ -1282,7 +1288,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
           ),
         );
         assert.strictEqual(raced.verdict, "blocked", raced.observedSummary);
-        assert.include(raced.observedSummary, "(APPLICATION) has focus");
+        assert.include(raced.observedSummary, "(APPLICATION) with focus");
 
         const home = yield* screenOf("api36-home.windows.xml", liveFocus());
         const absent = yield* home(
@@ -1297,6 +1303,177 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
         assert.include(
           absent.observedSummary,
           "Toasts never appear in Android's screen reader output",
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.live("waits for a readiness marker, and taps a preset's setup steps (issues 4, 11)", () =>
+    Effect.gen(function* () {
+      const home = fixture("api36-home.windows.xml");
+      const modal = fixture("api36-modal.windows.xml");
+      const launched = (
+        dumps: ReadonlyArray<string>,
+        setup: {
+          readonly readyMarker?: MobileScreenMarker;
+          readonly setupSteps?: ReadonlyArray<MobileSetupStep>;
+        },
+      ) =>
+        Effect.gen(function* () {
+          // A wide budget: the wait ends on the screen, not the clock, on a busy machine too.
+          const adb = yield* fakeAdb({ "'window'": liveFocus(), uiautomator: dumps }, liveDevice, {
+            settleIntervalMs: 1,
+            settleTimeoutMs: 1_000,
+          });
+          yield* adb.session.launch({ packageName: LIVE, launchUrl: null, ...setup });
+          const observation = yield* adb.session.inspect(liveInspect(homeLabel));
+          return { observation, calls: adb.calls() };
+        });
+
+      // A steady screen without the marker is still starting; the marker's screen ends the wait.
+      const waited = yield* launched([modal, modal, modal, home], {
+        readyMarker: { texts: ["Cellar list"] },
+      });
+      assert.isUndefined(waited.observation.starting);
+      assert.include(waited.observation.visibleTexts, "Cellar list");
+      const never = yield* launched([home], { readyMarker: { ids: ["ready-marker"] } });
+      assert.include(
+        never.observation.starting,
+        'The app was still starting 1 s after launch: its readiness marker id ready-marker never appeared; the app showed: "Cellar list"',
+      );
+
+      // The modal's button is tapped once; then the screen under it shows.
+      const tapped = yield* launched([modal, modal, modal, home], {
+        setupSteps: [{ tap: { text: "Close modal" }, maxTries: 3 }],
+      });
+      assert.strictEqual(tapped.calls.match(/'input' 'tap'/g)?.length, 1, tapped.calls);
+      assert.include(tapped.observation.visibleTexts, "Cellar list");
+      const stubborn = yield* launched([modal], {
+        setupSteps: [{ tap: { text: "Close modal" }, maxTries: 2 }],
+      });
+      assert.strictEqual(stubborn.calls.match(/'input' 'tap'/g)?.length, 2, stubborn.calls);
+      assert.include(
+        stubborn.observation.unsettled,
+        'The setup step that taps "Close modal" still found it after 2 tries.',
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  // The same rules as iOS (docs/factory/e/platforms/mobile-verdicts.md), on real API 36 dumps.
+  it.live(
+    "judges only the screen a criterion names, never text a modal covers (issues 3-5, 11)",
+    () =>
+      Effect.gen(function* () {
+        const judge = (
+          dump: string,
+          window: string,
+          expectation: string,
+          context?: MobileJudgingContext,
+        ) =>
+          Effect.gen(function* () {
+            const { session } = yield* fakeAdb(
+              { "'window'": window, uiautomator: dump },
+              liveDevice,
+              undefined,
+              pixel8Screenshot,
+            );
+            const criterion = makeCriterion(
+              "crit:android:screen",
+              "android",
+              "Screen",
+              expectation,
+            );
+            const observation = yield* session.inspect(liveInspect(criterion));
+            return AndroidVerifierPlugin.evaluateAndroidCriterionObservation(
+              criterion,
+              { ...observation, resumedActivity: `${LIVE}/.MainActivity` },
+              context,
+            );
+          });
+        const expectVerdict = function* (
+          dump: string,
+          window: string,
+          expectation: string,
+          verdict: "pass" | "fail" | "blocked",
+          said?: string,
+          context?: MobileJudgingContext,
+        ) {
+          const result = yield* judge(dump, window, expectation, context);
+          assert.strictEqual(result.verdict, verdict, `${expectation}: ${result.observedSummary}`);
+          if (said !== undefined)
+            assert.include(
+              result.observedSummary,
+              said,
+              `${expectation}: ${result.observedSummary}`,
+            );
+        };
+        const home = fixture("api36-home.windows.xml");
+        const modal = fixture("api36-modal.windows.xml");
+        const screens = {
+          home: { texts: ["Cellar list"] },
+          settings: { ids: ["settings-screen"] },
+        };
+
+        // Issue 3: the screen a criterion names must be the one in front.
+        yield* expectVerdict(
+          home,
+          liveFocus(),
+          'The home screen shows "Cellar list"',
+          "pass",
+          undefined,
+          { screens },
+        );
+        yield* expectVerdict(
+          home,
+          liveFocus(),
+          'The settings screen shows "Cellar list"',
+          "blocked",
+          'The settings screen was not reached; the app showed: "Cellar list", "Wine number 1"',
+          { screens },
+        );
+        yield* expectVerdict(
+          modal,
+          liveFocus("508cdc4"),
+          'The home screen shows "Cellar list"',
+          "blocked",
+          'The home screen was not reached; the app showed: "Modal content"',
+          { screens },
+        );
+        yield* expectVerdict(
+          home,
+          liveFocus(),
+          'Shows "Nonexistent heading"',
+          "fail",
+          'expected text "Nonexistent heading" was not visible. The app showed: "Cellar list", "Wine number 1"',
+        );
+
+        // Issue 5: what a modal window covers is not checked, as on iOS.
+        yield* expectVerdict(
+          modal,
+          liveFocus("508cdc4"),
+          'Shows "Behind the modal"',
+          "blocked",
+          "modal window",
+        );
+        yield* expectVerdict(modal, liveFocus("508cdc4"), 'Shows "Modal content"', "pass");
+
+        // Issue 11: an interstitial in front is named, not judged as the screen under it.
+        yield* expectVerdict(
+          home.replaceAll('text="Cellar list"', 'text="A new version is available"'),
+          liveFocus(),
+          'Shows "Cellar list"',
+          "blocked",
+          'The app showed an update prompt ("A new version is available"',
+        );
+
+        // Issue 4: a screen with no text yet is the app still starting, and says so.
+        yield* expectVerdict(
+          home
+            .replace(/ text="[^"]+"/g, ' text=""')
+            .replace(/ content-desc="[^"]+"/g, ' content-desc=""'),
+          liveFocus(),
+          'Shows "Cellar list"',
+          "blocked",
+          "The app was still starting",
         );
       }).pipe(Effect.scoped),
   );

@@ -1,6 +1,7 @@
 import { TrimmedNonEmptyString, type PluginManifest } from "@t3tools/contracts";
 
 import { BUILD_PATH_PATTERN, RELATIVE_PATH_PATTERN } from "../MobileBuild.ts";
+import { MOBILE_SCREEN_CONFIG_PROPERTIES } from "../VerifierAssertions.ts";
 
 export const ANDROID_VERIFIER_PLUGIN_NAME = TrimmedNonEmptyString.make("factory.verifier.android");
 export const ANDROID_VERIFIER_PLUGIN_VERSION = TrimmedNonEmptyString.make("1.1.0");
@@ -76,6 +77,7 @@ export const ANDROID_VERIFIER_MANIFEST: PluginManifest = {
         },
       },
       timeoutMs: { type: "integer", minimum: 1 },
+      ...MOBILE_SCREEN_CONFIG_PROPERTIES,
     },
   },
 };

@@ -27,7 +27,12 @@ import { makeFakeB2Layer } from "../../../verification/fakes/FakeVerificationPor
 import { ArtifactStorePort } from "../../../evidence/artifacts/ArtifactStorePort.ts";
 import { VerdictPort } from "../../../evidence/verdicts/VerdictPort.ts";
 import { B2_TEMPLATE_REFS } from "../../../verification/templates/b2Templates.ts";
-import { evaluateReviewNote, recordedScreenText, type ScreenText } from "../VerifierAssertions.ts";
+import {
+  evaluateReviewNote,
+  recordedScreenText,
+  type MobileJudgingContext,
+  type ScreenText,
+} from "../VerifierAssertions.ts";
 import { MINIMAL_PNG_BYTES } from "../web/WebBrowserDriver.ts";
 import {
   IosAccountProvider,
@@ -567,14 +572,13 @@ it.effect(
           "fail",
           role,
         );
-        assert.strictEqual(
-          IosVerifierPlugin.evaluateIosCriterionObservation(appName, {
-            ...blank,
-            accessibilityTree: [root, window, { ...ready, label: "Checkout" }],
-          }).verdict,
-          "pass",
-          role,
-        );
+        // Nothing but the app's name is the launch screen, whatever the criterion asks (issue 4).
+        const splash = IosVerifierPlugin.evaluateIosCriterionObservation(appName, {
+          ...blank,
+          accessibilityTree: [root, window, { ...ready, label: "Checkout" }],
+        });
+        assert.strictEqual(splash.verdict, "blocked", role);
+        assert.include(splash.observedSummary, 'still starting: the screen showed only "Checkout"');
       }
 
       // S1-05: Negative criterion on empty observation & criterion without quoted tokens yield blocked.
@@ -1538,7 +1542,6 @@ it("judges real screens: list rows, covered text, web views and modals (E5, F2, 
         foregroundBundleId: "dev.example.livefixture",
         appProcessAlive: true,
         ...(parsed.unreadSurface ? { unreadSurface: parsed.unreadSurface } : {}),
-        ...(parsed.unreadAbsence ? { unreadAbsence: parsed.unreadAbsence } : {}),
       },
     );
   };
@@ -1598,4 +1601,138 @@ it("judges real screens: list rows, covered text, web views and modals (E5, F2, 
     "blocked",
     "alert",
   );
+});
+
+const judgeRealTree = (
+  source: string,
+  expectation: string,
+  context?: MobileJudgingContext,
+  extra: Partial<IosSimulatorObservation> = {},
+) => {
+  const parsed = parseWdaSourceTree(source);
+  return IosVerifierPlugin.evaluateIosCriterionObservation(
+    makeIosCriterion("crit:ios:real", "real", expectation),
+    {
+      simulatorUdid: "SIM-1",
+      bundleId: "dev.example.livefixture",
+      launchUrl: null,
+      activeScreen: parsed.activeScreen,
+      visibleTexts: parsed.visibleTexts,
+      accessibilityTree: parsed.accessibilityTree,
+      crashReports: [],
+      consoleErrors: [],
+      layoutIssues: [],
+      screenshotPng: MINIMAL_PNG_BYTES,
+      foregroundBundleId: "dev.example.livefixture",
+      appProcessAlive: true,
+      ...(parsed.unreadSurface ? { unreadSurface: parsed.unreadSurface } : {}),
+      ...extra,
+    },
+    context,
+  );
+};
+const realSource = (screen: string) =>
+  NodeFS.readFileSync(
+    NodePath.join(import.meta.dirname, "fixtures", `wda-${screen}.source.json`),
+    "utf8",
+  );
+const expectReal = (
+  source: string,
+  expectation: string,
+  verdict: "pass" | "fail" | "blocked",
+  said?: string,
+  context?: MobileJudgingContext,
+) => {
+  const result = judgeRealTree(source, expectation, context);
+  assert.strictEqual(result.verdict, verdict, `${expectation}: ${result.observedSummary}`);
+  if (said !== undefined)
+    assert.include(result.observedSummary, said, `${expectation}: ${result.observedSummary}`);
+  return result;
+};
+
+it("judges only the screen a criterion names, and names what was on screen (issue 3)", () => {
+  const home = realSource("home");
+  const screens = { home: { texts: ["Cellar list"] }, settings: { ids: ["settings-screen"] } };
+  expectReal(home, 'The home screen shows "Cellar list"', "pass", undefined, { screens });
+  // The marker is not on screen: whatever the text, this is not the screen the criterion means.
+  expectReal(
+    realSource("form"),
+    'The home screen shows "Cellar list"',
+    "blocked",
+    'The home screen was not reached; the app showed: "Add a bottle", "Bottle name"',
+    { screens },
+  );
+  expectReal(
+    home,
+    'The settings screen shows "Cellar list"',
+    "blocked",
+    'The settings screen was not reached; the app showed: "Cellar list"',
+    { screens },
+  );
+  // With no marker for it, a named screen is confirmed only by the expected text itself.
+  expectReal(home, 'The home screen shows "Cellar list"', "pass");
+  expectReal(
+    realSource("form"),
+    'The home screen shows "Cellar list"',
+    "blocked",
+    'The home screen could not be confirmed, and "Cellar list" was not visible',
+  );
+  // A criterion that names no screen fails as before, and says what it judged.
+  expectReal(
+    home,
+    'Shows "Nonexistent heading"',
+    "fail",
+    'expected text "Nonexistent heading" was not visible. The app showed: "Cellar list", "Wine number 1"',
+  );
+});
+
+it("never fails text that a full-screen modal or alert covers (issue 5)", () => {
+  expectReal(realSource("modal"), 'Shows "Behind the modal"', "blocked", "modal");
+  expectReal(realSource("overlay"), 'Shows "Under the overlay"', "blocked", "not checked");
+  expectReal(realSource("inapp-alert"), 'Shows "Status: idle"', "blocked", "alert");
+  // What the modal itself shows is still judged.
+  expectReal(realSource("modal"), 'Shows "Modal content"', "pass");
+  expectReal(realSource("modal"), 'Shows "Modal content" and does not show "Close modal"', "fail");
+});
+
+it("names an interstitial on top instead of failing the screen under it (issue 11)", () => {
+  const gate = realSource("home").replaceAll('"Cellar list"', '"A new version is available"');
+  expectReal(
+    gate,
+    'Shows "Cellar list"',
+    "blocked",
+    'The app showed an update prompt ("A new version is available"',
+  );
+});
+
+it("does not judge the launch splash screen, and says why (issue 4)", () => {
+  const splash = realSource("splash");
+  expectReal(splash, 'Shows "Cellar list"', "blocked", "The app was still starting");
+  // The driver gave up waiting: the screen it last read is not judged, however it looks.
+  const late = judgeRealTree(realSource("home"), 'Shows "Cellar list"', undefined, {
+    starting:
+      'The app was still starting 10 s after launch: the screen showed only "Live Fixture".',
+  });
+  assert.strictEqual(late.verdict, "blocked");
+  assert.include(late.observedSummary, "The app was still starting 10 s after launch");
+  const unsupported = judgeRealTree(realSource("home"), "Cellar list is visible");
+  assert.strictEqual(unsupported.verdict, "blocked");
+  assert.include(unsupported.observedSummary, "is not a criterion the iOS verifier can check");
+  assert.notInclude(unsupported.observedSummary, "screen content are required");
+});
+
+it("reads scroll indicators in any language as nothing a person reads (non-English simulator)", () => {
+  for (const [vertical, horizontal, percent] of [
+    ["Barre de défilement verticale, 3 pages", "Barre de défilement horizontale, 1 page", "0 %"],
+    ["Vertikale Bildlaufleiste, 3 Seiten", "Horizontale Bildlaufleiste, 1 Seite", "0 %"],
+    ["垂直スクロールバー、3ページ", "水平スクロールバー、1ページ", "0%"],
+  ] as const) {
+    const source = realSource("home")
+      .replaceAll("Vertical scroll bar, 3 pages", vertical)
+      .replaceAll("Horizontal scroll bar, 1 page", horizontal)
+      .replaceAll('"0%"', JSON.stringify(percent));
+    expectReal(source, 'Shows "Wine number 3"', "pass", undefined);
+    expectReal(source, `Shows "Cellar list" and does not show "${vertical}"`, "pass");
+    expectReal(source, `Shows "Cellar list" and does not show "${percent}"`, "pass");
+  }
 });
