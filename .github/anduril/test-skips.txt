@@ -56,6 +56,9 @@ web | React Compiler coverage > compiles apps/web/src/factory/workspace/WebVerif
 web | adds the backend from a pairing link after the user confirms its host | Anduril, to fix: test sends a t3code://pair link, Anduril reads anduril://pair
 web | does not spend the pairing token when the user declines | Anduril, to fix: test sends a t3code://pair link, Anduril reads anduril://pair
 
+# Flaky on the ubuntu runners: failed 2 of 4 runs, each time with the same positions.
+web | keeps a held side popup in place when its trigger moves as the pointer enters the popup | upstream: the side popup sometimes opens at x 129 instead of beside its trigger at x 312; upstream's tooltip and test, unchanged by Anduril
+
 # Anduril renamed T3CODE_* settings to ANDURIL_* and the t3 CLI to anduril; these upstream
 # tests still expect the old names.
 server | cli config resolution > resolves each signal's endpoint through T3CODE_OTLP_*_URL, an OTEL endpoint, the bootstrap envelope, and persisted Settings, in that order | Anduril, to fix: test expects otlpTracesVariable T3CODE_OTLP_TRACES_URL, Anduril reports ANDURIL_OTLP_TRACES_URL
