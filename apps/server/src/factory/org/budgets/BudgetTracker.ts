@@ -25,6 +25,7 @@ import {
   type RecordBudgetUsageResult,
   type SetBudgetCapInput,
 } from "./BudgetEnforcementPort.ts";
+import { raiseOperatorAlertLogged } from "../../notifications/OperatorAlerts.ts";
 import { RunOutcomeLedger } from "./RunOutcomeLedger.ts";
 
 const isBudgetError = Schema.is(BudgetEnforcementPortError);
@@ -90,11 +91,34 @@ export interface BudgetTrackerOptions {
   /** Optional clock override for deterministic tests. */
   readonly now?: () => number;
   /**
-   * Optional callback invoked whenever a cap transitions to exceeded so Wave 2 can emit a
-   * PM-visible `wait_opened`/action naming the exact cap breached (`budget_cap_reached`).
+   * Invoked whenever a cap transitions to exceeded. Defaults to alerting the operator; tests
+   * pass their own.
    */
   readonly onBudgetBreached?: (notification: BudgetBreachNotification) => Effect.Effect<void>;
 }
+
+const breachLimit = (notification: BudgetBreachNotification) => {
+  const { cap, spentTurns, spentDurationMs, spentCostUsd } = notification.usage;
+  switch (notification.breachReason) {
+    case "max_turns":
+      return `${spentTurns} of ${cap.maxTurns} turns`;
+    case "max_duration_ms":
+      return `${Math.round(spentDurationMs / 60_000)} of ${Math.round((cap.maxDurationMs ?? 0) / 60_000)} minutes`;
+    case "max_cost_usd":
+      return `$${spentCostUsd.toFixed(2)} of $${cap.maxCostUsd.toFixed(2)}`;
+  }
+};
+
+/** The production hook: a breach goes to the operator through workflow notifications. */
+const alertOperatorOfBreach = (notification: BudgetBreachNotification) =>
+  raiseOperatorAlertLogged({
+    projectId: notification.projectId,
+    kind: "budget_breached",
+    subject: `${notification.scopeKind} ${notification.scopeId}`,
+    reason: `Budget cap reached (${breachLimit(notification)}). Work in this ${notification.scopeKind} is held until someone raises the cap.`,
+    requestId: notification.requestId,
+    runId: null,
+  });
 
 const mapBudgetStoreError =
   (operation: string) =>
@@ -293,11 +317,23 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
     )
   `;
 
-  const notifyBreachIfHooked = Effect.fn("BudgetTracker.notifyBreachIfHooked")(function* (
+  const notifyBreach = Effect.fn("BudgetTracker.notifyBreach")(function* (
     notification: BudgetBreachNotification,
   ) {
-    if (options.onBudgetBreached === undefined) return;
-    yield* options.onBudgetBreached(notification).pipe(Effect.ignore);
+    const hook =
+      options.onBudgetBreached ??
+      ((breach: BudgetBreachNotification) =>
+        alertOperatorOfBreach(breach).pipe(Effect.provideService(SqlClient.SqlClient, sql)));
+    yield* hook(notification).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError("Budget breach notification failed", {
+          projectId: notification.projectId,
+          scopeKind: notification.scopeKind,
+          scopeId: notification.scopeId,
+          cause,
+        }),
+      ),
+    );
   });
 
   const resolveBudgetProject = Effect.fn("BudgetTracker.resolveBudgetProject")(function* (
@@ -644,7 +680,7 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
       .pipe(Effect.mapError(mapBudgetStoreError("Set budget cap")));
 
     if (newlyBreached !== null) {
-      yield* notifyBreachIfHooked(newlyBreached);
+      yield* notifyBreach(newlyBreached);
     }
 
     return view;
@@ -897,7 +933,7 @@ const make = Effect.fn("BudgetTracker.make")(function* (options: BudgetTrackerOp
       .pipe(Effect.mapError(mapBudgetStoreError("Record budget usage")));
 
     for (const notification of notifications) {
-      yield* notifyBreachIfHooked(notification);
+      yield* notifyBreach(notification);
     }
 
     return result;
