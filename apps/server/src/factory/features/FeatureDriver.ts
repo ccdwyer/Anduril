@@ -19,7 +19,7 @@ export const driveFeatures = (scheduler: Pick<FeatureScheduler["Service"], "reco
     Effect.asVoid,
   );
 
-/** Not wired into startup yet: it needs the live proof port, which waits on the Proof lane. */
+/** Not mounted: nothing plans a feature in production yet, so there is nothing to drive. */
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Config.withDefault(false));
