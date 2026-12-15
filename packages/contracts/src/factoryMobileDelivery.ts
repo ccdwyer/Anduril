@@ -88,7 +88,7 @@ export class FactoryMobileDeliveryError extends Schema.TaggedError<FactoryMobile
 ) {}
 
 /** The app variants' URL schemes (apps/mobile app.config.ts). */
-export const FACTORY_DELIVERY_LINK_SCHEMES = APP_URL_SCHEMES;
+const FACTORY_DELIVERY_LINK_SCHEMES = APP_URL_SCHEMES;
 export type FactoryDeliveryLinkScheme = (typeof FACTORY_DELIVERY_LINK_SCHEMES)[number];
 
 /**

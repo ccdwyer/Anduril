@@ -206,12 +206,6 @@
     },
     "packages/contracts": {
       "includeEntryExports": true,
-      "ignoreIssues": {
-        // Gate and delivery constants exported for the clients that enforce them next.
-        "src/factoryProjectRole.ts": ["exports"], // RELEASE_GATE_MIN_ROLE, CHAT_RELEASE_NODE_ID, CHAT_RELEASE_GATE_ID
-        "src/factoryRoles.ts": ["exports"], // CHAT_RELEASE_GATE_ID, CHAT_RELEASE_NODE_ID, RELEASE_GATE_MIN_ROLE
-        "src/factoryMobileDelivery.ts": ["exports"], // FACTORY_DELIVERY_LINK_SCHEMES
-      },
     },
     "packages/shared": {
       "includeEntryExports": true,
