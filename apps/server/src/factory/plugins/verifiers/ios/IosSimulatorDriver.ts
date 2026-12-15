@@ -968,7 +968,7 @@ const shownIds = (tree: ReadonlyArray<IosAccessibilityNode>) =>
   tree.flatMap((node) => (node.visible && !node.underLayer && node.testId ? [node.testId] : []));
 
 /** Why a screen read is not yet the app's started screen, or undefined once it is. */
-export const notStarted = (body: string, marker: MobileScreenMarker | undefined) => {
+const notStarted = (body: string, marker: MobileScreenMarker | undefined) => {
   const parsed = parseWdaSourceTree(body);
   const launchScreen = launchScreenOnly(parsed.accessibilityTree);
   if (launchScreen !== undefined) return launchScreen;
@@ -986,7 +986,7 @@ export const notStarted = (body: string, marker: MobileScreenMarker | undefined)
 };
 
 /** The centre of the first element a setup step taps, in points, or null when none is on screen. */
-export const setupTapTarget = (body: string, tap: MobileSetupStep["tap"]) => {
+const setupTapTarget = (body: string, tap: MobileSetupStep["tap"]) => {
   const node = parseWdaSourceTree(body).accessibilityTree.find(
     (candidate) =>
       candidate.visible &&
