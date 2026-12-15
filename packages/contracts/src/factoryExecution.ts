@@ -4,7 +4,7 @@ import { ProjectId } from "./baseSchemas.ts";
 import {
   CriterionPlatform,
   CriterionSpec,
-  SuiteAccounting,
+  RunAcceptance,
   VerdictRecord,
 } from "./factoryEvidence.ts";
 import { FactoryIntentRevision, FactoryRequestId, FactoryRunId } from "./factory.ts";
@@ -550,7 +550,8 @@ export const FactoryVerifyHeadRun = Schema.Struct({
   detail: Schema.NullOr(Schema.String),
   criteria: Schema.Array(CriterionSpec),
   verdicts: Schema.Array(VerdictRecord),
-  accounting: Schema.NullOr(SuiteAccounting),
+  /** Whether the verdicts accept this head, with their counts; null until any are judged. */
+  acceptance: Schema.NullOr(RunAcceptance),
   /** Criteria outside the supported grammar, which the verifiers will report as blocked. */
   warnings: Schema.Array(Schema.String),
 });

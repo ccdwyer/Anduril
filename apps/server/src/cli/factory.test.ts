@@ -85,7 +85,7 @@ const makeRun = (status: FactoryVerifyHeadRun["status"]) => ({
             valid: true,
           },
         ],
-  accounting: null,
+  acceptance: null,
   warnings: status === "running" ? ['Line 3 is outside the criteria grammar: "Looks nice"'] : [],
 });
 
