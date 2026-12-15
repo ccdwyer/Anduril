@@ -29,6 +29,7 @@ import { isCurrentCandidate } from "./CandidateRerun.ts";
 import { verifyNextCandidate } from "./CandidateVerification.ts";
 import { makeFakeVerdictPort } from "./fakes/FakeVerificationPorts.ts";
 import { FactoryVerificationPipeline } from "./VerificationRuntime.ts";
+import { SCENARIOS } from "../../../scripts/mobile-live-check/scenarios.ts";
 import { parseCriteriaText, readVerifyHead, startVerifyHead } from "./VerifyHead.ts";
 
 const git = (cwd: string, ...args: string[]) =>
@@ -203,6 +204,15 @@ it("reads one criterion per line, with platform tags and comments", () => {
   ]);
   assert.strictEqual(parsed.warnings.length, 1);
   assert.match(parsed.warnings[0]!, /Banner is visible.*blocked/);
+});
+
+it("warns about a mobile live-check criterion only when the device verifiers can only block it", () => {
+  for (const scenario of SCENARIOS)
+    for (const check of scenario.checks) {
+      const warned = parseCriteriaText(`[ios] ${check.criterion}`).warnings.length > 0;
+      if (warned) assert.deepStrictEqual(check.expected, ["blocked"], check.criterion);
+      if (check.criterion.startsWith('Shows "')) assert.isFalse(warned, check.criterion);
+    }
 });
 
 it.effect("verifies a branch through the candidate job loop, as an external head", () =>
