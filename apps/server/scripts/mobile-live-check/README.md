@@ -1,0 +1,46 @@
+# Mobile live check
+
+`node apps/server/scripts/mobile-live-check.ts` runs the production mobile verifier (`makeProductionVerifierRunners`, with no injected drivers or inspectors) against a real iOS simulator and a real Android emulator, and prints each verdict next to the verdict a correct verifier gives. Run it on purpose, on a Mac with the mobile toolchains. It is never part of the test suite or CI.
+
+It works only with devices it creates. It names them `anduril-live-check-<platform>-<random>`, never drives any other device, and deletes them when it ends: on success, on failure, and on Ctrl-C. Pass `--keep-devices` to keep them for inspection; it prints the commands that delete them.
+
+## Run
+
+```sh
+node apps/server/scripts/mobile-live-check.ts --platform android
+node apps/server/scripts/mobile-live-check.ts --platform ios --wda ~/src/WebDriverAgent
+node apps/server/scripts/mobile-live-check.ts --platform both --wda ~/src/WebDriverAgent --scenario home
+node apps/server/scripts/mobile-live-check.ts --help
+```
+
+Needs:
+
+- Android: the SDK (`ANDROID_HOME`, or the standard folder), `cmdline-tools/latest`, the emulator, and one installed system image for this CPU. The newest image is used unless `--android-image` names one.
+- iOS: Xcode, an iOS simulator runtime, CocoaPods, and a checkout of [WebDriverAgent](https://github.com/appium/WebDriverAgent). The script builds it for the new simulator and starts it on a free port.
+- Node, npm and network access: the fixture installs its locked packages and `expo prebuild` generates its native projects.
+
+## What it does
+
+1. Copies [fixture/](fixture) to a temporary folder, installs its packages, generates `ios/` and `android/` with `expo prebuild`, and commits the result as a git repository with two heads: `main`, and `renamed`, where the home heading says "Bottle list" instead of "Cellar list".
+2. Creates each device: an AVD from the installed image, booted headless on a free port and checked to be that AVD; or a simulator on the newest iOS runtime, booted, with WebDriverAgent on a free port.
+3. For each scenario in [scenarios.ts](scenarios.ts), checks out its head and calls the runner, which builds the fixture at that head exactly as the factory does, installs it, opens it at the scenario's link, and judges each criterion.
+4. Prints a table of expected and actual verdicts, then the observed text of every wrong one, and removes everything it created.
+
+Output goes to `artifacts/mobile-live-check/<time>/` (or `--out`): `table.txt`, `results.json`, one JSON per scenario with the run input and the runner's full output, `run.log`, and the emulator and WebDriverAgent logs. Builds keep their Gradle, CocoaPods, npm and Node downloads in `--tool-cache` (a folder in the system temp directory by default), so a second run does not download them again. The exit code is 0 when every verdict is as expected, 1 when any is not, 2 when the run stopped early, and 130 after Ctrl-C (which still deletes the devices). On an M-series Mac, an Android run takes about 10 minutes with a warm cache.
+
+## Scenarios
+
+Each scenario is one verifier run at one head and one screen. Each of its checks states the verdict a correct verifier gives on a real device, and why; where only "never pass" can be promised, it lists every acceptable verdict. Add a screen to [fixture/App.tsx](fixture/App.tsx) (it opens at `livefixture://<screen>`) and a scenario that names it.
+
+| Scenario              | Screen                      | What it proves                                                                  |
+| --------------------- | --------------------------- | ------------------------------------------------------------------------------- |
+| `home`                | home                        | Visible text passes, missing or forbidden text fails, unchecked phrasing blocks |
+| `home-without-link`   | launched with no link       | The app can be launched and read without a deep link                            |
+| `renamed-heading`     | home, at the `renamed` head | The build really is the head under test                                         |
+| `media`               | video and WebViews          | Web text is read (iOS) or reported as not checked (Android), never passed       |
+| `transparent-overlay` | RN `Modal`, transparent     | Text under a dimmed overlay is never reported as not shown                      |
+| `opaque-modal`        | RN `Modal`, opaque          | Text covered by a full-screen modal is not visible                              |
+
+## The fixture
+
+An Expo SDK 58 / React Native 0.88 app, `dev.anduril.livefixture`, with its locked `package-lock.json`. Its native projects are not committed; `expo prebuild` makes them for each run. Its build commands, [build-android.mjs](fixture/build-android.mjs) and [build-ios.mjs](fixture/build-ios.mjs), set no environment of their own: the verifier's build supplies the locale, the Android SDK and the tool cache. The folder is excluded from the server typecheck, lint, format and knip, because it builds with its own dependencies.

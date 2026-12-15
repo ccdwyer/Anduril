@@ -1,0 +1,5 @@
+# The live check copies this folder elsewhere and generates the native projects there.
+node_modules/
+.expo/
+/ios
+/android

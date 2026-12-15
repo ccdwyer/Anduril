@@ -1,0 +1,212 @@
+import { useEffect, useState } from "react";
+import {
+  Alert,
+  FlatList,
+  Linking,
+  Modal,
+  Platform,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  ToastAndroid,
+  View,
+} from "react-native";
+import { StatusBar } from "expo-status-bar";
+import * as Location from "expo-location";
+import { WebView } from "react-native-webview";
+import { useVideoPlayer, VideoView } from "expo-video";
+
+type Screen = "home" | "form" | "modal" | "overlay" | "media" | "actions";
+const SCREENS: Screen[] = ["home", "form", "modal", "overlay", "media", "actions"];
+
+// livefixture://<screen> opens that screen directly.
+const screenOf = (url: string | null | undefined): Screen | null => {
+  if (!url) return null;
+  const name = url.replace(/^livefixture:\/\//, "").split(/[/?#]/)[0];
+  return (SCREENS as string[]).includes(name) ? (name as Screen) : null;
+};
+
+const ITEMS = Array.from({ length: 40 }, (_, i) => `Wine number ${i + 1}`);
+
+function Home() {
+  return (
+    <View style={styles.fill}>
+      <Text style={styles.h1}>Cellar list</Text>
+      <FlatList
+        data={ITEMS}
+        keyExtractor={(item) => item}
+        renderItem={({ item }) => <Text style={styles.row}>{item}</Text>}
+      />
+    </View>
+  );
+}
+
+function Form() {
+  const [name, setName] = useState("");
+  const [notes, setNotes] = useState("");
+  const [gift, setGift] = useState(false);
+  return (
+    <ScrollView contentContainerStyle={styles.pad}>
+      <Text style={styles.h1}>Add a bottle</Text>
+      <Text>Bottle name</Text>
+      <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Name" />
+      <Text>Tasting notes</Text>
+      <TextInput style={styles.input} value={notes} onChangeText={setNotes} placeholder="Notes" multiline />
+      <View style={styles.inline}>
+        <Text>Gift</Text>
+        <Switch value={gift} onValueChange={setGift} />
+      </View>
+      <Pressable style={styles.button} onPress={() => Alert.alert("Saved", `Saved ${name || "bottle"}`)}>
+        <Text style={styles.buttonText}>Save bottle</Text>
+      </Pressable>
+    </ScrollView>
+  );
+}
+
+function ModalScreen({ transparent }: { transparent: boolean }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <View style={styles.fill}>
+      <Text style={styles.h1}>{transparent ? "Under the overlay" : "Behind the modal"}</Text>
+      <Text style={styles.row}>This text sits under the {transparent ? "overlay" : "modal"}.</Text>
+      <Pressable style={styles.button} onPress={() => setOpen(true)}>
+        <Text style={styles.buttonText}>Open again</Text>
+      </Pressable>
+      <Modal visible={open} transparent={transparent} animationType="none" onRequestClose={() => setOpen(false)}>
+        {transparent ? (
+          // A full-screen wrapper with no content of its own, and a small card in it.
+          <View style={styles.scrim}>
+            <View style={styles.card}>
+              <Text>Overlay card</Text>
+              <Pressable onPress={() => setOpen(false)}>
+                <Text style={styles.link}>Close overlay</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          <SafeAreaView style={styles.fill}>
+            <Text style={styles.h1}>Modal content</Text>
+            <Pressable onPress={() => setOpen(false)}>
+              <Text style={styles.link}>Close modal</Text>
+            </Pressable>
+          </SafeAreaView>
+        )}
+      </Modal>
+    </View>
+  );
+}
+
+function Media() {
+  const player = useVideoPlayer(require("./assets/clip.mp4"), (p) => {
+    p.loop = true;
+    p.muted = true;
+    p.play();
+  });
+  return (
+    <ScrollView contentContainerStyle={styles.pad}>
+      <Text style={styles.h1}>Media</Text>
+      <VideoView player={player} style={{ width: 320, height: 240 }} nativeControls={false} />
+      <WebView
+        style={{ width: 320, height: 160 }}
+        originWhitelist={["*"]}
+        source={{ html: "<html><body><h1>WebView heading</h1><p>WebView paragraph</p></body></html>" }}
+      />
+      <WebView style={{ width: 320, height: 80 }} originWhitelist={["*"]} source={{ html: "<html><body></body></html>" }} />
+    </ScrollView>
+  );
+}
+
+function Actions() {
+  const [status, setStatus] = useState("idle");
+  return (
+    <ScrollView contentContainerStyle={styles.pad}>
+      <Text style={styles.h1}>Actions</Text>
+      <Text>Status: {status}</Text>
+      <Pressable style={styles.button} onPress={() => Alert.alert("Fixture alert", "This is an in-app alert.")}>
+        <Text style={styles.buttonText}>Show alert</Text>
+      </Pressable>
+      <Pressable
+        style={styles.button}
+        onPress={async () => {
+          const result = await Location.requestForegroundPermissionsAsync();
+          setStatus(`location ${result.status}`);
+        }}
+      >
+        <Text style={styles.buttonText}>Ask for location</Text>
+      </Pressable>
+      {Platform.OS === "android" ? (
+        <Pressable style={styles.button} onPress={() => ToastAndroid.show("Fixture toast", ToastAndroid.LONG)}>
+          <Text style={styles.buttonText}>Show toast</Text>
+        </Pressable>
+      ) : null}
+      <Pressable
+        style={styles.button}
+        onPress={() => {
+          // A busy loop on the JS thread; native input still dispatches.
+          const end = Date.now() + 15000;
+          while (Date.now() < end) {}
+          setStatus("busy loop done");
+        }}
+      >
+        <Text style={styles.buttonText}>Block JS 15s</Text>
+      </Pressable>
+    </ScrollView>
+  );
+}
+
+export default function App() {
+  const [screen, setScreen] = useState<Screen>("home");
+  useEffect(() => {
+    Linking.getInitialURL().then((url) => {
+      const s = screenOf(url);
+      if (s) setScreen(s);
+    });
+    const sub = Linking.addEventListener("url", ({ url }) => {
+      const s = screenOf(url);
+      if (s) setScreen(s);
+    });
+    return () => sub.remove();
+  }, []);
+  return (
+    <SafeAreaView style={styles.fill}>
+      <StatusBar style="auto" />
+      <View style={styles.fill}>
+        {screen === "home" && <Home />}
+        {screen === "form" && <Form />}
+        {screen === "modal" && <ModalScreen transparent={false} />}
+        {screen === "overlay" && <ModalScreen transparent />}
+        {screen === "media" && <Media />}
+        {screen === "actions" && <Actions />}
+      </View>
+      <View style={styles.tabs}>
+        {SCREENS.map((s) => (
+          <Pressable key={s} onPress={() => setScreen(s)} style={styles.tab} accessibilityRole="tab">
+            <Text style={[styles.tabText, s === screen && styles.tabActive]}>{s}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1, backgroundColor: "#fff" },
+  pad: { padding: 16, gap: 12 },
+  h1: { fontSize: 24, fontWeight: "700", padding: 16 },
+  row: { fontSize: 16, paddingHorizontal: 16, paddingVertical: 10 },
+  input: { borderWidth: 1, borderColor: "#999", padding: 8, borderRadius: 6 },
+  inline: { flexDirection: "row", alignItems: "center", gap: 12 },
+  button: { backgroundColor: "#7a1f3d", padding: 12, borderRadius: 8, marginHorizontal: 16 },
+  buttonText: { color: "#fff", textAlign: "center" },
+  link: { color: "#7a1f3d", padding: 16, fontSize: 16 },
+  scrim: { flex: 1, backgroundColor: "rgba(0,0,0,0.3)", justifyContent: "center", alignItems: "center" },
+  card: { backgroundColor: "#fff", padding: 16, borderRadius: 8 },
+  tabs: { flexDirection: "row", borderTopWidth: 1, borderColor: "#ddd" },
+  tab: { flex: 1, paddingVertical: 12 },
+  tabText: { textAlign: "center", fontSize: 12 },
+  tabActive: { fontWeight: "700" },
+});
