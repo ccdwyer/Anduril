@@ -1,3 +1,9 @@
+import {
+  APP_DEV_REVERSE_DNS,
+  APP_DEV_URL_SCHEME,
+  APP_REVERSE_DNS,
+  APP_URL_SCHEME,
+} from "../../../packages/contracts/src/appIdentity.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
@@ -15,9 +21,9 @@ const devBundleIdSuffix = NodePath.basename(repoRoot)
   .replaceAll(/[^a-z0-9]+/g, "");
 const APP_DISPLAY_NAME = isDevelopment ? "Anduril (Dev)" : "Anduril (Beta)";
 const APP_BUNDLE_ID = isDevelopment
-  ? `com.t3tools.t3code.dev.${devBundleIdSuffix || "local"}`
-  : "com.t3tools.t3code";
-const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
+  ? `${APP_DEV_REVERSE_DNS}.${devBundleIdSuffix || "local"}`
+  : APP_REVERSE_DNS;
+const APP_PROTOCOL_SCHEMES = isDevelopment ? [APP_DEV_URL_SCHEME] : [APP_URL_SCHEME];
 const LAUNCHER_VERSION = 20;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,

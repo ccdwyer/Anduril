@@ -1,3 +1,4 @@
+import { APP_RELEASE_REPOSITORY } from "@t3tools/contracts/appIdentity";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
@@ -20,7 +21,7 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopState from "./DesktopState.ts";
 
-const RELEASES_URL = "https://github.com/pingdotgg/t3code/releases";
+const RELEASES_URL = `https://github.com/${APP_RELEASE_REPOSITORY}/releases`;
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.
 const ACTION_ORIGIN = "https://startup-recovery.invalid";
 

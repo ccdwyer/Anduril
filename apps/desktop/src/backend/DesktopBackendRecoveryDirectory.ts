@@ -1,9 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Main and the standalone recovery worker share these ownership checks.
+import { APP_SLUG } from "@t3tools/contracts/appIdentity";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 
-const RECOVERY_DIRECTORY_NAME = "t3code-backend-recovery";
+const RECOVERY_DIRECTORY_NAME = `${APP_SLUG}-backend-recovery`;
 
 export function ownsPrivateFile(info: { readonly uid: number; readonly mode: number }): boolean {
   return info.uid === NodeProcess.getuid?.() && (info.mode & 0o077) === 0;
