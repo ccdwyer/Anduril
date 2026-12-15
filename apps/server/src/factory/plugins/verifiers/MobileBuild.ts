@@ -373,9 +373,25 @@ const record = (value: unknown): Readonly<Record<string, unknown>> =>
 export const parsePnpmWorkspace = (text: string | undefined): unknown => {
   if (text === undefined) return undefined;
   try {
-    return parseYaml(text) as unknown;
+    return parseYaml(text, { merge: true }) as unknown;
   } catch {
     return undefined;
+  }
+};
+
+/** Stands for a file that exists but does not parse, which the registry check cannot clear. */
+export const UNREADABLE = Symbol("unreadable");
+
+/** A lockfile or settings file's contents, or UNREADABLE when it exists but does not parse. */
+export const parsePackageFile = (text: string | undefined, format: "json" | "yaml"): unknown => {
+  if (text === undefined) return undefined;
+  const body = text.replace(/^\uFEFF/, "");
+  try {
+    return format === "json"
+      ? (JSON.parse(body) as unknown)
+      : (parseYaml(body, { merge: true }) as unknown);
+  } catch {
+    return UNREADABLE;
   }
 };
 
@@ -526,10 +542,14 @@ export const registryTokenExposure = (
     if (!match?.[2] || registryBase(match[2]) !== ours)
       return `.npmrc has a line other than the preset's own registry (${text.split("=")[0]?.trim().slice(0, 60)})`;
   }
+  const unreadable = [...(files.pnpmSettings ?? []), ...(files.lockfiles ?? [])].includes(
+    UNREADABLE,
+  );
+  if (unreadable) return "lockfile or pnpm settings do not parse, so they cannot be checked";
   for (const settings of files.pnpmSettings ?? []) {
     if (typeof settings !== "object" || settings === null) continue;
     for (const key of Object.keys(settings))
-      if (NETWORK_SETTING.test(key.toLowerCase().replaceAll(/[-_]/g, "")))
+      if (key === "<<" || NETWORK_SETTING.test(key.toLowerCase().replaceAll(/[-_]/g, "")))
         return `pnpm settings set ${key.slice(0, 60)}`;
   }
   const registry = URL.parse(registryUrl);
@@ -538,22 +558,13 @@ export const registryTokenExposure = (
   while (plain.length > 0) {
     const value = plain.pop();
     if (typeof value === "string") {
-      const url = value.startsWith("http:") ? URL.parse(value) : null;
-      if (url && url.host.toLowerCase() === registry.host.toLowerCase())
+      // The URL parser trims and lower-cases the scheme as the package manager's does.
+      const url = /http/i.test(value) ? URL.parse(value) : null;
+      if (url?.protocol === "http:" && url.host === registry.host)
         return `lockfile fetches from http://${registry.host}`;
     } else if (typeof value === "object" && value !== null) plain.push(...Object.values(value));
   }
   return undefined;
-};
-
-/** A JSON lockfile's contents; npm refuses one that does not parse, so it fetches nothing. */
-export const parseJsonLockfile = (text: string | undefined): unknown => {
-  if (text === undefined) return undefined;
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return undefined;
-  }
 };
 
 /** Gradle's ABI for this host, so an emulator build compiles native code once. */
