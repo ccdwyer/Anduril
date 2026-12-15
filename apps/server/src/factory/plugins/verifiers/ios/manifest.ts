@@ -79,6 +79,7 @@ export const IOS_VERIFIER_MANIFEST: PluginManifest = {
         },
       },
       timeoutMs: { type: "integer", minimum: 1 },
+      bootTimeoutMs: { type: "integer", minimum: 1, maximum: 1_800_000 },
       ...MOBILE_SCREEN_CONFIG_PROPERTIES,
     },
   },
