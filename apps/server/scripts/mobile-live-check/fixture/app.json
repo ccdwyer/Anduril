@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "Live Fixture",
+    "slug": "livefixture",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "livefixture",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "dev.anduril.livefixture",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "The fixture asks for location to show a permission prompt."
+      }
+    },
+    "android": {
+      "package": "dev.anduril.livefixture",
+      "predictiveBackGestureEnabled": false,
+      "permissions": ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"]
+    },
+    "plugins": ["expo-video"]
+  }
+}
