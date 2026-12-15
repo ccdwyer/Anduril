@@ -1,4 +1,4 @@
-import { APP_ENV_PREFIX, appEnvName } from "@t3tools/contracts/appIdentity";
+import { APP_CLI_NAME, APP_ENV_PREFIX, appEnvName } from "@t3tools/contracts/appIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -505,11 +505,14 @@ export const upCommand = Command.make("up", {
     "Set up remote access and the Anduril background service. Access flags skip the question, and routes not named keep their settings. Without a terminal, a needed restart runs without asking and stops running agent turns.",
   ),
   Command.withExamples([
-    { command: "t3 up", description: "Choose remote access." },
-    { command: "t3 up --connect", description: "Turn on Anduril Connect. Keep other settings." },
-    { command: "t3 up --lan", description: "Allow LAN access with pairing codes." },
-    { command: "t3 up --no-lan", description: "Stop LAN access." },
-    { command: "t3 up --yes", description: "Take the defaults with no questions." },
+    { command: `${APP_CLI_NAME} up`, description: "Choose remote access." },
+    {
+      command: `${APP_CLI_NAME} up --connect`,
+      description: "Turn on Anduril Connect. Keep other settings.",
+    },
+    { command: `${APP_CLI_NAME} up --lan`, description: "Allow LAN access with pairing codes." },
+    { command: `${APP_CLI_NAME} up --no-lan`, description: "Stop LAN access." },
+    { command: `${APP_CLI_NAME} up --yes`, description: "Take the defaults with no questions." },
     { command: "t3 status --json", description: "Read the settings from a script." },
   ]),
   Command.withHandler((flags) => runCloudCommand(flags, setUp(flags), { quietLogs: true })),
@@ -521,7 +524,7 @@ export const connectCommand = Command.make("connect", {
   ...hostRequestFlags,
 }).pipe(
   Command.withDescription(
-    "Set up Anduril Connect for this machine. Same as `t3 up --connect`. With --for, ask a signed-in device to add it instead of signing in here.",
+    `Set up Anduril Connect for this machine. Same as \`${APP_CLI_NAME} up --connect\`. With --for, ask a signed-in device to add it instead of signing in here.`,
   ),
   Command.withExamples([
     { command: "t3 connect", description: "Sign in here and turn on Anduril Connect." },

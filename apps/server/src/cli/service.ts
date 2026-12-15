@@ -1,3 +1,4 @@
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import * as NodeUtil from "node:util";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -258,7 +259,7 @@ const serviceReconcileFlags = {
 
 const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pipe(
   Command.withDescription(
-    "Install Anduril as a background service for this user. `t3 up` also chooses how your other devices reach it.",
+    `Install Anduril as a background service for this user. \`${APP_CLI_NAME} up\` also chooses how your other devices reach it.`,
   ),
   Command.withHandler((flags) =>
     runServiceCommand(
@@ -286,7 +287,7 @@ const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pip
 );
 
 const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
-  Command.withDescription("Deprecated. Run `t3 update` to move to a newer release."),
+  Command.withDescription(`Deprecated. Run \`${APP_CLI_NAME} update\` to move to a newer release.`),
   Command.unlisted,
   Command.withHandler((flags) =>
     runServiceCommand(
@@ -310,7 +311,7 @@ const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
 
 const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe(
   Command.withDescription(
-    "Restart the background service. Picks up a version installed by `t3 update` that was not restarted at the time.",
+    `Restart the background service. Picks up a version installed by \`${APP_CLI_NAME} update\` that was not restarted at the time.`,
   ),
   Command.withHandler((flags) =>
     runServiceCommand(
@@ -329,7 +330,7 @@ const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe
               : status.otherBaseDir !== undefined
                 ? `The Anduril service serves ${status.otherBaseDir}, so it was not restarted. Pass \`${BootService.formatBootServiceBaseDirOption(status.otherBaseDir)}\` to restart it.`
                 : status.installed
-                  ? `A Anduril service definition was found, but its T3 home could not be determined, so it was not restarted. Check ${status.unitPath}.`
+                  ? `An Anduril service definition was found, but its T3 home could not be determined, so it was not restarted. Check ${status.unitPath}.`
                   : "Anduril service is not installed.",
         );
       }),

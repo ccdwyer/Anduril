@@ -1,3 +1,4 @@
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -109,7 +110,7 @@ const { autoBootstrapProjectFromCwd: _, ...serveCommandFlags } = sharedServerCom
 export const serveCommand = Command.make("serve", serveCommandFlags).pipe(
   Command.withShortDescription("Run Anduril in this terminal, with no browser."),
   Command.withDescription(
-    "Run Anduril in this terminal without opening a browser, and print pairing details. The background service runs this too, without printing them: pair with `t3 pair`. To set up access from your other devices, run `t3 up`.",
+    `Run Anduril in this terminal without opening a browser, and print pairing details. The background service runs this too, without printing them: pair with \`${APP_CLI_NAME} pair\`. To set up access from your other devices, run \`${APP_CLI_NAME} up\`.`,
   ),
   Command.withHandler((flags) =>
     runServerCommand(
