@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalConsole:off globalTimers:off globalFetch:off globalRandom:off - A manual host-side check that creates and drives real devices.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-console, effecttsgo/global-timers, effecttsgo/global-fetch -- A manual host-side check that creates and drives real devices.
 /**
  * Runs the production mobile verifier against devices this script creates, and prints what it
  * said against what a correct verifier says. Run by hand; never part of tests or CI.

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Pin committed Git objects with bounded, non-shell reads.
+// oxlint-disable effecttsgo/node-builtin-import -- Pin committed Git objects with bounded, non-shell reads.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";

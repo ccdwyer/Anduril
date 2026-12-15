@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Generates unique proposal IDs.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Generates unique proposal IDs.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -392,11 +392,7 @@ const make = Effect.gen(function* () {
       ORDER BY created_at_ms ASC, proposal_id ASC
     `.pipe(Effect.mapError(mapProposalStoreError("List improvement proposals", projectId)));
 
-    const proposals: Array<ImprovementProposal> = [];
-    for (const row of rows) {
-      proposals.push(yield* rowToProposal(row));
-    }
-    return proposals;
+    return yield* Effect.forEach(rows, (row) => rowToProposal(row));
   });
 
   return ProposalStorePort.of({

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic Expo iOS simulator .app fixture buildId digests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic Expo iOS simulator .app fixture buildId digests.
 import * as NodeCrypto from "node:crypto";
 
 import { TrimmedNonEmptyString } from "@t3tools/contracts";

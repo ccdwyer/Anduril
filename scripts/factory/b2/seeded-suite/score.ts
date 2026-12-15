@@ -1,6 +1,6 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Verifies SHA-256 commitments in sealed-labels.manifest.json.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Verifies SHA-256 commitments in sealed-labels.manifest.json.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Reads sealed-labels.manifest.json for offline R13 scoring.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Reads sealed-labels.manifest.json for offline R13 scoring.
 import * as NodeFS from "node:fs";
 
 import * as Effect from "effect/Effect";

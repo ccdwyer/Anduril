@@ -1,6 +1,6 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Runs an independent live loopback HTTP tripwire server outside the sandbox.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Runs an independent live loopback HTTP tripwire server outside the sandbox.
 import * as NodeHttp from "node:http";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves direct CLI execution path without hardcoding local filesystem paths.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves direct CLI execution path without hardcoding local filesystem paths.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
@@ -249,7 +249,7 @@ export const runDryRunTripwireHarness = async (
     const sandboxTripwireHitCount = totalHits;
 
     // Phase 2: Negative control outside the sandbox proving the tripwire server is genuinely live
-    // @effect-diagnostics-next-line globalFetch:off -- Negative control exercises real fetch() outside sandbox.
+    // oxlint-disable-next-line effecttsgo/global-fetch -- Negative control exercises real fetch() outside sandbox.
     const controlRes = await fetch(tripwireUrl, {
       method: "POST",
       headers: { "content-type": "application/json" },

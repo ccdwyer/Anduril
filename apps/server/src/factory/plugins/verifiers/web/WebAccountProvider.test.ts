@@ -1,7 +1,7 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Temporary repo fixtures for containment tests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Temporary repo fixtures for containment tests.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Temporary repo fixtures for containment tests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Temporary repo fixtures for containment tests.
 import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";

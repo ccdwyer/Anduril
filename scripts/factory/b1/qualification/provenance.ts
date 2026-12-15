@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - host-side driver code, as driver.ts.
+// oxlint-disable effecttsgo/node-builtin-import -- host-side driver code, as driver.ts.
 import * as NodeChildProcess from "node:child_process";
 
 import type { DriverVersion } from "./races.ts";

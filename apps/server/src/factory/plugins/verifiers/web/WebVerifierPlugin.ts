@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads git HEAD, computes SHA-256 digests, and serves immutable candidate build directories on loopback.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads git HEAD, computes SHA-256 digests, and serves immutable candidate build directories on loopback.
 import * as NodeOS from "node:os";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Runs optional Windows session/Chromium diagnostics via PowerShell/process queries on win32 hosts.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Runs optional Windows session/Chromium diagnostics via PowerShell/process queries on win32 hosts.
 import * as NodeChildProcess from "node:child_process";
 
 import {

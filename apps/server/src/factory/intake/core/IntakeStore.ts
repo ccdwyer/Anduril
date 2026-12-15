@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Random UUID generation for work items, outbox rows, and webhook receipts.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Random UUID generation for work items, outbox rows, and webhook receipts.
 import * as NodeCrypto from "node:crypto";
 
 import {

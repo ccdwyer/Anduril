@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - A host-side report helper; plain Node keeps it small.
+// oxlint-disable effecttsgo/node-builtin-import -- A host-side report helper; plain Node keeps it small.
 /**
  * Q2 condition 3: the 0.8 threshold on 40 labelled messages, with the confusion matrix. Synthetic,
  * for a made-up note-taking app; ordinary `steer` Sends, since `scope_change` skips the classifier.

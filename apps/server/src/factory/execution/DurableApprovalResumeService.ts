@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for deterministic wakeup claimer identifiers.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic wakeup claimer identifiers.
 import * as NodeCrypto from "node:crypto";
 
 import { FactoryIntakeError, FactoryRunId } from "@t3tools/contracts";

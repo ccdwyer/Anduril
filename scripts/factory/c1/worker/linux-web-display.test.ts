@@ -1,9 +1,9 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Runs bash script in an isolated temp directory for S2-26 verification.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Runs bash script in an isolated temp directory for S2-26 verification.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Verifies Xauthority file permissions and teardown cleanup.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Verifies Xauthority file permissions and teardown cleanup.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves paths inside temporary test directory.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves paths inside temporary test directory.
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";

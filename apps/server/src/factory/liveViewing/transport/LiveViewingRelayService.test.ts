@@ -1,6 +1,6 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 test digests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 test digests.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Isolated loopback test receiver.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Isolated loopback test receiver.
 import * as NodeHttp from "node:http";
 
 import { assert, describe, it } from "@effect/vitest";

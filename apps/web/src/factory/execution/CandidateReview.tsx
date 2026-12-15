@@ -17,7 +17,7 @@ import {
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useContext, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -83,6 +83,7 @@ export function CandidateReview({
   proofRefreshing,
 }: CandidateReviewProps) {
   const gt = useGT();
+  const m = useMessages();
   // Verification reports some blocks as bare reason codes; the owner reads why and what to do.
   const recordMissing = gt`The record of this build is missing or no longer matches its request, so it cannot be verified. Rebuild from the current request, then verify again.`;
   const noWorker = gt`No worker was free to verify this build. Verify again when a worker is available.`;
@@ -546,7 +547,7 @@ export function CandidateReview({
         setRerunError({
           candidateId: candidate.candidateId,
           message: AsyncResult.isFailure(response)
-            ? formatEnvironmentQueryError(response.cause)
+            ? formatEnvironmentQueryError(response.cause, m)
             : gt`Action failed`,
         });
     } catch (error) {
@@ -575,7 +576,7 @@ export function CandidateReview({
         setResult({
           ...lastPr,
           error: AsyncResult.isFailure(response)
-            ? formatEnvironmentQueryError(response.cause)
+            ? formatEnvironmentQueryError(response.cause, m)
             : gt`Action failed`,
         });
       }
@@ -689,7 +690,7 @@ export function CandidateReview({
               ? gt`The branch required ${{ required: refusal.required }} approvals when this pull request opened, and its review rules can no longer be read. Restore the rule or Factory’s access to it on GitHub, then retry delivery.`
               : gt`The branch required ${{ required: refusal.required }} approvals when this pull request opened and now requires ${{ live: refusal.live }}. Restore the review rule on GitHub, then retry delivery.`
             : response._tag === "Failure"
-              ? formatEnvironmentQueryError(response.cause)
+              ? formatEnvironmentQueryError(response.cause, m)
               : gt`Action failed`,
           !refusal && isExecutionError(failure) && failure.reason === "execution_failed",
         );

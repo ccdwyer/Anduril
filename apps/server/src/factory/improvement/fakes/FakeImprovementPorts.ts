@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 digests for fake manifests and sanitization checks.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 digests for fake manifests and sanitization checks.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -177,12 +177,14 @@ export const makeFakeMemoryPorts = (): FakeMemoryBundle => {
   };
 
   const decisionRetrieval = DecisionRetrievalPort.of({
-    indexDecision: Effect.fn("FakeDecisionRetrieval.indexDecision")(function* (record) {
-      decisions.set(record.decisionId, record);
-      indexTokens(record);
-      queryCache.clear();
-      return record;
-    }),
+    indexDecision: Effect.fn("FakeDecisionRetrieval.indexDecision")((record) =>
+      Effect.sync(() => {
+        decisions.set(record.decisionId, record);
+        indexTokens(record);
+        queryCache.clear();
+        return record;
+      }),
+    ),
 
     setProjectEnabled: Effect.fn("FakeDecisionRetrieval.setProjectEnabled")(
       function* (projectId, enabled) {
@@ -224,94 +226,97 @@ export const makeFakeMemoryPorts = (): FakeMemoryBundle => {
       return updated;
     }),
 
-    getDecision: Effect.fn("FakeDecisionRetrieval.getDecision")(function* (projectId, decisionId) {
-      const item = decisions.get(decisionId);
-      if (item === undefined || item.projectId !== projectId) {
-        return Option.none();
-      }
-      return Option.some(item);
-    }),
-
-    retrieveForContext: Effect.fn("FakeDecisionRetrieval.retrieveForContext")(function* (
-      input: RetrieveDecisionContextInput,
-    ) {
-      const enabled = projectEnabled.get(input.projectId) ?? true;
-      if (!enabled) {
-        return {
-          projectId: input.projectId,
-          currentDecisions: [],
-          conflicts: [],
-          retrievalEnabled: false,
-        } satisfies DecisionRetrievalResult;
-      }
-
-      const allowRestricted = canReadRestrictedMemory(input.actorRoles);
-      const queryTokens =
-        input.query !== undefined && input.query.trim().length > 0
-          ? tokenizeForFts(input.query)
-          : [];
-      const scopeFilter =
-        input.scopeKeys !== undefined && input.scopeKeys.length > 0
-          ? new Set(input.scopeKeys)
-          : undefined;
-
-      const matched: Array<ScopedDecisionItem> = [];
-      for (const item of decisions.values()) {
-        // Strict single-project boundary (never cross-project, even under prompt injection queries).
-        if (item.projectId !== input.projectId) continue;
-        // Superseded decisions are NEVER returned as current.
-        if (item.state !== "current" || item.supersededBy !== null) continue;
-        // Restricted decisions require authorized role.
-        if (item.protectionLevel === "project_restricted" && !allowRestricted) continue;
-        if (scopeFilter !== undefined && !item.scopeKeys.some((key) => scopeFilter.has(key))) {
-          continue;
+    getDecision: Effect.fn("FakeDecisionRetrieval.getDecision")((projectId, decisionId) =>
+      Effect.sync(() => {
+        const item = decisions.get(decisionId);
+        if (item === undefined || item.projectId !== projectId) {
+          return Option.none();
         }
-        if (queryTokens.length > 0) {
-          const itemTokens = ftsIndex.get(item.decisionId);
-          if (itemTokens === undefined || !queryTokens.some((tok) => itemTokens.has(tok))) {
-            continue;
+        return Option.some(item);
+      }),
+    ),
+
+    retrieveForContext: Effect.fn("FakeDecisionRetrieval.retrieveForContext")(
+      (input: RetrieveDecisionContextInput) =>
+        Effect.sync(() => {
+          const enabled = projectEnabled.get(input.projectId) ?? true;
+          if (!enabled) {
+            return {
+              projectId: input.projectId,
+              currentDecisions: [],
+              conflicts: [],
+              retrievalEnabled: false,
+            } satisfies DecisionRetrievalResult;
           }
-        }
-        matched.push(item);
-      }
 
-      matched.sort(
-        (a, b) => a.decidedAtMs - b.decidedAtMs || a.decisionId.localeCompare(b.decisionId),
-      );
-      const limited = input.limit !== undefined ? matched.slice(0, input.limit) : matched;
+          const allowRestricted = canReadRestrictedMemory(input.actorRoles);
+          const queryTokens =
+            input.query !== undefined && input.query.trim().length > 0
+              ? tokenizeForFts(input.query)
+              : [];
+          const scopeFilter =
+            input.scopeKeys !== undefined && input.scopeKeys.length > 0
+              ? new Set(input.scopeKeys)
+              : undefined;
 
-      const byConflictGroup = new Map<string, Array<ScopedDecisionItem>>();
-      for (const item of limited) {
-        if (item.conflictGroupKey !== null) {
-          const group = byConflictGroup.get(item.conflictGroupKey) ?? [];
-          group.push(item);
-          byConflictGroup.set(item.conflictGroupKey, group);
-        }
-      }
+          const matched: Array<ScopedDecisionItem> = [];
+          for (const item of decisions.values()) {
+            // Strict single-project boundary (never cross-project, even under prompt injection queries).
+            if (item.projectId !== input.projectId) continue;
+            // Superseded decisions are NEVER returned as current.
+            if (item.state !== "current" || item.supersededBy !== null) continue;
+            // Restricted decisions require authorized role.
+            if (item.protectionLevel === "project_restricted" && !allowRestricted) continue;
+            if (scopeFilter !== undefined && !item.scopeKeys.some((key) => scopeFilter.has(key))) {
+              continue;
+            }
+            if (queryTokens.length > 0) {
+              const itemTokens = ftsIndex.get(item.decisionId);
+              if (itemTokens === undefined || !queryTokens.some((tok) => itemTokens.has(tok))) {
+                continue;
+              }
+            }
+            matched.push(item);
+          }
 
-      const conflicts: Array<DecisionConflictPair> = [];
-      for (const [groupKey, competingDecisions] of byConflictGroup.entries()) {
-        if (competingDecisions.length >= 2) {
-          const scopeUnion = [
-            ...new Set(competingDecisions.flatMap((decision) => decision.scopeKeys)),
-          ].toSorted();
-          conflicts.push({
-            conflictGroupKey: TrimmedNonEmptyString.make(groupKey),
-            scopeSummary: scopeUnion.join(", "),
-            competingDecisions,
-          });
-        }
-      }
+          matched.sort(
+            (a, b) => a.decidedAtMs - b.decidedAtMs || a.decisionId.localeCompare(b.decisionId),
+          );
+          const limited = input.limit !== undefined ? matched.slice(0, input.limit) : matched;
 
-      const result: DecisionRetrievalResult = {
-        projectId: input.projectId,
-        currentDecisions: limited,
-        conflicts,
-        retrievalEnabled: true,
-      };
-      queryCache.set(`${input.projectId}:${input.actorId}:${input.query ?? ""}`, result);
-      return result;
-    }),
+          const byConflictGroup = new Map<string, Array<ScopedDecisionItem>>();
+          for (const item of limited) {
+            if (item.conflictGroupKey !== null) {
+              const group = byConflictGroup.get(item.conflictGroupKey) ?? [];
+              group.push(item);
+              byConflictGroup.set(item.conflictGroupKey, group);
+            }
+          }
+
+          const conflicts: Array<DecisionConflictPair> = [];
+          for (const [groupKey, competingDecisions] of byConflictGroup.entries()) {
+            if (competingDecisions.length >= 2) {
+              const scopeUnion = [
+                ...new Set(competingDecisions.flatMap((decision) => decision.scopeKeys)),
+              ].toSorted();
+              conflicts.push({
+                conflictGroupKey: TrimmedNonEmptyString.make(groupKey),
+                scopeSummary: scopeUnion.join(", "),
+                competingDecisions,
+              });
+            }
+          }
+
+          const result: DecisionRetrievalResult = {
+            projectId: input.projectId,
+            currentDecisions: limited,
+            conflicts,
+            retrievalEnabled: true,
+          };
+          queryCache.set(`${input.projectId}:${input.actorId}:${input.query ?? ""}`, result);
+          return result;
+        }),
+    ),
   });
 
   const deletionSubscriber = MemoryDeletionSubscriberPort.of({
@@ -347,41 +352,42 @@ export const makeFakeMemoryPorts = (): FakeMemoryBundle => {
       };
     }),
 
-    purgeArtifact: Effect.fn("FakeMemoryDeletionSubscriber.purgeArtifact")(function* (
-      input: MemoryPurgeArtifactInput,
-    ) {
-      const linked = artifactLinks.get(input.artifactId);
-      let purgedCount = 0;
-      if (linked !== undefined) {
-        const linkedIds = Array.from(linked);
-        for (const decisionId of linkedIds) {
-          const item = decisions.get(decisionId);
-          if (
-            item !== undefined &&
-            input.projectId !== null &&
-            item.projectId !== input.projectId
-          ) {
-            continue;
+    purgeArtifact: Effect.fn("FakeMemoryDeletionSubscriber.purgeArtifact")(
+      (input: MemoryPurgeArtifactInput) =>
+        Effect.sync(() => {
+          const linked = artifactLinks.get(input.artifactId);
+          let purgedCount = 0;
+          if (linked !== undefined) {
+            const linkedIds = Array.from(linked);
+            for (const decisionId of linkedIds) {
+              const item = decisions.get(decisionId);
+              if (
+                item !== undefined &&
+                input.projectId !== null &&
+                item.projectId !== input.projectId
+              ) {
+                continue;
+              }
+              purgedCount += removeDecisionInternal(decisionId);
+            }
+            artifactLinks.delete(input.artifactId);
           }
-          purgedCount += removeDecisionInternal(decisionId);
-        }
-        artifactLinks.delete(input.artifactId);
-      }
-      purgeLog.push({
-        kind: "artifact",
-        targetId: input.artifactId,
-        projectId: input.projectId,
-        actorId: input.actorId,
-        reason: input.reason,
-        purgedCount,
-        purgedAtMs: input.deletedAtMs,
-      });
-      return {
-        purged: purgedCount > 0,
-        purgedCount,
-        purgedAtMs: input.deletedAtMs,
-      };
-    }),
+          purgeLog.push({
+            kind: "artifact",
+            targetId: input.artifactId,
+            projectId: input.projectId,
+            actorId: input.actorId,
+            reason: input.reason,
+            purgedCount,
+            purgedAtMs: input.deletedAtMs,
+          });
+          return {
+            purged: purgedCount > 0,
+            purgedCount,
+            purgedAtMs: input.deletedAtMs,
+          };
+        }),
+    ),
   });
 
   return {
@@ -475,62 +481,64 @@ export const makeFakeFPorts = (): FakeFPortsBundle => {
     `${projectId}::${targetKind}::${targetRef}`;
 
   const failureMining = FailureMiningPort.of({
-    clusterFailures: Effect.fn("FakeFailureMining.clusterFailures")(function* (projectId, sinceMs) {
-      const grouped = new Map<string, Array<AttributableRunOutcome>>();
-      for (const outcome of runOutcomes) {
-        if (outcome.projectId !== projectId) continue;
-        if (sinceMs !== undefined && outcome.completedAtMs < sinceMs) continue;
-        for (const sig of outcome.failureSignatures) {
-          const list = grouped.get(sig) ?? [];
-          list.push(outcome);
-          grouped.set(sig, list);
+    clusterFailures: Effect.fn("FakeFailureMining.clusterFailures")((projectId, sinceMs) =>
+      Effect.sync(() => {
+        const grouped = new Map<string, Array<AttributableRunOutcome>>();
+        for (const outcome of runOutcomes) {
+          if (outcome.projectId !== projectId) continue;
+          if (sinceMs !== undefined && outcome.completedAtMs < sinceMs) continue;
+          for (const sig of outcome.failureSignatures) {
+            const list = grouped.get(sig) ?? [];
+            list.push(outcome);
+            grouped.set(sig, list);
+          }
         }
-      }
 
-      const views: Array<FailureClusterView> = [];
-      for (const [signature, outcomes] of [...grouped.entries()].toSorted(([a], [b]) =>
-        a.localeCompare(b),
-      )) {
-        const sorted = [...outcomes].toSorted((a, b) => a.completedAtMs - b.completedAtMs);
-        const clusterId = FailureClusterId.make(
-          `cluster:${sha256Hex(`${projectId}:${signature}`).slice(0, 12)}`,
-        );
-        const parts = signature.split(".");
-        const normalizedCategory =
-          parts.length >= 2 ? `${parts[0]}.${parts[1]}` : (parts[0] ?? "general");
-        const firstSeenAtMs = sorted[0]?.completedAtMs ?? 0;
-        const lastSeenAtMs = sorted[sorted.length - 1]?.completedAtMs ?? 0;
-        const sourceRunIds = [...new Set(sorted.map((item) => item.runId))];
-        const view: FailureClusterView = {
-          clusterId,
-          projectId,
-          signature: TrimmedNonEmptyString.make(signature),
-          normalizedCategory: TrimmedNonEmptyString.make(normalizedCategory),
-          runCount: sourceRunIds.length,
-          sourceRunIds,
-          sampleSummary: `Recurring signature ${signature} across ${sourceRunIds.length} run(s).`,
-          firstSeenAtMs,
-          lastSeenAtMs,
-        };
-        clustersById.set(clusterId, view);
-        clusterRunsById.set(clusterId, sorted);
-        views.push(view);
-      }
-      return views;
-    }),
+        const views: Array<FailureClusterView> = [];
+        for (const [signature, outcomes] of [...grouped.entries()].toSorted(([a], [b]) =>
+          a.localeCompare(b),
+        )) {
+          const sorted = [...outcomes].toSorted((a, b) => a.completedAtMs - b.completedAtMs);
+          const clusterId = FailureClusterId.make(
+            `cluster:${sha256Hex(`${projectId}:${signature}`).slice(0, 12)}`,
+          );
+          const parts = signature.split(".");
+          const normalizedCategory =
+            parts.length >= 2 ? `${parts[0]}.${parts[1]}` : (parts[0] ?? "general");
+          const firstSeenAtMs = sorted[0]?.completedAtMs ?? 0;
+          const lastSeenAtMs = sorted[sorted.length - 1]?.completedAtMs ?? 0;
+          const sourceRunIds = [...new Set(sorted.map((item) => item.runId))];
+          const view: FailureClusterView = {
+            clusterId,
+            projectId,
+            signature: TrimmedNonEmptyString.make(signature),
+            normalizedCategory: TrimmedNonEmptyString.make(normalizedCategory),
+            runCount: sourceRunIds.length,
+            sourceRunIds,
+            sampleSummary: `Recurring signature ${signature} across ${sourceRunIds.length} run(s).`,
+            firstSeenAtMs,
+            lastSeenAtMs,
+          };
+          clustersById.set(clusterId, view);
+          clusterRunsById.set(clusterId, sorted);
+          views.push(view);
+        }
+        return views;
+      }),
+    ),
 
-    listClusters: Effect.fn("FakeFailureMining.listClusters")(function* (
-      input: ListFailureClustersInput,
-    ) {
-      const matches = [...clustersById.values()]
-        .filter(
-          (cluster) =>
-            cluster.projectId === input.projectId &&
-            (input.sinceMs === undefined || cluster.lastSeenAtMs >= input.sinceMs),
-        )
-        .toSorted((a, b) => b.runCount - a.runCount || a.signature.localeCompare(b.signature));
-      return input.limit !== undefined ? matches.slice(0, input.limit) : matches;
-    }),
+    listClusters: Effect.fn("FakeFailureMining.listClusters")((input: ListFailureClustersInput) =>
+      Effect.sync(() => {
+        const matches = [...clustersById.values()]
+          .filter(
+            (cluster) =>
+              cluster.projectId === input.projectId &&
+              (input.sinceMs === undefined || cluster.lastSeenAtMs >= input.sinceMs),
+          )
+          .toSorted((a, b) => b.runCount - a.runCount || a.signature.localeCompare(b.signature));
+        return input.limit !== undefined ? matches.slice(0, input.limit) : matches;
+      }),
+    ),
 
     getClusterRuns: Effect.fn("FakeFailureMining.getClusterRuns")(function* (projectId, clusterId) {
       const cluster = clustersById.get(clusterId);
@@ -637,10 +645,12 @@ export const makeFakeFPorts = (): FakeFPortsBundle => {
       return manifest;
     }),
 
-    getSplit: Effect.fn("FakeDataSplit.getSplit")(function* (manifestId) {
-      const found = splitsById.get(manifestId);
-      return found === undefined ? Option.none() : Option.some(found);
-    }),
+    getSplit: Effect.fn("FakeDataSplit.getSplit")((manifestId) =>
+      Effect.sync(() => {
+        const found = splitsById.get(manifestId);
+        return found === undefined ? Option.none() : Option.some(found);
+      }),
+    ),
 
     assertEntityInRole: Effect.fn("FakeDataSplit.assertEntityInRole")(
       function* (manifestId, entityKind, entityId, expectedRole) {
@@ -764,18 +774,22 @@ export const makeFakeFPorts = (): FakeFPortsBundle => {
       return proposal;
     }),
 
-    getProposal: Effect.fn("FakeProposalStore.getProposal")(function* (proposalId) {
-      const found = proposalsById.get(proposalId);
-      return found === undefined ? Option.none() : Option.some(found);
-    }),
+    getProposal: Effect.fn("FakeProposalStore.getProposal")((proposalId) =>
+      Effect.sync(() => {
+        const found = proposalsById.get(proposalId);
+        return found === undefined ? Option.none() : Option.some(found);
+      }),
+    ),
 
-    listProposals: Effect.fn("FakeProposalStore.listProposals")(function* (projectId, clusterId) {
-      return [...proposalsById.values()].filter(
-        (proposal) =>
-          proposal.projectId === projectId &&
-          (clusterId === undefined || proposal.clusterId === clusterId),
-      );
-    }),
+    listProposals: Effect.fn("FakeProposalStore.listProposals")((projectId, clusterId) =>
+      Effect.sync(() => {
+        return [...proposalsById.values()].filter(
+          (proposal) =>
+            proposal.projectId === projectId &&
+            (clusterId === undefined || proposal.clusterId === clusterId),
+        );
+      }),
+    ),
   });
 
   const offlineEval = OfflineEvalPort.of({
@@ -878,25 +892,29 @@ export const makeFakeFPorts = (): FakeFPortsBundle => {
       return report;
     }),
 
-    getReport: Effect.fn("FakeOfflineEval.getReport")(function* (evalId) {
-      const found = evalReportsById.get(evalId);
-      return found === undefined ? Option.none() : Option.some(found);
-    }),
+    getReport: Effect.fn("FakeOfflineEval.getReport")((evalId) =>
+      Effect.sync(() => {
+        const found = evalReportsById.get(evalId);
+        return found === undefined ? Option.none() : Option.some(found);
+      }),
+    ),
 
     getLatestReportForProposal: Effect.fn("FakeOfflineEval.getLatestReportForProposal")(
-      function* (proposalId) {
-        const found = latestEvalByProposal.get(proposalId);
-        return found === undefined ? Option.none() : Option.some(found);
-      },
+      (proposalId) =>
+        Effect.sync(() => {
+          const found = latestEvalByProposal.get(proposalId);
+          return found === undefined ? Option.none() : Option.some(found);
+        }),
     ),
   });
 
   const canaryOverride = CanaryVersionOverridePort.of({
     resolveOverride: Effect.fn("FakeCanaryOverride.resolveOverride")(
-      function* (projectId, targetKind, targetRef) {
-        const found = overrideIndex.get(overrideKey(projectId, targetKind, targetRef));
-        return found === undefined ? Option.none() : Option.some(found);
-      },
+      (projectId, targetKind, targetRef) =>
+        Effect.sync(() => {
+          const found = overrideIndex.get(overrideKey(projectId, targetKind, targetRef));
+          return found === undefined ? Option.none() : Option.some(found);
+        }),
     ),
 
     recordOwnerDecision: Effect.fn("FakeCanaryOverride.recordOwnerDecision")(function* (
@@ -939,10 +957,12 @@ export const makeFakeFPorts = (): FakeFPortsBundle => {
       return decision;
     }),
 
-    getOwnerDecision: Effect.fn("FakeCanaryOverride.getOwnerDecision")(function* (proposalId) {
-      const found = ownerDecisionsByProposal.get(proposalId);
-      return found === undefined ? Option.none() : Option.some(found);
-    }),
+    getOwnerDecision: Effect.fn("FakeCanaryOverride.getOwnerDecision")((proposalId) =>
+      Effect.sync(() => {
+        const found = ownerDecisionsByProposal.get(proposalId);
+        return found === undefined ? Option.none() : Option.some(found);
+      }),
+    ),
 
     startCanary: Effect.fn("FakeCanaryOverride.startCanary")(function* (input: StartCanaryInput) {
       const startedAtMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
@@ -982,6 +1002,9 @@ export const makeFakeFPorts = (): FakeFPortsBundle => {
           "canary_project",
         )
         .pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("factory.improvement.canary-project-not-in-split", { cause }),
+          ),
           Effect.mapError(
             () =>
               new FactoryImprovementError({
@@ -1149,10 +1172,12 @@ export const makeFakeFPorts = (): FakeFPortsBundle => {
       },
     ),
 
-    getRollout: Effect.fn("FakeCanaryOverride.getRollout")(function* (rolloutId) {
-      const found = rolloutsById.get(rolloutId);
-      return found === undefined ? Option.none() : Option.some(found);
-    }),
+    getRollout: Effect.fn("FakeCanaryOverride.getRollout")((rolloutId) =>
+      Effect.sync(() => {
+        const found = rolloutsById.get(rolloutId);
+        return found === undefined ? Option.none() : Option.some(found);
+      }),
+    ),
   });
 
   const outcomeReport = OutcomeReportPort.of({
@@ -1225,16 +1250,18 @@ export const makeFakeFPorts = (): FakeFPortsBundle => {
       return report;
     }),
 
-    getReport: Effect.fn("FakeOutcomeReport.getReport")(function* (reportId) {
-      const found = outcomeReportsById.get(reportId);
-      return found === undefined ? Option.none() : Option.some(found);
-    }),
+    getReport: Effect.fn("FakeOutcomeReport.getReport")((reportId) =>
+      Effect.sync(() => {
+        const found = outcomeReportsById.get(reportId);
+        return found === undefined ? Option.none() : Option.some(found);
+      }),
+    ),
 
-    getReportByRollout: Effect.fn("FakeOutcomeReport.getReportByRollout")(
-      function* (proposalId, rolloutId) {
+    getReportByRollout: Effect.fn("FakeOutcomeReport.getReportByRollout")((proposalId, rolloutId) =>
+      Effect.sync(() => {
         const found = outcomeReportsByKey.get(`${proposalId}:${rolloutId}`);
         return found === undefined ? Option.none() : Option.some(found);
-      },
+      }),
     ),
   });
 

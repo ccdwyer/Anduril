@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:fs/os/path for temp candidate build and staging preview dirs.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:fs/os/path for temp candidate build and staging preview dirs.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";

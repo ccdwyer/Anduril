@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 frame digests for E2E tests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 frame digests for E2E tests.
 import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 fixture digests for acceptance tests.
+// oxlint-disable effecttsgo/node-builtin-import -- SHA-256 fixture digests for acceptance tests.
 import * as NodeCrypto from "node:crypto";
 
 import { assert, it } from "@effect/vitest";

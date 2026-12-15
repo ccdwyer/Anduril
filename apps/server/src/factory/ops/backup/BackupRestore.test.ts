@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- End-to-end VACUUM INTO backup & missing/corrupted blob verification tests.
+// oxlint-disable effecttsgo/node-builtin-import -- End-to-end VACUUM INTO backup & missing/corrupted blob verification tests.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

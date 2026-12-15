@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import { decisionCardText, memberNames } from "./decisionCardText.ts";
 
@@ -14,29 +14,29 @@ const decided = (decidedBy: string, extra: { notThisDevice?: true } = {}) =>
 
 describe("decision card wording", () => {
   it("names the person who decided by their display name", () => {
-    expect(decisionCardText(decided("actor-ada"), names, mFallback)).toBe(
+    expect(decisionCardText(decided("actor-ada"), names, mSource)).toBe(
       "Approved by Ada Lovelace.",
     );
-    expect(decisionCardText(decided("actor-ada", { notThisDevice: true }), names, mFallback)).toBe(
+    expect(decisionCardText(decided("actor-ada", { notThisDevice: true }), names, mSource)).toBe(
       "Ada Lovelace approved this before your decision reached this computer, so yours was not recorded.",
     );
     expect(
-      decisionCardText({ kind: "waiting", waitingFor: { actorId: "actor-ada" } }, names, mFallback),
+      decisionCardText({ kind: "waiting", waitingFor: { actorId: "actor-ada" } }, names, mSource),
     ).toBe("Waiting for Ada Lovelace.");
   });
 
   it("never shows a raw actor id when no name is known", () => {
     for (const who of ["actor-missing", "actor-blank", "actor-echo"]) {
       const lines = [
-        decisionCardText(decided(who), names, mFallback),
-        decisionCardText({ ...decided(who), action: "reject" }, names, mFallback),
-        decisionCardText(decided(who, { notThisDevice: true }), names, mFallback),
+        decisionCardText(decided(who), names, mSource),
+        decisionCardText({ ...decided(who), action: "reject" }, names, mSource),
+        decisionCardText(decided(who, { notThisDevice: true }), names, mSource),
         decisionCardText(
           { ...decided(who, { notThisDevice: true }), action: "reject" },
           names,
-          mFallback,
+          mSource,
         ),
-        decisionCardText({ kind: "waiting", waitingFor: { actorId: who } }, names, mFallback),
+        decisionCardText({ kind: "waiting", waitingFor: { actorId: who } }, names, mSource),
       ];
       for (const line of lines) expect(line).not.toContain(who);
       expect(lines).toEqual([
@@ -50,7 +50,7 @@ describe("decision card wording", () => {
   });
 
   it("still speaks to the viewer about their own decision", () => {
-    expect(decisionCardText({ ...decided("actor-ada"), byViewer: true }, names, mFallback)).toBe(
+    expect(decisionCardText({ ...decided("actor-ada"), byViewer: true }, names, mSource)).toBe(
       "You approved this.",
     );
   });

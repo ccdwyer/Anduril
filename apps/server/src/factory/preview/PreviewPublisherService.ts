@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Deterministic card and effect identifiers.
+// oxlint-disable effecttsgo/node-builtin-import -- Deterministic card and effect identifiers.
 import * as NodeCrypto from "node:crypto";
 
 import {

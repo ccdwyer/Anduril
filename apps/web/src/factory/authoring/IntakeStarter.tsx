@@ -19,7 +19,8 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 import { type ReactNode, useContext, useRef, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
@@ -151,6 +152,7 @@ function unwrapAuthoring<T>(
   result: AsyncResult.AsyncResult<T, unknown>,
   interrupted: boolean,
   gt: ReturnType<typeof useGT>,
+  m: MessageResolver,
 ) {
   if (interrupted || (AsyncResult.isFailure(result) && Cause.hasInterruptsOnly(result.cause))) {
     throw new Error(
@@ -160,7 +162,7 @@ function unwrapAuthoring<T>(
   if (AsyncResult.isFailure(result)) {
     const failure = Cause.squash(result.cause);
     if (isAuthoringError(failure)) throw failure;
-    throw new Error(formatEnvironmentQueryError(result.cause));
+    throw new Error(formatEnvironmentQueryError(result.cause, m));
   }
   if (!AsyncResult.isSuccess(result)) throw new Error(gt`Action failed`);
   return result.value;
@@ -170,6 +172,7 @@ function prepareRecommended(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   gt: ReturnType<typeof useGT>,
+  m: MessageResolver,
   options: {
     projectId: ProjectId;
     actorId: string;
@@ -191,6 +194,7 @@ function prepareRecommended(
             await validateWorkflowDefinition(registry, environmentId, input),
             interrupted(),
             gt,
+            m,
           ).result,
       ),
     save: (input) =>
@@ -200,6 +204,7 @@ function prepareRecommended(
             await saveWorkflowDraft(registry, environmentId, input),
             interrupted(),
             gt,
+            m,
           ).draft,
       ),
     dryRun: (input, saved) =>
@@ -209,6 +214,7 @@ function prepareRecommended(
           await runWorkflowDryRun(registry, environmentId, input),
           interrupted(),
           gt,
+          m,
         ).report;
       }),
   });
@@ -227,6 +233,7 @@ export function PublishRecommendedWorkflow({
   onPublished: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const [queries] = useState(createAuthoringQueries);
   const drafts = useEnvironmentQuery(queries.listDrafts({ environmentId, input: { projectId } }));
@@ -257,7 +264,7 @@ export function PublishRecommendedWorkflow({
         return;
       }
       const prepared = await Effect.runPromise(
-        prepareRecommended(registry, environmentId, gt, {
+        prepareRecommended(registry, environmentId, gt, m, {
           projectId,
           actorId,
           savedDraft,
@@ -293,7 +300,7 @@ export function PublishRecommendedWorkflow({
         setError(
           gt`Could not confirm the version change. Check the active version before retrying.`,
         );
-      else unwrapAuthoring(outcome.result, false, gt);
+      else unwrapAuthoring(outcome.result, false, gt, m);
     } catch (cause) {
       if (isAuthoringError(cause) && cause.reason === "draft_conflict")
         setError(gt`The workflow changed. Your request was blocked.`);
@@ -435,6 +442,7 @@ export function IntakeStarter({
   onPublish,
 }: Props) {
   const gt = useGT();
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const root = useRef<HTMLElement>(null);
   const members = factoryRolesEnvironment.listProjectMembers({
@@ -511,7 +519,7 @@ export function IntakeStarter({
         return;
       }
       const prepared = await Effect.runPromise(
-        prepareRecommended(registry, environmentId, gt, {
+        prepareRecommended(registry, environmentId, gt, m, {
           projectId,
           actorId,
           savedDraft: draft,

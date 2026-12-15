@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- reads the fixture listener's bound address.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- reads the fixture listener's bound address.
 import * as NodeHttp from "node:http";
 
 import { NodeHttpServer } from "@effect/platform-node";

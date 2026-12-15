@@ -1,4 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- this standalone example package has no effect dependency
 import * as NodeFS from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- this standalone example package has no effect dependency
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 

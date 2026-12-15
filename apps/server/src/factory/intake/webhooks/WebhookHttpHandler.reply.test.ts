@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- HMAC-SHA256 signing of local test deliveries.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- HMAC-SHA256 signing of local test deliveries.
 import * as NodeCrypto from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";

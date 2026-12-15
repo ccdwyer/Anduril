@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Private stream names are independent of viewer and project identifiers.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Private stream names are independent of viewer and project identifiers.
 import * as NodeCrypto from "node:crypto";
 import type {
   LiveViewingSessionId,
@@ -102,7 +102,7 @@ export const makeSfu = Effect.fn("LiveViewing.makeSfu")(function* (
     // attempts together below the browser's three-second close deadline.
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        // @effect-diagnostics-next-line globalFetch:off -- Teardown must reject redirects and finish across request cancellation.
+        // oxlint-disable-next-line effecttsgo/global-fetch -- Teardown must reject redirects and finish across request cancellation.
         const response = await fetch(path, {
           headers,
           method: "DELETE",
@@ -264,9 +264,9 @@ export const makeSfu = Effect.fn("LiveViewing.makeSfu")(function* (
         const pending = [...deleting]
           .filter(([, owner]) => owner === room)
           .map(([cleanup]) => cleanup);
-        const removed = yield* Effect.promise(() => Promise.all(pending)).pipe(
-          Effect.uninterruptible,
-        );
+        const removed = yield* Effect.forEach(pending, (cleanup) => Effect.promise(() => cleanup), {
+          concurrency: "unbounded",
+        }).pipe(Effect.uninterruptible);
         if (unconfirmed || removed.includes(false)) return { status: 503 };
       } else if (
         binding.viewer?.connection === input.connection &&
@@ -308,7 +308,7 @@ export const makeSfu = Effect.fn("LiveViewing.makeSfu")(function* (
     const endpoint = config.origin + room.path + (host ? "/whip" : "/whep");
     const negotiate = Effect.tryPromise({
       try: async () => {
-        // @effect-diagnostics-next-line globalFetchInEffect:off -- Require no redirects and consume the bounded SDP stream before releasing the peer.
+        // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- Require no redirects and consume the bounded SDP stream before releasing the peer.
         const response = await fetch(endpoint, {
           method: "POST",
           redirect: "error",

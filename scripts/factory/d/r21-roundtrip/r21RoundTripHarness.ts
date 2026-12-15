@@ -1,8 +1,8 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic SHA-256 digests for R21 round-trip verification.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 digests for R21 round-trip verification.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Reads repo-relative C2 pilot workflows fixture synchronously for R21 harness.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Reads repo-relative C2 pilot workflows fixture synchronously for R21 harness.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves repo-relative fixture path without hardcoding local machine paths.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves repo-relative fixture path without hardcoding local machine paths.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 

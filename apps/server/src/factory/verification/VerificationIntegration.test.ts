@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Ephemeral loopback HTTP server, temp stateDir, and SHA-256 hashes for real SQLite E2E integration tests.
+// oxlint-disable effecttsgo/node-builtin-import -- Ephemeral loopback HTTP server, temp stateDir, and SHA-256 hashes for real SQLite E2E integration tests.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

@@ -1,11 +1,11 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Builds temp git repos for the stale-binary cases.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Builds temp git repos for the stale-binary cases.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic SHA-256 digests for Android test criteria.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 digests for Android test criteria.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Creates temp .apk fixtures to verify deterministic buildId hashing.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Creates temp .apk fixtures to verify deterministic buildId hashing.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Joins temp paths portably in tests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Joins temp paths portably in tests.
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 

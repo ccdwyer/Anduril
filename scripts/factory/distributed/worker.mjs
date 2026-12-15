@@ -448,7 +448,7 @@ function execute(file, args, cwd, env, signal, input) {
       child.once("exit", () => {
         // Reap any background processes the trusted check forgot to wait for.
         try {
-          process.kill(-child.pid, "SIGKILL");
+          if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
         } catch {
           /* group exited */
         }

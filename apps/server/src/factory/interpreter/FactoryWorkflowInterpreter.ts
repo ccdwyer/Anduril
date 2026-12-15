@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- UUID generation for interpreted workflow run IDs.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- UUID generation for interpreted workflow run IDs.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -224,6 +224,9 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
           AND execution_context_json = ${expected.execution_context_json}
         RETURNING run_id
       `.pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Failed to update interpreted run state", { cause }),
+        ),
         Effect.mapError(
           () =>
             new InterpreterCheckpointFailed({

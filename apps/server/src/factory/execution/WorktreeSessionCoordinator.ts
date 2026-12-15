@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/crypto/fs/path for real git worktree management and digesting.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/crypto/fs/path for real git worktree management and digesting.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -628,6 +628,9 @@ const make = Effect.gen(function* () {
     id: string,
   ) {
     const record = yield* ledger.getCorrelationById(id).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Failed to read the Factory workspace binding", { cause }),
+      ),
       Effect.mapError(
         () =>
           new WorktreeSessionError({
@@ -1276,6 +1279,9 @@ const make = Effect.gen(function* () {
         activeOnly: true,
       })
       .pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Failed to list active leases before cleanup", { cause }),
+        ),
         Effect.mapError(
           () =>
             new WorktreeSessionError({
@@ -1309,6 +1315,9 @@ const make = Effect.gen(function* () {
         "Workspace kept. Its request changed while cleanup ran. Retry cleanup when the request has finished.",
     });
     const unchanged = ledger.getCorrelationById(owner.correlationId).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Failed to read the session before cleanup", { cause }),
+      ),
       Effect.mapError(
         () =>
           new WorktreeSessionError({
@@ -1328,6 +1337,9 @@ const make = Effect.gen(function* () {
     const recheckedLeases = yield* leasePort
       .listLeases({ requestId: FactoryRequestId.make(owner.requestId), activeOnly: true })
       .pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Failed to recheck active leases before cleanup", { cause }),
+        ),
         Effect.mapError(
           () =>
             new WorktreeSessionError({
@@ -1347,6 +1359,9 @@ const make = Effect.gen(function* () {
     yield* ledger
       .updateCorrelation(owner.correlationId, { workspacePath: null, verifyLease: unchanged })
       .pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Failed to clear the removed workspace path", { cause }),
+        ),
         Effect.mapError(
           () =>
             new WorktreeSessionError({

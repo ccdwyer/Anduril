@@ -1,9 +1,9 @@
 import { serverValue } from "../../ServerEnvironment.ts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- AES-256-GCM encryption and SHA-256 fingerprints for credential vault.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- AES-256-GCM encryption and SHA-256 fingerprints for credential vault.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Encrypted file vault persistence with 0600 atomic writes.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Encrypted file vault persistence with 0600 atomic writes.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Vault parent directory path handling.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Vault parent directory path handling.
 import * as NodePath from "node:path";
 
 import {
@@ -530,6 +530,7 @@ export const resolveSecretMaterialRef = Effect.fn(
       });
     }
     const foundOpt = yield* options.vaultLookup(vaultKey).pipe(
+      Effect.tapError((cause) => Effect.logWarning("Vault reference lookup failed", { cause })),
       Effect.mapError(
         () =>
           new CredentialStatusPortError({

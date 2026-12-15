@@ -1,6 +1,6 @@
 import { type ProjectId, type WorkflowDefinitionV1, type WorkflowDefId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { Input } from "../../components/ui/input";
 import { WorkflowFileError } from "./workflowFilesValidation";
@@ -40,6 +40,7 @@ export function WorkflowLibrary(props: Props) {
 
 function LibraryForm({ mode, source, knownIds, projectId, onCreate, onCancel }: Props) {
   const gt = useGT();
+  const m = useMessages();
   const intakeId = workflowTemplate(projectId, "build").workflowId;
   const [selected, setSelected] = useState<WorkflowDefinitionV1 | null>(
     mode === "import" ? null : mode === "duplicate" ? source : workflowTemplate(projectId, "build"),
@@ -152,7 +153,7 @@ function LibraryForm({ mode, source, knownIds, projectId, onCreate, onCancel }: 
       {mode === "new" ? (
         <div className="grid gap-2 sm:grid-cols-3">
           {(["build", "plan", "review"] as const).map((kind) => {
-            const template = workflowTemplate(projectId, kind);
+            const template = workflowTemplate(projectId, kind, m);
             return (
               <button
                 key={kind}

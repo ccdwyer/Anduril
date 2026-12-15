@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves repository root to load committed B2-8 JSON preset files in tests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves repository root to load committed B2-8 JSON preset files in tests.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 

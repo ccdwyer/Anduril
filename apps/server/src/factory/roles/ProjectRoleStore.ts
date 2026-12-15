@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Invitation recipients are SHA-256 digests shared with ProjectInvitations.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Invitation recipients are SHA-256 digests shared with ProjectInvitations.
 import * as NodeCrypto from "node:crypto";
 import {
   AuthOrchestrationOperateScope,

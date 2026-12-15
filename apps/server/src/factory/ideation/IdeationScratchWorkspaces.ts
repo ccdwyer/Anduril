@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The sweep checks whether a project's worktree root is still mounted.
+// oxlint-disable effecttsgo/node-builtin-import -- The sweep checks whether a project's worktree root is still mounted.
 import * as NodeFS from "node:fs";
 
 import * as Config from "effect/Config";

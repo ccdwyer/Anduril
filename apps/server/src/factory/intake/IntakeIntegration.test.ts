@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real-SQLite C2 Wave 2 E2E integration tests.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {

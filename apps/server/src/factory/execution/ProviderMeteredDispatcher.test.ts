@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:child_process/fs/os/path for real git worktree test fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/fs/os/path for real git worktree test fixtures.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -3119,995 +3119,972 @@ describe("ProviderMeteredDispatcher", () => {
             },
           }).trim();
 
-        return yield* Effect.gen(function* () {
-          git(repoPath, ["init", "-b", "main"]);
-          NodeFS.writeFileSync(NodePath.join(repoPath, "index.html"), "<h1>Base</h1>\n");
-          git(repoPath, ["add", "."]);
-          git(repoPath, ["commit", "-m", "initial"]);
+        git(repoPath, ["init", "-b", "main"]);
+        NodeFS.writeFileSync(NodePath.join(repoPath, "index.html"), "<h1>Base</h1>\n");
+        git(repoPath, ["add", "."]);
+        git(repoPath, ["commit", "-m", "initial"]);
 
-          const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-          const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
-          const workerRegistry = WorkerRegistry.layer.pipe(Layer.provide(sqlite));
-          const projectRoles = makeFakeProjectRoleStore();
-          const leaseStore = LeaseStore.layer.pipe(
-            Layer.provide(Layer.mergeAll(sqlite, workerRegistry)),
-          );
-          const worktree = WorktreeSessionCoordinator.layer.pipe(
-            Layer.provide(Layer.mergeAll(ledger, leaseStore)),
-          );
-          const charges: MockBudgetState["recorded"] = [];
-          const budgetState = {
-            allowed: true,
-            maxTurns: 10,
-            recorded: charges,
-          };
-          const budgetLayer = makeMockBudgetLayer(budgetState);
+        const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const workerRegistry = WorkerRegistry.layer.pipe(Layer.provide(sqlite));
+        const projectRoles = makeFakeProjectRoleStore();
+        const leaseStore = LeaseStore.layer.pipe(
+          Layer.provide(Layer.mergeAll(sqlite, workerRegistry)),
+        );
+        const worktree = WorktreeSessionCoordinator.layer.pipe(
+          Layer.provide(Layer.mergeAll(ledger, leaseStore)),
+        );
+        const charges: MockBudgetState["recorded"] = [];
+        const budgetState = {
+          allowed: true,
+          maxTurns: 10,
+          recorded: charges,
+        };
+        const budgetLayer = makeMockBudgetLayer(budgetState);
 
-          // Transport simulates a real builder committing a change + dist/ output inside the leased worktree.
-          let preflight = Effect.void;
-          let beforeLaunch = Effect.void;
-          let checkingLaunch = false;
-          let launches = 0;
-          let observedTurnId: string | undefined;
-          let afterAcceptance: Effect.Effect<void> | undefined;
-          const workspaces = new Map<string, string>();
-          const built = {
-            threadId: "th-auto-lease",
-            turnId: "tu-auto-lease",
-            text: JSON.stringify({ ok: true }),
-            status: "completed" as const,
-            usage: { inputTokens: 500, outputTokens: 200 },
-          };
-          const transportLayer = Layer.succeed(
-            ProviderMeteredDispatcher.AgentTurnTransportPort,
-            ProviderMeteredDispatcher.AgentTurnTransportPort.of({
-              preflight: () => preflight,
-              readAcceptedTurn: () =>
-                Effect.succeed(observedTurnId ? { ...built, turnId: observedTurnId } : null),
-              dispatchTurn: (req) => {
-                checkingLaunch = true;
-                return Effect.flatMap(
-                  Effect.andThen(beforeLaunch, req.verifyLaunch ?? Effect.void),
-                  () => {
-                    launches++;
-                    assert.isNotNull(req.workspacePath);
-                    assert.include(req.prompt, "Display the approved banner");
-                    assert.include(
-                      req.prompt,
-                      "Approved task web-only for req-auto-lease at revision 1",
-                    );
-                    assert.include(req.prompt, "Build Web");
-                    assert.strictEqual(req.providerFamily, "codex");
-                    assert.strictEqual(req.model, "gpt-5-codex");
-                    assert.include(req.prompt, "commit");
-                    assert.include(req.prompt, "leased worktree");
-                    const ws = req.workspacePath!;
-                    workspaces.set(req.attemptId, ws);
-                    NodeFS.writeFileSync(NodePath.join(ws, "index.html"), "<h1>Built</h1>\n");
-                    const distDir = NodePath.join(ws, "dist");
-                    NodeFS.mkdirSync(distDir, { recursive: true });
-                    NodeFS.writeFileSync(
-                      NodePath.join(distDir, "index.html"),
-                      "<html><body><h1>Built</h1></body></html>",
-                    );
-                    if (req.stepId !== "build-web")
-                      NodeFS.writeFileSync(NodePath.join(ws, req.stepId), "");
-                    git(ws, ["add", "."]);
-                    git(ws, ["commit", "-m", "feat: builder commit with dist"]);
-                    const turnId =
-                      req.stepId === "build-web" ? built.turnId : `${built.turnId}:${req.stepId}`;
-                    return req.onAccepted!(built.threadId, turnId).pipe(
-                      Effect.andThen(afterAcceptance ?? Effect.void),
-                      Effect.andThen(
-                        Effect.fail(
-                          new ProviderMeteredDispatcher.AgentTurnTransportError({
-                            reason: "provider_error",
-                            message: "Lost connection while waiting for the builder",
-                          }),
-                        ),
+        // Transport simulates a real builder committing a change + dist/ output inside the leased worktree.
+        let preflight = Effect.void;
+        let beforeLaunch = Effect.void;
+        let checkingLaunch = false;
+        let launches = 0;
+        let observedTurnId: string | undefined;
+        let afterAcceptance: Effect.Effect<void> | undefined;
+        const workspaces = new Map<string, string>();
+        const built = {
+          threadId: "th-auto-lease",
+          turnId: "tu-auto-lease",
+          text: JSON.stringify({ ok: true }),
+          status: "completed" as const,
+          usage: { inputTokens: 500, outputTokens: 200 },
+        };
+        const transportLayer = Layer.succeed(
+          ProviderMeteredDispatcher.AgentTurnTransportPort,
+          ProviderMeteredDispatcher.AgentTurnTransportPort.of({
+            preflight: () => preflight,
+            readAcceptedTurn: () =>
+              Effect.succeed(observedTurnId ? { ...built, turnId: observedTurnId } : null),
+            dispatchTurn: (req) => {
+              checkingLaunch = true;
+              return Effect.flatMap(
+                Effect.andThen(beforeLaunch, req.verifyLaunch ?? Effect.void),
+                () => {
+                  launches++;
+                  assert.isNotNull(req.workspacePath);
+                  assert.include(req.prompt, "Display the approved banner");
+                  assert.include(
+                    req.prompt,
+                    "Approved task web-only for req-auto-lease at revision 1",
+                  );
+                  assert.include(req.prompt, "Build Web");
+                  assert.strictEqual(req.providerFamily, "codex");
+                  assert.strictEqual(req.model, "gpt-5-codex");
+                  assert.include(req.prompt, "commit");
+                  assert.include(req.prompt, "leased worktree");
+                  const ws = req.workspacePath!;
+                  workspaces.set(req.attemptId, ws);
+                  NodeFS.writeFileSync(NodePath.join(ws, "index.html"), "<h1>Built</h1>\n");
+                  const distDir = NodePath.join(ws, "dist");
+                  NodeFS.mkdirSync(distDir, { recursive: true });
+                  NodeFS.writeFileSync(
+                    NodePath.join(distDir, "index.html"),
+                    "<html><body><h1>Built</h1></body></html>",
+                  );
+                  if (req.stepId !== "build-web")
+                    NodeFS.writeFileSync(NodePath.join(ws, req.stepId), "");
+                  git(ws, ["add", "."]);
+                  git(ws, ["commit", "-m", "feat: builder commit with dist"]);
+                  const turnId =
+                    req.stepId === "build-web" ? built.turnId : `${built.turnId}:${req.stepId}`;
+                  return req.onAccepted!(built.threadId, turnId).pipe(
+                    Effect.andThen(afterAcceptance ?? Effect.void),
+                    Effect.andThen(
+                      Effect.fail(
+                        new ProviderMeteredDispatcher.AgentTurnTransportError({
+                          reason: "provider_error",
+                          message: "Lost connection while waiting for the builder",
+                        }),
                       ),
-                    );
-                  },
-                );
+                    ),
+                  );
+                },
+              );
+            },
+          }),
+        );
+
+        const dispLayer = ProviderMeteredDispatcher.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              ledger,
+              budgetLayer,
+              transportLayer,
+              worktree,
+              leaseStore,
+              workerRegistry,
+              Layer.succeed(ProjectRolePort, projectRoles.service),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          yield* runFleetMigrations();
+          yield* runExecutionLedgerMigrations();
+          const sql = yield* SqlClient.SqlClient;
+          const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+          const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
+          const leases = yield* LeasePort;
+          const workers = yield* WorkerRegistryPort;
+          const worktreeCoord = yield* WorktreeSessionCoordinator.WorktreeSessionCoordinator;
+
+          // Glue 1: Verify server-side project repo binding resolves from SQLite `projects` table!
+          yield* sql`CREATE TABLE projects (id TEXT PRIMARY KEY, workspace_root TEXT NOT NULL)`;
+          yield* sql`INSERT INTO projects (id, workspace_root) VALUES ('proj-glue-1', ${repoPath})`;
+          const binding = yield* resolveServerProjectWorkspaceBinding(
+            "proj-glue-1",
+            Option.some(sql),
+          );
+          assert.isNotNull(binding);
+          assert.strictEqual(binding!.repoPath, repoPath);
+          assert.strictEqual(binding!.baseBranch, "main");
+
+          // Create correlation with server-bound repoPath/baseBranch/worktreeRoot (NO pre-acquired lease!)
+          yield* store.createCorrelation({
+            correlationId: "corr-auto-lease",
+            projectId: "proj-glue-1",
+            requestId: "req-auto-lease",
+            interpretedRunId: "run-auto-lease",
+            repoPath: binding!.repoPath!,
+            baseBranch: binding!.baseBranch!,
+            worktreeRoot,
+            status: "running",
+          });
+
+          const hookOptions = {
+            defaultProviderFamily: "claude" as const,
+            defaultModel: "claude-opus-5-5",
+            templateResolver: PromptTemplateResolverPort.of({
+              resolveLatest: () => Effect.die("Published prompts must use their pin"),
+              resolveVersion: (projectId, id, version) => {
+                assert.strictEqual(projectId, "proj-glue-1");
+                assert.strictEqual(id, "builder");
+                assert.strictEqual(version, 3);
+                return Effect.succeed({
+                  id,
+                  version,
+                  body: "Approved task {{task}} for {{requestId}} at revision {{intentRevision}}. Scope {{featureScope}}",
+                  contentSha256: Sha256Hex.make("f".repeat(64)),
+                });
+              },
+            }),
+            worktreeCoordinator: worktreeCoord,
+            leasePort: leases,
+            workerRegistry: workers,
+            defaultWorktreeRoot: worktreeRoot,
+          };
+
+          const context = {
+            runId: "run-auto-lease" as never,
+            definition: {
+              workflowId: "wf-glue" as never,
+              version: 1,
+              projectId: ProjectId.make("proj-glue-1"),
+              nodes: [{ kind: "step", role: "builder", nodeId: "build-web" }],
+            } as never,
+            node: {
+              nodeId: "build-web" as never,
+              kind: "step",
+              label: "Build Web",
+              role: "builder",
+              requiredCapabilities: ["headless.build"],
+              templateId: "builder",
+              extensions: { prompt: "web-only", providerFamily: "codex", model: "gpt-5-codex" },
+            } as never,
+            pinnedTemplateVersion: 3,
+            input: {
+              acceptedCriteria: ["Display the approved banner"],
+              requestId: "ignore-input-identity",
+              featureScope: "checkout",
+            },
+            outputs: {},
+          };
+          const missingValue = yield* Effect.flip(
+            dispatcher.makeInterpreterStepHook(hookOptions)({ ...context, input: {} }),
+          );
+          assert.include(missingValue.message, "input.featureScope");
+          const missingPin = yield* Effect.flip(
+            dispatcher.makeInterpreterStepHook(hookOptions)({
+              ...context,
+              pinnedTemplateVersion: null,
+            }),
+          );
+          assert.include(missingPin.message, "resolvable version");
+          const missingModel = yield* Effect.flip(
+            dispatcher.makeInterpreterStepHook(hookOptions)({
+              ...context,
+              node: {
+                nodeId: "build-web" as never,
+                kind: "step",
+                label: "Build",
+                extensions: { providerFamily: "codex" },
               },
             }),
           );
-
-          const dispLayer = ProviderMeteredDispatcher.layer.pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                ledger,
-                budgetLayer,
-                transportLayer,
-                worktree,
-                leaseStore,
-                workerRegistry,
-                Layer.succeed(ProjectRolePort, projectRoles.service),
-              ),
-            ),
-          );
-
-          yield* Effect.gen(function* () {
-            yield* runFleetMigrations();
-            yield* runExecutionLedgerMigrations();
-            const sql = yield* SqlClient.SqlClient;
-            const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
-            const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
-            const leases = yield* LeasePort;
-            const workers = yield* WorkerRegistryPort;
-            const worktreeCoord = yield* WorktreeSessionCoordinator.WorktreeSessionCoordinator;
-
-            // Glue 1: Verify server-side project repo binding resolves from SQLite `projects` table!
-            yield* sql`CREATE TABLE projects (id TEXT PRIMARY KEY, workspace_root TEXT NOT NULL)`;
-            yield* sql`INSERT INTO projects (id, workspace_root) VALUES ('proj-glue-1', ${repoPath})`;
-            const binding = yield* resolveServerProjectWorkspaceBinding(
-              "proj-glue-1",
-              Option.some(sql),
-            );
-            assert.isNotNull(binding);
-            assert.strictEqual(binding!.repoPath, repoPath);
-            assert.strictEqual(binding!.baseBranch, "main");
-
-            // Create correlation with server-bound repoPath/baseBranch/worktreeRoot (NO pre-acquired lease!)
-            yield* store.createCorrelation({
-              correlationId: "corr-auto-lease",
-              projectId: "proj-glue-1",
-              requestId: "req-auto-lease",
-              interpretedRunId: "run-auto-lease",
-              repoPath: binding!.repoPath!,
-              baseBranch: binding!.baseBranch!,
-              worktreeRoot,
-              status: "running",
-            });
-
-            const hookOptions = {
-              defaultProviderFamily: "claude" as const,
-              defaultModel: "claude-opus-5-5",
-              templateResolver: PromptTemplateResolverPort.of({
-                resolveLatest: () => Effect.die("Published prompts must use their pin"),
-                resolveVersion: (projectId, id, version) => {
-                  assert.strictEqual(projectId, "proj-glue-1");
-                  assert.strictEqual(id, "builder");
-                  assert.strictEqual(version, 3);
-                  return Effect.succeed({
-                    id,
-                    version,
-                    body: "Approved task {{task}} for {{requestId}} at revision {{intentRevision}}. Scope {{featureScope}}",
-                    contentSha256: Sha256Hex.make("f".repeat(64)),
-                  });
-                },
-              }),
-              worktreeCoordinator: worktreeCoord,
-              leasePort: leases,
-              workerRegistry: workers,
-              defaultWorktreeRoot: worktreeRoot,
-            };
-
-            const context = {
-              runId: "run-auto-lease" as never,
-              definition: {
-                workflowId: "wf-glue" as never,
-                version: 1,
-                projectId: ProjectId.make("proj-glue-1"),
-                nodes: [{ kind: "step", role: "builder", nodeId: "build-web" }],
-              } as never,
+          assert.include(missingModel.message, "must specify a model");
+          const defaults = executionDefaults("codxe", undefined);
+          const invalid = yield* Effect.flip(
+            dispatcher.makeInterpreterStepHook({
+              ...hookOptions,
+              defaultProviderFamily: defaults.providerFamily,
+              defaultModel: defaults.model,
+            })({
+              ...context,
               node: {
                 nodeId: "build-web" as never,
                 kind: "step",
                 label: "Build Web",
                 role: "builder",
-                requiredCapabilities: ["headless.build"],
                 templateId: "builder",
-                extensions: { prompt: "web-only", providerFamily: "codex", model: "gpt-5-codex" },
-              } as never,
-              pinnedTemplateVersion: 3,
-              input: {
-                acceptedCriteria: ["Display the approved banner"],
-                requestId: "ignore-input-identity",
-                featureScope: "checkout",
+                extensions: { prompt: "web-only" },
               },
-              outputs: {},
-            };
-            const missingValue = yield* Effect.flip(
-              dispatcher.makeInterpreterStepHook(hookOptions)({ ...context, input: {} }),
-            );
-            assert.include(missingValue.message, "input.featureScope");
-            const missingPin = yield* Effect.flip(
-              dispatcher.makeInterpreterStepHook(hookOptions)({
-                ...context,
-                pinnedTemplateVersion: null,
-              }),
-            );
-            assert.include(missingPin.message, "resolvable version");
-            const missingModel = yield* Effect.flip(
-              dispatcher.makeInterpreterStepHook(hookOptions)({
-                ...context,
-                node: {
-                  nodeId: "build-web" as never,
-                  kind: "step",
-                  label: "Build",
-                  extensions: { providerFamily: "codex" },
-                },
-              }),
-            );
-            assert.include(missingModel.message, "must specify a model");
-            const defaults = executionDefaults("codxe", undefined);
-            const invalid = yield* Effect.flip(
-              dispatcher.makeInterpreterStepHook({
-                ...hookOptions,
-                defaultProviderFamily: defaults.providerFamily,
-                defaultModel: defaults.model,
-              })({
-                ...context,
-                node: {
-                  nodeId: "build-web" as never,
-                  kind: "step",
-                  label: "Build Web",
-                  role: "builder",
-                  templateId: "builder",
-                  extensions: { prompt: "web-only" },
-                },
-              }),
-            );
-            assert.strictEqual(invalid.reason, "invalid_input");
-            assert.include(invalid.message, "T3CODE_FACTORY_DEFAULT_PROVIDER");
-            assert.notInclude(invalid.message, "codxe");
-            assert.strictEqual(launches, 0);
-            assert.deepStrictEqual(NodeFS.readdirSync(worktreeRoot), []);
-            const placements: AcquireLeaseInput[] = [];
-            const refused = dispatcher.makeInterpreterStepHook({
-              ...hookOptions,
-              leasePort: {
-                ...leases,
-                acquire: (request) => {
-                  placements.push(request);
-                  return Effect.fail(
-                    new LeasePortError({ reason: "lease_conflict", message: "busy" }),
-                  );
-                },
+            }),
+          );
+          assert.strictEqual(invalid.reason, "invalid_input");
+          assert.include(invalid.message, "T3CODE_FACTORY_DEFAULT_PROVIDER");
+          assert.notInclude(invalid.message, "codxe");
+          assert.strictEqual(launches, 0);
+          assert.deepStrictEqual(NodeFS.readdirSync(worktreeRoot), []);
+          const placements: AcquireLeaseInput[] = [];
+          const refused = dispatcher.makeInterpreterStepHook({
+            ...hookOptions,
+            leasePort: {
+              ...leases,
+              acquire: (request) => {
+                placements.push(request);
+                return Effect.fail(
+                  new LeasePortError({ reason: "lease_conflict", message: "busy" }),
+                );
               },
-            });
-            const refusal = yield* Effect.flip(
-              refused({
-                ...context,
-                node: {
-                  nodeId: "build-web" as never,
-                  kind: "step",
-                  label: "Build Web",
-                  requiredPool: "interactive",
-                  templateId: "builder",
-                  extensions: { prompt: "web-only" },
-                },
-              }),
-            );
-            assert.include(refusal.message, "workspace_not_leased");
-            assert.strictEqual(placements.length, 1);
-            const placement = placements[0]!;
-            assert.strictEqual(placement.poolKind, "interactive");
-            assert.strictEqual(placement.slotPolicy, "exclusive");
-            const differentEpoch = yield* leases.acquire({
-              ...placement,
-              poolKind: "headless",
-              slotId: SlotId.make(`slot:local:${placement.attemptId}`),
-              emitterEpoch: FactoryEmitterEpoch.make(placement.emitterEpoch + 1),
-            });
-            const resumed = yield* Effect.exit(
-              dispatcher.makeInterpreterStepHook(hookOptions)(context),
-            );
-            assert.strictEqual(launches, 0);
-            assert.isTrue(Exit.isFailure(resumed));
-            yield* leases.release(differentEpoch);
-            yield* sql`UPDATE factory_fleet_workers SET headless_slots_total=1
-              WHERE worker_id=${placement.workerId}`;
-            const occupied = yield* leases.acquire({
-              ...placement,
-              requestId: FactoryRequestId.make("other-request"),
-              poolKind: "headless",
-              slotId: SlotId.make("another-headless-slot"),
-            });
-            const full = yield* Effect.exit(
-              dispatcher.makeInterpreterStepHook(hookOptions)(context),
-            );
-            assert.strictEqual(launches, 0);
-            assert.isTrue(Exit.isFailure(full));
-            yield* leases.release(occupied);
-            assert.deepStrictEqual(NodeFS.readdirSync(worktreeRoot), []);
-            assert.isNull(
-              Option.getOrThrow(yield* store.getCorrelationById("corr-auto-lease")).workspacePath,
-            );
-            assert.strictEqual(
-              (yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`).length,
-              0,
-            );
-            const borrowed = dispatcher.makeInterpreterStepHook({
-              ...hookOptions,
-              leasePort: {
-                ...leases,
-                getActiveLease: () =>
-                  Effect.succeedSome({
-                    projectId: "proj-glue-1",
-                    requestId: "req-auto-lease",
-                    runId: "another-run",
-                  } as never),
+            },
+          });
+          const refusal = yield* Effect.flip(
+            refused({
+              ...context,
+              node: {
+                nodeId: "build-web" as never,
+                kind: "step",
+                label: "Build Web",
+                requiredPool: "interactive",
+                templateId: "builder",
+                extensions: { prompt: "web-only" },
               },
-            });
-            assert.include((yield* Effect.flip(borrowed(context))).message, "another worker");
+            }),
+          );
+          assert.include(refusal.message, "workspace_not_leased");
+          assert.strictEqual(placements.length, 1);
+          const placement = placements[0]!;
+          assert.strictEqual(placement.poolKind, "interactive");
+          assert.strictEqual(placement.slotPolicy, "exclusive");
+          const differentEpoch = yield* leases.acquire({
+            ...placement,
+            poolKind: "headless",
+            slotId: SlotId.make(`slot:local:${placement.attemptId}`),
+            emitterEpoch: FactoryEmitterEpoch.make(placement.emitterEpoch + 1),
+          });
+          const resumed = yield* Effect.exit(
+            dispatcher.makeInterpreterStepHook(hookOptions)(context),
+          );
+          assert.strictEqual(launches, 0);
+          assert.isTrue(Exit.isFailure(resumed));
+          yield* leases.release(differentEpoch);
+          yield* sql`UPDATE factory_fleet_workers SET headless_slots_total=1
+            WHERE worker_id=${placement.workerId}`;
+          const occupied = yield* leases.acquire({
+            ...placement,
+            requestId: FactoryRequestId.make("other-request"),
+            poolKind: "headless",
+            slotId: SlotId.make("another-headless-slot"),
+          });
+          const full = yield* Effect.exit(dispatcher.makeInterpreterStepHook(hookOptions)(context));
+          assert.strictEqual(launches, 0);
+          assert.isTrue(Exit.isFailure(full));
+          yield* leases.release(occupied);
+          assert.deepStrictEqual(NodeFS.readdirSync(worktreeRoot), []);
+          assert.isNull(
+            Option.getOrThrow(yield* store.getCorrelationById("corr-auto-lease")).workspacePath,
+          );
+          assert.strictEqual(
+            (yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`).length,
+            0,
+          );
+          const borrowed = dispatcher.makeInterpreterStepHook({
+            ...hookOptions,
+            leasePort: {
+              ...leases,
+              getActiveLease: () =>
+                Effect.succeedSome({
+                  projectId: "proj-glue-1",
+                  requestId: "req-auto-lease",
+                  runId: "another-run",
+                } as never),
+            },
+          });
+          assert.include((yield* Effect.flip(borrowed(context))).message, "another worker");
+          assert.deepStrictEqual(NodeFS.readdirSync(worktreeRoot), []);
+          const lostBeforeCheckout = dispatcher.makeInterpreterStepHook({
+            ...hookOptions,
+            worktreeCoordinator: {
+              ...worktreeCoord,
+              prepareSession: (input) =>
+                leases
+                  .revokeForWorker(WorkerId.make("worker:local-coordinator"))
+                  .pipe(Effect.orDie, Effect.andThen(worktreeCoord.prepareSession(input))),
+            },
+          });
+          assert.isTrue(yield* Effect.isFailure(lostBeforeCheckout(context)));
+          assert.deepStrictEqual(NodeFS.readdirSync(worktreeRoot), []);
+          assert.isNull(
+            Option.getOrThrow(yield* store.getCorrelationById("corr-auto-lease")).workspacePath,
+          );
+          assert.strictEqual(
+            (yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`).length,
+            0,
+          );
+          yield* sql`UPDATE projects SET workspace_root='/moved' WHERE id='proj-glue-1'`;
+          const moved = yield* Effect.flip(
+            dispatcher.makeInterpreterStepHook(hookOptions)(context),
+          );
+          assert.include(moved.message, "changed project workspace binding");
+          yield* sql`UPDATE projects SET workspace_root=${repoPath} WHERE id='proj-glue-1'`;
+          const hook = dispatcher.makeInterpreterStepHook(hookOptions);
+          for (const patch of [
+            { workflowId: "another-workflow" },
+            { workflowVersion: 2 },
+            { workflowDigest: "b".repeat(64) },
+          ]) {
+            yield* store.updateCorrelation("corr-auto-lease", patch);
+            const mismatch = yield* Effect.exit(hook(context));
+            assert.strictEqual(launches, 0, JSON.stringify(patch));
+            assert.isTrue(Exit.isFailure(mismatch));
             assert.deepStrictEqual(NodeFS.readdirSync(worktreeRoot), []);
-            const lostBeforeCheckout = dispatcher.makeInterpreterStepHook({
-              ...hookOptions,
-              worktreeCoordinator: {
-                ...worktreeCoord,
-                prepareSession: (input) =>
-                  leases
-                    .revokeForWorker(WorkerId.make("worker:local-coordinator"))
-                    .pipe(Effect.orDie, Effect.andThen(worktreeCoord.prepareSession(input))),
-              },
+            yield* store.updateCorrelation("corr-auto-lease", {
+              workflowId: null,
+              workflowVersion: null,
+              workflowDigest: null,
             });
-            assert.isTrue(yield* Effect.isFailure(lostBeforeCheckout(context)));
-            assert.deepStrictEqual(NodeFS.readdirSync(worktreeRoot), []);
-            assert.isNull(
-              Option.getOrThrow(yield* store.getCorrelationById("corr-auto-lease")).workspacePath,
-            );
-            assert.strictEqual(
-              (yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`).length,
-              0,
-            );
-            yield* sql`UPDATE projects SET workspace_root='/moved' WHERE id='proj-glue-1'`;
-            const moved = yield* Effect.flip(
-              dispatcher.makeInterpreterStepHook(hookOptions)(context),
-            );
-            assert.include(moved.message, "changed project workspace binding");
-            yield* sql`UPDATE projects SET workspace_root=${repoPath} WHERE id='proj-glue-1'`;
-            const hook = dispatcher.makeInterpreterStepHook(hookOptions);
-            for (const patch of [
-              { workflowId: "another-workflow" },
-              { workflowVersion: 2 },
-              { workflowDigest: "b".repeat(64) },
-            ]) {
-              yield* store.updateCorrelation("corr-auto-lease", patch);
-              const mismatch = yield* Effect.exit(hook(context));
-              assert.strictEqual(launches, 0, JSON.stringify(patch));
-              assert.isTrue(Exit.isFailure(mismatch));
-              assert.deepStrictEqual(NodeFS.readdirSync(worktreeRoot), []);
-              yield* store.updateCorrelation("corr-auto-lease", {
-                workflowId: null,
-                workflowVersion: null,
-                workflowDigest: null,
-              });
-            }
-            preflight = leases
-              .revokeForWorker(WorkerId.make("worker:local-coordinator"))
-              .pipe(Effect.orDie, Effect.asVoid);
-            assert.include((yield* Effect.flip(hook(context))).message, "workspace_not_leased");
-            assert.strictEqual(launches, 0);
-            assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
-            // A saved path or resolver cannot stand in for live ownership of the checkout.
-            const redirected = dispatcher.makeInterpreterStepHook({
-              ...hookOptions,
-              resolveWorkspacePath: () => Effect.succeed(repoPath),
-            });
-            assert.include(
-              (yield* Effect.flip(redirected(context))).message,
-              "workspace_not_leased",
-            );
-            const saved = Option.getOrThrow(yield* store.getCorrelationById("corr-auto-lease"));
-            const marker = NodePath.join(
-              git(saved.workspacePath!, ["rev-parse", "--absolute-git-dir"]),
-              "factory-session",
-            );
-            NodeFS.writeFileSync(marker, "unrelated-session");
-            const invalidOwner = yield* Effect.flip(
-              dispatcher.makeInterpreterStepHook(hookOptions)(context),
-            );
-            assert.include(invalidOwner.message, "ownership");
-            assert.strictEqual(
-              (yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`).length,
-              0,
-            );
-            NodeFS.writeFileSync(marker, saved.correlationId);
-            preflight = Effect.sync(() => NodeFS.writeFileSync(marker, "replaced-at-preflight"));
-            const replaced = yield* Effect.exit(hook(context));
-            assert.strictEqual(launches, 0);
-            assert.isTrue(Exit.isFailure(replaced));
-            assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
-            NodeFS.writeFileSync(marker, saved.correlationId);
-            preflight = Effect.void;
-            checkingLaunch = false;
-            const revokedAtLaunch = dispatcher.makeInterpreterStepHook({
-              ...hookOptions,
-              workerRegistry: {
-                ...workers,
-                getWorker: (id) =>
-                  workers
-                    .getWorker(id)
-                    .pipe(
-                      Effect.tap(() =>
-                        checkingLaunch
-                          ? leases.revokeForWorker(id).pipe(Effect.orDie)
-                          : Effect.void,
-                      ),
+          }
+          preflight = leases
+            .revokeForWorker(WorkerId.make("worker:local-coordinator"))
+            .pipe(Effect.orDie, Effect.asVoid);
+          assert.include((yield* Effect.flip(hook(context))).message, "workspace_not_leased");
+          assert.strictEqual(launches, 0);
+          assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
+          // A saved path or resolver cannot stand in for live ownership of the checkout.
+          const redirected = dispatcher.makeInterpreterStepHook({
+            ...hookOptions,
+            resolveWorkspacePath: () => Effect.succeed(repoPath),
+          });
+          assert.include((yield* Effect.flip(redirected(context))).message, "workspace_not_leased");
+          const saved = Option.getOrThrow(yield* store.getCorrelationById("corr-auto-lease"));
+          const marker = NodePath.join(
+            git(saved.workspacePath!, ["rev-parse", "--absolute-git-dir"]),
+            "factory-session",
+          );
+          NodeFS.writeFileSync(marker, "unrelated-session");
+          const invalidOwner = yield* Effect.flip(
+            dispatcher.makeInterpreterStepHook(hookOptions)(context),
+          );
+          assert.include(invalidOwner.message, "ownership");
+          assert.strictEqual(
+            (yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`).length,
+            0,
+          );
+          NodeFS.writeFileSync(marker, saved.correlationId);
+          preflight = Effect.sync(() => NodeFS.writeFileSync(marker, "replaced-at-preflight"));
+          const replaced = yield* Effect.exit(hook(context));
+          assert.strictEqual(launches, 0);
+          assert.isTrue(Exit.isFailure(replaced));
+          assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
+          NodeFS.writeFileSync(marker, saved.correlationId);
+          preflight = Effect.void;
+          checkingLaunch = false;
+          const revokedAtLaunch = dispatcher.makeInterpreterStepHook({
+            ...hookOptions,
+            workerRegistry: {
+              ...workers,
+              getWorker: (id) =>
+                workers
+                  .getWorker(id)
+                  .pipe(
+                    Effect.tap(() =>
+                      checkingLaunch ? leases.revokeForWorker(id).pipe(Effect.orDie) : Effect.void,
                     ),
-              },
-            });
-            const revoked = yield* Effect.exit(revokedAtLaunch(context));
-            assert.strictEqual(launches, 0, "lease revoked while checking worker capabilities");
-            assert.isTrue(Exit.isFailure(revoked));
-            assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
+                  ),
+            },
+          });
+          const revoked = yield* Effect.exit(revokedAtLaunch(context));
+          assert.strictEqual(launches, 0, "lease revoked while checking worker capabilities");
+          assert.isTrue(Exit.isFailure(revoked));
+          assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
+          preflight = store
+            .updateCorrelation(saved.correlationId, { intentRevision: 1 })
+            .pipe(Effect.orDie, Effect.asVoid);
+          const superseded = yield* Effect.exit(hook(context));
+          assert.strictEqual(launches, 0);
+          assert.isTrue(Exit.isFailure(superseded));
+          assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
+          for (const status of [
+            "cancelled",
+            "budget_exceeded",
+            "failed",
+            "timed_out",
+            "superseded",
+          ]) {
             preflight = store
-              .updateCorrelation(saved.correlationId, { intentRevision: 1 })
+              .updateCorrelation(saved.correlationId, { status })
               .pipe(Effect.orDie, Effect.asVoid);
-            const superseded = yield* Effect.exit(hook(context));
-            assert.strictEqual(launches, 0);
-            assert.isTrue(Exit.isFailure(superseded));
+            const stopped = yield* Effect.exit(hook(context));
+            assert.strictEqual(launches, 0, status);
+            assert.isTrue(Exit.isFailure(stopped));
             assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
-            for (const status of [
-              "cancelled",
-              "budget_exceeded",
-              "failed",
-              "timed_out",
-              "superseded",
-            ]) {
-              preflight = store
-                .updateCorrelation(saved.correlationId, { status })
-                .pipe(Effect.orDie, Effect.asVoid);
-              const stopped = yield* Effect.exit(hook(context));
-              assert.strictEqual(launches, 0, status);
-              assert.isTrue(Exit.isFailure(stopped));
-              assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
-              yield* store.updateCorrelation(saved.correlationId, { status: "running" });
-            }
+            yield* store.updateCorrelation(saved.correlationId, { status: "running" });
+          }
+          preflight = store
+            .updateCorrelation(saved.correlationId, { workspacePath: null })
+            .pipe(Effect.orDie, Effect.asVoid);
+          const detachedDuringAdmission = yield* Effect.exit(hook(context));
+          assert.strictEqual(launches, 0);
+          assert.isTrue(Exit.isFailure(detachedDuringAdmission));
+          assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
+          yield* store.updateCorrelation(saved.correlationId, {
+            workspacePath: saved.workspacePath,
+          });
+          for (const patch of [
+            { baseBranch: "release" },
+            { worktreeRoot: "/moved" },
+            { repo: "other/project" },
+            { outerRunId: "replacement" },
+            { workflowId: "another-workflow" },
+            { workflowVersion: 2 },
+          ]) {
             preflight = store
-              .updateCorrelation(saved.correlationId, { workspacePath: null })
+              .updateCorrelation(saved.correlationId, patch)
               .pipe(Effect.orDie, Effect.asVoid);
-            const detachedDuringAdmission = yield* Effect.exit(hook(context));
-            assert.strictEqual(launches, 0);
-            assert.isTrue(Exit.isFailure(detachedDuringAdmission));
+            const changed = yield* Effect.exit(hook(context));
+            assert.strictEqual(launches, 0, JSON.stringify(patch));
+            assert.isTrue(Exit.isFailure(changed));
             assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
             yield* store.updateCorrelation(saved.correlationId, {
-              workspacePath: saved.workspacePath,
+              baseBranch: saved.baseBranch,
+              worktreeRoot: saved.worktreeRoot,
+              repo: saved.repo,
+              outerRunId: saved.outerRunId,
+              workflowId: saved.workflowId,
+              workflowVersion: saved.workflowVersion,
             });
-            for (const patch of [
-              { baseBranch: "release" },
-              { worktreeRoot: "/moved" },
-              { repo: "other/project" },
-              { outerRunId: "replacement" },
-              { workflowId: "another-workflow" },
-              { workflowVersion: 2 },
-            ]) {
-              preflight = store
-                .updateCorrelation(saved.correlationId, patch)
-                .pipe(Effect.orDie, Effect.asVoid);
-              const changed = yield* Effect.exit(hook(context));
-              assert.strictEqual(launches, 0, JSON.stringify(patch));
-              assert.isTrue(Exit.isFailure(changed));
-              assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
-              yield* store.updateCorrelation(saved.correlationId, {
-                baseBranch: saved.baseBranch,
-                worktreeRoot: saved.worktreeRoot,
-                repo: saved.repo,
-                outerRunId: saved.outerRunId,
-                workflowId: saved.workflowId,
-                workflowVersion: saved.workflowVersion,
-              });
-            }
-            preflight =
-              sql`UPDATE projects SET workspace_root='/moved' WHERE id='proj-glue-1'`.pipe(
-                Effect.orDie,
-                Effect.asVoid,
-              );
-            const movedDuringAdmission = yield* Effect.exit(hook(context));
-            assert.strictEqual(launches, 0);
-            assert.isTrue(Exit.isFailure(movedDuringAdmission));
-            assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
-            yield* sql`UPDATE projects SET workspace_root=${repoPath} WHERE id='proj-glue-1'`;
-            preflight = sql`UPDATE factory_fleet_workers SET capabilities_json='[]'
-              WHERE worker_id='worker:local-coordinator'`.pipe(Effect.orDie, Effect.asVoid);
-            const lostCapability = yield* Effect.exit(hook(context));
-            assert.strictEqual(launches, 0);
-            assert.isTrue(Exit.isFailure(lostCapability));
-            assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
-            yield* sql`UPDATE factory_fleet_workers SET capabilities_json='["headless.build"]'
-              WHERE worker_id='worker:local-coordinator'`;
-            preflight = sql`UPDATE factory_fleet_workers SET health_note='health:sleep'
-              WHERE worker_id='worker:local-coordinator'`.pipe(Effect.orDie, Effect.asVoid);
-            const asleep = yield* Effect.exit(hook(context));
-            assert.strictEqual(launches, 0);
-            assert.isTrue(Exit.isFailure(asleep));
-            assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
-            yield* sql`UPDATE factory_fleet_workers SET health_note=NULL
-              WHERE worker_id='worker:local-coordinator'`;
-            // Paused in Fleet (draining): a clear refusal before any launch, never a wait.
-            yield* sql`UPDATE factory_fleet_workers SET status='draining'
-              WHERE worker_id='worker:local-coordinator'`;
-            const paused = yield* Effect.flip(hook(context));
-            assert.strictEqual(paused.message, LOCAL_COORDINATOR_PAUSED);
-            assert.isFalse(isStepFailed(paused));
-            assert.strictEqual(launches, 0);
-            assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
-            yield* sql`UPDATE factory_fleet_workers SET status='active'
-              WHERE worker_id='worker:local-coordinator'`;
-            const pm = {
-              actorId: SteeringAuthorId.make("author"),
-              projectId: ProjectId.make("proj-glue-1"),
-              role: "pm" as const,
-            };
-            const threadId = FactoryRequestId.make(saved.requestId);
-            yield* projectRoles.service.bindRequestProject(threadId, pm.projectId);
-            yield* projectRoles.service.setRole(pm);
-            yield* sql`CREATE TABLE orchestration_v2_projection_threads
-              (thread_id TEXT, project_id TEXT, deleted_at TEXT, payload_json TEXT)`;
-            yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES
-              (${threadId}, ${pm.projectId}, NULL, json_object('lineage',json_object('rootThreadId',${threadId})))`;
-            yield* store.updateCorrelation(saved.correlationId, {
-              pmActorId: pm.actorId,
+          }
+          preflight = sql`UPDATE projects SET workspace_root='/moved' WHERE id='proj-glue-1'`.pipe(
+            Effect.orDie,
+            Effect.asVoid,
+          );
+          const movedDuringAdmission = yield* Effect.exit(hook(context));
+          assert.strictEqual(launches, 0);
+          assert.isTrue(Exit.isFailure(movedDuringAdmission));
+          assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
+          yield* sql`UPDATE projects SET workspace_root=${repoPath} WHERE id='proj-glue-1'`;
+          preflight = sql`UPDATE factory_fleet_workers SET capabilities_json='[]'
+            WHERE worker_id='worker:local-coordinator'`.pipe(Effect.orDie, Effect.asVoid);
+          const lostCapability = yield* Effect.exit(hook(context));
+          assert.strictEqual(launches, 0);
+          assert.isTrue(Exit.isFailure(lostCapability));
+          assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
+          yield* sql`UPDATE factory_fleet_workers SET capabilities_json='["headless.build"]'
+            WHERE worker_id='worker:local-coordinator'`;
+          preflight = sql`UPDATE factory_fleet_workers SET health_note='health:sleep'
+            WHERE worker_id='worker:local-coordinator'`.pipe(Effect.orDie, Effect.asVoid);
+          const asleep = yield* Effect.exit(hook(context));
+          assert.strictEqual(launches, 0);
+          assert.isTrue(Exit.isFailure(asleep));
+          assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
+          yield* sql`UPDATE factory_fleet_workers SET health_note=NULL
+            WHERE worker_id='worker:local-coordinator'`;
+          // Paused in Fleet (draining): a clear refusal before any launch, never a wait.
+          yield* sql`UPDATE factory_fleet_workers SET status='draining'
+            WHERE worker_id='worker:local-coordinator'`;
+          const paused = yield* Effect.flip(hook(context));
+          assert.strictEqual(paused.message, LOCAL_COORDINATOR_PAUSED);
+          assert.isFalse(isStepFailed(paused));
+          assert.strictEqual(launches, 0);
+          assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
+          yield* sql`UPDATE factory_fleet_workers SET status='active'
+            WHERE worker_id='worker:local-coordinator'`;
+          const pm = {
+            actorId: SteeringAuthorId.make("author"),
+            projectId: ProjectId.make("proj-glue-1"),
+            role: "pm" as const,
+          };
+          const threadId = FactoryRequestId.make(saved.requestId);
+          yield* projectRoles.service.bindRequestProject(threadId, pm.projectId);
+          yield* projectRoles.service.setRole(pm);
+          yield* sql`CREATE TABLE orchestration_v2_projection_threads
+            (thread_id TEXT, project_id TEXT, deleted_at TEXT, payload_json TEXT)`;
+          yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES
+            (${threadId}, ${pm.projectId}, NULL, json_object('lineage',json_object('rootThreadId',${threadId})))`;
+          yield* store.updateCorrelation(saved.correlationId, {
+            pmActorId: pm.actorId,
+            pmThreadId: threadId,
+            specId: "spec",
+            criteriaHash: "a".repeat(64),
+          });
+          const approved = {
+            ...context,
+            input: {
+              ...context.input,
+              requestId: threadId,
               pmThreadId: threadId,
+              pmActorId: pm.actorId,
               specId: "spec",
               criteriaHash: "a".repeat(64),
-            });
-            const approved = {
-              ...context,
-              input: {
-                ...context.input,
-                requestId: threadId,
-                pmThreadId: threadId,
-                pmActorId: pm.actorId,
-                specId: "spec",
-                criteriaHash: "a".repeat(64),
-                intentRevision: 1,
-              },
-            };
-            preflight = projectRoles.service.revokeRole(pm).pipe(Effect.orDie, Effect.asVoid);
-            assert.isTrue(yield* Effect.isFailure(hook(approved)));
-            assert.strictEqual(launches, 0);
-            assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
-            yield* projectRoles.service.setRole(pm);
-            preflight =
-              sql`UPDATE orchestration_v2_projection_threads SET deleted_at='removed'`.pipe(
-                Effect.orDie,
-                Effect.asVoid,
-              );
-            assert.isTrue(yield* Effect.isFailure(hook(approved)));
-            yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at=NULL`;
-            yield* runFactoryMigrations();
-            yield* sql`INSERT INTO factory_requests (request_id, intent_revision, created_at)
-              VALUES (${threadId}, 1, 1)`;
-            preflight = sql`INSERT INTO factory_stock_threads (thread_id, refused_at)
-              VALUES (${threadId}, 1)`.pipe(Effect.orDie, Effect.asVoid);
-            const stockRoot = yield* Effect.result(hook(approved));
-            assert.strictEqual(launches, 0);
-            assert.isTrue(
-              stockRoot._tag === "Failure" &&
-                stockRoot.failure.message.includes("project access changed"),
-            );
-            assert.isEmpty(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`);
-            yield* sql`DELETE FROM factory_stock_threads WHERE thread_id=${threadId}`;
-            beforeLaunch =
-              sql`UPDATE factory_requests SET intent_revision=2 WHERE request_id=${threadId}`.pipe(
-                Effect.orDie,
-                Effect.asVoid,
-              );
-            preflight = Effect.void;
-            const revised = yield* Effect.result(hook(approved));
-            assert.strictEqual(launches, 0, "Material steering changed the request before launch");
-            assert.isTrue(
-              revised._tag === "Failure" &&
-                revised.failure.message.includes("specification has changed"),
-            );
-            assert.isEmpty(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`);
-            beforeLaunch = Effect.void;
-            yield* sql`UPDATE factory_requests SET intent_revision=1 WHERE request_id=${threadId}`;
-            for (const changed of [
-              { selectedWorkflowSha: "owner-selected" },
-              { intentRevision: 0 },
-              { pmActorId: "other" },
-              { criteriaHash: "b".repeat(64) },
-              { specId: "old" },
-            ]) {
-              const blocked = yield* Effect.flip(
-                hook({ ...approved, input: { ...approved.input, ...changed } }),
-              );
-              assert.include(
-                blocked.message,
-                "selectedWorkflowSha" in changed || "pmActorId" in changed
-                  ? "project access changed"
-                  : "specification has changed",
-              );
-            }
-            assert.strictEqual(launches, 0);
-            assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
-            const wrongRequest = yield* Effect.exit(
-              hook({ ...approved, requestId: FactoryRequestId.make("sibling") }),
-            );
-            assert.strictEqual(launches, 0);
-            assert.isTrue(Exit.isFailure(wrongRequest));
-            assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
-            yield* runFactoryPluginMigrations();
-            const legacy = yield* Effect.result(
-              hook({
-                ...approved,
-                input: {
-                  ...approved.input,
-                  acceptedCriteria: [{ platform: "ios", title: "Display the approved banner" }],
-                },
-              }).pipe(
-                Effect.provideService(
-                  ConfigProvider.ConfigProvider,
-                  ConfigProvider.fromUnknown({}),
-                ),
-              ),
-            );
-            assert.strictEqual(launches, 0, "The frozen criterion requires iOS verification");
-            assert.isEmpty(charges);
-            assert.isEmpty(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`);
-            if (legacy._tag !== "Failure") return assert.fail("Expected a verifier hold");
-            assert.instanceOf(legacy.failure, ProviderMeteredDispatcher.VerifierSetupHold);
-            assert.strictEqual(legacy.failure.verifierHold.mobileVerifierPlatform, "ios");
-            const mobile = (platforms: string[], enabled = true) =>
-              hook({ ...approved, input: { ...approved.input, targetPlatforms: platforms } }).pipe(
-                Effect.provideService(
-                  ConfigProvider.ConfigProvider,
-                  ConfigProvider.fromUnknown({
-                    T3CODE_FACTORY_VERIFIERS_ENABLED: "1",
-                    T3CODE_FACTORY_IOS_VERIFIER: enabled ? "1" : "0",
-                    T3CODE_FACTORY_ANDROID_VERIFIER: enabled ? "1" : "0",
-                  }),
-                ),
-              );
-            for (const platform of ["ios", "android"] as const) {
-              const held = (reason: "server" | "missing" | "invalid" | "disabled") =>
-                Effect.gen(function* () {
-                  const outcome = yield* Effect.result(mobile([platform], reason !== "server"));
-                  assert.strictEqual(launches, 0, platform);
-                  assert.isEmpty(charges);
-                  assert.isEmpty(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`);
-                  if (outcome._tag !== "Failure") return assert.fail("Expected a verifier hold");
-                  assert.instanceOf(outcome.failure, ProviderMeteredDispatcher.VerifierSetupHold);
-                  assert.deepInclude(outcome.failure.verifierHold, {
-                    mobileVerifierPlatform: platform,
-                    mobileVerifierHold: reason,
-                    reason: reason === "server" ? "plugin_disabled" : "invalid_input",
-                  });
-                  assert.include(outcome.failure.message.toLowerCase(), platform);
-                });
-              yield* held("server");
-              yield* held("missing");
-              const name = "factory.verifier." + platform;
-              yield* sql`INSERT INTO factory_plugins VALUES (${name},'1.0.0','verifier','[]','[]','{}',1)`;
-              yield* sql`INSERT INTO factory_plugin_project_bindings
-                (project_id,plugin_name,enabled,config_json,secret_bindings_json,updated_at_ms)
-                VALUES (${pm.projectId},${name},1,'{}','{}',1)`;
-              yield* held("invalid");
-              const preset = {
-                platform,
-                schemaVersion: 1,
-                presetId: "fixture",
-                appLinkSchemes: ["checkout"],
-                accountProvider: { mode: "none" },
-                login: { mode: "none" },
-                ...(platform === "ios"
-                  ? {
-                      buildCommand: "xcodebuild -sdk iphonesimulator",
-                      bundleId: "com.example.app",
-                      simulatorUdid: "SIM-UDID-FIXTURE",
-                    }
-                  : { buildCommand: "./gradlew assembleRelease", packageName: "com.example.app" }),
-              };
-              yield* sql`UPDATE factory_plugin_project_bindings SET config_json=${JSON.stringify(preset)},
-                enabled=0 WHERE plugin_name=${name}`;
-              yield* held("disabled");
-              yield* sql`UPDATE factory_plugin_project_bindings SET enabled=1 WHERE plugin_name=${name}`;
-              preflight =
-                sql`UPDATE factory_plugin_project_bindings SET enabled=0 WHERE plugin_name=${name}`.pipe(
-                  Effect.orDie,
-                  Effect.asVoid,
-                );
-              yield* held("disabled");
-              beforeLaunch = preflight;
-              preflight = Effect.void;
-              yield* sql`UPDATE factory_plugin_project_bindings SET enabled=1 WHERE plugin_name=${name}`;
-              yield* held("disabled");
-              beforeLaunch = Effect.void;
-              yield* sql`UPDATE factory_plugin_project_bindings SET enabled=1 WHERE plugin_name=${name}`;
-            }
-            const build = WorkflowNodeId.make("build-web");
-            const interpreter = Layer.mock(WorkflowInterpreterPort, {
-              getRunNodePin: () => Effect.succeedNone,
-              resumeRun: (runId) =>
-                mobile(["ios", "android"]).pipe(
-                  Effect.as({
-                    runId,
-                    pin: {
-                      runId,
-                      projectId: pm.projectId,
-                      workflowId: WorkflowDefId.make("wf-glue"),
-                      version: 1,
-                      canonicalSha256: Sha256Hex.make("b".repeat(64)),
-                      pinnedTemplates: {},
-                      nodeIds: [build],
-                      pinnedAtMs: 1,
-                    },
-                    status: "waiting_approval" as const,
-                    currentNodeId: null,
-                    completedNodeIds: [build],
-                    idempotencyKey: "approved",
-                    startedAtMs: 1,
-                    updatedAtMs: 2,
-                    failureReason: null,
-                  }),
-                ),
-            });
-            const resumeWithLimit = (maxAttempts: number) =>
-              Effect.flatMap(ApprovalResume.DurableApprovalResumeService, (service) =>
-                service.processPendingWakeups({ maxAttempts, nowMs: 80_000 }),
-              ).pipe(Effect.provide(ApprovalResume.layer.pipe(Layer.provide(interpreter))));
-            const resume = resumeWithLimit(3);
-            yield* store.enqueueApprovalWakeup({
-              correlationId: saved.correlationId,
-              interpretedRunId: context.runId,
-              decisionId: "approve-build",
-              gateId: "before-build",
               intentRevision: 1,
-            });
-            budgetState.allowed = false;
-            for (let i = 0; i < 4; i++) yield* resume;
-            const waiting = Option.getOrThrow(yield* store.getWakeupByDecisionId("approve-build"));
-            assert.strictEqual(launches, 0);
-            assert.isEmpty(charges);
-            assert.isEmpty(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`);
-            assert.strictEqual(waiting.attemptCount, 0);
-            assert.strictEqual(waiting.status, "pending");
-            assert.isTrue(waiting.lastError?.endsWith(" [budget_cap_reached]."));
-            budgetState.allowed = true;
-            yield* runFactorySteeringMigrations();
-            beforeLaunch = sql`INSERT INTO factory_steering_control_changes
-              (mode,previous_mode,set_by,role,set_at,reason)
-              VALUES ('freeze','open','pm','owner','now','pause')`.pipe(
+            },
+          };
+          preflight = projectRoles.service.revokeRole(pm).pipe(Effect.orDie, Effect.asVoid);
+          assert.isTrue(yield* Effect.isFailure(hook(approved)));
+          assert.strictEqual(launches, 0);
+          assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
+          yield* projectRoles.service.setRole(pm);
+          preflight = sql`UPDATE orchestration_v2_projection_threads SET deleted_at='removed'`.pipe(
+            Effect.orDie,
+            Effect.asVoid,
+          );
+          assert.isTrue(yield* Effect.isFailure(hook(approved)));
+          yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at=NULL`;
+          yield* runFactoryMigrations();
+          yield* sql`INSERT INTO factory_requests (request_id, intent_revision, created_at)
+            VALUES (${threadId}, 1, 1)`;
+          preflight = sql`INSERT INTO factory_stock_threads (thread_id, refused_at)
+            VALUES (${threadId}, 1)`.pipe(Effect.orDie, Effect.asVoid);
+          const stockRoot = yield* Effect.result(hook(approved));
+          assert.strictEqual(launches, 0);
+          assert.isTrue(
+            stockRoot._tag === "Failure" &&
+              stockRoot.failure.message.includes("project access changed"),
+          );
+          assert.isEmpty(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`);
+          yield* sql`DELETE FROM factory_stock_threads WHERE thread_id=${threadId}`;
+          beforeLaunch =
+            sql`UPDATE factory_requests SET intent_revision=2 WHERE request_id=${threadId}`.pipe(
               Effect.orDie,
               Effect.asVoid,
             );
-            yield* resume;
-            const frozen = Option.getOrThrow(yield* store.getWakeupByDecisionId("approve-build"));
-            assert.strictEqual(launches, 0);
-            assert.isEmpty(charges);
-            assert.isEmpty(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`);
-            assert.deepEqual([frozen.status, frozen.attemptCount], ["pending", 0]);
-            assert.include(frozen.lastError, FACTORY_FROZEN);
-            assert.isEmpty(yield* resume);
-            beforeLaunch = Effect.void;
-            yield* sql`INSERT INTO factory_steering_control_changes
-              (mode,previous_mode,set_by,role,set_at,reason)
-              VALUES ('open','freeze','pm','owner','later','resume')`;
-            // The worker died after acceptance on its last claim, before saving the hold.
-            yield* runInterpreterMigrations();
-            yield* sql`INSERT INTO factory_interpreter_runs
-              (run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,
-               definition_snapshot_json,input_json,idempotency_key,status,current_node_id,
-               completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
-              VALUES (${context.runId},${pm.projectId},'wf-glue',1,${"b".repeat(64)},'{}','["build-web"]',
-                '{}','{}','approved','running',${build},'[]','{}',1,1,2)`;
-            const claimed = yield* store.claimPendingWakeups({
-              claimerId: "lost-after-acceptance",
-              nowMs: 1,
-              maxAttempts: 1,
-            });
-            assert.strictEqual(claimed[0]?.decisionId, "approve-build");
-            yield* Effect.flip(mobile(["ios", "android"]));
-            assert.strictEqual(launches, 1);
-            assert.lengthOf(yield* resumeWithLimit(1), 1);
-            for (let i = 0; i < 4; i++) yield* resume;
-            const running = Option.getOrThrow(yield* store.getWakeupByDecisionId("approve-build"));
-            assert.strictEqual(launches, 1);
-            assert.isEmpty(charges);
-            assert.deepEqual([running.status, running.attemptCount], ["pending", 0]);
-            assert.include(running.lastError, "Reconcile this dispatch");
-            observedTurnId = "another-turn";
-            assert.strictEqual((yield* resumeWithLimit(1))[0]?.status, "failed");
-            const mismatched = Option.getOrThrow(
-              yield* store.getWakeupByDecisionId("approve-build"),
+          preflight = Effect.void;
+          const revised = yield* Effect.result(hook(approved));
+          assert.strictEqual(launches, 0, "Material steering changed the request before launch");
+          assert.isTrue(
+            revised._tag === "Failure" &&
+              revised.failure.message.includes("specification has changed"),
+          );
+          assert.isEmpty(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`);
+          beforeLaunch = Effect.void;
+          yield* sql`UPDATE factory_requests SET intent_revision=1 WHERE request_id=${threadId}`;
+          for (const changed of [
+            { selectedWorkflowSha: "owner-selected" },
+            { intentRevision: 0 },
+            { pmActorId: "other" },
+            { criteriaHash: "b".repeat(64) },
+            { specId: "old" },
+          ]) {
+            const blocked = yield* Effect.flip(
+              hook({ ...approved, input: { ...approved.input, ...changed } }),
             );
-            assert.deepEqual([mismatched.status, mismatched.attemptCount], ["pending", 0]);
-            assert.include(mismatched.lastError, "Reconcile this dispatch");
-            assert.strictEqual(launches, 1);
-            assert.isEmpty(charges);
-            observedTurnId = built.turnId;
-            yield* sql`CREATE TRIGGER delay_settlement BEFORE UPDATE OF settled_at_ms ON factory_dispatch_outbox
-              BEGIN SELECT RAISE(ABORT, 'private settlement failure'); END`;
-            assert.strictEqual((yield* resumeWithLimit(1))[0]?.status, "failed");
-            const unsettled = Option.getOrThrow(
-              yield* store.getWakeupByDecisionId("approve-build"),
+            assert.include(
+              blocked.message,
+              "selectedWorkflowSha" in changed || "pmActorId" in changed
+                ? "project access changed"
+                : "specification has changed",
             );
-            assert.deepEqual([unsettled.status, unsettled.attemptCount], ["pending", 0]);
-            assert.include(unsettled.lastError, "Reconcile this dispatch");
-            assert.notInclude(unsettled.lastError, "private settlement failure");
-            assert.strictEqual(launches, 1);
-            assert.isEmpty(charges);
-            yield* sql`DROP TRIGGER delay_settlement`;
-            yield* sql`CREATE TRIGGER delay_debit BEFORE UPDATE OF debit_pending ON factory_dispatch_outbox
-              WHEN OLD.debit_pending=1 AND NEW.debit_pending=0
-              BEGIN SELECT RAISE(ABORT, 'debit unavailable'); END`;
-            for (let i = 0; i < 4; i++) yield* resume;
-            const unpaid = Option.getOrThrow(yield* store.getWakeupByDecisionId("approve-build"));
-            assert.strictEqual(launches, 1);
-            assert.isEmpty(charges);
-            assert.deepEqual([unpaid.status, unpaid.attemptCount], ["pending", 0]);
-            assert.include(unpaid.lastError, "Pending budget debit");
-            yield* sql`DROP TRIGGER delay_debit`;
-            yield* sql`CREATE TRIGGER revoke_at_debit AFTER UPDATE OF debit_pending ON factory_dispatch_outbox
-              WHEN OLD.debit_pending=1 AND NEW.debit_pending=0
-              BEGIN UPDATE factory_fleet_leases SET active=0, revoked_at_ms=1
-                WHERE request_id=NEW.request_id AND active=1; END`;
-            assert.strictEqual((yield* resumeWithLimit(1))[0]?.status, "failed");
-            const debited = Option.getOrThrow(yield* store.getWakeupByDecisionId("approve-build"));
-            assert.deepEqual([debited.status, debited.attemptCount], ["pending", 0]);
-            assert.strictEqual(launches, 1);
-            assert.lengthOf(charges, 1);
-            assert.isEmpty(yield* sql`SELECT candidate_id FROM factory_candidate_manifests`);
-            yield* sql`DROP TRIGGER revoke_at_debit`;
-            yield* sql`ALTER TABLE factory_candidate_manifests RENAME TO unavailable_candidates`;
-            assert.strictEqual((yield* resumeWithLimit(1))[0]?.status, "failed");
-            const unreadable = Option.getOrThrow(
-              yield* store.getWakeupByDecisionId("approve-build"),
-            );
-            assert.deepEqual([unreadable.status, unreadable.attemptCount], ["pending", 0]);
-            assert.strictEqual(launches, 1);
-            assert.lengthOf(charges, 1);
-            yield* sql`ALTER TABLE unavailable_candidates RENAME TO factory_candidate_manifests`;
-            yield* sql`CREATE TRIGGER lose_candidate_lease BEFORE INSERT ON factory_candidate_manifests
-              BEGIN UPDATE factory_fleet_leases SET active=0, revoked_at_ms=1 WHERE lease_id=NEW.lease_id; END`;
-            assert.strictEqual((yield* resumeWithLimit(1))[0]?.status, "failed");
-            const pendingSave = Option.getOrThrow(
-              yield* store.getWakeupByDecisionId("approve-build"),
-            );
-            assert.deepEqual([pendingSave.status, pendingSave.attemptCount], ["pending", 0]);
-            assert.include(pendingSave.lastError, "Reconcile the existing run");
-            assert.strictEqual(launches, 1);
-            assert.lengthOf(charges, 1);
-            assert.isTrue(
-              Option.isNone(yield* store.getLatestCandidateManifest(saved.correlationId)),
-            );
-            assert.lengthOf(yield* sql`SELECT candidate_id FROM factory_candidate_jobs`, 0);
-            yield* sql`DROP TRIGGER lose_candidate_lease`;
-            assert.strictEqual((yield* resumeWithLimit(1))[0]?.status, "completed");
-            assert.isEmpty(yield* resume);
-            yield* mobile(["ios", "android"]);
-            assert.strictEqual(launches, 1);
-            assert.lengthOf(charges, 1);
-            assert.strictEqual(
-              (yield* sql`SELECT candidate_id FROM factory_candidate_jobs`).length,
-              1,
-            );
-
-            // Glue 2 & N-3: the request has mobile criteria, so the manifest id binds the commit.
-            const manifestOpt = yield* store.getLatestCandidateManifest("corr-auto-lease");
-            assert.isTrue(Option.isSome(manifestOpt));
-            if (Option.isSome(manifestOpt)) {
-              const { buildId, headSha } = manifestOpt.value;
-              assert.match(buildId, new RegExp(`^build:${headSha.slice(0, 12)}:[0-9a-f]{12}$`));
-            }
-
-            // Glue 2: Auto-acquired lease was cleanly released after finalization!
-            const activeAfter = yield* leases.listLeases({
-              projectId: ProjectId.make("proj-glue-1"),
-              requestId: FactoryRequestId.make("req-auto-lease"),
-              activeOnly: true,
-            });
-            assert.strictEqual(activeAfter.length, 0);
-
-            // Losing the lease while an accepted turn runs leaves that turn for reconciliation.
-            const accepted = yield* Deferred.make<void>();
-            afterAcceptance = Deferred.succeed(accepted, undefined).pipe(
-              Effect.andThen(Effect.never),
-            );
-            let fenceLost = false;
-            const lostDuringTurn = yield* Effect.forkChild(
-              Effect.flip(
-                dispatcher.makeInterpreterStepHook({
-                  ...hookOptions,
-                  leasePort: {
-                    ...leases,
-                    verifyActiveFence: (input) =>
-                      fenceLost
-                        ? Effect.succeed({ valid: false, message: "Lease revoked." })
-                        : leases.verifyActiveFence(input),
-                  },
-                })({
-                  ...approved,
-                  node: {
-                    ...(approved.node as Record<string, unknown>),
-                    nodeId: "build-heartbeat",
-                  } as never,
+          }
+          assert.strictEqual(launches, 0);
+          assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
+          const wrongRequest = yield* Effect.exit(
+            hook({ ...approved, requestId: FactoryRequestId.make("sibling") }),
+          );
+          assert.strictEqual(launches, 0);
+          assert.isTrue(Exit.isFailure(wrongRequest));
+          assert.lengthOf(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`, 0);
+          yield* runFactoryPluginMigrations();
+          const legacy = yield* Effect.result(
+            hook({
+              ...approved,
+              input: {
+                ...approved.input,
+                acceptedCriteria: [{ platform: "ios", title: "Display the approved banner" }],
+              },
+            }).pipe(
+              Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({})),
+            ),
+          );
+          assert.strictEqual(launches, 0, "The frozen criterion requires iOS verification");
+          assert.isEmpty(charges);
+          assert.isEmpty(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`);
+          if (legacy._tag !== "Failure") return assert.fail("Expected a verifier hold");
+          assert.instanceOf(legacy.failure, ProviderMeteredDispatcher.VerifierSetupHold);
+          assert.strictEqual(legacy.failure.verifierHold.mobileVerifierPlatform, "ios");
+          const mobile = (platforms: string[], enabled = true) =>
+            hook({ ...approved, input: { ...approved.input, targetPlatforms: platforms } }).pipe(
+              Effect.provideService(
+                ConfigProvider.ConfigProvider,
+                ConfigProvider.fromUnknown({
+                  T3CODE_FACTORY_VERIFIERS_ENABLED: "1",
+                  T3CODE_FACTORY_IOS_VERIFIER: enabled ? "1" : "0",
+                  T3CODE_FACTORY_ANDROID_VERIFIER: enabled ? "1" : "0",
                 }),
               ),
             );
-            yield* Effect.raceFirst(
-              Deferred.await(accepted),
-              Fiber.join(lostDuringTurn).pipe(
-                Effect.flatMap((early) => Effect.die(`Failed before acceptance: ${early.message}`)),
-              ),
-            );
-            fenceLost = true;
-            yield* TestClock.adjust("11 seconds");
-            const lost = yield* Fiber.join(lostDuringTurn);
-            assert.strictEqual(launches, 2);
-            assert.lengthOf(charges, 1);
-            assert.strictEqual("dispatchHold" in lost ? lost.dispatchHold : null, "reconciling");
-            assert.deepStrictEqual(
-              yield* sql`SELECT status, turn_id FROM factory_dispatch_outbox
-                WHERE step_id='build-heartbeat'`,
-              [{ status: "dispatched", turn_id: `${built.turnId}:build-heartbeat` }],
-            );
-
-            // A run restarted after a failure builds in its own checkout, never the failed run's.
-            const failedBuild = Option.getOrThrow(
-              yield* store.getLatestCandidateManifest(saved.correlationId),
-            );
-            yield* leases.revokeForWorker(WorkerId.make("worker:local-coordinator"));
-            yield* store.updateCorrelation(saved.correlationId, {
-              ...WorktreeSessionCoordinator.restartWorkspaceBinding(
-                saved.correlationId,
-                "outer-restart",
-              ),
-              outerRunId: "outer-restart",
-              interpretedRunId: "run-restart",
-              status: "running",
-            });
-            afterAcceptance = undefined;
-            yield* Effect.exit(hook({ ...approved, runId: "run-restart" as never }));
-            const restarted = workspaces.get("run-restart:build-web");
-            assert.isDefined(restarted);
-            assert.notStrictEqual(restarted, failedBuild.workspacePath);
-            assert.notInclude(
-              git(restarted!, ["log", "--format=%H"]).split("\n"),
-              failedBuild.headSha,
-            );
-            assert.isTrue(NodeFS.existsSync(failedBuild.workspacePath));
-
-            // A refusal no retry can fix ends the step, so the request fails instead of retrying.
-            yield* store.updateCorrelation(saved.correlationId, {
-              ...WorktreeSessionCoordinator.restartWorkspaceBinding(
-                saved.correlationId,
-                "outer-unpriced",
-              ),
-              outerRunId: "outer-unpriced",
-              interpretedRunId: "run-unpriced",
-              status: "running",
-            });
-            const launchesBefore = launches;
-            const unpriced = yield* Effect.flip(
-              hook({
-                ...approved,
-                runId: "run-unpriced" as never,
-                node: {
-                  ...(approved.node as object),
-                  extensions: {
-                    ...(approved.node as { readonly extensions: object }).extensions,
-                    model: "gpt-50",
+          for (const platform of ["ios", "android"] as const) {
+            const held = (reason: "server" | "missing" | "invalid" | "disabled") =>
+              Effect.gen(function* () {
+                const outcome = yield* Effect.result(mobile([platform], reason !== "server"));
+                assert.strictEqual(launches, 0, platform);
+                assert.isEmpty(charges);
+                assert.isEmpty(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`);
+                if (outcome._tag !== "Failure") return assert.fail("Expected a verifier hold");
+                assert.instanceOf(outcome.failure, ProviderMeteredDispatcher.VerifierSetupHold);
+                assert.deepInclude(outcome.failure.verifierHold, {
+                  mobileVerifierPlatform: platform,
+                  mobileVerifierHold: reason,
+                  reason: reason === "server" ? "plugin_disabled" : "invalid_input",
+                });
+                assert.include(outcome.failure.message.toLowerCase(), platform);
+              });
+            yield* held("server");
+            yield* held("missing");
+            const name = "factory.verifier." + platform;
+            yield* sql`INSERT INTO factory_plugins VALUES (${name},'1.0.0','verifier','[]','[]','{}',1)`;
+            yield* sql`INSERT INTO factory_plugin_project_bindings
+              (project_id,plugin_name,enabled,config_json,secret_bindings_json,updated_at_ms)
+              VALUES (${pm.projectId},${name},1,'{}','{}',1)`;
+            yield* held("invalid");
+            const preset = {
+              platform,
+              schemaVersion: 1,
+              presetId: "fixture",
+              appLinkSchemes: ["checkout"],
+              accountProvider: { mode: "none" },
+              login: { mode: "none" },
+              ...(platform === "ios"
+                ? {
+                    buildCommand: "xcodebuild -sdk iphonesimulator",
+                    bundleId: "com.example.app",
+                    simulatorUdid: "SIM-UDID-FIXTURE",
+                  }
+                : { buildCommand: "./gradlew assembleRelease", packageName: "com.example.app" }),
+            };
+            yield* sql`UPDATE factory_plugin_project_bindings SET config_json=${JSON.stringify(preset)},
+              enabled=0 WHERE plugin_name=${name}`;
+            yield* held("disabled");
+            yield* sql`UPDATE factory_plugin_project_bindings SET enabled=1 WHERE plugin_name=${name}`;
+            preflight =
+              sql`UPDATE factory_plugin_project_bindings SET enabled=0 WHERE plugin_name=${name}`.pipe(
+                Effect.orDie,
+                Effect.asVoid,
+              );
+            yield* held("disabled");
+            beforeLaunch = preflight;
+            preflight = Effect.void;
+            yield* sql`UPDATE factory_plugin_project_bindings SET enabled=1 WHERE plugin_name=${name}`;
+            yield* held("disabled");
+            beforeLaunch = Effect.void;
+            yield* sql`UPDATE factory_plugin_project_bindings SET enabled=1 WHERE plugin_name=${name}`;
+          }
+          const build = WorkflowNodeId.make("build-web");
+          const interpreter = Layer.mock(WorkflowInterpreterPort, {
+            getRunNodePin: () => Effect.succeedNone,
+            resumeRun: (runId) =>
+              mobile(["ios", "android"]).pipe(
+                Effect.as({
+                  runId,
+                  pin: {
+                    runId,
+                    projectId: pm.projectId,
+                    workflowId: WorkflowDefId.make("wf-glue"),
+                    version: 1,
+                    canonicalSha256: Sha256Hex.make("b".repeat(64)),
+                    pinnedTemplates: {},
+                    nodeIds: [build],
+                    pinnedAtMs: 1,
                   },
+                  status: "waiting_approval" as const,
+                  currentNodeId: null,
+                  completedNodeIds: [build],
+                  idempotencyKey: "approved",
+                  startedAtMs: 1,
+                  updatedAtMs: 2,
+                  failureReason: null,
+                }),
+              ),
+          });
+          const resumeWithLimit = (maxAttempts: number) =>
+            Effect.flatMap(ApprovalResume.DurableApprovalResumeService, (service) =>
+              service.processPendingWakeups({ maxAttempts, nowMs: 80_000 }),
+            ).pipe(Effect.provide(ApprovalResume.layer.pipe(Layer.provide(interpreter))));
+          const resume = resumeWithLimit(3);
+          yield* store.enqueueApprovalWakeup({
+            correlationId: saved.correlationId,
+            interpretedRunId: context.runId,
+            decisionId: "approve-build",
+            gateId: "before-build",
+            intentRevision: 1,
+          });
+          budgetState.allowed = false;
+          for (let i = 0; i < 4; i++) yield* resume;
+          const waiting = Option.getOrThrow(yield* store.getWakeupByDecisionId("approve-build"));
+          assert.strictEqual(launches, 0);
+          assert.isEmpty(charges);
+          assert.isEmpty(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`);
+          assert.strictEqual(waiting.attemptCount, 0);
+          assert.strictEqual(waiting.status, "pending");
+          assert.isTrue(waiting.lastError?.endsWith(" [budget_cap_reached]."));
+          budgetState.allowed = true;
+          yield* runFactorySteeringMigrations();
+          beforeLaunch = sql`INSERT INTO factory_steering_control_changes
+            (mode,previous_mode,set_by,role,set_at,reason)
+            VALUES ('freeze','open','pm','owner','now','pause')`.pipe(Effect.orDie, Effect.asVoid);
+          yield* resume;
+          const frozen = Option.getOrThrow(yield* store.getWakeupByDecisionId("approve-build"));
+          assert.strictEqual(launches, 0);
+          assert.isEmpty(charges);
+          assert.isEmpty(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`);
+          assert.deepEqual([frozen.status, frozen.attemptCount], ["pending", 0]);
+          assert.include(frozen.lastError, FACTORY_FROZEN);
+          assert.isEmpty(yield* resume);
+          beforeLaunch = Effect.void;
+          yield* sql`INSERT INTO factory_steering_control_changes
+            (mode,previous_mode,set_by,role,set_at,reason)
+            VALUES ('open','freeze','pm','owner','later','resume')`;
+          // The worker died after acceptance on its last claim, before saving the hold.
+          yield* runInterpreterMigrations();
+          yield* sql`INSERT INTO factory_interpreter_runs
+            (run_id,project_id,workflow_id,version,canonical_sha256,template_pins_json,node_ids_json,
+             definition_snapshot_json,input_json,idempotency_key,status,current_node_id,
+             completed_node_ids_json,execution_context_json,pinned_at_ms,started_at_ms,updated_at_ms)
+            VALUES (${context.runId},${pm.projectId},'wf-glue',1,${"b".repeat(64)},'{}','["build-web"]',
+              '{}','{}','approved','running',${build},'[]','{}',1,1,2)`;
+          const claimed = yield* store.claimPendingWakeups({
+            claimerId: "lost-after-acceptance",
+            nowMs: 1,
+            maxAttempts: 1,
+          });
+          assert.strictEqual(claimed[0]?.decisionId, "approve-build");
+          yield* Effect.flip(mobile(["ios", "android"]));
+          assert.strictEqual(launches, 1);
+          assert.lengthOf(yield* resumeWithLimit(1), 1);
+          for (let i = 0; i < 4; i++) yield* resume;
+          const running = Option.getOrThrow(yield* store.getWakeupByDecisionId("approve-build"));
+          assert.strictEqual(launches, 1);
+          assert.isEmpty(charges);
+          assert.deepEqual([running.status, running.attemptCount], ["pending", 0]);
+          assert.include(running.lastError, "Reconcile this dispatch");
+          observedTurnId = "another-turn";
+          assert.strictEqual((yield* resumeWithLimit(1))[0]?.status, "failed");
+          const mismatched = Option.getOrThrow(yield* store.getWakeupByDecisionId("approve-build"));
+          assert.deepEqual([mismatched.status, mismatched.attemptCount], ["pending", 0]);
+          assert.include(mismatched.lastError, "Reconcile this dispatch");
+          assert.strictEqual(launches, 1);
+          assert.isEmpty(charges);
+          observedTurnId = built.turnId;
+          yield* sql`CREATE TRIGGER delay_settlement BEFORE UPDATE OF settled_at_ms ON factory_dispatch_outbox
+            BEGIN SELECT RAISE(ABORT, 'private settlement failure'); END`;
+          assert.strictEqual((yield* resumeWithLimit(1))[0]?.status, "failed");
+          const unsettled = Option.getOrThrow(yield* store.getWakeupByDecisionId("approve-build"));
+          assert.deepEqual([unsettled.status, unsettled.attemptCount], ["pending", 0]);
+          assert.include(unsettled.lastError, "Reconcile this dispatch");
+          assert.notInclude(unsettled.lastError, "private settlement failure");
+          assert.strictEqual(launches, 1);
+          assert.isEmpty(charges);
+          yield* sql`DROP TRIGGER delay_settlement`;
+          yield* sql`CREATE TRIGGER delay_debit BEFORE UPDATE OF debit_pending ON factory_dispatch_outbox
+            WHEN OLD.debit_pending=1 AND NEW.debit_pending=0
+            BEGIN SELECT RAISE(ABORT, 'debit unavailable'); END`;
+          for (let i = 0; i < 4; i++) yield* resume;
+          const unpaid = Option.getOrThrow(yield* store.getWakeupByDecisionId("approve-build"));
+          assert.strictEqual(launches, 1);
+          assert.isEmpty(charges);
+          assert.deepEqual([unpaid.status, unpaid.attemptCount], ["pending", 0]);
+          assert.include(unpaid.lastError, "Pending budget debit");
+          yield* sql`DROP TRIGGER delay_debit`;
+          yield* sql`CREATE TRIGGER revoke_at_debit AFTER UPDATE OF debit_pending ON factory_dispatch_outbox
+            WHEN OLD.debit_pending=1 AND NEW.debit_pending=0
+            BEGIN UPDATE factory_fleet_leases SET active=0, revoked_at_ms=1
+              WHERE request_id=NEW.request_id AND active=1; END`;
+          assert.strictEqual((yield* resumeWithLimit(1))[0]?.status, "failed");
+          const debited = Option.getOrThrow(yield* store.getWakeupByDecisionId("approve-build"));
+          assert.deepEqual([debited.status, debited.attemptCount], ["pending", 0]);
+          assert.strictEqual(launches, 1);
+          assert.lengthOf(charges, 1);
+          assert.isEmpty(yield* sql`SELECT candidate_id FROM factory_candidate_manifests`);
+          yield* sql`DROP TRIGGER revoke_at_debit`;
+          yield* sql`ALTER TABLE factory_candidate_manifests RENAME TO unavailable_candidates`;
+          assert.strictEqual((yield* resumeWithLimit(1))[0]?.status, "failed");
+          const unreadable = Option.getOrThrow(yield* store.getWakeupByDecisionId("approve-build"));
+          assert.deepEqual([unreadable.status, unreadable.attemptCount], ["pending", 0]);
+          assert.strictEqual(launches, 1);
+          assert.lengthOf(charges, 1);
+          yield* sql`ALTER TABLE unavailable_candidates RENAME TO factory_candidate_manifests`;
+          yield* sql`CREATE TRIGGER lose_candidate_lease BEFORE INSERT ON factory_candidate_manifests
+            BEGIN UPDATE factory_fleet_leases SET active=0, revoked_at_ms=1 WHERE lease_id=NEW.lease_id; END`;
+          assert.strictEqual((yield* resumeWithLimit(1))[0]?.status, "failed");
+          const pendingSave = Option.getOrThrow(
+            yield* store.getWakeupByDecisionId("approve-build"),
+          );
+          assert.deepEqual([pendingSave.status, pendingSave.attemptCount], ["pending", 0]);
+          assert.include(pendingSave.lastError, "Reconcile the existing run");
+          assert.strictEqual(launches, 1);
+          assert.lengthOf(charges, 1);
+          assert.isTrue(
+            Option.isNone(yield* store.getLatestCandidateManifest(saved.correlationId)),
+          );
+          assert.lengthOf(yield* sql`SELECT candidate_id FROM factory_candidate_jobs`, 0);
+          yield* sql`DROP TRIGGER lose_candidate_lease`;
+          assert.strictEqual((yield* resumeWithLimit(1))[0]?.status, "completed");
+          assert.isEmpty(yield* resume);
+          yield* mobile(["ios", "android"]);
+          assert.strictEqual(launches, 1);
+          assert.lengthOf(charges, 1);
+          assert.strictEqual(
+            (yield* sql`SELECT candidate_id FROM factory_candidate_jobs`).length,
+            1,
+          );
+
+          // Glue 2 & N-3: the request has mobile criteria, so the manifest id binds the commit.
+          const manifestOpt = yield* store.getLatestCandidateManifest("corr-auto-lease");
+          assert.isTrue(Option.isSome(manifestOpt));
+          if (Option.isSome(manifestOpt)) {
+            const { buildId, headSha } = manifestOpt.value;
+            assert.match(buildId, new RegExp(`^build:${headSha.slice(0, 12)}:[0-9a-f]{12}$`));
+          }
+
+          // Glue 2: Auto-acquired lease was cleanly released after finalization!
+          const activeAfter = yield* leases.listLeases({
+            projectId: ProjectId.make("proj-glue-1"),
+            requestId: FactoryRequestId.make("req-auto-lease"),
+            activeOnly: true,
+          });
+          assert.strictEqual(activeAfter.length, 0);
+
+          // Losing the lease while an accepted turn runs leaves that turn for reconciliation.
+          const accepted = yield* Deferred.make<void>();
+          afterAcceptance = Deferred.succeed(accepted, undefined).pipe(
+            Effect.andThen(Effect.never),
+          );
+          let fenceLost = false;
+          const lostDuringTurn = yield* Effect.forkChild(
+            Effect.flip(
+              dispatcher.makeInterpreterStepHook({
+                ...hookOptions,
+                leasePort: {
+                  ...leases,
+                  verifyActiveFence: (input) =>
+                    fenceLost
+                      ? Effect.succeed({ valid: false, message: "Lease revoked." })
+                      : leases.verifyActiveFence(input),
+                },
+              })({
+                ...approved,
+                node: {
+                  ...(approved.node as Record<string, unknown>),
+                  nodeId: "build-heartbeat",
                 } as never,
               }),
-            );
-            assert.isTrue(isStepFailed(unpriced), unpriced.message);
-            // The owner reads this; the code stays at the end for logs.
-            assert.match(
-              unpriced.message,
-              /^Step "[^"]+" stopped: Factory has no price for the codex model "gpt-50", so it sent no turn and charged nothing\. Ask the server administrator to choose a model with a known price, then start again\. \(code pricing_unknown\)$/,
-            );
-            assert.strictEqual(launches, launchesBefore);
-          }).pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                sqlite,
-                ledger,
-                workerRegistry,
-                leaseStore,
-                worktree,
-                budgetLayer,
-                transportLayer,
-                dispLayer,
-              ),
             ),
           );
-        });
+          yield* Effect.raceFirst(
+            Deferred.await(accepted),
+            Fiber.join(lostDuringTurn).pipe(
+              Effect.flatMap((early) => Effect.die(`Failed before acceptance: ${early.message}`)),
+            ),
+          );
+          fenceLost = true;
+          yield* TestClock.adjust("11 seconds");
+          const lost = yield* Fiber.join(lostDuringTurn);
+          assert.strictEqual(launches, 2);
+          assert.lengthOf(charges, 1);
+          assert.strictEqual("dispatchHold" in lost ? lost.dispatchHold : null, "reconciling");
+          assert.deepStrictEqual(
+            yield* sql`SELECT status, turn_id FROM factory_dispatch_outbox
+              WHERE step_id='build-heartbeat'`,
+            [{ status: "dispatched", turn_id: `${built.turnId}:build-heartbeat` }],
+          );
+
+          // A run restarted after a failure builds in its own checkout, never the failed run's.
+          const failedBuild = Option.getOrThrow(
+            yield* store.getLatestCandidateManifest(saved.correlationId),
+          );
+          yield* leases.revokeForWorker(WorkerId.make("worker:local-coordinator"));
+          yield* store.updateCorrelation(saved.correlationId, {
+            ...WorktreeSessionCoordinator.restartWorkspaceBinding(
+              saved.correlationId,
+              "outer-restart",
+            ),
+            outerRunId: "outer-restart",
+            interpretedRunId: "run-restart",
+            status: "running",
+          });
+          afterAcceptance = undefined;
+          yield* Effect.exit(hook({ ...approved, runId: "run-restart" as never }));
+          const restarted = workspaces.get("run-restart:build-web");
+          assert.isDefined(restarted);
+          assert.notStrictEqual(restarted, failedBuild.workspacePath);
+          assert.notInclude(
+            git(restarted!, ["log", "--format=%H"]).split("\n"),
+            failedBuild.headSha,
+          );
+          assert.isTrue(NodeFS.existsSync(failedBuild.workspacePath));
+
+          // A refusal no retry can fix ends the step, so the request fails instead of retrying.
+          yield* store.updateCorrelation(saved.correlationId, {
+            ...WorktreeSessionCoordinator.restartWorkspaceBinding(
+              saved.correlationId,
+              "outer-unpriced",
+            ),
+            outerRunId: "outer-unpriced",
+            interpretedRunId: "run-unpriced",
+            status: "running",
+          });
+          const launchesBefore = launches;
+          const unpriced = yield* Effect.flip(
+            hook({
+              ...approved,
+              runId: "run-unpriced" as never,
+              node: {
+                ...(approved.node as object),
+                extensions: {
+                  ...(approved.node as { readonly extensions: object }).extensions,
+                  model: "gpt-50",
+                },
+              } as never,
+            }),
+          );
+          assert.isTrue(isStepFailed(unpriced), unpriced.message);
+          // The owner reads this; the code stays at the end for logs.
+          assert.match(
+            unpriced.message,
+            /^Step "[^"]+" stopped: Factory has no price for the codex model "gpt-50", so it sent no turn and charged nothing\. Ask the server administrator to choose a model with a known price, then start again\. \(code pricing_unknown\)$/,
+          );
+          assert.strictEqual(launches, launchesBefore);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              sqlite,
+              ledger,
+              workerRegistry,
+              leaseStore,
+              worktree,
+              budgetLayer,
+              transportLayer,
+              dispLayer,
+            ),
+          ),
+        );
       }),
   );
 });

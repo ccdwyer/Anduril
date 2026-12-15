@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 fallback digest when candidateContentSha256 is omitted on startCanary.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 fallback digest when candidateContentSha256 is omitted on startCanary.
 import * as NodeCrypto from "node:crypto";
 
 import {

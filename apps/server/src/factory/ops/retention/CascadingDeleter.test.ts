@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 test digests & temp local evidenceDir cleanup tests.
+// oxlint-disable effecttsgo/node-builtin-import -- SHA-256 test digests & temp local evidenceDir cleanup tests.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

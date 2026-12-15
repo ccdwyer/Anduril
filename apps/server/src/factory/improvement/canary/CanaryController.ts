@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 digests for rollout IDs and audit payloads.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 digests for rollout IDs and audit payloads.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -906,6 +906,9 @@ const makeCanaryController = Effect.fn("CanaryController.make")(function* (
         "canary_project",
       )
       .pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Canary project split check failed", { cause }),
+        ),
         Effect.mapError(
           () =>
             new FactoryImprovementError({

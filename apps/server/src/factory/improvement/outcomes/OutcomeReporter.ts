@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Deterministic SHA-256 digests for outcome report identifiers.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 digests for outcome report identifiers.
 import * as NodeCrypto from "node:crypto";
 
 import {

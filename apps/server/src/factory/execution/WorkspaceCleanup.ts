@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The sweep checks whether bound workspace directories still exist.
+// oxlint-disable effecttsgo/node-builtin-import -- The sweep checks whether bound workspace directories still exist.
 import * as NodeFS from "node:fs";
 
 import * as Clock from "effect/Clock";

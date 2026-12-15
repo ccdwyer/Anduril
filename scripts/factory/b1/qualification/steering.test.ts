@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - A throwaway SQLite home for the driver's own query.
+// oxlint-disable effecttsgo/node-builtin-import -- A throwaway SQLite home for the driver's own query.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

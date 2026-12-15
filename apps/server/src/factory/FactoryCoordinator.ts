@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 payload digests for optional E-11 audit events.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 payload digests for optional E-11 audit events.
 import * as NodeCrypto from "node:crypto";
 
 import {

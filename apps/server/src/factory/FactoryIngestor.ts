@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- a synchronous HMAC inside the ingest transaction; Effect's Mac is a service the ingestor does not take.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a synchronous HMAC inside the ingest transaction; Effect's Mac is a service the ingestor does not take.
 import * as NodeCrypto from "node:crypto";
 
 import {

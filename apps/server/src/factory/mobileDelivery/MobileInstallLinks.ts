@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Random link tokens and their SHA-256 hashes.
+// oxlint-disable effecttsgo/node-builtin-import -- Random link tokens and their SHA-256 hashes.
 import * as NodeCrypto from "node:crypto";
 
 import * as Clock from "effect/Clock";

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Mandatory default filesystem wipe and post-wipe existence check on revocation.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Mandatory default filesystem wipe and post-wipe existence check on revocation.
 import * as NodeFS from "node:fs";
 
 import {

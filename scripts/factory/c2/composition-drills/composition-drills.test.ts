@@ -1,6 +1,6 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Reads frozen pilot workflow handoff JSON in test verification.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Reads frozen pilot workflow handoff JSON in test verification.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolves repository-relative pilot workflow JSON path without hardcoding local directories.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves repository-relative pilot workflow JSON path without hardcoding local directories.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 

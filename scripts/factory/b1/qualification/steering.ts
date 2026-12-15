@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off - Host-side report text; plain JavaScript dates.
+// oxlint-disable effecttsgo/global-date -- Host-side report text; plain JavaScript dates.
 /**
  * B1-20 R10 scripted Sends (register § 5): the send-time decision, the latency samples and their
  * report. Rules: Fable 2026-12-06 20:08 (send-time rule, five conditions), 20:17 (compaction

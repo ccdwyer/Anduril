@@ -30,7 +30,6 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 
@@ -98,65 +97,3 @@ export class FRpcGateway extends Context.Service<
     ) => Effect.Effect<FactoryImprovementGetOutcomeReportResult, FactoryImprovementError>;
   }
 >()("t3/factory/improvement/ImprovementGateways/FRpcGateway") {}
-
-const unimplementedMemory = (method: string) =>
-  Effect.fail(
-    new FactoryMemoryError({
-      reason: "unimplemented",
-      message: `${method} is not wired yet (F Wave 0 stub).`,
-    }),
-  );
-
-const unimplementedImprovement = (method: string) =>
-  Effect.fail(
-    new FactoryImprovementError({
-      reason: "unimplemented",
-      message: `${method} is not wired yet (F Wave 0 stub).`,
-    }),
-  );
-
-/** Wave 0 stub layer; replaced in F Wave 2 with live Builder 1/2/3 RPC implementations. */
-export const layerRpcStub = Layer.succeed(
-  FRpcGateway,
-  FRpcGateway.of({
-    retrieveDecisions: Effect.fn("FRpcGateway.retrieveDecisions")(() =>
-      unimplementedMemory("factory.memory.retrieveDecisions"),
-    ),
-    setProjectRetrievalEnabled: Effect.fn("FRpcGateway.setProjectRetrievalEnabled")(() =>
-      unimplementedMemory("factory.memory.setProjectRetrievalEnabled"),
-    ),
-    deleteDecisionFromMemory: Effect.fn("FRpcGateway.deleteDecisionFromMemory")(() =>
-      unimplementedMemory("factory.memory.deleteDecisionFromMemory"),
-    ),
-    setDecisionProtection: Effect.fn("FRpcGateway.setDecisionProtection")(() =>
-      unimplementedMemory("factory.memory.setDecisionProtection"),
-    ),
-    listFailureClusters: Effect.fn("FRpcGateway.listFailureClusters")(() =>
-      unimplementedImprovement("factory.improvement.listFailureClusters"),
-    ),
-    getClusterRuns: Effect.fn("FRpcGateway.getClusterRuns")(() =>
-      unimplementedImprovement("factory.improvement.getClusterRuns"),
-    ),
-    createDataSplit: Effect.fn("FRpcGateway.createDataSplit")(() =>
-      unimplementedImprovement("factory.improvement.createDataSplit"),
-    ),
-    createProposal: Effect.fn("FRpcGateway.createProposal")(() =>
-      unimplementedImprovement("factory.improvement.createProposal"),
-    ),
-    runOfflineEval: Effect.fn("FRpcGateway.runOfflineEval")(() =>
-      unimplementedImprovement("factory.improvement.runOfflineEval"),
-    ),
-    recordOwnerDecision: Effect.fn("FRpcGateway.recordOwnerDecision")(() =>
-      unimplementedImprovement("factory.improvement.recordOwnerDecision"),
-    ),
-    startCanary: Effect.fn("FRpcGateway.startCanary")(() =>
-      unimplementedImprovement("factory.improvement.startCanary"),
-    ),
-    rollbackCanary: Effect.fn("FRpcGateway.rollbackCanary")(() =>
-      unimplementedImprovement("factory.improvement.rollbackCanary"),
-    ),
-    getOutcomeReport: Effect.fn("FRpcGateway.getOutcomeReport")(() =>
-      unimplementedImprovement("factory.improvement.getOutcomeReport"),
-    ),
-  }),
-);

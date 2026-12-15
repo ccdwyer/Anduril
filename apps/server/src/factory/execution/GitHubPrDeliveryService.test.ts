@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reopen a disposable SQLite delivery ledger after process restart.
+// oxlint-disable effecttsgo/node-builtin-import -- Reopen a disposable SQLite delivery ledger after process restart.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Computes deterministic SHA-256 evidence digests for qualification profiles.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 evidence digests for qualification profiles.
 import * as NodeCrypto from "node:crypto";
 
 import {

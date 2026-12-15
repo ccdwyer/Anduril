@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Cryptographically random 128-bit session IDs and server-side SHA-256 frame digests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Cryptographically random 128-bit session IDs and server-side SHA-256 frame digests.
 import * as NodeCrypto from "node:crypto";
 
 import {

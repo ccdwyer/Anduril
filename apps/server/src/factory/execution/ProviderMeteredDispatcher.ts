@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for deterministic dispatch and settlement keys.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic dispatch and settlement keys.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -1462,6 +1462,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             `;
             return dispatched.length > 0 ? null : yield* checkDetachedBudget(db, corr.requestId);
           }).pipe(
+            Effect.tapError((cause) => Effect.logWarning("Failed to read task limits", { cause })),
             Effect.mapError(
               () =>
                 new FactoryAuthoringError({
@@ -1950,6 +1951,9 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                     yield* Effect.raceFirst(
                       heartbeat,
                       applyBuilderPatch(workspacePath, revision, patch, result.dispatchId).pipe(
+                        Effect.tapError((cause) =>
+                          Effect.logWarning("Builder patch failed to apply", { cause }),
+                        ),
                         Effect.mapError(
                           () =>
                             new FactoryAuthoringError({

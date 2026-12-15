@@ -25,6 +25,7 @@ export class SourceIntakeError extends Schema.TaggedError<SourceIntakeError>()(
   "SourceIntakeError",
   {
     message: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {}
 
@@ -65,8 +66,11 @@ const make = Effect.gen(function* () {
         .resolveSender(delivery.projectId, normalized.event.sender)
         .pipe(
           Effect.mapError(
-            () =>
-              new SourceIntakeError({ message: "Project members could not be read; retry later." }),
+            (cause) =>
+              new SourceIntakeError({
+                message: "Project members could not be read; retry later.",
+                cause,
+              }),
           ),
         );
       const recorded = yield* store
@@ -78,9 +82,10 @@ const make = Effect.gen(function* () {
         })
         .pipe(
           Effect.mapError(
-            () =>
+            (cause) =>
               new SourceIntakeError({
                 message: "The source event could not be recorded; retry later.",
+                cause,
               }),
           ),
         );

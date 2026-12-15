@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - host-side driver code, as driver.ts.
+// oxlint-disable effecttsgo/node-builtin-import -- host-side driver code, as driver.ts.
 /**
  * B1-20 publication evidence (§ 3.6 publication class, § 3.7 drills): what the effect gate recorded
  * for a request and what Steering's disposable publish fixture listed. Fabricated content and a

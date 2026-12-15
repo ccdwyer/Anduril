@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Collision-free UUIDs for durable slot transfer records across restarts.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Collision-free UUIDs for durable slot transfer records across restarts.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -512,9 +512,7 @@ const make = Effect.gen(function* () {
       { discard: true },
     );
     if (options?.onFailureOrInterruptOnly === true) {
-      return effect.pipe(
-        Effect.onExit((exit) => (exit._tag === "Failure" ? cleanupAll : Effect.void)),
-      );
+      return effect.pipe(Effect.onError(() => cleanupAll));
     }
     return effect.pipe(Effect.ensuring(cleanupAll));
   };

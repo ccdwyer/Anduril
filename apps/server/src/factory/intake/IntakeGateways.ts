@@ -191,22 +191,24 @@ export const layerRpcStub = Layer.succeed(
 export const layerWebhookStub = Layer.succeed(
   C2WebhookGateway,
   C2WebhookGateway.of({
-    handleWebhook: Effect.fn("C2WebhookGateway.handleWebhook")(function* (input) {
-      if (!hasAnySignatureHeader(input.headers)) {
+    handleWebhook: Effect.fn("C2WebhookGateway.handleWebhook")((input) =>
+      Effect.sync(() => {
+        if (!hasAnySignatureHeader(input.headers)) {
+          return {
+            _tag: "Error" as const,
+            status: 401,
+            code: "invalid_signature",
+            message: "Missing required webhook signature header.",
+          };
+        }
         return {
           _tag: "Error" as const,
-          status: 401,
-          code: "invalid_signature",
-          message: "Missing required webhook signature header.",
+          status: 501,
+          code: "unimplemented",
+          message:
+            "POST /api/factory/intake/webhooks/:pluginName/:projectId is not wired yet (C2 Wave 0 stub).",
         };
-      }
-      return {
-        _tag: "Error" as const,
-        status: 501,
-        code: "unimplemented",
-        message:
-          "POST /api/factory/intake/webhooks/:pluginName/:projectId is not wired yet (C2 Wave 0 stub).",
-      };
-    }),
+      }),
+    ),
   }),
 );

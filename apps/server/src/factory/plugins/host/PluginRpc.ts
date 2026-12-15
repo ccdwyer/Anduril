@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 of a verifier settings change for the audit log.
+// oxlint-disable effecttsgo/node-builtin-import -- SHA-256 of a verifier settings change for the audit log.
 import * as NodeCrypto from "node:crypto";
 import {
   AuthOrchestrationReadScope,
@@ -332,6 +332,9 @@ const make = Effect.gen(function* () {
         Option.isSome(sqlOpt) &&
         plugins.some((plugin) => plugin.name === FACTORY_NOTIFICATIONS_PLUGIN)
           ? yield* readNotificationSummary(sqlOpt.value, input.projectId).pipe(
+              Effect.tapError((cause) =>
+                Effect.logWarning("Failed to read notification history", { cause }),
+              ),
               Effect.mapError(
                 () =>
                   new FactoryPluginError({
@@ -381,6 +384,9 @@ const make = Effect.gen(function* () {
         createdAtMs: after.updatedAtMs,
       })
       .pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Failed to record the verifier settings change", { cause }),
+        ),
         Effect.mapError(
           () =>
             new FactoryPluginError({
