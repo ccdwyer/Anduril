@@ -60,8 +60,9 @@ The verifier reads the app id from the built binary and refuses a build whose id
 - `launchUrl` (string, optional): Optional deep-link opened after launch; its scheme MUST appear in `appLinkSchemes`.
 - `appPath` (string, optional): Relative path to the built `.app` bundle inside the repo (or discovered from `derivedDataDir`).
 - `simulatorDriver` (`"simctl" | "argent"`, optional): Simulator driver adapter (defaults to `"simctl"`).
-- `simulatorDeviceName` (string, optional): Preferred simulator device model (for example `"iPhone 16"`).
-- `simulatorUdid` (string, optional; required for a production binding): The simulator the verifier uses. Give it a simulator kept for verification only, never one open in T3 Code's Device panel or used by a person: the verifier reinstalls or erases it and drives it. See [Devices for mobile verification](../../../../README.md#devices-for-mobile-verification).
+- `simulatorDeviceName` (string, optional): The name that simulator must have (for example `"iPhone 17 Pro"`). The verifier checks it before it erases or uninstalls anything, and touches nothing if they differ.
+- `simulatorUdid` (string, optional; required for a production binding): The simulator the verifier uses. Give it a simulator kept for verification only, never one open in T3 Code's Device panel or used by a person: the verifier reinstalls or erases it and drives it. It must appear in `xcrun simctl list devices` for the user that runs the verifier; otherwise the run is blocked before anything is touched. See [Devices for mobile verification](../../../../README.md#devices-for-mobile-verification).
+- `bootTimeoutMs` (positive integer up to 1800000, optional): How long one simulator boot may take, apart from `timeoutMs` (defaults to 600000, 10 minutes). A boot that runs out is tried once more before the run is blocked, since a simulator idle for days can take minutes to boot the first time.
 - `resetMode` (`"uninstall_reinstall" | "erase_boot"`, optional): State reset strategy between verification attempts.
 - `derivedDataDir` (string, optional): Relative Xcode derived data directory (for example `"ios/build"`).
 - `toolPaths` (record of string to string, optional): Explicit tool binary overrides (for example `{ "xcrun": "xcrun" }`). Never hardcode personal user home paths.

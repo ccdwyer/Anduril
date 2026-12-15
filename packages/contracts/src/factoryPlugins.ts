@@ -196,6 +196,10 @@ export const IosVerifierPresetConfig = Schema.Struct({
   accountProvider: VerifierAccountProviderConfig,
   login: VerifierLoginConfig,
   timeoutMs: Schema.optional(PositiveInt),
+  /** How long one simulator boot may take, apart from timeoutMs (default 10 minutes, at most 30). */
+  bootTimeoutMs: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1_800_000 })),
+  ),
   ...mobileScreenFields,
 });
 export type IosVerifierPresetConfig = typeof IosVerifierPresetConfig.Type;
