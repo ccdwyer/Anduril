@@ -59,6 +59,7 @@ import {
   parsePnpmWorkspace,
   pnpmAllowedBuilds,
   privateRegistryNpmrc,
+  parseJsonLockfile,
   registryTokenExposure,
   REGISTRY_INSTALL_ENV,
   REGISTRY_TOKEN_SECRET,
@@ -1384,6 +1385,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
           try {
             return JSON.parse(text ?? "") as {
               readonly packageManager?: unknown;
+              readonly pnpm?: unknown;
               readonly scripts?: Readonly<Record<string, unknown>>;
             };
           } catch {
@@ -1428,22 +1430,31 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
           "registry_auth",
         );
       if (registryConfig !== undefined && preset.privateRegistry) {
-        // npm and pnpm also read the workspace root's .npmrc when they install a package below it.
-        for (const [npmrcPath, lockPath] of [
-          [NodePath.posix.join(dir, ".npmrc"), NodePath.posix.join(dir, locked.lockfile)],
-          ...(dir === "." ? [] : [[".npmrc", locked.lockfile] as const]),
-        ] as const) {
-          const exposure = registryTokenExposure(
-            yield* readText(npmrcPath),
-            yield* readText(lockPath),
-            preset.privateRegistry.url,
-          );
-          if (exposure)
-            return failed(
-              `The build did not run: with privateRegistry, the repository may not change where or how the registry token is sent, but ${exposure.startsWith("sets") ? npmrcPath : lockPath} ${exposure}. Remove that setting, or remove privateRegistry from the preset.`,
-              "registry_auth",
-            );
+        // npm and pnpm also read the workspace root's files when they install a package below it.
+        const folders = dir === "." ? ["."] : [dir, "."];
+        const read = (folder: string, name: string) => readText(NodePath.posix.join(folder, name));
+        const npmrcs: Array<string> = [];
+        const pnpmSettings: Array<unknown> = [manifest.pnpm];
+        const lockfiles: Array<unknown> = [];
+        for (const folder of folders) {
+          const npmrc = yield* read(folder, ".npmrc");
+          if (npmrc !== undefined) npmrcs.push(npmrc);
+          if (pnpm) {
+            pnpmSettings.push(parsePnpmWorkspace(yield* read(folder, "pnpm-workspace.yaml")));
+            lockfiles.push(parsePnpmWorkspace(yield* read(folder, "pnpm-lock.yaml")));
+          } else
+            for (const name of ["package-lock.json", "npm-shrinkwrap.json"])
+              lockfiles.push(parseJsonLockfile(yield* read(folder, name)));
         }
+        const exposure = registryTokenExposure(
+          { npmrc: npmrcs.join("\n"), pnpmSettings, lockfiles },
+          preset.privateRegistry.url,
+        );
+        if (exposure)
+          return failed(
+            `The build did not run: with privateRegistry, the repository may not change where or how the registry token is sent, but its ${exposure}. Remove that setting, or remove privateRegistry from the preset.`,
+            "registry_auth",
+          );
       }
       const installFailure = yield* withRegistry((env) =>
         restore(

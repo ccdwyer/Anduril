@@ -215,26 +215,39 @@ it("writes a private registry's npmrc for a scope or for every package", () => {
 
 it("finds what in a repository could send the registry token elsewhere", () => {
   const url = "https://npm.example.test/registry";
-  for (const [npmrc, found] of [
-    ["https-proxy=http://127.0.0.1:9", "sets https-proxy"],
-    ["strict-ssl=false", "sets strict-ssl"],
-    ["cafile=certs/ca.pem", "sets cafile"],
-    ["@example:registry=http://npm.example.test/registry/", "sets @example:registry"],
-    ["//npm.example.test/registry/:_authToken=x", "sets //npm.example.test/registry/:_authtoken"],
-  ] as const)
-    assert.strictEqual(
-      registryTokenExposure(`auto-install-peers=true\n${npmrc}\n`, "", url),
-      found,
-    );
-  assert.isUndefined(registryTokenExposure("# proxy=x\nauto-install-peers=true\n", "", url));
+  const exposure = (files: Parameters<typeof registryTokenExposure>[0]) =>
+    registryTokenExposure(files, url);
+  assert.isUndefined(
+    exposure({
+      npmrc: "# the app's scope\n@example:registry=https://npm.example.test/registry/\n",
+      pnpmSettings: [{ onlyBuiltDependencies: ["esbuild"], packages: ["packages/*"] }],
+      lockfiles: [{ packages: { a: { resolved: "https://npm.example.test/registry/a.tgz" } } }],
+    }),
+  );
+  for (const npmrc of [
+    "https-proxy=http://127.0.0.1:9",
+    '"strict-ssl"=false',
+    "cafile=${HOME}/ca.pem",
+    "@example:registry=http://npm.example.test/registry/",
+    "//npm.example.test/registry/:_authToken=x",
+  ])
+    assert.include(exposure({ npmrc }) ?? "", ".npmrc has a line other than", npmrc);
+  for (const settings of [
+    { httpsProxy: "x" },
+    { "strict-ssl": false },
+    { "@example:registry": "x" },
+  ])
+    assert.include(exposure({ pnpmSettings: [settings] }) ?? "", "pnpm settings set");
+  // Parsed values, so an escaped scheme or upper-case host is still caught.
   assert.strictEqual(
-    registryTokenExposure(undefined, "resolution: {tarball: http://NPM.example.test/a.tgz}", url),
-    "fetches from http://npm.example.test",
+    exposure({
+      lockfiles: [JSON.parse('{"a":{"resolved":"http:\\u002f\\u002fNPM.example.test/a.tgz"}}')],
+    }),
+    "lockfile fetches from http://npm.example.test",
   );
   assert.isUndefined(
     registryTokenExposure(
-      undefined,
-      "tarball: http://127.0.0.1:4873/a.tgz",
+      { lockfiles: [{ tarball: "http://127.0.0.1:4873/a.tgz" }] },
       "http://127.0.0.1:4873",
     ),
   );
