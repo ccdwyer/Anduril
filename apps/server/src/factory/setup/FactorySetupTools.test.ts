@@ -40,6 +40,8 @@ import { layerWith as trustedActionRegistryLayerWith } from "../authoring/regist
 import { layerWith as definitionStoreLayerWith } from "../authoring/registry/WorkflowDefinitionStore.ts";
 import { layerWith as promptTemplateStoreLayerWith } from "../authoring/templates/PromptTemplateStore.ts";
 import { repositoryManifest } from "../intake/core/RepositorySetup.ts";
+import { runInterpreterMigrations } from "../interpreter/InterpreterMigrations.ts";
+import { notificationManifest } from "../notifications/WorkflowNotifications.ts";
 import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
 import { PluginHostPort } from "../plugins/host/PluginHostPort.ts";
 import { runFactoryPluginMigrations } from "../plugins/host/PluginMigrations.ts";
@@ -52,6 +54,7 @@ import { runComplianceMigrations } from "../ops/audit/ComplianceMigrations.ts";
 import { FactoryOwnerCaller, type FactorySetupGrant } from "../roles/FactoryOwnerCaller.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
+import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import { B2RpcGateway } from "../verification/VerificationGateways.ts";
 import * as FactorySetupTools from "./FactorySetupTools.ts";
 
@@ -114,12 +117,15 @@ const makeLayer = (repo: string, caller: Caller) => {
           yield* runFactoryPluginMigrations();
           yield* runAuthoringMigrations();
           yield* runComplianceMigrations();
+          yield* runInterpreterMigrations();
+          yield* runFactorySteeringMigrations();
           const db = yield* SqlClient.SqlClient;
           yield* db`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, workspace_root TEXT, deleted_at TEXT)`;
           yield* db`INSERT INTO projection_projects VALUES (${PROJECT}, ${repo}, NULL)`;
           const host = yield* PluginHostPort;
           yield* host.registerPlugin(repositoryManifest);
           yield* host.registerPlugin(WEB_VERIFIER_MANIFEST);
+          yield* host.registerPlugin(notificationManifest);
         }),
       ).pipe(Layer.provide(PluginRegistry.layer)),
     ),
@@ -334,6 +340,11 @@ it.live(
         ).pipe(as("set_verifier")),
       ].map((error) => error.reason);
       expect(reasons).toEqual(Array(5).fill("not_permitted"));
+      // Reading setup sees what the Board does, such as whether alerts reach anyone.
+      const actions = yield* rpc
+        .listPlugins({ projectId: PROJECT, kind: "action" }, session)
+        .pipe(as("read_setup"));
+      expect(actions.alertChannel).toEqual({ configured: false, undeliveredAlerts: 0 });
 
       const publisher = yield* acl
         .getCallerEditorAccess(session, PROJECT)
