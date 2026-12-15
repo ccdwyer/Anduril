@@ -2,7 +2,7 @@
 
 Anduril is a software factory for shipping code with coding agents. It is this repository's product name. The workspace is a fork of [T3 Code](https://github.com/pingdotgg/t3code) (`@t3tools/monorepo`): a local server that drives the agent CLIs already signed in on the machine, and web, desktop, and mobile clients that talk to that server.
 
-The factory is the layer on top of that control plane. A person describes a change, or an intake source opens one. Anduril turns the accepted brief into a versioned workflow run, builds it in an isolated Git worktree, checks the result, publishes a preview, and can open or merge a pull request after a release decision. Factory services stay off until the server is started with `T3CODE_FACTORY=1`.
+The factory is the layer on top of that control plane. A person describes a change, or an intake source opens one. Anduril turns the accepted brief into a versioned workflow run, builds it in an isolated Git worktree, checks the result, publishes a preview, and can open or merge a pull request after a release decision. Factory services stay off until the server is started with `ANDURIL_FACTORY=1`.
 
 The command-line package is still named `t3`, and library packages still use the `@t3tools` scope. The web app title is Anduril. User guides under `docs/user/` were written for the upstream product and still describe that control plane.
 
@@ -14,6 +14,7 @@ The command-line package is still named `t3`, and library packages still use the
 - [Key concepts](#key-concepts)
 - [Prerequisites and setup](#prerequisites-and-setup)
 - [Environment](#environment)
+  - [Running beside T3 Code](#running-beside-t3-code)
 - [Running locally](#running-locally)
 - [Verifiers](#verifiers)
 - [Testing and quality gates](#testing-and-quality-gates)
@@ -33,7 +34,7 @@ A factory project has an owner, a repository binding, a published workflow, and 
 2. **Ideate.** The ideation session moves through `discuss`, `feasibility`, `plan`, `draft`, `spec_review`, `revise`, and `ready_for_build`. Questions are for the product owner or for an engineer. A short path is available only when the session offers one. Screenshot marks can be attached to a reviewed build.
 3. **Answer, or let a mode answer.** **YEET** fills open product questions that already have a recommended answer. Only the ideation session owner can turn YEET on or off. **YOLO** fills engineer questions (using the recommendation, or a recorded fallback when the question is not a setup question), routine product questions, and, after an hour, owner-decides product questions that have a recommendation. YOLO also accepts open engineer notes, and after five minutes in `revise` it can accept the revised draft. Visible-text and `edit-*` questions are left for a person. Turning a mode off leaves the "built in YOLO" or "built in YEET" mark in place once a build stage has recorded it. Neither mode approves a release, skips a verifier, or merges a pull request.
 4. **Queue the work.** **Queue this work** submits the frozen brief through manual intake (`factory.intake.manual`). The same unchanged submission keeps the same work item. Sentry, Bugsnag, and other intake plugins can open work items without that chat. The outbox starts the project's published intake workflow. The reserved default is `factory.intake.triage`: a build step and an owner release gate.
-5. **Run the workflow.** The SQL interpreter (`FactoryWorkflowInterpreter`) executes the published graph on one coordinator. Builder and reviewer steps run on a leased Git worktree through `ProviderMeteredDispatcher`. Live provider turns stay disabled until `T3CODE_FACTORY_EXECUTION_ENABLED=1`. Usage is metered against project budgets. A person can steer a running request; a material steer advances the intent revision and invalidates evidence for the old revision.
+5. **Run the workflow.** The SQL interpreter (`FactoryWorkflowInterpreter`) executes the published graph on one coordinator. Builder and reviewer steps run on a leased Git worktree through `ProviderMeteredDispatcher`. Live provider turns stay disabled until `ANDURIL_FACTORY_EXECUTION_ENABLED=1`. Usage is metered against project budgets. A person can steer a running request; a material steer advances the intent revision and invalidates evidence for the old revision.
 6. **Verify.** When verifiers are enabled, each platform plugin checks the candidate at the reviewed commit against the frozen criteria and stores artifacts and a verdict. A candidate without matching proof cannot be approved for delivery.
 7. **Preview.** A verified web build can be staged for an HTTP preview. Device installs go through the EAS preview transport and, when a link is issued, `GET /api/factory/mobile-install/<token>`. The iOS and Android verifier plugins do not use EAS credentials.
 8. **Deliver.** A person who meets the release gate (`gate_approver` or stronger, on the workflow's `review` / `release` gate) approves the candidate. `GitHubPrDeliveryService` can open the pull request, wait for review and CI, and squash-merge. Repeating the same delivery returns the existing result. **Revert** is a separate checked operation: a stale merge is refused, and a conflicting tree is parked as `conflict_parked`.
@@ -219,6 +220,44 @@ A factory host that runs headed browsers or simulators needs an interactive desk
 
 Copy what you need into a gitignored `.env` at the repo root. `.env.example` is for T3 Connect and mobile traces. It is not a factory configuration, and it says not to put server secrets in that file.
 
+### Running beside T3 Code
+
+Anduril and T3 Code can be installed and run on the same machine at the same time. Neither reads, writes or connects to the other's data, ports, apps, links or settings. Anduril starts with an empty data folder and never reads, copies or migrates `~/.t3`.
+
+|                         | T3 Code                                                           | Anduril                                                         |
+| ----------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------- |
+| CLI                     | `t3`                                                              | `anduril`                                                       |
+| Data folder             | `~/.t3`                                                           | `~/.anduril`                                                    |
+| Default port            | `3773`                                                            | `4773`                                                          |
+| Tailscale Serve port    | `443`                                                             | `8443`                                                          |
+| Desktop app id, scheme  | `com.t3tools.t3code`, `t3code://`                                 | `dev.anduril.app`, `anduril://`                                 |
+| Mobile app ids, schemes | `com.t3tools.t3code[.dev\|.preview]`, `t3code[-dev\|-preview]://` | `dev.anduril.app[.dev\|.preview]`, `anduril[-dev\|-preview]://` |
+| Boot service            | `t3code.service`, `com.t3tools.t3code.service`                    | `anduril.service`, `dev.anduril.app.service`                    |
+
+All of these names live in [`packages/contracts/src/appIdentity.ts`](packages/contracts/src/appIdentity.ts).
+
+**Environment variables.** Anduril ignores every `T3CODE_*` variable it inherits, so a shell set up for T3 Code cannot point it at T3 Code's data. It reads `ANDURIL_*` instead: wherever this README or the docs name a `T3CODE_X` variable for a running server, CLI, desktop app or installer, set `ANDURIL_X`. The common ones:
+
+| Variable                                                        | Role                                                   |
+| --------------------------------------------------------------- | ------------------------------------------------------ |
+| `ANDURIL_HOME`                                                  | Data folder. Defaults to `~/.anduril`.                 |
+| `ANDURIL_PORT`, `ANDURIL_HOST`                                  | Where the server listens. The port defaults to `4773`. |
+| `ANDURIL_LAN`                                                   | Accept connections from the local network and tailnet. |
+| `ANDURIL_NO_BROWSER`                                            | Do not open a browser on start.                        |
+| `ANDURIL_LOG_LEVEL`, `ANDURIL_LOG_WS_EVENTS`                    | Logging.                                               |
+| `ANDURIL_TELEMETRY_ENABLED`                                     | Set to `false` to turn telemetry off.                  |
+| `ANDURIL_FEATURE_FLAGS`                                         | Feature flags.                                         |
+| `ANDURIL_TAILSCALE_SERVE_PORT`                                  | Tailscale Serve HTTPS port. Defaults to `8443`.        |
+| `ANDURIL_FACTORY`, `ANDURIL_FACTORY_*`                          | The factory switches listed below.                     |
+| `ANDURIL_INSTALL_BIN_DIR`, `ANDURIL_VERSION`, `ANDURIL_CHANNEL` | The install scripts.                                   |
+| `ANDURIL_DEV_AUTH_TOKEN`                                        | Reusable dev pairing secret.                           |
+
+Files read at build or dev time keep the `T3CODE_*` names: the repo-root `.env` and `service.env` in the data folder.
+
+**Updates.** The CLI, the install scripts and the desktop app look for releases only in this repository, which has none yet, so they find no update and never download a T3 Code release. A desktop build takes its update feed from the repository that builds it, and a local build has none, so auto-update stays off. Mobile over-the-air updates are off unless `T3CODE_MOBILE_UPDATES_ENABLED=1` is set at build time, because the configured EAS project is T3 Code's.
+
+**Still shared.** The hosted services (`app.t3.codes`, the relay and Clerk sign-in) are T3 Code's. Anduril still uses them for T3 Connect, and links copied from `app.t3.codes` open T3 Code's app, not Anduril's.
+
 ### Control plane (from `.env.example`)
 
 These are the public Connect identifiers baked into upstream release builds. Remove them to build with cloud features disabled.
@@ -244,7 +283,7 @@ Dev-only, from the [development runbook](docs/operations/00_development.md):
 
 Do not set `VITE_HTTP_URL` or `VITE_WS_URL` in dev. Vite proxies `/api`, `/ws`, `/oauth`, and `/.well-known`. Setting those variables bakes a localhost origin into the bundle.
 
-Never point a dev server at `~/.t3/userdata`. That directory is a live install database. Plain clones use `~/.t3/dev`.
+Never point a dev server at `~/.anduril/userdata`. That directory is a live install database. Plain clones use `~/.anduril/dev`.
 
 ### Factory switches
 
