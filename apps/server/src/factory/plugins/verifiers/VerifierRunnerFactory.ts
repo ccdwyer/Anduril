@@ -45,6 +45,7 @@ import {
   hostAndroidAbi,
   hostSimulatorArch,
   ANDROID_DEBUG_BUNDLE_INIT_SCRIPT,
+  IOS_DEBUG_BUNDLE_ENV,
   keepReusableBuild,
   makeMobileBuildReuse,
   mobileBuildReuseKey,
@@ -1495,6 +1496,13 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
         artifactPath ??= inApp(expoRecipeCommands.appPath(scheme, configuration));
         const unusable = yield* checkOutput(artifactPath);
         if (unusable) return failed(unusable);
+        if (configuration === "Debug")
+          yield* Effect.promise(() =>
+            NodeFS.promises.appendFile(
+              NodePath.join(snapshot, native, ".xcode.env.local"),
+              IOS_DEBUG_BUNDLE_ENV,
+            ),
+          );
         const buildFailure = yield* runStep(
           native,
           expoRecipeCommands.xcodebuild({
@@ -1504,8 +1512,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
             arch: hostSimulatorArch(hostArch),
             ...(toolCacheDir ? { packageCache: NodePath.join(cacheDir, "swiftpm") } : {}),
           }),
-          // A Debug app has no Metro to load from, so its JavaScript is bundled into it as well.
-          configuration === "Debug" ? { FORCE_BUNDLING: "1", RCT_NO_LAUNCH_PACKAGER: "1" } : {},
+          configuration === "Debug" ? { RCT_NO_LAUNCH_PACKAGER: "1" } : {},
         );
         if (buildFailure) return failed(buildFailure);
       } else {
