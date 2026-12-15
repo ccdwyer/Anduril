@@ -474,6 +474,7 @@ const androidSignInScreen = (xml: string, packageName: string): SignInScreen => 
       ids: resourceIds([node]),
       textInput: /EditText$/.test(node.className),
       secure: node.password === true,
+      value: node.text,
       point: centre(node.frame!),
     })),
     // A secure field's text shows how long the password is.
@@ -788,15 +789,26 @@ export const makeAdbAndroidEmulatorDriver = (
           ),
         tap: (point) =>
           tryAdb(["input", "tap", String(point.x), String(point.y)]).pipe(Effect.asVoid),
-        type: Effect.fn("AndroidEmulatorDriver.adb.type")(function* (point, text) {
+        type: Effect.fn("AndroidEmulatorDriver.adb.type")(function* (point, text, erase) {
           yield* tryAdb(["input", "tap", String(point.x), String(point.y)]);
-          const typed = yield* tryAdb(["input", "text", inputText(text)]);
+          let typed: string | null = "";
+          if (erase === undefined) typed = yield* tryAdb(["input", "text", inputText(text)]);
+          else {
+            // A tap puts the cursor where it lands; delete from the end.
+            yield* tryAdb(["input", "keyevent", "KEYCODE_MOVE_END"]);
+            if (erase > 0)
+              yield* tryAdb(["input", "keyevent", ...Array.from({ length: erase }, () => "67")]);
+            // Short pieces, for a retry after characters went missing.
+            for (const piece of text.match(/[\s\S]{1,4}/gu) ?? [])
+              if (typed !== null) typed = yield* tryAdb(["input", "text", inputText(piece)]);
+          }
           // The keyboard can cover the button; Back closes it, and only while it is up.
           const ime = yield* tryAdb(["dumpsys", "input_method"]);
           if (ime !== null && /\bmInputShown=true\b/.test(ime))
             yield* tryAdb(["input", "keyevent", "KEYCODE_BACK"]);
           return typed !== null;
         }),
+        typist: "adb input text",
         pause: () => (intervalMs > 0 ? Effect.sleep(intervalMs) : Effect.void),
         polls: Math.max(1, Math.ceil(waitMs / Math.max(1, intervalMs))),
         waited: `${waitMs / 1000} s`,

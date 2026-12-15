@@ -215,6 +215,8 @@ export interface SignInNode {
   readonly ids: ReadonlyArray<string>;
   readonly textInput: boolean;
   readonly secure: boolean;
+  /** What a field holds, masked for a secure one: read only to check typing, never stored. */
+  readonly value: string;
   readonly point: { readonly x: number; readonly y: number };
 }
 
@@ -230,8 +232,17 @@ export interface SignInDevice {
   /** Null when the screen could not be read. */
   readonly read: () => Effect.Effect<SignInScreen | null>;
   readonly tap: (point: SignInNode["point"]) => Effect.Effect<void>;
-  /** Focuses the field and types into it; false when the device refused. Never reports the text. */
-  readonly type: (point: SignInNode["point"], text: string) => Effect.Effect<boolean>;
+  /**
+   * Focuses the field and types into it; false when the device refused. Never reports the text.
+   * `erase` is set on a retry: delete that many characters first, and type more slowly.
+   */
+  readonly type: (
+    point: SignInNode["point"],
+    text: string,
+    erase?: number,
+  ) => Effect.Effect<boolean>;
+  /** What types, for a reason when characters go missing. */
+  readonly typist: string;
   readonly pause: () => Effect.Effect<void>;
   /** How many reads the wait for the signed-in marker may take. */
   readonly polls: number;
@@ -276,6 +287,80 @@ export const awaitSignedIn = Effect.fn("MobileSignIn.awaitSignedIn")(function* (
   );
 });
 
+const MASK = /[\u2022\u25CF]/gu;
+const length = (text: string) => Array.from(text).length;
+
+/** Whether the field holds what was typed; a secure field only by how many characters it has. */
+const holds = (field: SignInNode, text: string) => {
+  if (!field.secure) return field.value === text;
+  // A platform may show the last character for a moment before masking it.
+  return (
+    length(field.value) === length(text) &&
+    (field.value.match(MASK)?.length ?? 0) >= length(text) - 1
+  );
+};
+
+/**
+ * Types into a field and reads it back, typing again once, more slowly, when characters went
+ * missing. Returns the screen after typing, or why the text did not land.
+ */
+const typeChecked = Effect.fn("MobileSignIn.typeChecked")(function* (
+  device: SignInDevice,
+  config: MobileSignIn,
+  field: "username" | "password",
+  before: SignInScreen,
+  text: string,
+) {
+  const selector = field === "username" ? config.usernameField : config.secureField;
+  const named = `the ${field} field ${describeSelector(selector)}`;
+  let screen = before;
+  // What did land in a field is most of a secret: no reason from here names what fields hold.
+  const unfilled = (shown: SignInScreen | null) => {
+    if (shown === null) return null;
+    const held = new Set(shown.nodes.flatMap((node) => (node.textInput ? [node.value] : [])));
+    return { ...shown, texts: shown.texts.filter((text) => !held.has(text)) };
+  };
+  for (let attempt = 0; ; attempt++) {
+    const target = screen.nodes.find((node) => matches(node, selector));
+    if (target === undefined)
+      return {
+        failed: failure(
+          `${named} was not on screen after typing, so what it holds was not checked`,
+          unfilled(screen),
+        ),
+      };
+    if (field === "password" && !(target.secure && target.textInput))
+      return {
+        failed: failure(
+          `${named} is not a secure field, so the password was not typed: a screenshot would show it`,
+          unfilled(screen),
+        ),
+      };
+    if (attempt > 0 && holds(target, text)) return { screen };
+    if (attempt === 2)
+      return {
+        failed: failure(
+          `the typed ${field} didn't land in ${named} (${device.typist} dropped or changed characters), even when typed again more slowly`,
+          unfilled(screen),
+        ),
+      };
+    const erase = attempt === 0 ? undefined : length(target.value);
+    if (!(yield* device.type(target.point, text, erase)))
+      return { failed: failure(`the ${field} could not be typed`, unfilled(screen)) };
+    const read = yield* device.read();
+    if (read === null)
+      return {
+        failed: failure(
+          `the screen could not be read after typing, so what ${named} holds was not checked`,
+          null,
+        ),
+      };
+    screen = read;
+    // Closing the keyboard with its return key can submit the form.
+    if (shows(screen, config.signedIn)) return { screen };
+  }
+});
+
 /**
  * Signs in on the app's sign-in screen. Returns why it failed, or undefined once the signed-in
  * marker is on screen. The password goes only into a secure field.
@@ -307,14 +392,13 @@ export const runSignIn = Effect.fn("MobileSignIn.runSignIn")(function* (
       `the password field ${describeSelector(config.secureField)} is not a secure field, so the password was not typed: a screenshot would show it`,
       first,
     );
-  if (!(yield* device.type(username!.point, credentials.username)))
-    return failure("the username could not be typed", first);
-  if (!(yield* device.type(secure!.point, credentials.password)))
-    return failure("the password could not be typed", first);
-  // Typing can raise a keyboard that moves or covers the button.
-  const filled = yield* device.read();
-  // A keyboard's return key can submit the form as it closes.
-  if (filled !== null && shows(filled, config.signedIn)) return undefined;
+  const named = yield* typeChecked(device, config, "username", first!, credentials.username);
+  if ("failed" in named) return named.failed;
+  if (shows(named.screen, config.signedIn)) return undefined;
+  const typed = yield* typeChecked(device, config, "password", named.screen, credentials.password);
+  if ("failed" in typed) return typed.failed;
+  const filled = typed.screen;
+  if (shows(filled, config.signedIn)) return undefined;
   const submit = find(filled, config.submitButton);
   if (submit === undefined)
     return failure(

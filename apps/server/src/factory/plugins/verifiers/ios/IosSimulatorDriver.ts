@@ -1135,6 +1135,8 @@ const notStarted = (body: string, marker: MobileScreenMarker | undefined) => {
 const TEXT_INPUT_ROLE =
   /^(?:XCUIElementType|AX)?(?:TextField|SecureTextField|TextView|SearchField)$/i;
 const SECURE_ROLE = /^(?:XCUIElementType|AX)?SecureTextField$/i;
+// WebDriverAgent types 60 keys a second by default, which drops characters on a busy machine.
+const SLOW_TYPING_KEYS_PER_SECOND = 10;
 
 /** Whether a node is a secure text field, whose value is never stored. */
 export const isSecureIosNode = (node: IosAccessibilityNode) => SECURE_ROLE.test(node.role);
@@ -1156,6 +1158,7 @@ const iosSignInScreen = (body: string): SignInScreen => {
       ids: node.testId === undefined ? [] : [node.testId],
       textInput: TEXT_INPUT_ROLE.test(node.role),
       secure: SECURE_ROLE.test(node.role),
+      value: node.value ?? "",
       point: {
         x: node.frame!.x + node.frame!.width / 2,
         y: node.frame!.y + node.frame!.height / 2,
@@ -1575,10 +1578,12 @@ export const makeSimctlIosSimulatorDriver = (
           : undefined;
 
       // Taps, and types into what it tapped, through WebDriverAgent, which needs a session for it.
+      // `erase` deletes that many characters first and types slowly, for a retry.
       const wdaTap = async (
         baseUrl: string,
         point: { readonly x: number; readonly y: number },
         text?: string,
+        erase?: number,
       ) => {
         const opened = await fetchHttp(`${baseUrl}/session`, timeoutMs, {
           method: "POST",
@@ -1599,7 +1604,10 @@ export const makeSimctlIosSimulatorDriver = (
           // A failure names only the status, never the text.
           const typed = await fetchHttp(`${baseUrl}/session/${sessionId}/wda/keys`, timeoutMs, {
             method: "POST",
-            body: JSON.stringify({ value: [text] }),
+            body: JSON.stringify({
+              value: ["\b".repeat(erase ?? 0), text],
+              ...(erase === undefined ? {} : { frequency: SLOW_TYPING_KEYS_PER_SECOND }),
+            }),
           });
           if (typed.status < 200 || typed.status >= 300)
             throw new Error(`WebDriverAgent refused to type (HTTP ${typed.status}).`);
@@ -1764,13 +1772,14 @@ export const makeSimctlIosSimulatorDriver = (
             ),
           ),
         tap: (point) => Effect.promise(() => wdaTap(baseUrl, point).catch(() => undefined)),
-        type: (point, text) =>
+        type: (point, text, erase) =>
           Effect.promise(() =>
-            wdaTap(baseUrl, point, text).then(
+            wdaTap(baseUrl, point, text, erase).then(
               () => true,
               () => false,
             ),
           ),
+        typist: "WebDriverAgent",
         pause: () => (pollMs > 0 ? Effect.sleep(pollMs) : Effect.void),
         polls: polls(signInTimeoutMs),
         waited: seconds(signInTimeoutMs),
