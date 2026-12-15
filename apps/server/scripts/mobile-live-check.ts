@@ -54,6 +54,7 @@ const { values: flags } = NodeUtil.parseArgs({
     out: { type: "string" },
     "android-image": { type: "string" },
     "ios-device-type": { type: "string", default: "iPhone 17 Pro" },
+    configuration: { type: "string", default: "Release" },
     help: { type: "boolean", default: false },
   },
 });
@@ -66,7 +67,8 @@ const USAGE = `Usage: node apps/server/scripts/mobile-live-check.ts [options]
   --tool-cache <dir>            build and tool downloads kept between runs (default: a folder in the temp dir)
   --out <dir>                   where results go (default artifacts/mobile-live-check/<time>)
   --android-image <id>          sdkmanager image id; default: the newest installed one for this CPU
-  --ios-device-type <name>      simulator device type (default "iPhone 17 Pro")`;
+  --ios-device-type <name>      simulator device type (default "iPhone 17 Pro")
+  --configuration Release|Debug which build the verifier's Expo recipe makes (default Release)`;
 
 if (flags.help) {
   console.log(USAGE);
@@ -76,6 +78,15 @@ if (!["both", "ios", "android"].includes(flags.platform)) {
   console.error(`Unknown --platform ${flags.platform}.\n\n${USAGE}`);
   process.exit(2);
 }
+if (flags.configuration !== "Release" && flags.configuration !== "Debug") {
+  console.error(`Unknown --configuration ${flags.configuration}.\n\n${USAGE}`);
+  process.exit(2);
+}
+// The verifier's Expo recipe does the whole build; the preset adds only a variable the app shows.
+const buildFields = {
+  buildRecipe: { kind: "expo", configuration: flags.configuration },
+  buildEnv: { EXPO_PUBLIC_FLAVOR: "verifier" },
+};
 const platforms: ReadonlyArray<Platform> =
   flags.platform === "ios" || flags.platform === "android" ? [flags.platform] : ["android", "ios"];
 const scenarios = flags.scenario?.length
@@ -221,28 +232,8 @@ const prepareFixture = async (work: string) => {
     recursive: true,
     filter: (path) => !/[/\\](node_modules|\.expo|ios|android)$/.test(path.slice(FIXTURE.length)),
   });
-  // The verifier builds committed files only, so here the generated native projects are tracked.
-  const ignore = NodePath.join(repo, ".gitignore");
-  NodeFS.writeFileSync(
-    ignore,
-    NodeFS.readFileSync(ignore, "utf8")
-      .split("\n")
-      .filter((line) => line !== "/ios" && line !== "/android")
-      .join("\n"),
-  );
-  const env = { ...process.env, CI: "1", npm_config_cache: NodePath.join(toolCache, "npm") };
-  log("Fixture: installing its locked dependencies.");
-  await run("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
-    cwd: repo,
-    env,
-    timeoutMs: 600_000,
-  });
-  log("Fixture: generating the native projects (expo prebuild).");
-  await run(NodePath.join(repo, "node_modules/.bin/expo"), ["prebuild", "--no-install"], {
-    cwd: repo,
-    env,
-    timeoutMs: 600_000,
-  });
+  // Committed as an app repository keeps it: no node_modules, and no ios/ or android/. The
+  // verifier restores the pnpm lockfile, runs the patch, and generates the native projects.
   const git = (...args: ReadonlyArray<string>) =>
     run(
       "git",
@@ -416,10 +407,9 @@ const createAndroid = async (): Promise<Device> => {
       schemaVersion: 1,
       presetId: "live-check-android",
       platform: "android",
-      buildCommand: "node build-android.mjs",
+      ...buildFields,
       packageName: BUNDLE_ID,
       appLinkSchemes: ["livefixture"],
-      apkPath: "android/app/build/outputs/apk/release/app-release.apk",
       emulatorDriver: "adb",
       emulatorSerial: serial,
       emulatorAvdName: name,
@@ -519,10 +509,9 @@ const createIos = async (): Promise<Device> => {
       schemaVersion: 1,
       presetId: "live-check-ios",
       platform: "ios",
-      buildCommand: "node build-ios.mjs",
+      ...buildFields,
       bundleId: BUNDLE_ID,
       appLinkSchemes: ["livefixture"],
-      appPath: "ios/build/Build/Products/Release-iphonesimulator/LiveFixture.app",
       simulatorDriver: "simctl",
       simulatorUdid: udid,
       simulatorDeviceName: name,
@@ -546,6 +535,8 @@ interface Row {
 
 const decodeRunInput = Schema.decodeUnknownSync(VerifierRunInput);
 const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
+
+const runnersByPlatform = new Map<Platform, ReturnType<typeof makeProductionVerifierRunners>>();
 
 const runScenario = async (
   platform: Platform,
@@ -583,12 +574,16 @@ const runScenario = async (
       ...(scenario.launchUrl ? { launchUrl: scenario.launchUrl } : {}),
     },
   });
-  const runners = makeProductionVerifierRunners({
-    enableWeb: false,
-    enableIos: platform === "ios",
-    enableAndroid: platform === "android",
-    mobileToolCacheDir: toolCache,
-  });
+  // One set of runners per platform, as in the server, so a head built once is reused.
+  const runners =
+    runnersByPlatform.get(platform) ??
+    makeProductionVerifierRunners({
+      enableWeb: false,
+      enableIos: platform === "ios",
+      enableAndroid: platform === "android",
+      mobileToolCacheDir: toolCache,
+    });
+  runnersByPlatform.set(platform, runners);
   const runner = runners.verifierRunners.find((candidate) =>
     candidate.manifest.name.includes(platform),
   );

@@ -213,4 +213,31 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
       },
     ],
   },
+  {
+    id: "build-setup",
+    head: "main",
+    launchUrl: "livefixture://build",
+    checks: [
+      {
+        criterion: 'Shows "Patched greeting"',
+        expected: ["pass"],
+        why: "The repository's patch-package patch ran in its postinstall.",
+      },
+      {
+        criterion: 'Shows "Install script ran"',
+        expected: ["pass"],
+        why: "pnpm's onlyBuiltDependencies allows this package's install script.",
+      },
+      {
+        criterion: 'Shows "Blocked script did not run"',
+        expected: ["pass"],
+        why: "This package is not on the allow-list, so its install script never ran.",
+      },
+      {
+        criterion: 'Shows "Flavor: verifier"',
+        expected: ["pass"],
+        why: "The preset's buildEnv reached the JavaScript bundle.",
+      },
+    ],
+  },
 ];
