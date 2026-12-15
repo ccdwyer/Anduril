@@ -59,6 +59,7 @@ import {
   parsePnpmWorkspace,
   pnpmAllowedBuilds,
   privateRegistryNpmrc,
+  REGISTRY_INSTALL_ENV,
   REGISTRY_TOKEN_SECRET,
   reservedBuildEnvNames,
   buildFailureHighlights,
@@ -1322,7 +1323,8 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
       );
       if (!npmrc)
         return refuse(
-          `The build did not run: the private registry ${preset.privateRegistry.url} is not an http or https URL.`,
+          `The build did not run: the private registry ${preset.privateRegistry.url} is not an https URL. Plain http is allowed only for a registry on this machine, because anyone on the network path could read the token.`,
+          "registry_auth",
         );
       registryConfig = npmrc;
     }
@@ -1364,11 +1366,10 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
               await NodeFS.promises.writeFile(file, config, { mode: 0o600, flag: "wx" });
               return dir;
             }),
-            // Environment settings outrank a project .npmrc, which could name its own git program.
             (dir) =>
               install({
+                ...REGISTRY_INSTALL_ENV,
                 npm_config_userconfig: NodePath.join(dir, "npmrc"),
-                npm_config_git: "git",
               }),
             (dir) =>
               Effect.promise(() => NodeFS.promises.rm(dir, { recursive: true, force: true })),
