@@ -232,7 +232,7 @@ const INTERSTITIALS: ReadonlyArray<readonly [string, RegExp]> = [
   ["an onboarding screen", /\b(?:get started|welcome to)\b/i],
 ];
 
-export const interstitialKind = (texts: ReadonlyArray<string>) => {
+const interstitialKind = (texts: ReadonlyArray<string>) => {
   const all = texts.join(" \n ");
   return INTERSTITIALS.find(([, pattern]) => pattern.test(all))?.[0];
 };

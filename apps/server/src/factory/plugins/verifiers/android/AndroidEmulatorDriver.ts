@@ -432,7 +432,7 @@ const markerMissing = (
 };
 
 /** The centre of the first element a setup step taps, in pixels, or null when none is on screen. */
-export const setupTapTarget = (xml: string, packageName: string, tap: MobileSetupStep["tap"]) => {
+const setupTapTarget = (xml: string, packageName: string, tap: MobileSetupStep["tap"]) => {
   const node = parseUiAutomatorDump(xml, undefined, packageName).nodes.find(
     (candidate) =>
       candidate.visible &&
