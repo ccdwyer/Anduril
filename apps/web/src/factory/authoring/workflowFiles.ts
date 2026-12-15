@@ -11,7 +11,7 @@ import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import { decodeJsonWorkflow, WorkflowFileError } from "./workflowFilesValidation";
 
-export const MAX_WORKFLOW_BYTES = 1024 * 1024;
+const MAX_WORKFLOW_BYTES = 1024 * 1024;
 
 export function workflowTemplate(
   projectId: ProjectId,
