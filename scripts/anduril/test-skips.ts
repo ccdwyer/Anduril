@@ -5,6 +5,7 @@
 // conflicts on them.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 export interface TestSkip {
@@ -125,15 +126,23 @@ const main = () => {
     ];
   } else {
     const { index, count } = parsePart(vitestArgs[partAt + 1]);
-    const listing = NodeChildProcess.spawnSync("vp", ["test", "list", "--json", ...splitFiles], {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "inherit"],
-    });
-    if (listing.status !== 0) throw new Error("vp test list failed for the split files");
-    const names = (JSON.parse(listing.stdout) as ReadonlyArray<{ readonly name: string }>).map(
-      (test) => test.name,
+    // `--json <path>` would take the next argument as the file to write, so name the file
+    // with `=`; stdout also carries Vite+ notes.
+    const listPath = NodePath.join(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "split-")),
+      "list.json",
     );
+    const listing = NodeChildProcess.spawnSync(
+      "vp",
+      ["test", "list", ...splitFiles, `--json=${listPath}`],
+      {
+        cwd,
+        stdio: "inherit",
+      },
+    );
+    if (listing.status !== 0) throw new Error("vp test list failed for the split files");
+    const listed = JSON.parse(NodeFS.readFileSync(listPath, "utf8"));
+    const names = (listed as ReadonlyArray<{ readonly name: string }>).map((test) => test.name);
     console.log(
       `Running part ${index}/${count} of ${names.length} tests in ${splitFiles.join(", ")}`,
     );
