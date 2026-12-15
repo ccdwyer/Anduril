@@ -46,6 +46,8 @@ export interface McpClientCaller {
    * session as `linkOrigin`, and it changes only that work (`linkOrigin.ts`).
    */
   readonly linked?: boolean | undefined;
+  /** A session the `anduril` CLI opened on this machine: the owner at a terminal, not an agent turn. */
+  readonly localOperator?: boolean | undefined;
   /** When a peer link's session ends unless it is used again, answered as `T3-Link-Expires-At`. */
   readonly linkExpiresAt?: DateTime.Utc | undefined;
   /**

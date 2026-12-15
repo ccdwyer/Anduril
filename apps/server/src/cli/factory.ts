@@ -5,6 +5,7 @@ import {
   VerifierPlatform,
 } from "@t3tools/contracts";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -266,8 +267,13 @@ const runSetup = Effect.fn("cli.factory.runSetup")(function* (
   args: Readonly<Record<string, unknown>>,
   check?: (state: FactorySetupState) => Effect.Effect<void, ThreadUsageError>,
 ) {
+  // Setup changes the checks that judge agents' work, so an agent's own shell may not run it.
+  if ((yield* HostProcess.Environment).T3CODE_THREAD_ID?.trim())
+    return yield* new ThreadUsageError({
+      detail: `${APP_CLI_NAME} factory ${name} cannot run inside an agent's shell. Run it in your own terminal.`,
+    });
   yield* withThreadTools(
-    { ...flags, clientLabel: `${APP_CLI_NAME} factory ${name}` },
+    { ...flags, clientLabel: `${APP_CLI_NAME} factory ${name}`, localOperator: true },
     Effect.fn("cli.factory.setup")(function* (tools) {
       const project = yield* resolveProject(tools, flags.project);
       if (check) yield* check(yield* callSetup(tools, { action: "status", projectId: project.id }));
