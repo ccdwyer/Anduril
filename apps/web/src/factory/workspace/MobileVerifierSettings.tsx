@@ -108,7 +108,7 @@ export function MobileVerifierSettings({
   // The simulator driver installs only a .app bundle.
   const pathOk = pathInside && (!ios || !buildPath || /\.app\/?$/.test(buildPath));
   // The production simulator driver refuses to pick a simulator itself.
-  const ready = !!buildCommand && !!appId && (!ios || !!device) && launchOk && pathOk && foldersOk;
+  const ready = !!buildCommand && !!appId && !!device && launchOk && pathOk && foldersOk;
   const busy = status === "saving";
   const field = (key: string, label: string, fallback: string) => (
     <label className="flex flex-col">
@@ -208,11 +208,7 @@ export function MobileVerifierSettings({
         >
           {field("buildCommand", gt`${{ platform: name }} build command`, text(saved.buildCommand))}
           {field(idKey, ios ? gt`Bundle ID` : gt`Package name`, text(saved[idKey]))}
-          {field(
-            deviceKey,
-            ios ? gt`Simulator UDID` : gt`Emulator serial (optional)`,
-            text(saved[deviceKey]),
-          )}
+          {field(deviceKey, ios ? gt`Simulator UDID` : gt`Emulator serial`, text(saved[deviceKey]))}
           {field("appLinkSchemes", gt`App link schemes`, savedSchemes)}
           {field("launchUrl", gt`Launch URL (optional)`, text(saved.launchUrl))}
           {!launchOk && <span>{gt`The launch URL must use one of the app link schemes.`}</span>}
