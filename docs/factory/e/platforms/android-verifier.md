@@ -20,6 +20,10 @@ The verifier needs an emulator of its own. Android allows one UiAutomation clien
 
 Tool binaries default to `adb` / `agent-device` on `PATH` and can be overridden per preset via `toolPaths` — zero hardcoded local host paths.
 
+## A Device Kept for Verification
+
+Put the dedicated emulator's serial and `emulatorAvdName` in the preset, and never open it in T3 Code's Device panel. The verifier also reinstalls or clears the app before each check, which would undo whatever a person was doing on a shared emulator. See [Devices for mobile verification](../../../../README.md#devices-for-mobile-verification).
+
 ## Build Identity & Provenance (`platform: "android"`)
 
 Before executing any check, `AndroidVerifierPlugin` verifies:
