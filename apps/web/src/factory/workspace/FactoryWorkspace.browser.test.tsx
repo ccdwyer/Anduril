@@ -1735,9 +1735,13 @@ it("lets an owner review an Android preset without dropping its other settings",
   expect(row?.textContent).toContain("Project owner review required");
   expect(row?.textContent).not.toContain("PRIVATE_REF");
   await expect.element(screen.getByLabelText("Package name")).toHaveValue("com.example.app");
+  await expect.element(screen.getByLabelText("Emulator serial")).toHaveValue("emulator-5556");
+  // The verifier touches no emulator without a serial, so the form will not save without one.
+  await userEvent.clear(screen.getByLabelText("Emulator serial"));
   await expect
-    .element(screen.getByLabelText("Emulator serial (optional)"))
-    .toHaveValue("emulator-5556");
+    .element(screen.getByRole("button", { name: "Approve and enable Android verification" }))
+    .toBeDisabled();
+  await userEvent.type(screen.getByLabelText("Emulator serial"), "emulator-5556");
   expect(row?.textContent).toContain(
     "If it is empty, the verifier uses android/app/build/outputs/apk/release/app-release.apk, and every change in the project counts as touching the app.",
   );
