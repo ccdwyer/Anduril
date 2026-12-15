@@ -58,6 +58,7 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
+import * as VerifyHeadTools from "../factory/verification/VerifyHeadTools.ts";
 import * as FactoryPublishFixtureTools from "../factory/steering/FactoryPublishFixtureTools.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -2033,12 +2034,17 @@ const layerFactoryPublishFixture = FactoryPublishFixtureTools.whenEnabled(
   ),
 );
 
+const layerFactoryVerifyHead = VerifyHeadTools.whenFactoryEnabled(
+  toolkitRegistration(VerifyHeadTools.VerifyHeadToolkit, VerifyHeadTools.handlers),
+);
+
 export const layer = layerMcpTransport(
   Layer.mergeAll(
     layerTools,
     layerToolSearch,
     layerMilestoneEvents,
     layerFactoryPublishFixture,
+    layerFactoryVerifyHead,
     layerToolAllowlist,
   ).pipe(Layer.provide(ToolFailures.layer)),
 );
