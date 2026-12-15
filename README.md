@@ -209,8 +209,8 @@ Optional tools, depending on what you run:
 - **Rust** (stable) for `native/resource-monitor`. Dev starts without process telemetry if Cargo is missing.
 - **Playwright Chromium** (`playwright-core` `1.64.1`, already a server dependency) for the web verifier.
 - **Docker Compose** for [infra/factory](infra/factory/README.md).
-- **Xcode 16+** on macOS, `xcrun simctl`, and a WebDriverAgent (or another configured accessibility bridge) for the iOS verifier. The production preset must name a simulator UDID.
-- **Android SDK platform-tools** and a booted emulator whose serial is in the preset, for the Android verifier. `adb` is the driver that can read the screen.
+- **Xcode 16+** on macOS, `xcrun simctl`, and a WebDriverAgent (or another configured accessibility bridge) for the iOS verifier. The production preset must name a simulator UDID, of a simulator kept for verification only ([why](#devices-for-mobile-verification)).
+- **Android SDK platform-tools** and a booted emulator whose serial is in the preset, for the Android verifier, kept for verification only ([why](#devices-for-mobile-verification)). `adb` is the driver that can read the screen.
 - **EAS CLI** and `EXPO_TOKEN` only for device preview builds. Verifier child processes do not receive that token.
 
 A factory host that runs headed browsers or simulators needs an interactive desktop session. The solo bill of materials calls for macOS 15+ or Ubuntu 24.04 / Debian 12, 4 vCPU, 8 GB RAM, and 40 GB free. Those figures are the BOM's baseline, not a measurement from this checkout.
@@ -377,6 +377,17 @@ Capabilities: `ios.simulator`, `evidence.write`. This plugin builds a local simu
 Capabilities: `android.emulator`, `evidence.write`. The plugin checks an APK digest (`android-apk-build:<24 hex chars>`), installs on the preset's emulator serial, and reads the UI with `adb` (`dumpsys`, `screencap`, UIAutomator, `KEYCODE_BACK`). The preset must name `emulatorSerial` or `deviceId`. There is no default device.
 
 The preset may say `emulatorDriver: "agent_device"`. The adb driver then refuses the session, because that driver cannot read the screen yet, and tells you to use `adb`. `agent-device` `0.21.41` is a `scripts` dependency and is named in the team BOM. It is not a working Android screen reader in `AndroidEmulatorDriver`. Guide: [docs/factory/e/platforms/android-verifier.md](docs/factory/e/platforms/android-verifier.md). That guide's external gate for a real booted emulator is still `PENDING_EXTERNAL`.
+
+### Devices for mobile verification
+
+The iOS and Android verifiers each need a simulator or emulator that is used for nothing else. Do not open it in T3 Code's Device panel, and do not use it for your own work:
+
+- Before it checks anything, the verifier resets the app (`resetMode`: reinstall it, clear its data, or erase the whole simulator) and launches it at the screen under test. On a shared device that wipes what a person was doing, and their taps can change the screen while the verifier reads it.
+- On Android, the Device panel's snapshot helper keeps a UI Automator session open after it has driven the emulator. Android allows only one, so while it lives every screen read the verifier makes is killed and the run blocks because the screen could not be read. Stopping `com.callstack.agentdevice.snapshothelper` frees it until the panel's next action.
+
+Create a device for verification, for example `xcrun simctl create anduril-verify "iPhone 17 Pro"` or a new AVD, and put it in the preset: its UDID and `simulatorDeviceName`, or its serial and `emulatorAvdName`. With the name set, the verifier first checks that the device is that one and touches nothing otherwise. The [mobile live check](apps/server/scripts/mobile-live-check/README.md) works this way: it creates its own devices and deletes them when it ends.
+
+Mobile builds keep Gradle, CocoaPods, npm and Node downloads in `<base dir>/caches/verifier-mobile-builds`, never in your own home folder. The cache can be deleted at any time; the next build fills it again.
 
 iOS verdicts do not satisfy Android criteria, and Android verdicts do not satisfy iOS criteria.
 
