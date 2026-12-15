@@ -407,6 +407,7 @@ export const pnpmAllowedBuilds = (
 const RESERVED_BUILD_ENV = new Set([
   "PATH",
   "HOME",
+  "ZDOTDIR",
   "TMPDIR",
   "TZ",
   "CI",
@@ -436,7 +437,7 @@ const RESERVED_BUILD_ENV = new Set([
   "PYTHONSTARTUP",
   "PERL5OPT",
 ]);
-const RESERVED_BUILD_ENV_PREFIX = /^(?:DYLD_|LD_|GIT_|NPM_CONFIG_|PNPM_|YARN_|BUN_|COREPACK_)/;
+const RESERVED_BUILD_ENV_PREFIX = /^(?:DYLD_|LD_|GIT_|NPM_CONFIG_|PNPM_|YARN_|BUN_|COREPACK_|XDG_)/;
 
 /** Names in a preset's `buildEnv` the verifier will not pass, because it owns them. */
 export const reservedBuildEnvNames = (env: Readonly<Record<string, string>>) =>
