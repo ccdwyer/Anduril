@@ -4,7 +4,7 @@ set -euo pipefail
 # C1-6 / C1-7 Portable Factory Worker Enrollment Helper
 # Enrolls a macOS or Linux worker host against the coordinator using XDG/env state paths.
 
-COORDINATOR_URL="${FACTORY_COORDINATOR_URL:-http://127.0.0.1:3773}"
+COORDINATOR_URL="${FACTORY_COORDINATOR_URL:-http://127.0.0.1:4773}"
 WORKER_ID="${FACTORY_WORKER_ID:-}"
 HOST_NAME="$(hostname -s 2>/dev/null || hostname || echo "factory-worker")"
 WORKER_OS=""
@@ -25,7 +25,7 @@ Usage:
   enroll-worker.sh [options]
 
 Options:
-  --coordinator-url <url>    Coordinator base URL (default: $FACTORY_COORDINATOR_URL or http://127.0.0.1:3773)
+  --coordinator-url <url>    Coordinator base URL (default: $FACTORY_COORDINATOR_URL or http://127.0.0.1:4773)
   --worker-id <id>           Optional explicit worker ID (default: auto-derived from os + hostname)
   --host-name <name>         Override reported host name
   --os <macos|linux>         Override detected OS (macos or linux)
