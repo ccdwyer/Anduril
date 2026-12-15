@@ -2453,7 +2453,7 @@ it.effect(
       // A stand-in pnpm: it logs each call, and the install prints the npmrc it was given.
       NodeFS.writeFileSync(
         NodePath.join(tools, "pnpm"),
-        `#!/bin/sh\necho "$1 $2" >> pnpm-calls\nif [ "$1" = install ]; then mkdir -p node_modules; cat "$HOME/.npmrc" 2>/dev/null; fi\n`,
+        `#!/bin/sh\necho "$1 $2" >> pnpm-calls\nif [ "$1" = install ]; then mkdir -p node_modules; cat "$npm_config_userconfig" 2>/dev/null; fi\nif [ "$1" = run ] && [ -e "$(dirname "$HOME")/registry.npmrc" ]; then exit 9; fi\n`,
         { mode: 0o755 },
       );
       vi.stubEnv(
@@ -2468,7 +2468,7 @@ it.effect(
           '{"packageManager":"pnpm@10.0.0","scripts":{"postinstall":"patch-package"}}',
         "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
         "pnpm-workspace.yaml": "onlyBuiltDependencies:\n  - fixture-greeting\n",
-        "prep.mjs": `import * as fs from "node:fs";\nimport * as path from "node:path";\nimport * as os from "node:os";\nif (fs.existsSync(path.join(os.homedir(), ".npmrc"))) process.exit(5);\nfs.writeFileSync("flavor", process.env.APP_FLAVOR ?? "none");\n`,
+        "prep.mjs": `import * as fs from "node:fs";\nimport * as path from "node:path";\nimport * as os from "node:os";\nif (fs.existsSync(path.join(os.homedir(), ".npmrc")) || fs.existsSync(path.join(path.dirname(os.homedir()), "registry.npmrc"))) process.exit(5);\nfs.writeFileSync("flavor", process.env.APP_FLAVOR ?? "none");\n`,
         "build.mjs": `${writeApk}if (fs.readFileSync("flavor", "utf8") !== "beta") fs.rmSync("android", { recursive: true });\n`,
       });
       dirs.push(repo.dir);
