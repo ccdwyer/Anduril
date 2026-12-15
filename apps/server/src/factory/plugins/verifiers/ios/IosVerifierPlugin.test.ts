@@ -1493,3 +1493,90 @@ it("never credits a removal on another screen, unless the review's own renames i
     );
   }
 });
+
+// Real WebDriverAgent trees from an iPhone 17 Pro simulator on iOS 27.0 (fixtures/).
+it("judges real screens: list rows, covered text, web views and modals (E5, F2, F3, F4)", () => {
+  const evaluate = (screen: string, expectation: string) => {
+    const parsed = parseWdaSourceTree(
+      NodeFS.readFileSync(
+        NodePath.join(import.meta.dirname, "fixtures", `wda-${screen}.source.json`),
+        "utf8",
+      ),
+    );
+    return IosVerifierPlugin.evaluateIosCriterionObservation(
+      makeIosCriterion(`crit:ios:${screen}`, screen, expectation),
+      {
+        simulatorUdid: "SIM-1",
+        bundleId: "dev.example.livefixture",
+        launchUrl: null,
+        activeScreen: parsed.activeScreen,
+        visibleTexts: parsed.visibleTexts,
+        accessibilityTree: parsed.accessibilityTree,
+        crashReports: [],
+        consoleErrors: [],
+        layoutIssues: [],
+        screenshotPng: MINIMAL_PNG_BYTES,
+        foregroundBundleId: "dev.example.livefixture",
+        appProcessAlive: true,
+        ...(parsed.unreadSurface ? { unreadSurface: parsed.unreadSurface } : {}),
+        ...(parsed.unreadAbsence ? { unreadAbsence: parsed.unreadAbsence } : {}),
+      },
+    );
+  };
+  const expect = (
+    screen: string,
+    expectation: string,
+    verdict: "pass" | "fail" | "blocked",
+    said?: string,
+  ) => {
+    const result = evaluate(screen, expectation);
+    assert.strictEqual(
+      result.verdict,
+      verdict,
+      `${screen}: ${expectation}: ${result.observedSummary}`,
+    );
+    if (said !== undefined)
+      assert.include(result.observedSummary, said, `${screen}: ${expectation}`);
+  };
+
+  // Scroll indicators no longer cover every row of a list (E5), nor read as text (F4).
+  expect("home", 'Shows "Wine number 3"', "pass");
+  expect("home", 'Shows "Cellar list" and does not show "Wine number 3"', "fail");
+  expect("home", 'Shows "Cellar list" and does not show "0%"', "pass");
+  expect("form", 'Shows "Bottle name" and does not show "Saved"', "pass");
+  expect("actions", 'Shows "Status: idle"', "pass");
+  // Text half under the tab bar is not checked, whichever way the criterion asks (E5).
+  expect("home", 'Shows "Wine number 18"', "blocked", "not checked");
+  expect(
+    "home",
+    'Shows "Cellar list" and does not show "Wine number 18"',
+    "blocked",
+    "not checked",
+  );
+
+  // A web view's page is never judged, either way (F2).
+  expect("media", 'Shows "WebView heading"', "blocked", "not checked");
+  expect("media", 'Shows "Media" and does not show "WebView paragraph"', "blocked", "not checked");
+  expect("media", 'Shows "Media" and does not show "Sold out"', "blocked", "web view");
+  expect("media", 'Shows "Media"', "pass");
+  // A page still loading lists no text yet, so a miss there is not a failure.
+  expect("media", 'Shows "Loaded later"', "blocked", "web view");
+
+  // Under a modal or transparent overlay, an absence proves nothing; its own content still reads (F3).
+  expect("modal", 'Shows "Modal content"', "pass");
+  expect("modal", 'Shows "Modal content" and does not show "Cellar list"', "blocked", "modal");
+  expect("modal", 'Shows "Modal content" and does not show "Close modal"', "fail");
+  expect("overlay", 'Shows "Overlay card"', "pass");
+  expect(
+    "overlay",
+    'Shows "Overlay card" and does not show "Under the overlay"',
+    "blocked",
+    "modal",
+  );
+  expect(
+    "inapp-alert",
+    'Shows "Fixture alert" and does not show "Status: idle"',
+    "blocked",
+    "alert",
+  );
+});

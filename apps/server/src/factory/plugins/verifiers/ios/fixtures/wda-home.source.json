@@ -1,0 +1,1824 @@
+{
+  "value": {
+    "type": "Application",
+    "label": "Live Fixture",
+    "value": null,
+    "name": "Live Fixture",
+    "rawIdentifier": null,
+    "isVisible": "1",
+    "isEnabled": "1",
+    "frame": "{{0, 0}, {402, 874}}",
+    "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+    "children": [
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "1",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "1",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "1",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                "children": [
+                  {
+                    "type": "Other",
+                    "label": null,
+                    "value": null,
+                    "name": null,
+                    "rawIdentifier": null,
+                    "isVisible": "1",
+                    "isEnabled": "1",
+                    "frame": "{{0, 0}, {402, 874}}",
+                    "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                    "children": [
+                      {
+                        "type": "Other",
+                        "label": null,
+                        "value": null,
+                        "name": null,
+                        "rawIdentifier": null,
+                        "isVisible": "1",
+                        "isEnabled": "1",
+                        "frame": "{{0, 0}, {402, 874}}",
+                        "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                        "children": [
+                          {
+                            "type": "Other",
+                            "label": null,
+                            "value": null,
+                            "name": null,
+                            "rawIdentifier": null,
+                            "isVisible": "1",
+                            "isEnabled": "1",
+                            "frame": "{{0, 0}, {402, 874}}",
+                            "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                            "children": [
+                              {
+                                "type": "Other",
+                                "label": null,
+                                "value": null,
+                                "name": null,
+                                "rawIdentifier": null,
+                                "isVisible": "1",
+                                "isEnabled": "1",
+                                "frame": "{{0, 0}, {402, 874}}",
+                                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+                                "children": [
+                                  {
+                                    "type": "StaticText",
+                                    "label": "Cellar list",
+                                    "value": "Cellar list",
+                                    "name": "Cellar list",
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 62}, {402, 61}}",
+                                    "rect": { "y": 62, "x": 0, "width": 402, "height": 61 },
+                                    "children": [
+                                      {
+                                        "type": "StaticText",
+                                        "label": "Cellar list",
+                                        "value": "Cellar list",
+                                        "name": "Cellar list",
+                                        "rawIdentifier": null,
+                                        "isVisible": "1",
+                                        "isEnabled": "1",
+                                        "frame": "{{0, 62}, {402, 61}}",
+                                        "rect": { "y": 62, "x": 0, "width": 402, "height": 61 }
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 62}, {402, 739}}",
+                                    "rect": { "y": 62, "x": 0, "width": 402, "height": 739 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 62}, {402, 739}}",
+                                    "rect": { "y": 62, "x": 0, "width": 402, "height": 739 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 122}, {402, 679}}",
+                                    "rect": { "y": 122, "x": 0, "width": 402, "height": 679 },
+                                    "children": [
+                                      {
+                                        "type": "ScrollView",
+                                        "label": null,
+                                        "value": null,
+                                        "name": null,
+                                        "rawIdentifier": null,
+                                        "isVisible": "1",
+                                        "isEnabled": "1",
+                                        "frame": "{{0, 122}, {402, 679}}",
+                                        "rect": { "y": 122, "x": 0, "width": 402, "height": 679 },
+                                        "children": [
+                                          {
+                                            "type": "Other",
+                                            "label": null,
+                                            "value": null,
+                                            "name": null,
+                                            "rawIdentifier": null,
+                                            "isVisible": "1",
+                                            "isEnabled": "1",
+                                            "frame": "{{0, 122}, {402, 1575}}",
+                                            "rect": {
+                                              "y": 122,
+                                              "x": 0,
+                                              "width": 402,
+                                              "height": 1575
+                                            },
+                                            "children": [
+                                              {
+                                                "type": "Other",
+                                                "label": null,
+                                                "value": null,
+                                                "name": null,
+                                                "rawIdentifier": null,
+                                                "isVisible": "1",
+                                                "isEnabled": "1",
+                                                "frame": "{{0, 122}, {402, 1575}}",
+                                                "rect": {
+                                                  "y": 122,
+                                                  "x": 0,
+                                                  "width": 402,
+                                                  "height": 1575
+                                                },
+                                                "children": [
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 1",
+                                                    "value": "Wine number 1",
+                                                    "name": "Wine number 1",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 122}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 122,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 1",
+                                                        "value": "Wine number 1",
+                                                        "name": "Wine number 1",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 122}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 122,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 2",
+                                                    "value": "Wine number 2",
+                                                    "name": "Wine number 2",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 162}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 162,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 2",
+                                                        "value": "Wine number 2",
+                                                        "name": "Wine number 2",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 162}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 162,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 3",
+                                                    "value": "Wine number 3",
+                                                    "name": "Wine number 3",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 201}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 201,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 3",
+                                                        "value": "Wine number 3",
+                                                        "name": "Wine number 3",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 201}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 201,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 4",
+                                                    "value": "Wine number 4",
+                                                    "name": "Wine number 4",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 240}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 240,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 4",
+                                                        "value": "Wine number 4",
+                                                        "name": "Wine number 4",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 240}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 240,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 5",
+                                                    "value": "Wine number 5",
+                                                    "name": "Wine number 5",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 279}, {402, 41}}",
+                                                    "rect": {
+                                                      "y": 279,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 41
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 5",
+                                                        "value": "Wine number 5",
+                                                        "name": "Wine number 5",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 279}, {402, 41}}",
+                                                        "rect": {
+                                                          "y": 279,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 41
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 6",
+                                                    "value": "Wine number 6",
+                                                    "name": "Wine number 6",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 319}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 319,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 6",
+                                                        "value": "Wine number 6",
+                                                        "name": "Wine number 6",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 319}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 319,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 7",
+                                                    "value": "Wine number 7",
+                                                    "name": "Wine number 7",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 358}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 358,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 7",
+                                                        "value": "Wine number 7",
+                                                        "name": "Wine number 7",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 358}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 358,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 8",
+                                                    "value": "Wine number 8",
+                                                    "name": "Wine number 8",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 398}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 398,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 8",
+                                                        "value": "Wine number 8",
+                                                        "name": "Wine number 8",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 398}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 398,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 9",
+                                                    "value": "Wine number 9",
+                                                    "name": "Wine number 9",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 437}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 437,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 9",
+                                                        "value": "Wine number 9",
+                                                        "name": "Wine number 9",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 437}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 437,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 10",
+                                                    "value": "Wine number 10",
+                                                    "name": "Wine number 10",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 476}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 476,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 10",
+                                                        "value": "Wine number 10",
+                                                        "name": "Wine number 10",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 476}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 476,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 11",
+                                                    "value": "Wine number 11",
+                                                    "name": "Wine number 11",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 516}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 516,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 11",
+                                                        "value": "Wine number 11",
+                                                        "name": "Wine number 11",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 516}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 516,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 12",
+                                                    "value": "Wine number 12",
+                                                    "name": "Wine number 12",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 555}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 555,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 12",
+                                                        "value": "Wine number 12",
+                                                        "name": "Wine number 12",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 555}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 555,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 13",
+                                                    "value": "Wine number 13",
+                                                    "name": "Wine number 13",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 594}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 594,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 13",
+                                                        "value": "Wine number 13",
+                                                        "name": "Wine number 13",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 594}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 594,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 14",
+                                                    "value": "Wine number 14",
+                                                    "name": "Wine number 14",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 634}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 634,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 14",
+                                                        "value": "Wine number 14",
+                                                        "name": "Wine number 14",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 634}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 634,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 15",
+                                                    "value": "Wine number 15",
+                                                    "name": "Wine number 15",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 673}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 673,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 15",
+                                                        "value": "Wine number 15",
+                                                        "name": "Wine number 15",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 673}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 673,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 16",
+                                                    "value": "Wine number 16",
+                                                    "name": "Wine number 16",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 712}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 712,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 16",
+                                                        "value": "Wine number 16",
+                                                        "name": "Wine number 16",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 712}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 712,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 17",
+                                                    "value": "Wine number 17",
+                                                    "name": "Wine number 17",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 751}, {402, 41}}",
+                                                    "rect": {
+                                                      "y": 751,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 41
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 17",
+                                                        "value": "Wine number 17",
+                                                        "name": "Wine number 17",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 751}, {402, 41}}",
+                                                        "rect": {
+                                                          "y": 751,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 41
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 18",
+                                                    "value": "Wine number 18",
+                                                    "name": "Wine number 18",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "1",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 791}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 791,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 18",
+                                                        "value": "Wine number 18",
+                                                        "name": "Wine number 18",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "1",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 791}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 791,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 19",
+                                                    "value": "Wine number 19",
+                                                    "name": "Wine number 19",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 830}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 830,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 19",
+                                                        "value": "Wine number 19",
+                                                        "name": "Wine number 19",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 830}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 830,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 20",
+                                                    "value": "Wine number 20",
+                                                    "name": "Wine number 20",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 869}, {402, 41}}",
+                                                    "rect": {
+                                                      "y": 869,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 41
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 20",
+                                                        "value": "Wine number 20",
+                                                        "name": "Wine number 20",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 869}, {402, 41}}",
+                                                        "rect": {
+                                                          "y": 869,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 41
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 21",
+                                                    "value": "Wine number 21",
+                                                    "name": "Wine number 21",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 909}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 909,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 21",
+                                                        "value": "Wine number 21",
+                                                        "name": "Wine number 21",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 909}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 909,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 22",
+                                                    "value": "Wine number 22",
+                                                    "name": "Wine number 22",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 948}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 948,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 22",
+                                                        "value": "Wine number 22",
+                                                        "name": "Wine number 22",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 948}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 948,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 23",
+                                                    "value": "Wine number 23",
+                                                    "name": "Wine number 23",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 987}, {402, 41}}",
+                                                    "rect": {
+                                                      "y": 987,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 41
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 23",
+                                                        "value": "Wine number 23",
+                                                        "name": "Wine number 23",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 987}, {402, 41}}",
+                                                        "rect": {
+                                                          "y": 987,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 41
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 24",
+                                                    "value": "Wine number 24",
+                                                    "name": "Wine number 24",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1027}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 1027,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 24",
+                                                        "value": "Wine number 24",
+                                                        "name": "Wine number 24",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1027}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 1027,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 25",
+                                                    "value": "Wine number 25",
+                                                    "name": "Wine number 25",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1066}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 1066,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 25",
+                                                        "value": "Wine number 25",
+                                                        "name": "Wine number 25",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1066}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 1066,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 26",
+                                                    "value": "Wine number 26",
+                                                    "name": "Wine number 26",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1105}, {402, 41}}",
+                                                    "rect": {
+                                                      "y": 1105,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 41
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 26",
+                                                        "value": "Wine number 26",
+                                                        "name": "Wine number 26",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1105}, {402, 41}}",
+                                                        "rect": {
+                                                          "y": 1105,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 41
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 27",
+                                                    "value": "Wine number 27",
+                                                    "name": "Wine number 27",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1145}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 1145,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 27",
+                                                        "value": "Wine number 27",
+                                                        "name": "Wine number 27",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1145}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 1145,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 28",
+                                                    "value": "Wine number 28",
+                                                    "name": "Wine number 28",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1184}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 1184,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 28",
+                                                        "value": "Wine number 28",
+                                                        "name": "Wine number 28",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1184}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 1184,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 29",
+                                                    "value": "Wine number 29",
+                                                    "name": "Wine number 29",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1224}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 1224,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 29",
+                                                        "value": "Wine number 29",
+                                                        "name": "Wine number 29",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1224}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 1224,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 30",
+                                                    "value": "Wine number 30",
+                                                    "name": "Wine number 30",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1263}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 1263,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 30",
+                                                        "value": "Wine number 30",
+                                                        "name": "Wine number 30",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1263}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 1263,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 31",
+                                                    "value": "Wine number 31",
+                                                    "name": "Wine number 31",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1302}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 1302,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 31",
+                                                        "value": "Wine number 31",
+                                                        "name": "Wine number 31",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1302}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 1302,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 32",
+                                                    "value": "Wine number 32",
+                                                    "name": "Wine number 32",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1342}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 1342,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 32",
+                                                        "value": "Wine number 32",
+                                                        "name": "Wine number 32",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1342}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 1342,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 33",
+                                                    "value": "Wine number 33",
+                                                    "name": "Wine number 33",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1381}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 1381,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 33",
+                                                        "value": "Wine number 33",
+                                                        "name": "Wine number 33",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1381}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 1381,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 34",
+                                                    "value": "Wine number 34",
+                                                    "name": "Wine number 34",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1420}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 1420,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 34",
+                                                        "value": "Wine number 34",
+                                                        "name": "Wine number 34",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1420}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 1420,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 35",
+                                                    "value": "Wine number 35",
+                                                    "name": "Wine number 35",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1460}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 1460,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 35",
+                                                        "value": "Wine number 35",
+                                                        "name": "Wine number 35",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1460}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 1460,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 36",
+                                                    "value": "Wine number 36",
+                                                    "name": "Wine number 36",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1499}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 1499,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 36",
+                                                        "value": "Wine number 36",
+                                                        "name": "Wine number 36",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1499}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 1499,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 37",
+                                                    "value": "Wine number 37",
+                                                    "name": "Wine number 37",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1538}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 1538,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 37",
+                                                        "value": "Wine number 37",
+                                                        "name": "Wine number 37",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1538}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 1538,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 38",
+                                                    "value": "Wine number 38",
+                                                    "name": "Wine number 38",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1578}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 1578,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 38",
+                                                        "value": "Wine number 38",
+                                                        "name": "Wine number 38",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1578}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 1578,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 39",
+                                                    "value": "Wine number 39",
+                                                    "name": "Wine number 39",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1617}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 1617,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 39",
+                                                        "value": "Wine number 39",
+                                                        "name": "Wine number 39",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1617}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 1617,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  {
+                                                    "type": "StaticText",
+                                                    "label": "Wine number 40",
+                                                    "value": "Wine number 40",
+                                                    "name": "Wine number 40",
+                                                    "rawIdentifier": null,
+                                                    "isVisible": "0",
+                                                    "isEnabled": "1",
+                                                    "frame": "{{0, 1656}, {402, 40}}",
+                                                    "rect": {
+                                                      "y": 1656,
+                                                      "x": 0,
+                                                      "width": 402,
+                                                      "height": 40
+                                                    },
+                                                    "children": [
+                                                      {
+                                                        "type": "StaticText",
+                                                        "label": "Wine number 40",
+                                                        "value": "Wine number 40",
+                                                        "name": "Wine number 40",
+                                                        "rawIdentifier": null,
+                                                        "isVisible": "0",
+                                                        "isEnabled": "1",
+                                                        "frame": "{{0, 1656}, {402, 40}}",
+                                                        "rect": {
+                                                          "y": 1656,
+                                                          "x": 0,
+                                                          "width": 402,
+                                                          "height": 40
+                                                        }
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Other",
+                                            "label": "Vertical scroll bar, 3 pages",
+                                            "value": "0%",
+                                            "name": "Vertical scroll bar, 3 pages",
+                                            "rawIdentifier": null,
+                                            "isVisible": "1",
+                                            "isEnabled": "1",
+                                            "frame": "{{369, 122}, {30, 679}}",
+                                            "rect": {
+                                              "y": 122,
+                                              "x": 369,
+                                              "width": 30,
+                                              "height": 679
+                                            },
+                                            "children": [
+                                              {
+                                                "type": "Other",
+                                                "label": null,
+                                                "value": null,
+                                                "name": null,
+                                                "rawIdentifier": null,
+                                                "isVisible": "1",
+                                                "isEnabled": "1",
+                                                "frame": "{{396, 127}, {3, 559}}",
+                                                "rect": {
+                                                  "y": 127,
+                                                  "x": 396,
+                                                  "width": 3,
+                                                  "height": 559
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Other",
+                                            "label": "Horizontal scroll bar, 1 page",
+                                            "value": "0%",
+                                            "name": "Horizontal scroll bar, 1 page",
+                                            "rawIdentifier": null,
+                                            "isVisible": "1",
+                                            "isEnabled": "1",
+                                            "frame": "{{0, 767}, {402, 31}}",
+                                            "rect": {
+                                              "y": 767,
+                                              "x": 0,
+                                              "width": 402,
+                                              "height": 31
+                                            },
+                                            "children": [
+                                              {
+                                                "type": "Other",
+                                                "label": null,
+                                                "value": null,
+                                                "name": null,
+                                                "rawIdentifier": null,
+                                                "isVisible": "1",
+                                                "isEnabled": "1",
+                                                "frame": "{{25, 794}, {352, 4}}",
+                                                "rect": {
+                                                  "y": 794,
+                                                  "x": 25,
+                                                  "width": 352,
+                                                  "height": 4
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Other",
+                                            "label": "Vertical scroll bar, 3 pages",
+                                            "value": "0%",
+                                            "name": "Vertical scroll bar, 3 pages",
+                                            "rawIdentifier": null,
+                                            "isVisible": "1",
+                                            "isEnabled": "1",
+                                            "frame": "{{369, 122}, {30, 679}}",
+                                            "rect": {
+                                              "y": 122,
+                                              "x": 369,
+                                              "width": 30,
+                                              "height": 679
+                                            },
+                                            "children": [
+                                              {
+                                                "type": "Other",
+                                                "label": null,
+                                                "value": null,
+                                                "name": null,
+                                                "rawIdentifier": null,
+                                                "isVisible": "1",
+                                                "isEnabled": "1",
+                                                "frame": "{{396, 127}, {3, 559}}",
+                                                "rect": {
+                                                  "y": 127,
+                                                  "x": 396,
+                                                  "width": 3,
+                                                  "height": 559
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "Other",
+                                            "label": "Horizontal scroll bar, 1 page",
+                                            "value": "0%",
+                                            "name": "Horizontal scroll bar, 1 page",
+                                            "rawIdentifier": null,
+                                            "isVisible": "1",
+                                            "isEnabled": "1",
+                                            "frame": "{{0, 767}, {402, 31}}",
+                                            "rect": {
+                                              "y": 767,
+                                              "x": 0,
+                                              "width": 402,
+                                              "height": 31
+                                            },
+                                            "children": [
+                                              {
+                                                "type": "Other",
+                                                "label": null,
+                                                "value": null,
+                                                "name": null,
+                                                "rawIdentifier": null,
+                                                "isVisible": "1",
+                                                "isEnabled": "1",
+                                                "frame": "{{25, 794}, {352, 4}}",
+                                                "rect": {
+                                                  "y": 794,
+                                                  "x": 25,
+                                                  "width": 352,
+                                                  "height": 4
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": null,
+                                    "value": null,
+                                    "name": null,
+                                    "rawIdentifier": null,
+                                    "isVisible": "0",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 800}, {402, 41}}",
+                                    "rect": { "y": 800, "x": 0, "width": 402, "height": 41 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "home",
+                                    "value": null,
+                                    "name": "home",
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{0, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 0, "width": 67, "height": 40 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "form",
+                                    "value": null,
+                                    "name": "form",
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{67, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 67, "width": 67, "height": 40 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "modal",
+                                    "value": null,
+                                    "name": "modal",
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{134, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 134, "width": 67, "height": 40 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "overlay",
+                                    "value": null,
+                                    "name": "overlay",
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{201, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 201, "width": 67, "height": 40 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "media",
+                                    "value": null,
+                                    "name": "media",
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{268, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 268, "width": 67, "height": 40 }
+                                  },
+                                  {
+                                    "type": "Other",
+                                    "label": "actions",
+                                    "value": null,
+                                    "name": "actions",
+                                    "rawIdentifier": null,
+                                    "isVisible": "1",
+                                    "isEnabled": "1",
+                                    "frame": "{{335, 801}, {67, 40}}",
+                                    "rect": { "y": 801, "x": 335, "width": 67, "height": 40 }
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "Window",
+        "label": null,
+        "value": null,
+        "name": null,
+        "rawIdentifier": null,
+        "isVisible": "0",
+        "isEnabled": "1",
+        "frame": "{{0, 0}, {402, 874}}",
+        "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+        "children": [
+          {
+            "type": "Other",
+            "label": null,
+            "value": null,
+            "name": null,
+            "rawIdentifier": null,
+            "isVisible": "0",
+            "isEnabled": "1",
+            "frame": "{{0, 0}, {402, 874}}",
+            "rect": { "y": 0, "x": 0, "width": 402, "height": 874 },
+            "children": [
+              {
+                "type": "Other",
+                "label": null,
+                "value": null,
+                "name": null,
+                "rawIdentifier": null,
+                "isVisible": "0",
+                "isEnabled": "1",
+                "frame": "{{0, 0}, {402, 874}}",
+                "rect": { "y": 0, "x": 0, "width": 402, "height": 874 }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
