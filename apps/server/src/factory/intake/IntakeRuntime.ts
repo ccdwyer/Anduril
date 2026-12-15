@@ -77,6 +77,7 @@ import { BugsnagIntakePlugin } from "../plugins/intake/bugsnag/BugsnagPlugin.ts"
 import { SentryIntakePlugin } from "../plugins/intake/sentry/SentryPlugin.ts";
 
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
+import * as SourceIntake from "../sources/SourceIntake.ts";
 
 import * as FactoryDrainControl from "../steering/FactoryDrainControl.ts";
 
@@ -160,17 +161,25 @@ const layerRpcGateway = Layer.effect(
 
 /**
  * Consumers of verified webhook deliveries. Error watch records only for bindings that opt in, and
- * its blame pass runs on the follow-up's own fiber after the entrance has answered.
+ * its blame pass runs on the follow-up's own fiber after the entrance has answered. Sources acts
+ * only on GitHub Issues and Slack deliveries.
  */
 export const layerVerifiedDeliveryObservers: Layer.Layer<
   VerifiedDeliveryObservers,
   never,
-  SqlClient.SqlClient
+  SqlClient.SqlClient | ProjectRolePort
 > = Layer.effect(
   VerifiedDeliveryObservers,
-  Effect.map(makeErrorWatchObserver, (observer) =>
-    VerifiedDeliveryObservers.of({ observers: [observer] }),
-  ),
+  Effect.gen(function* () {
+    const errorWatch = yield* makeErrorWatchObserver;
+    const sources = yield* SourceIntake.SourceIntake;
+    return VerifiedDeliveryObservers.of({
+      observers: [
+        errorWatch,
+        { name: SourceIntake.SOURCES_OBSERVER_NAME, observe: sources.observe },
+      ],
+    });
+  }),
 ).pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -178,6 +187,7 @@ export const layerVerifiedDeliveryObservers: Layer.Layer<
       ErrorWatchFollowUp.layer.pipe(
         Layer.provide(Layer.mergeAll(ErrorWatchBlame.layer, ErrorWatchProposals.proposerLayer)),
       ),
+      SourceIntake.liveLayer,
     ),
   ),
 );
@@ -376,7 +386,7 @@ export const layerWith = (options: C2RuntimeOptions = {}) => {
         layerPayloadRedactor,
         layerSignatureVerifier,
         layerPluginHost,
-        layerVerifiedDeliveryObservers,
+        layerVerifiedDeliveryObservers.pipe(Layer.provide(layerProjectRoles)),
       ),
     ),
   );
