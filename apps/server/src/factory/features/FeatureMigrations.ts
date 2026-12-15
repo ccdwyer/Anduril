@@ -3,7 +3,7 @@ import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 /** Independent SQLite migration ledger for multi-ticket features (roadmap M5-3). */
-export const FACTORY_FEATURE_MIGRATIONS_TABLE = "factory_feature_sql_migrations";
+const FACTORY_FEATURE_MIGRATIONS_TABLE = "factory_feature_sql_migrations";
 
 const migration0001 = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

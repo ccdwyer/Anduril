@@ -81,20 +81,16 @@
         // code stays; only the unused-export report is suppressed.
         "src/factory/features/FeatureDriver.ts": ["exports"], // layer
         "src/factory/features/FeatureChildProof.ts": ["exports"], // buildRunOfChild, FeatureApprovalGateLive
-        "src/factory/features/FeatureMigrations.ts": ["exports"], // FACTORY_FEATURE_MIGRATIONS_TABLE
         "src/factory/features/FeatureScheduler.ts": ["exports"], // runIdOf
         "src/factory/sources/SourceIntake.ts": ["exports"], // SOURCES_OBSERVER_NAME, liveLayer
-        "src/factory/sources/SourcesMigrations.ts": ["exports"], // FACTORY_SOURCE_MIGRATIONS_TABLE
         "src/factory/sources/fixtures/sourceFixtures.ts": ["exports"], // GITHUB_FIXTURE_KEY, SLACK_FIXTURE_KEY, signGitHub, signSlack
         "src/factory/builder/BuilderIsolation.ts": ["exports"], // BUILDER_CLAUDE_CHECKED_VERSIONS
         "src/factory/concurrency/ConcurrencyGate.ts": ["exports"], // OVERLAP_ADMISSION_WIRED
-        "src/factory/concurrency/ConcurrencyMigrations.ts": ["exports"], // FACTORY_CONCURRENCY_MIGRATIONS_TABLE
         "src/factory/concurrency/ThreadCleanup.ts": ["exports"], // layerOrchestrationArchiver
         "src/factory/distributed/ReviewRouting.ts": ["exports"], // builderRoutes
         "src/factory/errorwatch/ErrorWatchAccess.ts": ["exports"], // NOT_PROJECT_OWNER
         "src/factory/errorwatch/ErrorWatchDraftBoard.ts": ["exports"], // FIX_NEEDS_SPEC, revertReason
         "src/factory/errorwatch/ErrorWatchDrafts.ts": ["exports"], // NOTE_RULE
-        "src/factory/errorwatch/ErrorWatchMigrations.ts": ["exports"], // FACTORY_ERROR_WATCH_MIGRATIONS_TABLE
         "src/factory/execution/ExecutionRpc.ts": ["exports"], // layer
         "src/factory/execution/WorktreeSessionCoordinator.ts": ["exports"], // WorktreeBaseRemote, layerLiveBaseRemote
         "src/factory/ideation/IdeationPlatforms.ts": ["exports"], // choosesPlatform
@@ -106,7 +102,6 @@
         "src/factory/intake/manual/ManualPmPushPlugin.ts": ["exports"], // requiresWebVerification
         "src/factory/liveViewing/LiveViewingRuntime.ts": ["exports"], // relayOptionsFromEnvironment
         "src/factory/mobileDelivery/MobileArtifactStore.ts": ["exports"], // checkEasBuildEntry
-        "src/factory/mobileDelivery/MobileDeliveryMigrations.ts": ["exports"], // FACTORY_MOBILE_DELIVERY_MIGRATIONS_TABLE
         "src/factory/mobileDelivery/MobileInstallLinks.ts": ["exports"], // MAX_INSTALL_LINK_TTL_MS
         "src/factory/plugins/verifiers/android/AndroidEmulatorDriver.ts": ["exports"], // parseLogcatErrors, parseFocusedWindow
         "src/factory/plugins/verifiers/android/AndroidVerifierPlugin.ts": ["exports"], // UNREADABLE_APK_PACKAGE, evaluateAndroidMarkDispositions
