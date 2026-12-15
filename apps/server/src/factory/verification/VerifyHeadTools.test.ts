@@ -40,7 +40,7 @@ const run: FactoryVerifyHeadRun = {
   detail: null,
   criteria: [],
   verdicts: [],
-  accounting: null,
+  acceptance: null,
   warnings: [],
 };
 
