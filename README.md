@@ -426,7 +426,7 @@ The iOS and Android verifiers each need a simulator or emulator that is used for
 
 Create a device for verification, for example `xcrun simctl create anduril-verify "iPhone 17 Pro"` or a new AVD, and put it in the preset: its UDID and `simulatorDeviceName`, or its serial and `emulatorAvdName`. With the name set, the verifier first checks that the device is that one and touches nothing otherwise. The [mobile live check](apps/server/scripts/mobile-live-check/README.md) works this way: it creates its own devices and deletes them when it ends.
 
-Mobile builds keep Gradle, CocoaPods, npm, pnpm, Swift packages and Node downloads in `<base dir>/caches/verifier-mobile-builds`, one folder per project, never in your own home folder. The cache can be deleted at any time; the next build fills it again.
+Mobile builds keep Gradle, CocoaPods, npm, pnpm, Swift packages and Node downloads in `<base dir>/caches/verifier-mobile-builds`, one folder per project, never in your own home folder. It also keeps the last build the verifier made for each project and platform: verifying the same head with the same build settings reuses it, after checking it is byte for byte what the verifier made, and the verdict's build recipe records the reuse. The cache can be deleted at any time; the next build fills it again.
 
 A mobile preset builds with a command or with the built-in Expo recipe, which runs prebuild, CocoaPods and `xcodebuild` or Gradle itself. The verifier restores dependencies from the lockfile first and runs only the install scripts the repository allows. The [preset reference](docs/factory/b2/presets/README.md#mobile-build-fields) lists what runs and the build fields. Each build's whole log, with secrets removed, is attached to its verdicts.
 

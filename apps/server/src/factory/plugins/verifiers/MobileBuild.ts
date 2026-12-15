@@ -1,7 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Finds the host's lsof once, at load, to read who holds WebDriverAgent's port.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { parse as parseYaml } from "yaml";
 
@@ -18,6 +20,8 @@ export const MobileBuildRecipe = Schema.Struct({
   buildEnv: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   files: Schema.Array(Schema.Struct({ path: Schema.String, blob: Schema.String })),
   truncated: Schema.optional(Schema.Boolean),
+  // Set when this verdict used the verifier's own earlier build of the same head and settings.
+  reusedBuild: Schema.optional(Schema.Struct({ key: Schema.String, builtAtMs: Schema.Number })),
 });
 export type MobileBuildRecipe = typeof MobileBuildRecipe.Type;
 
@@ -508,3 +512,111 @@ export const expoRecipeCommands = {
   apkPath: (configuration: "Release" | "Debug") =>
     `android/app/build/outputs/apk/${configuration.toLowerCase()}/app-${configuration.toLowerCase()}.apk`,
 };
+
+/** A build the verifier made, kept so the same head and build settings are not built twice. */
+export interface ReusableBuild {
+  readonly key: string;
+  readonly artifactPath: string;
+  readonly digest: string;
+  readonly recipe: MobileBuildRecipe;
+  readonly log: string;
+  readonly builtAtMs: number;
+}
+
+/**
+ * The last verifier-made build per project and platform. The digests live in this process, never
+ * on disk, so a later build that rewrites the kept copy cannot pass it off as the verifier's own.
+ */
+export const makeMobileBuildReuse = () => new Map<string, ReusableBuild>();
+export type MobileBuildReuse = ReturnType<typeof makeMobileBuildReuse>;
+
+/** Everything that decides what a build makes, besides the toolchain. */
+export const mobileBuildReuseKey = (input: {
+  readonly head: string;
+  readonly platform: "ios" | "android";
+  readonly buildCommand: string | undefined;
+  readonly buildRecipe: unknown;
+  readonly buildEnv: Readonly<Record<string, string>>;
+  readonly artifactPath: string | undefined;
+  readonly derivedDataDir: string | undefined;
+  readonly privateRegistry: unknown;
+}) =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      JSON.stringify([
+        input.head,
+        input.platform,
+        input.buildCommand ?? null,
+        input.buildRecipe ?? null,
+        Object.entries(input.buildEnv).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+        input.artifactPath ?? null,
+        input.derivedDataDir ?? null,
+        input.privateRegistry ?? null,
+      ]),
+    )
+    .digest("hex");
+
+/** A digest of an APK, or of every file, folder and link in an app bundle. */
+export const mobileArtifactDigest = async (path: string): Promise<string> => {
+  const hash = NodeCrypto.createHash("sha256");
+  const walk = async (current: string, relative: string): Promise<void> => {
+    const stat = await NodeFS.promises.lstat(current);
+    if (stat.isSymbolicLink()) {
+      hash.update(`link\0${relative}\0${await NodeFS.promises.readlink(current)}\0`);
+    } else if (stat.isDirectory()) {
+      hash.update(`dir\0${relative}\0`);
+      const names = (await NodeFS.promises.readdir(current)).toSorted();
+      for (const name of names) await walk(NodePath.join(current, name), `${relative}/${name}`);
+    } else {
+      hash.update(`file\0${relative}\0${stat.mode & 0o111 ? "x" : "-"}\0${stat.size}\0`);
+      hash.update(await NodeFS.promises.readFile(current));
+    }
+  };
+  await walk(path, ".");
+  return hash.digest("hex");
+};
+
+/** Copies a kept build into a fresh checkout, and keeps it only if it is byte for byte the same. */
+export const restoreReusableBuild = async (
+  kept: string,
+  target: string,
+  digest: string,
+): Promise<boolean> => {
+  try {
+    await NodeFS.promises.mkdir(NodePath.dirname(target), { recursive: true });
+    await NodeFS.promises.cp(kept, target, {
+      recursive: true,
+      verbatimSymlinks: true,
+      errorOnExist: true,
+      force: false,
+      mode: NodeFS.constants.COPYFILE_FICLONE,
+    });
+    if ((await mobileArtifactDigest(target)) === digest) return true;
+  } catch {}
+  await NodeFS.promises.rm(target, { recursive: true, force: true });
+  return false;
+};
+
+/** Keeps a finished build for reuse; returns its digest, or null if it could not be kept. */
+export const keepReusableBuild = async (artifact: string, kept: string): Promise<string | null> => {
+  try {
+    await NodeFS.promises.rm(kept, { recursive: true, force: true });
+    await NodeFS.promises.mkdir(NodePath.dirname(kept), { recursive: true });
+    await NodeFS.promises.cp(artifact, kept, {
+      recursive: true,
+      verbatimSymlinks: true,
+      mode: NodeFS.constants.COPYFILE_FICLONE,
+    });
+    const [made, copy] = await Promise.all([
+      mobileArtifactDigest(artifact),
+      mobileArtifactDigest(kept),
+    ]);
+    if (made === copy) return made;
+  } catch {}
+  await NodeFS.promises.rm(kept, { recursive: true, force: true }).catch(() => undefined);
+  return null;
+};
+
+/** The kept build's log, and a line saying this run reused it. */
+export const reusedBuildLog = (build: ReusableBuild) =>
+  `${build.log}\n[This head was not rebuilt: the verifier reused its own build of it with the same build settings, made at ${DateTime.formatIso(DateTime.makeUnsafe(build.builtAtMs))}, after checking its content digest.]\n`;

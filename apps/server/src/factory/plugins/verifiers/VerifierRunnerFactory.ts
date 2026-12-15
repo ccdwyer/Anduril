@@ -44,7 +44,14 @@ import {
   fileOutsideCheckout,
   hostAndroidAbi,
   hostSimulatorArch,
+  keepReusableBuild,
+  makeMobileBuildReuse,
+  mobileBuildReuseKey,
+  type MobileBuildReuse,
   parseMobileBuildCommand,
+  type ReusableBuild,
+  restoreReusableBuild,
+  reusedBuildLog,
   parsePnpmWorkspace,
   pnpmAllowedBuilds,
   privateRegistryNpmrc,
@@ -1080,7 +1087,10 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
   platform: "android" | "ios",
   presetArtifactPath: string | undefined,
   toolCacheDir?: string,
-  { registryToken }: { readonly registryToken?: string | undefined } = {},
+  {
+    registryToken,
+    reuse,
+  }: { readonly registryToken?: string | undefined; readonly reuse?: MobileBuildReuse } = {},
 ) {
   const head = runInput.headRevision;
   const preset = runInput.preset;
@@ -1244,223 +1254,259 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     return refuse(
       `The build did not run: no one process listens on WebDriverAgent's port ${wdaPort}. Start WebDriverAgent before verification, so the screen cannot come from something the build started.`,
     );
-  let registryConfig: string | undefined;
-  if (preset.privateRegistry) {
-    if (!registryToken)
-      return refuse(
-        `The build did not run: the preset reads packages from ${preset.privateRegistry.url}, but no ${REGISTRY_TOKEN_SECRET} secret is bound to the verifier. Bind the registry token as ${REGISTRY_TOKEN_SECRET} in the verifier's settings.`,
-        "registry_auth",
-      );
-    const npmrc = privateRegistryNpmrc(
-      preset.privateRegistry.url,
-      preset.privateRegistry.scope,
-      registryToken,
-    );
-    if (!npmrc)
-      return refuse(
-        `The build did not run: the private registry ${preset.privateRegistry.url} is not an http or https URL.`,
-      );
-    registryConfig = npmrc;
+  // A build kept from an earlier run of this head and these settings stands in for a new one.
+  const keptAt = NodePath.join(cacheDir, "builds", platform);
+  const reuseKey =
+    reuse && toolCacheDir
+      ? mobileBuildReuseKey({
+          head,
+          platform,
+          buildCommand: preset.buildCommand,
+          buildRecipe: preset.buildRecipe,
+          buildEnv,
+          artifactPath: presetArtifactPath,
+          derivedDataDir: preset.platform === "ios" ? preset.derivedDataDir : undefined,
+          privateRegistry: preset.privateRegistry,
+        })
+      : undefined;
+  const kept = reuseKey ? reuse?.get(keptAt) : undefined;
+  let reused: ReusableBuild | undefined;
+  if (kept && kept.key === reuseKey && !(yield* checkOutput(kept.artifactPath))) {
+    const target = outputOf(kept.artifactPath);
+    if (target && (yield* Effect.promise(() => restoreReusableBuild(keptAt, target, kept.digest))))
+      reused = kept;
+    else reuse?.delete(keptAt);
   }
-  // Dependencies are restored at the clone root and at the app's own package in a monorepo: the
-  // nearest folder holding package.json at or above the build output.
-  let restoreDir =
-    appDir !== "." ? appDir : artifactPath ? NodePath.posix.dirname(artifactPath) : ".";
-  while (restoreDir !== "." && !(yield* isFile(`${restoreDir}/package.json`)))
-    restoreDir = NodePath.posix.dirname(restoreDir);
-  const restores: Array<string> = [];
-  // `local` flags name this worker's paths, so the recipe leaves them out.
-  const restore = (
-    dir: string,
-    binary: string,
-    args: ReadonlyArray<string>,
-    local: ReadonlyArray<string> = [],
-    env: NodeJS.ProcessEnv = {},
-  ) => {
-    restores.push(`${dir}: ${[binary, ...args].join(" ")}`);
-    return runMobileBuildCommand(NodePath.join(snapshot, dir), binary, [...args, ...local], {
-      ...buildStep,
-      env: { ...buildStep.env, ...env },
-      step: "restore",
-    });
-  };
-  // The registry's npmrc exists only while the locked install runs with scripts off, in a new
-  // private folder outside the build's home. It is gone before any allowed install script or
-  // postinstall runs, and on every way out of the install.
-  const withRegistry = <A, E, R>(install: (env: NodeJS.ProcessEnv) => Effect.Effect<A, E, R>) => {
-    const config = registryConfig;
-    return config === undefined
-      ? install({})
-      : Effect.acquireUseRelease(
-          Effect.promise(async () => {
-            const dir = await NodeFS.promises.mkdtemp(
-              NodePath.join(NodeOS.tmpdir(), "anduril-registry-"),
-            );
-            const file = NodePath.join(dir, "npmrc");
-            await NodeFS.promises.writeFile(file, config, { mode: 0o600, flag: "wx" });
-            return dir;
-          }),
-          // Environment settings outrank a project .npmrc, which could name its own git program.
-          (dir) =>
-            install({ npm_config_userconfig: NodePath.join(dir, "npmrc"), npm_config_git: "git" }),
-          (dir) => Effect.promise(() => NodeFS.promises.rm(dir, { recursive: true, force: true })),
+  if (reused) {
+    artifactPath = reused.artifactPath;
+    recipe = {
+      ...reused.recipe,
+      reusedBuild: { key: reused.key.slice(0, 16), builtAtMs: reused.builtAtMs },
+    };
+    log.push(Buffer.from(reusedBuildLog(reused)));
+  } else {
+    let registryConfig: string | undefined;
+    if (preset.privateRegistry) {
+      if (!registryToken)
+        return refuse(
+          `The build did not run: the preset reads packages from ${preset.privateRegistry.url}, but no ${REGISTRY_TOKEN_SECRET} secret is bound to the verifier. Bind the registry token as ${REGISTRY_TOKEN_SECRET} in the verifier's settings.`,
+          "registry_auth",
         );
-  };
-  for (const dir of restoreDir === "." ? ["."] : [".", restoreDir]) {
-    const manifestPath = dir === "." ? "package.json" : `${dir}/package.json`;
-    if (!(yield* isFile(manifestPath))) continue;
-    const manifest = yield* readText(manifestPath).pipe(
-      Effect.map((text) => {
-        try {
-          return JSON.parse(text ?? "") as {
-            readonly packageManager?: unknown;
-            readonly scripts?: Readonly<Record<string, unknown>>;
-          };
-        } catch {
-          return {};
-        }
-      }),
-    );
-    const declared = manifest.packageManager;
-    const manager = typeof declared === "string" ? declared.split("@")[0] : undefined;
-    let locked: (typeof MOBILE_RESTORES)[number] | undefined;
-    let anyLockfile = false;
-    for (const candidate of MOBILE_RESTORES) {
-      if (!(yield* isFile(NodePath.posix.join(dir, candidate.lockfile)))) continue;
-      anyLockfile = true;
-      if (
-        !locked &&
-        (manager === undefined || candidate.binary === manager) &&
-        !(
-          candidate.unless !== undefined &&
-          (yield* isFile(NodePath.posix.join(dir, candidate.unless)))
+      const npmrc = privateRegistryNpmrc(
+        preset.privateRegistry.url,
+        preset.privateRegistry.scope,
+        registryToken,
+      );
+      if (!npmrc)
+        return refuse(
+          `The build did not run: the private registry ${preset.privateRegistry.url} is not an http or https URL.`,
+        );
+      registryConfig = npmrc;
+    }
+    // Dependencies are restored at the clone root and at the app's own package in a monorepo: the
+    // nearest folder holding package.json at or above the build output.
+    let restoreDir =
+      appDir !== "." ? appDir : artifactPath ? NodePath.posix.dirname(artifactPath) : ".";
+    while (restoreDir !== "." && !(yield* isFile(`${restoreDir}/package.json`)))
+      restoreDir = NodePath.posix.dirname(restoreDir);
+    const restores: Array<string> = [];
+    // `local` flags name this worker's paths, so the recipe leaves them out.
+    const restore = (
+      dir: string,
+      binary: string,
+      args: ReadonlyArray<string>,
+      local: ReadonlyArray<string> = [],
+      env: NodeJS.ProcessEnv = {},
+    ) => {
+      restores.push(`${dir}: ${[binary, ...args].join(" ")}`);
+      return runMobileBuildCommand(NodePath.join(snapshot, dir), binary, [...args, ...local], {
+        ...buildStep,
+        env: { ...buildStep.env, ...env },
+        step: "restore",
+      });
+    };
+    // The registry's npmrc exists only while the locked install runs with scripts off, in a new
+    // private folder outside the build's home. It is gone before any allowed install script or
+    // postinstall runs, and on every way out of the install.
+    const withRegistry = <A, E, R>(install: (env: NodeJS.ProcessEnv) => Effect.Effect<A, E, R>) => {
+      const config = registryConfig;
+      return config === undefined
+        ? install({})
+        : Effect.acquireUseRelease(
+            Effect.promise(async () => {
+              const dir = await NodeFS.promises.mkdtemp(
+                NodePath.join(NodeOS.tmpdir(), "anduril-registry-"),
+              );
+              const file = NodePath.join(dir, "npmrc");
+              await NodeFS.promises.writeFile(file, config, { mode: 0o600, flag: "wx" });
+              return dir;
+            }),
+            // Environment settings outrank a project .npmrc, which could name its own git program.
+            (dir) =>
+              install({
+                npm_config_userconfig: NodePath.join(dir, "npmrc"),
+                npm_config_git: "git",
+              }),
+            (dir) =>
+              Effect.promise(() => NodeFS.promises.rm(dir, { recursive: true, force: true })),
+          );
+    };
+    for (const dir of restoreDir === "." ? ["."] : [".", restoreDir]) {
+      const manifestPath = dir === "." ? "package.json" : `${dir}/package.json`;
+      if (!(yield* isFile(manifestPath))) continue;
+      const manifest = yield* readText(manifestPath).pipe(
+        Effect.map((text) => {
+          try {
+            return JSON.parse(text ?? "") as {
+              readonly packageManager?: unknown;
+              readonly scripts?: Readonly<Record<string, unknown>>;
+            };
+          } catch {
+            return {};
+          }
+        }),
+      );
+      const declared = manifest.packageManager;
+      const manager = typeof declared === "string" ? declared.split("@")[0] : undefined;
+      let locked: (typeof MOBILE_RESTORES)[number] | undefined;
+      let anyLockfile = false;
+      for (const candidate of MOBILE_RESTORES) {
+        if (!(yield* isFile(NodePath.posix.join(dir, candidate.lockfile)))) continue;
+        anyLockfile = true;
+        if (
+          !locked &&
+          (manager === undefined || candidate.binary === manager) &&
+          !(
+            candidate.unless !== undefined &&
+            (yield* isFile(NodePath.posix.join(dir, candidate.unless)))
+          )
         )
-      )
-        locked = candidate;
-    }
-    if (!locked) {
-      // A workspace root's lockfile covers a package without one of its own.
-      if (!anyLockfile && restores.length > 0) continue;
-      return failed(
-        manager !== undefined && anyLockfile
-          ? `The build did not run: ${manifestPath} names ${manager} as its package manager, but the lockfile committed beside it is another package manager's, so its dependencies cannot be restored as the head pins them.`
-          : `The build did not run: ${manifestPath} has no committed lockfile (package-lock.json, pnpm-lock.yaml, yarn.lock or bun.lock), so its dependencies cannot be restored as the head pins them.`,
+          locked = candidate;
+      }
+      if (!locked) {
+        // A workspace root's lockfile covers a package without one of its own.
+        if (!anyLockfile && restores.length > 0) continue;
+        return failed(
+          manager !== undefined && anyLockfile
+            ? `The build did not run: ${manifestPath} names ${manager} as its package manager, but the lockfile committed beside it is another package manager's, so its dependencies cannot be restored as the head pins them.`
+            : `The build did not run: ${manifestPath} has no committed lockfile (package-lock.json, pnpm-lock.yaml, yarn.lock or bun.lock), so its dependencies cannot be restored as the head pins them.`,
+        );
+      }
+      const pnpm = locked.binary === "pnpm";
+      // pnpm's store lives in the tool cache. Packages are cloned or copied out of it, never
+      // hard-linked, so a postinstall that patches node_modules cannot change the store.
+      // Yarn reads a registry token from .yarnrc.yml, and may run the repository's own Yarn release.
+      if (registryConfig !== undefined && locked.binary === "yarn")
+        return failed(
+          `The build did not run: privateRegistry works with npm, pnpm and Bun, but ${manifestPath} uses Yarn. Remove privateRegistry from the preset, or restore with another package manager.`,
+          "registry_auth",
+        );
+      const installFailure = yield* withRegistry((env) =>
+        restore(
+          dir,
+          locked.binary,
+          locked.args,
+          pnpm
+            ? [
+                "--store-dir",
+                NodePath.join(cacheDir, "pnpm-store"),
+                "--package-import-method",
+                "clone-or-copy",
+                // A pnpmfile is repository code, and would run while the token is readable.
+                ...(registryConfig === undefined ? [] : ["--ignore-pnpmfile"]),
+              ]
+            : [],
+          env,
+        ),
       );
-    }
-    const pnpm = locked.binary === "pnpm";
-    // pnpm's store lives in the tool cache. Packages are cloned or copied out of it, never
-    // hard-linked, so a postinstall that patches node_modules cannot change the store.
-    // Yarn reads a registry token from .yarnrc.yml, and may run the repository's own Yarn release.
-    if (registryConfig !== undefined && locked.binary === "yarn")
-      return failed(
-        `The build did not run: privateRegistry works with npm, pnpm and Bun, but ${manifestPath} uses Yarn. Remove privateRegistry from the preset, or restore with another package manager.`,
-        "registry_auth",
-      );
-    const installFailure = yield* withRegistry((env) =>
-      restore(
-        dir,
-        locked.binary,
-        locked.args,
-        pnpm
-          ? [
-              "--store-dir",
-              NodePath.join(cacheDir, "pnpm-store"),
-              "--package-import-method",
-              "clone-or-copy",
-              // A pnpmfile is repository code, and would run while the token is readable.
-              ...(registryConfig === undefined ? [] : ["--ignore-pnpmfile"]),
-            ]
-          : [],
-        env,
-      ),
-    );
-    if (installFailure) return failed(installFailure);
-    // Install scripts the repository allows by name, then its own postinstall; nothing else.
-    if (pnpm) {
-      const workspace =
-        (yield* readText(NodePath.posix.join(dir, "pnpm-workspace.yaml"))) ??
-        (yield* readText("pnpm-workspace.yaml"));
-      const allowed = pnpmAllowedBuilds(manifest, parsePnpmWorkspace(workspace));
-      if (allowed.length > 0) {
-        const rebuildFailure = yield* restore(dir, "pnpm", ["rebuild", ...allowed]);
-        if (rebuildFailure) return failed(rebuildFailure);
+      if (installFailure) return failed(installFailure);
+      // Install scripts the repository allows by name, then its own postinstall; nothing else.
+      if (pnpm) {
+        const workspace =
+          (yield* readText(NodePath.posix.join(dir, "pnpm-workspace.yaml"))) ??
+          (yield* readText("pnpm-workspace.yaml"));
+        const allowed = pnpmAllowedBuilds(manifest, parsePnpmWorkspace(workspace));
+        if (allowed.length > 0) {
+          const rebuildFailure = yield* restore(dir, "pnpm", ["rebuild", ...allowed]);
+          if (rebuildFailure) return failed(rebuildFailure);
+        }
+      }
+      if (typeof manifest.scripts?.postinstall === "string") {
+        const postinstallFailure = yield* restore(dir, locked.binary, ["run", "postinstall"]);
+        if (postinstallFailure) return failed(postinstallFailure);
       }
     }
-    if (typeof manifest.scripts?.postinstall === "string") {
-      const postinstallFailure = yield* restore(dir, locked.binary, ["run", "postinstall"]);
-      if (postinstallFailure) return failed(postinstallFailure);
-    }
-  }
-  if (restores.length > 0) {
-    recipe = { ...recipe, restore: restores };
-    const artifact = artifactPath ? outputOf(artifactPath) : null;
-    if (artifact && !(yield* isUnusedOutputDir(snapshot, artifact)))
-      return failed(
-        "Dependency restore populated the build output. Choose an unused output directory and rebuild.",
-      );
-  }
-  const steps: Array<string> = [];
-  const runStep = (dir: string, argv: ReadonlyArray<string>, env: NodeJS.ProcessEnv = {}) => {
-    steps.push(`${dir}: ${argv.join(" ")}`);
-    return runMobileBuildCommand(NodePath.join(snapshot, dir), argv[0] ?? "", argv.slice(1), {
-      ...buildStep,
-      env: { ...buildStep.env, ...env },
-      step: argv[0] === "pod" ? "pods" : "build",
-    });
-  };
-  if (recipeConfig) {
-    const native = inApp(platform);
-    // A committed native folder is the app's own; only a generated one is made by prebuild.
-    if (!(yield* exists(NodePath.join(snapshot, native)))) {
-      const prebuildFailure = yield* runStep(appDir, expoRecipeCommands.prebuild(platform));
-      if (prebuildFailure) return failed(prebuildFailure);
-    }
-    if (platform === "ios") {
-      const podsFailure = yield* runStep(native, expoRecipeCommands.pods());
-      if (podsFailure) return failed(podsFailure);
-      const workspaces = yield* Effect.promise(() =>
-        NodeFS.promises
-          .readdir(NodePath.join(snapshot, native))
-          .then((names) => names.filter((name) => name.endsWith(".xcworkspace")))
-          .catch(() => []),
-      );
-      const workspace = workspaces.length === 1 ? workspaces[0] : undefined;
-      if (!workspace)
+    if (restores.length > 0) {
+      recipe = { ...recipe, restore: restores };
+      const artifact = artifactPath ? outputOf(artifactPath) : null;
+      if (artifact && !(yield* isUnusedOutputDir(snapshot, artifact)))
         return failed(
-          `The build did not run: the Expo recipe needs exactly one .xcworkspace in ${native}, and found ${workspaces.length}.`,
-          "build_failed",
+          "Dependency restore populated the build output. Choose an unused output directory and rebuild.",
         );
-      const scheme = workspace.slice(0, -".xcworkspace".length);
-      artifactPath ??= inApp(expoRecipeCommands.appPath(scheme, configuration));
-      const unusable = yield* checkOutput(artifactPath);
-      if (unusable) return failed(unusable);
-      const buildFailure = yield* runStep(
-        native,
-        expoRecipeCommands.xcodebuild({
-          workspace,
-          scheme,
-          configuration,
-          arch: hostSimulatorArch(hostArch),
-          ...(toolCacheDir ? { packageCache: NodePath.join(cacheDir, "swiftpm") } : {}),
-        }),
-        // A Debug app has no Metro to load from, so its JavaScript is bundled into it as well.
-        configuration === "Debug" ? { FORCE_BUNDLING: "1", RCT_NO_LAUNCH_PACKAGER: "1" } : {},
-      );
-      if (buildFailure) return failed(buildFailure);
+    }
+    const steps: Array<string> = [];
+    const runStep = (dir: string, argv: ReadonlyArray<string>, env: NodeJS.ProcessEnv = {}) => {
+      steps.push(`${dir}: ${argv.join(" ")}`);
+      return runMobileBuildCommand(NodePath.join(snapshot, dir), argv[0] ?? "", argv.slice(1), {
+        ...buildStep,
+        env: { ...buildStep.env, ...env },
+        step: argv[0] === "pod" ? "pods" : "build",
+      });
+    };
+    if (recipeConfig) {
+      const native = inApp(platform);
+      // A committed native folder is the app's own; only a generated one is made by prebuild.
+      if (!(yield* exists(NodePath.join(snapshot, native)))) {
+        const prebuildFailure = yield* runStep(appDir, expoRecipeCommands.prebuild(platform));
+        if (prebuildFailure) return failed(prebuildFailure);
+      }
+      if (platform === "ios") {
+        const podsFailure = yield* runStep(native, expoRecipeCommands.pods());
+        if (podsFailure) return failed(podsFailure);
+        const workspaces = yield* Effect.promise(() =>
+          NodeFS.promises
+            .readdir(NodePath.join(snapshot, native))
+            .then((names) => names.filter((name) => name.endsWith(".xcworkspace")))
+            .catch(() => []),
+        );
+        const workspace = workspaces.length === 1 ? workspaces[0] : undefined;
+        if (!workspace)
+          return failed(
+            `The build did not run: the Expo recipe needs exactly one .xcworkspace in ${native}, and found ${workspaces.length}.`,
+            "build_failed",
+          );
+        const scheme = workspace.slice(0, -".xcworkspace".length);
+        artifactPath ??= inApp(expoRecipeCommands.appPath(scheme, configuration));
+        const unusable = yield* checkOutput(artifactPath);
+        if (unusable) return failed(unusable);
+        const buildFailure = yield* runStep(
+          native,
+          expoRecipeCommands.xcodebuild({
+            workspace,
+            scheme,
+            configuration,
+            arch: hostSimulatorArch(hostArch),
+            ...(toolCacheDir ? { packageCache: NodePath.join(cacheDir, "swiftpm") } : {}),
+          }),
+          // A Debug app has no Metro to load from, so its JavaScript is bundled into it as well.
+          configuration === "Debug" ? { FORCE_BUNDLING: "1", RCT_NO_LAUNCH_PACKAGER: "1" } : {},
+        );
+        if (buildFailure) return failed(buildFailure);
+      } else {
+        const buildFailure = yield* runStep(
+          native,
+          expoRecipeCommands.gradle(configuration, hostAndroidAbi(hostArch)),
+        );
+        if (buildFailure) return failed(buildFailure);
+      }
     } else {
-      const buildFailure = yield* runStep(
-        native,
-        expoRecipeCommands.gradle(configuration, hostAndroidAbi(hostArch)),
-      );
-      if (buildFailure) return failed(buildFailure);
+      for (const argv of commandSteps) {
+        const stepFailure = yield* runStep(".", argv);
+        if (stepFailure) return failed(stepFailure);
+      }
     }
-  } else {
-    for (const argv of commandSteps) {
-      const stepFailure = yield* runStep(".", argv);
-      if (stepFailure) return failed(stepFailure);
-    }
+    recipe = { ...recipe, steps };
   }
-  recipe = { ...recipe, steps };
   if (artifactPath === undefined)
     return failed("The build finished but its output path is unknown.", "build_failed");
   const artifact = outputOf(artifactPath);
@@ -1498,6 +1544,18 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     );
   const mismatch = yield* appIdMismatch(preset, realArtifact);
   if (mismatch) return failed(mismatch, "build_mismatch");
+  if (reuse && reuseKey && !reused) {
+    const digest = yield* Effect.promise(() => keepReusableBuild(realArtifact, keptAt));
+    if (digest)
+      reuse.set(keptAt, {
+        key: reuseKey,
+        artifactPath,
+        digest,
+        recipe,
+        log: scrubbedLog(),
+        builtAtMs: yield* Clock.currentTimeMillis,
+      });
+  }
   return {
     repoPath: snapshot,
     freshBuild: {
@@ -2021,6 +2079,7 @@ const buildForRun = Effect.fn("VerifierRunnerFactory.buildForRun")(function* (
   recordedAtMs: number,
   toolCacheDir: string | undefined,
   secrets: Readonly<Record<string, string>>,
+  reuse: MobileBuildReuse,
 ) {
   const preset = runInput.preset;
   if (injected || (preset.platform !== "android" && preset.platform !== "ios")) return {};
@@ -2029,7 +2088,7 @@ const buildForRun = Effect.fn("VerifierRunnerFactory.buildForRun")(function* (
     preset.platform,
     preset.platform === "android" ? preset.apkPath : preset.appPath,
     toolCacheDir,
-    { registryToken: secrets[REGISTRY_TOKEN_SECRET] },
+    { registryToken: secrets[REGISTRY_TOKEN_SECRET], reuse },
   );
   const logs = built.log
     ? yield* recordBuildLog(runInput, ctx, built.log, recordedAtMs)
@@ -2125,7 +2184,10 @@ const recordBuildLog = Effect.fn("VerifierRunnerFactory.recordBuildLog")(functio
   return ids;
 });
 
-const makeIosVerifierRunner = (options: ProductionVerifierRunnersOptions): VerifierPluginRunner => {
+const makeIosVerifierRunner = (
+  options: ProductionVerifierRunnersOptions,
+  reuse: MobileBuildReuse = makeMobileBuildReuse(),
+): VerifierPluginRunner => {
   const iosOpts = options.ios ?? {};
   const simulatorDriver =
     iosOpts.simulatorDriver ?? makeSimctlIosSimulatorDriver(iosOpts.simctlOptions);
@@ -2164,6 +2226,7 @@ const makeIosVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
         recordedAtMs,
         options.mobileToolCacheDir,
         secrets,
+        reuse,
       );
       if (build.blocked) return build.blocked;
       const marks = review?.marks ?? iosOpts.marksResolver?.(runInput);
@@ -2211,6 +2274,7 @@ const makeIosVerifierRunner = (options: ProductionVerifierRunnersOptions): Verif
 
 const makeAndroidVerifierRunner = (
   options: ProductionVerifierRunnersOptions,
+  reuse: MobileBuildReuse = makeMobileBuildReuse(),
 ): VerifierPluginRunner => {
   const androidOpts = options.android ?? {};
   const emulatorDriver = androidOpts.emulatorDriver ?? makeAdbAndroidEmulatorDriver();
@@ -2247,6 +2311,7 @@ const makeAndroidVerifierRunner = (
         recordedAtMs,
         options.mobileToolCacheDir,
         resolveBoundSecrets(ctx.secretBindings, options.secretResolver),
+        reuse,
       );
       if (build.blocked) return build.blocked;
       const pluginLayer = layerAndroidVerifierPlugin.pipe(
@@ -2301,6 +2366,7 @@ export const makeProductionVerifierRunners = (
   const enableAndroid = options.enableAndroid ?? true;
   const disabledBehavior = options.disabledBehavior ?? "omit";
 
+  const mobileBuilds = makeMobileBuildReuse();
   const byPluginName: Partial<Record<VerifierPluginId, VerifierPluginRunner>> = {};
   const list: Array<VerifierPluginRunner> = [];
 
@@ -2326,10 +2392,10 @@ export const makeProductionVerifierRunners = (
     makeWebVerifierRunner(options),
   );
   attach(enableIos, IOS_VERIFIER_PLUGIN_NAME, IOS_VERIFIER_MANIFEST, "ios", () =>
-    makeIosVerifierRunner(options),
+    makeIosVerifierRunner(options, mobileBuilds),
   );
   attach(enableAndroid, ANDROID_VERIFIER_PLUGIN_NAME, ANDROID_VERIFIER_MANIFEST, "android", () =>
-    makeAndroidVerifierRunner(options),
+    makeAndroidVerifierRunner(options, mobileBuilds),
   );
 
   return {
