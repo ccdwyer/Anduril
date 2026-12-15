@@ -1300,7 +1300,9 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
             await NodeFS.promises.writeFile(file, config, { mode: 0o600, flag: "wx" });
             return dir;
           }),
-          (dir) => install({ npm_config_userconfig: NodePath.join(dir, "npmrc") }),
+          // Environment settings outrank a project .npmrc, which could name its own git program.
+          (dir) =>
+            install({ npm_config_userconfig: NodePath.join(dir, "npmrc"), npm_config_git: "git" }),
           (dir) => Effect.promise(() => NodeFS.promises.rm(dir, { recursive: true, force: true })),
         );
   };
