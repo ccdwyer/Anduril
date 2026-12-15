@@ -644,7 +644,7 @@ managed_server_running() {
   ! ps -ww -o args= -p "$$" >/dev/null 2>&1
 }`;
 
-// NFS-shared homes can link ~/.t3 to a directory that does not exist yet, and
+// NFS-shared homes can link the home folder to a directory that does not exist yet, and
 // mkdir -p fails with EEXIST on a dangling symlink, so create its target first.
 const REMOTE_ENSURE_T3_HOME_SCRIPT = `if [ -L "$HOME/${APP_HOME_DIR_NAME}" ] && [ ! -e "$HOME/${APP_HOME_DIR_NAME}" ]; then
   (cd "$HOME" && mkdir -p "$(readlink ${APP_HOME_DIR_NAME})")
