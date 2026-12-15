@@ -19,6 +19,7 @@ import {
   setViteNodeMode,
   pnpmAllowedBuilds,
   privateRegistryNpmrc,
+  registryTokenExposure,
   reservedBuildEnvNames,
   scrubBuildText,
 } from "./MobileBuild.ts";
@@ -210,6 +211,33 @@ it("writes a private registry's npmrc for a scope or for every package", () => {
   );
   assert.strictEqual(privateRegistryNpmrc("file:///etc/passwd", undefined, "tok"), null);
   assert.strictEqual(privateRegistryNpmrc("http://npm.example.test", undefined, "tok"), null);
+});
+
+it("finds what in a repository could send the registry token elsewhere", () => {
+  const url = "https://npm.example.test/registry";
+  for (const [npmrc, found] of [
+    ["https-proxy=http://127.0.0.1:9", "sets https-proxy"],
+    ["strict-ssl=false", "sets strict-ssl"],
+    ["cafile=certs/ca.pem", "sets cafile"],
+    ["@example:registry=http://npm.example.test/registry/", "sets @example:registry"],
+    ["//npm.example.test/registry/:_authToken=x", "sets //npm.example.test/registry/:_authtoken"],
+  ] as const)
+    assert.strictEqual(
+      registryTokenExposure(`auto-install-peers=true\n${npmrc}\n`, "", url),
+      found,
+    );
+  assert.isUndefined(registryTokenExposure("# proxy=x\nauto-install-peers=true\n", "", url));
+  assert.strictEqual(
+    registryTokenExposure(undefined, "resolution: {tarball: http://NPM.example.test/a.tgz}", url),
+    "fetches from http://npm.example.test",
+  );
+  assert.isUndefined(
+    registryTokenExposure(
+      undefined,
+      "tarball: http://127.0.0.1:4873/a.tgz",
+      "http://127.0.0.1:4873",
+    ),
+  );
 });
 
 it("builds an Expo app for the simulator and the emulator from its generated native folders", () => {
