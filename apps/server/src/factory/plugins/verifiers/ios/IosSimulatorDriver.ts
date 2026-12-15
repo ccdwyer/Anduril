@@ -207,6 +207,8 @@ export type IosCommandExecutor = (
 export type IosHttpJsonFetcher = (
   url: string,
   timeoutMs: number,
+  /** Absent for a GET. */
+  request?: { readonly method: "POST" | "DELETE"; readonly body?: string },
 ) => Promise<{ readonly status: number; readonly body: string }>;
 
 const defaultExecCommand: IosCommandExecutor = (binary, args, options) =>
@@ -242,7 +244,7 @@ const defaultExecCommand: IosCommandExecutor = (binary, args, options) =>
     }
   });
 
-const defaultFetchHttpText: IosHttpJsonFetcher = (rawUrl, timeoutMs) =>
+const defaultFetchHttpText: IosHttpJsonFetcher = (rawUrl, timeoutMs, request) =>
   new Promise((resolve, reject) => {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
@@ -250,23 +252,32 @@ const defaultFetchHttpText: IosHttpJsonFetcher = (rawUrl, timeoutMs) =>
       return;
     }
     const client = parsed.protocol === "https:" ? NodeHttps : NodeHttp;
-    const req = client.request(parsed, { method: "GET", timeout: timeoutMs }, (res) => {
-      const chunks: Array<Buffer> = [];
-      res.on("data", (chunk: Buffer | string) => {
-        chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
-      });
-      res.on("end", () => {
-        resolve({
-          status: res.statusCode ?? 0,
-          body: Buffer.concat(chunks).toString("utf8"),
+    const body = request?.body;
+    const headers =
+      body === undefined
+        ? undefined
+        : { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) };
+    const req = client.request(
+      parsed,
+      { method: request?.method ?? "GET", timeout: timeoutMs, ...(headers ? { headers } : {}) },
+      (res) => {
+        const chunks: Array<Buffer> = [];
+        res.on("data", (chunk: Buffer | string) => {
+          chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
         });
-      });
-    });
+        res.on("end", () => {
+          resolve({
+            status: res.statusCode ?? 0,
+            body: Buffer.concat(chunks).toString("utf8"),
+          });
+        });
+      },
+    );
     req.on("timeout", () => {
       req.destroy(new Error(`HTTP request to ${rawUrl} timed out after ${timeoutMs}ms`));
     });
     req.on("error", reject);
-    req.end();
+    req.end(body);
   });
 
 export interface ScanIosCrashReportsInput {
@@ -850,6 +861,66 @@ const wdaActiveApp = (
 
 type WdaActiveApp = ReturnType<typeof wdaActiveApp>;
 
+const SPRINGBOARD = "com.apple.springboard";
+
+// `simctl launch` prints "<bundle id>: <pid>".
+const launchedPid = (stdout: string, bundleId: string) => {
+  const pid = Number(
+    new RegExp(`^${bundleId.replaceAll(".", "\\.")}: (\\d+)\\s*$`, "m").exec(stdout)?.[1],
+  );
+  return Number.isInteger(pid) && pid > 0 ? pid : null;
+};
+
+type WdaElement = Record<string, unknown> & { readonly children?: ReadonlyArray<WdaElement> };
+
+const wdaRoot = (body: string): WdaElement | null => {
+  try {
+    const value = (JSON.parse(body) as { value?: unknown }).value;
+    return value !== null && typeof value === "object" ? (value as WdaElement) : null;
+  } catch {
+    return null;
+  }
+};
+
+const wdaElements = function* (element: WdaElement): Generator<WdaElement> {
+  yield element;
+  for (const child of element.children ?? []) yield* wdaElements(child);
+};
+
+const shownAlerts = (root: WdaElement) =>
+  [...wdaElements(root)].filter(
+    (element) =>
+      MODAL_ROLE.test(String(element["type"] ?? "")) &&
+      flagOf(element["isVisible"] ?? element["visible"]) !== false,
+  );
+
+/** The visible system alert SpringBoard shows, for a person to act on; null when none. */
+const springboardAlert = (body: string) => {
+  const root = wdaRoot(body);
+  const label = root ? shownAlerts(root)[0]?.["label"] : undefined;
+  return typeof label === "string" && label.trim() ? label.trim() : null;
+};
+
+/**
+ * Where to tap "Open" on the prompt iOS shows when a custom-scheme URL is opened into a running
+ * app: exactly one alert, asking to open in this app. Null for any other screen.
+ */
+const openUrlPromptButton = (body: string, appName: string) => {
+  const root = wdaRoot(body);
+  const alerts = root ? shownAlerts(root) : [];
+  if (alerts.length !== 1 || alerts[0]!["label"] !== `Open in \u201c${appName}\u201d?`) return null;
+  const buttons = [...wdaElements(alerts[0]!)].filter(
+    (element) =>
+      BUTTON_ROLE.test(String(element["type"] ?? "")) &&
+      element["label"] === "Open" &&
+      flagOf(element["isVisible"] ?? element["visible"]) !== false,
+  );
+  const frame = buttons.length === 1 ? frameOf(buttons[0]!) : undefined;
+  return frame && frame.width > 0 && frame.height > 0
+    ? { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 }
+    : null;
+};
+
 // Simulator apps are host processes, so a pid names one launch on one simulator. WebDriverAgent
 // listens on a shared port and may be attached to any simulator; the app it reads before and
 // after the screen must be the same process, and this simulator's.
@@ -913,6 +984,12 @@ export interface SimctlIosSimulatorDriverOptions {
   readonly scanCrashReports?: (input: ScanIosCrashReportsInput) => ReadonlyArray<string> | null;
   /** How long to wait after reading the screen before scanning for crashes again (default 2000). */
   readonly crashSettleMs?: number;
+  /** Once the app is gone, how long to keep scanning for its crash report (default 6000). */
+  readonly crashReportWaitMs?: number;
+  /** How long a launch may take to show the app, settled, before the screen is read (default 10000). */
+  readonly launchSettleTimeoutMs?: number;
+  /** How often a launch, and a crash report, are polled (default 500). */
+  readonly pollMs?: number;
   /** Injectable clock for crash-report timestamp filtering. */
   readonly nowMs?: () => number;
 }
@@ -957,6 +1034,11 @@ export const makeSimctlIosSimulatorDriver = (
   // @effect-diagnostics-next-line globalDate:off -- Synchronous timestamp provider injected for diagnostic crash-report cutoff.
   const nowMs = options?.nowMs ?? (() => Date.now());
   const crashSettleMs = options?.crashSettleMs ?? 2_000;
+  const crashReportWaitMs = options?.crashReportWaitMs ?? 6_000;
+  const launchSettleTimeoutMs = options?.launchSettleTimeoutMs ?? 10_000;
+  const pollMs = options?.pollMs ?? 500;
+  const polls = (forMs: number) => Math.max(1, Math.ceil(forMs / Math.max(1, pollMs)));
+  const seconds = (ms: number) => `${ms / 1000} s`;
 
   return {
     openSession: Effect.fn("IosSimulatorDriver.simctl.openSession")(function* ({
@@ -1066,6 +1148,10 @@ export const makeSimctlIosSimulatorDriver = (
       })();
 
       let launchedAtMs = nowMs();
+      // Why the last launch did not settle on the app's own screen, for the observations.
+      let unsettled: string | undefined;
+      // Why no screen read can be the one the launch URL asked for.
+      let urlUnopened: string | undefined;
 
       const eraseSimulator: IosSimulatorSession["eraseSimulator"] = Effect.fn(
         "IosSimulatorDriver.simctl.eraseSimulator",
@@ -1147,12 +1233,122 @@ export const makeSimctlIosSimulatorDriver = (
             timeoutMs,
           }).catch(() => null),
         );
-        const after = scanCrashesSinceLaunch(bundleId);
         const readable = listed !== null && listed.exitCode === 0;
+        const appProcessAlive = readable ? parseLaunchctlAppAlive(listed.stdout, bundleId) : null;
+        let after = scanCrashesSinceLaunch(bundleId);
+        // An exited app's report lands up to seconds later, so the verdict can say what crashed.
+        for (
+          let poll = 0;
+          appProcessAlive === false &&
+          after !== null &&
+          after.length === 0 &&
+          (before ?? []).length === 0 &&
+          poll < (crashReportWaitMs > 0 ? polls(crashReportWaitMs) : 0);
+          poll++
+        ) {
+          if (pollMs > 0) yield* Effect.sleep(pollMs);
+          after = scanCrashesSinceLaunch(bundleId);
+        }
         return {
           appPid: readable ? parseLaunchctlAppPid(listed.stdout, bundleId) : null,
-          appProcessAlive: readable ? parseLaunchctlAppAlive(listed.stdout, bundleId) : null,
+          appProcessAlive,
           crashReports: after === null ? null : Array.from(new Set([...(before ?? []), ...after])),
+        };
+      });
+
+      const wdaBaseUrl =
+        resolvedAxBridge?.kind === "wda" && wdaPortRefusal === null
+          ? resolvedAxBridge.wdaUrl?.replace(/\/+$/, "") || undefined
+          : undefined;
+
+      // Taps through WebDriverAgent, which needs a session for it.
+      const wdaTap = async (baseUrl: string, point: { readonly x: number; readonly y: number }) => {
+        const opened = await fetchHttp(`${baseUrl}/session`, timeoutMs, {
+          method: "POST",
+          body: JSON.stringify({ capabilities: { alwaysMatch: {} } }),
+        });
+        const sessionId = (JSON.parse(opened.body) as { value?: { sessionId?: unknown } }).value
+          ?.sessionId;
+        if (typeof sessionId !== "string" || !/^[\w-]+$/.test(sessionId))
+          throw new Error(`WebDriverAgent opened no session (HTTP ${opened.status}).`);
+        try {
+          const tapped = await fetchHttp(`${baseUrl}/session/${sessionId}/wda/tap`, timeoutMs, {
+            method: "POST",
+            body: JSON.stringify(point),
+          });
+          if (tapped.status < 200 || tapped.status >= 300)
+            throw new Error(`WebDriverAgent refused the tap (HTTP ${tapped.status}).`);
+        } finally {
+          await fetchHttp(`${baseUrl}/session/${sessionId}`, timeoutMs, { method: "DELETE" }).catch(
+            () => undefined,
+          );
+        }
+      };
+
+      /**
+       * Waits until the launched app is in front, as the launched process, and two screen reads in
+       * a row match. With `opened`, the screen must also differ from the one before the URL was
+       * sent, and the prompt iOS shows for that URL is answered "Open": our own openurl raised it.
+       */
+      const settleLaunch = Effect.fn("IosSimulatorDriver.simctl.settleLaunch")(function* (
+        baseUrl: string,
+        bundleId: string,
+        pid: number | null,
+        opened?: { readonly url: string; readonly before: string; readonly appName: string | null },
+      ) {
+        let previous: string | null = null;
+        let latest: string | null = null;
+        let landed = opened === undefined;
+        let front: WdaActiveApp = { bundleId: null, pid: null };
+        let shown: string | null = null;
+        for (let poll = 0; poll < polls(launchSettleTimeoutMs); poll++) {
+          if (poll > 0 && pollMs > 0) yield* Effect.sleep(pollMs);
+          front = wdaActiveApp(
+            yield* Effect.promise(() =>
+              fetchHttp(`${baseUrl}/wda/activeAppInfo`, timeoutMs).catch(() => null),
+            ),
+          );
+          const ours = front.bundleId === bundleId && (pid === null || front.pid === pid);
+          if (!ours && front.bundleId !== SPRINGBOARD) {
+            previous = null;
+            continue;
+          }
+          const source = yield* Effect.promise(() =>
+            fetchHttp(`${baseUrl}/source?format=json`, timeoutMs).catch(() => null),
+          );
+          const body = source && source.status >= 200 && source.status < 300 ? source.body : null;
+          if (!ours) {
+            previous = null;
+            shown = body === null ? null : springboardAlert(body);
+            const open =
+              body !== null && opened?.appName ? openUrlPromptButton(body, opened.appName) : null;
+            if (open) yield* Effect.promise(() => wdaTap(baseUrl, open).catch(() => undefined));
+            continue;
+          }
+          if (body === null) {
+            previous = null;
+            continue;
+          }
+          landed ||= body !== opened?.before;
+          if (landed && body === previous) return { source: body, ours: true, landed };
+          previous = landed ? body : null;
+          latest = body;
+        }
+        const waited = seconds(launchSettleTimeoutMs);
+        const ours = front.bundleId === bundleId && (pid === null || front.pid === pid);
+        return {
+          source: latest,
+          ours,
+          landed,
+          unsettled: !ours
+            ? `For ${waited} after launch ${
+                front.bundleId === null
+                  ? "WebDriverAgent could not say which app was in front"
+                  : front.bundleId === bundleId
+                    ? `${bundleId} was in front as process ${front.pid}, not the launched process ${pid}`
+                    : `${front.bundleId} was in front${shown === null ? "" : `, showing "${shown}"`}`
+              }, not the launched app.`
+            : `The screen was still changing ${waited} after launch, so the last read was judged.`,
         };
       });
 
@@ -1213,28 +1409,56 @@ export const makeSimctlIosSimulatorDriver = (
             });
           }
           launchedAtMs = nowMs();
-          yield* Effect.tryPromise({
-            try: async () => {
-              const simEnv: Record<string, string> = {};
-              if (launchEnv !== undefined) {
-                for (const [k, v] of Object.entries(launchEnv)) {
-                  simEnv[`SIMCTL_CHILD_${k}`] = v;
-                }
-              }
-              await runSimctl(
+          unsettled = undefined;
+          urlUnopened = undefined;
+          const failed = (cause: unknown) =>
+            new IosSimulatorDriverError({
+              reason: "launch_failed",
+              message: `Failed to launch ${bundleId} on simulator ${udid}: ${String(cause)}`,
+            });
+          const simEnv: Record<string, string> = {};
+          if (launchEnv !== undefined) {
+            for (const [k, v] of Object.entries(launchEnv)) {
+              simEnv[`SIMCTL_CHILD_${k}`] = v;
+            }
+          }
+          const launched = yield* Effect.tryPromise({
+            try: () =>
+              runSimctl(
                 ["launch", udid, bundleId],
                 Object.keys(simEnv).length > 0 ? { env: simEnv } : undefined,
-              );
-              if (launchUrl !== null) {
-                await runSimctl(["openurl", udid, launchUrl]);
-              }
-            },
-            catch: (cause) =>
-              new IosSimulatorDriverError({
-                reason: "launch_failed",
-                message: `Failed to launch ${bundleId} on simulator ${udid}: ${String(cause)}`,
-              }),
+              ),
+            catch: failed,
           });
+          const openUrl = (url: string) =>
+            Effect.tryPromise({ try: () => runSimctl(["openurl", udid, url]), catch: failed });
+          // Only WebDriverAgent says which app is in front; other bridges read whatever shows.
+          if (wdaBaseUrl === undefined) {
+            if (launchUrl !== null) yield* openUrl(launchUrl);
+            return;
+          }
+          // A URL sent while the app still launches can be lost or delivered seconds later, so it
+          // goes to the app once its first screen has settled.
+          const pid = launchedPid(launched, bundleId);
+          const first = yield* settleLaunch(wdaBaseUrl, bundleId, pid);
+          unsettled = first.unsettled;
+          if (launchUrl === null) return;
+          if (!first.ours || first.source === null) {
+            urlUnopened = `The launch URL ${launchUrl} was not sent, because the app never came to the front: ${first.unsettled ?? ""} So the screen was not checked.`;
+            return;
+          }
+          const appName = wdaRoot(first.source)?.["label"];
+          yield* openUrl(launchUrl);
+          const second = yield* settleLaunch(wdaBaseUrl, bundleId, pid, {
+            url: launchUrl,
+            before: first.source,
+            appName: typeof appName === "string" && appName.trim() ? appName : null,
+          });
+          unsettled = second.unsettled;
+          if (!second.landed)
+            urlUnopened = `The launch URL ${launchUrl} did not open within ${seconds(launchSettleTimeoutMs)}: ${
+              second.ours ? "the app's screen did not change after it was sent." : second.unsettled
+            } So the screen was not checked.`;
         }),
 
         inspect: Effect.fn("IosSimulatorDriver.simctl.inspect")(function* (inspectInput) {
@@ -1323,11 +1547,16 @@ export const makeSimctlIosSimulatorDriver = (
             });
 
             const afterScreen = yield* readAfterScreen(inspectInput.bundleId, detectedCrashes);
+            // Another app in front is reported as such; its process ties nothing to this launch.
             const unboundScreen =
               (wdaPortListened === undefined
                 ? undefined
                 : wdaListenerBinding(wdaPortListened, wdaListenerPid, parsed.listeners)) ??
-              wdaBinding(udid, parsed.before, parsed.after, afterScreen.appPid);
+              urlUnopened ??
+              (parsed.foregroundBundleId !== null &&
+              parsed.foregroundBundleId !== inspectInput.bundleId
+                ? undefined
+                : wdaBinding(udid, parsed.before, parsed.after, afterScreen.appPid));
             return {
               simulatorUdid: udid,
               bundleId: inspectInput.bundleId,
@@ -1346,6 +1575,7 @@ export const makeSimctlIosSimulatorDriver = (
               appProcessAlive: afterScreen.appProcessAlive,
               crashSettleMs,
               ...(unboundScreen === undefined ? {} : { unboundScreen }),
+              ...(unsettled === undefined ? {} : { unsettled }),
             };
           }
 
