@@ -156,7 +156,8 @@ const run = (command: string, args: ReadonlyArray<string>, options: RunOptions =
         timeout: options.timeoutMs ?? 120_000,
         maxBuffer: 64 * 1024 * 1024,
         encoding: "utf8",
-        ...(options.abortable === false ? {} : { signal: abort.signal }),
+        // Cleanup runs outside the terminal's process group, so a second Ctrl-C cannot stop it.
+        ...(options.abortable === false ? { detached: true } : { signal: abort.signal }),
       },
       (error, stdout, stderr) =>
         error
@@ -361,31 +362,43 @@ const createAndroid = async (): Promise<Device> => {
     ],
     "android-emulator.log",
   );
+  // Set once the serial answers with this run's AVD; until then adb sends it nothing else.
+  let ours = false;
   cleanups.push({
     label: `emulator ${serial}`,
     run: async () => {
-      if (flags["keep-devices"])
+      if (ours && flags["keep-devices"])
         return void keptDevices.push(`emulator ${serial}: adb -s ${serial} emu kill`);
-      await run(adb, ["-s", serial, "emu", "kill"], { timeoutMs: 15_000, abortable: false }).catch(
-        () => undefined,
-      );
+      if (ours)
+        await run(adb, ["-s", serial, "emu", "kill"], {
+          timeoutMs: 15_000,
+          abortable: false,
+        }).catch(() => undefined);
       await emu.stop(30_000);
     },
   });
-  await waitFor(
-    `${serial} to boot`,
-    300_000,
-    async () =>
+  let foreign: string | undefined;
+  await waitFor(`${serial} to boot`, 300_000, async () => {
+    if (!ours) {
+      const avd = (await run(adb, ["-s", serial, "emu", "avd", "name"], { timeoutMs: 10_000 }))
+        .split(/\r?\n/)[0]
+        ?.trim();
+      if (avd !== name) {
+        foreign = avd || "?";
+        return true;
+      }
+      ours = true;
+    }
+    return (
       (
         await run(adb, ["-s", serial, "shell", "getprop", "sys.boot_completed"], {
           timeoutMs: 10_000,
         })
-      ).trim() === "1",
-  );
-  // Only ever drive the emulator this run started.
-  const avd = (await run(adb, ["-s", serial, "emu", "avd", "name"])).split(/\r?\n/)[0]?.trim();
-  if (avd !== name)
-    throw new Error(`${serial} reports AVD ${avd ?? "?"}, not ${name}; stopping without using it.`);
+      ).trim() === "1"
+    );
+  });
+  if (foreign !== undefined)
+    throw new Error(`${serial} reports AVD ${foreign}, not ${name}; stopping without using it.`);
   for (const setting of [
     "window_animation_scale",
     "transition_animation_scale",
