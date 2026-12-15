@@ -9,6 +9,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { makeFakePluginHost } from "../../verification/fakes/FakeVerificationPorts.ts";
 import { PluginHostPort } from "../../plugins/host/PluginHostPort.ts";
+import * as ProjectRoleStore from "../../roles/ProjectRoleStore.ts";
 import { layerVerifiedDeliveryObservers } from "../IntakeRuntime.ts";
 import { IntakeStorePort } from "../core/IntakeStorePort.ts";
 import {
@@ -249,7 +250,15 @@ describe("WebhookHttpHandler delivery observers", () => {
                   host,
                   PayloadRedactor.layer,
                   SignatureVerifier.layer,
-                  layerVerifiedDeliveryObservers.pipe(Layer.provide(Layer.mergeAll(sqlite, host))),
+                  layerVerifiedDeliveryObservers.pipe(
+                    Layer.provide(
+                      Layer.mergeAll(
+                        sqlite,
+                        host,
+                        ProjectRoleStore.layer.pipe(Layer.provide(sqlite)),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             );

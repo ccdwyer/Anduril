@@ -82,7 +82,6 @@
         "src/factory/features/FeatureDriver.ts": ["exports"], // layer
         "src/factory/features/FeatureChildProof.ts": ["exports"], // buildRunOfChild, FeatureApprovalGateLive
         "src/factory/features/FeatureScheduler.ts": ["exports"], // runIdOf
-        "src/factory/sources/SourceIntake.ts": ["exports"], // SOURCES_OBSERVER_NAME, liveLayer
         "src/factory/concurrency/ConcurrencyGate.ts": ["exports"], // OVERLAP_ADMISSION_WIRED
         "src/factory/concurrency/ThreadCleanup.ts": ["exports"], // layerOrchestrationArchiver
       },
