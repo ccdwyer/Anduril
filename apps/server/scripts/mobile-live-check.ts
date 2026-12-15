@@ -268,9 +268,17 @@ const prepareFixture = async (work: string) => {
   );
   await git("commit", "-qam", "Rename the home heading to Bottle list");
   await git("tag", "renamed");
+  await git("checkout", "-q", "--detach", "main");
+  NodeFS.writeFileSync(
+    app,
+    NodeFS.readFileSync(app, "utf8").replace("const SPLASH_MS = 0;", "const SPLASH_MS = 4000;"),
+  );
+  await git("commit", "-qam", "Show a splash for 4 seconds before the first screen");
+  await git("tag", "slow-start");
   const heads = {
     main: (await git("rev-parse", "main^{commit}")).trim(),
     renamed: (await git("rev-parse", "renamed^{commit}")).trim(),
+    "slow-start": (await git("rev-parse", "slow-start^{commit}")).trim(),
   };
   return { repo, heads, checkout: (head: string) => git("checkout", "-q", "--detach", head) };
 };
@@ -568,7 +576,11 @@ const runScenario = async (
       scopeStepIds: ["step:verify"],
       createdAtMs: 1_700_000_000_000,
     })),
-    preset: { ...device.preset, ...(scenario.launchUrl ? { launchUrl: scenario.launchUrl } : {}) },
+    preset: {
+      ...device.preset,
+      ...scenario.preset,
+      ...(scenario.launchUrl ? { launchUrl: scenario.launchUrl } : {}),
+    },
   });
   const runners = makeProductionVerifierRunners({
     enableWeb: false,

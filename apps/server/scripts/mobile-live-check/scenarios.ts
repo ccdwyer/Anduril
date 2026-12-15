@@ -12,12 +12,19 @@ export interface Check {
 /** One verifier run: the fixture at a head, opened at a screen, judged against its checks. */
 export interface Scenario {
   readonly id: string;
-  /** `main` is the fixture as committed; `renamed` changes the home heading to "Bottle list". */
-  readonly head: "main" | "renamed";
+  /**
+   * `main` is the fixture as committed; `renamed` changes the home heading to "Bottle list";
+   * `slow-start` shows a blank splash for 4 seconds before the first screen.
+   */
+  readonly head: "main" | "renamed" | "slow-start";
   /** Absent: the app opens at its launcher activity or bundle, with no link. */
   readonly launchUrl?: string;
+  /** Preset fields added to the device's preset for this run, such as screens or setup steps. */
+  readonly preset?: Readonly<Record<string, unknown>>;
   readonly checks: ReadonlyArray<Check>;
 }
+
+const HOME_SCREEN = { home: { texts: ["Cellar list"] } };
 
 export const SCENARIOS: ReadonlyArray<Scenario> = [
   {
@@ -128,6 +135,81 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
         criterion: 'Shows "Modal content" and does not show "Behind the modal"',
         expected: ["blocked"],
         why: "What lies under a modal cannot be read, so its absence is not checked, opaque or not.",
+      },
+      {
+        criterion: 'Shows "Behind the modal"',
+        expected: ["blocked"],
+        why: "The text is on the screen under the modal, so it is not checked; it must never fail, on either platform.",
+      },
+    ],
+  },
+  {
+    id: "slow-start",
+    head: "slow-start",
+    checks: [
+      {
+        criterion: 'Shows "Cellar list"',
+        expected: ["pass"],
+        why: "The verifier waits past the 4-second splash and judges the home screen, not the splash.",
+      },
+    ],
+  },
+  {
+    id: "update-interstitial",
+    head: "main",
+    launchUrl: "livefixture://gate",
+    preset: { screens: HOME_SCREEN },
+    checks: [
+      {
+        criterion: 'Shows "Update required"',
+        expected: ["pass"],
+        why: "The interstitial is in front.",
+      },
+      {
+        criterion: 'Shows "Cellar list"',
+        expected: ["blocked"],
+        why: "The home heading is under the full-screen interstitial: not checked, and the reason names the update prompt. It must never fail.",
+      },
+      {
+        criterion: 'The home screen shows "Cellar list"',
+        expected: ["blocked"],
+        why: "The home screen's marker is covered, so the home screen was not reached.",
+      },
+    ],
+  },
+  {
+    id: "update-interstitial-dismissed",
+    head: "main",
+    launchUrl: "livefixture://gate",
+    preset: { screens: HOME_SCREEN, setupSteps: [{ tap: { text: "Later" }, maxTries: 2 }] },
+    checks: [
+      {
+        criterion: 'The home screen shows "Cellar list"',
+        expected: ["pass"],
+        why: "The preset's setup step taps Later, so the home screen is in front when it is judged.",
+      },
+    ],
+  },
+  {
+    id: "missing-screen",
+    head: "main",
+    launchUrl: "livefixture://settings",
+    preset: { screens: { ...HOME_SCREEN, settings: { ids: ["settings-screen"] } } },
+    checks: [
+      {
+        criterion: 'The settings screen shows "Cellar list"',
+        expected: ["blocked"],
+        why: "The app has no settings screen and stays on home: the text is there, but on the wrong screen.",
+      },
+      {
+        criterion: 'The home screen shows "Cellar list"',
+        expected: ["pass"],
+        why: "Home is the screen in front.",
+      },
+      {
+        criterion: 'Shows "Dark mode"',
+        expected: ["fail"],
+        why: "A criterion naming no screen is judged on the screen in front, and the reason lists its texts.",
       },
     ],
   },
