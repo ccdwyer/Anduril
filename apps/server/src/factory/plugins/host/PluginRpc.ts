@@ -42,6 +42,7 @@ import {
   recordPolicy,
   readNotificationSummary,
 } from "../../notifications/WorkflowNotifications.ts";
+import { readAlertChannel } from "../../notifications/OperatorAlerts.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 
 const INTAKE_PLUGIN_PREFIX = "factory.intake.";
@@ -331,7 +332,11 @@ const make = Effect.gen(function* () {
         input.kind === "action" &&
         Option.isSome(sqlOpt) &&
         plugins.some((plugin) => plugin.name === FACTORY_NOTIFICATIONS_PLUGIN)
-          ? yield* readNotificationSummary(sqlOpt.value, input.projectId).pipe(
+          ? yield* Effect.all({
+              summary: readNotificationSummary(sqlOpt.value, input.projectId),
+              alertChannel: readAlertChannel(sqlOpt.value, input.projectId),
+            }).pipe(
+              Effect.map(({ summary, alertChannel }) => ({ ...summary, alertChannel })),
               Effect.tapError((cause) =>
                 Effect.logWarning("Failed to read notification history", { cause }),
               ),

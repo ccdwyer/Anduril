@@ -16,7 +16,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 
 import * as BootService from "../cloud/bootService.ts";
-import { doctorCommand, runDoctor } from "./doctor.ts";
+import { doctorCommand, reportFactoryAlerts, runDoctor } from "./doctor.ts";
+import { runInterpreterMigrations } from "../factory/interpreter/InterpreterMigrations.ts";
 import { DatabaseMaintenance } from "../persistence/DatabaseMaintenance.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
@@ -94,6 +95,40 @@ it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
       "statev2.sqlite",
     ]);
   }).pipe(Effect.provide(Layer.mergeAll(layerHost, NetService.layer))),
+);
+
+it.effect("doctor names projects whose factory alerts reached no one", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dbPath = path.join(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-alerts-" }),
+      "statev2.sqlite",
+    );
+    yield* SqlClient.SqlClient.pipe(
+      Effect.flatMap((sql) => sql`CREATE TABLE fixture (id INTEGER)`),
+      Effect.provide(NodeSqliteClient.layer({ filename: dbPath })),
+    );
+    yield* reportFactoryAlerts(dbPath);
+    assert.deepStrictEqual(yield* TestConsole.logLines, []);
+
+    yield* Effect.gen(function* () {
+      yield* runInterpreterMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO factory_operator_alerts
+          (project_id, kind, subject, reason, delivery, at_ms)
+        VALUES ('shop', 'verify_blocked', 'candidate-1', 'build failed', 'no_channel', 0),
+          ('shop', 'budget_breached', 'project shop', 'cap', 'no_channel', -8 * 24 * 60 * 60000),
+          ('docs', 'budget_breached', 'project docs', 'cap', 'repeat_suppressed', 0)`;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+    yield* reportFactoryAlerts(dbPath);
+    const output = (yield* TestConsole.logLines).join("\n");
+    assert.include(
+      output,
+      "Factory alerts for project shop did not reach anyone in the last 7 days: 1 had no notification destination.",
+    );
+    assert.notInclude(output, "docs");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, TestConsole.layer))),
 );
 
 it.effect("doctor names a settings file the server rejects, and why", () =>

@@ -4586,6 +4586,15 @@
   "2b7d31f27255f001": "tidsgränsen nåddes",
   "bad631e30269beeb": "avbryt med överordnad",
   "f9ca5fe28e3584e9": "Inga gränser angivna",
+  "a87093e1a321f6c6": "Vissa larm levererades inte",
+  "206b6009cc75e8e6": "Larm når ingen",
+  "801cc839d88fbdf0": [
+    "Larm som inte levererats de senaste 7 dagarna: ",
+    ["_gt_1"],
+    ". Kontrollera leveranshistoriken."
+  ],
+  "2d6267c6e65d3390": "Budgetöverskridanden och blockerade verifieringar når ingen. Lägg till en aktiv regel ”Misslyckad eller över budget” utan filter och med ett fungerande mål.",
+  "63a897893f1c2cf6": "Öppna aviseringsinställningar",
   "00c00b281e46263d": ["Blockerat kommando eskalerat ", ["time"], ". Granska det i chatten."],
   "b8b88bbf0b793e1a": [
     "Arbetet återupptogs efter ett stopp. Eskalerat ",
@@ -14243,6 +14252,7 @@
   "9bea86a0b29eceef": "Misslyckad eller över budget",
   "b1db077cc27e4b9b": "Körningen slutfördes",
   "59fbf36040f48dec": "Steg påbörjat",
+  "c892faccab6141ec": "Budgettaket nått",
   "5fd3e9d8430ef53c": "I kö",
   "f0dbf2f3f1b238a1": "Väntar på start. Om du sparar reglerna avbryts köade händelser.",
   "d3c941f564b40df8": "Det går inte att kontrollera åtkomsten. Factory kontrollerar regelägarens behörigheter igen om en minut.",
@@ -14260,7 +14270,7 @@
   "8227e4f46809a2de": "Skicka arbetsflödesaviseringar",
   "7df20d143cb88f8d": "Lägg till regel",
   "b988b1e3f37ea673": "Inga användbara destinationer. Be serveradministratören att kontrollera att ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON innehåller giltig JSON, projekt-ID:t, unika alias och HTTPS-URL:er, och uppdatera sedan.",
-  "d51e1089c4c7f644": "Använd endast serverhanterade alias. Aviseringar delar händelse-, arbetsflödes- och körnings-ID:n. Webhooks innehåller även projekt- och steg-ID:n. Lämna filtren tomma för att matcha alla arbetsflöden och steg.",
+  "af06a5787f7e715a": "Använd endast serverhanterade alias. Aviseringar delar händelse-, arbetsflödes- och körnings-ID:n. Webhooks innehåller även projekt- och steg-ID:n. Lämna filtren tomma för att matcha alla arbetsflöden och steg. Budgetöverskridanden och blockerade verifieringar skickas till varje aktiv regel ”Misslyckad eller över budget” utan filter.",
   "037da3e7062cd983": "Osparade ändringar · Aviseringar är på efter att du sparat.",
   "20006e27028fa997": "Osparade ändringar · Aviseringar pausas efter att du sparat.",
   "be07bbebfdc0ce1c": "Aviseringar aktiverade",

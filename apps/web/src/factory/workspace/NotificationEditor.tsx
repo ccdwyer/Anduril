@@ -59,6 +59,11 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
     done: gt`Run completed`,
     lane_entered: gt`Step entered`,
   };
+  const events: Record<string, string> = {
+    ...triggers,
+    budget_breached: gt`Budget cap reached`,
+    verify_blocked: gt`Verification blocked`,
+  };
   const outcomes = new Map([
     ["pending", [gt`Queued`, gt`Waiting for dispatch. Saving rules cancels queued events.`]],
     [
@@ -145,9 +150,8 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
       setError(
         gt`Save unconfirmed. Refresh to check the saved rules, your access and available destinations before trying again.`,
       );
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
   return (
     <div
@@ -189,7 +193,7 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
       {!targets.length ? (
         <p className="break-words text-muted-foreground">{gt`No usable destinations. Ask the server administrator to check ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON for valid JSON, the project ID, unique aliases and HTTPS URLs, then refresh.`}</p>
       ) : (
-        <p className="text-muted-foreground">{gt`Use server-managed aliases only. Notifications share the event, workflow and run IDs. Webhooks also include project and step IDs. Leave filters blank to match all workflows and steps.`}</p>
+        <p className="text-muted-foreground">{gt`Use server-managed aliases only. Notifications share the event, workflow and run IDs. Webhooks also include project and step IDs. Leave filters blank to match all workflows and steps. Budget breaches and blocked verifications go to every active “Failed or over budget” rule without filters.`}</p>
       )}
       <p className="font-medium">
         {draft
@@ -358,8 +362,9 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
                     {isAlias(receipt.target) ? receipt.target : gt`Invalid alias`}
                   </span>
                   <span>
-                    {Object.entries(triggers).find(([key]) => key === receipt.trigger)?.[1] ??
-                      gt`Unknown event`}
+                    {Object.hasOwn(events, receipt.trigger)
+                      ? events[receipt.trigger]
+                      : gt`Unknown event`}
                   </span>
                   <time className="ml-auto text-muted-foreground">
                     {new Date(receipt.atMs).toLocaleString()}

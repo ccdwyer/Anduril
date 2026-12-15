@@ -4675,6 +4675,15 @@
   "2b7d31f27255f001": "tiempo agotado",
   "bad631e30269beeb": "cancelar con el padre",
   "f9ca5fe28e3584e9": "Sin límites definidos",
+  "a87093e1a321f6c6": "Algunas alertas no se entregaron",
+  "206b6009cc75e8e6": "Las alertas no llegan a nadie",
+  "801cc839d88fbdf0": [
+    "Alertas no entregadas en los últimos 7 días: ",
+    ["_gt_1"],
+    ". Revisa el historial de entregas."
+  ],
+  "2d6267c6e65d3390": "Los excesos de presupuesto y las verificaciones bloqueadas no llegan a nadie. Añade una regla activa «Fallida o por encima del presupuesto» sin filtros y con un destino que funcione.",
+  "63a897893f1c2cf6": "Abrir la configuración de notificaciones",
   "00c00b281e46263d": ["Comando bloqueado escalado a las ", ["time"], ". Revísalo en el chat."],
   "b8b88bbf0b793e1a": [
     "El trabajo se reanudó tras una orden de parada. Se escaló a las ",
@@ -14368,6 +14377,7 @@
   "9bea86a0b29eceef": "Fallida o por encima del presupuesto",
   "b1db077cc27e4b9b": "Ejecución completada",
   "59fbf36040f48dec": "Paso iniciado",
+  "c892faccab6141ec": "Límite de presupuesto alcanzado",
   "5fd3e9d8430ef53c": "En cola",
   "f0dbf2f3f1b238a1": "Esperando el despacho. Guardar las reglas cancela los eventos en cola.",
   "d3c941f564b40df8": "No se pudo comprobar el acceso. Factory volverá a comprobar los permisos del propietario de la regla en un minuto.",
@@ -14385,7 +14395,7 @@
   "8227e4f46809a2de": "Enviar notificaciones de flujos de trabajo",
   "7df20d143cb88f8d": "Añadir regla",
   "b988b1e3f37ea673": "No hay destinos utilizables. Pide al administrador del servidor que revise que ANDURIL_FACTORY_NOTIFICATION_TARGETS_JSON contenga JSON válido, el ID del proyecto, alias únicos y URL HTTPS, y actualiza.",
-  "d51e1089c4c7f644": "Usa solo alias gestionados por el servidor. Las notificaciones comparten los ID del evento, del flujo de trabajo y de la ejecución. Los webhooks también incluyen los ID del proyecto y del paso. Deja los filtros vacíos para que coincidan todos los flujos de trabajo y pasos.",
+  "af06a5787f7e715a": "Usa solo alias gestionados por el servidor. Las notificaciones comparten los ID del evento, del flujo de trabajo y de la ejecución. Los webhooks también incluyen los ID del proyecto y del paso. Deja los filtros vacíos para que coincidan todos los flujos de trabajo y pasos. Los excesos de presupuesto y las verificaciones bloqueadas se envían a cada regla activa «Fallida o por encima del presupuesto» sin filtros.",
   "037da3e7062cd983": "Cambios sin guardar · Las notificaciones se activarán al guardar.",
   "20006e27028fa997": "Cambios sin guardar · Las notificaciones quedarán en pausa al guardar.",
   "be07bbebfdc0ce1c": "Notificaciones activadas",
