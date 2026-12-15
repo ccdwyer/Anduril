@@ -106,6 +106,8 @@ export interface McpClientSession {
   readonly peerLink: boolean;
   /** When a peer link's session ends unless it is used again; the linking side keeps this. */
   readonly linkExpiresAt?: DateTime.Utc;
+  /** Issued by the `anduril` CLI on this machine, never by a sign-in flow. */
+  readonly localOperator: boolean;
 }
 
 /** What Connections calls a client session: its label, or its browser and system. */
@@ -667,6 +669,8 @@ export class EnvironmentAuth extends Context.Service<
       readonly access: AuthMcpClientAccess;
       readonly peerLink: boolean;
       readonly client: AuthClientMetadata;
+      /** Only the `anduril` CLI sets this, for the session it opens on this machine. */
+      readonly localOperator?: boolean;
       /**
        * `otherSessionRevocationCount` read before the sign-in was approved. The session is
        * refused when "revoke all others" has run since.
@@ -1720,6 +1724,7 @@ export const make = Effect.gen(function* () {
               ? (session.runtimeModeCeiling ?? "approval-required")
               : "read-only",
             peerLink: session.peerLink === true,
+            localOperator: session.localOperator === true,
           } satisfies McpClientSession;
           if (session.peerLink !== true || session.expiresAt === undefined) return client;
           return {
@@ -1759,6 +1764,7 @@ export const make = Effect.gen(function* () {
         ttl: MCP_CLIENT_SESSION_TTL,
         ...(input.access === "read-only" ? {} : { runtimeModeCeiling: input.access }),
         peerLink: input.peerLink,
+        ...(input.localOperator === true && !input.peerLink ? { localOperator: true } : {}),
         client: { ...input.client, label: input.label, deviceType: "bot" },
       })
       .pipe(

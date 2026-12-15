@@ -3,15 +3,21 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+/** The one thing a `factory_setup` call may do; each check below admits only its own. */
+export type FactorySetupGrant =
+  | "read_setup"
+  | "bind_repository"
+  | "set_verifier"
+  | "publish_recommended_workflow";
+
 /**
- * The machine owner acting through `factory_setup`, which provides this only after
- * `McpToolAccess.writesOwnerWork` confirmed the caller holds this environment's broadest access
- * and is not a peer link. No session can carry it, so a session-based RPC never reaches it.
- * Factory access checks treat it as a project owner and global operator.
+ * The machine owner acting through `factory_setup` from the `anduril` CLI. The tool provides this
+ * only to a session the CLI issued on this machine, never to an agent turn, and only for the call's
+ * own grant. No session can carry it. It never removes approval gates or edits prompt templates.
  */
 export class FactoryOwnerCaller extends Context.Service<
   FactoryOwnerCaller,
-  { readonly actorId: SteeringAuthorId }
+  { readonly actorId: SteeringAuthorId; readonly grant: FactorySetupGrant }
 >()("t3/factory/roles/FactoryOwnerCaller") {}
 
 export const current = Effect.serviceOption(FactoryOwnerCaller).pipe(Effect.map(Option.getOrNull));

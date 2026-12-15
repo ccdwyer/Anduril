@@ -28,6 +28,21 @@ type AuthoringAction = Extract<
   "author_workflow" | "publish_workflow" | "remove_approval_gate" | "edit_prompt_templates"
 >;
 
+/**
+ * What each `factory_setup` grant may do here. The authoring ACL has no read-only action, so
+ * reading setup needs `author_workflow`; the tool only lists under it. No grant removes approval
+ * gates or edits prompt templates, so publishing a workflow that weakens a gate is refused.
+ */
+const ownerSetupActions: Record<
+  FactoryOwnerCaller.FactorySetupGrant,
+  ReadonlyArray<AuthoringAction>
+> = {
+  read_setup: ["author_workflow"],
+  bind_repository: [],
+  set_verifier: [],
+  publish_recommended_workflow: ["author_workflow", "publish_workflow"],
+};
+
 /** Frozen 6-role capability summary assumed by the Milestone D editor and handed off to Milestone E. */
 export const FROZEN_EDITOR_ROLE_SUMMARIES: ReadonlyArray<EditorRoleSummary> = [
   {
@@ -183,7 +198,16 @@ const make = Effect.gen(function* () {
     action: AuthoringAction,
   ) {
     const owner = yield* FactoryOwnerCaller.current;
-    if (owner) return owner.actorId;
+    if (owner) {
+      if (ownerSetupActions[owner.grant].includes(action)) return owner.actorId;
+      return yield* new FactoryAuthoringError({
+        reason:
+          action === "remove_approval_gate"
+            ? "approval_gate_removal_forbidden"
+            : "authoring_forbidden",
+        message: `Factory setup from the terminal cannot "${action}" here. Use the Board.`,
+      });
+    }
     if (session.subject === MCP_CLIENT_SUBJECT) {
       return yield* new FactoryAuthoringError({
         reason: "authoring_forbidden",
@@ -250,16 +274,17 @@ const make = Effect.gen(function* () {
   )(function* (session, projectId) {
     const owner = yield* FactoryOwnerCaller.current;
     if (owner) {
-      const full: CallerEditorAccess = {
+      const actions = ownerSetupActions[owner.grant];
+      const setup: CallerEditorAccess = {
         actorId: owner.actorId,
-        roles: ["owner"],
-        canViewEditor: true,
-        canAuthorWorkflow: true,
-        canPublishWorkflow: true,
-        canRemoveApprovalGate: true,
-        canEditPromptTemplates: true,
+        roles: [],
+        canViewEditor: actions.length > 0,
+        canAuthorWorkflow: actions.includes("author_workflow"),
+        canPublishWorkflow: actions.includes("publish_workflow"),
+        canRemoveApprovalGate: false,
+        canEditPromptTemplates: false,
       };
-      return full;
+      return setup;
     }
     const principalOpt = yield* resolvePrincipal(session);
     if (Option.isNone(principalOpt)) {
