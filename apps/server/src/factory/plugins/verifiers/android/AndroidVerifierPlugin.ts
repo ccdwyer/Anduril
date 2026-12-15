@@ -151,6 +151,9 @@ const AndroidHierarchyArtifactPayload = Schema.Struct({
   ),
   /** Screen text of the screenshot, so a later revision can compare a review mark with it. */
   screenText: Schema.optional(RecordedScreenText),
+  focusedWindowType: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Why the screen was read before it settled after launch. */
+  unsettled: Schema.optional(Schema.String),
   /** The build command and the head's blob of each build file it may run. */
   buildRecipe: Schema.optional(MobileBuildRecipe),
   markDispositions: Schema.optional(
@@ -176,6 +179,8 @@ const AndroidCrashArtifactPayload = Schema.Struct({
   packageName: Schema.String,
   crashReports: Schema.NullOr(Schema.Array(Schema.String)),
   logcatErrors: Schema.NullOr(Schema.Array(Schema.String)),
+  /** The app's other logcat error lines, kept as evidence; they never fail a run. */
+  logcatOtherErrors: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
   layoutIssues: Schema.NullOr(Schema.Array(Schema.String)),
 });
 const encodeAndroidCrashJson = Schema.encodeSync(
@@ -374,6 +379,20 @@ const unreadAbsence = (observation: AndroidEmulatorObservation, absent: string) 
     : undefined;
 };
 
+// A dialog or RN Modal is its own window over the activity's, and the dump leaves out what it
+// covers: a transparent overlay's dimmed text is on screen but in no dump.
+const coveredAbsence = (observation: AndroidEmulatorObservation, absent: string) => {
+  const type = observation.focusedWindowType;
+  if (type === "BASE_APPLICATION") return undefined;
+  return type == null
+    ? `Which kind of window had focus could not be read, so whether a dialog covers part of the screen, and the absence of "${absent}", was not checked.`
+    : `A dialog or modal window of the app (${type}) has focus over its screen, and Android's screen reader leaves out what it covers, so the absence of "${absent}" was not checked.`;
+};
+
+// Toasts are never in a uiautomator dump (plain or --windows), so no absence rules one out.
+const TOAST_LIMIT = (absent: string) =>
+  `Toasts never appear in Android's screen reader output, so this does not show that no toast said "${absent}".`;
+
 // Another package's text never proves an absence either way: a system dialog may say it, or sit
 // over the app's own text, so the screen may not be the app's.
 const foreignAbsence = (observation: AndroidEmulatorObservation, absent: string) => {
@@ -411,7 +430,7 @@ export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
   const unread: Array<string> = [];
   for (const [label, found] of [
     ["crash reports", observation.crashReports],
-    ["logcat errors", observation.logcatErrors],
+    ["crashes in logcat", observation.logcatErrors],
     ["layout issues", observation.layoutIssues],
   ] as const) {
     if (found === null) unread.push(label);
@@ -528,19 +547,21 @@ export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
     const foreignUnchecked =
       assertion?.absent &&
       (foreignAbsence(observation, assertion.absent) ??
-        unreadAbsence(observation, assertion.absent));
+        unreadAbsence(observation, assertion.absent) ??
+        coveredAbsence(observation, assertion.absent));
     if (failures.length === 0 && foreignUnchecked) return noCheck(criterion, foreignUnchecked);
     if (assertion) assertionsExecuted += 1 + Number(!!assertion.absent);
     else if (back?.present) assertionsExecuted++;
   }
 
+  const unsettled = observation.unsettled ? ` ${observation.unsettled}` : "";
   if (failures.length > 0) {
     return {
       verdict: "fail",
       executed: true,
       assertionsExecuted,
       expectedSummary: criterion.expectationText,
-      observedSummary: `Observed Android Emulator failure on ${observation.packageName} (${observation.emulatorSerial}): ${failures.join(" | ")}.`,
+      observedSummary: `Observed Android Emulator failure on ${observation.packageName} (${observation.emulatorSerial}): ${failures.join(" | ")}.${unsettled}`,
       blockedCause: null,
     };
   }
@@ -554,7 +575,7 @@ export const evaluateAndroidCriterionObservation: AndroidCriterionEvaluator = (
     executed: true,
     assertionsExecuted,
     expectedSummary: criterion.expectationText,
-    observedSummary: `Verified on android_emulator_apk ${observation.packageName} (${observation.emulatorSerial}, activity="${observation.resumedActivity}"${backNote}, observed activity and UI checks).${unread.length > 0 ? ` Not read on this run, so not checked: ${unread.join(", ")}.` : ""}`,
+    observedSummary: `Verified on android_emulator_apk ${observation.packageName} (${observation.emulatorSerial}, activity="${observation.resumedActivity}"${backNote}, observed activity and UI checks).${unread.length > 0 ? ` Not read on this run, so not checked: ${unread.join(", ")}.` : ""}${assertion?.absent ? ` ${TOAST_LIMIT(assertion.absent)}` : ""}${unsettled}`,
     blockedCause: null,
   };
 };
@@ -1056,6 +1077,10 @@ const make = Effect.gen(function* () {
             ...(emuObs.screenText && screenshotId
               ? { screenText: { ...emuObs.screenText, screenshotId } }
               : {}),
+            ...(emuObs.focusedWindowType !== undefined
+              ? { focusedWindowType: emuObs.focusedWindowType }
+              : {}),
+            ...(emuObs.unsettled !== undefined ? { unsettled: emuObs.unsettled } : {}),
             ...(markDispositions.length > 0 ? { markDispositions: [...markDispositions] } : {}),
           });
           yield* recordProof("accessibility_tree", "application/json", textBytes(hierarchyJson));
@@ -1066,6 +1091,9 @@ const make = Effect.gen(function* () {
             packageName: emuObs.packageName,
             crashReports: emuObs.crashReports && [...emuObs.crashReports],
             logcatErrors: emuObs.logcatErrors && [...emuObs.logcatErrors],
+            ...(emuObs.logcatOtherErrors !== undefined
+              ? { logcatOtherErrors: emuObs.logcatOtherErrors && [...emuObs.logcatOtherErrors] }
+              : {}),
             layoutIssues: emuObs.layoutIssues && [...emuObs.layoutIssues],
           });
           yield* recordProof("crash_log", "application/json", textBytes(crashJson));

@@ -1,0 +1,14 @@
+WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)
+  mCurrentFocus=Window{508cdc4 u0 dev.anduril.livefixture/dev.anduril.livefixture.MainActivity}
+  mFocusedApp=ActivityRecord{158595034 u0 dev.anduril.livefixture/.MainActivity t9}
+
+WINDOW MANAGER WINDOWS (dumpsys window windows)
+  Window #5 Window{1b312df u0 StatusBar}:
+    mOwnerUid=10185 showForAllUsers=true package=com.android.systemui appop=NONE
+    mAttrs={(0,0)(fillx63) gr=TOP CENTER_VERTICAL sim={adjust=pan} layoutInDisplayCutoutMode=always ty=STATUS_BAR fmt=TRANSLUCENT
+  Window #8 Window{508cdc4 u0 dev.anduril.livefixture/dev.anduril.livefixture.MainActivity}:
+    mOwnerUid=10212 showForAllUsers=false package=dev.anduril.livefixture appop=NONE
+    mAttrs={(0,0)(fillxfill) gr=CENTER sim={adjust=resize} layoutInDisplayCutoutMode=always ty=APPLICATION fmt=TRANSPARENT wanim=0x103030e
+  Window #9 Window{697ab8 u0 dev.anduril.livefixture/dev.anduril.livefixture.MainActivity}:
+    mOwnerUid=10212 showForAllUsers=false package=dev.anduril.livefixture appop=NONE
+    mAttrs={(0,0)(fillxfill) sim={adjust=resize} layoutInDisplayCutoutMode=always ty=BASE_APPLICATION wanim=0x103030e

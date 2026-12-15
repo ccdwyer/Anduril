@@ -7,6 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Joins temp paths portably in tests.
 import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
 
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -722,23 +723,63 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
     },
   );
 
+  // A grayscale PNG the size of the Pixel 8 screen the fixtures were captured on.
+  const pixel8Png = (pixels: Uint8Array) => {
+    const chunk = (type: string, data: Uint8Array) => {
+      const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+      const out = Buffer.alloc(12 + data.length);
+      out.writeUInt32BE(data.length, 0);
+      body.copy(out, 4);
+      out.writeUInt32BE(NodeZlib.crc32(body), 8 + data.length);
+      return out;
+    };
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(1080, 0);
+    header.writeUInt32BE(2400, 4);
+    header[8] = 8;
+    return new Uint8Array(
+      Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        chunk("IHDR", header),
+        chunk("IDAT", NodeZlib.deflateSync(pixels)),
+        chunk("IEND", new Uint8Array()),
+      ]),
+    );
+  };
+  const pixel8Screenshot = pixel8Png(new Uint8Array(2400 * 1081));
+
   // Stands in for `adb` with recorded-shape output; no emulator runs. Unlisted commands print nothing.
+  // A list answers its calls in order and repeats its last entry.
   const fakeAdb = (
-    outputs: Readonly<Record<string, string>>,
+    outputs: Readonly<Record<string, string | ReadonlyArray<string>>>,
     device: Partial<AndroidVerifierPresetConfig> = {},
+    settle: AndroidEmulatorDriver.AdbAndroidEmulatorDriverOptions = {
+      settleIntervalMs: 1,
+      settleTimeoutMs: 50,
+    },
+    screenshot: Uint8Array = MINIMAL_PNG_BYTES,
   ) =>
     Effect.gen(function* () {
       const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "android-adb-"));
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
       );
-      NodeFS.writeFileSync(NodePath.join(dir, "screen.png"), MINIMAL_PNG_BYTES);
+      NodeFS.writeFileSync(NodePath.join(dir, "screen.png"), screenshot);
       // The app holds focus unless a case says otherwise; matched before the broader "dumpsys".
       const focused = `  mCurrentFocus=Window{1a2b3c u0 ${ANDROID_PRESET.packageName}/.MainActivity}\n`;
-      const withFocus = { "'window'": focused, ...outputs };
+      const launcher = `priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n${device.packageName ?? ANDROID_PRESET.packageName}/.MainActivity\n`;
+      const withFocus = { "'window'": focused, "'resolve-activity'": launcher, ...outputs };
       const cases = Object.entries(withFocus).map(([pattern, output], index) => {
-        NodeFS.writeFileSync(NodePath.join(dir, `out${index}`), output);
-        return `  *"${pattern}"*) cat '${dir}/out${index}' ;;\n`;
+        const answers = typeof output === "string" ? [output] : output;
+        answers.forEach((answer, at) =>
+          NodeFS.writeFileSync(NodePath.join(dir, `out${index}_${at}`), answer),
+        );
+        const last = answers.length - 1;
+        return (
+          `  *"${pattern}"*) n=$(cat '${dir}/n${index}' 2>/dev/null || echo 0); ` +
+          `echo $((n + 1)) > '${dir}/n${index}'; [ $n -gt ${last} ] && n=${last}; ` +
+          `cat "${dir}/out${index}_$n" ;;\n`
+        );
       });
       const adb = NodePath.join(dir, "adb");
       NodeFS.writeFileSync(
@@ -746,7 +787,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
         `#!/bin/sh\necho "$*" >> '${dir}/calls'\ncase "$*" in\n  *screencap*) cat '${dir}/screen.png' ;;\n${cases.join("")}esac\n`,
         { mode: 0o755 },
       );
-      const session = yield* makeAdbAndroidEmulatorDriver().openSession({
+      const session = yield* makeAdbAndroidEmulatorDriver(settle).openSession({
         preset: {
           ...ANDROID_PRESET,
           launchUrl: undefined,
@@ -809,7 +850,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
 
   it.live("never reads an unread crash log, logcat or activity stack as clean", () =>
     Effect.gen(function* () {
-      const { session } = yield* fakeAdb({});
+      const { session } = yield* fakeAdb({ uiautomator: homeFeedDump });
       const backCriterion = makeCriterion(
         "crit:android:unread-back",
         "android",
@@ -818,7 +859,9 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       );
 
       const plain = yield* session.inspect(inspectFor(homeLabel));
-      assert.strictEqual(plain.resumedActivity, "");
+      // The stack is unread; the focus line still says which app is in front (E4).
+      assert.deepStrictEqual(plain.activityStack, []);
+      assert.strictEqual(plain.resumedActivity, "com.example.mobileapp/.MainActivity");
       assert.isNull(plain.crashReports);
       assert.isNull(plain.logcatErrors);
       assert.isNull(plain.layoutIssues);
@@ -836,6 +879,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
 
       const shown = {
         ...plain,
+        resumedActivity: "",
         uiHierarchy: [
           {
             className: "android.widget.TextView",
@@ -858,7 +902,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       assert.strictEqual(passed.verdict, "pass");
       assert.include(
         passed.observedSummary,
-        "Not read on this run, so not checked: crash reports, logcat errors, layout issues, whether the app was running.",
+        "Not read on this run, so not checked: crash reports, crashes in logcat, layout issues, whether the app was running.",
       );
       const crashed = AndroidVerifierPlugin.evaluateAndroidCriterionObservation(homeLabel, {
         ...inFront,
@@ -960,6 +1004,301 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       );
       assert.strictEqual(AndroidEmulatorDriver.parseAppPid("", "com.example.mobileapp"), null);
     }).pipe(Effect.scoped),
+  );
+
+  // Real output from a Pixel 8 emulator on API 36 (fixtures/api36-*).
+  const fixture = (name: string) =>
+    NodeFS.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+  const LIVE = TrimmedNonEmptyString.make("dev.anduril.livefixture");
+  const liveDevice = {
+    packageName: LIVE,
+    appLinkSchemes: [TrimmedNonEmptyString.make("livefixture")],
+  };
+  const liveInspect = (criterion: CriterionSpec) => ({
+    ...inspectFor(criterion),
+    packageName: LIVE,
+  });
+  const liveFocus = (window = "697ab8") =>
+    fixture("api36-dumpsys-window-modal.txt").replace(
+      "mCurrentFocus=Window{508cdc4",
+      `mCurrentFocus=Window{${window}`,
+    );
+
+  it.live("opens the launcher activity by name, and a launchUrl as before (E2)", () =>
+    Effect.gen(function* () {
+      const plain = yield* fakeAdb({ uiautomator: homeFeedDump });
+      yield* plain.session.launch({ packageName: ANDROID_PRESET.packageName, launchUrl: null });
+      assert.include(
+        plain.calls(),
+        "'cmd' 'package' 'resolve-activity' '--brief' '-c' 'android.intent.category.LAUNCHER' 'com.example.mobileapp'",
+      );
+      assert.include(plain.calls(), "'am' 'start' '-W' '-n' 'com.example.mobileapp/.MainActivity'");
+      assert.notInclude(plain.calls(), "monkey");
+
+      const linked = yield* fakeAdb({ uiautomator: homeFeedDump });
+      yield* linked.session.launch({
+        packageName: ANDROID_PRESET.packageName,
+        launchUrl: "mobileapp://detail",
+      });
+      assert.include(
+        linked.calls(),
+        "'am' 'start' '-W' '-a' 'android.intent.action.VIEW' '-d' 'mobileapp://detail' 'com.example.mobileapp'",
+      );
+      assert.notInclude(linked.calls(), "resolve-activity");
+
+      const noLauncher = yield* fakeAdb({ "'resolve-activity'": "No activity found\n" });
+      const refused = yield* Effect.flip(
+        noLauncher.session.launch({ packageName: ANDROID_PRESET.packageName, launchUrl: null }),
+      );
+      assert.strictEqual(refused.reason, "launch_failed");
+      assert.include(
+        refused.message,
+        'it has no launcher activity (Android answered "No activity found")',
+      );
+      assert.notInclude(noLauncher.calls(), "'am' 'start'");
+
+      const missing = yield* fakeAdb({
+        "'am' 'start'":
+          "Starting: Intent { cmp=com.example.mobileapp/.MainActivity }\nError type 3\nError: Activity class {com.example.mobileapp/com.example.mobileapp.MainActivity} does not exist.\n",
+      });
+      const failed = yield* Effect.flip(
+        missing.session.launch({ packageName: ANDROID_PRESET.packageName, launchUrl: null }),
+      );
+      assert.strictEqual(failed.reason, "launch_failed");
+      assert.include(failed.message, "Error type 3");
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("never fails a healthy release launch on its logcat errors (E3)", () =>
+    Effect.gen(function* () {
+      const healthy = yield* fakeAdb(
+        {
+          "'date'": "1765588800\n",
+          "'ps'": `  PID NAME\n17574 ${LIVE}\n`,
+          "'*:E'": fixture("api36-launch.logcat.txt"),
+          "'window'": liveFocus(),
+          uiautomator: fixture("api36-home.windows.xml"),
+        },
+        liveDevice,
+        undefined,
+        pixel8Screenshot,
+      );
+      yield* healthy.session.launch({ packageName: LIVE, launchUrl: null });
+      const shown = makeCriterion("crit:android:cellar", "android", "Home", 'Shows "Cellar list"');
+      const fine = yield* healthy.session.inspect(liveInspect(shown));
+      assert.deepStrictEqual(fine.logcatErrors, []);
+      assert.strictEqual(fine.logcatOtherErrors?.length, 6);
+      const verdict = AndroidVerifierPlugin.evaluateAndroidCriterionObservation(shown, fine);
+      assert.strictEqual(verdict.verdict, "pass", verdict.observedSummary);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("waits for the app's focus and a still screen before the first read (E6)", () =>
+    Effect.gen(function* () {
+      const blank = homeFeedDump.replace('text="Home Feed"', 'text=""');
+      const loading = yield* fakeAdb({ uiautomator: [blank, homeFeedDump, homeFeedDump] });
+      yield* loading.session.launch({ packageName: ANDROID_PRESET.packageName, launchUrl: null });
+      const ready = yield* loading.session.inspect(inspectFor(homeLabel));
+      assert.deepStrictEqual(ready.visibleTexts, ["Home Feed"]);
+      assert.isUndefined(ready.unsettled);
+      assert.strictEqual(loading.calls().match(/uiautomator dump/g)?.length, 4);
+
+      // A spinner never stops: the last read is judged, and the evidence says so.
+      const spinning = yield* fakeAdb({
+        uiautomator: Array.from({ length: 200 }, (_, at) =>
+          homeFeedDump.replace('bounds="[0,0][1,1]"', `bounds="[0,0][1,${at + 1}]"`),
+        ),
+      });
+      yield* spinning.session.launch({ packageName: ANDROID_PRESET.packageName, launchUrl: null });
+      const moving = yield* spinning.session.inspect(inspectFor(homeLabel));
+      assert.include(
+        moving.unsettled ?? "",
+        "The screen did not settle: it was still changing 0.05 s after launch",
+      );
+      const judged = AndroidVerifierPlugin.evaluateAndroidCriterionObservation(homeLabel, moving);
+      assert.include(judged.observedSummary, "The screen did not settle");
+
+      // Two identical trees with no text are an app that has not drawn yet, not a settled screen.
+      const empty = yield* fakeAdb({ uiautomator: blank });
+      yield* empty.session.launch({ packageName: ANDROID_PRESET.packageName, launchUrl: null });
+      assert.include(
+        (yield* empty.session.inspect(inspectFor(homeLabel))).unsettled ?? "",
+        "The screen showed no text 0.05 s after launch",
+      );
+
+      // Focus never reaches the app: the read names what had it.
+      const launcher =
+        "  mCurrentFocus=Window{2eade0c u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}\n";
+      // A launcher's photo wallpaper makes a screenshot of several megabytes.
+      const wallpaper = pixel8Png(
+        NodeCrypto.randomBytes(2400 * 1081).map((byte, at) => (at % 1081 === 0 ? 0 : byte)),
+      );
+      assert.isAbove(wallpaper.length, 2 * 1024 * 1024);
+      const elsewhere = yield* fakeAdb(
+        { "'window'": launcher, uiautomator: homeFeedDump },
+        {},
+        undefined,
+        wallpaper,
+      );
+      yield* elsewhere.session.launch({ packageName: ANDROID_PRESET.packageName, launchUrl: null });
+      const away = yield* elsewhere.session.inspect(inspectFor(homeLabel));
+      assert.include(
+        away.unsettled ?? "",
+        "com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity had focus 0.05 s after launch instead of com.example.mobileapp.",
+      );
+      const blocked = AndroidVerifierPlugin.evaluateAndroidCriterionObservation(homeLabel, away);
+      assert.strictEqual(blocked.verdict, "blocked");
+      assert.include(
+        blocked.observedSummary,
+        "NexusLauncherActivity had focus instead of com.example.mobileapp",
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "refuses a device the T3 Device panel holds, and never reads a killed dump as empty (L1, E8)",
+    () =>
+      Effect.gen(function* () {
+        const panel = yield* Effect.flip(
+          fakeAdb({ "PID,ARGS": fixture("api36-ps-panel-session.txt"), uiautomator: homeFeedDump }),
+        );
+        assert.strictEqual(panel.reason, "device_in_use");
+        assert.strictEqual(
+          panel.message,
+          "The T3 Device panel (agent-device) is attached to emulator-5554 and holds Android's screen reader; close the panel or give the verifier its own emulator.",
+        );
+
+        const helper = yield* Effect.flip(
+          fakeAdb({ "PID,ARGS": "  PID ARGS\n10480 com.callstack.agentdevice.snapshothelper\n" }),
+        );
+        assert.strictEqual(helper.reason, "device_in_use");
+
+        // The panel attaches after the session opened: the next read is refused, the helper left alone.
+        const later = yield* fakeAdb({
+          "PID,ARGS": ["  PID ARGS\n", fixture("api36-ps-panel-session.txt")],
+          uiautomator: homeFeedDump,
+        });
+        const attached = yield* Effect.flip(later.session.inspect(inspectFor(homeLabel)));
+        assert.strictEqual(attached.reason, "device_in_use");
+        assert.notInclude(later.calls(), "snapshothelper");
+        assert.notMatch(later.calls(), /'kill'|force-stop' 'com\.callstack/);
+
+        // Killed twice with no panel: a failed screen read, not an empty screen.
+        const killed = yield* fakeAdb({ uiautomator: fixture("api36-dump-killed.txt") });
+        const unread = yield* Effect.flip(killed.session.inspect(inspectFor(homeLabel)));
+        assert.strictEqual(unread.reason, "inspect_failed");
+        assert.include(
+          unread.message,
+          'The screen read failed on emulator-5554: uiautomator dump it printed "Killed", twice.',
+        );
+        assert.strictEqual(killed.calls().match(/uiautomator dump/g)?.length, 2);
+
+        // A one-off race: killed once, read the second time.
+        const race = yield* fakeAdb({
+          uiautomator: [fixture("api36-dump-killed.txt"), homeFeedDump],
+        });
+        assert.deepStrictEqual((yield* race.session.inspect(inspectFor(homeLabel))).visibleTexts, [
+          "Home Feed",
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.live("falls back to the plain dump where --windows is not supported (F8)", () =>
+    Effect.gen(function* () {
+      const old = yield* fakeAdb({
+        "dump --windows": "Error: Unknown option: --windows\n",
+        uiautomator: homeFeedDump,
+      });
+      for (let read = 0; read < 2; read++)
+        assert.deepStrictEqual((yield* old.session.inspect(inspectFor(homeLabel))).visibleTexts, [
+          "Home Feed",
+        ]);
+      assert.strictEqual(old.calls().match(/dump --windows/g)?.length, 1);
+      assert.strictEqual(old.calls().match(/uiautomator dump \/dev\/tty/g)?.length, 2);
+
+      // Any other failure is not a missing flag: the next read still reads every window.
+      const busy = yield* fakeAdb({
+        "dump --windows": ["ERROR: could not get idle state.\n", homeFeedDump],
+      });
+      for (let read = 0; read < 2; read++) yield* busy.session.inspect(inspectFor(homeLabel));
+      assert.notMatch(busy.calls(), /uiautomator dump \/dev\/tty/);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "judges a modal's own text, and no absence under it, on real modal captures (F3, F13)",
+    () =>
+      Effect.gen(function* () {
+        const screenOf = (dump: string, window: string | ReadonlyArray<string>) =>
+          Effect.gen(function* () {
+            const { session } = yield* fakeAdb(
+              { "'window'": window, uiautomator: fixture(dump) },
+              liveDevice,
+              undefined,
+              pixel8Screenshot,
+            );
+            return (criterion: CriterionSpec) =>
+              Effect.map(session.inspect(liveInspect(criterion)), (observation) =>
+                AndroidVerifierPlugin.evaluateAndroidCriterionObservation(criterion, {
+                  ...observation,
+                  resumedActivity: `${LIVE}/.MainActivity`,
+                }),
+              );
+          });
+        // An opaque modal, and a transparent overlay whose dimmed text under it is in no dump.
+        for (const [dump, shown, under] of [
+          ["api36-modal.windows.xml", "Modal content", "Behind the modal"],
+          ["api36-overlay.windows.xml", "Overlay card", "Under the overlay"],
+        ] as const) {
+          const modal = yield* screenOf(dump, liveFocus("508cdc4"));
+          const own = makeCriterion("crit:android:modal", "android", "Modal", `Shows "${shown}"`);
+          assert.strictEqual((yield* modal(own)).verdict, "pass", dump);
+          const covered = yield* modal(
+            makeCriterion(
+              "crit:android:under",
+              "android",
+              "Modal",
+              `Shows "${shown}" and does not show "${under}"`,
+            ),
+          );
+          assert.strictEqual(covered.verdict, "blocked", covered.observedSummary);
+          assert.include(
+            covered.observedSummary,
+            "A dialog or modal window of the app (APPLICATION) has focus",
+          );
+        }
+
+        // The modal closes between the two focus reads; the dump may still hold only the modal.
+        const closing = yield* screenOf("api36-modal.windows.xml", [
+          liveFocus("508cdc4"),
+          liveFocus(),
+        ]);
+        const raced = yield* closing(
+          makeCriterion(
+            "crit:android:closing",
+            "android",
+            "Modal",
+            'Shows "Modal content" and does not show "Behind the modal"',
+          ),
+        );
+        assert.strictEqual(raced.verdict, "blocked", raced.observedSummary);
+        assert.include(raced.observedSummary, "(APPLICATION) has focus");
+
+        const home = yield* screenOf("api36-home.windows.xml", liveFocus());
+        const absent = yield* home(
+          makeCriterion(
+            "crit:android:home-absent",
+            "android",
+            "Home",
+            'Shows "Cellar list" and does not show "Behind the modal"',
+          ),
+        );
+        assert.strictEqual(absent.verdict, "pass", absent.observedSummary);
+        assert.include(
+          absent.observedSummary,
+          "Toasts never appear in Android's screen reader output",
+        );
+      }).pipe(Effect.scoped),
   );
 
   // Contract-shaped `uiautomator dump` fixtures, not a live emulator capture: a device session
@@ -1409,6 +1748,7 @@ it("reads the screen only while the app holds focus, and an absence only from a 
       before: `${PKG}/.MainActivity`,
       after: `${PKG}/.MainActivity`,
     },
+    focusedWindowType: string | null = "BASE_APPLICATION",
   ) =>
     AndroidVerifierPlugin.evaluateAndroidCriterionObservation(
       makeCriterion("crit:android:focus", "android", "Focus", expectation),
@@ -1420,6 +1760,7 @@ it("reads the screen only while the app holds focus, and an absence only from a 
         resumedActivity: `${PKG}/.MainActivity`,
         activityStack: [`${PKG}/.MainActivity`],
         focus,
+        focusedWindowType,
         visibleTexts: [],
         uiHierarchy: parseUiAutomatorDump(
           `<hierarchy rotation="0">${windows.join("")}</hierarchy>`,
@@ -1439,6 +1780,18 @@ it("reads the screen only while the app holds focus, and an absence only from a 
   const absent = "The screen displays 'Saved' and does not show 'Error'.";
   assert.strictEqual(evaluate(shows, [screen(heading)]).verdict, "pass");
   assert.strictEqual(evaluate(absent, [screen(heading)]).verdict, "pass");
+  // A toast is in no dump, so a passing absence never claims there was none (F9).
+  assert.include(
+    evaluate(absent, [screen(heading)]).observedSummary,
+    `Toasts never appear in Android's screen reader output, so this does not show that no toast said "Error".`,
+  );
+  assert.notInclude(evaluate(shows, [screen(heading)]).observedSummary, "Toasts");
+  // An unread window type may hide a dialog, under which the dump holds nothing (F3, F13).
+  const focus = { before: `${PKG}/.MainActivity`, after: `${PKG}/.MainActivity` };
+  assert.strictEqual(evaluate(shows, [screen(heading)], focus, null).verdict, "pass");
+  const unknownWindow = evaluate(absent, [screen(heading)], focus, null);
+  assert.strictEqual(unknownWindow.verdict, "blocked", unknownWindow.observedSummary);
+  assert.include(unknownWindow.observedSummary, "Which kind of window had focus could not be read");
 
   // Focus held by anything but the app, unread, or moving during the read: nothing is checked.
   for (const [focus, said] of [
