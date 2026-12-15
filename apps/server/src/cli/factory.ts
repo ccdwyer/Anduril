@@ -67,7 +67,7 @@ const VERDICT_LABELS: Record<string, string> = {
   exception: "waived",
 };
 
-export const printVerifyHead = Effect.fn("cli.factory.printVerifyHead")(function* (
+const printVerifyHead = Effect.fn("cli.factory.printVerifyHead")(function* (
   run: FactoryVerifyHeadRun,
 ) {
   yield* Console.log(
