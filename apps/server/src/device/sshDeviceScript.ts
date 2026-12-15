@@ -1,7 +1,15 @@
+import { APP_HOME_DIR_NAME } from "@t3tools/contracts/appIdentity";
 import { deviceToolMaintenanceScript } from "./deviceToolMaintenance.ts";
 import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
 
 export const quoteRemoteArg = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
+
+/** T3 Code on the same host keeps its device state in its own home folder. */
+const remoteDeviceStateDir = (owner: string) => `$HOME/${APP_HOME_DIR_NAME}/device/hosts/${owner}`;
+
+/** Runs `command` from the hub's working directory so relative executables resolve the same way. */
+export const remoteDeviceCommand = (owner: string, command: ReadonlyArray<string>) =>
+  `cd "${remoteDeviceStateDir(owner)}" && exec ${command.map(quoteRemoteArg).join(" ")}`;
 
 export const remoteDeviceEnvironment = `export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 if [ -z "$ANDROID_HOME" ]; then
@@ -25,6 +33,7 @@ export const remoteDeviceScript = (
 ) =>
   `
 const owner = ${JSON.stringify(owner)};
+const homeDirName = ${JSON.stringify(APP_HOME_DIR_NAME)};
 const mode = ${JSON.stringify(mode)};
 const hubVersion = ${JSON.stringify(DEVICE_HUB_VERSION)};
 const agentVersion = ${JSON.stringify(AGENT_DEVICE_VERSION)};
@@ -36,7 +45,7 @@ const path = require('node:path');
 const os = require('node:os');
 const net = require('node:net');
 const { spawn, spawnSync } = require('node:child_process');
-const root = path.join(os.homedir(), '.t3', 'device');
+const root = path.join(os.homedir(), homeDirName, 'device');
 const state = path.join(root, 'hosts', owner);
 const run = (command, args, options = {}) => spawnSync(command, args, { encoding: 'utf8', timeout: 30000, ...options });
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };

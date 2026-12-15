@@ -8,7 +8,13 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
-import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
+import { APP_HOME_DIR_NAME } from "@t3tools/contracts/appIdentity";
+import {
+  quoteRemoteArg,
+  remoteDeviceCommand,
+  remoteDeviceEnvironment,
+  remoteDeviceScript,
+} from "./sshDeviceScript.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
@@ -116,6 +122,17 @@ it.effect("preserves shell metacharacters and newlines in remote arguments", () 
   }),
 );
 
+it("keeps its remote state out of a T3 Code install on the same host", () => {
+  for (const mode of ["probe", "start", "agent-start", "stop-agent", "stop"] as const) {
+    const script = remoteDeviceScript("owner", mode);
+    expect(script).not.toMatch(/\.t3\b/);
+    expect(script).toContain(JSON.stringify(APP_HOME_DIR_NAME));
+  }
+  expect(remoteDeviceCommand("owner", ["adb", "devices"])).toBe(
+    `cd "$HOME/${APP_HOME_DIR_NAME}/device/hosts/owner" && exec 'adb' 'devices'`,
+  );
+});
+
 it.effect("starts the hub requiring a session token and reports the one it printed", () =>
   Effect.gen(function* () {
     if ((yield* HostProcess.Platform) === "win32") return;
@@ -132,10 +149,10 @@ it.effect("starts the hub requiring a session token and reports the one it print
           encoding: "utf8",
         });
       try {
-        const state = NodePath.join(home, ".t3/device/hosts/owner");
+        const state = NodePath.join(home, ".anduril/device/hosts/owner");
         const install = NodePath.join(
           home,
-          ".t3/device/tools",
+          ".anduril/device/tools",
           `expo-device-hub@${DEVICE_HUB_VERSION}`,
         );
         const entry = NodePath.join(install, "node_modules/expo-device-hub/dist/server/cli.mjs");
