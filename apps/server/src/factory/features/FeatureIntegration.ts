@@ -2,8 +2,16 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 
+import type { IntegrationContentCheck } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+
+import {
+  checkedPaths,
+  type ContentProblem,
+  problemId,
+  runContentChecks,
+} from "./IntegrationContentChecks.ts";
 
 export class FeatureIntegrationError extends Schema.TaggedError<FeatureIntegrationError>()(
   "FeatureIntegrationError",
@@ -27,6 +35,8 @@ export interface IntegrateFeatureInput {
   readonly steps: ReadonlyArray<IntegrationStepInput>;
   /** Where the owned branch was left last time, or null when it should not exist yet. */
   readonly expectedHead: string | null;
+  /** The project's preset checks, run on the merged tree after every child, clean merges included. */
+  readonly contentChecks?: ReadonlyArray<IntegrationContentCheck>;
 }
 
 /** One child merged in: `head` is the integration commit that contains it and every child before it. */
@@ -52,6 +62,14 @@ export type IntegrationResult =
       readonly reason: "conflict";
       readonly ticketId: string;
       readonly paths: ReadonlyArray<string>;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: "content_check_failed";
+      readonly ticketId: string;
+      readonly headSha: string;
+      /** Only problems this child's merge added: ones already on the tree before it do not count. */
+      readonly problems: ReadonlyArray<ContentProblem>;
     }
   | {
       readonly ok: false;
@@ -185,6 +203,84 @@ const readBranch = (repoPath: string, ref: string) =>
     Effect.map((res) => (res.code === 0 ? res.stdout.trim() : null)),
   );
 
+/** The text of every file in a tree that one of the checks reads. */
+const checkedFiles = Effect.fn("FeatureIntegration.checkedFiles")(function* (
+  repoPath: string,
+  tree: string,
+  checks: ReadonlyArray<IntegrationContentCheck>,
+) {
+  const listing = yield* gitOut(repoPath, ["ls-tree", "-r", "-z", "--name-only", tree]);
+  const files = new Map<string, string>();
+  for (const path of checkedPaths(checks, listing.split("\0").filter(Boolean))) {
+    const blob = yield* git(repoPath, ["cat-file", "blob", `${tree}:${path}`]);
+    if (blob.code !== 0)
+      return yield* new FeatureIntegrationError({
+        reason: "git",
+        message: `Git could not read ${path} from the integration tree.`,
+      });
+    files.set(path, blob.stdout);
+  }
+  return files;
+});
+
+const treeProblems = (
+  repoPath: string,
+  tree: string,
+  checks: ReadonlyArray<IntegrationContentCheck>,
+) =>
+  checkedFiles(repoPath, tree, checks).pipe(Effect.map((files) => runContentChecks(checks, files)));
+
+/** Two children that edit the same paths. */
+export interface ChildOverlap {
+  readonly ticketIds: readonly [string, string];
+  readonly heads: readonly [string, string];
+  readonly paths: ReadonlyArray<string>;
+}
+
+/**
+ * Paths that two children both change since the feature's base: a hint for ordering and for where
+ * a clean merge may still collide. It proves nothing; every intermediate head is still verified.
+ */
+export const findChildOverlaps = Effect.fn("FeatureIntegration.findChildOverlaps")(function* (
+  repoPath: string,
+  baseSha: string,
+  steps: ReadonlyArray<IntegrationStepInput>,
+) {
+  for (const sha of [baseSha, ...steps.map((step) => step.headSha)]) {
+    if (!OBJECT_ID.test(sha))
+      return yield* new FeatureIntegrationError({
+        reason: "invalid_input",
+        message: `Overlap checks need full commit ids, not "${sha}".`,
+      });
+  }
+  const changed: Array<ReadonlySet<string>> = [];
+  for (const step of steps) {
+    const diff = yield* gitOut(repoPath, [
+      "diff",
+      "--name-only",
+      "-z",
+      "--no-renames",
+      baseSha,
+      step.headSha,
+    ]);
+    changed.push(new Set(diff.split("\0").filter(Boolean)));
+  }
+  const overlaps: Array<ChildOverlap> = [];
+  steps.forEach((first, i) => {
+    steps.slice(i + 1).forEach((second, offset) => {
+      const theirs = changed[i + 1 + offset]!;
+      const paths = [...changed[i]!].filter((path) => theirs.has(path)).toSorted();
+      if (paths.length > 0)
+        overlaps.push({
+          ticketIds: [first.ticketId, second.ticketId],
+          heads: [first.headSha, second.headSha],
+          paths,
+        });
+    });
+  });
+  return overlaps;
+});
+
 /**
  * Merges each child head, in order, onto the feature's base and moves the owned branch to the result.
  * Every child gets its own integration commit, so each intermediate head can be verified on its own.
@@ -226,6 +322,11 @@ export const integrateFeature = Effect.fn("FeatureIntegration.integrateFeature")
     }
   }
 
+  const checks = input.contentChecks ?? [];
+  let known =
+    checks.length === 0
+      ? new Set<string>()
+      : new Set((yield* treeProblems(repoPath, baseSha, checks)).map(problemId));
   let head = baseSha;
   const integrated: IntegrationStep[] = [];
   for (const step of steps) {
@@ -251,6 +352,19 @@ export const integrateFeature = Effect.fn("FeatureIntegration.integrateFeature")
         reason: "git",
         message: `Git could not merge ${step.ticketId} onto the integration branch.`,
       });
+    }
+    if (checks.length > 0) {
+      const problems = yield* treeProblems(repoPath, treeSha, checks);
+      const added = problems.filter((problem) => !known.has(problemId(problem)));
+      if (added.length > 0)
+        return {
+          ok: false,
+          reason: "content_check_failed",
+          ticketId: step.ticketId,
+          headSha: step.headSha,
+          problems: added,
+        } satisfies IntegrationResult as IntegrationResult;
+      known = new Set(problems.map(problemId));
     }
     const date = yield* gitOut(repoPath, [
       "show",

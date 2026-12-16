@@ -8,6 +8,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import {
+  findChildOverlaps,
   integrateFeature,
   integrationBranchOf,
   verifyIntegration,
@@ -49,7 +50,7 @@ const fixture = Effect.acquireRelease(
       for (const [path, content] of Object.entries(files)) {
         NodeChildProcess.execFileSync(
           "sh",
-          ["-c", `printf '%s' "$1" > "$2"`, "sh", content, path],
+          ["-c", `mkdir -p "$(dirname "$2")" && printf '%s' "$1" > "$2"`, "sh", content, path],
           { cwd: dir },
         );
       }
@@ -357,5 +358,163 @@ it.effect("nothing integrated is never verified, and an empty integration is ref
     );
     assert.isFalse(proof.verified);
     assert.strictEqual(calls.length, 0);
+  }),
+);
+
+it.effect(
+  "reports children that edit the same paths as a hint, and still verifies every head",
+  () =>
+    Effect.gen(function* () {
+      const { dir, base, commitOn } = yield* fixture;
+      const lines = "one\ntwo\nthree\nfour\nfive\nsix\n";
+      const start = commitOn(base, "lines", { "shared.txt": lines });
+      const a = commitOn(start, "A", { "shared.txt": lines.replace("one", "one, by A") });
+      const b = commitOn(start, "B", { "b.txt": "b\n" });
+      const c = commitOn(start, "C", { "shared.txt": lines.replace("six", "six, by C") });
+      const steps = [
+        { ticketId: "A", headSha: a },
+        { ticketId: "B", headSha: b },
+        { ticketId: "C", headSha: c },
+      ];
+
+      const overlaps = yield* findChildOverlaps(dir, start, steps);
+      assert.deepStrictEqual(overlaps, [
+        { ticketIds: ["A", "C"], heads: [a, c], paths: ["shared.txt"] },
+      ]);
+
+      // Git merges the overlap cleanly; the hint changes nothing about the proof.
+      const result = yield* integrateFeature(input(dir, start, steps));
+      assert.isTrue(result.ok);
+      if (!result.ok) return;
+      const calls: string[] = [];
+      const proof = yield* verifyIntegration(result, statusCheck(dir, calls), new Map());
+      assert.isTrue(proof.verified);
+      assert.deepStrictEqual(
+        calls,
+        result.steps.map((step) => step.head),
+      );
+    }),
+);
+
+const registry = (keys: ReadonlyArray<string>) =>
+  `{\n${keys.map((key) => `  "${key}": "${key} text"`).join(",\n")}\n}\n`;
+const jsonCheck = {
+  kind: "json_unique_keys",
+  name: "Translations",
+  paths: ["i18n/*.json"],
+} as const;
+
+it.effect("a clean merge that repeats a translation key blocks that child with the reason", () =>
+  Effect.gen(function* () {
+    const { dir, base, commitOn } = yield* fixture;
+    const start = commitOn(base, "strings", {
+      "i18n/en.json": registry(["alpha", "bravo", "charlie", "delta"]),
+    });
+    const a = commitOn(start, "A", {
+      "i18n/en.json": registry(["alpha", "save", "bravo", "charlie", "delta"]),
+    });
+    const c = commitOn(start, "C", {
+      "i18n/en.json": registry(["alpha", "bravo", "charlie", "save", "delta"]),
+    });
+    const steps = [
+      { ticketId: "A", headSha: a },
+      { ticketId: "C", headSha: c },
+    ];
+
+    const unchecked = yield* integrateFeature(input(dir, start, steps));
+    assert.isTrue(unchecked.ok, "Git alone sees no conflict");
+    git(dir, "update-ref", "-d", `refs/heads/${integrationBranchOf("proj-1", "feat-1")}`);
+
+    const checked = yield* integrateFeature({
+      ...input(dir, start, steps),
+      contentChecks: [jsonCheck],
+    });
+    assert.deepStrictEqual(checked, {
+      ok: false,
+      reason: "content_check_failed",
+      ticketId: "C",
+      headSha: c,
+      problems: [
+        {
+          check: "Translations",
+          path: "i18n/en.json",
+          key: "duplicate:$:save",
+          detail: 'i18n/en.json repeats the key "save" in $ (line 6).',
+        },
+      ],
+    });
+    assert.throws(() =>
+      git(dir, "rev-parse", "--verify", `refs/heads/${integrationBranchOf("proj-1", "feat-1")}`),
+    );
+  }),
+);
+
+it.effect("a problem already on the base does not block, and a broken file does", () =>
+  Effect.gen(function* () {
+    const { dir, base, commitOn } = yield* fixture;
+    const start = commitOn(base, "strings", {
+      "i18n/en.json": '{\n  "menu": { "open": "Open", "open": "Open again" }\n}\n',
+      "i18n/fr.json": registry(["alpha"]),
+    });
+    const a = commitOn(start, "A", { "a.txt": "a\n" });
+    const ok = yield* integrateFeature({
+      ...input(dir, start, [{ ticketId: "A", headSha: a }]),
+      contentChecks: [jsonCheck],
+    });
+    assert.isTrue(ok.ok);
+
+    const broken = commitOn(start, "B", { "i18n/fr.json": '{ "alpha": "unfinished' });
+    const refused = yield* integrateFeature({
+      ...input(dir, start, [
+        { ticketId: "A", headSha: a },
+        { ticketId: "B", headSha: broken },
+      ]),
+      contentChecks: [jsonCheck],
+    });
+    assert.isFalse(refused.ok);
+    if (refused.ok || refused.reason !== "content_check_failed") return;
+    assert.strictEqual(refused.ticketId, "B");
+    assert.deepStrictEqual(
+      refused.problems.map((problem) => problem.key),
+      ["invalid"],
+    );
+    assert.match(refused.problems[0]!.detail, /^i18n\/fr\.json is not valid JSON/);
+  }),
+);
+
+it.effect("a registry written as code may not name the same entry twice after a merge", () =>
+  Effect.gen(function* () {
+    const { dir, base, commitOn } = yield* fixture;
+    const entries = (names: ReadonlyArray<string>) =>
+      `export const migrations = {\n${names.map((name) => `  "${name}": load("${name}"),`).join("\n")}\n};\n`;
+    const start = commitOn(base, "registry", {
+      "src/migrations.ts": entries(["1_Init", "2_Items", "3_Tags", "4_Notes"]),
+    });
+    const a = commitOn(start, "A", {
+      "src/migrations.ts": entries(["1_Init", "5_Lists", "2_Items", "3_Tags", "4_Notes"]),
+    });
+    const c = commitOn(start, "C", {
+      "src/migrations.ts": entries(["1_Init", "2_Items", "3_Tags", "5_Lists", "4_Notes"]),
+    });
+    const result = yield* integrateFeature({
+      ...input(dir, start, [
+        { ticketId: "A", headSha: a },
+        { ticketId: "C", headSha: c },
+      ]),
+      contentChecks: [
+        {
+          kind: "unique_matches",
+          name: "Migration ids",
+          paths: ["src/**/migrations.ts"],
+          pattern: '^\\s*"([^"]+)":',
+        },
+      ],
+    });
+    assert.deepInclude(result, { ok: false, reason: "content_check_failed", ticketId: "C" });
+    if (result.ok || result.reason !== "content_check_failed") return;
+    assert.deepStrictEqual(
+      result.problems.map((problem) => problem.detail),
+      ['src/migrations.ts has "5_Lists" twice (lines 3 and 6).'],
+    );
   }),
 );
