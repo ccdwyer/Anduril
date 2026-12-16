@@ -256,9 +256,9 @@
                                                   },
                                                   {
                                                     "type": "StaticText",
-                                                    "label": "Tasting notes",
-                                                    "value": "Tasting notes",
-                                                    "name": "Tasting notes",
+                                                    "label": "Item notes",
+                                                    "value": "Item notes",
+                                                    "name": "Item notes",
                                                     "rawIdentifier": null,
                                                     "isVisible": "1",
                                                     "isEnabled": "1",
@@ -272,9 +272,9 @@
                                                     "children": [
                                                       {
                                                         "type": "StaticText",
-                                                        "label": "Tasting notes",
-                                                        "value": "Tasting notes",
-                                                        "name": "Tasting notes",
+                                                        "label": "Item notes",
+                                                        "value": "Item notes",
+                                                        "name": "Item notes",
                                                         "rawIdentifier": null,
                                                         "isVisible": "1",
                                                         "isEnabled": "1",
