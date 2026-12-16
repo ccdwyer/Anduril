@@ -22,7 +22,7 @@ Needs:
 
 ## What it does
 
-1. Copies [fixture/](fixture) to a temporary folder and commits it the way an app repository keeps it, with no `node_modules`, `ios/` or `android/`. It has three heads: `main`; `renamed`, where the home heading says "Bottle list" instead of "Cellar list"; and `slow-start`, which shows a blank splash for 4 seconds first.
+1. Copies [fixture/](fixture) to a temporary folder and commits it the way an app repository keeps it, with no `node_modules`, `ios/` or `android/`. It has three heads: `main`; `renamed`, where the home heading says "Renamed list" instead of "Item list"; and `slow-start`, which shows a blank splash for 4 seconds first.
 2. Creates each device: an AVD from the installed image, booted headless on a free port and checked to be that AVD; or a simulator on the newest iOS runtime, booted, with WebDriverAgent on a free port.
 3. For each scenario in [scenarios.ts](scenarios.ts), checks out its head and calls the runner, which builds the fixture at that head exactly as the factory does, installs it, opens it at the scenario's link, and judges each criterion. The presets use the verifier's Expo recipe (`--configuration` picks Release or Debug) and set `buildEnv: { EXPO_PUBLIC_FLAVOR: "verifier" }`. Scenarios at a head already built reuse that build.
 4. Prints a table of expected and actual verdicts, then the observed text of every wrong one, and removes everything it created.

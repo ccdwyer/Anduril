@@ -154,9 +154,9 @@
                                                 "children": [
                                                   {
                                                     "type": "StaticText",
-                                                    "label": "Add a bottle",
-                                                    "value": "Add a bottle",
-                                                    "name": "Add a bottle",
+                                                    "label": "Add an item",
+                                                    "value": "Add an item",
+                                                    "name": "Add an item",
                                                     "rawIdentifier": null,
                                                     "isVisible": "1",
                                                     "isEnabled": "1",
@@ -170,9 +170,9 @@
                                                     "children": [
                                                       {
                                                         "type": "StaticText",
-                                                        "label": "Add a bottle",
-                                                        "value": "Add a bottle",
-                                                        "name": "Add a bottle",
+                                                        "label": "Add an item",
+                                                        "value": "Add an item",
+                                                        "name": "Add an item",
                                                         "rawIdentifier": null,
                                                         "isVisible": "1",
                                                         "isEnabled": "1",
@@ -188,9 +188,9 @@
                                                   },
                                                   {
                                                     "type": "StaticText",
-                                                    "label": "Bottle name",
-                                                    "value": "Bottle name",
-                                                    "name": "Bottle name",
+                                                    "label": "Item name",
+                                                    "value": "Item name",
+                                                    "name": "Item name",
                                                     "rawIdentifier": null,
                                                     "isVisible": "1",
                                                     "isEnabled": "1",
@@ -204,9 +204,9 @@
                                                     "children": [
                                                       {
                                                         "type": "StaticText",
-                                                        "label": "Bottle name",
-                                                        "value": "Bottle name",
-                                                        "name": "Bottle name",
+                                                        "label": "Item name",
+                                                        "value": "Item name",
+                                                        "name": "Item name",
                                                         "rawIdentifier": null,
                                                         "isVisible": "1",
                                                         "isEnabled": "1",
@@ -462,9 +462,9 @@
                                                   },
                                                   {
                                                     "type": "Other",
-                                                    "label": "Save bottle",
+                                                    "label": "Save item",
                                                     "value": null,
-                                                    "name": "Save bottle",
+                                                    "name": "Save item",
                                                     "rawIdentifier": null,
                                                     "isVisible": "1",
                                                     "isEnabled": "1",

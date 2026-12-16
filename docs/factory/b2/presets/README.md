@@ -80,7 +80,7 @@ The verifier reads the app id from the built binary and refuses a build whose id
 How the verifier knows the app has started and which screen is in front. See [What a mobile verdict may say](../../e/platforms/mobile-verdicts.md).
 
 - `readyMarker` (`{ "texts"?: string[], "ids"?: string[] }`): The launch has finished once any of these texts, or an element with any of these accessibility ids (a React Native `testID`), is on screen. Without it, the launch has finished once the screen holds still and shows more than a splash.
-- `screens` (record of screen name to marker): Markers for the screens criteria name. `"screens": { "home": { "texts": ["Cellar list"] } }` lets `The home screen shows "…"` be judged only while "Cellar list" is on screen.
+- `screens` (record of screen name to marker): Markers for the screens criteria name. `"screens": { "home": { "texts": ["Item list"] } }` lets `The home screen shows "…"` be judged only while "Item list" is on screen.
 - `setupSteps` (`[{ "tap": { "text"?: string, "id"?: string }, "maxTries"?: 1-5 }]`): Run after launch, before any criterion: each taps its element while it is on screen, up to `maxTries` times (default 1). Use it to dismiss an update prompt, a consent banner or a "what's new" sheet.
 
 To point the app at a test backend, or to turn a prompt off, use a launch URL the app reads (`"launchUrl": "myapp://home?env=test"`) or, on iOS, `launchEnv` from the account provider.

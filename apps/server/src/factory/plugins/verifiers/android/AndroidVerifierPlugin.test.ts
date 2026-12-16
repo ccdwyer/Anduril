@@ -1104,7 +1104,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
         pixel8Screenshot,
       );
       yield* healthy.session.launch({ packageName: LIVE, launchUrl: null });
-      const shown = makeCriterion("crit:android:cellar", "android", "Home", 'Shows "Cellar list"');
+      const shown = makeCriterion("crit:android:heading", "android", "Home", 'Shows "Item list"');
       const fine = yield* healthy.session.inspect(liveInspect(shown));
       assert.deepStrictEqual(fine.logcatErrors, []);
       assert.strictEqual(fine.logcatOtherErrors?.length, 6);
@@ -1221,7 +1221,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       assert.strictEqual(broken.verdict.verdict, "fail", broken.verdict.observedSummary);
       assert.include(
         broken.verdict.observedSummary,
-        `React Native's error screen instead of its own: Render Error "Fixture render error: the cellar data is missing"`,
+        `React Native's error screen instead of its own: Render Error "Fixture render error: the item data is missing"`,
       );
       assert.notInclude(redbox.calls(), "'input' 'tap'");
       // So is the native redbox a bundle that never loaded shows.
@@ -1431,7 +1431,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
             "crit:android:home-absent",
             "android",
             "Home",
-            'Shows "Cellar list" and does not show "Behind the modal"',
+            'Shows "Item list" and does not show "Behind the modal"',
           ),
         );
         assert.strictEqual(absent.verdict, "pass", absent.observedSummary);
@@ -1466,14 +1466,14 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
 
       // A steady screen without the marker is still starting; the marker's screen ends the wait.
       const waited = yield* launched([modal, modal, modal, home], {
-        readyMarker: { texts: ["Cellar list"] },
+        readyMarker: { texts: ["Item list"] },
       });
       assert.isUndefined(waited.observation.starting);
-      assert.include(waited.observation.visibleTexts, "Cellar list");
+      assert.include(waited.observation.visibleTexts, "Item list");
       const never = yield* launched([home], { readyMarker: { ids: ["ready-marker"] } });
       assert.include(
         never.observation.starting,
-        'The app was still starting 1 s after launch: its readiness marker id ready-marker never appeared; the app showed: "Cellar list"',
+        'The app was still starting 1 s after launch: its readiness marker id ready-marker never appeared; the app showed: "Item list"',
       );
 
       // The modal's button is tapped once; then the screen under it shows.
@@ -1481,7 +1481,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
         setupSteps: [{ tap: { text: "Close modal" }, maxTries: 3 }],
       });
       assert.strictEqual(tapped.calls.match(/'input' 'tap'/g)?.length, 1, tapped.calls);
-      assert.include(tapped.observation.visibleTexts, "Cellar list");
+      assert.include(tapped.observation.visibleTexts, "Item list");
       const stubborn = yield* launched([modal], {
         setupSteps: [{ tap: { text: "Close modal" }, maxTries: 2 }],
       });
@@ -1520,7 +1520,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
             text("Sign in", 710),
           ),
         );
-      const home = screen(text("Signed in", 100), text("Cellar list", 300));
+      const home = screen(text("Signed in", 100), text("Item list", 300));
       const signIn = {
         screen: {
           usernameField: { id: "sign-in-username" },
@@ -1652,7 +1652,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
         const home = fixture("api36-home.windows.xml");
         const modal = fixture("api36-modal.windows.xml");
         const screens = {
-          home: { texts: ["Cellar list"] },
+          home: { texts: ["Item list"] },
           settings: { ids: ["settings-screen"] },
         };
 
@@ -1660,7 +1660,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
         yield* expectVerdict(
           home,
           liveFocus(),
-          'The home screen shows "Cellar list"',
+          'The home screen shows "Item list"',
           "pass",
           undefined,
           { screens },
@@ -1668,15 +1668,15 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
         yield* expectVerdict(
           home,
           liveFocus(),
-          'The settings screen shows "Cellar list"',
+          'The settings screen shows "Item list"',
           "blocked",
-          'The settings screen was not reached; the app showed: "Cellar list", "Wine number 1"',
+          'The settings screen was not reached; the app showed: "Item list", "Item number 1"',
           { screens },
         );
         yield* expectVerdict(
           modal,
           liveFocus("508cdc4"),
-          'The home screen shows "Cellar list"',
+          'The home screen shows "Item list"',
           "blocked",
           'The home screen was not reached; the app showed: "Modal content"',
           { screens },
@@ -1686,7 +1686,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
           liveFocus(),
           'Shows "Nonexistent heading"',
           "fail",
-          'expected text "Nonexistent heading" was not visible. The app showed: "Cellar list", "Wine number 1"',
+          'expected text "Nonexistent heading" was not visible. The app showed: "Item list", "Item number 1"',
         );
 
         // Issue 5: what a modal window covers is not checked, as on iOS.
@@ -1701,9 +1701,9 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
 
         // Issue 11: an interstitial in front is named, not judged as the screen under it.
         yield* expectVerdict(
-          home.replaceAll('text="Cellar list"', 'text="A new version is available"'),
+          home.replaceAll('text="Item list"', 'text="A new version is available"'),
           liveFocus(),
-          'Shows "Cellar list"',
+          'Shows "Item list"',
           "blocked",
           'The app showed an update prompt ("A new version is available"',
         );
@@ -1712,12 +1712,12 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
         // only drawing-order says it lies over the home screen and its tab bar.
         const cover = fixture("api36-cover.windows.xml");
         yield* expectVerdict(cover, liveFocus(), 'Shows "Update required"', "pass");
-        for (const covered of ['Shows "Cellar list"', 'Shows "home"'])
+        for (const covered of ['Shows "Item list"', 'Shows "home"'])
           yield* expectVerdict(cover, liveFocus(), covered, "blocked");
         yield* expectVerdict(
           cover,
           liveFocus(),
-          'The home screen shows "Cellar list"',
+          'The home screen shows "Item list"',
           "blocked",
           'The app showed an update prompt ("Update required"',
           { screens },
@@ -1727,7 +1727,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
         yield* expectVerdict(
           fixture("api36-anr.windows.xml"),
           fixture("api36-dumpsys-window-anr.txt"),
-          'Shows "Cellar list"',
+          'Shows "Item list"',
           "fail",
           'the system showed "Application Not Responding: dev.anduril.livefixture" in front of the app',
         );
@@ -1738,7 +1738,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
             .replace(/ text="[^"]+"/g, ' text=""')
             .replace(/ content-desc="[^"]+"/g, ' content-desc=""'),
           liveFocus(),
-          'Shows "Cellar list"',
+          'Shows "Item list"',
           "blocked",
           "The app was still starting",
         );
@@ -1985,7 +1985,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
           preset: {
             ...ANDROID_PRESET,
             launchUrl: undefined,
-            screens: { home: { texts: ["Cellar list"] } },
+            screens: { home: { texts: ["Item list"] } },
             ...preset,
           } as AndroidVerifierPresetConfig,
           secrets,
@@ -2028,7 +2028,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
         bound,
         dump(
           text("Signed in", 100),
-          text("Cellar list", 200),
+          text("Item list", 200),
           text(`Hello ${account.username}`, 300),
           text(account.password, 400, 'password="true"'),
         ),
@@ -2047,7 +2047,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       assert.include(refused.observation?.observed, "Wrong username or password");
       assert.notInclude(refused.stored, account.username);
 
-      const wall = yield* verifyWith({}, {}, signInDump, 'The home screen shows "Cellar list"');
+      const wall = yield* verifyWith({}, {}, signInDump, 'The home screen shows "Item list"');
       assert.strictEqual(wall.observation?.verdict, "blocked");
       assert.include(wall.observation?.observed, "A sign-in screen is in the way");
 
@@ -2061,7 +2061,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
           },
         },
         Object.fromEntries([["SESSION_TOKEN", token]]),
-        dump(text("Signed in", 100), text("Cellar list", 200)),
+        dump(text("Signed in", 100), text("Item list", 200)),
         'The home screen shows "Signed in"',
       );
       assert.strictEqual(session.observation?.verdict, "pass");
