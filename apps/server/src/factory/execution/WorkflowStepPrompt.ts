@@ -28,7 +28,6 @@ export const renderWorkflowStepPrompt = Effect.fn("Factory.renderWorkflowStepPro
   requestId: string,
   intentRevision: number,
   resolver?: PromptTemplateResolverPort["Service"],
-  approvedLessons: ReadonlyArray<string> = [],
 ) {
   const { node, input, outputs, definition, pinnedTemplateVersion } = context;
   for (const key of ["providerFamily", "model", "prompt"]) {
@@ -131,11 +130,6 @@ export const renderWorkflowStepPrompt = Effect.fn("Factory.renderWorkflowStepPro
   } else if (instructions) {
     sections.push(instructions);
   }
-  const lessons =
-    node.role === "builder" || node.role === undefined
-      ? renderBuilderLessonsSection(approvedLessons)
-      : undefined;
-  if (lessons) sections.push(lessons);
   sections.push(stepContext);
   return sections.join("\n\n");
 });
@@ -148,6 +142,7 @@ export interface BuilderReference {
   readonly repair?: { readonly round: number; readonly limit: number } | undefined;
   readonly repoInstructions?: string | undefined;
   readonly decisions?: DecisionRetrievalResult | undefined;
+  readonly lessons?: ReadonlyArray<string> | undefined;
 }
 
 export const DECISION_SECTION_MAX_CHARS = 8 * 1024;
@@ -234,12 +229,18 @@ const renderDecisions = (result: DecisionRetrievalResult | undefined) => {
   return [header, ...kept, ...(shown < total ? [omittedNote(total - shown)] : [])].join("\n");
 };
 
+const renderLessons = (lessons: ReadonlyArray<string> | undefined) => {
+  const section = lessons === undefined ? undefined : renderBuilderLessonsSection(lessons);
+  return section === undefined ? undefined : `## Lessons from earlier runs (reference)\n${section}`;
+};
+
 /** The reference sections for a builder turn, or undefined when there is nothing to add. */
 export const renderBuilderReference = (reference: BuilderReference): string | undefined => {
   const sections = [
     renderRepairRound(reference.repair),
     renderRepoInstructions(reference.repoInstructions),
     renderDecisions(reference.decisions),
+    renderLessons(reference.lessons),
   ].filter((section) => section !== undefined);
   return sections.length > 0 ? sections.join("\n\n") : undefined;
 };
