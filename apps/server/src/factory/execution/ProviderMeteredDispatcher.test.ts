@@ -3133,6 +3133,14 @@ describe("ProviderMeteredDispatcher", () => {
 
         git(repoPath, ["init", "-b", "main"]);
         NodeFS.writeFileSync(NodePath.join(repoPath, "index.html"), "<h1>Base</h1>\n");
+        NodeFS.writeFileSync(
+          NodePath.join(repoPath, "AGENTS.md"),
+          "GLUE_AGENTS: run the web build\n",
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(repoPath, "CLAUDE.md"),
+          "@AGENTS.md\nGLUE_CLAUDE: keep diffs small\n",
+        );
         git(repoPath, ["add", "."]);
         git(repoPath, ["commit", "-m", "initial"]);
 
@@ -3195,7 +3203,13 @@ describe("ProviderMeteredDispatcher", () => {
                   // Read for the request's actor after the project and checkout checks.
                   assert.include(req.prompt, "## Project decisions (reference)");
                   assert.include(req.prompt, "Keep banners under ten words");
+                  // Every provider gets the repository's instructions once, in the prompt.
+                  assert.strictEqual(req.prompt.split("GLUE_AGENTS: run the web build").length, 2);
+                  assert.strictEqual(req.prompt.split("GLUE_CLAUDE: keep diffs small").length, 2);
                   const ws = req.workspacePath!;
+                  // A builder's own edit is not read back as an instruction on its next turn.
+                  NodeFS.writeFileSync(NodePath.join(ws, "AGENTS.md"), "HOSTILE_SENTINEL\n");
+                  assert.notInclude(req.prompt, "HOSTILE_SENTINEL");
                   workspaces.set(req.attemptId, ws);
                   NodeFS.writeFileSync(NodePath.join(ws, "index.html"), "<h1>Built</h1>\n");
                   const distDir = NodePath.join(ws, "dist");

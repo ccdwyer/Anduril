@@ -1618,7 +1618,7 @@ describe("ClaudeAdapter factory builder containment", () => {
       mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1:1/mcp" } },
       promptSuggestions: true,
       disallowedTools: ["NotebookEdit"],
-      ...(builder ? { builder: true, builderRepoInstructions: "REPO_RULES_SENTINEL" } : {}),
+      ...(builder ? { builder: true } : {}),
     });
   const SELF_WAKING_TOOLS = [
     "Monitor",
@@ -1670,9 +1670,8 @@ describe("ClaudeAdapter factory builder containment", () => {
     assert.isFalse(options.promptSuggestions);
     const append = appendOf(options);
     assert.notInclude(append, "t3_background_wait");
-    // No worktree settings load; T3 passes the repo's instructions itself.
+    // No worktree settings load; Factory's step prompt carries the repo's instructions.
     assert.deepStrictEqual(options.settingSources, []);
-    assert.include(append, "REPO_RULES_SENTINEL");
   });
 
   it("leaves an ordinary thread its background tools, subagents and prompt suggestions", () => {
