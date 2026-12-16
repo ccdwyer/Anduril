@@ -2592,3 +2592,72 @@ it.live("credits a pin on the reviewed heading and refuses one on empty page", (
     }
   }),
 );
+
+it.live("records a failed page's HTTP details without credentials or unlisted headers", () => {
+  const token = "fake-preview-token-0123456789";
+  const server = NodeHttp.createServer((_req, res) => {
+    res.writeHead(503, {
+      "Content-Type": "text/html",
+      "Set-Cookie": `sid=${token}`,
+      "X-Request-Id": "req-7",
+      "X-Tenant": "demo-tenant",
+    });
+    res.end("<main>Down for maintenance</main>");
+  });
+  return Effect.gen(function* () {
+    const port = yield* Effect.promise(
+      () =>
+        new Promise<number>((resolve) =>
+          server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port)),
+        ),
+    );
+    const testLayer = WebVerifierPlugin.layer.pipe(
+      Layer.provideMerge(makeFakeB2Layer().layer),
+      Layer.provideMerge(layerHttpDomWebBrowserDriver),
+      Layer.provideMerge(layerFakeWebAccountProvider()),
+      Layer.provideMerge(
+        WebVerifierPlugin.layerFakeWebTargetInspector(() => ({
+          headRevision: HEAD_REV,
+          buildId: BUILD_ID,
+        })),
+      ),
+    );
+    const output = yield* Effect.gen(function* () {
+      const verdictPort = yield* VerdictPort;
+      const plugin = yield* WebVerifierPlugin.WebVerifierPlugin;
+      const criterion = makeWebCriterion("crit:web:http", "Home", "Page displays 'Welcome'");
+      yield* verdictPort.freezeCriteria({
+        requestId: REQUEST_ID,
+        intentRevision: INTENT_REV,
+        criteria: [criterion],
+      });
+      return yield* plugin.verify({
+        requestId: REQUEST_ID,
+        runId: RUN_ID,
+        stepId: STEP_ID,
+        attemptId: ATTEMPT_ID,
+        projectId: PROJECT_ID,
+        intentRevision: INTENT_REV,
+        headRevision: HEAD_REV,
+        buildId: BUILD_ID,
+        repoPath: TrimmedNonEmptyString.make("/workspace/vite-fixture"),
+        viewers: [OWNER],
+        criteria: [criterion],
+        preset: {
+          ...PUBLIC_VITE_PRESET,
+          targetUrl: `http://127.0.0.1:${port}/home?preview_token=${token}&tenant=demo-tenant`,
+          httpDiagnostics: { sensitiveQueryParams: ["tenant"], allowHeaders: ["set-cookie"] },
+        },
+      });
+    }).pipe(Effect.provide(testLayer));
+    const observed = output.observations[0]!.observed;
+    const url = `http://127.0.0.1:${port}/home?preview_token=REDACTED&tenant=REDACTED`;
+    assert.include(
+      observed,
+      `network errors: HTTP 503 ${url} (content-type: text/html; set-cookie: REDACTED; x-request-id: req-7)`,
+    );
+    assert.include(observed, `Observed failure at ${url}:`);
+    assert.notInclude(JSON.stringify(output), token);
+    assert.notInclude(JSON.stringify(output), "demo-tenant");
+  }).pipe(Effect.ensuring(Effect.sync(() => server.close())));
+});

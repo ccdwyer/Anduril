@@ -123,6 +123,7 @@ import {
   type WebMarkDisposition,
   type WebMarkEvaluator,
 } from "./web/WebVerifierPlugin.ts";
+import { DROPPED_URL, redactUrl } from "../../evidence/HttpDiagnostics.ts";
 
 export type VerifierPluginId =
   | typeof WEB_VERIFIER_PLUGIN_NAME
@@ -1327,7 +1328,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
     if (preset.privateRegistry) {
       if (!registryToken)
         return refuse(
-          `The build did not run: the preset reads packages from ${preset.privateRegistry.url}, but no ${REGISTRY_TOKEN_SECRET} secret is bound to the verifier. Bind the registry token as ${REGISTRY_TOKEN_SECRET} in the verifier's settings.`,
+          `The build did not run: the preset reads packages from ${redactUrl(preset.privateRegistry.url) ?? DROPPED_URL}, but no ${REGISTRY_TOKEN_SECRET} secret is bound to the verifier. Bind the registry token as ${REGISTRY_TOKEN_SECRET} in the verifier's settings.`,
           "registry_auth",
         );
       const npmrc = privateRegistryNpmrc(
@@ -1337,7 +1338,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
       );
       if (!npmrc)
         return refuse(
-          `The build did not run: the private registry ${preset.privateRegistry.url} is not an https URL. Plain http is allowed only for a registry on this machine, because anyone on the network path could read the token.`,
+          `The build did not run: the private registry ${redactUrl(preset.privateRegistry.url) ?? DROPPED_URL} is not an https URL. Plain http is allowed only for a registry on this machine, because anyone on the network path could read the token.`,
           "registry_auth",
         );
       registryConfig = npmrc;

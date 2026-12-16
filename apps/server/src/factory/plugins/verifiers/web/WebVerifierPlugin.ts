@@ -51,6 +51,12 @@ import {
   WEB_VERIFIER_PLUGIN_NAME,
   WEB_VERIFIER_PLUGIN_VERSION,
 } from "./manifest.ts";
+import {
+  httpRedactionPolicy,
+  type HttpRedactionPolicy,
+  redactUrl,
+  redactUrlsInText,
+} from "../../../evidence/HttpDiagnostics.ts";
 import { WebAccountProvider, type WebAccountProviderError } from "./WebAccountProvider.ts";
 import { WebBrowserDriver, type WebBrowserPageObservation } from "./WebBrowserDriver.ts";
 
@@ -125,6 +131,17 @@ export type WebMarkEvaluator = (
   observation: WebBrowserPageObservation,
   criterion: CriterionSpec,
 ) => ReadonlyArray<WebMarkDisposition>;
+
+// Every driver's page URL and error lines pass through redaction before they become evidence.
+const redactObservedHttp = (
+  observation: WebBrowserPageObservation,
+  redaction: HttpRedactionPolicy,
+): WebBrowserPageObservation => ({
+  ...observation,
+  url: redactUrl(observation.url, redaction) ?? "",
+  consoleErrors: observation.consoleErrors.map((line) => redactUrlsInText(line, redaction)),
+  networkErrors: observation.networkErrors.map((line) => redactUrlsInText(line, redaction)),
+});
 
 const ConsoleArtifactPayload = Schema.Struct({
   url: Schema.String,
@@ -880,6 +897,7 @@ const make = Effect.gen(function* () {
       });
     }
     const preset = input.preset;
+    const redaction = httpRedactionPolicy(preset.httpDiagnostics);
     const webCriteria = input.criteria.filter((criterion) => criterion.platform === "web");
     const recordedAtMs = yield* Clock.currentTimeMillis;
     if (!validReviewTargets(input.marks, webCriteria)) {
@@ -933,7 +951,10 @@ const make = Effect.gen(function* () {
         input,
         webCriteria,
         "driver_unavailable",
-        `Account provider preparation failed: ${accountExit.failure.message}`,
+        redactUrlsInText(
+          `Account provider preparation failed: ${accountExit.failure.message}`,
+          redaction,
+        ),
         recordedAtMs,
       );
     }
@@ -980,6 +1001,7 @@ const make = Effect.gen(function* () {
             headless: preset.headless ?? true,
             targetUrl: effectiveTargetUrl,
             timeoutMs: preset.timeoutMs ?? 30_000,
+            httpRedaction: redaction,
             ...(preset.actionResultTimeoutMs !== undefined
               ? { resultTimeoutMs: preset.actionResultTimeoutMs }
               : {}),
@@ -990,7 +1012,10 @@ const make = Effect.gen(function* () {
             input,
             webCriteria,
             "driver_unavailable",
-            `Browser driver failed to open ${effectiveTargetUrl}: ${sessionExit.failure.message}`,
+            redactUrlsInText(
+              `Browser driver failed to open ${effectiveTargetUrl}: ${sessionExit.failure.message}`,
+              redaction,
+            ),
             recordedAtMs,
           );
         }
@@ -1025,7 +1050,10 @@ const make = Effect.gen(function* () {
             );
 
             if (inspectExit._tag === "Failure") {
-              const observed = `Browser inspection failed for ${effectiveTargetUrl}: ${inspectExit.failure.message}`;
+              const observed = redactUrlsInText(
+                `Browser inspection failed for ${effectiveTargetUrl}: ${inspectExit.failure.message}`,
+                redaction,
+              );
               for (const mark of applicableMarks) {
                 if (!resolvedMarksById.has(mark.markId)) {
                   resolvedMarksById.set(mark.markId, {
@@ -1069,7 +1097,7 @@ const make = Effect.gen(function* () {
               continue;
             }
 
-            const pageObs = inspectExit.success;
+            const pageObs = redactObservedHttp(inspectExit.success, redaction);
             const observedUrl = URL.parse(pageObs.url);
             let evaluation: WebCriterionEvaluationResult;
             if (

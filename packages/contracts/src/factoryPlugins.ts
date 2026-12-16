@@ -155,6 +155,16 @@ export const IntegrationContentCheck = Schema.Union([
 ]);
 export type IntegrationContentCheck = typeof IntegrationContentCheck.Type;
 
+/**
+ * Adds to the built-in redaction of HTTP details a web verifier keeps as evidence: response headers
+ * it may record, and query parameters whose values are always masked. Defaults stay in force.
+ */
+export const HttpDiagnosticsConfig = Schema.Struct({
+  allowHeaders: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  sensitiveQueryParams: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+});
+export type HttpDiagnosticsConfig = typeof HttpDiagnosticsConfig.Type;
+
 // Applies to features, not to one platform: every preset of a project may add checks.
 const integrationFields = {
   mergeChecks: Schema.optional(Schema.Array(IntegrationContentCheck)),
@@ -188,6 +198,7 @@ export const WebVerifierPresetConfig = Schema.Struct({
   actionResultTimeoutMs: Schema.optional(PositiveInt),
   /** Relative build output directory; the runner's default applies when omitted. */
   buildOutputDir: Schema.optional(TrimmedNonEmptyString),
+  httpDiagnostics: Schema.optional(HttpDiagnosticsConfig),
 });
 export type WebVerifierPresetConfig = typeof WebVerifierPresetConfig.Type;
 
