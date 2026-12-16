@@ -46,21 +46,30 @@
   "1d2cdba7f33a334f": "WSL backend couldn't start",
   "0a6afb675dd566d4": "Falling back to the Windows backend so Anduril can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
   "41df1db2d3b99a67": "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `--base-dir` with the service's Anduril home to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server.",
-  "dad8a11629352947": [
+  "18d0521fea737025": [
+    "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `",
+    ["flag"],
+    "` to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server."
+  ],
+  "0519fc6beca9a401": [
     "The Anduril background service is using this Anduril home (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Stop it with `anduril service uninstall`, passing `--base-dir` with this Anduril home, and reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server."
+    "). Stop it with `",
+    ["command"],
+    "` and reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server."
   ],
-  "abdd04627dc31dfd": [
+  "6937d942660feb04": [
     "The Anduril background service is using this Anduril home (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Stop it with `anduril service uninstall`, passing `--base-dir` with this Anduril home, and reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server."
+    "). Stop it with `",
+    ["command"],
+    "` and reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server."
   ],
   "0bd0541cfe2b7e31": [
     "Another Anduril server (for example `anduril serve`, or one started over SSH) is using this Anduril home (PID ",

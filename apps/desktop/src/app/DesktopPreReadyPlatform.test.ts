@@ -119,6 +119,7 @@ describe("DesktopPreReadyPlatform", () => {
               DesktopConfig.layerTest({
                 XDG_DATA_HOME: "/xdg",
                 APPIMAGE: "/Applications/current.AppImage",
+                T3CODE_HOME: " /home/alice/.t3-desktop ",
               }),
             ),
           ),
@@ -127,6 +128,7 @@ describe("DesktopPreReadyPlatform", () => {
         assert.equal(identity.desktopName, "dev.anduril.app.desktop");
         assert.include(identity.desktopEntry ?? "", "Exec=/xdg/dev.anduril.app/open-url %U");
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
+        assert.include(identity.handler ?? "", "T3CODE_HOME='/home/alice/.t3-desktop'");
         assert.include(identity.desktopEntry ?? "", "Name=Anduril (Beta)");
         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/anduril;");
         assert.include(identity.desktopEntry ?? "", "Icon=/xdg/icons/dev.anduril.app.desktop.png");

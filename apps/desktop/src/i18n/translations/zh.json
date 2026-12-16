@@ -42,21 +42,30 @@
   "1d2cdba7f33a334f": "WSL 后端无法启动",
   "0a6afb675dd566d4": "正在回退到 Windows 后端，以便打开 Anduril。修复 WSL 发行版后，请在“设置 > 共享与访问”中重新启用 WSL 后端。",
   "41df1db2d3b99a67": "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `--base-dir` with the service's Anduril home to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server.",
-  "dad8a11629352947": [
+  "18d0521fea737025": [
+    "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `",
+    ["flag"],
+    "` to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server."
+  ],
+  "0519fc6beca9a401": [
     "Anduril 后台服务正在使用此 T3 主目录（PID ",
     ["pid"],
     "，端口 ",
     ["port"],
     "，版本 ",
     ["version"],
-    "）。请使用 `anduril service uninstall` 停止它，并通过 `--base-dir` 传入此 T3 主目录，然后重新打开 Anduril。你也可以设置单独的 ANDURIL_HOME 并与正在运行的服务器配对。"
+    "）。请使用 `",
+    ["command"],
+    "` 停止它，然后重新打开 Anduril。你也可以设置单独的 ANDURIL_HOME 并与正在运行的服务器配对。"
   ],
-  "abdd04627dc31dfd": [
+  "6937d942660feb04": [
     "Anduril 后台服务正在使用此 T3 主目录（PID ",
     ["pid"],
     "，端口 ",
     ["port"],
-    "）。请使用 `anduril service uninstall` 停止它，并通过 `--base-dir` 传入此 T3 主目录，然后重新打开 Anduril。你也可以设置单独的 ANDURIL_HOME 并与正在运行的服务器配对。"
+    "）。请使用 `",
+    ["command"],
+    "` 停止它，然后重新打开 Anduril。你也可以设置单独的 ANDURIL_HOME 并与正在运行的服务器配对。"
   ],
   "0bd0541cfe2b7e31": [
     "另一个 Anduril 服务器（例如 `anduril serve`，或通过 SSH 启动的服务器）正在使用此 T3 主目录（PID ",
