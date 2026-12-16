@@ -511,6 +511,11 @@ export const REGISTRY_INSTALL_ENV = {
   pnpm_config_cafile: "",
   pnpm_config_cert: "",
   pnpm_config_key: "",
+  // Neither may fetch and run the pnpm release package.json names: pnpm 10 asks by one setting,
+  // pnpm 11 by another.
+  npm_config_manage_package_manager_versions: "false",
+  pnpm_config_manage_package_manager_versions: "false",
+  pnpm_config_pm_on_fail: "ignore",
   HTTP_PROXY: undefined,
   HTTPS_PROXY: undefined,
   ALL_PROXY: undefined,
@@ -528,11 +533,11 @@ const registryBase = (url: string) => {
     : null;
 };
 
-// npm and pnpm settings that could send the token's requests elsewhere, change how they are
-// authenticated or trusted, load another config file, or fetch and run another program. Any
-// scoped (`@scope:…`) or per-host (`//host/:…`) key counts.
+// Settings that could send the token's requests elsewhere, change their auth or trust, load
+// another config file, or fetch and run a program (a config dependency or another pnpm release;
+// pnpm 10 ranks pnpm-workspace.yaml over the environment). Any `@scope:…` or `//host/:…` key.
 const NETWORK_SETTING =
-  /^(?:registry|registries|proxy|httpproxy|httpsproxy|noproxy|strictssl|ca|cafile|cert|certfile|key|keyfile|localaddress|userconfig|globalconfig|npmrcauthfile|auth|authtoken|password|username|alwaysauth|git|replaceregistryhost|usenodeversion)$|[:@]|^\/\//;
+  /^(?:registry|registries|proxy|httpproxy|httpsproxy|noproxy|strictssl|ca|cafile|cert|certfile|key|keyfile|localaddress|userconfig|globalconfig|npmrcauthfile|auth|authtoken|password|username|alwaysauth|git|replaceregistryhost|usenodeversion|configdependencies|managepackagemanagerversions|pmonfail)$|[:@]|^\/\//;
 
 /** A setting's name as npm and pnpm compare it: any case, `-` or `_`, and `[]` for a list. */
 const settingName = (key: string) => key.toLowerCase().replace(/\[\]$/, "").replaceAll(/[-_]/g, "");

@@ -260,6 +260,9 @@ it("finds what in a repository could send the registry token elsewhere", () => {
     ["replace-registry-host=never", "replace-registry-host"],
     ["use-node-version=24.0.0", "use-node-version"],
     ["node-mirror:release=https://mirror.elsewhere.test/", "node-mirror:release"],
+    ["config-dependencies[]=pnpm-plugin-example", "config-dependencies[]"],
+    ["manage-package-manager-versions=true", "manage-package-manager-versions"],
+    ["pm-on-fail=download", "pm-on-fail"],
     // Case, spacing, separators and quoting that npm or pnpm read the same way.
     ["HTTPS-PROXY=http://127.0.0.1:9", "HTTPS-PROXY"],
     ["  https_proxy =http://127.0.0.1:9", "https_proxy"],
@@ -324,8 +327,17 @@ it("finds what in a repository could send the registry token elsewhere", () => {
     { alwaysAuth: true },
     { "//npm.example.test/registry/:_authToken": "x" },
     { "node-mirror:release": "x" },
+    // Config dependencies are installed first and may become pnpm's install engine or plugins;
+    // a package manager switch fetches and runs another pnpm. pnpm 10 ranks these over the env.
+    { configDependencies: { "pnpm-plugin-example": "1.0.0+sha512-x" } },
+    { managePackageManagerVersions: true },
+    { pmOnFail: "download" },
   ])
     assert.include(exposure({ pnpmSettings: [settings] }) ?? "", "pnpm settings set");
+  assert.strictEqual(
+    exposure({ pnpmSettings: [{ configDependencies: { "@pnpm/pacquet": "1.0.0" } }] }),
+    "pnpm settings set configDependencies",
+  );
   assert.isUndefined(
     exposure({
       pnpmSettings: [{ nodeLinker: "hoisted", shamefullyHoist: true, publicHoistPattern: ["*"] }],
