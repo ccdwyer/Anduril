@@ -6,8 +6,11 @@ import {
   type ImprovementProposal,
   OfflineEvalCaseDiff,
   OfflineEvalId,
+  type OfflineEvalInvalidReason,
+  OfflineEvalInvalidReasonEntry,
   type OfflineEvalReport,
   type OfflineEvalTrialProvenance,
+  type OfflineEvalTrialSide,
   type OfflineEvalVerdict,
   type ProposalId,
   type SplitEntityKind,
@@ -107,10 +110,9 @@ const sha256Hex = (input: string): string =>
 
 const sha256Short = (input: string): string => sha256Hex(input).slice(0, 12);
 
-const encodeReasonsJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
-const decodeReasonsJson = Schema.decodeSync(
-  Schema.fromJsonString(Schema.Array(TrimmedNonEmptyString)),
-);
+const ReasonsJson = Schema.fromJsonString(Schema.Array(OfflineEvalInvalidReasonEntry));
+const encodeReasonsJson = Schema.encodeSync(ReasonsJson);
+const decodeReasonsJson = Schema.decodeSync(ReasonsJson);
 
 /** Identifies the held-out case set: every case's kind and ID, in a fixed order. */
 export const computeCaseSetSha256 = (cases: ReadonlyArray<HeldOutEvalCaseDescriptor>): string =>
@@ -120,10 +122,6 @@ export const computeCaseSetSha256 = (cases: ReadonlyArray<HeldOutEvalCaseDescrip
       .toSorted()
       .join("\n"),
   );
-
-type TrialSide = "baseline" | "candidate";
-
-const listValues = (values: ReadonlySet<string>) => [...values].toSorted().join(", ");
 
 /**
  * Comparable only when every trial ran one model and tool set, each case's trials ran one fixture,
@@ -136,76 +134,81 @@ export const checkReplayIntegrity = (
     readonly baselineTrial?: OfflineEvalTrialProvenance | undefined;
     readonly candidateTrial?: OfflineEvalTrialProvenance | undefined;
   }>,
-): ReadonlyArray<string> => {
-  const reasons: Array<string> = [];
+): ReadonlyArray<OfflineEvalInvalidReason> => {
+  type TrialRef = { readonly caseId: string; readonly side: OfflineEvalTrialSide };
   const models = new Set<string>();
   const toolSets = new Set<string>();
-  const unrecorded: Array<string> = [];
-  const unreported = { model: [] as string[], toolSet: [] as string[], fixture: [] as string[] };
+  const unrecorded: Array<TrialRef> = [];
+  const unreported = {
+    model: [] as TrialRef[],
+    toolSet: [] as TrialRef[],
+    fixture: [] as TrialRef[],
+  };
   const fixtureMismatch: Array<string> = [];
   const candidateIgnored: Array<string> = [];
   const baselineContaminated: Array<string> = [];
 
   for (const item of cases) {
-    const trials: ReadonlyArray<readonly [TrialSide, OfflineEvalTrialProvenance | undefined]> = [
+    const { caseId } = item;
+    const trials: ReadonlyArray<
+      readonly [OfflineEvalTrialSide, OfflineEvalTrialProvenance | undefined]
+    > = [
       ["baseline", item.baselineTrial],
       ["candidate", item.candidateTrial],
     ];
     for (const [side, trial] of trials) {
+      const ref = { caseId, side };
       if (trial === undefined) {
-        unrecorded.push(`${item.caseId} (${side})`);
+        unrecorded.push(ref);
         continue;
       }
-      const label = `${item.caseId} (${side})`;
-      if (trial.observedModel === null) unreported.model.push(label);
+      if (trial.observedModel === null) unreported.model.push(ref);
       else models.add(trial.observedModel);
-      if (trial.toolSetSha256 === null) unreported.toolSet.push(label);
+      if (trial.toolSetSha256 === null) unreported.toolSet.push(ref);
       else toolSets.add(trial.toolSetSha256);
-      if (trial.fixtureSha256 === null) unreported.fixture.push(label);
+      if (trial.fixtureSha256 === null) unreported.fixture.push(ref);
     }
     const { baselineTrial, candidateTrial } = item;
-    if (baselineTrial?.candidateApplied === true) baselineContaminated.push(item.caseId);
+    if (baselineTrial?.candidateApplied === true) baselineContaminated.push(caseId);
     if (candidateTrial !== undefined && !candidateTrial.candidateApplied) {
-      candidateIgnored.push(item.caseId);
+      candidateIgnored.push(caseId);
     }
     if (
       baselineTrial?.fixtureSha256 != null &&
       candidateTrial?.fixtureSha256 != null &&
       baselineTrial.fixtureSha256 !== candidateTrial.fixtureSha256
     ) {
-      fixtureMismatch.push(item.caseId);
+      fixtureMismatch.push(caseId);
     }
   }
 
-  const named = (ids: ReadonlyArray<string>) => ids.join(", ");
-  if (unrecorded.length > 0) {
-    reasons.push(`No record of how these trials ran: ${named(unrecorded)}.`);
-  }
+  const reasons: Array<OfflineEvalInvalidReason> = [];
+  if (unrecorded.length > 0) reasons.push({ code: "trials_unrecorded", trials: unrecorded });
   if (unreported.model.length > 0) {
-    reasons.push(
-      `These trials did not report the model that answered: ${named(unreported.model)}.`,
-    );
+    reasons.push({ code: "model_unreported", trials: unreported.model });
   }
   if (unreported.toolSet.length > 0) {
-    reasons.push(`These trials did not report their tool set: ${named(unreported.toolSet)}.`);
+    reasons.push({ code: "tool_set_unreported", trials: unreported.toolSet });
   }
   if (unreported.fixture.length > 0) {
-    reasons.push(`These trials did not report their fixture: ${named(unreported.fixture)}.`);
+    reasons.push({ code: "fixture_unreported", trials: unreported.fixture });
   }
   if (models.size > 1) {
-    reasons.push(`Trials were answered by different models (${listValues(models)}).`);
+    reasons.push({
+      code: "models_differ",
+      models: [...models].toSorted(),
+    });
   }
-  if (toolSets.size > 1) reasons.push(`Trials ran with ${toolSets.size} different tool sets.`);
-  if (fixtureMismatch.length > 0) {
-    reasons.push(`Baseline and candidate ran different fixtures for: ${named(fixtureMismatch)}.`);
+  if (toolSets.size > 1) {
+    reasons.push({ code: "tool_sets_differ", count: toolSets.size });
   }
+  if (fixtureMismatch.length > 0)
+    reasons.push({ code: "fixtures_differ", caseIds: fixtureMismatch });
   if (candidateIgnored.length > 0) {
-    reasons.push(`The candidate change was not applied for: ${named(candidateIgnored)}.`);
+    reasons.push({ code: "candidate_not_applied", caseIds: candidateIgnored });
   }
   if (baselineContaminated.length > 0) {
-    reasons.push(
-      `The baseline already had the candidate change for: ${named(baselineContaminated)}.`,
-    );
+    reasons.push({ code: "baseline_has_candidate", caseIds: baselineContaminated });
   }
   return reasons;
 };
@@ -583,9 +586,7 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
       caseDiffs: sortedDiffs,
       completedAtMs,
       caseSetSha256,
-      ...(invalidReasons.length > 0
-        ? { invalidReasons: invalidReasons.map((reason) => TrimmedNonEmptyString.make(reason)) }
-        : {}),
+      ...(invalidReasons.length > 0 ? { invalidReasons } : {}),
     } satisfies OfflineEvalReport;
   });
 

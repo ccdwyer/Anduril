@@ -22672,6 +22672,25 @@
   "c3117ef9971dd962": "Granskning av specifikation",
   "bc130c9c62fe1591": "Reviderad specifikation",
   "5fe8dd05109d4a10": "Redo att bygga",
+  "990a04f9567ff29f": [["caseId"], " (baslinje)"],
+  "73ab00b8fb3320a4": [["caseId"], " (kandidat)"],
+  "ca8a26e1e4aca4b0": ["Det finns ingen uppgift om hur dessa körningar gick: ", ["trials"], "."],
+  "8477d767c0eaf4f1": [
+    "Dessa körningar rapporterade inte vilken modell som svarade: ",
+    ["trials"],
+    "."
+  ],
+  "b63edd9e8da9f775": [
+    "Dessa körningar rapporterade inte sin verktygsuppsättning: ",
+    ["trials"],
+    "."
+  ],
+  "09fe397e2c2c784f": ["Dessa körningar rapporterade inte sin fixture: ", ["trials"], "."],
+  "6f25e4fe197d6415": ["Baslinje och kandidat körde olika fixtures för: ", ["cases"], "."],
+  "2c6ec3ec4d07bf21": ["Kandidatändringen tillämpades inte för: ", ["cases"], "."],
+  "674b2b2b9c997721": ["Baslinjen hade redan kandidatändringen för: ", ["cases"], "."],
+  "e372bf6030b40ee9": ["Körningarna besvarades av olika modeller (", ["models"], ")."],
+  "fe67ff9e3cd8f6ea": ["Körningarna använde olika verktygsuppsättningar: ", ["count"], "."],
   "0e88dac7ddf70b5d": "Godkänd",
   "2bd712892ce97265": "Underkänd: fler falska godkännanden",
   "6b9714e3eebd8eb6": "Underkänd: regression",

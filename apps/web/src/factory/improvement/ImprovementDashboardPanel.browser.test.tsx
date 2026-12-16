@@ -282,6 +282,46 @@ describe("ImprovementDashboardPanel (F-4..F-10)", () => {
     expect(screen.getByText("run-4").query()).toBeNull();
   });
 
+  it("translates invalid-comparison reason codes and shows stored sentences unchanged", async () => {
+    const invalidEval: OfflineEvalReport = {
+      ...PASS_EVAL,
+      verdict: "invalid",
+      invalidReasons: [
+        { code: "models_differ", models: ["model-a", "model-b"] },
+        { code: "trials_unrecorded", trials: [{ caseId: "case-1", side: "candidate" }] },
+        "An older report kept this sentence.",
+      ],
+    };
+    const props = {
+      projectId: PROJECT_MAIN,
+      clusters: CLUSTERS,
+      proposal: PROPOSAL,
+      evalReport: invalidEval,
+    };
+
+    await using screen = await render(<ImprovementDashboardPanel {...props} />);
+    const reasons = screen.getByTestId("improvement-eval-invalid-reasons");
+    await expect
+      .element(reasons)
+      .toMatchTextContent("Trials were answered by different models (model-a, model-b).");
+    await expect
+      .element(reasons)
+      .toMatchTextContent("No record of how these trials ran: case-1 (candidate).");
+    await expect.element(reasons).toMatchTextContent("An older report kept this sentence.");
+
+    await using german = await render(<ImprovementDashboardPanel {...props} />, { locale: "de" });
+    const germanReasons = german.getByTestId("improvement-eval-invalid-reasons");
+    await expect
+      .element(germanReasons)
+      .toMatchTextContent(
+        "Die Versuche wurden von unterschiedlichen Modellen beantwortet (model-a, model-b).",
+      );
+    await expect
+      .element(germanReasons)
+      .toMatchTextContent("Kein Nachweis, wie diese Versuche liefen: case-1 (Kandidat).");
+    await expect.element(germanReasons).toMatchTextContent("An older report kept this sentence.");
+  });
+
   it("blocks owner approval and displays advisory-only warning for inconclusive and fail_false_pass_increase verdicts", async () => {
     const falsePassEval: OfflineEvalReport = {
       ...PASS_EVAL,
