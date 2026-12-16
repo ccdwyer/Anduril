@@ -45,8 +45,8 @@ const usableTargets = Effect.fn("OperatorAlerts.usableTargets")(function* (proje
 
 /**
  * Records the alert and queues it on the workflow notification queue, which tracks delivery.
- * A blocked verification that repeats the same reason for the same candidate is sent once more,
- * marked repeated, and then only recorded. Nothing here starts a rerun.
+ * A blocked verification that repeats the same reason for the same candidate, or a second runaway
+ * alert for the same run, is sent once more, marked repeated, and then only recorded. Nothing here starts a rerun.
  */
 export const raiseOperatorAlert = Effect.fn("OperatorAlerts.raise")(function* (
   input: OperatorAlertInput,
@@ -56,11 +56,14 @@ export const raiseOperatorAlert = Effect.fn("OperatorAlerts.raise")(function* (
   const usable = yield* usableTargets(input.projectId);
   return yield* sql.withTransaction(
     Effect.gen(function* () {
+      // A runaway run's counts keep climbing, so its repeats match on the run alone.
+      const sameReason = input.kind === "turn_runaway" ? sql`1=1` : sql`reason=${input.reason}`;
       const [prior] = yield* sql<{ count: number }>`
         SELECT COUNT(*) AS count FROM factory_operator_alerts
         WHERE project_id=${input.projectId} AND kind=${input.kind}
-          AND subject=${input.subject} AND reason=${input.reason}`;
-      const repeats = input.kind === "verify_blocked" ? (prior?.count ?? 0) : 0;
+          AND subject=${input.subject} AND ${sameReason}`;
+      const suppressesRepeats = input.kind === "verify_blocked" || input.kind === "turn_runaway";
+      const repeats = suppressesRepeats ? (prior?.count ?? 0) : 0;
       const [alert] = yield* sql<{ seq: number }>`
         INSERT INTO factory_operator_alerts
           (project_id,kind,subject,reason,request_id,run_id,repeated,delivery,at_ms)
