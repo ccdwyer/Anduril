@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
 import * as Option from "effect/Option";
@@ -31,6 +32,7 @@ import {
 } from "./GitHubPrDeliveryModel.ts";
 
 import { makeEligibility } from "./GitHubPrEligibility.ts";
+import { recordRepairFindings } from "./RepairRounds.ts";
 
 export const makePreparePr = (
   deps: {
@@ -727,6 +729,18 @@ export const makePreparePr = (
           repairReason: err.feedback ?? null,
           status: err.reason === "pr_conflict" ? "pr_conflict" : "pr_opened",
         });
+        if (err.feedback && Option.isSome(sqlOpt))
+          yield* recordRepairFindings(sqlOpt.value, {
+            correlationId: input.correlationId,
+            intentRevision: recorded.intentRevision,
+            headSha: manifest.headSha,
+            source: err.feedback,
+            nowMs: input.nowMs ?? (yield* Clock.currentTimeMillis),
+          }).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("factory.execution.repair-findings-unrecorded", { cause }),
+            ),
+          );
       }
       return yield* mapTransportError(operation, err);
     });

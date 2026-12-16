@@ -15,6 +15,7 @@ import {
   SteeringAuthorId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -68,6 +69,11 @@ import {
   renderWorkflowStepPrompt,
 } from "./WorkflowStepPrompt.ts";
 import { runGit, WorktreeSessionCoordinator } from "./WorktreeSessionCoordinator.ts";
+import {
+  countRepairRounds,
+  DEFAULT_MAX_REPAIR_ROUNDS,
+  repairLimitRefusal,
+} from "./RepairRounds.ts";
 import {
   LOCAL_COORDINATOR_PAUSED,
   LOCAL_COORDINATOR_WORKER_ID,
@@ -623,6 +629,8 @@ export interface MeteredStepResult<A = Schema.Json> {
 
 export interface ProviderMeteredDispatcherOptions {
   readonly defaultTimeoutMs?: number;
+  /** Rounds of review or verifier findings before builder turns stop; else the env setting. */
+  readonly maxRepairRounds?: number;
   readonly extraTariffs?: ReadonlyArray<ProviderModelTariff>;
   readonly now?: () => number;
 }
@@ -752,6 +760,20 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
   const ambientLeaseOpt = yield* Effect.serviceOption(LeasePort);
   const ambientWorkerRegistryOpt = yield* Effect.serviceOption(WorkerRegistryPort);
   const decisionMemory = yield* Effect.serviceOption(DecisionRetrievalPort);
+  const maxRepairRounds =
+    options.maxRepairRounds ??
+    (yield* Config.Int("T3CODE_FACTORY_MAX_REPAIR_ROUNDS").pipe(
+      Config.withDefault(DEFAULT_MAX_REPAIR_ROUNDS),
+      Effect.filterOrFail(
+        (rounds) => rounds >= 1,
+        (rounds) => `T3CODE_FACTORY_MAX_REPAIR_ROUNDS is ${rounds}; it must be at least 1`,
+      ),
+      Effect.catch((cause) =>
+        Effect.logWarning("factory.execution.max-repair-rounds-invalid", { cause }).pipe(
+          Effect.as(DEFAULT_MAX_REPAIR_ROUNDS),
+        ),
+      ),
+    ));
 
   const defaultTimeoutMs = Math.max(100, options.defaultTimeoutMs ?? 300_000);
   const currentTimeMs = (): Effect.Effect<number> =>
@@ -1467,8 +1489,10 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             message: "The selected workflow changed. Review and submit again.",
           });
         }
-        // A sent task's turn limit. A step already dispatched is a replay: it recovers that
-        // receipt and sends no turn, so only a new step is counted against the limit.
+        // A sent task's turn limit and the repair limit. A step already dispatched is a replay:
+        // it recovers that receipt and sends no turn, so only a new step is counted.
+        const isBuilderStep = context.node.role === "builder" || context.node.role == null;
+        let repairRounds = 0;
         if (Option.isSome(ambientSql)) {
           const db = ambientSql.value;
           const exceeded = yield* Effect.gen(function* () {
@@ -1477,7 +1501,10 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
               WHERE correlation_id = ${corr.correlationId}
                 AND attempt_id = ${`${context.runId}:${context.node.nodeId}`}
             `;
-            return dispatched.length > 0 ? null : yield* checkDetachedBudget(db, corr.requestId);
+            if (dispatched.length > 0) return null;
+            if (isBuilderStep)
+              repairRounds = yield* countRepairRounds(db, corr.correlationId, corr.intentRevision);
+            return yield* checkDetachedBudget(db, corr.requestId);
           }).pipe(
             Effect.tapError((cause) => Effect.logWarning("Failed to read task limits", { cause })),
             Effect.mapError(
@@ -1492,6 +1519,11 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             return yield* new StepFailed({
               reason: "store",
               message: detachedBudgetRefusal(exceeded),
+            });
+          if (repairRounds >= maxRepairRounds)
+            return yield* new StepFailed({
+              reason: "store",
+              message: repairLimitRefusal(repairRounds),
             });
         }
 
@@ -1846,10 +1878,10 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
               yield* verifyWorkspace;
               // Read after the project, lease and checkout checks, so a moved project or a
               // revoked member gets nothing, and again on every resume.
-              const isBuilder = context.node.role === "builder" || context.node.role == null;
               const checkout = workspacePath;
-              const reference = isBuilder
+              const reference = isBuilderStep
                 ? renderBuilderReference({
+                    repair: { round: repairRounds, limit: maxRepairRounds },
                     repoInstructions: yield* readBuilderRepoInstructions({
                       git: (args) => runGit(checkout, args),
                       revision: preparedBaseSha,
