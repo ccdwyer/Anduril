@@ -591,12 +591,18 @@ export const registryTokenExposure = (
       if (key === "<<" || NETWORK_SETTING.test(settingName(key)))
         return `pnpm settings set ${key.slice(0, 60)}`;
   }
+  // A runtime is a `runtime:` specifier, also aliased (`node@runtime:…`), resolved to a binary.
   const pinned: Array<unknown> = [...(files.lockfiles ?? [])];
   while (pinned.length > 0) {
     const value = pinned.pop();
-    if (typeof value === "string" && value.trim().startsWith("runtime:"))
-      return `lockfile pins a runtime pnpm downloads during the install (${value.trim().slice(0, 40)}, from devEngines.runtime or engines.runtime with onFail "download")`;
-    if (typeof value === "object" && value !== null) pinned.push(...Object.values(value));
+    if (typeof value !== "object" || value === null) continue;
+    for (const [key, item] of Object.entries(value)) {
+      const text = typeof item === "string" ? item.trim() : "";
+      const runtime = [key.trim(), text].find((part) => /(?:^|@)runtime:/i.test(part));
+      if (runtime !== undefined || (key === "type" && /^(?:binary|variations)$/i.test(text)))
+        return `lockfile pins a runtime pnpm downloads during the install (${(runtime ?? `a ${text} resolution`).slice(0, 40)}, from devEngines.runtime or engines.runtime with onFail "download")`;
+      if (typeof item === "object" && item !== null) pinned.push(item);
+    }
   }
   const registry = URL.parse(registryUrl);
   if (registry?.protocol !== "https:") return undefined;
