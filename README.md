@@ -239,39 +239,39 @@ All of these names live in [`packages/contracts/src/appIdentity.ts`](packages/co
 
 **Environment variables.** Anduril ignores every `T3CODE_*` variable it inherits, so a shell set up for T3 Code cannot point it at T3 Code's data. It reads `ANDURIL_*` instead: wherever this README or the docs name a `T3CODE_X` variable for a running server, CLI, desktop app or installer, set `ANDURIL_X`. The common ones:
 
-| Variable                                                        | Role                                                   |
-| --------------------------------------------------------------- | ------------------------------------------------------ |
-| `ANDURIL_HOME`                                                  | Data folder. Defaults to `~/.anduril`.                 |
-| `ANDURIL_PORT`, `ANDURIL_HOST`                                  | Where the server listens. The port defaults to `4773`. |
-| `ANDURIL_LAN`                                                   | Accept connections from the local network and tailnet. |
-| `ANDURIL_NO_BROWSER`                                            | Do not open a browser on start.                        |
-| `ANDURIL_LOG_LEVEL`, `ANDURIL_LOG_WS_EVENTS`                    | Logging.                                               |
-| `ANDURIL_TELEMETRY_ENABLED`                                     | Set to `false` to turn telemetry off.                  |
-| `ANDURIL_FEATURE_FLAGS`                                         | Feature flags.                                         |
-| `ANDURIL_TAILSCALE_SERVE_PORT`                                  | Tailscale Serve HTTPS port. Defaults to `8443`.        |
-| `ANDURIL_FACTORY`, `ANDURIL_FACTORY_*`                          | The factory switches listed below.                     |
-| `ANDURIL_INSTALL_BIN_DIR`, `ANDURIL_VERSION`, `ANDURIL_CHANNEL` | The install scripts.                                   |
-| `ANDURIL_DEV_AUTH_TOKEN`                                        | Reusable dev pairing secret.                           |
+| Variable                                                        | Role                                                      |
+| --------------------------------------------------------------- | --------------------------------------------------------- |
+| `ANDURIL_HOME`                                                  | Data folder. Defaults to `~/.anduril`.                    |
+| `ANDURIL_PORT`, `ANDURIL_HOST`                                  | Where the server listens. The port defaults to `4773`.    |
+| `ANDURIL_LAN`                                                   | Accept connections from the local network and tailnet.    |
+| `ANDURIL_NO_BROWSER`                                            | Do not open a browser on start.                           |
+| `ANDURIL_LOG_LEVEL`, `ANDURIL_LOG_WS_EVENTS`                    | Logging.                                                  |
+| `ANDURIL_TELEMETRY_ENABLED`                                     | Off by default. See [self-hosting](docs/self-hosting.md). |
+| `ANDURIL_FEATURE_FLAGS`                                         | Feature flags.                                            |
+| `ANDURIL_TAILSCALE_SERVE_PORT`                                  | Tailscale Serve HTTPS port. Defaults to `8443`.           |
+| `ANDURIL_FACTORY`, `ANDURIL_FACTORY_*`                          | The factory switches listed below.                        |
+| `ANDURIL_INSTALL_BIN_DIR`, `ANDURIL_VERSION`, `ANDURIL_CHANNEL` | The install scripts.                                      |
+| `ANDURIL_DEV_AUTH_TOKEN`                                        | Reusable dev pairing secret.                              |
 
 Files read at build or dev time keep the `T3CODE_*` names: the repo-root `.env` and `service.env` in the data folder.
 
 **Updates.** The CLI, the install scripts and the desktop app look for releases only in this repository, which has none yet, so they find no update and never download a T3 Code release. A desktop build takes its update feed from the repository that builds it, and a local build has none, so auto-update stays off. Mobile over-the-air updates are off unless `T3CODE_MOBILE_UPDATES_ENABLED=1` is set at build time, because the configured EAS project is T3 Code's.
 
-**Still shared.** The hosted services (`app.t3.codes`, the relay and Clerk sign-in) are T3 Code's. Anduril still uses them for T3 Connect, and links copied from `app.t3.codes` open T3 Code's app, not Anduril's.
+**Hosted services.** Anduril has no default telemetry ingest, relay, hosted app or sign-in service. Each comes from an environment variable, and each feature is off until it is set. [Self-hosting](docs/self-hosting.md) lists them all.
 
 ### Control plane (from `.env.example`)
 
 These are the public Connect identifiers baked into upstream release builds. Remove them to build with cloud features disabled.
 
-| Variable                                                                                                | Role                                                                          |
-| ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `T3CODE_CLERK_PUBLISHABLE_KEY`                                                                          | Clerk publishable key.                                                        |
-| `T3CODE_CLERK_JWT_TEMPLATE`                                                                             | Clerk JWT template name (`t3-relay` in the example).                          |
-| `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID`                                                                      | CLI OAuth client id.                                                          |
-| `T3CODE_RELAY_URL`                                                                                      | Relay origin (`https://relay.t3.codes` in the example).                       |
-| `T3CODE_HOSTED_APP_URL`                                                                                 | Optional hosted app origin for CLI OAuth. Defaults to `https://app.t3.codes`. |
-| `T3CODE_APPLE_TEAM_ID`, `T3CODE_MACOS_PROVISIONING_PROFILE`, `T3CODE_CLERK_PASSKEY_RP_DOMAINS`          | Optional signed macOS passkey builds.                                         |
-| `T3CODE_MOBILE_OTLP_TRACES_URL`, `T3CODE_MOBILE_OTLP_TRACES_DATASET`, `T3CODE_MOBILE_OTLP_TRACES_TOKEN` | Optional public mobile trace export.                                          |
+| Variable                                                                                                | Role                                                                   |
+| ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `T3CODE_CLERK_PUBLISHABLE_KEY`                                                                          | Clerk publishable key.                                                 |
+| `T3CODE_CLERK_JWT_TEMPLATE`                                                                             | Clerk JWT template name (`t3-relay` in the example).                   |
+| `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID`                                                                      | CLI OAuth client id.                                                   |
+| `T3CODE_RELAY_URL`                                                                                      | Relay origin (`https://relay.t3.codes` in the example).                |
+| `T3CODE_HOSTED_APP_URL`                                                                                 | Optional hosted app origin for CLI OAuth and hosted links. No default. |
+| `T3CODE_APPLE_TEAM_ID`, `T3CODE_MACOS_PROVISIONING_PROFILE`, `T3CODE_CLERK_PASSKEY_RP_DOMAINS`          | Optional signed macOS passkey builds.                                  |
+| `T3CODE_MOBILE_OTLP_TRACES_URL`, `T3CODE_MOBILE_OTLP_TRACES_DATASET`, `T3CODE_MOBILE_OTLP_TRACES_TOKEN` | Optional public mobile trace export.                                   |
 
 Dev-only, from the [development runbook](docs/operations/00_development.md):
 

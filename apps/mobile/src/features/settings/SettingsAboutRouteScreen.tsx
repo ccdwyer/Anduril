@@ -20,6 +20,7 @@ import {
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { LEGAL_URL } from "./lib/legal-document-url";
 
 export function SettingsAboutRouteScreen() {
   const gt = useGT();
@@ -136,7 +137,9 @@ function AppSettingsSection() {
         label={gt`Open source licenses`}
         target="SettingsOpenSourceLicenses"
       />
-      <SettingsRow icon="doc.text" label={gt`Legal`} fullScreenTarget="SettingsLegal" />
+      {LEGAL_URL ? (
+        <SettingsRow icon="doc.text" label={gt`Legal`} fullScreenTarget="SettingsLegal" />
+      ) : null}
       {updateCheckAvailable ? (
         <Pressable
           accessibilityLabel={gt`Version ${{ version: versionLabel }}`}

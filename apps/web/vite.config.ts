@@ -56,7 +56,7 @@ const configuredDesktopUpdateRepository =
   process.env.GITHUB_REPOSITORY?.trim() ||
   "";
 const configuredHostedAppUrl = (() => {
-  const explicitHostedAppUrl = process.env.VITE_HOSTED_APP_URL?.trim();
+  const explicitHostedAppUrl = repoEnv.VITE_HOSTED_APP_URL?.trim();
   if (explicitHostedAppUrl) {
     return explicitHostedAppUrl;
   }
@@ -488,6 +488,13 @@ export default defineConfig(({ command, mode }) => {
       "import.meta.env.VITE_RELAY_OTLP_TRACES_TOKEN": JSON.stringify(configuredRelayTracingToken),
       "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(configuredHostedAppUrl ?? ""),
       "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(configuredHostedAppChannel),
+      "import.meta.env.VITE_DOWNLOAD_URL": JSON.stringify(repoEnv.VITE_DOWNLOAD_URL?.trim() || ""),
+      "import.meta.env.VITE_MOBILE_APP_URL": JSON.stringify(
+        repoEnv.VITE_MOBILE_APP_URL?.trim() || "",
+      ),
+      "import.meta.env.VITE_PRIVACY_POLICY_URL": JSON.stringify(
+        repoEnv.VITE_PRIVACY_POLICY_URL?.trim() || "",
+      ),
       "import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY": JSON.stringify(
         configuredDesktopUpdateRepository,
       ),

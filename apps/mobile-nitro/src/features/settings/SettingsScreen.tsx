@@ -23,6 +23,7 @@ import {
   useSplitRole,
 } from "../../navigation/splitView.ts";
 import type { SettingsRoutes } from "../../routes.ts";
+import { CLOUD_CONFIGURED } from "../../cloud/config.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
@@ -555,11 +556,13 @@ export function SettingsScreen() {
     preferences.navigationTabOrder,
     preferences.hiddenNavigationTabs,
   );
-  const accountLabel = !accountLoaded
-    ? m(msg("Checking"))
-    : account === null
-      ? m(msg("Sign in"))
-      : (account.email ?? m(msg("Signed in")));
+  const accountLabel = !CLOUD_CONFIGURED
+    ? m(msg("Not set up in this build"))
+    : !accountLoaded
+      ? m(msg("Checking"))
+      : account === null
+        ? m(msg("Sign in"))
+        : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
   const noServerTargets = environmentMenu.noServerTargets;
   const allSections = useMemo(

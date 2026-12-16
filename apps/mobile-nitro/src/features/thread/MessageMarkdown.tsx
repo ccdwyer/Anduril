@@ -40,6 +40,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
+import { HOSTED_APP_URL } from "../../cloud/config.ts";
 import { m, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -587,7 +588,9 @@ function runLinkMenuAction(
       return;
     case "copy-thread-link":
       if (target.kind === "thread") {
-        copyText(hostedThreadLink(linkedThreadRef(target.link, threadRef.environmentId)));
+        copyText(
+          hostedThreadLink(linkedThreadRef(target.link, threadRef.environmentId), HOSTED_APP_URL),
+        );
       }
       return;
     case "copy-full-path":

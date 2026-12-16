@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { buildNewThreadLink, type LinkedPrompt } from "@t3tools/shared/promptLinks";
 import { msg } from "gt-i18n";
 
+import { HOSTED_APP_URL } from "../../cloud/config.ts";
 import { m } from "../../i18n/messages.ts";
 import { clearDraftAttachments, readDraftAttachments } from "../../state/composerAttachments.ts";
 import {
@@ -56,5 +57,5 @@ export async function applyLinkedPromptToThreadDraft(
 }
 
 export function copyPromptLink(prompt: string): void {
-  copyText(buildNewThreadLink({ prompt }));
+  copyText(buildNewThreadLink({ prompt, ...(HOSTED_APP_URL ? { origin: HOSTED_APP_URL } : {}) }));
 }

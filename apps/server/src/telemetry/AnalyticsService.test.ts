@@ -102,23 +102,17 @@ const recordTwentyEvents = Effect.gen(function* () {
 const analyticsLayerWith = (
   client: HttpClient.HttpClient,
   policy?: ManagedPolicyDocument,
-  telemetryEnv: { readonly T3CODE_TELEMETRY_ENABLED?: boolean } = {
+  telemetryEnv: Readonly<Record<string, string | boolean>> = {
     T3CODE_TELEMETRY_ENABLED: true,
+    T3CODE_TELEMETRY_KEY: "phc_test_key",
+    T3CODE_TELEMETRY_HOST: "http://localhost",
   },
 ) =>
   AnalyticsService.layer.pipe(
     Layer.provideMerge(
       ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-retry-" }),
     ),
-    Layer.provide(
-      ConfigProvider.layer(
-        ConfigProvider.fromUnknown({
-          ...telemetryEnv,
-          T3CODE_TELEMETRY_KEY: "phc_test_key",
-          T3CODE_TELEMETRY_HOST: "http://localhost",
-        }),
-      ),
-    ),
+    Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(telemetryEnv))),
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(HostProcess.Platform, "win32"),
@@ -193,6 +187,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         batches.flat().map((event) => event.event),
         ["test.allowed"],
       );
+    }),
+  );
+
+  it.effect("sends nothing unless telemetry is switched on with an ingest host and key", () =>
+    Effect.gen(function* () {
+      const host = { T3CODE_TELEMETRY_HOST: "http://localhost" };
+      const key = { T3CODE_TELEMETRY_KEY: "phc_test_key" };
+      for (const telemetryEnv of [
+        {},
+        { ...host, ...key },
+        { T3CODE_TELEMETRY_ENABLED: true },
+        { T3CODE_TELEMETRY_ENABLED: true, ...host },
+        { T3CODE_TELEMETRY_ENABLED: true, ...key },
+        { T3CODE_TELEMETRY_ENABLED: true, ...key, T3CODE_TELEMETRY_HOST: "" },
+      ]) {
+        const batches = yield* sendFor(
+          1,
+          respondWithStatus(204),
+          undefined,
+          undefined,
+          telemetryEnv,
+        );
+        assert.deepEqual(batches, [], JSON.stringify(telemetryEnv));
+      }
+      const enabled = yield* sendFor(1, respondWithStatus(204), undefined, undefined, {
+        T3CODE_TELEMETRY_ENABLED: true,
+        ...host,
+        ...key,
+      });
+      assert.equal(enabled.flat().length, 20);
     }),
   );
 

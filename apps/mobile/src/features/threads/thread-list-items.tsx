@@ -164,6 +164,7 @@ import {
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
+import { HOSTED_APP_URL } from "../cloud/publicConfig";
 
 interface StatusLabel {
   // Null when the icon and timer carry the status on their own.
@@ -1951,7 +1952,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         const target = threadChipCopyTarget(
           { environmentId: thread.environmentId, threadId: thread.id },
           thread.title,
-          undefined,
+          HOSTED_APP_URL,
           m,
         );
         void copyThreadReference(target).then((didCopy) => {
