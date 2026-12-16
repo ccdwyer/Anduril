@@ -6,6 +6,7 @@ import * as NodeURL from "node:url";
 
 import { adoptAppEnvironment, APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 
+import { recordAgentShellMarkers } from "./cli/agentShell.ts";
 import { isEntrypoint } from "./entrypoint.ts";
 
 // Loads the CLI outside the launcher's module graph. Packaged builds embed it as a raw asset.
@@ -54,6 +55,7 @@ if (
     runtimeMain: import.meta.main,
   })
 ) {
+  recordAgentShellMarkers(process.env);
   adoptAppEnvironment(process.env);
   // oxlint-disable-next-line t3code/no-global-process-runtime -- The bootstrap runs before the CLI runtime.
   if (process.platform === "linux") {

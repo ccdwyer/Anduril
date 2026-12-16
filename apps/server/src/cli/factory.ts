@@ -17,6 +17,7 @@ import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 
+import { agentShellMarker } from "./agentShell.ts";
 import { projectLocationFlags } from "./config.ts";
 import {
   jsonFlag,
@@ -256,6 +257,15 @@ const printSetup = Effect.fn("cli.factory.printSetup")(function* (state: Factory
 
 const setupFlags = { ...projectLocationFlags, project: projectFlag, json: jsonFlag };
 
+/** Setup changes the checks that judge agents' work, so an agent's own shell may not run it. */
+const refuseAgentShell = Effect.fn("cli.factory.refuseAgentShell")(function* (name: string) {
+  const marker = agentShellMarker(yield* HostProcess.Environment);
+  if (marker)
+    return yield* new ThreadUsageError({
+      detail: `${APP_CLI_NAME} factory ${name} cannot run inside an agent's shell (${marker} is set). Run it in your own terminal.`,
+    });
+});
+
 /** Runs one `factory_setup` action for the project and prints the setup it returns. */
 const runSetup = Effect.fn("cli.factory.runSetup")(function* (
   flags: {
@@ -267,11 +277,7 @@ const runSetup = Effect.fn("cli.factory.runSetup")(function* (
   args: Readonly<Record<string, unknown>>,
   check?: (state: FactorySetupState) => Effect.Effect<void, ThreadUsageError>,
 ) {
-  // Setup changes the checks that judge agents' work, so an agent's own shell may not run it.
-  if ((yield* HostProcess.Environment).T3CODE_THREAD_ID?.trim())
-    return yield* new ThreadUsageError({
-      detail: `${APP_CLI_NAME} factory ${name} cannot run inside an agent's shell. Run it in your own terminal.`,
-    });
+  yield* refuseAgentShell(name);
   yield* withThreadTools(
     { ...flags, clientLabel: `${APP_CLI_NAME} factory ${name}`, localOperator: true },
     Effect.fn("cli.factory.setup")(function* (tools) {

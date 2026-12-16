@@ -451,12 +451,18 @@ it.effect("a setup command on a server with Factory off says how to turn it on",
   }),
 );
 
-it.effect("a setup command refuses to run inside an agent's shell", () =>
+it.effect.each([
+  { T3CODE_THREAD_ID: "thread-builder" },
+  { ANDURIL_AGENT_SHELL: "T3CODE_THREAD_ID" },
+  { CLAUDECODE: "1" },
+  { CLAUDE_CODE_ENTRYPOINT: "cli" },
+  { CODEX_THREAD_ID: "codex-thread" },
+])("a setup command refuses to run inside an agent's shell (%o)", (env) =>
   Effect.gen(function* () {
     const { error, calls, errors } = yield* runCli(
       () => ["verifier", "add", "--project", PROJECT_ID, "--preset", "-"],
       servingSetup(setupState(), "unused"),
-      { stdin: JSON.stringify(WEB_PRESET), env: { T3CODE_THREAD_ID: "thread-builder" } },
+      { stdin: JSON.stringify(WEB_PRESET), env },
     );
     assert.strictEqual(error?._tag, "ThreadUsageError");
     assert.deepStrictEqual(calls, []);

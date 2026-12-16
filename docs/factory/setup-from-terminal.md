@@ -4,6 +4,8 @@ Use this page to set up a Factory project on a new machine without opening the B
 
 The commands talk to the Anduril server that is running on the same machine. They sign in as the machine's owner, so run them in your own terminal, as the user that runs Anduril. Agents cannot use them. Setup decides which checks judge an agent's work, so the server refuses setup changes from any agent, including Factory builders and verifiers, and the commands refuse to run in an agent's shell. Every change is recorded in the Factory audit log.
 
+The commands recognize an agent's shell by the variables agent tools set in it: `T3CODE_THREAD_ID` (T3 Code, including a T3 Code thread outside Anduril), `ANDURIL_THREAD_ID`, `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` and `CODEX_THREAD_ID`. These are guard rails, not a security boundary: an agent that runs as your OS user can unset them. They keep a well-behaved agent from changing setup by accident.
+
 ## 1. Start the server with Factory on
 
 From a release install:
