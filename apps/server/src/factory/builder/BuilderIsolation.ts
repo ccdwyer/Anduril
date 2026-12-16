@@ -122,8 +122,9 @@ export const BUILDER_CODEX_CONFIG: Readonly<Record<string, boolean | number>> = 
 
 export const MAX_REPO_INSTRUCTION_CHARS = 64 * 1024;
 const MAX_LINK_HOPS = 8;
-// Bounds the memory a hostile or huge tree can take; past it the builder gets no instructions.
+// Bound the memory a hostile or huge tree can take; past them the builder gets no instructions.
 const MAX_TREE_ENTRIES = 1_000_000;
+const MAX_TREE_LISTING_CHARS = 256 * 1024 * 1024;
 const INSTRUCTION_FILE_ORDER = ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"];
 
 interface GitOutput {
@@ -180,6 +181,7 @@ const makeTreeVerifier = (rootTree: string) => {
     { path: "", sha: rootTree, body: [] },
   ];
   let failed = false;
+  let listed = 0;
   const close = () => {
     const tree = open.pop()!;
     if (gitObjectId("tree", Buffer.concat(tree.body), tree.sha) !== tree.sha) failed = true;
@@ -187,7 +189,8 @@ const makeTreeVerifier = (rootTree: string) => {
   const add = (record: string) => {
     if (failed) return false;
     const match = /^(\d+) (\w+) ([0-9a-f]+)\t(.+)$/s.exec(record);
-    if (match === null || entries.size >= MAX_TREE_ENTRIES) {
+    listed += record.length;
+    if (match === null || entries.size >= MAX_TREE_ENTRIES || listed > MAX_TREE_LISTING_CHARS) {
       failed = true;
       return false;
     }
