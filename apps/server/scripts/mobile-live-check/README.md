@@ -4,6 +4,8 @@
 
 It works only with devices it creates. It names them `anduril-live-check-<platform>-<random>`, never drives any other device, and deletes them when it ends: on success, on failure, and on Ctrl-C. Pass `--keep-devices` to keep them for inspection; it prints the commands that delete them.
 
+Pass `--device-base-dir <Anduril data folder>` to verify instead on the simulator and emulator that `anduril factory devices provision` recorded there. The iOS verifier then starts Anduril's own WebDriverAgent build (`anduril factory devices wda build`) when it needs it, so `--wda` is not needed. In this mode the script creates and deletes no device; `anduril factory devices remove` does.
+
 ## Run
 
 ```sh
