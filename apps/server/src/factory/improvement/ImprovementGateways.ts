@@ -10,6 +10,10 @@ import {
   type FactoryImprovementGetOutcomeReportResult,
   type FactoryImprovementListFailureClustersInput,
   type FactoryImprovementListFailureClustersResult,
+  type FactoryImprovementDecideLessonInput,
+  type FactoryImprovementLessonResult,
+  type FactoryImprovementListLessonsInput,
+  type FactoryImprovementListLessonsResult,
   type FactoryImprovementRecordOwnerDecisionInput,
   type FactoryImprovementRecordOwnerDecisionResult,
   type FactoryImprovementRollbackCanaryInput,
@@ -18,6 +22,7 @@ import {
   type FactoryImprovementRunOfflineEvalResult,
   type FactoryImprovementStartCanaryInput,
   type FactoryImprovementStartCanaryResult,
+  type FactoryImprovementWithdrawLessonInput,
   type FactoryMemoryDeleteDecisionInput,
   type FactoryMemoryDeleteDecisionResult,
   FactoryMemoryError,
@@ -36,7 +41,7 @@ import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 export type FRpcSession = Pick<AuthenticatedSession, "scopes" | "subject">;
 
 /**
- * Single gateway for all 13 Milestone F WS RPC methods (`factory.memory.*` and
+ * Single gateway for all Milestone F WS RPC methods (`factory.memory.*` and
  * `factory.improvement.*`), routed from `apps/server/src/ws.ts` via `FactoryMemoryWsRpcGroup`.
  */
 export class FRpcGateway extends Context.Service<
@@ -95,5 +100,17 @@ export class FRpcGateway extends Context.Service<
       input: FactoryImprovementGetOutcomeReportInput,
       session: FRpcSession,
     ) => Effect.Effect<FactoryImprovementGetOutcomeReportResult, FactoryImprovementError>;
+    readonly listLessons: (
+      input: FactoryImprovementListLessonsInput,
+      session: FRpcSession,
+    ) => Effect.Effect<FactoryImprovementListLessonsResult, FactoryImprovementError>;
+    readonly decideLesson: (
+      input: FactoryImprovementDecideLessonInput,
+      session: FRpcSession,
+    ) => Effect.Effect<FactoryImprovementLessonResult, FactoryImprovementError>;
+    readonly withdrawLesson: (
+      input: FactoryImprovementWithdrawLessonInput,
+      session: FRpcSession,
+    ) => Effect.Effect<FactoryImprovementLessonResult, FactoryImprovementError>;
   }
 >()("t3/factory/improvement/ImprovementGateways/FRpcGateway") {}

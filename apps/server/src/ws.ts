@@ -3751,6 +3751,12 @@ const layerFactoryMemoryWsRpc = (currentSession: EnvironmentAuth.AuthenticatedSe
           fRpc.rollbackCanary(input, currentSession),
         [FACTORY_IMPROVEMENT_WS_METHODS.getOutcomeReport]: (input) =>
           fRpc.getOutcomeReport(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.listLessons]: (input) =>
+          fRpc.listLessons(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.decideLesson]: (input) =>
+          fRpc.decideLesson(input, currentSession),
+        [FACTORY_IMPROVEMENT_WS_METHODS.withdrawLesson]: (input) =>
+          fRpc.withdrawLesson(input, currentSession),
       });
     }),
   );

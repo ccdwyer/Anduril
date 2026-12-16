@@ -116,6 +116,11 @@ export class BuilderLessons extends Context.Service<
       input: RecordObservationInput,
     ) => Effect.Effect<LessonObservation, FactoryImprovementError>;
     readonly report: (projectId: ProjectId) => Effect.Effect<LessonReport, FactoryImprovementError>;
+    /** Every stored lesson, flagged ones included, for a project owner. */
+    readonly list: (input: {
+      readonly projectId: ProjectId;
+      readonly ownerId: SteeringAuthorId;
+    }) => Effect.Effect<ReadonlyArray<StoredLesson>, FactoryImprovementError>;
     readonly proposeReady: (
       input: ProposeLessonsInput,
     ) => Effect.Effect<ProposeLessonsResult, FactoryImprovementError>;
@@ -463,6 +468,16 @@ const make = Effect.fn("BuilderLessons.make")(function* (options: BuilderLessons
       Effect.mapError(mapStoreError("Lesson report", projectId)),
     );
 
+  const list: BuilderLessons["Service"]["list"] = Effect.fn("BuilderLessons.list")(
+    function* (input) {
+      yield* ownerGate.assertOwnerAuthority(input.projectId, input.ownerId);
+      return (yield* tableExists(sql, "factory_lessons"))
+        ? yield* loadLessons(sql, input.projectId)
+        : [];
+    },
+    (effect, input) => effect.pipe(Effect.mapError(mapStoreError("List lessons", input.projectId))),
+  );
+
   const pickCluster = (
     clusters: ReadonlyArray<FailureClusterView>,
     group: LessonGroup,
@@ -675,6 +690,7 @@ const make = Effect.fn("BuilderLessons.make")(function* (options: BuilderLessons
   return BuilderLessons.of({
     recordObservation,
     report,
+    list,
     proposeReady,
     decide,
     withdraw,

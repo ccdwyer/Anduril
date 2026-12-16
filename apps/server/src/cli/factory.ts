@@ -24,6 +24,7 @@ import { generateSetupGrantKeys, signSetupGrantUse } from "../factory/setup/setu
 import { agentShellMarker } from "./agentShell.ts";
 import { projectLocationFlags } from "./config.ts";
 import { type DeviceSetupFlags, makeDevicesCommand, presetFieldsText } from "./factoryDevices.ts";
+import { factoryLessonsCommand } from "./factoryLessons.ts";
 import {
   jsonFlag,
   printJson,
@@ -813,6 +814,7 @@ export const factoryCommand = Command.make("factory").pipe(
     verifierCommand,
     grantSetupCommand,
     makeDevicesCommand(deviceSetup),
+    factoryLessonsCommand,
     verifyCommand,
     statusCommand,
   ]),

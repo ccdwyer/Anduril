@@ -259,6 +259,9 @@ export const FACTORY_IMPROVEMENT_WS_METHODS = {
   startCanary: "factory.improvement.startCanary",
   rollbackCanary: "factory.improvement.rollbackCanary",
   getOutcomeReport: "factory.improvement.getOutcomeReport",
+  listLessons: "factory.improvement.listLessons",
+  decideLesson: "factory.improvement.decideLesson",
+  withdrawLesson: "factory.improvement.withdrawLesson",
 } as const;
 
 export const FactoryImprovementListFailureClustersInput = Schema.Struct({
@@ -423,3 +426,57 @@ export class FactoryImprovementError extends Schema.TaggedError<FactoryImproveme
     projectId: Schema.optional(ProjectId),
   },
 ) {}
+
+/** A builder lesson's lifecycle. Only `approved` lessons reach builder prompts. */
+export const BuilderLessonStatus = Schema.Literals([
+  "proposed",
+  "approved",
+  "rejected",
+  "flagged",
+  "withdrawn",
+]);
+export type BuilderLessonStatus = typeof BuilderLessonStatus.Type;
+
+export const BuilderLessonView = Schema.Struct({
+  lessonId: Schema.String,
+  projectId: ProjectId,
+  signature: Schema.String,
+  text: Schema.String,
+  status: BuilderLessonStatus,
+  proposalId: Schema.String,
+  createdBy: Schema.String,
+  createdAtMs: NonNegativeInt,
+  decidedBy: Schema.NullOr(Schema.String),
+  decidedAtMs: Schema.NullOr(NonNegativeInt),
+  decisionNote: Schema.NullOr(Schema.String),
+  /** Why the regression check stopped delivering an approved lesson. */
+  flaggedReason: Schema.NullOr(Schema.String),
+});
+export type BuilderLessonView = typeof BuilderLessonView.Type;
+
+export const FactoryImprovementListLessonsInput = Schema.Struct({ projectId: ProjectId });
+export type FactoryImprovementListLessonsInput = typeof FactoryImprovementListLessonsInput.Type;
+
+export const FactoryImprovementListLessonsResult = Schema.Struct({
+  lessons: Schema.Array(BuilderLessonView),
+});
+export type FactoryImprovementListLessonsResult = typeof FactoryImprovementListLessonsResult.Type;
+
+export const FactoryImprovementDecideLessonInput = Schema.Struct({
+  projectId: ProjectId,
+  lessonId: TrimmedNonEmptyString,
+  decision: OwnerDecisionKind,
+  note: TrimmedNonEmptyString,
+});
+export type FactoryImprovementDecideLessonInput = typeof FactoryImprovementDecideLessonInput.Type;
+
+export const FactoryImprovementWithdrawLessonInput = Schema.Struct({
+  projectId: ProjectId,
+  lessonId: TrimmedNonEmptyString,
+  note: TrimmedNonEmptyString,
+});
+export type FactoryImprovementWithdrawLessonInput =
+  typeof FactoryImprovementWithdrawLessonInput.Type;
+
+export const FactoryImprovementLessonResult = Schema.Struct({ lesson: BuilderLessonView });
+export type FactoryImprovementLessonResult = typeof FactoryImprovementLessonResult.Type;

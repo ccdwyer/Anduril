@@ -281,6 +281,11 @@ import {
   FactoryImprovementListFailureClustersResult,
   FactoryImprovementRecordOwnerDecisionInput,
   FactoryImprovementRecordOwnerDecisionResult,
+  FactoryImprovementListLessonsInput,
+  FactoryImprovementListLessonsResult,
+  FactoryImprovementDecideLessonInput,
+  FactoryImprovementWithdrawLessonInput,
+  FactoryImprovementLessonResult,
   FactoryImprovementRollbackCanaryInput,
   FactoryImprovementRollbackCanaryResult,
   FactoryImprovementRunOfflineEvalInput,
@@ -3755,6 +3760,24 @@ const WsFactoryImprovementGetOutcomeReportRpc = Rpc.make(
     error: factoryImprovementError,
   },
 );
+const WsFactoryImprovementListLessonsRpc = Rpc.make(FACTORY_IMPROVEMENT_WS_METHODS.listLessons, {
+  payload: FactoryImprovementListLessonsInput,
+  success: FactoryImprovementListLessonsResult,
+  error: factoryImprovementError,
+});
+const WsFactoryImprovementDecideLessonRpc = Rpc.make(FACTORY_IMPROVEMENT_WS_METHODS.decideLesson, {
+  payload: FactoryImprovementDecideLessonInput,
+  success: FactoryImprovementLessonResult,
+  error: factoryImprovementError,
+});
+const WsFactoryImprovementWithdrawLessonRpc = Rpc.make(
+  FACTORY_IMPROVEMENT_WS_METHODS.withdrawLesson,
+  {
+    payload: FactoryImprovementWithdrawLessonInput,
+    success: FactoryImprovementLessonResult,
+    error: factoryImprovementError,
+  },
+);
 
 const factoryLiveViewingError = Schema.Union([
   FactoryLiveViewingError,
@@ -4416,6 +4439,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryImprovementStartCanaryRpc,
   WsFactoryImprovementRollbackCanaryRpc,
   WsFactoryImprovementGetOutcomeReportRpc,
+  WsFactoryImprovementListLessonsRpc,
+  WsFactoryImprovementDecideLessonRpc,
+  WsFactoryImprovementWithdrawLessonRpc,
   // Optional Release · Live Viewing (LV-1..LV-5, off by default per project)
   WsFactoryLiveViewingGetProjectSettingRpc,
   WsFactoryLiveViewingSetProjectEnabledRpc,

@@ -346,6 +346,8 @@ export const RPC_REQUIRED_SCOPES = {
   [FACTORY_IMPROVEMENT_WS_METHODS.listFailureClusters]: AuthOrchestrationReadScope,
   [FACTORY_IMPROVEMENT_WS_METHODS.getClusterRuns]: AuthOrchestrationReadScope,
   [FACTORY_IMPROVEMENT_WS_METHODS.getOutcomeReport]: AuthOrchestrationReadScope,
+  // The handler shows lessons only to a project owner
+  [FACTORY_IMPROVEMENT_WS_METHODS.listLessons]: AuthOrchestrationReadScope,
   // Optional Release · Live Viewing (LV-1..LV-5, off by default per project)
   [FACTORY_LIVE_VIEWING_WS_METHODS.getProjectSetting]: AuthOrchestrationReadScope,
   [FACTORY_LIVE_VIEWING_WS_METHODS.getSessionState]: AuthOrchestrationReadScope,

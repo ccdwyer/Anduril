@@ -59,6 +59,9 @@ const layerRpcGateway = Layer.effect(
       startCanary: improvementRpc.startCanary,
       rollbackCanary: improvementRpc.rollbackCanary,
       getOutcomeReport: improvementRpc.getOutcomeReport,
+      listLessons: improvementRpc.listLessons,
+      decideLesson: improvementRpc.decideLesson,
+      withdrawLesson: improvementRpc.withdrawLesson,
     });
   }),
 );
@@ -299,6 +302,7 @@ export const layerWith = (options: FRuntimeOptions = {}) => {
         layerOfflineEval,
         layerCanaryController,
         layerOutcomeReporter,
+        layerBuilderLessons,
         forwardAmbientProjectRoles,
         forwardAmbientOrgRolePolicy,
         forwardAmbientPromptTemplateStore,

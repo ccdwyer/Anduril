@@ -32,6 +32,7 @@ import { OfflineEvalPort } from "../evaluation/OfflineEvalPort.ts";
 import { OutcomeReportPort } from "./OutcomeReportPort.ts";
 import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 import { DEFAULT_MIN_REQUIRED_CASES } from "../evaluation/OfflineEvaluator.ts";
+import { BuilderLessons } from "../lessons/LessonService.ts";
 
 export type ImprovementRpcShape = Pick<
   FRpcGateway["Service"],
@@ -44,6 +45,9 @@ export type ImprovementRpcShape = Pick<
   | "startCanary"
   | "rollbackCanary"
   | "getOutcomeReport"
+  | "listLessons"
+  | "decideLesson"
+  | "withdrawLesson"
 >;
 
 const MUTATION_ROLES: ReadonlySet<FactoryProjectRole> = new Set([
@@ -118,6 +122,7 @@ const makeImprovementRpcHandlersWith = Effect.fn("ImprovementRpc.make")(function
   const constructedOrgRolePolicy = yield* Effect.serviceOption(OrgRolePolicyPort);
   const constructedPromptTemplateStore = yield* Effect.serviceOption(PromptTemplateStorePort);
   const constructedWorkflowDefStore = yield* Effect.serviceOption(WorkflowDefinitionStorePort);
+  const constructedLessons = Option.getOrUndefined(yield* Effect.serviceOption(BuilderLessons));
 
   /**
    * Fail-closed server-side principal & project role resolution matching `MemoryRpc.ts` (`S4-04`).
@@ -608,7 +613,76 @@ const makeImprovementRpcHandlersWith = Effect.fn("ImprovementRpc.make")(function
     return { report };
   });
 
+  const requireLessons = (projectId: ProjectId) =>
+    constructedLessons
+      ? Effect.succeed(constructedLessons)
+      : Effect.fail(
+          new FactoryImprovementError({
+            reason: "unimplemented",
+            projectId,
+            message: "Builder lessons are not available on this server.",
+          }),
+        );
+
+  // Lessons change what every builder in the project is told, so only an owner sees or decides them.
+  const listLessons: ImprovementRpcShape["listLessons"] = Effect.fn("ImprovementRpc.listLessons")(
+    function* (input, session) {
+      const resolved = yield* requireProjectRoles(
+        session,
+        input.projectId,
+        OWNER_ONLY_ROLES,
+        "list builder lessons",
+      );
+      const lessons = yield* requireLessons(input.projectId);
+      return {
+        lessons: yield* lessons.list({ projectId: input.projectId, ownerId: resolved.actorId }),
+      };
+    },
+  );
+
+  const decideLesson: ImprovementRpcShape["decideLesson"] = Effect.fn(
+    "ImprovementRpc.decideLesson",
+  )(function* (input, session) {
+    const resolved = yield* requireProjectRoles(
+      session,
+      input.projectId,
+      OWNER_ONLY_ROLES,
+      `${input.decision} a builder lesson`,
+    );
+    const lessons = yield* requireLessons(input.projectId);
+    const lesson = yield* lessons.decide({
+      projectId: input.projectId,
+      lessonId: input.lessonId,
+      ownerId: resolved.actorId,
+      decision: input.decision,
+      note: input.note,
+    });
+    return { lesson };
+  });
+
+  const withdrawLesson: ImprovementRpcShape["withdrawLesson"] = Effect.fn(
+    "ImprovementRpc.withdrawLesson",
+  )(function* (input, session) {
+    const resolved = yield* requireProjectRoles(
+      session,
+      input.projectId,
+      OWNER_ONLY_ROLES,
+      "withdraw a builder lesson",
+    );
+    const lessons = yield* requireLessons(input.projectId);
+    const lesson = yield* lessons.withdraw({
+      projectId: input.projectId,
+      lessonId: input.lessonId,
+      ownerId: resolved.actorId,
+      note: input.note,
+    });
+    return { lesson };
+  });
+
   return ImprovementRpc.of({
+    listLessons,
+    decideLesson,
+    withdrawLesson,
     listFailureClusters,
     getClusterRuns,
     createDataSplit,

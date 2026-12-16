@@ -427,6 +427,9 @@ const RPC_AGGREGATES = {
   [FACTORY_IMPROVEMENT_WS_METHODS.startCanary]: "factory",
   [FACTORY_IMPROVEMENT_WS_METHODS.rollbackCanary]: "factory",
   [FACTORY_IMPROVEMENT_WS_METHODS.getOutcomeReport]: "factory",
+  [FACTORY_IMPROVEMENT_WS_METHODS.listLessons]: "factory",
+  [FACTORY_IMPROVEMENT_WS_METHODS.decideLesson]: "factory",
+  [FACTORY_IMPROVEMENT_WS_METHODS.withdrawLesson]: "factory",
   // Optional Release · Live Viewing
   [FACTORY_LIVE_VIEWING_WS_METHODS.getProjectSetting]: "factory",
   [FACTORY_LIVE_VIEWING_WS_METHODS.setProjectEnabled]: "factory",

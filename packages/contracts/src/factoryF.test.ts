@@ -296,12 +296,12 @@ describe("Milestone F contracts", () => {
     ).toBe(true);
   });
 
-  it("registers all 13 Milestone F RPC methods in WsRpcGroup", () => {
+  it("registers all 16 Milestone F RPC methods in WsRpcGroup", () => {
     const fMethods = [
       ...Object.values(FACTORY_MEMORY_WS_METHODS),
       ...Object.values(FACTORY_IMPROVEMENT_WS_METHODS),
     ];
-    expect(fMethods).toHaveLength(13);
+    expect(fMethods).toHaveLength(16);
     const registered = new Set(WsRpcGroup.requests.keys());
     for (const method of fMethods) {
       expect(registered.has(method)).toBe(true);
