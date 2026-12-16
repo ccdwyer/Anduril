@@ -47,6 +47,7 @@ import { PluginHostPort } from "../plugins/host/PluginHostPort.ts";
 import { runFactoryPluginMigrations } from "../plugins/host/PluginMigrations.ts";
 import * as PluginRegistry from "../plugins/host/PluginRegistry.ts";
 import * as PluginRpc from "../plugins/host/PluginRpc.ts";
+import { IOS_VERIFIER_MANIFEST } from "../plugins/verifiers/ios/manifest.ts";
 import { WEB_VERIFIER_MANIFEST } from "../plugins/verifiers/web/manifest.ts";
 import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
 import * as AuditLogStore from "../ops/audit/AuditLogStore.ts";
@@ -56,6 +57,7 @@ import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts";
 import { B2RpcGateway } from "../verification/VerificationGateways.ts";
+import { projectVerifierSecretVariable } from "../verification/verifierSecrets.ts";
 import * as FactorySetupTools from "./FactorySetupTools.ts";
 
 const PROJECT = ProjectId.make("project-shop");
@@ -101,7 +103,7 @@ const makeCheckout = () => {
   return { root, repo };
 };
 
-const makeLayer = (repo: string, caller: Caller) => {
+const makeLayer = (repo: string, caller: Caller, options: { readonly ios?: boolean } = {}) => {
   const roles = makeFakeProjectRoleStore();
   let clock = 1_700_000_000_000;
   const now = () => (clock += 1_000);
@@ -125,6 +127,7 @@ const makeLayer = (repo: string, caller: Caller) => {
           const host = yield* PluginHostPort;
           yield* host.registerPlugin(repositoryManifest);
           yield* host.registerPlugin(WEB_VERIFIER_MANIFEST);
+          if (options.ios) yield* host.registerPlugin(IOS_VERIFIER_MANIFEST);
           yield* host.registerPlugin(notificationManifest);
         }),
       ).pipe(Layer.provide(PluginRegistry.layer)),
@@ -183,7 +186,9 @@ const call = (input: { readonly [key: string]: Schema.Json }) =>
     return yield* toolkit.handle("factory_setup", input as never).pipe(
       Stream.unwrap,
       Stream.runCollect,
-      Effect.map((parts) => parts.at(-1)?.result as FactorySetupState & { code?: string }),
+      Effect.map(
+        (parts) => parts.at(-1)?.result as FactorySetupState & { code?: string; message?: string },
+      ),
     );
   });
 
@@ -205,6 +210,7 @@ it.live(
           enabled: false,
           preset: null,
           updatedAtMs: null,
+          secrets: [],
         },
       ]);
       expect(fresh.workflow).toMatchObject({ activeVersion: null, recommended: false });
@@ -381,6 +387,195 @@ it.live(
       expect(denied.reason).toBe("authoring_forbidden");
     }).pipe(
       Effect.provide(makeLayer(repo, operator)),
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),
+    );
+  },
+);
+
+const OTHER_PROJECT = ProjectId.make("project-other");
+const IOS_PRESET: Record<string, Schema.Json> = {
+  schemaVersion: 1,
+  platform: "ios",
+  presetId: "ios",
+  bundleId: "dev.example.items",
+  appLinkSchemes: ["items"],
+  accountProvider: { mode: "none" },
+  login: { mode: "none" },
+};
+const NAME = "SIGN_IN_PASSWORD";
+/** Stands in for a secret value; it must never appear in anything setup returns or records. */
+const BOUND_VALUE = ["fixture", "value", "never", "printed"].join("-");
+const iosSecret = (state: FactorySetupState) =>
+  state.verifiers
+    .find((verifier) => verifier.platform === "ios")
+    ?.secrets.find((secret) => secret.name === NAME);
+
+it.live(
+  "the owner binds a declared verifier secret to the project's own variable, sees whether the server has it, and unbinds it, never seeing the value",
+  () => {
+    const { root, repo } = makeCheckout();
+    const variable = projectVerifierSecretVariable(PROJECT, NAME);
+    return Effect.gen(function* () {
+      yield* call({ action: "set_verifier", projectId: PROJECT, preset: IOS_PRESET });
+      const before = yield* call({ action: "status", projectId: PROJECT });
+      expect(iosSecret(before)).toEqual({
+        pluginName: "factory.verifier.ios",
+        name: NAME,
+        variable,
+        boundVariable: null,
+        present: false,
+      });
+
+      const bind = { action: "bind_secret", projectId: PROJECT, platform: "ios", name: NAME };
+      const bound = yield* call(bind);
+      expect(bound.change).toBe(
+        `${NAME} is bound to ${variable}. Set that variable in the server's environment and restart the server.`,
+      );
+      expect(iosSecret(bound)).toMatchObject({ boundVariable: variable, present: false });
+      // Binding a secret leaves the preset exactly as it was saved.
+      expect(bound.verifiers.find((v) => v.platform === "ios")).toMatchObject({
+        enabled: true,
+        preset: IOS_PRESET,
+      });
+
+      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the server reads bound variables from its own environment.
+      process.env[variable] = BOUND_VALUE;
+      const present = yield* call(bind);
+      expect(present.change).toBe(`${NAME} is bound to ${variable}, which the running server has.`);
+      expect(iosSecret(present)?.present).toBe(true);
+
+      // The Board reads the same status, without the value.
+      const rpc = yield* PluginRpc.PluginRpc;
+      const board = yield* rpc
+        .listPlugins(
+          { projectId: PROJECT, kind: "verifier" },
+          { subject: MCP_CLIENT_SUBJECT, scopes: [] },
+        )
+        .pipe(
+          Effect.provideService(FactoryOwnerCaller, {
+            actorId: SteeringAuthorId.make(OPERATOR_ACTOR),
+            grant: "read_setup",
+          }),
+        );
+      expect(board.verifierSecrets).toContainEqual(iosSecret(present));
+
+      const unbound = yield* call({ ...bind, action: "unbind_secret" });
+      expect(unbound.change).toBe(`${NAME} is not bound for the ios verifier.`);
+      expect(iosSecret(unbound)).toMatchObject({ boundVariable: null, present: false });
+
+      const audit = yield* (yield* AuditLogPort).query({
+        actorId: SteeringAuthorId.make(OPERATOR_ACTOR),
+      });
+      expect(audit.map((event) => event.summary)).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining(`secret ${NAME} bound to ${variable}`),
+          expect.stringContaining(`secret ${NAME} unbound`),
+        ]),
+      );
+      expect(JSON.stringify([before, bound, present, board, unbound, audit])).not.toContain(
+        BOUND_VALUE,
+      );
+    }).pipe(
+      Effect.provide(makeLayer(repo, operator, { ios: true })),
+      Effect.ensuring(
+        Effect.sync(() => {
+          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- undoes the variable set above.
+          delete process.env[variable];
+          NodeFS.rmSync(root, { recursive: true, force: true });
+        }),
+      ),
+    );
+  },
+);
+
+it.live(
+  "binding a secret refuses names the manifest does not declare, and a missing preset",
+  () => {
+    const { root, repo } = makeCheckout();
+    return Effect.gen(function* () {
+      const bind = (platform: string, name: string) =>
+        call({ action: "bind_secret", projectId: PROJECT, platform, name });
+      expect((yield* bind("ios", NAME)).message).toBe(
+        "The project has no ios preset yet. Add one before binding its secrets.",
+      );
+      yield* call({ action: "set_verifier", projectId: PROJECT, preset: IOS_PRESET });
+      expect(yield* bind("ios", "DATABASE_URL")).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("The ios verifier does not declare DATABASE_URL."),
+      });
+      yield* call({ action: "set_verifier", projectId: PROJECT, preset: PRESET });
+      expect((yield* bind("web", NAME)).message).toBe("The web verifier declares no secrets.");
+      expect((yield* call({ action: "bind_secret", projectId: PROJECT })).message).toBe(
+        "This action needs `platform` and `name`.",
+      );
+    }).pipe(
+      Effect.provide(makeLayer(repo, operator, { ios: true })),
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),
+    );
+  },
+);
+
+it.live(
+  "terminal setup binds a secret only to the project's own variable, and saves a preset or its secrets, never both",
+  () => {
+    const { root, repo } = makeCheckout();
+    const as = (grant: FactorySetupGrant) =>
+      Effect.provideService(FactoryOwnerCaller, {
+        actorId: SteeringAuthorId.make(OPERATOR_ACTOR),
+        grant,
+      });
+    return Effect.gen(function* () {
+      yield* call({ action: "set_verifier", projectId: PROJECT, preset: IOS_PRESET });
+      const rpc = yield* PluginRpc.PluginRpc;
+      const session = { subject: MCP_CLIENT_SUBJECT, scopes: [] };
+      const listed = yield* rpc
+        .listPlugins({ projectId: PROJECT, kind: "verifier" }, session)
+        .pipe(as("read_setup"));
+      const saved = listed.bindings.find((b) => b.pluginName === "factory.verifier.ios");
+      const write = (config: Record<string, Schema.Json>, variable: string) =>
+        rpc.bindPluginProject(
+          {
+            projectId: PROJECT,
+            pluginName: TrimmedNonEmptyString.make("factory.verifier.ios"),
+            enabled: true,
+            expectedUpdatedAtMs: saved?.updatedAtMs ?? null,
+            config,
+            secretBindings: { [NAME]: TrimmedNonEmptyString.make(variable) },
+          },
+          session,
+        );
+      const own = projectVerifierSecretVariable(PROJECT, NAME);
+      const crossProject = yield* Effect.flip(
+        write(IOS_PRESET, projectVerifierSecretVariable(OTHER_PROJECT, NAME)).pipe(
+          as("set_verifier_secrets"),
+        ),
+      );
+      expect(crossProject).toMatchObject({
+        reason: "not_permitted",
+        message: `${NAME} can be bound only to this project's own variable, ${own}.`,
+      });
+      const presetWithSecrets = yield* Effect.flip(
+        write({ ...IOS_PRESET, bundleId: "dev.example.other" }, own).pipe(
+          as("set_verifier_secrets"),
+        ),
+      );
+      expect(presetWithSecrets.message).toBe(
+        "Changing secret bindings from the terminal keeps the saved preset as it is.",
+      );
+      const secretsWithPreset = yield* Effect.flip(write(IOS_PRESET, own).pipe(as("set_verifier")));
+      expect(secretsWithPreset.message).toContain("keeps its secret bindings");
+      for (const grant of [
+        "read_setup",
+        "bind_repository",
+        "publish_recommended_workflow",
+      ] as const)
+        expect((yield* Effect.flip(write(IOS_PRESET, own).pipe(as(grant)))).reason).toBe(
+          "not_permitted",
+        );
+      const stored = (yield* call({ action: "status", projectId: PROJECT })).verifiers;
+      expect(stored.flatMap((v) => v.secrets).every((s) => s.boundVariable === null)).toBe(true);
+    }).pipe(
+      Effect.provide(makeLayer(repo, operator, { ios: true })),
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),
     );
   },

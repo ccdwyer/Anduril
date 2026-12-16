@@ -7,6 +7,7 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { useEnvironmentQuery } from "../../state/query";
 import { createConnectionsQuery, saveConnection } from "./connectionRpc";
+import { VerifierSecretsStatus } from "./VerifierSecretsStatus";
 import { recipes } from "./WebVerifierRepair";
 
 type Setup = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;
@@ -184,6 +185,10 @@ export function WebVerifierSettings({
           <Button size="xs" variant="ghost" disabled={busy} onClick={cancel}>{gt`Cancel`}</Button>
         </>
       )}
+      <VerifierSecretsStatus
+        platform="web"
+        secrets={(query.data?.verifierSecrets ?? []).filter((s) => s.pluginName === pluginName)}
+      />
       {status === "failed" && (
         <span role="alert">{gt`Save unconfirmed. Refresh and check the connection before retrying.`}</span>
       )}

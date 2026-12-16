@@ -94,8 +94,7 @@ import * as B2Gateways from "./VerificationGateways.ts";
 import { OutboundSenderRegistryPort } from "../steering/OutboundSenderRegistryPort.ts";
 import { PluginHostPort } from "../plugins/host/PluginHostPort.ts";
 import { VerdictPort, type EvaluateRunResult } from "../evidence/verdicts/VerdictPort.ts";
-import { serverValue } from "../ServerEnvironment.ts";
-import { formatProjectIntakeSecretEnvPrefix } from "../intake/core/IntakePollerScheduler.ts";
+import { resolveProjectVerifierSecret } from "./verifierSecrets.ts";
 
 export interface RunVerificationForAttemptInput {
   readonly candidateId?: string;
@@ -272,19 +271,7 @@ const forwardAmbientSteeringIdentity = Layer.unwrap(
 const sharedSteeringCoordinatorLayer = SteeringCoordinatorAdapter.layer.pipe(
   Layer.provide(Layer.mergeAll(forwardAmbientFactoryCoordinator, forwardAmbientSteeringIdentity)),
 );
-// A binding names a server-only variable scoped to the run's own project, with intake's scheme:
-// FACTORY_SECRET_<PROJECT>_<HASH8>__<NAME>. No other variable is read, so a project cannot bind
-// another project's secret and have the verifier type it into its own app.
-const projectVerifierSecretPrefix = (projectId: string) =>
-  formatProjectIntakeSecretEnvPrefix(projectId).replace(/^FACTORY_INTAKE_/, "FACTORY_SECRET_");
-const secretResolver = (ref: string, projectId: string) => {
-  const prefix = projectVerifierSecretPrefix(projectId);
-  return prefix.length > 0 &&
-    ref.startsWith(prefix) &&
-    /^[A-Z0-9][A-Z0-9_]*$/.test(ref.slice(prefix.length))
-    ? serverValue(ref)
-    : undefined;
-};
+const secretResolver = resolveProjectVerifierSecret;
 
 /** Production runner options. Review marks are judged against the reviewed proof, so it must be passed. */
 export const productionVerifierRunnersOptions = (input: {

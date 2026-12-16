@@ -40,6 +40,7 @@ const ownerSetupActions: Record<
   read_setup: ["author_workflow"],
   bind_repository: [],
   set_verifier: [],
+  set_verifier_secrets: [],
   publish_recommended_workflow: ["author_workflow", "publish_workflow"],
 };
 

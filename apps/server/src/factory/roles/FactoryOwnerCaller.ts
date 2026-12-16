@@ -8,6 +8,7 @@ export type FactorySetupGrant =
   | "read_setup"
   | "bind_repository"
   | "set_verifier"
+  | "set_verifier_secrets"
   | "publish_recommended_workflow";
 
 /**

@@ -14736,6 +14736,20 @@
   "47918d8dad2aabdf": "Der Anbieter hat diesen Turn noch: Er läuft oder sein Ergebnis wird gelesen. Er kann noch nicht abgerechnet werden.",
   "f95490048c5d551a": "Dieser Durchlauf muss nicht mehr abgerechnet werden. Aktualisiere, um zu sehen, wie er geendet hat.",
   "0fa75529cea46afe": "Für dieses Modell ist keine Preisschätzung hinterlegt, daher kann der Durchlauf nicht zu einem Schätzpreis abgerechnet werden. Bitte die Serveradministration, einen Tarif dafür hinzuzufügen.",
+  "aa5ff43ab774a9e4": "Verifier-Geheimnisse",
+  "684934ceff5a3be7": [
+    "Nicht gebunden. Führe ",
+    ["command"],
+    " in einem Terminal aus und setze dann ",
+    ["variable"],
+    " in der Umgebung des Servers."
+  ],
+  "af9d7b94de3d2811": ["Gebunden. Der Server hat ", ["variable"], "."],
+  "951f37573c4c709c": [
+    "Gebunden, aber dem Server fehlt ",
+    ["variable"],
+    ". Setze die Variable in der Umgebung des Servers und starte den Server neu."
+  ],
   "2c67b88a7045c34f": "Prüflink für den Projektinhaber",
   "0e35acbe3196a3e2": "Web-Voreinstellung wird geprüft…",
   "47ab76d18e79f0d4": "Benutzerdefinierter Build-Befehl",

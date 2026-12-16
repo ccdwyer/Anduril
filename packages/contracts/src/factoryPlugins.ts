@@ -371,9 +371,27 @@ export const FactoryRepositorySetup = Schema.Union([
   }),
 ]);
 export type FactoryRepositorySetup = typeof FactoryRepositorySetup.Type;
+
+/**
+ * A secret a verifier's manifest declares, as one project binds it. Never the value: only the
+ * server-only variable that holds it and whether the running server has that variable.
+ */
+export const FactoryVerifierSecretStatus = Schema.Struct({
+  pluginName: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  /** The project's own variable for this secret, the only one a binding may name. */
+  variable: Schema.String,
+  /** The variable the binding names, or null while the secret is not bound. */
+  boundVariable: Schema.NullOr(Schema.String),
+  /** Whether the running server has a non-empty value for the bound variable. */
+  present: Schema.Boolean,
+});
+export type FactoryVerifierSecretStatus = typeof FactoryVerifierSecretStatus.Type;
+
 export const FactoryPluginsListResult = Schema.Struct({
   repositorySetup: Schema.optional(FactoryRepositorySetup),
   intakeSecretPrefix: Schema.optional(Schema.String),
+  verifierSecrets: Schema.optional(Schema.Array(FactoryVerifierSecretStatus)),
   /** Whether budget breaches and blocked verifications reach any destination in this project. */
   alertChannel: Schema.optional(
     Schema.Struct({ configured: Schema.Boolean, undeliveredAlerts: NonNegativeInt }),

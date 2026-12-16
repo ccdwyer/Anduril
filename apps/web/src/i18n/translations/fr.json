@@ -14682,6 +14682,20 @@
   "47918d8dad2aabdf": "Le fournisseur détient encore ce tour : il est en cours ou son résultat est en cours de lecture. Il ne peut pas encore être clos.",
   "f95490048c5d551a": "Ce tour n’a plus besoin d’être réglé. Actualisez pour voir comment il s’est terminé.",
   "0fa75529cea46afe": "Aucune estimation de prix n’est définie pour ce modèle, le tour ne peut donc pas être réglé à un prix estimé. Demandez à l’administrateur du serveur d’ajouter un tarif.",
+  "aa5ff43ab774a9e4": "Secrets du vérificateur",
+  "684934ceff5a3be7": [
+    "Non lié. Exécutez ",
+    ["command"],
+    " dans un terminal, puis définissez ",
+    ["variable"],
+    " dans l’environnement du serveur."
+  ],
+  "af9d7b94de3d2811": ["Lié. Le serveur dispose de ", ["variable"], "."],
+  "951f37573c4c709c": [
+    "Lié, mais le serveur ne dispose pas de ",
+    ["variable"],
+    ". Définissez-la dans l’environnement du serveur et redémarrez le serveur."
+  ],
   "2c67b88a7045c34f": "Lien de vérification pour le propriétaire du projet",
   "0e35acbe3196a3e2": "Vérification du préréglage web…",
   "47ab76d18e79f0d4": "Commande de compilation personnalisée",

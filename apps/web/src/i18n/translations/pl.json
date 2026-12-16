@@ -15732,6 +15732,20 @@
   "47918d8dad2aabdf": "Dostawca nadal przetwarza tę turę: trwa ona lub jej wynik jest odczytywany. Nie można jej jeszcze dokończyć.",
   "f95490048c5d551a": "Ta tura nie wymaga już rozliczenia. Odśwież, aby zobaczyć, jak się zakończyła.",
   "0fa75529cea46afe": "Dla tego modelu nie ustawiono szacowanej ceny, więc tury nie można rozliczyć szacunkowo. Poproś administratora serwera o dodanie taryfy.",
+  "aa5ff43ab774a9e4": "Sekrety weryfikatora",
+  "684934ceff5a3be7": [
+    "Niepowiązany. Uruchom ",
+    ["command"],
+    " w terminalu, a potem ustaw ",
+    ["variable"],
+    " w środowisku serwera."
+  ],
+  "af9d7b94de3d2811": ["Powiązany. Serwer ma ", ["variable"], "."],
+  "951f37573c4c709c": [
+    "Powiązany, ale serwer nie ma ",
+    ["variable"],
+    ". Ustaw tę zmienną w środowisku serwera i uruchom serwer ponownie."
+  ],
   "2c67b88a7045c34f": "Link do przeglądu dla właściciela projektu",
   "0e35acbe3196a3e2": "Sprawdzanie ustawień weryfikacji WWW…",
   "47ab76d18e79f0d4": "Niestandardowe polecenie kompilacji",

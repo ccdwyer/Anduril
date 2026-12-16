@@ -14673,6 +14673,20 @@
   "47918d8dad2aabdf": "O provedor ainda está com este turno: ele está em execução ou o resultado está sendo lido. Ele ainda não pode ser concluído.",
   "f95490048c5d551a": "Este turno não precisa mais ser liquidado. Atualize para ver como terminou.",
   "0fa75529cea46afe": "Não há preço estimado definido para este modelo, então o turno não pode ser liquidado por estimativa. Peça ao administrador do servidor para adicionar uma tarifa.",
+  "aa5ff43ab774a9e4": "Segredos do verificador",
+  "684934ceff5a3be7": [
+    "Não vinculado. Execute ",
+    ["command"],
+    " em um terminal e depois defina ",
+    ["variable"],
+    " no ambiente do servidor."
+  ],
+  "af9d7b94de3d2811": ["Vinculado. O servidor tem ", ["variable"], "."],
+  "951f37573c4c709c": [
+    "Vinculado, mas o servidor não tem ",
+    ["variable"],
+    ". Defina-a no ambiente do servidor e reinicie o servidor."
+  ],
   "2c67b88a7045c34f": "Link de revisão para o proprietário do projeto",
   "0e35acbe3196a3e2": "Verificando a predefinição web…",
   "47ab76d18e79f0d4": "Comando de compilação personalizado",

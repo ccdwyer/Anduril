@@ -8,6 +8,7 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { useEnvironmentQuery } from "../../state/query";
 import { createConnectionsQuery, saveConnection } from "./connectionRpc";
+import { VerifierSecretsStatus } from "./VerifierSecretsStatus";
 
 type Platform = "ios" | "android";
 type Hold = typeof FactoryVerifierHold.Type;
@@ -259,6 +260,10 @@ export function MobileVerifierSettings({
           <Button size="xs" variant="ghost" disabled={busy} onClick={cancel}>{gt`Cancel`}</Button>
         </>
       )}
+      <VerifierSecretsStatus
+        platform={platform}
+        secrets={(query.data.verifierSecrets ?? []).filter((s) => s.pluginName === pluginName)}
+      />
       {status === "failed" && (
         <span role="alert">{gt`Save unconfirmed. Refresh and check the connection before retrying.`}</span>
       )}
