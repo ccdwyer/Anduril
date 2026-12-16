@@ -14,6 +14,7 @@ import * as CanaryController from "./canary/CanaryController.ts";
 import * as OfflineEvaluator from "./evaluation/OfflineEvaluator.ts";
 import * as FailureSignatureClusterer from "./mining/FailureSignatureClusterer.ts";
 import * as ImprovementRpc from "./outcomes/ImprovementRpc.ts";
+import * as LessonRegressionCheck from "./lessons/LessonRegressionCheck.ts";
 import * as BuilderLessons from "./lessons/LessonService.ts";
 import * as OutcomeReporter from "./outcomes/OutcomeReporter.ts";
 import * as ProposalService from "./proposals/ProposalService.ts";
@@ -326,6 +327,7 @@ export const layerWith = (options: FRuntimeOptions = {}) => {
     layerCanaryController,
     layerOutcomeReporter,
     layerBuilderLessons,
+    LessonRegressionCheck.layer.pipe(Layer.provide(layerBuilderLessons)),
     layerMemoryRpc,
     layerImprovementRpc,
   );
