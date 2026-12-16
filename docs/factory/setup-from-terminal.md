@@ -173,6 +173,19 @@ To end a grant early:
 anduril factory grant-setup --revoke
 ```
 
+## Review builder lessons
+
+Factory proposes lessons for its builders from failures that a later run fixed: a verifier check that failed and then passed, or a pull request reviewers asked to change and then accepted. A lesson reaches builders only after a project owner approves it:
+
+```sh
+anduril factory lessons list --owner <your-actor-id>
+anduril factory lessons approve --owner <your-actor-id> --lesson <lesson-id> --note "Seen on two tickets."
+```
+
+`reject` turns down a proposed lesson, and `withdraw` stops an approved one. You cannot approve a lesson you proposed. These commands refuse to run in an agent's shell, and no setup grant covers them.
+
+Every 6 hours, Factory checks whether the failure an approved lesson targets keeps coming back. If it does, Factory flags the lesson and stops giving it to builders. `list` shows flagged lessons with the reason. Approve one again to keep it, or withdraw it. `ANDURIL_FACTORY_LESSON_REGRESSION_CHECK_HOURS` changes the interval, and `0` turns the check off.
+
 ## When a command fails
 
 - **Factory is off on this server**: restart the server with `ANDURIL_FACTORY=1`.
