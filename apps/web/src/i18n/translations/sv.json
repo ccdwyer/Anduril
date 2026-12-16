@@ -14514,6 +14514,20 @@
   "47918d8dad2aabdf": "Leverantören har fortfarande den här omgången: den körs eller så läses resultatet. Den kan inte avslutas än.",
   "f95490048c5d551a": "Turen behöver inte längre regleras. Uppdatera för att se hur den slutade.",
   "0fa75529cea46afe": "Det finns inget uppskattat pris för den här modellen, så turen kan inte regleras till ett uppskattat pris. Be serveradministratören lägga till en taxa.",
+  "aa5ff43ab774a9e4": "Verifierarens hemligheter",
+  "684934ceff5a3be7": [
+    "Inte bunden. Kör ",
+    ["command"],
+    " i en terminal och ange sedan ",
+    ["variable"],
+    " i serverns miljö."
+  ],
+  "af9d7b94de3d2811": ["Bunden. Servern har ", ["variable"], "."],
+  "951f37573c4c709c": [
+    "Bunden, men servern har inte ",
+    ["variable"],
+    ". Ange den i serverns miljö och starta om servern."
+  ],
   "2c67b88a7045c34f": "Granskningslänk för projektägaren",
   "0e35acbe3196a3e2": "Kontrollerar webbförinställningen…",
   "47ab76d18e79f0d4": "Anpassat byggkommando",

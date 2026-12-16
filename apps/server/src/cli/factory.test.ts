@@ -463,3 +463,93 @@ it.effect("a setup command refuses to run inside an agent's shell", () =>
     assert.include(errors.join("\n"), "cannot run inside an agent's shell");
   }),
 );
+
+const IOS_VARIABLE = "FACTORY_SECRET_PROJECT_SHOP_0A1B2C3D__";
+const withSecrets = (change: string | null) => {
+  const state = setupState({ change });
+  const secret = (name: string, boundVariable: string | null, present: boolean) => ({
+    pluginName: "factory.verifier.ios",
+    name,
+    variable: IOS_VARIABLE + name,
+    boundVariable,
+    present,
+  });
+  return {
+    ...state,
+    verifiers: [
+      ...state.verifiers,
+      {
+        platform: "ios",
+        pluginName: "factory.verifier.ios",
+        enabled: true,
+        preset: null,
+        updatedAtMs: 3,
+        secrets: [
+          secret("SIGN_IN_USERNAME", IOS_VARIABLE + "SIGN_IN_USERNAME", true),
+          secret("SIGN_IN_PASSWORD", IOS_VARIABLE + "SIGN_IN_PASSWORD", false),
+          secret("SESSION_TOKEN", null, false),
+        ],
+      },
+    ],
+  };
+};
+
+it.effect(
+  "verifier secrets set sends only the name, and list shows each secret's state, never a value",
+  () =>
+    Effect.gen(function* () {
+      const bound = `SIGN_IN_PASSWORD is bound to ${IOS_VARIABLE}SIGN_IN_PASSWORD. Set that variable in the server's environment and restart the server.`;
+      const set = yield* runCli(
+        () => [
+          "verifier",
+          "secrets",
+          "set",
+          "--project",
+          PROJECT_ID,
+          "--platform",
+          "ios",
+          "--name",
+          "SIGN_IN_PASSWORD",
+        ],
+        (tool, input) =>
+          tool === "t3_project_list"
+            ? serving("verified")(tool, input)
+            : Effect.succeed({ structuredContent: withSecrets(bound) }),
+      );
+      assert.isUndefined(set.error);
+      assert.deepStrictEqual(set.calls, [
+        { action: "bind_secret", platform: "ios", name: "SIGN_IN_PASSWORD", projectId: PROJECT_ID },
+      ]);
+      assert.include(set.lines, bound);
+
+      const listed = yield* runCli(
+        () => ["verifier", "secrets", "list", "--project", PROJECT_ID],
+        (tool, input) =>
+          tool === "t3_project_list"
+            ? serving("verified")(tool, input)
+            : Effect.succeed({ structuredContent: withSecrets(null) }),
+      );
+      assert.isUndefined(listed.error);
+      assert.deepStrictEqual(
+        listed.lines.filter(
+          (line) => typeof line === "string" && /^(ios {6}\S| {9}(variable|would))/.test(line),
+        ),
+        [
+          "ios      SIGN_IN_USERNAME     bound, set on the server",
+          `         variable  ${IOS_VARIABLE}SIGN_IN_USERNAME`,
+          "ios      SIGN_IN_PASSWORD     bound, NOT set on the server",
+          `         variable  ${IOS_VARIABLE}SIGN_IN_PASSWORD`,
+          "ios      SESSION_TOKEN        not bound",
+          `         would use ${IOS_VARIABLE}SESSION_TOKEN`,
+        ],
+      );
+
+      const shell = yield* runCli(
+        () => ["verifier", "secrets", "unset", "--platform", "ios", "--name", "SESSION_TOKEN"],
+        servingSetup(setupState(), "unused"),
+        { env: { T3CODE_THREAD_ID: "thread-builder" } },
+      );
+      assert.include(shell.errors.join("\n"), "cannot run inside an agent's shell");
+      assert.deepStrictEqual(shell.calls, []);
+    }),
+);

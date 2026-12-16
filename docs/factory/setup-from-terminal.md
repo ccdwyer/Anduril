@@ -71,6 +71,23 @@ anduril factory verifier list
 anduril factory verifier update --preset web.preset.json
 ```
 
+### Bind the verifier's secrets
+
+A preset that signs in to the app, injects a session or reads a private registry needs secrets. Their values never pass through Anduril's CLI, Board or database. Each secret lives in a variable in the server's environment, named for the project, and the project's binding names that variable.
+
+```sh
+anduril factory verifier secrets set --platform ios --name SIGN_IN_PASSWORD
+```
+
+This binds the secret and prints the exact variable to set, such as `FACTORY_SECRET_SHOP_1A2B3C4D__SIGN_IN_PASSWORD`. Set it where you start the server, then restart the server. `--name` takes only a secret the verifier declares, and the binding can only name this project's own variable.
+
+```sh
+anduril factory verifier secrets list
+anduril factory verifier secrets unset --platform ios --name SIGN_IN_PASSWORD
+```
+
+`list` shows each declared secret as bound and set on the server, bound but not set, or not bound, with its variable. The Board's verifier settings show the same. `unset` removes the binding and leaves the variable alone.
+
 ## 6. Publish the recommended workflow
 
 ```sh

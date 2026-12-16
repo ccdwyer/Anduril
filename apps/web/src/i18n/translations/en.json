@@ -14358,6 +14358,20 @@
   "47918d8dad2aabdf": "The provider still has this turn: it is running or its result is being read. It cannot be settled yet.",
   "f95490048c5d551a": "This turn no longer needs settling. Refresh to see how it ended.",
   "0fa75529cea46afe": "No price estimate is set for this model, so the turn cannot be settled at an estimate. Ask the server administrator to add a tariff for it.",
+  "aa5ff43ab774a9e4": "Verifier secrets",
+  "684934ceff5a3be7": [
+    "Not bound. Run ",
+    ["command"],
+    " in a terminal, then set ",
+    ["variable"],
+    " in the server's environment."
+  ],
+  "af9d7b94de3d2811": ["Bound. The server has ", ["variable"], "."],
+  "951f37573c4c709c": [
+    "Bound, but the server does not have ",
+    ["variable"],
+    ". Set it in the server's environment and restart the server."
+  ],
   "2c67b88a7045c34f": "Review link for the project owner",
   "0e35acbe3196a3e2": "Checking web preset…",
   "47ab76d18e79f0d4": "Custom build command",

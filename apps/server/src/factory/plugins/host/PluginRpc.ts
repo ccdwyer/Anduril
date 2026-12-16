@@ -45,6 +45,10 @@ import {
 } from "../../notifications/WorkflowNotifications.ts";
 import { readAlertChannel } from "../../notifications/OperatorAlerts.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
+import {
+  projectVerifierSecretVariable,
+  verifierSecretStatuses,
+} from "../../verification/verifierSecrets.ts";
 
 const INTAKE_PLUGIN_PREFIX = "factory.intake.";
 const VERIFIER_OWNER_ONLY = "Only a project owner can change or turn off verifier settings.";
@@ -65,10 +69,23 @@ const describeVerifierChange = (
         changes.push(`${key} ${was} → ${now}`);
     }
   }
+  // Bindings name the variables that hold secrets, never their values.
+  const names = new Set([
+    ...Object.keys(before?.secretBindings ?? {}),
+    ...Object.keys(after.secretBindings),
+  ]);
+  for (const name of [...names].sort()) {
+    const [was, now] = [before?.secretBindings[name], after.secretBindings[name]];
+    if (was !== now)
+      changes.push(now ? `secret ${name} bound to ${now}` : `secret ${name} unbound`);
+  }
   if (changes.length === 0) return null;
   // Binding settings are JSON values, so they serialize without throwing.
-  const settings = (binding: PluginProjectBinding | undefined) =>
-    binding && { enabled: binding.enabled, config: binding.config };
+  const settings = (binding: PluginProjectBinding | undefined) => {
+    if (!binding) return undefined;
+    const { enabled, config, secretBindings } = binding;
+    return { enabled, config, secretBindings };
+  };
   return {
     summary: `${after.pluginName} for ${after.projectId}: ${changes.join("; ")}`.slice(0, 1000),
     payloadSha256: Sha256Hex.make(
@@ -77,6 +94,37 @@ const describeVerifierChange = (
         .digest("hex"),
     ),
   };
+};
+
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Terminal setup changes a verifier's preset or its secret bindings, never both in one call, and
+ * binds a secret only to the project's own variable for it.
+ */
+const terminalVerifierRefusal = (
+  grant: "set_verifier" | "set_verifier_secrets",
+  input: FactoryPluginsBindProjectInput,
+  current: PluginProjectBinding | undefined,
+) => {
+  const before = current?.secretBindings ?? {};
+  const after = input.secretBindings ?? {};
+  if (grant === "set_verifier")
+    return sameJson(before, after)
+      ? null
+      : "Saving a preset from the terminal keeps its secret bindings. Use `verifier secrets` to change them.";
+  if (
+    !current ||
+    (input.enabled ?? true) !== current.enabled ||
+    !sameJson(input.config, current.config)
+  )
+    return "Changing secret bindings from the terminal keeps the saved preset as it is.";
+  for (const [name, variable] of Object.entries(after)) {
+    const own = projectVerifierSecretVariable(input.projectId, name);
+    if (before[name] !== variable && variable !== own)
+      return `${name} can be bound only to this project's own variable, ${own}.`;
+  }
+  return null;
 };
 
 const isOfficialVendorIntakeApiBaseUrl = (pluginName: string, rawUrl: unknown): boolean => {
@@ -149,7 +197,11 @@ const make = Effect.gen(function* () {
     const projectRoles = yield* resolveProjectRoles();
     const owner = yield* FactoryOwnerCaller.current;
     if (owner) {
-      if (owner.grant !== "bind_repository" && owner.grant !== "set_verifier")
+      if (
+        owner.grant !== "bind_repository" &&
+        owner.grant !== "set_verifier" &&
+        owner.grant !== "set_verifier_secrets"
+      )
         return yield* new FactoryPluginError({
           reason: "not_permitted",
           message: "Factory setup from the terminal cannot change this connection.",
@@ -372,11 +424,24 @@ const make = Effect.gen(function* () {
               ),
             )
           : {};
+      const secretsProject = input.kind === "verifier" ? input.projectId : undefined;
       return {
         ...summary,
         ...(repositorySetup ? { repositorySetup } : {}),
         ...(input.projectId && input.kind === "intake"
           ? { intakeSecretPrefix: formatProjectIntakeSecretEnvPrefix(input.projectId) }
+          : {}),
+        ...(secretsProject
+          ? {
+              verifierSecrets: plugins.flatMap((plugin) =>
+                verifierSecretStatuses(
+                  secretsProject,
+                  plugin.name,
+                  plugin.secretNames,
+                  bindings.find((item) => item.pluginName === plugin.name),
+                ),
+              ),
+            }
           : {}),
         plugins: [...plugins],
         bindings: bindings.filter((item) => item.pluginName !== FACTORY_REPOSITORY_PLUGIN),
@@ -515,6 +580,11 @@ const make = Effect.gen(function* () {
           reason: "invalid_config",
           message: "This connection changed. Reload before saving.",
         });
+      }
+      if (owner?.grant === "set_verifier" || owner?.grant === "set_verifier_secrets") {
+        const refusal = terminalVerifierRefusal(owner.grant, input, current);
+        if (refusal)
+          return yield* new FactoryPluginError({ reason: "not_permitted", message: refusal });
       }
       if (input.pluginName === FACTORY_REPOSITORY_PLUGIN && Option.isSome(sqlOpt)) {
         // The owner or project may have changed while Git was inspecting the checkout.

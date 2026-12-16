@@ -33,6 +33,7 @@ import { DRpcGateway } from "../authoring/AuthoringGateways.ts";
 import { canonicalDefinitionSha256 } from "../authoring/registry/CanonicalSerializer.ts";
 import { FactoryOwnerCaller, type FactorySetupGrant } from "../roles/FactoryOwnerCaller.ts";
 import { B2RpcGateway } from "../verification/VerificationGateways.ts";
+import { projectVerifierSecretVariable } from "../verification/verifierSecrets.ts";
 
 const FactorySetupTool = Tool.make("factory_setup", {
   failure: OrchestratorMcpFailure,
@@ -44,7 +45,7 @@ const FactorySetupTool = Tool.make("factory_setup", {
     DRpcGateway,
   ],
   description:
-    "Set up a Factory project the way the Board's project setup does. Every action takes `projectId` and returns the project's setup. status: read it. bind_repository: confirm the project's Git checkout, with optional `baseBranch`, `worktreeRoot` (an absolute folder outside every checkout) and `repo` (owner/name). set_verifier: save `preset`, a verifier preset object whose `platform` is web, ios or android; `enabled` defaults to true. publish_workflow: dry-run the recommended workflow and publish it.",
+    "Set up a Factory project the way the Board's project setup does. Every action takes `projectId` and returns the project's setup. status: read it. bind_repository: confirm the project's Git checkout, with optional `baseBranch`, `worktreeRoot` (an absolute folder outside every checkout) and `repo` (owner/name). set_verifier: save `preset`, a verifier preset object whose `platform` is web, ios or android; `enabled` defaults to true. bind_secret / unbind_secret: bind `name`, a secret the `platform` verifier declares, to the project's own server variable, or remove that binding; never a value. publish_workflow: dry-run the recommended workflow and publish it.",
   parameters: Schema.Struct({
     action: FactorySetupAction,
     projectId: ProjectId,
@@ -53,6 +54,8 @@ const FactorySetupTool = Tool.make("factory_setup", {
     repo: Schema.optional(Schema.String),
     preset: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
     enabled: Schema.optional(Schema.Boolean),
+    platform: Schema.optional(VerifierPlatform),
+    name: Schema.optional(TrimmedNonEmptyString),
   }),
   success: FactorySetupState,
 }).annotate(Tool.Destructive, false);
@@ -129,6 +132,9 @@ const readStateWithGrant = Effect.fn("FactorySetupTools.readState")(function* (
           enabled: binding?.enabled ?? false,
           preset: binding?.config ?? null,
           updatedAtMs: binding?.updatedAtMs ?? null,
+          secrets: (verifiers.verifierSecrets ?? []).filter(
+            (secret) => secret.pluginName === pluginName,
+          ),
         },
       ];
     }),
@@ -211,6 +217,65 @@ const setVerifier = Effect.fn("FactorySetupTools.setVerifier")(function* (input:
   );
 });
 
+/** Binds or unbinds one declared secret; the preset stays exactly as it is saved. */
+const setSecret = Effect.fn("FactorySetupTools.setSecret")(function* (
+  input: Params,
+  bind: boolean,
+) {
+  const { platform, name } = input;
+  if (platform === undefined || name === undefined)
+    return yield* invalid("This action needs `platform` and `name`.");
+  const b2 = yield* B2RpcGateway;
+  const pluginName = TrimmedNonEmptyString.make(verifierPluginName(platform));
+  const listed = yield* b2
+    .listPlugins({ projectId: input.projectId, kind: "verifier" }, NO_SESSION)
+    .pipe(Effect.mapError(refused));
+  const plugin = listed.plugins.find((item) => item.name === pluginName);
+  if (!plugin)
+    return yield* invalid(`This server has no ${platform} verifier. Check that it is enabled.`);
+  if (!plugin.secretNames.includes(name))
+    return yield* invalid(
+      plugin.secretNames.length === 0
+        ? `The ${platform} verifier declares no secrets.`
+        : `The ${platform} verifier does not declare ${name}. It declares ${plugin.secretNames.join(", ")}.`,
+    );
+  const binding = listed.bindings.find((item) => item.pluginName === pluginName);
+  if (!binding)
+    return yield* invalid(
+      `The project has no ${platform} preset yet. Add one before binding its secrets.`,
+    );
+  const variable = projectVerifierSecretVariable(input.projectId, name);
+  const { [name]: _previous, ...others } = binding.secretBindings;
+  if (bind ? binding.secretBindings[name] !== variable : _previous !== undefined)
+    yield* b2
+      .bindPluginProject(
+        {
+          projectId: input.projectId,
+          pluginName,
+          enabled: binding.enabled,
+          expectedUpdatedAtMs: binding.updatedAtMs,
+          config: binding.config,
+          secretBindings: bind
+            ? { ...others, [name]: TrimmedNonEmptyString.make(variable) }
+            : others,
+        },
+        NO_SESSION,
+      )
+      .pipe(Effect.mapError(refused));
+  const state = yield* readState(input.projectId, null);
+  const present = state.verifiers
+    .find((verifier) => verifier.platform === platform)
+    ?.secrets.find((secret) => secret.name === name)?.present;
+  return {
+    ...state,
+    change: !bind
+      ? `${name} is not bound for the ${platform} verifier.`
+      : present
+        ? `${name} is bound to ${variable}, which the running server has.`
+        : `${name} is bound to ${variable}. Set that variable in the server's environment and restart the server.`,
+  };
+});
+
 const publishWorkflow = Effect.fn("FactorySetupTools.publishWorkflow")(function* (
   input: Params,
   actorId: SteeringAuthorId,
@@ -276,6 +341,8 @@ const GRANTS: Record<Params["action"], FactorySetupGrant> = {
   status: "read_setup",
   bind_repository: "bind_repository",
   set_verifier: "set_verifier",
+  bind_secret: "set_verifier_secrets",
+  unbind_secret: "set_verifier_secrets",
   publish_workflow: "publish_recommended_workflow",
 };
 
@@ -311,6 +378,10 @@ export const handlers = McpToolAccess.toLayer(FactorySetupToolkit, {
             return yield* bindRepository(input);
           case "set_verifier":
             return yield* setVerifier(input);
+          case "bind_secret":
+            return yield* setSecret(input, true);
+          case "unbind_secret":
+            return yield* setSecret(input, false);
           case "publish_workflow":
             return yield* publishWorkflow(input, actorId);
         }

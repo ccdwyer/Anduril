@@ -1,7 +1,12 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { FactoryRepositorySetup, VerifierPlatform } from "./factoryPlugins.ts";
+import {
+  FactoryRepositorySetup,
+  FactoryVerifierSecretStatus,
+  VerifierPlatform,
+} from "./factoryPlugins.ts";
 
 /**
  * What `factory_setup` (and `anduril factory`) reads and changes: the same repository binding,
@@ -12,6 +17,8 @@ export const FactorySetupAction = Schema.Literals([
   "bind_repository",
   "publish_workflow",
   "set_verifier",
+  "bind_secret",
+  "unbind_secret",
 ]);
 export type FactorySetupAction = typeof FactorySetupAction.Type;
 
@@ -22,6 +29,10 @@ export const FactorySetupVerifier = Schema.Struct({
   /** The saved preset, or null when this project has none for the platform. */
   preset: Schema.NullOr(Schema.Record(Schema.String, Schema.Json)),
   updatedAtMs: Schema.NullOr(NonNegativeInt),
+  /** Each secret the verifier declares, as this project binds it. */
+  secrets: Schema.Array(FactoryVerifierSecretStatus).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
 });
 export type FactorySetupVerifier = typeof FactorySetupVerifier.Type;
 

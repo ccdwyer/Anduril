@@ -448,9 +448,102 @@ const verifierListCommand = Command.make("list", setupFlags).pipe(
   ),
 );
 
+const SECRET_STATES = {
+  ready: "bound, set on the server",
+  unset: "bound, NOT set on the server",
+  unbound: "not bound",
+} as const;
+
+const secretState = (secret: FactorySetupState["verifiers"][number]["secrets"][number]) =>
+  secret.boundVariable === null ? "unbound" : secret.present ? "ready" : "unset";
+
+const printSecrets = Effect.fn("cli.factory.printSecrets")(function* (
+  verifiers: FactorySetupState["verifiers"],
+) {
+  const declared = verifiers.flatMap((verifier) =>
+    verifier.secrets.map((secret) => ({ platform: verifier.platform, secret })),
+  );
+  if (declared.length === 0)
+    return yield* Console.log("No verifier on this server declares a secret.");
+  for (const { platform, secret } of declared) {
+    yield* Console.log(
+      `${platform.padEnd(8)} ${secret.name.padEnd(20)} ${SECRET_STATES[secretState(secret)]}`,
+    );
+    const variable = secret.boundVariable ?? secret.variable;
+    yield* Console.log(
+      `         ${secret.boundVariable === null ? "would use" : "variable "} ${variable}`,
+    );
+  }
+});
+
+const secretFlags = {
+  ...setupFlags,
+  platform: Flag.Literals("platform", VerifierPlatform.literals).pipe(
+    Flag.withDescription("The verifier whose secret this is: web, ios or android."),
+  ),
+  name: Flag.String("name").pipe(
+    Flag.withDescription(
+      "A secret the verifier declares, such as SIGN_IN_PASSWORD. Never the secret's value.",
+    ),
+  ),
+};
+
+const secretsSetCommand = Command.make("set", secretFlags).pipe(
+  Command.withDescription(
+    "Bind a declared secret to this project's own server variable and print the variable to set. Never takes the value.",
+  ),
+  Command.withHandler((flags) =>
+    runSetup(flags, "verifier secrets set", {
+      action: "bind_secret",
+      platform: flags.platform,
+      name: flags.name,
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const secretsUnsetCommand = Command.make("unset", secretFlags).pipe(
+  Command.withDescription("Remove a secret's binding. The server variable itself is left alone."),
+  Command.withHandler((flags) =>
+    runSetup(flags, "verifier secrets unset", {
+      action: "unbind_secret",
+      platform: flags.platform,
+      name: flags.name,
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const secretsListCommand = Command.make("list", setupFlags).pipe(
+  Command.withDescription(
+    "List each secret the project's verifiers declare: bound or not, and whether the running server has its variable. Never shows a value.",
+  ),
+  Command.withHandler((flags) =>
+    withThreadTools(
+      { ...flags, clientLabel: `${APP_CLI_NAME} factory verifier secrets list` },
+      Effect.fn("cli.factory.secretsList")(function* (tools) {
+        const project = yield* resolveProject(tools, flags.project);
+        const state = yield* callSetup(tools, { action: "status", projectId: project.id });
+        if (flags.json) return yield* printJson(state.verifiers.flatMap((v) => v.secrets));
+        yield* printSecrets(state.verifiers);
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
+const verifierSecretsCommand = Command.make("secrets").pipe(
+  Command.withDescription(
+    "Bind a verifier's declared secrets to server-only variables. Values never pass through Anduril's CLI or Board.",
+  ),
+  Command.withSubcommands([secretsSetCommand, secretsListCommand, secretsUnsetCommand]),
+);
+
 const verifierCommand = Command.make("verifier").pipe(
-  Command.withDescription("Add, list or update a project's verifier presets."),
-  Command.withSubcommands([verifierAddCommand, verifierUpdateCommand, verifierListCommand]),
+  Command.withDescription("Add, list or update a project's verifier presets and their secrets."),
+  Command.withSubcommands([
+    verifierAddCommand,
+    verifierUpdateCommand,
+    verifierListCommand,
+    verifierSecretsCommand,
+  ]),
 );
 
 export const factoryCommand = Command.make("factory").pipe(
