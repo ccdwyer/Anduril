@@ -2,6 +2,7 @@ import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as ServerConfig from "../config.ts";
 import * as FactoryCoordinator from "../factory/FactoryCoordinator.ts";
 import * as FactoryIngestor from "../factory/FactoryIngestor.ts";
+import * as TurnRunawayLimit from "../factory/org/budgets/TurnRunawayLimit.ts";
 import * as CandidateVerification from "../factory/verification/CandidateVerification.ts";
 import * as FactoryMonitor from "../factory/FactoryMonitor.ts";
 import * as FactoryAgentSendGate from "../factory/steering/FactoryAgentSendGate.ts";
@@ -767,6 +768,8 @@ export const layerProduction = Layer.mergeAll(
       ),
     ),
   ),
+  // Per-turn runaway limit: off unless T3CODE_FACTORY=1; report-only unless set to enforce.
+  TurnRunawayLimit.layer.pipe(Layer.provide(layerEventSink)),
   // B1 Steering: routing, acknowledgments and its startup work, on the same guarded coordinator.
   SteeringRuntime.layerWorkers.pipe(Layer.provide(layerSteeringDependencies)),
   SteeringRuntime.layerRpc.pipe(Layer.provide(layerSteeringDependencies)),
