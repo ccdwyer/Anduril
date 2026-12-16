@@ -556,6 +556,48 @@ interface SimRuntime {
   }>;
 }
 
+interface SimDeviceType {
+  readonly identifier: string;
+  readonly modelIdentifier?: string;
+}
+
+const modelNumber = (modelIdentifier: string | undefined) => {
+  const match = /^iPhone(\d+),(\d+)$/.exec(modelIdentifier ?? "");
+  return match ? { major: Number(match[1]), minor: Number(match[2]) } : undefined;
+};
+
+/**
+ * The newest iPhone by hardware model id ("iPhone19,2"): highest major, then lowest minor,
+ * which is the flagship of that year. simctl's list order is not stable across Xcode versions.
+ * Without model ids, the first iPhone offered.
+ */
+export const defaultIphone = <T extends { readonly identifier: string }>(
+  iphones: ReadonlyArray<T>,
+  deviceTypes: ReadonlyArray<SimDeviceType>,
+): T | undefined => {
+  const models = new Map(deviceTypes.map((type) => [type.identifier, type.modelIdentifier]));
+  let best: { readonly type: T; readonly major: number; readonly minor: number } | undefined;
+  for (const type of iphones) {
+    const model = modelNumber(models.get(type.identifier));
+    if (
+      model &&
+      (!best ||
+        model.major > best.major ||
+        (model.major === best.major && model.minor < best.minor))
+    )
+      best = { type, ...model };
+  }
+  return best?.type ?? iphones[0];
+};
+
+const iosDeviceTypes = async (host: DeviceHost): Promise<ReadonlyArray<SimDeviceType>> =>
+  (
+    await simctlJson<{ devicetypes?: ReadonlyArray<SimDeviceType> }>(host, [
+      "list",
+      "devicetypes",
+    ]).catch(() => ({ devicetypes: [] }))
+  ).devicetypes ?? [];
+
 const iosRuntimes = async (host: DeviceHost) =>
   (
     await simctlJson<{ runtimes: ReadonlyArray<SimRuntime> }>(host, [
@@ -957,13 +999,12 @@ const provisionIosNow = async (
     const iphones = (runtime.supportedDeviceTypes ?? []).filter((type) =>
       type.productFamily ? type.productFamily === "iPhone" : type.name.startsWith("iPhone"),
     );
-    // simctl lists device types oldest first, so the last iPhone is the newest.
     const type = options.deviceType
       ? (runtime.supportedDeviceTypes ?? []).find(
           (candidate) =>
             candidate.name === options.deviceType || candidate.identifier === options.deviceType,
         )
-      : iphones.at(-1);
+      : defaultIphone(iphones, await iosDeviceTypes(host));
     if (!type)
       throw new DeviceError({
         message: options.deviceType
