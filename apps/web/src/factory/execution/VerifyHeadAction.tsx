@@ -266,7 +266,7 @@ export function VerifyHeadForm({
             </p>
           </fieldset>
           {problem && (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="text-sm whitespace-pre-line text-destructive">
               {problem}
             </p>
           )}
