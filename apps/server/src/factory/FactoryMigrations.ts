@@ -4,6 +4,7 @@ import { distributedMigration } from "./distributed/Migration.ts";
 import { distributedReasonMigration } from "./distributed/ReasonMigration.ts";
 import { collaborationMigration } from "./collaboration/Migration.ts";
 import { errorWatchMigration } from "./errorwatch/ErrorWatchMigration.ts";
+import { setupGrantsMigration } from "./setup/SetupGrants.ts";
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -286,8 +287,9 @@ const migrations = {
     yield* sql`ALTER TABLE factory_collab_shared ADD COLUMN deferred_by TEXT`;
     yield* sql`ALTER TABLE factory_collab_shared ADD COLUMN deferred_at_ms INTEGER`;
   }),
+  "22_SetupGrants": setupGrantsMigration,
 };
-const LATEST_FACTORY_MIGRATION_ID = 21;
+const LATEST_FACTORY_MIGRATION_ID = 22;
 
 const run = Migrator.make({});
 
