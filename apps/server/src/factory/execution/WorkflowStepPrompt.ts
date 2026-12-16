@@ -7,6 +7,7 @@ import {
   renderTemplate,
   type PromptTemplateResolverPort,
 } from "../steering/templates/promptTemplates.ts";
+import { renderBuilderLessonsSection } from "../improvement/lessons/LessonPrompt.ts";
 
 const encode = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const invalid = (message: string) =>
@@ -18,6 +19,7 @@ export const renderWorkflowStepPrompt = Effect.fn("Factory.renderWorkflowStepPro
   requestId: string,
   intentRevision: number,
   resolver?: PromptTemplateResolverPort["Service"],
+  approvedLessons: ReadonlyArray<string> = [],
 ) {
   const { node, input, outputs, definition, pinnedTemplateVersion } = context;
   for (const key of ["providerFamily", "model", "prompt"]) {
@@ -120,6 +122,11 @@ export const renderWorkflowStepPrompt = Effect.fn("Factory.renderWorkflowStepPro
   } else if (instructions) {
     sections.push(instructions);
   }
+  const lessons =
+    node.role === "builder" || node.role === undefined
+      ? renderBuilderLessonsSection(approvedLessons)
+      : undefined;
+  if (lessons) sections.push(lessons);
   sections.push(stepContext);
   return sections.join("\n\n");
 });
