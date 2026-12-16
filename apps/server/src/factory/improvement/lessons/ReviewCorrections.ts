@@ -4,7 +4,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { recordLessonObservation } from "./LessonService.ts";
 
-export const REVIEW_CORRECTION_SIGNATURE = "review: changes requested";
+const REVIEW_CORRECTION_SIGNATURE = "review: changes requested";
 
 /**
  * Anduril learns that reviewers asked for changes, not what they asked for, so the lesson can only
