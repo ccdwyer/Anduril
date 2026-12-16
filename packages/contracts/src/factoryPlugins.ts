@@ -131,6 +131,35 @@ export const PresetTestCommand = Schema.Struct({
 });
 export type PresetTestCommand = typeof PresetTestCommand.Type;
 
+/**
+ * A check on the merged tree after each child of a feature is integrated, even when Git merged it
+ * cleanly. `paths` are globs from the repository root, such as `apps/web/src/i18n/*.json`.
+ */
+export const IntegrationContentCheck = Schema.Union([
+  /** Each matching file must be valid JSON with no key repeated inside one object. */
+  Schema.Struct({
+    kind: Schema.Literal("json_unique_keys"),
+    name: TrimmedNonEmptyString,
+    paths: Schema.NonEmptyArray(TrimmedNonEmptyString),
+  }),
+  /**
+   * In each matching file, the first capture group of `pattern` must never match the same text
+   * twice, such as `^\s*"([\w.]+)":` for the keys of a registry written as code.
+   */
+  Schema.Struct({
+    kind: Schema.Literal("unique_matches"),
+    name: TrimmedNonEmptyString,
+    paths: Schema.NonEmptyArray(TrimmedNonEmptyString),
+    pattern: TrimmedNonEmptyString,
+  }),
+]);
+export type IntegrationContentCheck = typeof IntegrationContentCheck.Type;
+
+// Applies to features, not to one platform: every preset of a project may add checks.
+const integrationFields = {
+  mergeChecks: Schema.optional(Schema.Array(IntegrationContentCheck)),
+};
+
 export const WebVerifierPresetConfig = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   presetId: TrimmedNonEmptyString,
@@ -139,6 +168,7 @@ export const WebVerifierPresetConfig = Schema.Struct({
   tests: Schema.optional(PresetTestCommand),
   /** Whether Sentry and Bugsnag items count as bug tickets (default true). */
   errorTrackerBugs: Schema.optional(Schema.Boolean),
+  ...integrationFields,
   buildCommand: TrimmedNonEmptyString,
   previewCommand: TrimmedNonEmptyString,
   targetUrl: TrimmedNonEmptyString,
@@ -237,6 +267,7 @@ export const IosVerifierPresetConfig = Schema.Struct({
   tests: Schema.optional(PresetTestCommand),
   /** Whether Sentry and Bugsnag items count as bug tickets (default true). */
   errorTrackerBugs: Schema.optional(Schema.Boolean),
+  ...integrationFields,
   ...mobileBuildFields,
   bundleId: TrimmedNonEmptyString,
   appLinkSchemes: Schema.Array(TrimmedNonEmptyString),
@@ -272,6 +303,7 @@ export const AndroidVerifierPresetConfig = Schema.Struct({
   tests: Schema.optional(PresetTestCommand),
   /** Whether Sentry and Bugsnag items count as bug tickets (default true). */
   errorTrackerBugs: Schema.optional(Schema.Boolean),
+  ...integrationFields,
   ...mobileBuildFields,
   packageName: TrimmedNonEmptyString,
   appLinkSchemes: Schema.Array(TrimmedNonEmptyString),
