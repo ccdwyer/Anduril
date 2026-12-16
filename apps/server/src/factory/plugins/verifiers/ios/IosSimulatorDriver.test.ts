@@ -1034,8 +1034,12 @@ const SPRINGBOARD_WITH = (source: string) => ({
 
 // A sign-in screen whose fields hold what was typed; the first `drops` typings of the username
 // lose their second character, as a busy machine's WebDriverAgent does.
-const signInDevice = (drops: number) => {
+// With `notice`, a dev build's LogBox notice sits over the form until its close button is tapped.
+const signInDevice = (drops: number, notice = false) => {
   const held = { username: "", secure: "" };
+  // What was tapped and typed, in order.
+  const events: Array<string> = [];
+  let noticeShown = notice;
   const keys: Array<{ readonly value: ReadonlyArray<string>; readonly frequency?: number }> = [];
   let focused: keyof typeof held | undefined;
   let signedIn = false;
@@ -1056,6 +1060,20 @@ const signInDevice = (drops: number) => {
     node("TextField", "sign-in-username", "Username", held.username || null, 200),
     node("SecureTextField", "sign-in-password", "Password", "•".repeat(held.secure.length), 300),
     node("Button", "sign-in-submit", "Sign in", null, 400),
+    ...(noticeShown
+      ? [
+          {
+            ...node(
+              "Other",
+              "logbox",
+              "!, Fixture logged error: the price feed is unavailable",
+              null,
+              0,
+            ),
+            rect: { x: 10, y: 780, width: 382, height: 48 },
+          },
+        ]
+      : []),
   ];
   const source = () =>
     JSON.stringify({
@@ -1075,13 +1093,17 @@ const signInDevice = (drops: number) => {
     front: () => APP(source()),
     sent: (path, body) => {
       if (path.endsWith("/wda/tap")) {
-        const { y } = body as { readonly y: number };
+        const { x, y } = body as { readonly x: number; readonly y: number };
+        events.push(`tap ${x},${y}`);
+        // The notice's close button is at its right end.
+        if (noticeShown && y === 804 && x === 370) noticeShown = false;
         focused = y === 222 ? "username" : y === 322 ? "secure" : undefined;
         if (y === 422) signedIn = true;
       }
       if (path.endsWith("/wda/keys") && focused !== undefined) {
         const sent = body as (typeof keys)[number];
         keys.push(sent);
+        events.push("keys");
         const [erase = "", text = ""] = sent.value;
         const landed =
           focused === "username" && usernameTypings++ < drops
@@ -1091,7 +1113,7 @@ const signInDevice = (drops: number) => {
       }
     },
   });
-  return { device, keys };
+  return { device, keys, events };
 };
 
 it.effect("types a sign-in field again, erased and slowly, when a key drops (issue 13)", () =>
@@ -1136,6 +1158,36 @@ it.effect("types a sign-in field again, erased and slowly, when a key drops (iss
     assert.notInclude(dropped.observation.setupBlocked, "refused the account");
     assert.strictEqual(dropped.keys.length, 2);
   }),
+);
+
+it.effect(
+  "closes a LogBox notice before it signs in, and keeps it as evidence (issue 13, #30)",
+  () =>
+    Effect.gen(function* () {
+      const { device, events } = signInDevice(0, true);
+      const observation = yield* device.session(null, {
+        signIn: {
+          screen: {
+            usernameField: { id: "sign-in-username" },
+            secureField: { id: "sign-in-password" },
+            submitButton: { id: "sign-in-submit" },
+            signedIn: { texts: ["Signed in"] },
+          },
+          credentials: {
+            username: "fixture-tester",
+            password: ["fixture", "phrase", "4711"].join("-"),
+          },
+        },
+      });
+      assert.isUndefined(observation.setupBlocked);
+      assert.include(observation.visibleTexts, "Signed in");
+      // The notice's close button is tapped before the first field is.
+      assert.strictEqual(events[0], "tap 370,804");
+      assert.strictEqual(events[1], "tap 200,222");
+      assert.deepStrictEqual(observation.logBoxDismissed, [
+        'notice "Fixture logged error: the price feed is unavailable"',
+      ]);
+    }),
 );
 
 it.effect("reads the screen only once the launched app is in front and settled (E6)", () =>
