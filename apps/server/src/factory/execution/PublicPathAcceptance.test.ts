@@ -771,8 +771,14 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
     {
       intake:
         "SELECT 1 FROM factory_intake_outbox WHERE work_item_id=? AND status IN ('dispatched','failed')",
-      verification:
-        "SELECT 1 FROM factory_candidate_jobs WHERE candidate_id=? AND status NOT IN ('pending','running')",
+      // Done means its lease is released too: a restart before that leaves the step leased for a
+      // whole TTL, and no rerun is claimed meanwhile.
+      verification: `SELECT 1 FROM factory_candidate_jobs j
+        JOIN factory_candidate_manifests m ON m.candidate_id=j.candidate_id
+        WHERE j.candidate_id=? AND j.status NOT IN ('pending','running') AND NOT EXISTS (
+          SELECT 1 FROM factory_fleet_leases l
+          WHERE l.request_id=m.request_id AND l.step_id=m.step_id AND l.active=1
+        )`,
       approval:
         "SELECT 1 FROM factory_approval_wakeups WHERE decision_id=? AND status IN ('completed','failed')",
       review:
