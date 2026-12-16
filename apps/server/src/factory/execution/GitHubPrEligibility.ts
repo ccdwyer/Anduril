@@ -34,6 +34,8 @@ import { FeatureApprovalGate, featureDeliveryHold } from "../features/FeatureSch
 
 import { ReadOnlyRecoveryGuardPort } from "../ops/backup/ReadOnlyRecoveryGuardPort.ts";
 
+import { describeBaselineFinding } from "./BaselineTightening.ts";
+
 import { ExecutionLedgerStore, isExecutionStopped } from "./ExecutionLedgerStore.ts";
 
 import {
@@ -44,6 +46,14 @@ import {
 } from "./GitHubPrDeliveryModel.ts";
 
 import type { GitHubPrDeliveryService } from "./GitHubPrDeliveryModel.ts";
+
+/** A flagged candidate may open its PR, but only a person merges it. */
+export const NEEDS_PERSON_TO_MERGE = "needs_person_to_merge";
+
+export const needsPersonDetail = (
+  findings: ReadonlyArray<Parameters<typeof describeBaselineFinding>[0]>,
+) =>
+  `Factory will not merge this pull request: ${findings.map(describeBaselineFinding).join("; ")}. A person must review and merge it on GitHub.`;
 
 export const makeEligibility = (deps: {
   readonly ledger: ExecutionLedgerStore["Service"];
@@ -338,6 +348,12 @@ export const makeEligibility = (deps: {
         }
       }
 
+      const baselineFindings = manifest.baselineFindings ?? [];
+      if (baselineFindings.length > 0) {
+        blockingReasons.push(NEEDS_PERSON_TO_MERGE);
+        details.push(needsPersonDetail(baselineFindings));
+      }
+
       // A feature build approved earlier may since have gone stale: ask the feature gate again.
       const featureHold = yield* featureDeliveryHold(
         Option.orElse(
@@ -408,14 +424,16 @@ export const makeEligibility = (deps: {
     const mobileGap = check.blockingReasons.some((reason) =>
       reason.startsWith("mobile_not_checked:"),
     );
-    const blocking = reconciling
-      ? check.blockingReasons.filter(
-          (reason) =>
-            !reason.startsWith("feature_") &&
-            !reason.startsWith("mobile_not_checked:") &&
-            !(mobileGap && reason === "candidate_report_mismatch"),
-        )
-      : check.blockingReasons;
+    const blocking = (
+      reconciling
+        ? check.blockingReasons.filter(
+            (reason) =>
+              !reason.startsWith("feature_") &&
+              !reason.startsWith("mobile_not_checked:") &&
+              !(mobileGap && reason === "candidate_report_mismatch"),
+          )
+        : check.blockingReasons
+    ).filter((reason) => stage === "pre_merge" || reason !== NEEDS_PERSON_TO_MERGE);
     if (blocking.length > 0) {
       return yield* new GitHubPrDeliveryError({
         reason: "eligibility_failed",

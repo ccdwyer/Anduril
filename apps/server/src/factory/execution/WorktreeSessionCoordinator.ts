@@ -22,6 +22,13 @@ import { LeasePort } from "../fleet/leases/LeasePort.ts";
 import { YoloYeetModeService } from "../ideation/YoloYeetModeService.ts";
 import { computeDirectoryBuildId } from "../plugins/verifiers/web/WebVerifierPlugin.ts";
 import {
+  baselineDiffArgs,
+  findBaselineLoosening,
+  DEFAULT_TIGHTENING_POLICY,
+  readTighteningPolicy,
+  UNREADABLE_DIFF,
+} from "./BaselineTightening.ts";
+import {
   ExecutionLedgerStore,
   type CandidateManifestRecord,
   type RecordCandidateManifestInput,
@@ -265,6 +272,20 @@ export const runGitChecked = Effect.fn("WorktreeSessionCoordinator.runGitChecked
   }
   return res.stdout.trimEnd();
 });
+
+/** A diff that cannot be read is itself a finding: the candidate then waits for a person. */
+export const readBaselineFindings = Effect.fn("WorktreeSessionCoordinator.readBaselineFindings")(
+  function* (cwd: string, baseSha: string, headSha: string, changedPaths: ReadonlyArray<string>) {
+    const diff = yield* runGit(cwd, baselineDiffArgs(baseSha, headSha)).pipe(
+      Effect.orElseSucceed(() => ({ code: 1, stdout: "", stderr: "" })),
+    );
+    if (diff.code !== 0) return [UNREADABLE_DIFF];
+    const policy = yield* readTighteningPolicy.pipe(
+      Effect.orElseSucceed(() => DEFAULT_TIGHTENING_POLICY),
+    );
+    return findBaselineLoosening({ changedPaths, diff: diff.stdout, policy });
+  },
+);
 
 const verifyCheckoutBase = Effect.fn("WorktreeSessionCoordinator.verifyCheckoutBase")(function* (
   workspacePath: string,
@@ -1110,6 +1131,12 @@ const make = Effect.gen(function* () {
       .split("\0")
       .filter((line) => line.length > 0)
       .toSorted();
+    const baselineFindings = yield* readBaselineFindings(
+      verifiedWorkspacePath,
+      input.baseSha,
+      headSha,
+      changedPaths,
+    );
 
     const lockfileDigest = yield* computeLockfileDigest(verifiedWorkspacePath);
     const buildDigest = NodeCrypto.createHash("sha256")
@@ -1247,6 +1274,7 @@ const make = Effect.gen(function* () {
         testReport: input.testReport ?? null,
         sensitiveClearedBy: resolvedSensitiveClearedBy,
         sensitivePaths: resolvedSensitivePaths,
+        baselineFindings,
         status: "committed",
         ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
       })

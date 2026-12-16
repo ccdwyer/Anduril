@@ -579,6 +579,15 @@ const migration0028RepairFindings = Effect.gen(function* () {
   `;
 });
 
+const migration0029BaselineFindings = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // NULL marks a candidate recorded before baselines were checked.
+  yield* sql`
+    ALTER TABLE factory_candidate_manifests ADD COLUMN baseline_findings_json TEXT
+      CHECK (baseline_findings_json IS NULL OR json_valid(baseline_findings_json))
+  `;
+});
+
 const FACTORY_EXECUTION_MIGRATIONS = {
   "1_ExecutionCorrelations": migration0001ExecutionCorrelations,
   "2_CandidateManifests": migration0002CandidateManifests,
@@ -608,6 +617,7 @@ const FACTORY_EXECUTION_MIGRATIONS = {
   "26_ApprovalWakeupCancelled": migration0026ApprovalWakeupCancelled,
   "27_VerifyHeadRuns": migration0027VerifyHeadRuns,
   "28_RepairFindings": migration0028RepairFindings,
+  "29_BaselineFindings": migration0029BaselineFindings,
 };
 
 const loader = Migrator.fromRecord(FACTORY_EXECUTION_MIGRATIONS);

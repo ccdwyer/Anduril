@@ -27,6 +27,7 @@ import {
   recordDetachedTurn,
 } from "../workflows/DetachedTaskBudget.ts";
 import { featureTurnHold } from "../features/FeatureBudget.ts";
+import type { BaselineFinding } from "./BaselineTightening.ts";
 import { allowsMemberProviderReservation } from "./MemberProviders.ts";
 import { pinCandidatePresets } from "../plugins/host/CandidateVerifierPresets.ts";
 import { readBugfixProof } from "../verification/BugfixProof.ts";
@@ -271,6 +272,8 @@ export interface CandidateManifestRecord {
   readonly testReport: Schema.Json | null;
   readonly sensitiveClearedBy: SensitiveClearedBy | null;
   readonly sensitivePaths: ReadonlyArray<string>;
+  /** What loosens a baseline or edits a policy file; null on candidates recorded before the check. */
+  readonly baselineFindings: ReadonlyArray<BaselineFinding> | null;
   readonly status: string;
   readonly createdAtMs: number;
 }
@@ -298,6 +301,7 @@ export interface RecordCandidateManifestInput {
   readonly testReport?: Schema.Json | null;
   readonly sensitiveClearedBy?: SensitiveClearedBy | null;
   readonly sensitivePaths?: ReadonlyArray<string>;
+  readonly baselineFindings?: ReadonlyArray<BaselineFinding> | null;
   readonly status?: string;
   readonly nowMs?: number;
 }
@@ -730,6 +734,7 @@ interface CandidateManifestRow {
   readonly test_report_json: string | null;
   readonly sensitive_cleared_by: SensitiveClearedBy | null;
   readonly sensitive_paths_json: string;
+  readonly baseline_findings_json: string | null;
   readonly status: string;
   readonly created_at_ms: number;
 }
@@ -910,6 +915,36 @@ const decodeStringArray = (raw: string): ReadonlyArray<string> => {
   }
 };
 
+const BaselineFindingsJson = Schema.fromJsonString(
+  Schema.Array(
+    Schema.Struct({
+      kind: Schema.Literals([
+        "policy_file",
+        "baseline_file",
+        "skip_added",
+        "threshold_loosened",
+        "unchecked",
+      ]),
+      path: Schema.String,
+      detail: Schema.String,
+    }),
+  ),
+);
+const decodeBaselineFindingsJson = Schema.decodeUnknownOption(BaselineFindingsJson);
+const encodeBaselineFindingsJson = Schema.encodeSync(BaselineFindingsJson);
+
+// Unreadable findings cannot clear a candidate.
+const decodeBaselineFindings = (raw: string | null): ReadonlyArray<BaselineFinding> | null =>
+  raw === null
+    ? null
+    : Option.getOrElse(decodeBaselineFindingsJson(raw), () => [
+        {
+          kind: "unchecked" as const,
+          path: "",
+          detail: "Factory could not read the recorded baseline check for this candidate.",
+        },
+      ]);
+
 const decodeJsonOrNull = (raw: string | null): Schema.Json | null => {
   if (raw === null) return null;
   try {
@@ -994,6 +1029,7 @@ const rowToCandidateManifest = (row: CandidateManifestRow): CandidateManifestRec
   testReport: decodeJsonOrNull(row.test_report_json),
   sensitiveClearedBy: row.sensitive_cleared_by,
   sensitivePaths: decodeStringArray(row.sensitive_paths_json),
+  baselineFindings: decodeBaselineFindings(row.baseline_findings_json ?? null),
   status: row.status,
   createdAtMs: row.created_at_ms,
 });
@@ -1455,18 +1491,23 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
             ? null
             : encodeJson(input.testReport);
         const sensitivePathsJson = encodeJson([...(input.sensitivePaths ?? [])]);
+        const baselineFindingsJson =
+          input.baselineFindings == null
+            ? null
+            : encodeBaselineFindingsJson(input.baselineFindings);
 
         yield* sql`
         INSERT INTO factory_candidate_manifests (
           candidate_id, correlation_id, project_id, request_id, run_id, step_id, attempt_id,
           worker_id, lease_id, lease_fence, base_sha, head_sha, branch_name, workspace_path,
           build_id, build_digest, changed_paths_json, test_report_json,
-          sensitive_cleared_by, sensitive_paths_json, status, created_at_ms
+          sensitive_cleared_by, sensitive_paths_json, baseline_findings_json, status, created_at_ms
         ) VALUES (
           ${candidateId}, ${correlationId}, ${projectId}, ${requestId}, ${runId}, ${stepId}, ${attemptId},
           ${workerId}, ${leaseId}, ${input.leaseFence}, ${baseSha}, ${headSha}, ${branchName}, ${workspacePath},
           ${buildId}, ${buildDigest}, ${changedPathsJson}, ${testReportJson},
-          ${input.sensitiveClearedBy ?? null}, ${sensitivePathsJson}, ${status}, ${nowMs}
+          ${input.sensitiveClearedBy ?? null}, ${sensitivePathsJson}, ${baselineFindingsJson},
+          ${status}, ${nowMs}
         )
       `.pipe(Effect.mapError(mapStoreError("recordCandidateManifest")));
 

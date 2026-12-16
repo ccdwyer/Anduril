@@ -2288,6 +2288,82 @@ describe("GitHubPrDeliveryService", () => {
     },
   );
 
+  it.effect("opens a PR that loosens a baseline but leaves its merge to a person", () => {
+    const state: MockEnvState = {
+      decisionApproved: true,
+      verdictAccepted: true,
+      executedCount: 1,
+      artifactValid: true,
+      remotePrs: [],
+      createCalls: 0,
+      mergeCalls: 0,
+      failReadbackAmbiguous: false,
+    };
+    return Effect.gen(function* () {
+      yield* runFactoryExecutionMigrations();
+      yield* runFactoryPluginMigrations();
+      const ledger = yield* ExecutionLedgerStore.ExecutionLedgerStore;
+      const delivery = yield* GitHubPrDeliveryService.GitHubPrDeliveryService;
+      yield* ledger.createCorrelation({
+        correlationId: "corr-pr-1",
+        projectId: "proj-1",
+        requestId: "req-pr-1",
+        interpretedRunId: "run-1",
+        intentRevision: 1,
+      });
+      yield* ledger.recordCandidateManifest({
+        candidateId: "cand-pr-1",
+        correlationId: "corr-pr-1",
+        projectId: "proj-1",
+        requestId: "req-pr-1",
+        runId: "run-1",
+        stepId: "step-build",
+        attemptId: "att-1",
+        workerId: "w-1",
+        leaseId: "lease-1",
+        leaseFence: 1,
+        baseSha: "base-sha-0",
+        headSha: "head-sha-1",
+        branchName: "factory/corr-pr-1",
+        workspacePath: "/tmp/wt",
+        buildId: "build-1",
+        buildDigest: "d".repeat(64),
+        changedPaths: ["src/banner.test.ts"],
+        baselineFindings: [
+          { kind: "skip_added", path: "src/banner.test.ts", detail: "adds a skipped test" },
+        ],
+      });
+      const request = {
+        correlationId: "corr-pr-1",
+        repo: "org/app",
+        baseBranch: "main",
+        title: "Update banner",
+        summary: "Update banner",
+        decisionId: SteeringDecisionId.make(RUN_GATE),
+        viewerActorId: SteeringAuthorId.make("pm-1"),
+        expectedHeadSha: "head-sha-1",
+        expectedBuildId: "build-1",
+        expectedIntentRevision: FactoryIntentRevision.make(1),
+        mergeMethod: "squash" as const,
+      };
+      const eligibility = yield* delivery.verifyDeliveryEligibility(request);
+      assert.isFalse(eligibility.eligible);
+      assert.deepStrictEqual(eligibility.blockingReasons, ["needs_person_to_merge"]);
+
+      yield* delivery.openPr(request);
+      assert.strictEqual(state.createCalls, 1);
+      assert.include(state.remotePrs[0]!.body, "## Needs a person to merge");
+      assert.include(state.remotePrs[0]!.body, "`src/banner.test.ts` adds a skipped test");
+
+      const refused = yield* Effect.flip(delivery.deliverMergedPr(request));
+      assert.strictEqual(refused.reason, "eligibility_failed");
+      assert.include(refused.message, "A person must review and merge it on GitHub");
+      assert.strictEqual(state.mergeCalls, 0);
+      const after = Option.getOrThrow(yield* ledger.getCorrelationById("corr-pr-1"));
+      assert.strictEqual(after.status, "pr_blocked");
+    }).pipe(Effect.provide(makeTestLayer(state)));
+  });
+
   it.effect.each([
     ["live", "dispatched", false],
     ["retired", "superseded", true],

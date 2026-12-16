@@ -59,6 +59,12 @@ Builders read the repository's `AGENTS.md` and `CLAUDE.md` files, nested ones in
 
 When three versions of a request have drawn review, CI or verifier findings, Factory stops starting builder turns for it and the run stops with that reason. Rethink the approach, or revise the request, which starts a new count. A server administrator can change the limit with `ANDURIL_FACTORY_MAX_REPAIR_ROUNDS`.
 
+## Guard checks and long turns
+
+Factory will not merge a change that loosens a check baseline by itself. That covers new skipped tests or suppressed lint and type errors, lowered coverage or other thresholds, and new entries in a known-failures list. It opens the pull request, lists what it found under **Needs a person to merge**, and leaves the merge to a person on GitHub. Name the files that decide what gets checked, such as CI workflows and check configs, in `ANDURIL_FACTORY_POLICY_PATHS`. Name allow-list files, where an added line allows one more failure, in `ANDURIL_FACTORY_BASELINE_PATHS`. Both take comma-separated globs, for example `.github/workflows/**,checks.config.json`. The test quarantine file, `.anduril/test-quarantine.json`, always counts as a policy file, so adding or extending a quarantine entry also waits for a person. With neither variable set, Factory still flags that file, along with skips, suppressions and loosened thresholds.
+
+Factory also watches each turn of a Factory run. A turn that repeats the same tool call 25 times, makes 400 tool calls, or spends about 5 million tokens raises an operator alert through the project's "blocked" notification rules. By default the turn keeps running. Set `ANDURIL_FACTORY_TURN_LIMIT=enforce` to stop such turns as well, or `off` to turn the check off. `ANDURIL_FACTORY_TURN_MAX_REPEATED_TOOL_CALLS`, `ANDURIL_FACTORY_TURN_MAX_TOOL_CALLS` and `ANDURIL_FACTORY_TURN_MAX_TOKENS` change the limits. Cached input counts as a tenth of a token. Restart the server after changing any of these settings.
+
 ## Configure model accounts
 
 New setup conversations use the member’s choice, then the shared project choice, then the server-wide organization choice, then existing project settings. Only a global operator can set the organization choice. These preferences select configured models and do not create provider accounts.
