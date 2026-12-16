@@ -1556,19 +1556,11 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         const correlationId = corr.correlationId;
         const projectId = ProjectId.make(corr.projectId);
         const requestId = FactoryRequestId.make(corr.requestId);
-        // Lessons are optional guidance: if they cannot be read, the step runs without them.
-        const approvedLessons = Option.isSome(ambientSql)
-          ? yield* readApprovedLessons(ambientSql.value, projectId).pipe(
-              Effect.tapError((cause) => Effect.logWarning("Failed to read lessons", { cause })),
-              Effect.orElseSucceed((): ReadonlyArray<string> => []),
-            )
-          : [];
         const prompt = yield* renderWorkflowStepPrompt(
           context,
           requestId,
           corr.intentRevision,
           hookOptions.templateResolver,
-          approvedLessons,
         );
         const worktreeCoordinator =
           hookOptions.worktreeCoordinator ?? Option.getOrUndefined(ambientWorktreeOpt);
@@ -1902,6 +1894,15 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                         ? Effect.provideService(DecisionRetrievalPort, decisionMemory.value)
                         : (effect) => effect,
                     ),
+                    // Lessons are optional guidance: if they cannot be read, the step runs without them.
+                    lessons: Option.isSome(sql)
+                      ? yield* readApprovedLessons(sql.value, projectId).pipe(
+                          Effect.tapError((cause) =>
+                            Effect.logWarning("Failed to read lessons", { cause }),
+                          ),
+                          Effect.orElseSucceed((): ReadonlyArray<string> => []),
+                        )
+                      : undefined,
                   })
                 : undefined;
               const heartbeat = Effect.forever(

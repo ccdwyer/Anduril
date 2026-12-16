@@ -27,6 +27,7 @@ import type * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
 import { readBuilderRepoInstructions } from "../builder/BuilderIsolation.ts";
+import { MAX_PROMPT_LESSONS } from "../improvement/lessons/LessonPrompt.ts";
 import { StepFailed, type StepHandlerResult } from "../interpreter/ControlFlowExecutor.ts";
 import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
 import { DecisionMemoryStore, layer as memoryStoreLayer } from "../memory/DecisionMemoryStore.ts";
@@ -76,6 +77,7 @@ const decision = (
 interface SendOptions {
   readonly providerFamily?: "claude" | "codex";
   readonly repoInstructions?: string | undefined;
+  readonly lessons?: ReadonlyArray<string> | undefined;
 }
 
 /** Runs builder turns through the real dispatcher and keeps each outbound prompt. */
@@ -151,6 +153,7 @@ const withBuilderTurns = <A, E>(
         const reference = renderBuilderReference({
           decisions,
           repoInstructions: options.repoInstructions,
+          lessons: options.lessons,
         });
         yield* dispatcher.dispatchStep({
           correlationId: "corr",
@@ -304,9 +307,15 @@ describe("decision memory in builder prompts", () => {
               decidedAtMs: NonNegativeInt.make(1_000 + index),
             }),
           );
-        yield* send("a1");
-        const section = prompts[0]!.slice(prompts[0]!.indexOf("## Project decisions"));
+        const lessons = Array.from({ length: 12 }, (_, index) => `Lesson ${index}`);
+        yield* send("a1", { lessons });
+        const lessonsAt = prompts[0]!.indexOf("\n\n## Lessons from earlier runs (reference)\n");
+        const section = prompts[0]!.slice(prompts[0]!.indexOf("## Project decisions"), lessonsAt);
         assert.isAtMost(section.length, DECISION_SECTION_MAX_CHARS);
+        // Lessons keep their own section and their own cap, whatever the decisions used.
+        const lessonSection = prompts[0]!.slice(lessonsAt);
+        assert.lengthOf(lessonSection.match(/^- Lesson \d+$/gm) ?? [], MAX_PROMPT_LESSONS);
+        assert.include(lessonSection, "4 more approved lessons left out");
         const conflict = section.indexOf("These decisions conflict");
         assert.isAbove(conflict, -1);
         assert.include(section, "Conflict side a");
