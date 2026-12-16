@@ -243,6 +243,49 @@ it.effect(
   },
 );
 
+it.effect("blocks setup steps it cannot run without WebDriverAgent, saying so (#74)", () => {
+  const driver = makeDriver({
+    execCommand: async (binary) =>
+      binary === "agent-device"
+        ? {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              activeScreen: "HomeScreen",
+              nodes: [{ role: "staticText", label: "Ready", enabled: true, visible: true }],
+              consoleErrors: [],
+              layoutIssues: [],
+              screenshotBase64: Buffer.from(MINIMAL_PNG_BYTES).toString("base64"),
+            }),
+            stderr: "",
+          }
+        : { exitCode: 0, stdout: "", stderr: "" },
+    crashSettleMs: 0,
+    scanCrashReports: () => [],
+    axBridge: { kind: "agent_device", binary: "agent-device" },
+  });
+  const readAfterLaunch = (setup: Partial<Parameters<IosSimulatorSession["launch"]>[0]>) =>
+    Effect.gen(function* () {
+      const session = yield* driver.openSession({ preset: makePreset(), timeoutMs: 5_000 });
+      yield* session.launch({ bundleId: BUNDLE_ID, launchUrl: null, ...setup });
+      return yield* session.inspect({
+        criterion: makeCriterion(),
+        bundleId: BUNDLE_ID,
+        launchUrl: null,
+        login: { mode: "none" },
+      });
+    });
+  return Effect.gen(function* () {
+    const closeModal = { setupSteps: [{ tap: { text: "Close modal" } }] };
+    const skipped = yield* readAfterLaunch(closeModal);
+    assert.strictEqual(
+      skipped.setupBlocked,
+      "Setup steps need WebDriverAgent on iOS (the preset's wdaPort), so they did not run and nothing was checked.",
+    );
+    assert.isUndefined((yield* readAfterLaunch({ setupSteps: [] })).setupBlocked);
+    assert.isUndefined((yield* readAfterLaunch({})).setupBlocked);
+  });
+});
+
 it.effect(
   "fails cleanly with driver_unavailable when no AX bridge is configured or binary is missing",
   () => {
