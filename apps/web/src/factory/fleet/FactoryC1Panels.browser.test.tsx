@@ -26,6 +26,7 @@ const fixture = vi.hoisted(() => ({
     | { reason: string }
     | { capabilities: readonly string[]; reregister?: readonly object[] }
     | undefined,
+  testQuarantine: undefined as object | undefined,
   resume: vi.fn(),
   update: vi.fn(),
   revoke: vi.fn(),
@@ -123,6 +124,7 @@ vi.mock(import("../../state/query"), async (original) => ({
               : query === "workers"
                 ? {
                     checkSetup: fixture.checkSetup,
+                    ...(fixture.testQuarantine ? { testQuarantine: fixture.testQuarantine } : {}),
                     ...(fixture.restricted
                       ? { canManageFleet: false, manageableWorkerIds: [] }
                       : {}),
@@ -337,6 +339,46 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
     } finally {
       fixture.globalOperator = false;
       fixture.checkSetup = undefined;
+    }
+  });
+
+  it("shows a reader the project's quarantined tests, and says when checks fail on the list", async () => {
+    using _snapshot = setupSnapshot(0);
+    fixture.restricted = true;
+    const entry = (test: string, expiresOn: string) => ({
+      test,
+      owner: "fixture-owner",
+      reason: "Times out on a loaded runner.",
+      quarantinedOn: "2026-12-10",
+      expiresOn,
+    });
+    fixture.testQuarantine = {
+      quarantined: [entry("src/cart.test.ts", "2026-12-20")],
+      expired: [entry("src/login.test.ts", "2026-12-14")],
+      proposed: [entry("src/search.test.ts", "2026-12-22")],
+      problems: [],
+    };
+    try {
+      await using screen = await render(
+        <FactoryC1Panels
+          environmentId={EnvironmentId.make("env:1")}
+          projectId={ProjectId.make("project-alpha")}
+        />,
+      );
+      const panel = screen.getByTestId("fleet-test-quarantine");
+      await expect.element(panel).toBeVisible();
+      const text = panel.element().textContent;
+      expect(text).toContain("src/cart.test.ts");
+      expect(text).toContain("fixture-owner · until 2026-12-20 · Times out on a loaded runner.");
+      expect(text).toContain("expired 2026-12-14, runs again once removed");
+      expect(text).toContain("src/search.test.ts");
+      expect(text).toContain("fixture-owner · proposed, not in effect ·");
+      await expect
+        .element(screen.getByRole("alert").filter({ hasText: "Checks fail until" }))
+        .toBeVisible();
+    } finally {
+      fixture.restricted = false;
+      fixture.testQuarantine = undefined;
     }
   });
 
