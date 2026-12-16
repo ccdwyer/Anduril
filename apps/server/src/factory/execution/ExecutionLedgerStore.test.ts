@@ -398,6 +398,7 @@ describe("ExecutionLedgerStore", () => {
       const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
 
       const m1 = yield* store.recordCandidateManifest({
+        baselineFindings: [],
         candidateId: "cand-1",
         correlationId: "corr-1",
         projectId: "proj-1",
@@ -421,6 +422,7 @@ describe("ExecutionLedgerStore", () => {
       });
 
       const m2 = yield* store.recordCandidateManifest({
+        baselineFindings: [],
         candidateId: "cand-2",
         correlationId: "corr-1",
         projectId: "proj-1",

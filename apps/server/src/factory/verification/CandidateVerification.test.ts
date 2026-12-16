@@ -62,6 +62,7 @@ import {
 const decodeLease = Schema.decodeUnknownEffect(LeaseRecord);
 
 const baseCandidate = {
+  baselineFindings: [],
   candidateId: "candidate",
   correlationId: "correlation",
   projectId: "project",

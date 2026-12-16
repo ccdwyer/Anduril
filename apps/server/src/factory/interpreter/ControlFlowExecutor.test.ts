@@ -656,6 +656,7 @@ describe("ControlFlowExecutor (D-5)", () => {
           status: "running",
         });
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           correlationId,
           projectId: PROJECT_A,
           requestId,

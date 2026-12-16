@@ -21,7 +21,7 @@ import {
   type ExecutionMergeMethod,
   type ReviewRequirement,
 } from "./ExecutionLedgerStore.ts";
-import { describeBaselineFinding } from "./BaselineTightening.ts";
+import { candidateBaselineFindings, describeBaselineFinding } from "./BaselineTightening.ts";
 
 export type { ReviewRequirement };
 
@@ -518,7 +518,7 @@ export const renderFactoryPrBody = (input: {
     }
   }
 
-  const baselineFindings = input.manifest.baselineFindings ?? [];
+  const baselineFindings = candidateBaselineFindings(input.manifest);
   if (baselineFindings.length > 0) {
     lines.push(
       "",

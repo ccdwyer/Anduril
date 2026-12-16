@@ -339,6 +339,7 @@ it.effect(
       const build = (correlation: ExecutionCorrelationRecord, headSha: string) =>
         Effect.gen(function* () {
           const candidate = yield* ledger.recordCandidateManifest({
+            baselineFindings: [],
             projectId,
             correlationId: correlation.correlationId,
             requestId: correlation.requestId,

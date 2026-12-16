@@ -595,7 +595,7 @@ it.effect("keeps a PM release open until the latest exact build passes verificat
       changedPaths: ["index.html"],
       status: "committed",
     };
-    yield* ledger.recordCandidateManifest({ ...manifest, nowMs: 1 });
+    yield* ledger.recordCandidateManifest({ baselineFindings: [], ...manifest, nowMs: 1 });
     const binding = {
       intentRevision: REV_0,
       headRevision: TrimmedNonEmptyString.make(manifest.headSha),
@@ -652,6 +652,7 @@ it.effect("keeps a PM release open until the latest exact build passes verificat
       sql.withTransaction(
         Effect.gen(function* () {
           const newer = yield* ledger.recordCandidateManifest({
+            baselineFindings: [],
             ...manifest,
             buildId: "build-10",
             nowMs: 2,
@@ -765,7 +766,11 @@ const verifiedRelease = (
       status: "committed",
     };
     yield* beforeCommit;
-    const candidate = yield* ledger.recordCandidateManifest({ ...manifest, nowMs: 1 });
+    const candidate = yield* ledger.recordCandidateManifest({
+      baselineFindings: [],
+      ...manifest,
+      nowMs: 1,
+    });
     yield* sql`INSERT INTO factory_requests(request_id,intent_revision,created_at) VALUES (${requestId},0,0)`;
     const criterion = {
       criterionId: CriterionId.make("crit:checkout"),
@@ -1256,7 +1261,12 @@ it.effect.each([
     if (damage === "unlinked proof blob")
       yield* fs.remove(`${config.stateDir}/factory/evidence/${PROOF_SHA256}`);
     if (damage === "stale build")
-      yield* ledger.recordCandidateManifest({ ...manifest, buildId: "build-10", nowMs: 2 });
+      yield* ledger.recordCandidateManifest({
+        baselineFindings: [],
+        ...manifest,
+        buildId: "build-10",
+        nowMs: 2,
+      });
     const refusal = yield* approve;
     assert.strictEqual(refusal.reason, "stale_binding");
     if (damage === "missing verification job")
@@ -1303,7 +1313,12 @@ it.effect.each(
     if (damage === "unlinked proof blob")
       yield* fs.remove(`${config.stateDir}/factory/evidence/${PROOF_SHA256}`);
     if (damage === "stale build")
-      yield* ledger.recordCandidateManifest({ ...manifest, buildId: "build-10", nowMs: 2 });
+      yield* ledger.recordCandidateManifest({
+        baselineFindings: [],
+        ...manifest,
+        buildId: "build-10",
+        nowMs: 2,
+      });
     const state = () =>
       decisions
         .getDecisionView(decisionId)
@@ -1521,6 +1536,7 @@ it.effect.each([
     assert.isTrue((yield* view()).approvalValid);
     yield* correlated(REQUEST_ID);
     yield* ledger.recordCandidateManifest({
+      baselineFindings: [],
       ...manifest,
       headSha: "e".repeat(40),
       buildId: "build-10",
@@ -1546,6 +1562,7 @@ it.effect.each(["approve_pr", "dec"] as const)(
       const view = () => decisions.getDecisionView(decisionId).pipe(Effect.map(Option.getOrThrow));
       assert.isTrue((yield* view()).approvalValid);
       yield* ledger.recordCandidateManifest({
+        baselineFindings: [],
         ...manifest,
         headSha: "e".repeat(40),
         buildId: "build-10",

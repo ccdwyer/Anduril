@@ -315,6 +315,7 @@ describe("ExecutionRpc", () => {
         });
       }
       const candidate = yield* ledger.recordCandidateManifest({
+        baselineFindings: [],
         candidateId: "cand-a-1",
         correlationId: "corr-6",
         projectId: "proj-a",
@@ -495,6 +496,7 @@ describe("ExecutionRpc", () => {
       // A new build after startup is not the previous process's missing correction.
       yield* ledger.recordCandidateManifest({
         ...candidate,
+        baselineFindings: [],
         candidateId: "cand-a-2",
         attemptId: "att-2",
         headSha: "head-2",
@@ -671,6 +673,7 @@ describe("ExecutionRpc", () => {
         baseBranch: "main",
       });
       yield* ledger.recordCandidateManifest({
+        baselineFindings: [],
         candidateId: "cand-a-1",
         correlationId: "corr-a-1",
         projectId: "proj-a",
@@ -713,6 +716,7 @@ describe("ExecutionRpc", () => {
         intentRevision: 1,
       });
       yield* ledger.recordCandidateManifest({
+        baselineFindings: [],
         candidateId: "cand:verify-head:1",
         correlationId: "corr-a-1",
         projectId: "proj-a",
@@ -830,6 +834,7 @@ describe("ExecutionRpc", () => {
           baseBranch: "main",
         });
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           candidateId: "cand-a-1",
           correlationId: "corr-a-1",
           projectId: "proj-a",
@@ -1152,6 +1157,7 @@ describe("ExecutionRpc", () => {
         yield* ledger.updateCorrelation("corr-a-1", { status: corrRes.correlation.status });
         yield* ledger.recordCandidateManifest({
           ...candRes.manifest,
+          baselineFindings: [],
           candidateId: "new-build",
           attemptId: "att-2",
           headSha: "head-2",
