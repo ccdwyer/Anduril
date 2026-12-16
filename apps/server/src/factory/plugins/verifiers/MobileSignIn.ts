@@ -23,9 +23,11 @@ export interface MobileCredentials {
 
 type MobilePreset = IosVerifierPresetConfig | AndroidVerifierPresetConfig;
 
-// Taps that commonly change data or account state. A verification only reads.
-const DATA_CHANGING =
-  /\b(delete|remove|purchase|buy|pay|checkout|confirm order|place order|unsubscribe|sign out|log out|logout|signout)\b/i;
+// Taps that commonly change data or account state. A verification only reads. Whole words only,
+// so "Saved items" is not "save". The sign-in block's own submit button may write, never destroy.
+const DESTROYS =
+  /\b(delete|remove|purchase|buy|pay|checkout|confirm\s+order|place\s+order|unsubscribe|sign\s+out|log\s+out|logout|signout)\b/i;
+const WRITES = /\b(save|submit|send|post|update|publish|archive|add\s+to\s+cart|mark\s+as)\b/i;
 
 const words = (text: string) =>
   text
@@ -34,8 +36,12 @@ const words = (text: string) =>
     .trim();
 
 /** The word that makes a tap target look like it changes data, or undefined. */
-const dataChangingWord = (text: string | undefined) =>
-  text === undefined ? undefined : DATA_CHANGING.exec(words(text))?.[1]?.toLowerCase();
+const dataChangingWord = (text: string | undefined, signInSubmit = false) => {
+  if (text === undefined) return undefined;
+  const spaced = words(text);
+  const match = DESTROYS.exec(spaced) ?? (signInSubmit ? null : WRITES.exec(spaced));
+  return match?.[1]?.toLowerCase().replace(/\s+/g, " ");
+};
 
 const describeSelector = (selector: MobileElementSelector) =>
   [
@@ -53,8 +59,13 @@ const ALLOW_HINT =
   "A verification must only read: point it at elements that change nothing, or set allowDataChangingTaps when the account and backend are for testing only.";
 
 /** Why a tap on this element is refused, or undefined when it is allowed. */
-export const refusedTap = (what: string, label: string | undefined, allowed: boolean) => {
-  const word = allowed ? undefined : dataChangingWord(label);
+export const refusedTap = (
+  what: string,
+  label: string | undefined,
+  allowed: boolean,
+  signInSubmit = false,
+) => {
+  const word = allowed ? undefined : dataChangingWord(label, signInSubmit);
   return word === undefined
     ? undefined
     : `${what} was not tapped: its label "${label}" looks like it changes data ("${word}"). ${ALLOW_HINT}`;
@@ -63,7 +74,7 @@ export const refusedTap = (what: string, label: string | undefined, allowed: boo
 /** Why the preset's setup steps or sign-in may change data, or undefined when they look read-only. */
 export const refuseDataChangingPreset = (preset: MobilePreset) => {
   if (preset.allowDataChangingTaps === true) return undefined;
-  const targets: Array<readonly [string, MobileElementSelector]> = [
+  const targets: Array<readonly [string, MobileElementSelector, boolean?]> = [
     ...(preset.setupSteps ?? []).map(
       (step) => [`The setup step that taps ${describeSelector(step.tap)}`, step.tap] as const,
     ),
@@ -71,12 +82,13 @@ export const refuseDataChangingPreset = (preset: MobilePreset) => {
       ? ([
           ["The sign-in username field", preset.signIn.usernameField],
           ["The sign-in password field", preset.signIn.secureField],
-          ["The sign-in submit button", preset.signIn.submitButton],
+          ["The sign-in submit button", preset.signIn.submitButton, true],
         ] as const)
       : []),
   ];
-  for (const [what, selector] of targets) {
-    const word = dataChangingWord(selector.text) ?? dataChangingWord(selector.id);
+  for (const [what, selector, signInSubmit] of targets) {
+    const word =
+      dataChangingWord(selector.text, signInSubmit) ?? dataChangingWord(selector.id, signInSubmit);
     if (word !== undefined)
       return `${what} looks like it changes data ("${word}"), so nothing was run or checked. ${ALLOW_HINT}`;
   }
@@ -407,8 +419,9 @@ export const runSignIn = Effect.fn("MobileSignIn.runSignIn")(function* (
     );
   const refused = refusedTap(
     `The sign-in button ${describeSelector(config.submitButton)}`,
-    submit.texts.find((text) => dataChangingWord(text) !== undefined),
+    submit.texts.find((text) => dataChangingWord(text, true) !== undefined),
     allowDataChangingTaps,
+    true,
   );
   if (refused !== undefined) return failure(refused, filled);
   yield* device.tap(submit.point);

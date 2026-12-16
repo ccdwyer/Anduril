@@ -2073,5 +2073,15 @@ it.effect("signs in with the bound account, stores none of it, and names a sign-
     );
     assert.strictEqual(wall.observation?.verdict, "blocked");
     assert.include(wall.observation?.observed, "A sign-in screen is in the way");
+
+    const saving = yield* verifyWith(
+      { setupSteps: [{ tap: { text: "Save item" } }] } as Partial<IosVerifierPresetConfig>,
+      {},
+      source(text("Item list"), text("Save item")),
+      'The home screen shows "Item list"',
+    );
+    assert.strictEqual(saving.observation?.verdict, "blocked");
+    assert.include(saving.observation?.observed, '"Save item"');
+    assert.include(saving.observation?.observed, "allowDataChangingTaps");
   });
 });
