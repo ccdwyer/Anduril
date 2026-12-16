@@ -301,7 +301,8 @@ export interface RecordCandidateManifestInput {
   readonly testReport?: Schema.Json | null;
   readonly sensitiveClearedBy?: SensitiveClearedBy | null;
   readonly sensitivePaths?: ReadonlyArray<string>;
-  readonly baselineFindings?: ReadonlyArray<BaselineFinding> | null;
+  /** Required so no recording path can skip the check; an empty list means it ran clean. */
+  readonly baselineFindings: ReadonlyArray<BaselineFinding>;
   readonly status?: string;
   readonly nowMs?: number;
 }
@@ -1491,10 +1492,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
             ? null
             : encodeJson(input.testReport);
         const sensitivePathsJson = encodeJson([...(input.sensitivePaths ?? [])]);
-        const baselineFindingsJson =
-          input.baselineFindings == null
-            ? null
-            : encodeBaselineFindingsJson(input.baselineFindings);
+        const baselineFindingsJson = encodeBaselineFindingsJson(input.baselineFindings);
 
         yield* sql`
         INSERT INTO factory_candidate_manifests (

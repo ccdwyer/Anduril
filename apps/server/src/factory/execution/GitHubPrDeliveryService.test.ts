@@ -1448,6 +1448,7 @@ describe("GitHubPrDeliveryService", () => {
           yeetBuilt: true,
         });
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           candidateId: "cand-pr-1",
           correlationId: "corr-pr-1",
           projectId: "proj-1",
@@ -1605,6 +1606,7 @@ describe("GitHubPrDeliveryService", () => {
         yeetBuilt: true,
       });
       yield* ledger.recordCandidateManifest({
+        baselineFindings: [],
         candidateId: "cand-pr-1",
         correlationId: "corr-pr-1",
         projectId: "proj-1",
@@ -1690,6 +1692,7 @@ describe("GitHubPrDeliveryService", () => {
           yeetBuilt: true,
         });
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           candidateId: "cand-pr-1",
           correlationId: "corr-pr-1",
           projectId: "proj-1",
@@ -1815,6 +1818,7 @@ describe("GitHubPrDeliveryService", () => {
           yeetBuilt: true,
         });
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           candidateId: "cand-pr-1",
           correlationId: "corr-pr-1",
           projectId: "proj-1",
@@ -1899,6 +1903,7 @@ describe("GitHubPrDeliveryService", () => {
           yeetBuilt: true,
         });
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           candidateId: "cand-pr-1",
           correlationId: "corr-pr-1",
           projectId: "proj-1",
@@ -2002,6 +2007,7 @@ describe("GitHubPrDeliveryService", () => {
           yeetBuilt: true,
         });
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           candidateId: "cand-pr-1",
           correlationId: "corr-pr-1",
           projectId: "proj-1",
@@ -2114,6 +2120,7 @@ describe("GitHubPrDeliveryService", () => {
           yeetBuilt: true,
         });
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           candidateId: "cand-pr-1",
           correlationId: "corr-pr-1",
           projectId: "proj-1",
@@ -2212,6 +2219,7 @@ describe("GitHubPrDeliveryService", () => {
           yeetBuilt: true,
         });
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           candidateId: "cand-pr-1",
           correlationId: "corr-pr-1",
           projectId: "proj-1",
@@ -2288,7 +2296,14 @@ describe("GitHubPrDeliveryService", () => {
     },
   );
 
-  it.effect("opens a PR that loosens a baseline but leaves its merge to a person", () => {
+  it.effect.each([
+    ["loosens a baseline", "`src/banner.test.ts` adds a skipped test"],
+    [
+      "was recorded before baselines were checked",
+      "Factory recorded this candidate before it checked baselines.",
+    ],
+  ] as const)("opens a PR that %s but leaves its merge to a person", ([, expectedLine]) => {
+    const legacy = expectedLine.startsWith("Factory recorded");
     const state: MockEnvState = {
       decisionApproved: true,
       verdictAccepted: true,
@@ -2329,10 +2344,16 @@ describe("GitHubPrDeliveryService", () => {
         buildId: "build-1",
         buildDigest: "d".repeat(64),
         changedPaths: ["src/banner.test.ts"],
-        baselineFindings: [
-          { kind: "skip_added", path: "src/banner.test.ts", detail: "adds a skipped test" },
-        ],
+        baselineFindings: legacy
+          ? []
+          : [{ kind: "skip_added", path: "src/banner.test.ts", detail: "adds a skipped test" }],
       });
+      if (legacy) {
+        const sql = yield* SqlClient.SqlClient;
+        // Stands in for a row recorded before migration 29 added the column.
+        yield* sql`DROP TRIGGER factory_candidate_manifests_no_update`;
+        yield* sql`UPDATE factory_candidate_manifests SET baseline_findings_json = NULL`;
+      }
       const request = {
         correlationId: "corr-pr-1",
         repo: "org/app",
@@ -2353,7 +2374,7 @@ describe("GitHubPrDeliveryService", () => {
       yield* delivery.openPr(request);
       assert.strictEqual(state.createCalls, 1);
       assert.include(state.remotePrs[0]!.body, "## Needs a person to merge");
-      assert.include(state.remotePrs[0]!.body, "`src/banner.test.ts` adds a skipped test");
+      assert.include(state.remotePrs[0]!.body, expectedLine);
 
       const refused = yield* Effect.flip(delivery.deliverMergedPr(request));
       assert.strictEqual(refused.reason, "eligibility_failed");
@@ -2417,6 +2438,7 @@ describe("GitHubPrDeliveryService", () => {
           yeetBuilt: true,
         });
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           candidateId: "cand-pr-1",
           correlationId: "corr-pr-1",
           projectId: "proj-1",
@@ -2503,6 +2525,7 @@ describe("GitHubPrDeliveryService", () => {
           yeetBuilt: true,
         });
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           candidateId: "cand-pr-1",
           correlationId: "corr-pr-1",
           projectId: "proj-1",
@@ -3206,6 +3229,7 @@ describe("GitHubPrDeliveryService", () => {
         pmActorId: "pm-1",
       });
       yield* ledger.recordCandidateManifest({
+        baselineFindings: [],
         candidateId: "candidate-reviewers",
         correlationId,
         projectId: "proj-1",
@@ -3321,6 +3345,7 @@ describe("GitHubPrDeliveryService", () => {
           pmActorId: "pm-1",
         });
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           candidateId: "candidate-stale-open",
           correlationId,
           projectId: "proj-1",
@@ -3415,6 +3440,7 @@ describe("GitHubPrDeliveryService", () => {
         pmActorId: "pm-1",
       });
       yield* ledger.recordCandidateManifest({
+        baselineFindings: [],
         candidateId: "candidate-refused-create",
         correlationId,
         projectId: "proj-1",
@@ -3486,6 +3512,7 @@ describe("GitHubPrDeliveryService", () => {
         pmActorId: "pm-1",
       });
       yield* ledger.recordCandidateManifest({
+        baselineFindings: [],
         candidateId: "candidate-unanswered-create",
         correlationId,
         projectId: "proj-1",
@@ -3569,6 +3596,7 @@ describe("GitHubPrDeliveryService", () => {
           pmActorId: "pm-1",
         });
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           candidateId: "candidate-unconfirmed-merge",
           correlationId,
           projectId: "proj-1",
@@ -3727,6 +3755,7 @@ describe("GitHubPrDeliveryService", () => {
         interpretedRunId: scenario === "manifest-run" ? "new-run" : "run-1",
       });
       const original = yield* ledger.recordCandidateManifest({
+        baselineFindings: [],
         candidateId: "candidate-boundary",
         correlationId,
         projectId: scenario === "manifest-project" ? "other" : "proj-1",
@@ -3753,6 +3782,7 @@ describe("GitHubPrDeliveryService", () => {
       const replaceCandidate = ledger
         .recordCandidateManifest({
           ...original,
+          baselineFindings: [],
           candidateId: "replacement",
           attemptId: "att-2",
           headSha: "unreviewed",
@@ -3978,6 +4008,7 @@ describe("GitHubPrDeliveryService", () => {
       const layer = () => makeTestLayer(state, NodePath.join(dir, "ledger.sqlite"));
       const correlationId = "corr-review";
       const candidate = (version: number) => ({
+        baselineFindings: [],
         candidateId: "candidate-" + version,
         correlationId,
         projectId: "proj-1",
@@ -4322,6 +4353,7 @@ describe("GitHubPrDeliveryService", () => {
           intentRevision: 1,
         });
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           candidateId: "cand-pr-1",
           correlationId: "corr-pr-1",
           projectId: "proj-1",
@@ -4442,6 +4474,7 @@ describe("GitHubPrDeliveryService", () => {
         intentRevision: 1,
       });
       const candidate = (version: number) => ({
+        baselineFindings: [],
         candidateId: `cand-pr-${version}`,
         correlationId: "corr-pr-1",
         projectId: "proj-1",
@@ -4569,6 +4602,7 @@ describe("GitHubPrDeliveryService", () => {
           yeetBuilt: true,
         });
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           candidateId: "cand-pr-1",
           correlationId: "corr-pr-1",
           projectId: "proj-1",
@@ -5196,6 +5230,7 @@ describe("GitHubPrDeliveryService", () => {
           intentRevision: 1,
         });
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           candidateId: "cand-pr-2",
           correlationId: "corr-pr-2",
           projectId: "proj-1",

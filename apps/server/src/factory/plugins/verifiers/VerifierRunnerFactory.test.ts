@@ -252,6 +252,7 @@ it.effect.each([
         status: "running",
       });
       const manifest = {
+        baselineFindings: [],
         candidateId: "cand:queued",
         correlationId: correlation.correlationId,
         projectId: PROJECT_ID,

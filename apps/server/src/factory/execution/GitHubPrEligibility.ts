@@ -34,7 +34,7 @@ import { FeatureApprovalGate, featureDeliveryHold } from "../features/FeatureSch
 
 import { ReadOnlyRecoveryGuardPort } from "../ops/backup/ReadOnlyRecoveryGuardPort.ts";
 
-import { describeBaselineFinding } from "./BaselineTightening.ts";
+import { candidateBaselineFindings, describeBaselineFinding } from "./BaselineTightening.ts";
 
 import { ExecutionLedgerStore, isExecutionStopped } from "./ExecutionLedgerStore.ts";
 
@@ -348,7 +348,7 @@ export const makeEligibility = (deps: {
         }
       }
 
-      const baselineFindings = manifest.baselineFindings ?? [];
+      const baselineFindings = candidateBaselineFindings(manifest);
       if (baselineFindings.length > 0) {
         blockingReasons.push(NEEDS_PERSON_TO_MERGE);
         details.push(needsPersonDetail(baselineFindings));

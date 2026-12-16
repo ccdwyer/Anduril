@@ -111,6 +111,7 @@ describe("StepGovernance (D-6)", () => {
         (${REQUEST_1}, ${PROJECT_A}, NULL, json_object('lineage',json_object('rootThreadId',${REQUEST_1})))`;
       if (["current", "old build", "corrected brief", "revoked PM"].includes(scenario)) {
         yield* ledger.recordCandidateManifest({
+          baselineFindings: [],
           correlationId,
           projectId: PROJECT_A,
           requestId: REQUEST_1,
@@ -425,6 +426,7 @@ describe("StepGovernance (D-6)", () => {
         });
         const candidate = (buildId: string, headSha: string) =>
           ledger.recordCandidateManifest({
+            baselineFindings: [],
             correlationId,
             projectId: PROJECT_A,
             requestId: REQUEST_1,

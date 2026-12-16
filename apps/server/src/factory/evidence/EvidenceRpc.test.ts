@@ -287,6 +287,7 @@ it.effect(
           intentRevision: REV_0,
         });
         const candidate = {
+          baselineFindings: [],
           correlationId,
           projectId,
           requestId: REQUEST_ID,
@@ -1319,6 +1320,7 @@ it.effect("a mobile verdict from another head, or with no head, never reads acce
         intentRevision: REV_0,
       });
       const candidate = {
+        baselineFindings: [],
         correlationId,
         projectId: "project:mobile",
         requestId: REQUEST_ID,

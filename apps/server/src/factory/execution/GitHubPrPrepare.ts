@@ -36,6 +36,7 @@ import {
   NEEDS_PERSON_TO_MERGE,
   needsPersonDetail,
 } from "./GitHubPrEligibility.ts";
+import { candidateBaselineFindings } from "./BaselineTightening.ts";
 import { recordRepairFindings } from "./RepairRounds.ts";
 
 export const makePreparePr = (
@@ -807,7 +808,7 @@ export const makePreparePr = (
     });
 
     const merge = Effect.gen(function* () {
-      const baselineFindings = manifest.baselineFindings ?? [];
+      const baselineFindings = candidateBaselineFindings(manifest);
       if (baselineFindings.length > 0) {
         yield* recordDelivery({
           expectedCandidateId: manifest.candidateId,

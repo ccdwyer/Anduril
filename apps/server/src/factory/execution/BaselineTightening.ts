@@ -331,6 +331,17 @@ export const UNREADABLE_DIFF: BaselineFinding = {
   detail: "Factory could not read this change's diff to check it tightens baselines.",
 };
 
+const UNCHECKED_LEGACY: BaselineFinding = {
+  kind: "unchecked",
+  path: "",
+  detail: "Factory recorded this candidate before it checked baselines.",
+};
+
+/** A candidate recorded before baselines were checked (NULL) needs a person, like an unreadable diff. */
+export const candidateBaselineFindings = (candidate: {
+  readonly baselineFindings: ReadonlyArray<BaselineFinding> | null;
+}): ReadonlyArray<BaselineFinding> => candidate.baselineFindings ?? [UNCHECKED_LEGACY];
+
 /** `git diff` arguments that ignore in-tree attributes, text conversion and external drivers. */
 export const baselineDiffArgs = (baseSha: string, headSha: string) => [
   "-c",

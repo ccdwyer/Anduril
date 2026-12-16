@@ -258,7 +258,12 @@ const seedVerifiedPreview = Effect.gen(function* () {
     changedPaths: ["index.html"],
     status: "committed",
   };
-  yield* ledger.recordCandidateManifest({ ...manifest, candidateId: "cand:first", nowMs: 1 });
+  yield* ledger.recordCandidateManifest({
+    baselineFindings: [],
+    ...manifest,
+    candidateId: "cand:first",
+    nowMs: 1,
+  });
   yield* sql`UPDATE factory_candidate_jobs SET status='verified', intent_revision=0`;
   const input: PreviewPublishInput = {
     requestId,
@@ -707,6 +712,7 @@ it.effect.each(["candidate", "worker"] as const)(
       assert.strictEqual(Option.getOrThrow(yield* publisher.getCard(first.cardId)).state, "ready");
       assert.strictEqual(readbacks, 1);
       yield* ledger.recordCandidateManifest({
+        baselineFindings: [],
         ...manifest,
         candidateId: "cand:replacement",
         buildId: "build:two",
@@ -812,6 +818,7 @@ it.effect.each(["cancelled before send", "reassigned", "same attempt", "new atte
         return;
       }
       yield* ledger.recordCandidateManifest({
+        baselineFindings: [],
         ...manifest,
         candidateId: "cand:identical",
         attemptId: replacement === "same attempt" ? attemptId : "attempt:replacement",
@@ -848,6 +855,7 @@ it.effect.each(["same attempt", "new attempt"] as const)(
       const first = yield* publish;
       assert.strictEqual(first.state, "ready");
       yield* ledger.recordCandidateManifest({
+        baselineFindings: [],
         ...manifest,
         candidateId: "cand:identical",
         attemptId: replacement === "same attempt" ? attemptId : "attempt:replacement",
