@@ -282,6 +282,7 @@ export const productionVerifierRunnersOptions = (input: {
   readonly enableAndroid: boolean;
   readonly previewDir: string | undefined;
   readonly mobileToolCacheDir?: string | undefined;
+  readonly deviceBaseDir?: string | undefined;
 }): ProductionVerifierRunnersOptions => {
   const { previewDir } = input;
   return {
@@ -292,6 +293,7 @@ export const productionVerifierRunnersOptions = (input: {
     enableAndroid: input.enableAndroid,
     secretResolver,
     ...(input.mobileToolCacheDir ? { mobileToolCacheDir: input.mobileToolCacheDir } : {}),
+    ...(input.deviceBaseDir ? { deviceBaseDir: input.deviceBaseDir } : {}),
     web: {
       ...(previewDir
         ? { onVerifiedBuild: (build) => stageVerifiedWebBuild(previewDir, build) }
@@ -593,11 +595,15 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
       const androidVerifierFlag = yield* readEnvString("T3CODE_FACTORY_ANDROID_VERIFIER");
       const reviewStore = yield* Ideation.IdeationEngine.pipe(Effect.provide(Ideation.layer));
       // Mobile builds keep their tool downloads beside the server's other caches.
+      const serverConfig = yield* Effect.serviceOption(ServerConfig);
       const mobileToolCacheDir = Option.getOrUndefined(
         Option.map(
-          yield* Effect.serviceOption(ServerConfig),
+          serverConfig,
           (config) => `${config.providerStatusCacheDir}/verifier-mobile-builds`,
         ),
+      );
+      const deviceBaseDir = Option.getOrUndefined(
+        Option.map(serverConfig, (config) => config.baseDir),
       );
       const resolvedDefaultRunners: ReadonlyArray<VerifierLauncher.VerifierPluginRunner> =
         options.verifierRunners !== undefined
@@ -612,6 +618,7 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
                   enableAndroid: androidVerifierFlag === "1",
                   previewDir,
                   mobileToolCacheDir,
+                  deviceBaseDir,
                 }),
               ).verifierRunners
             : [];

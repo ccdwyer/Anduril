@@ -212,6 +212,7 @@ Optional tools, depending on what you run:
 - **Docker Compose** for [infra/factory](infra/factory/README.md).
 - **Xcode 16+** on macOS, `xcrun simctl`, and a WebDriverAgent (or another configured accessibility bridge) for the iOS verifier. The production preset must name a simulator UDID, of a simulator kept for verification only ([why](#devices-for-mobile-verification)).
 - **Android SDK platform-tools** and a booted emulator whose serial is in the preset, for the Android verifier, kept for verification only ([why](#devices-for-mobile-verification)). `adb` is the driver that can read the screen.
+- `anduril factory devices` checks these, creates the simulator and emulator, and builds WebDriverAgent ([setup from a terminal](docs/factory/setup-from-terminal.md#5-get-the-machine-ready-for-mobile-verification)).
 - **EAS CLI** and `EXPO_TOKEN` only for device preview builds. Verifier child processes do not receive that token.
 
 A factory host that runs headed browsers or simulators needs an interactive desktop session. The solo bill of materials calls for macOS 15+ or Ubuntu 24.04 / Debian 12, 4 vCPU, 8 GB RAM, and 40 GB free. Those figures are the BOM's baseline, not a measurement from this checkout.

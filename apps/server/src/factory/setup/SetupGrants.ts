@@ -38,6 +38,7 @@ const SCOPE_FOR_ACTION: Record<FactorySetupAction, FactorySetupGrantScope | "rea
   publish_workflow: "publish",
   grant_setup: "owner",
   revoke_setup_grants: "owner",
+  use_devices: "devices",
 };
 
 export const setupGrantsMigration = Effect.gen(function* () {

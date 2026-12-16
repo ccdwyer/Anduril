@@ -724,6 +724,64 @@ it.effect(
     }),
 );
 
+it.effect(
+  "in an agent's shell, device commands change nothing without a grant, and run once the server accepts it for devices",
+  () =>
+    Effect.gen(function* () {
+      const env = { T3CODE_THREAD_ID: "thread-setup" };
+      for (const args of [
+        ["devices", "remove"],
+        ["devices", "provision", "--platform", "android"],
+        ["devices", "wda", "build", "--source", "/nonexistent/webdriveragent"],
+      ]) {
+        const refused = yield* runCli(() => args, servingSetup(setupState(), "unused"), { env });
+        assert.include(refused.errors.join("\n"), "without a setup grant", args.join(" "));
+        assert.deepStrictEqual(refused.calls, []);
+      }
+
+      const keys = generateSetupGrantKeys();
+      const remove = ["devices", "remove", "--project", PROJECT_ID];
+      // The server decides scope, expiry and revocation; its refusal stops the command first.
+      for (const message of [
+        "This setup grant does not include the devices scope.",
+        "This setup grant has expired. Ask the owner for a new one.",
+        "This setup grant was revoked.",
+      ]) {
+        const denied = yield* runCli(
+          () => remove,
+          (tool, input) =>
+            tool === "t3_project_list"
+              ? serving("verified")(tool, input)
+              : Effect.succeed({
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: JSON.stringify({ code: "capability_denied", message }),
+                    },
+                  ],
+                }),
+          { env, prepare: prepareGrant(keys) },
+        );
+        assert.include(denied.errors.join("\n"), message);
+        assert.notInclude(denied.lines, "Anduril has no devices to remove.");
+      }
+      const granted = yield* runCli(() => remove, servingSetup(setupState(), "unused"), {
+        env,
+        prepare: prepareGrant(keys),
+      });
+      assert.isUndefined(granted.error);
+      assert.deepStrictEqual(
+        granted.calls.map(({ setupGrant: _grant, ...call }) => call),
+        [{ action: "use_devices", projectId: PROJECT_ID }],
+      );
+      const grant = granted.calls[0]?.setupGrant as { grantId: string; threadId: string };
+      assert.strictEqual(grant.grantId, ISSUED.grantId);
+      assert.strictEqual(grant.threadId, "thread-setup");
+      assert.include(granted.lines, "Anduril has no devices to remove.");
+    }),
+);
+
 it.effect("grant-setup --revoke ends every grant and deletes the grant file", () =>
   Effect.gen(function* () {
     const revoked = yield* runCli(
