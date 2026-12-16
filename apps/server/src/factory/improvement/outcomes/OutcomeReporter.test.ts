@@ -29,13 +29,13 @@ import { layer as canaryControllerLayer } from "../canary/CanaryController.ts";
 import { runEvaluationMigrations } from "../evaluation/EvaluationMigrations.ts";
 import {
   type MatchedCaseOutcome,
-  makeDatasetCaseEvaluator,
   makeLayer as makeOfflineEvaluatorLayer,
 } from "../evaluation/OfflineEvaluator.ts";
 import {
   layer as outcomeReporterLayer,
   layerWith as outcomeReporterLayerWith,
 } from "./OutcomeReporter.ts";
+import { makeFakeDatasetCaseEvaluator } from "../fakes/FakeCaseEvaluators.ts";
 
 const PROJECT_MAIN = ProjectId.make("proj-outcome-main");
 const PROJECT_CANARY = ProjectId.make("proj-outcome-canary");
@@ -94,7 +94,7 @@ describe("OutcomeReporter (F-10)", () => {
         orgPolicy.layer,
       );
       const evalLayer = Layer.provideMerge(
-        makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+        makeOfflineEvaluatorLayer(makeFakeDatasetCaseEvaluator(casesByProposal)),
         baseLayer,
       );
       const canaryLayer = Layer.provideMerge(canaryControllerLayer, evalLayer);

@@ -25,11 +25,13 @@ import {
   computeOfflineEvalVerdict,
   layer as offlineEvaluatorLayer,
   layerWith as offlineEvaluatorLayerWith,
-  makeDatasetCaseEvaluator,
-  makeDeterministicTestCaseEvaluator,
   makeLayer as makeOfflineEvaluatorLayer,
-  soundTestTrials,
 } from "./OfflineEvaluator.ts";
+import {
+  fakeSoundTrials,
+  makeFakeDatasetCaseEvaluator,
+  makeFakeHeldOutCaseEvaluator,
+} from "../fakes/FakeCaseEvaluators.ts";
 
 const PROJECT_MAIN = ProjectId.make("proj-eval-main");
 const PROJECT_CANARY = ProjectId.make("proj-eval-canary");
@@ -82,7 +84,7 @@ describe("OfflineEvaluator (F-7)", () => {
         Layer.succeed(ProposalStorePort, fakes.proposalStore),
       );
       const testLayer = Layer.provideMerge(
-        makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+        makeOfflineEvaluatorLayer(makeFakeDatasetCaseEvaluator(casesByProposal)),
         baseLayer,
       );
 
@@ -320,7 +322,7 @@ describe("OfflineEvaluator (F-7)", () => {
   it.effect("rejects stored passes with mismatched or missing case evidence", () => {
     const fakes = makeFakeFPorts();
     const testLayer = Layer.provideMerge(
-      makeOfflineEvaluatorLayer(makeDeterministicTestCaseEvaluator()),
+      makeOfflineEvaluatorLayer(makeFakeHeldOutCaseEvaluator()),
       Layer.mergeAll(
         NodeSqliteClient.layer({ filename: ":memory:" }),
         Layer.succeed(DataSplitPort, fakes.dataSplit),
@@ -363,7 +365,7 @@ describe("OfflineEvaluator (F-7)", () => {
         Layer.succeed(ProposalStorePort, fakes.proposalStore),
       );
       const customLayer = Layer.provideMerge(
-        makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+        makeOfflineEvaluatorLayer(makeFakeDatasetCaseEvaluator(casesByProposal)),
         baseLayer,
       );
 
@@ -467,7 +469,7 @@ describe("OfflineEvaluator (F-7)", () => {
               }),
               "pass",
             );
-            assert.isDefined(makeDeterministicTestCaseEvaluator);
+            assert.isDefined(makeFakeHeldOutCaseEvaluator);
             assert.isDefined(offlineEvaluatorLayerWith);
           }).pipe(
             Effect.provide(
@@ -503,7 +505,7 @@ describe("OfflineEvaluator (F-7)", () => {
               (() => {
                 const helperFakes = makeFakeFPorts();
                 return Layer.provideMerge(
-                  offlineEvaluatorLayerWith({ caseRunner: makeDeterministicTestCaseEvaluator() }),
+                  offlineEvaluatorLayerWith({ caseRunner: makeFakeHeldOutCaseEvaluator() }),
                   Layer.mergeAll(
                     NodeSqliteClient.layer({ filename: ":memory:" }),
                     Layer.succeed(DataSplitPort, helperFakes.dataSplit),
@@ -520,7 +522,7 @@ describe("OfflineEvaluator (F-7)", () => {
 });
 
 describe("OfflineEvaluator replay integrity", () => {
-  const sound = soundTestTrials();
+  const sound = fakeSoundTrials();
   const baseline = sound.baselineTrial!;
   const candidate = sound.candidateTrial!;
   const otherSha = "b".repeat(64);
@@ -598,7 +600,7 @@ describe("OfflineEvaluator replay integrity", () => {
     const casesByProposal = new Map<ProposalId, ReadonlyArray<MatchedCaseOutcome>>();
     const fakes = makeFakeFPorts();
     const testLayer = Layer.provideMerge(
-      makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+      makeOfflineEvaluatorLayer(makeFakeDatasetCaseEvaluator(casesByProposal)),
       Layer.mergeAll(
         NodeSqliteClient.layer({ filename: ":memory:" }),
         Layer.succeed(DataSplitPort, fakes.dataSplit),

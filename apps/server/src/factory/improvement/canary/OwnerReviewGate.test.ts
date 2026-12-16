@@ -21,7 +21,6 @@ import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 import { runEvaluationMigrations } from "../evaluation/EvaluationMigrations.ts";
 import {
   type MatchedCaseOutcome,
-  makeDatasetCaseEvaluator,
   makeLayer as makeOfflineEvaluatorLayer,
 } from "../evaluation/OfflineEvaluator.ts";
 import {
@@ -29,6 +28,7 @@ import {
   layer as ownerReviewGateLayer,
   layerWith as ownerReviewGateLayerWith,
 } from "./OwnerReviewGate.ts";
+import { makeFakeDatasetCaseEvaluator } from "../fakes/FakeCaseEvaluators.ts";
 
 const PROJECT_A = ProjectId.make("proj-owner-gate");
 const PROJECT_CANARY = ProjectId.make("proj-owner-canary");
@@ -94,7 +94,7 @@ describe("OwnerReviewGate (F-8)", () => {
         auditLog.layer,
       );
       const evalLayer = Layer.provideMerge(
-        makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+        makeOfflineEvaluatorLayer(makeFakeDatasetCaseEvaluator(casesByProposal)),
         baseLayer,
       );
       const fullLayer = Layer.provideMerge(ownerReviewGateLayer, evalLayer);

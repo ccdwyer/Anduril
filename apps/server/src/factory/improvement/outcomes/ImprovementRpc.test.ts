@@ -27,7 +27,6 @@ import { layer as canaryControllerLayer } from "../canary/CanaryController.ts";
 import { runEvaluationMigrations } from "../evaluation/EvaluationMigrations.ts";
 import {
   type MatchedCaseOutcome,
-  makeDatasetCaseEvaluator,
   makeLayer as makeOfflineEvaluatorLayer,
 } from "../evaluation/OfflineEvaluator.ts";
 import {
@@ -37,6 +36,7 @@ import {
   makeImprovementRpcHandlers,
 } from "./ImprovementRpc.ts";
 import { layer as outcomeReporterLayer } from "./OutcomeReporter.ts";
+import { makeFakeDatasetCaseEvaluator } from "../fakes/FakeCaseEvaluators.ts";
 
 const PROJECT_MAIN = ProjectId.make("proj-rpc-main");
 const PROJECT_CANARY = ProjectId.make("proj-rpc-canary");
@@ -102,7 +102,7 @@ describe("ImprovementRpc (F-4..F-10 WS RPC handlers)", () => {
         orgPolicy.layer,
       );
       const evalLayer = Layer.provideMerge(
-        makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+        makeOfflineEvaluatorLayer(makeFakeDatasetCaseEvaluator(casesByProposal)),
         baseLayer,
       );
       const canaryLayer = Layer.provideMerge(canaryControllerLayer, evalLayer);
