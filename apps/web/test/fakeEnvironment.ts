@@ -402,6 +402,8 @@ const json = (body: unknown, status = 200) =>
 const threadSubscribers = new Map<string, Queue.Queue<OrchestrationV2ThreadStreamItem>>();
 let terminalMetadataSubscriber: Queue.Queue<TerminalMetadataStreamEvent> | null = null;
 let shellSubscriber: Queue.Queue<OrchestrationV2ShellStreamItem> | null = null;
+let markShellSubscribed = () => {};
+const shellSubscribed = new Promise<void>((resolve) => (markShellSubscribed = resolve));
 let threads: ReadonlyArray<FakeThread> = [];
 let dispatched: OrchestrationV2Command[] = [];
 let acceptCommands = false;
@@ -500,6 +502,7 @@ const handlers: Record<string, (input: never) => unknown> = {
       [shellSnapshot(), { kind: "synchronized" }],
       (queue) => {
         shellSubscriber = queue;
+        markShellSubscribed();
         return () => {
           if (shellSubscriber === queue) shellSubscriber = null;
         };
@@ -692,6 +695,14 @@ export function installFakeEnvironment(
       publishSnapshots();
     },
   };
+}
+
+/**
+ * Resolves once the app has connected and opened its shell subscription. When imports are slow, the
+ * held first discovery times out and the app connects only at its next poll, after the first render.
+ */
+export function environmentConnected(): Promise<void> {
+  return shellSubscribed;
 }
 
 /** Answers the oldest unanswered command with the server's rejection. */
