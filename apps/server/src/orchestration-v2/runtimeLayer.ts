@@ -670,6 +670,7 @@ const layerFactoryExecutionDispatchers = Layer.mergeAll(
         layerFactoryWorktreeCoordinator,
         layerFactoryC1,
         layerFactoryE,
+        layerFactoryFMemory,
         ExecutionRuntime.makeLiveAgentTurnTransportLayer().pipe(
           Layer.provide(Layer.mergeAll(layerThreadLaunchProvided, layerThreadManagementProvided)),
         ),
