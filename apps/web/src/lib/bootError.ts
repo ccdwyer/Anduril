@@ -1,7 +1,8 @@
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
-import { APP_REPOSITORY_URL } from "@t3tools/contracts/appIdentity";
 
 const FALLBACK_TRIAGE_COMMAND = "npx t3 triage";
+// Boot code runs before the app chunk loads, so it imports no runtime modules: APP_REPOSITORY_URL.
+const APP_REPOSITORY_URL = "https://github.com/ccdwyer/Anduril";
 const DOWNLOAD_URL = `${APP_REPOSITORY_URL}/releases`;
 const ISSUE_URL = `${APP_REPOSITORY_URL}/issues/new`;
 const LAST_FAILURE_KEY = "t3code:boot-failed-at";
