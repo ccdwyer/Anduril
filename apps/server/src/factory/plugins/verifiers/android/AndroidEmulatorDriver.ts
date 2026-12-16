@@ -609,6 +609,8 @@ export const makeAdbAndroidEmulatorDriver = (
     let starting: { readonly reason: string; readonly marker: MobileScreenMarker } | undefined;
     // Why sign-in or a setup step did not finish, so nothing on screen is judged.
     let setupBlocked: string | undefined;
+    // LogBox notices closed before sign-in, which they can cover; evidence for the observations.
+    let signInLogBox: ReadonlyArray<string> = [];
 
     // The verifier never shares a device with the panel, and never stops its helper: that would
     // break the user's panel.
@@ -927,6 +929,7 @@ export const makeAdbAndroidEmulatorDriver = (
         allowDataChangingTaps,
       }) {
         setupBlocked = undefined;
+        signInLogBox = [];
         yield* validateAndroidPackageName(packageName);
         if (launchUrl !== null) {
           yield* validateAndroidLaunchUrl(launchUrl, preset.appLinkSchemes);
@@ -1015,14 +1018,14 @@ export const makeAdbAndroidEmulatorDriver = (
           if (setup.note !== undefined)
             unsettled = unsettled === undefined ? setup.note : `${unsettled} ${setup.note}`;
         }
+        if (signIn === undefined && signedIn === undefined) return;
+        const before = yield* dumpOnce();
+        if (!("failure" in before)) signInLogBox = yield* dismissLogBox(packageName, before.xml);
         const device = signInDevice(packageName);
         const failed =
           signIn !== undefined
             ? yield* runSignIn(device, signIn, allowDataChangingTaps === true)
-            : signedIn !== undefined
-              ? yield* awaitSignedIn(device, signedIn)
-              : null;
-        if (failed === null) return;
+            : yield* awaitSignedIn(device, signedIn!);
         if (failed !== undefined) {
           setupBlocked = failed;
           return;
@@ -1055,12 +1058,13 @@ export const makeAdbAndroidEmulatorDriver = (
         });
         let screenshotPng = yield* screenshot;
         let dump = yield* readScreen();
-        const logBoxDismissed = yield* dismissLogBox(inspectInput.packageName, dump);
-        if (logBoxDismissed.length > 0) {
-          reactNativeDev = true;
+        const closedNow = yield* dismissLogBox(inspectInput.packageName, dump);
+        if (closedNow.length > 0) {
           screenshotPng = yield* screenshot;
           dump = yield* readScreen();
         }
+        const logBoxDismissed = [...signInLogBox, ...closedNow];
+        if (logBoxDismissed.length > 0) reactNativeDev = true;
         const parsed = parseUiAutomatorDump(
           dump,
           pngSize(screenshotPng),
