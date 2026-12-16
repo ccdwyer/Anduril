@@ -54,6 +54,7 @@ import { type AcquireLeaseInput, LeasePort, LeasePortError } from "../fleet/leas
 import * as DecisionMemoryStore from "../memory/DecisionMemoryStore.ts";
 import { DecisionRetrievalPort } from "../memory/DecisionRetrievalPort.ts";
 import { runMemoryMigrations } from "../memory/MemoryMigrations.ts";
+import { runLessonMigrations } from "../improvement/lessons/LessonMigrations.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
 import { WorkflowInterpreterPort } from "../interpreter/WorkflowInterpreterPort.ts";
@@ -3203,6 +3204,13 @@ describe("ProviderMeteredDispatcher", () => {
                   // Read for the request's actor after the project and checkout checks.
                   assert.include(req.prompt, "## Project decisions (reference)");
                   assert.include(req.prompt, "Keep banners under ten words");
+                  // Approved lessons follow as their own section, after the decisions.
+                  const lessonsAt = req.prompt.indexOf("## Lessons from earlier runs (reference)");
+                  assert.isAbove(lessonsAt, req.prompt.indexOf("Keep banners under ten words"));
+                  assert.include(
+                    req.prompt.slice(lessonsAt),
+                    "- Run the web build before you commit",
+                  );
                   // Every provider gets the repository's instructions once, in the prompt.
                   assert.strictEqual(req.prompt.split("GLUE_AGENTS: run the web build").length, 2);
                   assert.strictEqual(req.prompt.split("GLUE_CLAUDE: keep diffs small").length, 2);
@@ -3261,6 +3269,13 @@ describe("ProviderMeteredDispatcher", () => {
           yield* runFleetMigrations();
           yield* runExecutionLedgerMigrations();
           yield* runMemoryMigrations();
+          yield* runLessonMigrations();
+          yield* (yield* SqlClient.SqlClient)`
+            INSERT INTO factory_lessons (lesson_id, project_id, signature, text, status,
+              proposal_id, evidence_json, created_by, created_at_ms, decided_by, decided_at_ms)
+            VALUES ('lesson-1', 'proj-glue-1', 'sig', 'Run the web build before you commit',
+              'approved', 'proposal-1', '{}', 'owner', 1, 'owner', 2)
+          `;
           yield* (yield* DecisionRetrievalPort).indexDecision({
             decisionId: SteeringDecisionId.make("dec-banner"),
             projectId: ProjectId.make("proj-glue-1"),
