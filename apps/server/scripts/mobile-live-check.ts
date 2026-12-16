@@ -255,9 +255,9 @@ const prepareFixture = async (work: string) => {
   const app = NodePath.join(repo, "App.tsx");
   NodeFS.writeFileSync(
     app,
-    NodeFS.readFileSync(app, "utf8").replace(">Cellar list<", ">Bottle list<"),
+    NodeFS.readFileSync(app, "utf8").replace(">Item list<", ">Renamed list<"),
   );
-  await git("commit", "-qam", "Rename the home heading to Bottle list");
+  await git("commit", "-qam", "Rename the home heading to Renamed list");
   await git("tag", "renamed");
   // The tag: the branch named main carries the rename.
   await git("checkout", "-q", "--detach", "refs/tags/main");

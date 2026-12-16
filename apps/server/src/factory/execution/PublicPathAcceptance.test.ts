@@ -197,7 +197,7 @@ const startWebDriverAgent = (simulator: string, foreign: boolean) =>
             // The heading is the list's first row, which iOS draws scroll indicators over.
             screen === "linked"
               ? captured("wda-home.source.json").replaceAll(
-                  '"Wine number 1"',
+                  '"Item number 1"',
                   JSON.stringify(heading),
                 )
               : screen === "first"

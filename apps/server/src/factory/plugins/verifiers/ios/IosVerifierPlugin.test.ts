@@ -1577,19 +1577,14 @@ it("judges real screens: list rows, covered text, web views and modals (E5, F2, 
   };
 
   // Scroll indicators no longer cover every row of a list (E5), nor read as text (F4).
-  expect("home", 'Shows "Wine number 3"', "pass");
-  expect("home", 'Shows "Cellar list" and does not show "Wine number 3"', "fail");
-  expect("home", 'Shows "Cellar list" and does not show "0%"', "pass");
-  expect("form", 'Shows "Bottle name" and does not show "Saved"', "pass");
+  expect("home", 'Shows "Item number 3"', "pass");
+  expect("home", 'Shows "Item list" and does not show "Item number 3"', "fail");
+  expect("home", 'Shows "Item list" and does not show "0%"', "pass");
+  expect("form", 'Shows "Item name" and does not show "Saved"', "pass");
   expect("actions", 'Shows "Status: idle"', "pass");
   // Text half under the tab bar is not checked, whichever way the criterion asks (E5).
-  expect("home", 'Shows "Wine number 18"', "blocked", "not checked");
-  expect(
-    "home",
-    'Shows "Cellar list" and does not show "Wine number 18"',
-    "blocked",
-    "not checked",
-  );
+  expect("home", 'Shows "Item number 18"', "blocked", "not checked");
+  expect("home", 'Shows "Item list" and does not show "Item number 18"', "blocked", "not checked");
 
   // A web view's page is never judged, either way (F2).
   expect("media", 'Shows "WebView heading"', "blocked", "not checked");
@@ -1601,7 +1596,7 @@ it("judges real screens: list rows, covered text, web views and modals (E5, F2, 
 
   // Under a modal or transparent overlay, an absence proves nothing; its own content still reads (F3).
   expect("modal", 'Shows "Modal content"', "pass");
-  expect("modal", 'Shows "Modal content" and does not show "Cellar list"', "blocked", "modal");
+  expect("modal", 'Shows "Modal content" and does not show "Item list"', "blocked", "modal");
   expect("modal", 'Shows "Modal content" and does not show "Close modal"', "fail");
   expect("overlay", 'Shows "Overlay card"', "pass");
   expect(
@@ -1670,37 +1665,37 @@ const expectReal = (
 
 it("judges only the screen a criterion names, and names what was on screen (issue 3)", () => {
   const home = realSource("home");
-  const screens = { home: { texts: ["Cellar list"] }, settings: { ids: ["settings-screen"] } };
-  expectReal(home, 'The home screen shows "Cellar list"', "pass", undefined, { screens });
+  const screens = { home: { texts: ["Item list"] }, settings: { ids: ["settings-screen"] } };
+  expectReal(home, 'The home screen shows "Item list"', "pass", undefined, { screens });
   // The marker is not on screen: whatever the text, this is not the screen the criterion means.
   expectReal(
     realSource("form"),
-    'The home screen shows "Cellar list"',
+    'The home screen shows "Item list"',
     "blocked",
-    'The home screen was not reached; the app showed: "Add a bottle", "Bottle name"',
+    'The home screen was not reached; the app showed: "Add an item", "Item name"',
     { screens },
   );
   expectReal(
     home,
-    'The settings screen shows "Cellar list"',
+    'The settings screen shows "Item list"',
     "blocked",
-    'The settings screen was not reached; the app showed: "Cellar list"',
+    'The settings screen was not reached; the app showed: "Item list"',
     { screens },
   );
   // With no marker for it, a named screen is confirmed only by the expected text itself.
-  expectReal(home, 'The home screen shows "Cellar list"', "pass");
+  expectReal(home, 'The home screen shows "Item list"', "pass");
   expectReal(
     realSource("form"),
-    'The home screen shows "Cellar list"',
+    'The home screen shows "Item list"',
     "blocked",
-    'The home screen could not be confirmed, and "Cellar list" was not visible',
+    'The home screen could not be confirmed, and "Item list" was not visible',
   );
   // A criterion that names no screen fails as before, and says what it judged.
   expectReal(
     home,
     'Shows "Nonexistent heading"',
     "fail",
-    'expected text "Nonexistent heading" was not visible. The app showed: "Cellar list", "Wine number 1"',
+    'expected text "Nonexistent heading" was not visible. The app showed: "Item list", "Item number 1"',
   );
 });
 
@@ -1714,10 +1709,10 @@ it("never fails text that a full-screen modal or alert covers (issue 5)", () => 
 });
 
 it("names an interstitial on top instead of failing the screen under it (issue 11)", () => {
-  const gate = realSource("home").replaceAll('"Cellar list"', '"A new version is available"');
+  const gate = realSource("home").replaceAll('"Item list"', '"A new version is available"');
   expectReal(
     gate,
-    'Shows "Cellar list"',
+    'Shows "Item list"',
     "blocked",
     'The app showed an update prompt ("A new version is available"',
   );
@@ -1725,15 +1720,15 @@ it("names an interstitial on top instead of failing the screen under it (issue 1
 
 it("does not judge the launch splash screen, and says why (issue 4)", () => {
   const splash = realSource("splash");
-  expectReal(splash, 'Shows "Cellar list"', "blocked", "The app was still starting");
+  expectReal(splash, 'Shows "Item list"', "blocked", "The app was still starting");
   // The driver gave up waiting: the screen it last read is not judged, however it looks.
-  const late = judgeRealTree(realSource("home"), 'Shows "Cellar list"', undefined, {
+  const late = judgeRealTree(realSource("home"), 'Shows "Item list"', undefined, {
     starting:
       'The app was still starting 10 s after launch: the screen showed only "Live Fixture".',
   });
   assert.strictEqual(late.verdict, "blocked");
   assert.include(late.observedSummary, "The app was still starting 10 s after launch");
-  const unsupported = judgeRealTree(realSource("home"), "Cellar list is visible");
+  const unsupported = judgeRealTree(realSource("home"), "Item list is visible");
   assert.strictEqual(unsupported.verdict, "blocked");
   assert.include(unsupported.observedSummary, "is not a criterion the iOS verifier can check");
   assert.notInclude(unsupported.observedSummary, "screen content are required");
@@ -1749,9 +1744,9 @@ it("reads scroll indicators in any language as nothing a person reads (non-Engli
       .replaceAll("Vertical scroll bar, 3 pages", vertical)
       .replaceAll("Horizontal scroll bar, 1 page", horizontal)
       .replaceAll('"0%"', JSON.stringify(percent));
-    expectReal(source, 'Shows "Wine number 3"', "pass", undefined);
-    expectReal(source, `Shows "Cellar list" and does not show "${vertical}"`, "pass");
-    expectReal(source, `Shows "Cellar list" and does not show "${percent}"`, "pass");
+    expectReal(source, 'Shows "Item number 3"', "pass", undefined);
+    expectReal(source, `Shows "Item list" and does not show "${vertical}"`, "pass");
+    expectReal(source, `Shows "Item list" and does not show "${percent}"`, "pass");
   }
 });
 
@@ -1909,7 +1904,7 @@ it("keeps console errors and LogBox as evidence; fails only crashes, exits and r
     realSource("logbox-render-error"),
     'Shows "Tasting notes"',
     "fail",
-    `React Native's error screen instead of its own: Render Error "Fixture render error: the cellar data is missing"`,
+    `React Native's error screen instead of its own: Render Error "Fixture render error: the item data is missing"`,
   );
   assert.notInclude(redbox.observedSummary, "Component Stack");
   // What the driver closed before reading is stated in the verdict.
@@ -2016,7 +2011,7 @@ it.effect("signs in with the bound account, stores none of it, and names a sign-
         criteria: [criterion],
         preset: {
           ...PUBLIC_EXPO_PRESET,
-          screens: { home: { texts: ["Cellar list"] } },
+          screens: { home: { texts: ["Item list"] } },
           ...preset,
         } as IosVerifierPresetConfig,
         secrets,
@@ -2057,7 +2052,7 @@ it.effect("signs in with the bound account, stores none of it, and names a sign-
     const signedIn = yield* verifyWith(
       signInPreset,
       bound,
-      source(text("Signed in"), text("Cellar list"), text(`Hello ${username}`), secureField),
+      source(text("Signed in"), text("Item list"), text(`Hello ${username}`), secureField),
       'The home screen shows "Signed in"',
     );
     assert.strictEqual(signedIn.observation?.verdict, "pass");
@@ -2069,7 +2064,7 @@ it.effect("signs in with the bound account, stores none of it, and names a sign-
       {},
       {},
       source(text("Sign in to Expo Blank"), secureField),
-      'The home screen shows "Cellar list"',
+      'The home screen shows "Item list"',
     );
     assert.strictEqual(wall.observation?.verdict, "blocked");
     assert.include(wall.observation?.observed, "A sign-in screen is in the way");

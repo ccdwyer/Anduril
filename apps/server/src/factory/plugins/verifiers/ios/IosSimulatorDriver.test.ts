@@ -848,13 +848,13 @@ const nodeLabelled = (tree: ReturnType<typeof realTree>, label: string) =>
 it("reads list rows on a real screen past the scroll indicators drawn over them", () => {
   const home = realTree("home");
   for (const row of [1, 9, 17]) {
-    const [shown] = nodeLabelled(home, `Wine number ${row}`);
+    const [shown] = nodeLabelled(home, `Item number ${row}`);
     assert.isTrue(shown?.visible, String(row));
     assert.isUndefined(shown?.underLayer, String(row));
   }
   // Half under the tab bar, then scrolled below the list's bottom edge.
-  assert.isTrue(nodeLabelled(home, "Wine number 18")[0]?.underLayer);
-  assert.isFalse(nodeLabelled(home, "Wine number 19")[0]?.visible);
+  assert.isTrue(nodeLabelled(home, "Item number 18")[0]?.underLayer);
+  assert.isFalse(nodeLabelled(home, "Item number 19")[0]?.visible);
   // "Vertical scroll bar, 3 pages" / "0%" are neither text on screen nor a layer over it.
   for (const text of home.visibleTexts) assert.notMatch(text, /scroll bar|^0%$/);
   assert.isFalse(home.accessibilityTree.some((node) => /scroll bar/.test(node.label)));
@@ -1203,7 +1203,7 @@ it.effect("reads the screen only once the launched app is in front and settled (
     assert.isUndefined(settled.unboundScreen);
     assert.isUndefined(settled.unsettled);
     assert.strictEqual(settled.foregroundBundleId, BUNDLE_ID);
-    assert.include(settled.visibleTexts, "Wine number 3");
+    assert.include(settled.visibleTexts, "Item number 3");
     // Two matching reads of the app's screen before launch returns.
     const launchEnds = settles.calls.indexOf("GET /screenshot");
     assert.isAtLeast(
@@ -1296,7 +1296,7 @@ it.effect("judges a launch URL that opens the screen already shown, and says so"
       unchanged.unsettled,
       "The launch URL did not change the screen within 0.02 s; the screen was judged as shown.",
     );
-    assert.include(unchanged.visibleTexts, "Cellar list");
+    assert.include(unchanged.visibleTexts, "Item list");
 
     // A screen that changes late but within the wait is judged as the new screen (E7).
     let sentAt: number | null = null;
@@ -1308,8 +1308,8 @@ it.effect("judges a launch URL that opens the screen already shown, and says so"
     }).session("livefixture://form");
     assert.isUndefined(late.unboundScreen);
     assert.isUndefined(late.unsettled);
-    assert.include(late.visibleTexts, "Save bottle");
-    assert.notInclude(late.visibleTexts, "Cellar list");
+    assert.include(late.visibleTexts, "Save item");
+    assert.notInclude(late.visibleTexts, "Item list");
 
     // SpringBoard in front when the wait ends: not judged.
     let sentAtSpring: number | null = null;
@@ -1384,7 +1384,7 @@ it.effect("waits past the launch splash, and never judges one that does not go (
     }).session(null);
     assert.isUndefined(slow.starting);
     assert.isUndefined(slow.unsettled);
-    assert.include(slow.visibleTexts, "Cellar list");
+    assert.include(slow.visibleTexts, "Item list");
 
     const stuck = yield* scriptedDevice({ front: () => APP(splash) }).session(null);
     assert.include(
@@ -1397,15 +1397,15 @@ it.effect("waits past the launch splash, and never judges one that does not go (
     const form = fixture("wda-form.source.json");
     const marked = yield* scriptedDevice({
       front: ({ reads }) => APP(reads < 6 ? form : home),
-    }).session(null, { readyMarker: { texts: ["Cellar list"] } });
+    }).session(null, { readyMarker: { texts: ["Item list"] } });
     assert.isUndefined(marked.starting);
-    assert.include(marked.visibleTexts, "Cellar list");
+    assert.include(marked.visibleTexts, "Item list");
     const unmarked = yield* scriptedDevice({ front: () => APP(form) }).session(null, {
-      readyMarker: { texts: ["Cellar list"] },
+      readyMarker: { texts: ["Item list"] },
     });
     assert.include(
       unmarked.starting,
-      'its readiness marker "Cellar list" never appeared; the app showed: "Add a bottle"',
+      'its readiness marker "Item list" never appeared; the app showed: "Add an item"',
     );
   }),
 );
@@ -1419,7 +1419,7 @@ it.effect("taps a preset's setup step while its element shows, within its tries 
       setupSteps: [{ tap: { text: "Close modal" }, maxTries: 2 }],
     });
     assert.strictEqual(dismissed.taps.length, 1);
-    assert.include(after.visibleTexts, "Cellar list");
+    assert.include(after.visibleTexts, "Item list");
     assert.isUndefined(after.unsettled);
 
     // Never goes: tapped as many times as allowed, and the read says so.

@@ -52,7 +52,7 @@ const heading = () => {
 const xmlText = (text) =>
   text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
 
-// The captures are of the live-check app ("Live Fixture", pid 17574 or 7236, heading "Cellar
+// The captures are of the live-check app ("Live Fixture", pid 17574 or 7236, heading "Item
 // list"); this emulator runs the checkout APK as pid 4242. Logcat pads the pid to five columns
 // and its tag column shows the last 15 characters of the process name.
 const captured = (name, { shown = heading() } = {}) =>
@@ -60,7 +60,7 @@ const captured = (name, { shown = heading() } = {}) =>
     .replaceAll("dev.anduril.livefixture", packageName)
     .replaceAll("ril.livefixture", packageName.slice(-15))
     .replaceAll("Live Fixture", "Checkout")
-    .replaceAll('text="Cellar list"', `text="${xmlText(shown)}"`)
+    .replaceAll('text="Item list"', `text="${xmlText(shown)}"`)
     .replaceAll(/\b(?:17574|7236)\b/g, (found) => pid.padStart(found.length));
 
 const screen = () => {
