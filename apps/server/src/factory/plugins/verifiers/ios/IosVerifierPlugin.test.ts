@@ -1853,7 +1853,7 @@ it("keeps console errors and LogBox as evidence; fails only crashes, exits and r
   const notes = realSource("logbox-dismissed");
   // A logged error is evidence, never a crash.
   const closedNotice = ['notice "Fixture logged error: the price feed is unavailable"'];
-  const logged = judgeRealTree(notes, 'Shows "Tasting notes"', undefined, {
+  const logged = judgeRealTree(notes, 'Shows "Item notes"', undefined, {
     consoleErrors: ["Fixture logged error: the price feed is unavailable"],
     logBoxDismissed: closedNotice,
   });
@@ -1865,7 +1865,7 @@ it("keeps console errors and LogBox as evidence; fails only crashes, exits and r
   // Unless the criterion itself forbids them.
   const forbidden = judgeRealTree(
     notes,
-    'The screen displays "Tasting notes" with zero console errors.',
+    'The screen displays "Item notes" with zero console errors.',
     undefined,
     {
       consoleErrors: ["Fixture logged error: the price feed is unavailable"],
@@ -1880,35 +1880,35 @@ it("keeps console errors and LogBox as evidence; fails only crashes, exits and r
     { appProcessAlive: false },
   ])
     assert.strictEqual(
-      judgeRealTree(notes, 'Shows "Tasting notes"', undefined, extra).verdict,
+      judgeRealTree(notes, 'Shows "Item notes"', undefined, extra).verdict,
       "fail",
     );
 
   // React Native's empty dev overlays cover nothing, but only a sign of a dev build says so.
-  expectReal(notes, 'Shows "Tasting notes"', "blocked", "under another view");
+  expectReal(notes, 'Shows "Item notes"', "blocked", "under another view");
 
   // A notice is not the app's text: its message neither shows nor counts as shown.
   const notice = realSource("logbox-notice");
-  expectReal(notice, 'Shows "Tasting notes"', "pass");
-  expectReal(notice, 'Shows "Tasting notes" and does not show "price feed"', "pass");
+  expectReal(notice, 'Shows "Item notes"', "pass");
+  expectReal(notice, 'Shows "Item notes" and does not show "price feed"', "pass");
   expectReal(notice, 'Shows "Open debugger to view warnings."', "fail", "was not visible");
   // A panel the verifier could not close covers the app: nothing under it is judged.
   expectReal(
     realSource("logbox-console-error"),
-    'Shows "Tasting notes"',
+    'Shows "Item notes"',
     "blocked",
     `React Native's LogBox panel (Console Error "Fixture logged error: the price feed is unavailable") covered the app`,
   );
   // A render error stops the app: it fails and says which error it showed.
   const redbox = expectReal(
     realSource("logbox-render-error"),
-    'Shows "Tasting notes"',
+    'Shows "Item notes"',
     "fail",
     `React Native's error screen instead of its own: Render Error "Fixture render error: the item data is missing"`,
   );
   assert.notInclude(redbox.observedSummary, "Component Stack");
   // What the driver closed before reading is stated in the verdict.
-  const closed = judgeRealTree(notes, 'Shows "Tasting notes"', undefined, {
+  const closed = judgeRealTree(notes, 'Shows "Item notes"', undefined, {
     logBoxDismissed: closedNotice,
   });
   assert.strictEqual(closed.verdict, "pass", closed.observedSummary);
