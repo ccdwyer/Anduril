@@ -122,6 +122,8 @@ export const BUILDER_CODEX_CONFIG: Readonly<Record<string, boolean | number>> = 
 
 export const MAX_REPO_INSTRUCTION_CHARS = 64 * 1024;
 const MAX_LINK_HOPS = 8;
+// Bounds the memory a hostile or huge tree can take; past it the builder gets no instructions.
+const MAX_TREE_ENTRIES = 1_000_000;
 const INSTRUCTION_FILE_ORDER = ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"];
 
 interface GitOutput {
@@ -167,29 +169,48 @@ interface TreeEntry {
 }
 
 /**
- * Parses `ls-tree -r -t -z` output and rebuilds each tree object from its listed entries, in
- * Git's stored order, to check it hashes to its id. Null when any tree does not match.
+ * Reads `ls-tree -r -t -z` records one at a time and rebuilds each tree object from its listed
+ * entries, in Git's stored order, to check it hashes to its id. Git lists a tree's entries right
+ * after the tree itself, so a tree is checked as soon as the listing leaves it and only the open
+ * trees are held. Keeps the non-tree entries; null when any tree does not match.
  */
-const verifiedTree = (rootTree: string, listing: string) => {
+const makeTreeVerifier = (rootTree: string) => {
   const entries = new Map<string, TreeEntry>();
-  const children = new Map<string, Array<Buffer>>([["", []]]);
-  for (const record of listing.split("\0")) {
-    if (record === "") continue;
+  const open: Array<{ path: string; sha: string; body: Array<Buffer> }> = [
+    { path: "", sha: rootTree, body: [] },
+  ];
+  let failed = false;
+  const close = () => {
+    const tree = open.pop()!;
+    if (gitObjectId("tree", Buffer.concat(tree.body), tree.sha) !== tree.sha) failed = true;
+  };
+  const add = (record: string) => {
+    if (failed) return false;
     const match = /^(\d+) (\w+) ([0-9a-f]+)\t(.+)$/s.exec(record);
-    if (match === null) return null;
+    if (match === null || entries.size >= MAX_TREE_ENTRIES) {
+      failed = true;
+      return false;
+    }
     const [, mode, type, sha, path] = match as unknown as [string, string, string, string, string];
-    entries.set(path, { mode, type, sha });
-    if (type === "tree") children.set(path, []);
-    const siblings = children.get(directoryOf(path));
-    if (siblings === undefined) return null;
+    const parent = directoryOf(path);
+    while (open.length > 0 && open.at(-1)!.path !== parent) close();
+    if (failed || open.length === 0) {
+      failed = true;
+      return false;
+    }
     const name = path.slice(path.lastIndexOf("/") + 1);
-    siblings.push(Buffer.from(`${mode.replace(/^0+/, "")} ${name}\0`), Buffer.from(sha, "hex"));
-  }
-  for (const [path, body] of children) {
-    const id = path === "" ? rootTree : entries.get(path)?.sha;
-    if (id === undefined || gitObjectId("tree", Buffer.concat(body), id) !== id) return null;
-  }
-  return entries;
+    open
+      .at(-1)!
+      .body.push(Buffer.from(`${mode.replace(/^0+/, "")} ${name}\0`), Buffer.from(sha, "hex"));
+    if (type === "tree") open.push({ path, sha, body: [] });
+    else entries.set(path, { mode, type, sha });
+    return true;
+  };
+  const finish = () => {
+    while (open.length > 0 && !failed) close();
+    return failed ? null : entries;
+  };
+  return { add, finish };
 };
 
 /**
@@ -201,18 +222,28 @@ export const readBuilderRepoInstructions = Effect.fn("readBuilderRepoInstruction
   E,
 >(input: {
   readonly git: (args: ReadonlyArray<string>) => Effect.Effect<GitOutput, E>;
+  /** Git with each NUL-terminated record handed over as it arrives; false stops it. */
+  readonly streamRecords: (
+    args: ReadonlyArray<string>,
+    onRecord: (record: string) => boolean,
+  ) => Effect.Effect<{ readonly code: number }, E>;
   readonly revision: string;
 }) {
-  const { git, revision } = input;
+  const { git, streamRecords, revision } = input;
   // The builder can write to the object store, and Git does not check what it reads back, so
   // the commit, every tree and every blob used is hashed here against the admitted revision.
   const commit = yield* git(["cat-file", "commit", revision]);
   const rootTree = /^tree ([0-9a-f]+)$/m.exec(commit.stdout)?.[1];
   if (commit.code !== 0 || rootTree === undefined) return undefined;
   if (gitObjectId("commit", Buffer.from(commit.stdout), revision) !== revision) return undefined;
-  const listing = yield* git(["ls-tree", "-r", "-t", "-z", "--full-tree", rootTree]);
+  // Streamed: a large repository's listing outgrows any buffer held whole.
+  const verifier = makeTreeVerifier(rootTree);
+  const listing = yield* streamRecords(
+    ["ls-tree", "-r", "-t", "-z", "--full-tree", rootTree],
+    verifier.add,
+  );
   if (listing.code !== 0) return undefined;
-  const entries = verifiedTree(rootTree, listing.stdout);
+  const entries = verifier.finish();
   if (entries === null) return undefined;
   const files = [...entries.keys()].filter(
     (path) => entries.get(path)!.type === "blob" && isInstructionFile(path),

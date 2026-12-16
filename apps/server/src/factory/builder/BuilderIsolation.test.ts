@@ -9,7 +9,7 @@ import * as NodeZlib from "node:zlib";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { runGit } from "../execution/WorktreeSessionCoordinator.ts";
+import { runGit, streamGitRecords } from "../execution/WorktreeSessionCoordinator.ts";
 
 import {
   BUILDER_MCP_TOOLS,
@@ -465,7 +465,11 @@ describe("builder repository instructions", () => {
   NodeFS.writeFileSync(NodePath.join(fixture.repo, "AGENTS.md"), "HOSTILE_SENTINEL\n");
 
   const read = (repo: string, revision: string) =>
-    readBuilderRepoInstructions({ git: (args) => runGit(repo, args), revision });
+    readBuilderRepoInstructions({
+      git: (args) => runGit(repo, args),
+      streamRecords: (args, onRecord) => streamGitRecords(repo, args, onRecord),
+      revision,
+    });
 
   it.effect("reads AGENTS.md and distinct CLAUDE.md files from the admitted commit", () =>
     Effect.gen(function* () {
@@ -574,6 +578,36 @@ describe("builder repository instructions", () => {
       );
       for (const block of text.split("\n\n--- ").slice(1))
         assert.isTrue(block.trimEnd().endsWith("x") || block.includes("Left out"));
+    }),
+  );
+
+  it.effect("reads instructions from a tree listing larger than git's output buffer", () =>
+    Effect.gen(function* () {
+      const { repo } = makeRepo("large", { "README.md": "hello\n" }, {});
+      const blob = gitIn(repo, ["hash-object", "-w", "--stdin"], "generated\n");
+      const nested = gitIn(repo, ["hash-object", "-w", "--stdin"], "LARGE_NESTED\n");
+      const agents = gitIn(repo, ["hash-object", "-w", "--stdin"], "LARGE_ROOT\n");
+      // About 20 MB of listing, past the 16 MB a buffered git call keeps.
+      const names = Array.from({ length: 120_000 }, (_, i) => `${String(i).padStart(120, "f")}.ts`);
+      const generated = gitIn(
+        repo,
+        ["mktree"],
+        names.map((name) => `100644 blob ${blob}\t${name}\n`).join(""),
+      );
+      const app = gitIn(
+        repo,
+        ["mktree"],
+        `100644 blob ${nested}\tAGENTS.md\n040000 tree ${generated}\tgenerated\n`,
+      );
+      const top = gitIn(
+        repo,
+        ["mktree"],
+        `100644 blob ${agents}\tAGENTS.md\n040000 tree ${app}\tapp\n`,
+      );
+      const revision = gitIn(repo, ["commit-tree", top, "-m", "large"]);
+      const text = (yield* read(repo, revision)) ?? "";
+      assert.include(text, "LARGE_ROOT");
+      assert.include(text, "LARGE_NESTED");
     }),
   );
 
