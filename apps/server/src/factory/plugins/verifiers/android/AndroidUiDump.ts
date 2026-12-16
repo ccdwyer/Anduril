@@ -44,6 +44,8 @@ const attrsOf = (raw: string) =>
 
 interface DumpWindow {
   readonly focused: boolean;
+  /** Every node says visible-to-user="false": the window draws nothing a person sees. */
+  readonly unseen: boolean;
   readonly bounds?: ScreenFrame | undefined;
   readonly body: string;
   readonly packages: ReadonlySet<string>;
@@ -81,8 +83,10 @@ export const parseUiAutomatorDump = (
     return parseNodes(xml, screenSize, packageName, options?.reactNativeDev);
   const listed: Array<DumpWindow> = windows.map(([, raw, body]) => {
     const attrs = attrsOf(raw!);
+    const seen = [...body!.matchAll(/\svisible-to-user="(true|false)"/g)].map((m) => m[1]);
     return {
       focused: attrs.get("focused") === "true",
+      unseen: seen.length > 0 && seen.every((flag) => flag === "false"),
       bounds: boundsOf(attrs.get("bounds")),
       body: body!,
       packages: new Set([...body!.matchAll(/\spackage="([^"]*)"/g)].map((m) => m[1]!)),
@@ -102,26 +106,30 @@ export const parseUiAutomatorDump = (
     { x: 0, y: 0, width: 0, height: 0 },
   );
   // Listed top first; drawing order is bottom first.
-  const drawn = listed.filter((window) => !isSystemBar(window, display)).reverse();
+  const drawn = listed
+    .filter((window) => !window.unseen && !isSystemBar(window, display))
+    .reverse();
   const focusedAt = drawn.findIndex((window) => window.focused);
   const appFocused =
     focusedAt >= 0 && packageName !== undefined && drawn[focusedAt]!.packages.has(packageName);
   const covered = new Set<number>();
+  const windowOf: Array<ScreenFrame | undefined> = [];
   let combined = "";
-  let count = 0;
   drawn.forEach((window, at) => {
     const inner = window.body.replace(/<\/?hierarchy[^>]*>/g, "");
     const nodes = [...inner.matchAll(NODE_TAG)].filter((tag) => tag[1] !== undefined).length;
     if (appFocused && at < focusedAt)
-      for (let index = count; index < count + nodes; index++) covered.add(index);
+      for (let index = windowOf.length; index < windowOf.length + nodes; index++)
+        covered.add(index);
+    for (let node = 0; node < nodes; node++) windowOf.push(window.bounds);
     combined += inner;
-    count += nodes;
   });
   const parsed = parseNodes(
     `<hierarchy>${combined}</hierarchy>`,
     screenSize,
     packageName,
     options?.reactNativeDev,
+    windowOf,
   );
   return {
     ...parsed,
@@ -160,11 +168,23 @@ const drawnFirst = (
   return order;
 };
 
+// A window's root node may claim more of the screen than its window, as the keyboard's does
+// ([0,63] for a window at [0,1517]); a node draws only inside its window.
+const clipTo = (frame: ScreenFrame, bounds: ScreenFrame): ScreenFrame | null => {
+  const x = Math.max(frame.x, bounds.x);
+  const y = Math.max(frame.y, bounds.y);
+  const width = Math.min(frame.x + frame.width, bounds.x + bounds.width) - x;
+  const height = Math.min(frame.y + frame.height, bounds.y + bounds.height) - y;
+  return width >= 0 && height >= 0 ? { x, y, width, height } : null;
+};
+
 const parseNodes = (
   xml: string,
   screenSize?: { readonly width: number; readonly height: number },
   packageName?: string,
   reactNativeDev = false,
+  // Each node's window bounds, by index, in a --windows dump.
+  windowOf: ReadonlyArray<ScreenFrame | undefined> = [],
 ): { readonly nodes: ReadonlyArray<AndroidUiNode>; readonly screenText?: ScreenText } => {
   const screen = screenSize && { x: 0, y: 0, ...screenSize };
   const nodes: Array<AndroidUiNode> = [];
@@ -186,11 +206,15 @@ const parseNodes = (
     }
     const attrs = attrsOf(tag[1]);
     const parent = open.at(-1) ?? -1;
-    const frame = boundsOf(attrs.get("bounds"));
+    const listed = boundsOf(attrs.get("bounds"));
+    const window = windowOf[nodes.length];
+    const clipped = listed && window ? clipTo(listed, window) : listed;
+    const frame = clipped ?? undefined;
     // Older dumps have no visible-to-user attribute; the bounds still say whether it is on screen.
     const shown =
       (parent < 0 || placed[parent]!.shown) &&
       attrs.get("visible-to-user") !== "false" &&
+      clipped !== null &&
       (!frame || !screen || framesOverlap(frame, screen));
     const own = packageName === undefined || attrs.get("package") === packageName;
     const visible = shown && own && (parent < 0 || placed[parent]!.visible);

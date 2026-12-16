@@ -1117,8 +1117,9 @@ const make = Effect.gen(function* () {
           inspectExit.success.driverKind === session.driverKind &&
           inspectExit.success.launchUrl === validatedLaunchUrl;
         const emuObs = storedAndroidObservation(inspectExit.success, signInPlan.secretValues);
+        const screenshotComplete = launchedApp && (yield* completePng(emuObs.screenshotPng));
         const evaluation: AndroidCriterionEvaluationResult = launchedApp
-          ? (yield* completePng(emuObs.screenshotPng))
+          ? screenshotComplete
             ? evaluator(criterion, emuObs, { screens: preset.screens })
             : missingScreenshot(criterion)
           : {
@@ -1173,9 +1174,11 @@ const make = Effect.gen(function* () {
           artifactIds.push(artifact.artifactId);
         });
 
-        if (evaluation.executed) {
-          yield* recordProof("screenshot", "image/png", emuObs.screenshotPng);
-          const screenshotId = artifactIds.at(-1);
+        // A blocked read keeps its screen too, so the reason can be audited, as on iOS.
+        if (launchedApp) {
+          if (screenshotComplete)
+            yield* recordProof("screenshot", "image/png", emuObs.screenshotPng);
+          const screenshotId = screenshotComplete ? artifactIds.at(-1) : undefined;
           const hierarchyJson = encodeAndroidHierarchyJson({
             platform: "android",
             binaryKind: "android_emulator_apk",

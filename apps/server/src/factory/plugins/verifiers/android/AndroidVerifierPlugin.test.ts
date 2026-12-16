@@ -529,6 +529,8 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
         });
         assert.strictEqual(textOnly.observations[0]?.verdict, "blocked");
         assert.isFalse(textOnly.observations[0]?.executed);
+        // A blocked read keeps its screenshot, tree and crash log, as on iOS (#52).
+        assert.lengthOf(textOnly.observations[0]?.artifactIds ?? [], 3);
         const checked = { assertionsExecuted: 1, expectationText: 'Displays "Home Feed"' };
         assert.strictEqual((yield* runScenario(checked)).observations[0]?.verdict, "pass");
         const partial = yield* runScenario({
@@ -536,7 +538,8 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
           screenshotPng: MINIMAL_PNG_BYTES.slice(0, -12),
         });
         assert.strictEqual(partial.observations[0]?.blockedCause, "missing_artifact");
-        assert.deepStrictEqual(partial.observations[0]?.artifactIds, []);
+        // No screenshot to keep, but the tree and crash log are kept.
+        assert.lengthOf(partial.observations[0]?.artifactIds ?? [], 2);
         for (const changed of [
           { observedPackage: "com.example.other" },
           { targetPackage: "com.example.other" },
@@ -1489,6 +1492,23 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       assert.include(
         stubborn.observation.unsettled,
         'The setup step that taps "Close modal" still found it after 2 tries.',
+      );
+
+      // The modal appears a moment after the launch has settled: the step waits for it (#53).
+      const lateDumps = [home, home, home, home, home, home, modal, home];
+      const late = yield* launched(lateDumps, {
+        setupSteps: [{ tap: { text: "Close modal" }, waitMs: 200 }],
+      });
+      assert.strictEqual(late.calls.match(/'input' 'tap'/g)?.length, 1, late.calls);
+      assert.notInclude(late.observation.unsettled ?? "", "never saw it");
+      // Read once, it is missed, and the read says what the screen showed instead.
+      const hurried = yield* launched(lateDumps, {
+        setupSteps: [{ tap: { text: "Close modal" }, waitMs: 0 }],
+      });
+      assert.isNull(hurried.calls.match(/'input' 'tap'/g));
+      assert.match(
+        hurried.observation.unsettled ?? "",
+        /The setup step that taps "Close modal" never saw it within 0 s; the app showed: "[^"]+"/,
       );
     }).pipe(Effect.scoped),
   );

@@ -308,6 +308,112 @@ describe("Android device output on API 36", () => {
     );
   });
 
+  // Hand-made in uiautomator's --windows shape, as an API 36 emulator dumps a sign-in form (#52).
+  const node = (attrs: Record<string, string>, inner = "") =>
+    `<node index="0" text="${attrs["text"] ?? ""}" resource-id="${attrs["id"] ?? ""}" class="${attrs["class"] ?? "android.view.ViewGroup"}" package="${attrs["package"] ?? LIVE}" content-desc="${attrs["desc"] ?? ""}" clickable="${attrs["clickable"] ?? "false"}" enabled="true" password="${attrs["password"] ?? "false"}" visible-to-user="${attrs["seen"] ?? "true"}" bounds="${attrs["bounds"]}" drawing-order="${attrs["order"] ?? "0"}">${inner}</node>`;
+  const window = (attrs: string, body: string) =>
+    `<window ${attrs}><hierarchy rotation="0">${body}</hierarchy></window>`;
+  const signInForm = (eye: boolean) =>
+    node(
+      { bounds: "[0,0][1080,2400]" },
+      [
+        node({
+          class: "android.widget.TextView",
+          text: "Sign in",
+          bounds: "[40,200][1040,300]",
+          order: "1",
+        }),
+        node({
+          class: "android.widget.EditText",
+          id: "email-input",
+          text: "Email",
+          clickable: "true",
+          bounds: "[40,400][1040,520]",
+          order: "2",
+        }),
+        node({
+          class: "android.widget.EditText",
+          id: "password-input",
+          text: "Password",
+          clickable: "true",
+          password: "true",
+          bounds: "[40,600][1040,720]",
+          order: "3",
+        }),
+        ...(eye
+          ? [
+              node({
+                class: "android.widget.Button",
+                desc: "Show password",
+                clickable: "true",
+                bounds: "[920,610][1030,710]",
+                order: "4",
+              }),
+            ]
+          : []),
+        node({
+          class: "android.widget.Button",
+          id: "continue-button",
+          text: "Continue",
+          clickable: "true",
+          bounds: "[40,900][1040,1020]",
+          order: "5",
+        }),
+      ].join(""),
+    );
+
+  it("clips each window to its bounds, so the keyboard covers only its own strip (#52)", () => {
+    const keyboard = window(
+      'index="0" bounds="[0,1517][1080,2400]" focused="false" type="TYPE_INPUT_METHOD"',
+      // Its root claims nearly the whole screen; its keys sit in the window.
+      node(
+        { package: "com.example.keyboard", bounds: "[0,63][1080,2400]" },
+        node({
+          package: "com.example.keyboard",
+          class: "android.widget.TextView",
+          text: "q",
+          bounds: "[0,1600][108,1750]",
+        }),
+      ),
+    );
+    // A window whose nodes no person sees covers nothing, though it has focus.
+    const unseen = window(
+      'index="1" bounds="[0,0][1080,2400]" focused="true" type="TYPE_APPLICATION"',
+      node(
+        { seen: "false", bounds: "[0,0][1080,2400]" },
+        node({
+          seen: "false",
+          class: "android.widget.TextView",
+          text: "Loading",
+          bounds: "[40,40][1040,140]",
+        }),
+      ),
+    );
+    const app = window(
+      'index="2" bounds="[0,0][1080,2400]" focused="false" type="TYPE_APPLICATION"',
+      signInForm(true),
+    );
+    const { nodes } = parseUiAutomatorDump(
+      `<displays><display id="0">${keyboard}${unseen}${app}</display></displays>`,
+      SCREEN,
+      LIVE,
+    );
+    assert.deepStrictEqual(shownTexts(nodes), ["Sign in", "Email", "Password", "Continue"]);
+    const keyboardRoot = nodes.find((one) => one.foreign && one.topLevel);
+    assert.deepStrictEqual(keyboardRoot?.frame, { x: 0, y: 1517, width: 1080, height: 883 });
+  });
+
+  it("never counts an icon inside a field as covering it (#52)", () => {
+    const { nodes } = parseUiAutomatorDump(
+      `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">${signInForm(true)}</hierarchy>`,
+      SCREEN,
+      LIVE,
+    );
+    const field = nodes.find((one) => one.resourceId === "password-input");
+    assert.isTrue(field?.visible);
+    assert.isUndefined(field?.underLayer);
+  });
+
   it("covers the app's text in a window under a focused dialog of the app", () => {
     // Real windows put together, top first: the alert's focused window over the home screen's.
     const appWindow = (name: string) =>

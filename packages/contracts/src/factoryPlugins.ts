@@ -218,6 +218,8 @@ export const MobileSetupStep = Schema.Struct({
   }),
   /** How many times to look for the element and tap it (default 1). */
   maxTries: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5 }))),
+  /** How long to wait for the element to appear before moving on (default 5000 ms). */
+  waitMs: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 60_000 }))),
 });
 export type MobileSetupStep = typeof MobileSetupStep.Type;
 

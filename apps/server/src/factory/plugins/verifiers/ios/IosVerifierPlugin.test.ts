@@ -1884,8 +1884,9 @@ it("keeps console errors and LogBox as evidence; fails only crashes, exits and r
       "fail",
     );
 
-  // React Native's empty dev overlays cover nothing, but only a sign of a dev build says so.
-  expectReal(notes, 'Shows "Item notes"', "blocked", "under another view");
+  // Empty full-screen views drawn after the top-most full-screen layer, such as React Native's
+  // dev overlays, cover nothing even without a sign of a dev build (#51).
+  expectReal(notes, 'Shows "Item notes"', "pass");
 
   // A notice is not the app's text: its message neither shows nor counts as shown.
   const notice = realSource("logbox-notice");

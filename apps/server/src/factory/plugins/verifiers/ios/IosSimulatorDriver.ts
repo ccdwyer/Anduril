@@ -33,6 +33,7 @@ import { isAllowedToolPath } from "../presets/PresetLoader.ts";
 import {
   framesOverlap,
   innermostScreenText,
+  SETUP_STEP_WAIT_MS,
   showsMarker,
   topTexts,
   underLaterLayers,
@@ -1141,9 +1142,26 @@ const SLOW_TYPING_KEYS_PER_SECOND = 10;
 /** Whether a node is a secure text field, whose value is never stored. */
 export const isSecureIosNode = (node: IosAccessibilityNode) => SECURE_ROLE.test(node.role);
 
+/**
+ * What a screenshot of this read shows, covered or not, so a reason names what a person sees. Each
+ * element's label and value apart, and a secure field's value redacted: it shows the password's length.
+ */
+const screenshotTexts = (parsed: ParsedAxSnapshot) =>
+  parsed.accessibilityTree.flatMap((node) =>
+    node.visible && !APPLICATION_ROLE.test(node.role)
+      ? [
+          ...new Set([
+            node.label,
+            SECURE_ROLE.test(node.role) && node.value ? REDACTED_FIELD_VALUE : (node.value ?? ""),
+          ]),
+        ]
+      : [],
+  );
+
 /** The shown, uncovered elements of a WebDriverAgent screen read, as sign-in reads them. */
 const iosSignInScreen = (body: string): SignInScreen => {
-  const nodes = parseWdaSourceTree(body).accessibilityTree.filter(
+  const parsed = parseWdaSourceTree(body);
+  const nodes = parsed.accessibilityTree.filter(
     (node) =>
       node.visible &&
       !node.underLayer &&
@@ -1164,19 +1182,13 @@ const iosSignInScreen = (body: string): SignInScreen => {
         y: node.frame!.y + node.frame!.height / 2,
       },
     })),
-    // A secure field's value shows how long the password is.
-    texts: nodes.flatMap((node) => [
-      ...new Set([
-        node.label,
-        SECURE_ROLE.test(node.role) && node.value ? REDACTED_FIELD_VALUE : (node.value ?? ""),
-      ]),
-    ]),
+    texts: screenshotTexts(parsed),
   };
 };
 
 /** Where a setup step taps, in points, and that element's label; null when none is on screen. */
-const setupTapTarget = (body: string, tap: MobileSetupStep["tap"]) => {
-  const node = parseWdaSourceTree(body).accessibilityTree.find(
+const setupTapTarget = (parsed: ParsedAxSnapshot, tap: MobileSetupStep["tap"]) => {
+  const node = parsed.accessibilityTree.find(
     (candidate) =>
       candidate.visible &&
       !candidate.underLayer &&
@@ -1723,7 +1735,8 @@ export const makeSimctlIosSimulatorDriver = (
       });
 
       // Taps what each setup step names while it is on screen, up to its tries, settling after
-      // each tap. Returns a note when an element was still there after its last try.
+      // each tap; waits up to the step's waitMs for it to appear first. Returns a note when an
+      // element never appeared, or was still there after its last try.
       const runSetupSteps = Effect.fn("IosSimulatorDriver.simctl.runSetupSteps")(function* (
         baseUrl: string,
         bundleId: string,
@@ -1737,13 +1750,29 @@ export const makeSimctlIosSimulatorDriver = (
           const tries = step.maxTries ?? 1;
           const name =
             step.tap.text !== undefined ? `"${step.tap.text}"` : `id ${step.tap.id ?? ""}`;
+          const waitMs = step.waitMs ?? SETUP_STEP_WAIT_MS;
           for (let attempt = 0; attempt <= tries; attempt++) {
-            const source = yield* Effect.promise(() =>
-              fetchHttp(`${baseUrl}/source?format=json`, timeoutMs).catch(() => null),
-            );
-            const body = source && source.status >= 200 && source.status < 300 ? source.body : null;
-            const target = body === null ? null : setupTapTarget(body, step.tap);
-            if (target === null) break;
+            // Prompts often appear after a network call, once the launch has settled.
+            let target: ReturnType<typeof setupTapTarget> = null;
+            let shown: ReadonlyArray<string> | null = null;
+            for (let poll = 0; poll < (attempt === 0 ? polls(waitMs) : 1); poll++) {
+              if (poll > 0 && pollMs > 0) yield* Effect.sleep(pollMs);
+              const source = yield* Effect.promise(() =>
+                fetchHttp(`${baseUrl}/source?format=json`, timeoutMs).catch(() => null),
+              );
+              if (source === null || source.status < 200 || source.status >= 300) continue;
+              const parsed = parseWdaSourceTree(source.body);
+              target = setupTapTarget(parsed, step.tap);
+              if (target !== null) break;
+              shown = screenshotTexts(parsed);
+            }
+            if (target === null) {
+              if (attempt === 0)
+                notes.push(
+                  `The setup step that taps ${name} never saw it within ${seconds(waitMs)}; the app showed: ${shown === null ? "nothing readable (the screen could not be read)" : topTexts(shown)}.`,
+                );
+              break;
+            }
             if (attempt === tries) {
               notes.push(
                 `The setup step that taps ${name} still found it after ${tries} ${tries === 1 ? "try" : "tries"}.`,
