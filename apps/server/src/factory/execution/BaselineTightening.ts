@@ -102,7 +102,22 @@ const SKIP_MARKERS: ReadonlyArray<readonly [RegExp, string]> = [
 // A key's number loosens when it rises (allowances) or when it falls (required minimums).
 const RAISE_LOOSENS = /(?:max|allow|warn|limit|budget|toleran|retr|flak)/i;
 const LOWER_LOOSENS = /(?:min|threshold|coverage|lines|branches|functions|statements|required)/i;
-const NUMBER_SETTING = /["']?([A-Za-z_][\w.-]*)["']?\s*[:=]\s*(-?\d+(?:\.\d+)?)/;
+// Removed lines read any number a key takes; added lines count only a number that is the whole
+// value, so `0 || 9999`, or `0` continued on the next line, reads as no longer a plain number.
+const NUMBER_VALUE = String.raw`(-?(?:Infinity|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?))`;
+const KEY = String.raw`["']?([A-Za-z_][\w.-]*)["']?\s*[:=]\s*`;
+const ANY_NUMBER_SETTING = new RegExp(`${KEY}${NUMBER_VALUE}(?![\\w.])`, "g");
+const WHOLE_NUMBER_SETTING = new RegExp(
+  `${KEY}${NUMBER_VALUE}(?=\\s*(?:[,;})\\]]|$|#|\\/\\/))`,
+  "g",
+);
+// The value ends only when the next added line plainly starts something new; anything else
+// may continue the expression, and the value no longer counts.
+// A YAML list item starts something new; in code a leading `-` may be subtraction.
+const YAML_LIST_ITEM = /^-\s+[A-Za-z"'{[]/;
+const STARTS_NEW = new RegExp(
+  String.raw`^(?:["']?[A-Za-z_$][\w.$-]*["']?\s*(?::|=(?!=))|[}\])]|#|\/\/|\/\*|(?:const|let|var|export|import|return|if|for|function|module)\b)`,
+);
 
 interface FileChange {
   readonly path: string;
@@ -222,17 +237,34 @@ const parseUnifiedDiff = (diff: string): ReadonlyArray<FileChange> | undefined =
 };
 
 // Every value each key takes in these lines, not only the last.
-const numberSettings = (lines: ReadonlyArray<string>) => {
+const numberSettings = (lines: ReadonlyArray<string>, strict: boolean, yaml = false) => {
   const settings = new Map<string, Array<number>>();
-  for (const line of lines) {
-    for (const match of line.matchAll(new RegExp(NUMBER_SETTING.source, "g"))) {
+  for (const [index, line] of lines.entries()) {
+    const next = lines.slice(index + 1).find((candidate) => candidate.trim().length > 0);
+    const startsNew = (text: string) =>
+      STARTS_NEW.test(text) || (yaml && YAML_LIST_ITEM.test(text));
+    if (strict && next !== undefined && !startsNew(next.trim())) continue;
+    for (const match of line.matchAll(strict ? WHOLE_NUMBER_SETTING : ANY_NUMBER_SETTING)) {
       if (match[1] === undefined || match[2] === undefined) continue;
       const values = settings.get(match[1]) ?? [];
-      values.push(Number(match[2]));
+      values.push(Number(match[2].replaceAll("_", "")));
       settings.set(match[1], values);
     }
   }
   return settings;
+};
+
+/** Added non-blank lines that are not a removed line moved elsewhere unchanged. */
+const newLines = (file: FileChange) => {
+  const removed = new Map<string, number>();
+  for (const line of file.removed) removed.set(line.trim(), (removed.get(line.trim()) ?? 0) + 1);
+  let added = 0;
+  for (const line of file.added) {
+    const left = removed.get(line.trim()) ?? 0;
+    if (left > 0) removed.set(line.trim(), left - 1);
+    else if (line.trim().length > 0) added++;
+  }
+  return added;
 };
 
 /** Added marker lines that are not a removed line moved elsewhere unchanged. */
@@ -283,13 +315,13 @@ export const findBaselineLoosening = (input: {
   for (const file of files) {
     if (matchesAny(file.path, input.policy.policyPaths)) continue;
     if (matchesAny(file.path, input.policy.baselinePaths)) {
-      const added = file.added.filter((line) => line.trim().length > 0).length;
-      const removed = file.removed.filter((line) => line.trim().length > 0).length;
-      if (added > removed) {
+      // Any new line can allow more: a longer list or a wider glob on a line that was there.
+      const added = newLines(file);
+      if (added > 0) {
         findings.push({
           kind: "baseline_file",
           path: file.path,
-          detail: `adds ${added - removed} allowed entr${added - removed === 1 ? "y" : "ies"}`,
+          detail: `adds or widens ${added} allowed entr${added === 1 ? "y" : "ies"}`,
         });
       }
       continue;
@@ -303,14 +335,22 @@ export const findBaselineLoosening = (input: {
     for (const what of skipped) {
       findings.push({ kind: "skip_added", path: file.path, detail: `adds ${what}` });
     }
-    const before = numberSettings(file.removed);
-    for (const [key, afterValues] of numberSettings(file.added)) {
-      const beforeValues = before.get(key);
-      if (beforeValues === undefined) continue;
+    const afterSettings = numberSettings(file.added, true, /\.ya?ml$/i.test(file.path));
+    for (const [key, beforeValues] of numberSettings(file.removed, false)) {
       const raise = RAISE_LOOSENS.test(key);
       if (!raise && !LOWER_LOOSENS.test(key)) continue;
       // The loosest new value against the strictest old one.
       const previous = raise ? Math.min(...beforeValues) : Math.max(...beforeValues);
+      const afterValues = afterSettings.get(key);
+      if (afterValues === undefined) {
+        // Deleted, or no longer a plain number: the limit is gone.
+        findings.push({
+          kind: "threshold_loosened",
+          path: file.path,
+          detail: `removes ${key} (was ${previous})`,
+        });
+        continue;
+      }
       const after = raise ? Math.max(...afterValues) : Math.min(...afterValues);
       const loosened = raise ? after > previous : after < previous;
       if (loosened) {
@@ -342,13 +382,17 @@ export const candidateBaselineFindings = (candidate: {
   readonly baselineFindings: ReadonlyArray<BaselineFinding> | null;
 }): ReadonlyArray<BaselineFinding> => candidate.baselineFindings ?? [UNCHECKED_LEGACY];
 
-/** `git diff` arguments that ignore in-tree attributes, text conversion and external drivers. */
+/**
+ * `git diff` arguments whose output the parser can trust from any repo. `--text`, `--no-textconv`
+ * and `--no-ext-diff` override what the repo's .gitattributes asks for; the prefixes override
+ * `diff.noprefix` and `diff.mnemonicPrefix`.
+ */
 export const baselineDiffArgs = (baseSha: string, headSha: string) => [
   "-c",
   "core.quotePath=false",
-  "-c",
-  "core.attributesFile=/dev/null",
   "diff",
+  "--src-prefix=a/",
+  "--dst-prefix=b/",
   "--no-ext-diff",
   "--no-textconv",
   "--text",
