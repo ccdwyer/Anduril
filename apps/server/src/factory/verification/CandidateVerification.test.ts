@@ -50,6 +50,14 @@ import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
 import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
 import { rerunCandidateVerification } from "./CandidateRerun.ts";
 import { trackCandidateVerdicts, verifyNextCandidate } from "./CandidateVerification.ts";
+import { runIntakeMigrations } from "../intake/core/IntakeMigrations.ts";
+import { runBugfixProofMigrations } from "./BugfixProofMigrations.ts";
+import {
+  type BugfixScenario,
+  FIXTURE_TESTS,
+  makeBugfixRepo,
+  removeBugfixRepo,
+} from "./BugfixProof.testSupport.ts";
 
 const decodeLease = Schema.decodeUnknownEffect(LeaseRecord);
 
@@ -244,21 +252,23 @@ const recordPass = (
       )
     `.pipe(Effect.orDie, Effect.asVoid);
 
-const setupVerifiableCandidate = Effect.gen(function* () {
-  yield* runFleetMigrations();
-  yield* runFactoryExecutionMigrations();
-  yield* runFactoryEvidenceMigrations();
-  const workers = yield* WorkerRegistryPort.pipe(Effect.provide(WorkerRegistry.layer));
-  yield* workers.enroll({
-    workerId: WorkerId.make(baseCandidate.workerId),
-    hostName: "worker",
-    os: "macos",
-    capabilities: [],
-    interactiveSlotsTotal: 1,
-    headlessSlotsTotal: 1,
+const setupCandidate = (candidate: typeof baseCandidate) =>
+  Effect.gen(function* () {
+    yield* runFleetMigrations();
+    yield* runFactoryExecutionMigrations();
+    yield* runFactoryEvidenceMigrations();
+    const workers = yield* WorkerRegistryPort.pipe(Effect.provide(WorkerRegistry.layer));
+    yield* workers.enroll({
+      workerId: WorkerId.make(baseCandidate.workerId),
+      hostName: "worker",
+      os: "macos",
+      capabilities: [],
+      interactiveSlotsTotal: 1,
+      headlessSlotsTotal: 1,
+    });
+    yield* enqueueCandidate(candidate);
   });
-  yield* enqueueCandidate(baseCandidate);
-});
+const setupVerifiableCandidate = setupCandidate(baseCandidate);
 
 const verifyWith = (
   runVerificationForAttempt: FactoryVerificationPipeline["Service"]["runVerificationForAttempt"],
@@ -307,6 +317,54 @@ it.effect.each([
       const job = yield* ledger.getCandidateVerification(baseCandidate.candidateId);
       assert.strictEqual(job?.status, expected);
     }).pipe(Effect.provide(inMemoryLedger)),
+);
+
+it.effect.each([
+  ["proven", "verified", "Bug fix proven"],
+  ["disproven", "failed", "Bug fix disproven"],
+  ["no_test_changes", "blocked", "Bug fix unproven"],
+] as const)("a bug ticket whose fix is %s ends %s", ([scenario, expected, detail]) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => makeBugfixRepo(scenario satisfies BugfixScenario)),
+    (repo) =>
+      Effect.gen(function* () {
+        yield* runIntakeMigrations();
+        yield* runFactoryPluginMigrations();
+        yield* runBugfixProofMigrations();
+        const candidate = {
+          ...baseCandidate,
+          baseSha: repo.baseSha,
+          headSha: repo.headSha,
+          workspacePath: repo.repo,
+        };
+        yield* setupCandidate(candidate);
+        const sql = yield* SqlClient.SqlClient;
+        const ledger = yield* Ledger.ExecutionLedgerStore;
+        yield* sql`INSERT INTO factory_plugins (name, version, kind, capabilities_json,
+            secret_names_json, config_schema_json, registered_at_ms)
+          VALUES ('web', '1', 'verifier', '[]', '[]', '{}', 0)`;
+        yield* sql`INSERT INTO factory_plugin_project_bindings (project_id, plugin_name, enabled,
+            config_json, secret_bindings_json, updated_at_ms)
+          VALUES ('project', 'web', 1, ${JSON.stringify({ platform: "web", tests: FIXTURE_TESTS })}, '{}', 0)`;
+        yield* sql`INSERT INTO factory_work_items (work_item_id, project_id, source, incident_key,
+            occurrence_key, trigger_kind, idempotency_key, redacted_summary, payload_digest_sha256,
+            redacted_field_count, severity, first_seen_at_ms, last_seen_at_ms, occurrence_count,
+            request_id, created_at_ms, updated_at_ms, ticket_kind)
+          VALUES ('wi', 'project', 'manual', 'totals', 'v1', 'manual', 'key', 'Totals are wrong',
+            ${"0".repeat(64)}, 0, 'medium', 0, 0, 1, 'request', 0, 0, 'bug')`;
+        const status = yield* verifyWith(() =>
+          recordPass(sql, "pass-1", 1, repo.headSha).pipe(
+            Effect.as(evidenceFrom(passEvaluation("pass-1", repo.headSha))),
+          ),
+        );
+        assert.strictEqual(status, expected);
+        const job = yield* ledger.getCandidateVerification(candidate.candidateId);
+        assert.include(job?.detail ?? "", detail);
+        assert.strictEqual(job?.bugfixProof?.baseSha, repo.baseSha);
+        assert.strictEqual(job?.bugfixProof?.headSha, repo.headSha);
+      }),
+    (repo) => Effect.sync(() => removeBugfixRepo(repo)),
+  ).pipe(Effect.provide(inMemoryLedger)),
 );
 
 const rerun = (commandId: string, actorId = "pm", platforms: ReadonlyArray<string> = []) =>

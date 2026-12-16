@@ -242,6 +242,24 @@ describe("C2-2 ManualPmPushPlugin", () => {
           if (id === "pasted")
             assert.include(recovered.workItem.redactedSummary, "checkout button");
         }
+
+        // A bug ticket keeps its marker, so its fix must prove itself on the base commit.
+        const bug = yield* manual.submit({
+          ...submission,
+          clientSubmissionId: TrimmedNonEmptyString.make("pm-bug-1"),
+          kind: "bug",
+        });
+        const sql = yield* SqlClient.SqlClient;
+        const kinds = yield* sql<{ id: string; kind: string | null }>`
+          SELECT work_item_id AS id, ticket_kind AS kind FROM factory_work_items
+          WHERE work_item_id IN (${bug.workItem.workItemId}, ${first.workItem.workItemId})`;
+        assert.deepStrictEqual(
+          new Map(kinds.map((row) => [row.id, row.kind])),
+          new Map([
+            [bug.workItem.workItemId, "bug"],
+            [first.workItem.workItemId, null],
+          ]),
+        );
       }).pipe(Effect.provide(testLayer));
     },
   );

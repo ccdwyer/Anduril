@@ -117,11 +117,26 @@ const mobileBuildFields = {
   verificationBudgetMs: Schema.optional(PositiveInt),
 };
 
+/**
+ * How the project runs a chosen set of its tests, used to prove a bug fix on the base and head
+ * commits. An argv run without a shell: `{files}` expands to the test files and `{report}` to the
+ * JUnit XML report path the command must write.
+ */
+export const PresetTestCommand = Schema.Struct({
+  command: Schema.NonEmptyArray(TrimmedNonEmptyString),
+  /** Run in each fresh checkout first, such as a frozen-lockfile install. */
+  setupCommand: Schema.optional(Schema.NonEmptyArray(TrimmedNonEmptyString)),
+  /** Each command's time limit (default 10 minutes). */
+  timeoutMs: Schema.optional(PositiveInt),
+});
+export type PresetTestCommand = typeof PresetTestCommand.Type;
+
 export const WebVerifierPresetConfig = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   presetId: TrimmedNonEmptyString,
   platform: Schema.Literal("web"),
   description: Schema.optional(Schema.String),
+  tests: Schema.optional(PresetTestCommand),
   buildCommand: TrimmedNonEmptyString,
   previewCommand: TrimmedNonEmptyString,
   targetUrl: TrimmedNonEmptyString,
@@ -217,6 +232,7 @@ export const IosVerifierPresetConfig = Schema.Struct({
   presetId: TrimmedNonEmptyString,
   platform: Schema.Literal("ios"),
   description: Schema.optional(Schema.String),
+  tests: Schema.optional(PresetTestCommand),
   ...mobileBuildFields,
   bundleId: TrimmedNonEmptyString,
   appLinkSchemes: Schema.Array(TrimmedNonEmptyString),
@@ -249,6 +265,7 @@ export const AndroidVerifierPresetConfig = Schema.Struct({
   presetId: TrimmedNonEmptyString,
   platform: Schema.Literal("android"),
   description: Schema.optional(Schema.String),
+  tests: Schema.optional(PresetTestCommand),
   ...mobileBuildFields,
   packageName: TrimmedNonEmptyString,
   appLinkSchemes: Schema.Array(TrimmedNonEmptyString),

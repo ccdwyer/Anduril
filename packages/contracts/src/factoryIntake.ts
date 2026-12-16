@@ -118,6 +118,8 @@ export const ManualPmPushInput = Schema.Struct({
   severity: IntakeSeverity,
   targetPlatforms: Schema.Array(TrimmedNonEmptyString),
   clientSubmissionId: TrimmedNonEmptyString,
+  /** Marks the ticket as a bug, so its fix must prove itself on the base and head commits. */
+  kind: Schema.optional(Schema.Literal("bug")),
 });
 export type ManualPmPushInput = typeof ManualPmPushInput.Type;
 
