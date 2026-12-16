@@ -159,7 +159,7 @@ const workItemOfRow = (row: WorkItemRow): FactoryWorkItem => ({
   workflowRunId: row.workflow_run_id === null ? null : FactoryRunId.make(row.workflow_run_id),
   requestId: row.request_id === null ? null : FactoryRequestId.make(row.request_id),
   ...(isActorId(row.pm_actor_id) ? { pmActorId: row.pm_actor_id } : {}),
-  ...(row.ticket_kind === "bug" ? { kind: "bug" as const } : {}),
+  ...(row.ticket_kind === "bug" || row.ticket_kind === "not_bug" ? { kind: row.ticket_kind } : {}),
   createdAtMs: row.created_at_ms,
   updatedAtMs: row.updated_at_ms,
 });

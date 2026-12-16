@@ -37,6 +37,7 @@ import { candidateSettingsReverify } from "../../evidence/candidateReverify.ts";
 import { readBuildHolds } from "./IntakeStore.ts";
 import { attachNeedsYou } from "../../inbox/NeedsYouInbox.ts";
 import { readWaitingRequestIds } from "../../inbox/NeedsYouRead.ts";
+import { bugTicketReason, readBugTicketSignals } from "../../verification/BugfixProof.ts";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
@@ -381,6 +382,22 @@ const make = Effect.gen(function* () {
             .map((op) => op.workItemId),
         }).pipe(Effect.mapError(mapStoreError));
         const submitters = new Map(workItems.map((item) => [item.workItemId, item.pmActorId]));
+        const itemsById = new Map(workItems.map((item) => [item.workItemId, item]));
+        // A project whose signals cannot be read shows no bug state rather than a wrong one.
+        const bugSignals = new Map(
+          yield* Effect.forEach(projects, (project) =>
+            readBugTicketSignals(
+              project,
+              workItems.flatMap((item) =>
+                item.projectId === project && item.requestId ? [item.requestId] : [],
+              ),
+            ).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql.value),
+              Effect.map((signals) => [project, signals] as const),
+              Effect.orElseSucceed(() => [project, undefined] as const),
+            ),
+          ),
+        );
         const operations = yield* Effect.forEach(
           history,
           Effect.fnUntraced(function* ({ retryingVerification: _, reviewCandidateId, ...listed }) {
@@ -398,6 +415,16 @@ const make = Effect.gen(function* () {
                 : undefined;
             const op = reverify ? { ...listed, verification: "blocked", reverify } : listed;
             op.requester ??= submitters.get(op.workItemId) ?? null;
+            const item = itemsById.get(op.workItemId);
+            const signals = bugSignals.get(op.projectId);
+            if (item && signals)
+              op.bugTicket = bugTicketReason({
+                kinds: [item.kind],
+                sources: [item.source],
+                githubLabel:
+                  item.requestId !== null && signals.labelledRequestIds.has(item.requestId),
+                errorTrackerBugs: signals.errorTrackerBugs,
+              });
             if (op.controlHold && finished(op)) op.controlHold = null;
             const hold = held.get(op.workItemId);
             if (hold === "repository") return { ...op, repositoryHold: true };
@@ -723,7 +750,7 @@ const make = Effect.gen(function* () {
       );
   });
 
-  // Owners only: clearing the marker drops the bug-fix proof the build would otherwise need.
+  // Owners only: "not_bug" or clearing the marker can drop the bug-fix proof a build needs.
   const setWorkItemKind: IntakeRpc["Service"]["setWorkItemKind"] = Effect.fn(
     "IntakeRpc.setWorkItemKind",
   )(function* (input, session) {
@@ -736,7 +763,7 @@ const make = Effect.gen(function* () {
     ) {
       return yield* new FactoryIntakeError({
         reason: "not_permitted",
-        message: "Only a project owner can mark a work item as a bug.",
+        message: "Only a project owner can choose whether a work item is a bug.",
       });
     }
     const auditLog = Option.orElse(
@@ -775,7 +802,9 @@ const make = Effect.gen(function* () {
             summary:
               input.kind === "bug"
                 ? `Marked work item ${input.workItemId} as a bug.`
-                : `Cleared the bug marker on work item ${input.workItemId}.`,
+                : input.kind === "not_bug"
+                  ? `Marked work item ${input.workItemId} as not a bug.`
+                  : `Left work item ${input.workItemId} to the automatic bug rules.`,
             payloadSha256: sha256Hex(
               [input.workItemId, row.kind ?? "", input.kind ?? ""].join("\n"),
             ),

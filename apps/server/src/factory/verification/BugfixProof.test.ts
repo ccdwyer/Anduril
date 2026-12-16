@@ -9,6 +9,7 @@ import { runFactoryPluginMigrations } from "../plugins/host/PluginMigrations.ts"
 import { runFactorySourceMigrations } from "../sources/SourcesMigrations.ts";
 import {
   bugfixProofOutcome,
+  bugTicketReason,
   proveCandidateBugfix,
   readBugfixProof,
   readProjectTestCommand,
@@ -219,7 +220,7 @@ const seedProject = (configs: ReadonlyArray<Record<string, unknown>>) =>
     }
   });
 
-const workItem = (requestId: string, source: string, kind: "bug" | null) =>
+const workItem = (requestId: string, source: string, kind: "bug" | "not_bug" | null) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`INSERT INTO factory_work_items (
@@ -352,18 +353,55 @@ const githubIssue = (requestId: string, eventKey: string, bug: boolean) =>
       ON CONFLICT (project_id, thread_key) DO UPDATE SET current_event_key = ${eventKey}`;
   });
 
-it.effect("a GitHub issue is a bug ticket while it carries the bug label", () =>
+it.effect("a GitHub issue that ever carried the bug label stays a bug ticket", () =>
   Effect.gen(function* () {
     yield* seedProject([{ platform: "web", tests: FIXTURE_TESTS }]);
     yield* runFactorySourceMigrations();
     yield* githubIssue("request-issue", "github:issue:labeled", true);
+    yield* githubIssue("request-issue", "github:issue:unlabeled", false);
+    yield* githubIssue("request-plain", "github:issue:plain", false);
     yield* withRepo("proven", (repo) =>
       Effect.gen(function* () {
         const proof = yield* proveCandidateBugfix(candidateFor(repo, "request-issue"));
         assert.strictEqual(proof?.kind === "proof" && proof.result.verdict.outcome, "proven");
-        yield* githubIssue("request-issue", "github:issue:unlabeled", false);
-        assert.strictEqual(yield* proveCandidateBugfix(candidateFor(repo, "request-issue")), null);
+        assert.strictEqual(yield* proveCandidateBugfix(candidateFor(repo, "request-plain")), null);
       }),
     );
   }).pipe(Effect.provide(Layer.fresh(Sqlite.layerMemory))),
 );
+
+it.effect("an owner's not-a-bug overrides a GitHub label and an error tracker", () =>
+  Effect.gen(function* () {
+    yield* seedProject([{ platform: "web", tests: FIXTURE_TESTS }]);
+    yield* runFactorySourceMigrations();
+    yield* githubIssue("request-issue", "github:issue:labeled", true);
+    yield* workItem("request-issue", "manual", "not_bug");
+    yield* workItem("request-crash", "sentry", "not_bug");
+    yield* withRepo("proven", (repo) =>
+      Effect.gen(function* () {
+        assert.strictEqual(yield* proveCandidateBugfix(candidateFor(repo, "request-issue")), null);
+        assert.strictEqual(yield* proveCandidateBugfix(candidateFor(repo, "request-crash")), null);
+      }),
+    );
+  }).pipe(Effect.provide(Layer.fresh(Sqlite.layerMemory))),
+);
+
+it("decides a bug ticket from the owner's choice first, then the sticky automatic sources", () => {
+  const reason = (input: Partial<Parameters<typeof bugTicketReason>[0]>) =>
+    bugTicketReason({
+      kinds: [],
+      sources: ["manual"],
+      githubLabel: false,
+      errorTrackerBugs: true,
+      ...input,
+    });
+  assert.strictEqual(reason({}), null);
+  assert.strictEqual(reason({ kinds: ["bug"] }), "marked");
+  assert.strictEqual(reason({ kinds: ["bug"], errorTrackerBugs: false }), "marked");
+  assert.strictEqual(reason({ githubLabel: true }), "github_label");
+  assert.strictEqual(reason({ sources: ["bugsnag"] }), "error_tracker");
+  assert.strictEqual(reason({ sources: ["bugsnag"], errorTrackerBugs: false }), null);
+  assert.strictEqual(reason({ kinds: ["not_bug"], githubLabel: true }), "not_bug");
+  assert.strictEqual(reason({ kinds: ["not_bug"], sources: ["sentry"] }), "not_bug");
+  assert.strictEqual(reason({ kinds: ["not_bug", "bug"] }), "marked");
+});

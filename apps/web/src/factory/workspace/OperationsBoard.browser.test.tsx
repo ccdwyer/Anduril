@@ -1419,7 +1419,7 @@ describe("Factory operations board", () => {
     }
   });
 
-  it("lets an owner mark a ticket as a bug and clear it again", async () => {
+  it("lets an owner choose automatic, bug or not a bug, and shows why it is a bug", async () => {
     const checkout = operations.find((op) => op.workItemId === "checkout")! as Record<
       string,
       unknown
@@ -1434,28 +1434,46 @@ describe("Factory operations board", () => {
         onOpenChat={vi.fn()}
       />
     );
+    const call = (index: number) => state.setKind.mock.calls[index]?.slice(1);
+    const chosen = (kind: string | null) => [
+      env,
+      { projectId: alpha, workItemId: "checkout", kind },
+    ];
     try {
+      checkout.bugTicket = "github_label";
       await using screen = await render(board());
       await userEvent.click(screen.getByTestId("board-item-checkout"));
       const ticket = page.getByTestId("board-ticket");
-      expect(ticket.getByRole("button", { name: "Mark as bug" }).query()).toBeNull();
+      // Everyone sees why it is a bug; only owners get the choice.
+      expect(ticket.element().textContent).toContain("Ticket typeBug (GitHub label)");
+      expect(ticket.getByRole("button", { name: "Not a bug" }).query()).toBeNull();
+
       checkout.kindEditable = true;
       await screen.rerender(board());
-      await userEvent.click(ticket.getByRole("button", { name: "Mark as bug" }));
-      expect(state.setKind.mock.calls[0]?.slice(1)).toEqual([
-        env,
-        { projectId: alpha, workItemId: "checkout", kind: "bug" },
-      ]);
-      item.kind = "bug";
-      await screen.rerender(board());
-      expect(ticket.element().textContent).toContain("Ticket typeBug");
+      expect(ticket.getByRole("status").last().element().textContent).toBe("Bug (GitHub label)");
+      expect(ticket.getByRole("button", { name: "Automatic" }).element()).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
       await userEvent.click(ticket.getByRole("button", { name: "Not a bug" }));
-      expect(state.setKind.mock.calls[1]?.slice(1)).toEqual([
-        env,
-        { projectId: alpha, workItemId: "checkout", kind: null },
-      ]);
+      expect(call(0)).toEqual(chosen("not_bug"));
+
+      item.kind = "not_bug";
+      checkout.bugTicket = "not_bug";
+      await screen.rerender(board());
+      expect(ticket.element().textContent).toContain("Not a bug (owner's choice)");
+      await userEvent.click(ticket.getByRole("button", { name: "Bug", exact: true }));
+      expect(call(1)).toEqual(chosen("bug"));
+
+      item.kind = "bug";
+      checkout.bugTicket = "marked";
+      await screen.rerender(board());
+      expect(ticket.element().textContent).toContain("Bug (marked by an owner)");
+      await userEvent.click(ticket.getByRole("button", { name: "Automatic" }));
+      expect(call(2)).toEqual(chosen(null));
     } finally {
       delete checkout.kindEditable;
+      delete checkout.bugTicket;
       delete item.kind;
     }
   });

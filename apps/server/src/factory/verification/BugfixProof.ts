@@ -9,6 +9,7 @@ import * as NodeUtil from "node:util";
 import {
   type FactoryBugfixProofUnprovenReason,
   FactoryBugfixProofView,
+  type FactoryBugTicketReason,
   PresetTestCommand,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -75,43 +76,70 @@ const enabledPresetFields = Effect.fn("BugfixProof.enabledPresetFields")(functio
   return bindings.flatMap(({ configJson }) => Option.toArray(decodePresetFields(configJson)));
 });
 
-/** The GitHub issue that opened the request carries the project's bug label right now. */
-const isLabelledBugIssue = Effect.fn("BugfixProof.isLabelledBugIssue")(function* (
-  projectId: string,
-  requestId: string,
-) {
-  const sql = yield* SqlClient.SqlClient;
-  const [installed] = yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table'
-      AND name = 'factory_source_threads'`;
-  if (!installed) return false;
-  const [labelled] = yield* sql`SELECT 1 FROM factory_source_threads t
-      JOIN factory_source_events e
-        ON e.project_id = t.project_id AND e.event_key = t.current_event_key
-      WHERE t.project_id = ${projectId} AND t.source_request_id = ${requestId}
-        AND t.source = 'github_issues' AND json_extract(e.snapshot_json, '$.bug') = 1`;
-  return labelled !== undefined;
-});
+/**
+ * An owner's marker wins over the automatic sources. Those stick: a GitHub issue that ever carried
+ * the bug label stays a bug, since anyone who can triage the repository can remove a label.
+ */
+export const bugTicketReason = (input: {
+  readonly kinds: ReadonlyArray<string | null | undefined>;
+  readonly sources: ReadonlyArray<string>;
+  readonly githubLabel: boolean;
+  readonly errorTrackerBugs: boolean;
+}): FactoryBugTicketReason | null => {
+  // Two owners disagreeing on one request's items: the proof stays required.
+  if (input.kinds.includes("bug")) return "marked";
+  if (input.kinds.includes("not_bug")) return "not_bug";
+  if (input.githubLabel) return "github_label";
+  if (input.errorTrackerBugs && input.sources.some((source) => BUG_SOURCES.includes(source)))
+    return "error_tracker";
+  return null;
+};
 
 /**
- * A request is a bug ticket when a person marked its work item as one, its GitHub issue carries
- * the bug label, or an error tracker opened it, unless one of the project's presets sets
- * `errorTrackerBugs: false`.
+ * What the automatic rules need for a project's requests: which of them came from a GitHub issue
+ * that ever carried the bug label, and whether error-tracker items count.
  */
+export const readBugTicketSignals = Effect.fn("BugfixProof.readBugTicketSignals")(
+  function* (projectId: string, requestIds: ReadonlyArray<string>) {
+    const sql = yield* SqlClient.SqlClient;
+    const [installed] = yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table'
+      AND name = 'factory_source_threads'`;
+    const labelled =
+      installed && requestIds.length > 0
+        ? yield* sql<{ requestId: string }>`SELECT DISTINCT t.source_request_id AS requestId
+            FROM factory_source_threads t
+            JOIN factory_source_events e
+              ON e.project_id = t.project_id AND e.thread_key = t.thread_key
+            WHERE t.project_id = ${projectId} AND t.source = 'github_issues'
+              AND t.source_request_id IN ${sql.in([...requestIds])}
+              AND json_extract(e.snapshot_json, '$.bug') = 1`
+        : [];
+    const presets = yield* enabledPresetFields(projectId);
+    return {
+      labelledRequestIds: new Set(labelled.map((row) => row.requestId)),
+      errorTrackerBugs: !presets.some((preset) => preset.errorTrackerBugs === false),
+    };
+  },
+  Effect.mapError(storeError("Could not read whether the request is a bug ticket.")),
+);
+
 const isBugRequest = Effect.fn("BugfixProof.isBugRequest")(
   function* (projectId: string, requestId: string) {
     const sql = yield* SqlClient.SqlClient;
-    if (yield* isLabelledBugIssue(projectId, requestId)) return true;
     const [installed] = yield* sql`SELECT 1 FROM pragma_table_info('factory_work_items')
       WHERE name = 'ticket_kind'`;
-    if (!installed) return false;
-    const rows = yield* sql<{ marked: number }>`SELECT ticket_kind = 'bug' AS marked
-      FROM factory_work_items
-      WHERE project_id = ${projectId} AND request_id = ${requestId}
-        AND (ticket_kind = 'bug' OR source IN ${sql.in(BUG_SOURCES)})`;
-    if (rows.some((row) => Number(row.marked) === 1)) return true;
-    if (rows.length === 0) return false;
-    const presets = yield* enabledPresetFields(projectId);
-    return !presets.some((preset) => preset.errorTrackerBugs === false);
+    const rows = installed
+      ? yield* sql<{ kind: string | null; source: string }>`SELECT ticket_kind AS kind, source
+          FROM factory_work_items WHERE project_id = ${projectId} AND request_id = ${requestId}`
+      : [];
+    const signals = yield* readBugTicketSignals(projectId, [requestId]);
+    const reason = bugTicketReason({
+      kinds: rows.map((row) => row.kind),
+      sources: rows.map((row) => row.source),
+      githubLabel: signals.labelledRequestIds.has(requestId),
+      errorTrackerBugs: signals.errorTrackerBugs,
+    });
+    return reason !== null && reason !== "not_bug";
   },
   Effect.mapError(storeError("Could not read whether the request is a bug ticket.")),
 );
