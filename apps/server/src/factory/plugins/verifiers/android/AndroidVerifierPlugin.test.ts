@@ -1157,7 +1157,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
         tapped,
         "logbox-dismissed",
       ]);
-      const closed = yield* notices.judge('Shows "Tasting notes"');
+      const closed = yield* notices.judge('Shows "Item notes"');
       assert.strictEqual(closed.verdict.verdict, "pass", closed.verdict.observedSummary);
       // The newest notice is at the bottom; the one above moves down into its place.
       assert.strictEqual(notices.calls().split("'input' 'tap' '998' '2209'").length - 1, 2);
@@ -1203,21 +1203,21 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
         });
       };
       for (const [expectation, verdict] of [
-        ['Shows "Tasting notes"', "pass"],
-        ['Shows "Tasting notes" and does not show "price feed"', "pass"],
+        ['Shows "Item notes"', "pass"],
+        ['Shows "Item notes" and does not show "price feed"', "pass"],
         ['Shows "Fixture logged error: the price feed is unavailable"', "fail"],
       ] as const) {
         const result = evaluate("logbox-notice", expectation);
         assert.strictEqual(result.verdict, verdict, `${expectation}: ${result.observedSummary}`);
       }
       // A panel that would not close covers the app.
-      const covered = evaluate("logbox-console-error", 'Shows "Tasting notes"');
+      const covered = evaluate("logbox-console-error", 'Shows "Item notes"');
       assert.strictEqual(covered.verdict, "blocked", covered.observedSummary);
       assert.include(covered.observedSummary, "covered the app and could not be closed");
 
       // A render error is never closed: it fails and says which error the app showed.
       const redbox = yield* screenOf(["logbox-render-error"]);
-      const broken = yield* redbox.judge('Shows "Tasting notes"');
+      const broken = yield* redbox.judge('Shows "Item notes"');
       assert.strictEqual(broken.verdict.verdict, "fail", broken.verdict.observedSummary);
       assert.include(
         broken.verdict.observedSummary,
@@ -1225,7 +1225,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       );
       assert.notInclude(redbox.calls(), "'input' 'tap'");
       // So is the native redbox a bundle that never loaded shows.
-      const native = evaluate("redbox-unable-to-load", 'Shows "Tasting notes"');
+      const native = evaluate("redbox-unable-to-load", 'Shows "Item notes"');
       assert.strictEqual(native.verdict, "fail", native.observedSummary);
       assert.include(
         native.observedSummary,

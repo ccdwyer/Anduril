@@ -99,7 +99,7 @@ function Form() {
       <Text style={styles.h1}>Add an item</Text>
       <Text>Item name</Text>
       <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Name" />
-      <Text>Tasting notes</Text>
+      <Text>Item notes</Text>
       <TextInput style={styles.input} value={notes} onChangeText={setNotes} placeholder="Notes" multiline />
       <View style={styles.inline}>
         <Text>Gift</Text>
@@ -209,7 +209,7 @@ function LoggedError() {
   }, []);
   return (
     <View style={styles.pad}>
-      <Text style={styles.h1}>Tasting notes</Text>
+      <Text style={styles.h1}>Item notes</Text>
       <Text style={styles.row}>Prices are not shown right now.</Text>
     </View>
   );
