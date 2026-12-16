@@ -75,13 +75,32 @@ const enabledPresetFields = Effect.fn("BugfixProof.enabledPresetFields")(functio
   return bindings.flatMap(({ configJson }) => Option.toArray(decodePresetFields(configJson)));
 });
 
+/** The GitHub issue that opened the request carries the project's bug label right now. */
+const isLabelledBugIssue = Effect.fn("BugfixProof.isLabelledBugIssue")(function* (
+  projectId: string,
+  requestId: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [installed] = yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table'
+      AND name = 'factory_source_threads'`;
+  if (!installed) return false;
+  const [labelled] = yield* sql`SELECT 1 FROM factory_source_threads t
+      JOIN factory_source_events e
+        ON e.project_id = t.project_id AND e.event_key = t.current_event_key
+      WHERE t.project_id = ${projectId} AND t.source_request_id = ${requestId}
+        AND t.source = 'github_issues' AND json_extract(e.snapshot_json, '$.bug') = 1`;
+  return labelled !== undefined;
+});
+
 /**
- * A request is a bug ticket when a person marked its work item as one, or an error tracker opened
- * it, unless one of the project's presets sets `errorTrackerBugs: false`.
+ * A request is a bug ticket when a person marked its work item as one, its GitHub issue carries
+ * the bug label, or an error tracker opened it, unless one of the project's presets sets
+ * `errorTrackerBugs: false`.
  */
 const isBugRequest = Effect.fn("BugfixProof.isBugRequest")(
   function* (projectId: string, requestId: string) {
     const sql = yield* SqlClient.SqlClient;
+    if (yield* isLabelledBugIssue(projectId, requestId)) return true;
     const [installed] = yield* sql`SELECT 1 FROM pragma_table_info('factory_work_items')
       WHERE name = 'ticket_kind'`;
     if (!installed) return false;

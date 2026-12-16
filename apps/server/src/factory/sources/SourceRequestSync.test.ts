@@ -19,6 +19,7 @@ import { ALICE, OWNER, PROJECT, makeRoles } from "./fixtures/sourceRoles.ts";
 const own = parseSourceBindingConfig({
   githubRepositories: ["acme/storefront"],
   githubOpenLabel: "factory",
+  githubBugLabel: "bug",
 });
 const event = (payload: unknown): SourceEvent => {
   const result = normalizeSourceDelivery("github_issues", bytes(payload), own);

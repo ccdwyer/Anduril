@@ -157,6 +157,8 @@ import {
   FactoryIntakeTriggerPollNowResult,
   FactoryIntakeRestartWorkItemInput,
   FactoryIntakeRestartWorkItemResult,
+  FactoryIntakeSetWorkItemKindInput,
+  FactoryIntakeSetWorkItemKindResult,
 } from "./factoryIntake.ts";
 import {
   FACTORY_WORKFLOW_COMP_WS_METHODS,
@@ -3392,6 +3394,11 @@ const WsFactoryIntakeRestartWorkItemRpc = Rpc.make(FACTORY_INTAKE_WS_METHODS.res
   success: FactoryIntakeRestartWorkItemResult,
   error: factoryIntakeError,
 });
+const WsFactoryIntakeSetWorkItemKindRpc = Rpc.make(FACTORY_INTAKE_WS_METHODS.setWorkItemKind, {
+  payload: FactoryIntakeSetWorkItemKindInput,
+  success: FactoryIntakeSetWorkItemKindResult,
+  error: factoryIntakeError,
+});
 
 const factoryWorkflowCompError = Schema.Union([
   FactoryWorkflowCompError,
@@ -4364,6 +4371,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryIntakeListCursorsRpc,
   WsFactoryIntakeTriggerPollNowRpc,
   WsFactoryIntakeRestartWorkItemRpc,
+  WsFactoryIntakeSetWorkItemKindRpc,
   WsFactoryWorkflowsGetCompositionTreeRpc,
   WsFactoryWorkflowsCancelNodeRpc,
   WsFactoryWorkflowsListPilotWorkflowsRpc,

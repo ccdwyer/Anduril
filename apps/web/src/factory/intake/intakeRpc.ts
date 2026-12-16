@@ -7,6 +7,7 @@ import {
   type EnvironmentId,
   FACTORY_INTAKE_WS_METHODS,
   type FactoryIntakeRestartWorkItemInput,
+  type FactoryIntakeSetWorkItemKindInput,
   type FactoryIntakeSubmitManualPushInput,
   type FactoryIntakeTriggerPollNowInput,
 } from "@t3tools/contracts";
@@ -47,6 +48,10 @@ export const factoryIntakeEnvironment = {
     label: intakeLabel("restart-work-item"),
     tag: FACTORY_INTAKE_WS_METHODS.restartWorkItem,
   }),
+  setWorkItemKind: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: intakeLabel("set-work-item-kind"),
+    tag: FACTORY_INTAKE_WS_METHODS.setWorkItemKind,
+  }),
 };
 
 export const submitManualPmPush = (
@@ -83,6 +88,18 @@ export const restartIntakeWorkItem = (
   runAtomCommand(
     registry,
     factoryIntakeEnvironment.restartWorkItem,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+
+export const setIntakeWorkItemKind = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryIntakeSetWorkItemKindInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryIntakeEnvironment.setWorkItemKind,
     { environmentId, input },
     { reportFailure: false },
   );

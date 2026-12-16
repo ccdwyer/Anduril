@@ -6,6 +6,7 @@ import {
   ProjectId,
   ThreadId,
   type FactoryCandidateReverifyReason,
+  type FactoryBugfixProofView,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -59,6 +60,7 @@ const state = vi.hoisted(() => ({
   refresh: vi.fn(),
   status: "verified",
   reverify: undefined as FactoryCandidateReverifyReason | undefined,
+  bugfixProof: undefined as FactoryBugfixProofView | undefined,
   detail: undefined as string | undefined,
   previousReport: false,
   unreadProof: false,
@@ -309,6 +311,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                     status: state.status,
                     detail: state.detail ?? (state.status === "blocked" ? "tests failed" : null),
                     ...(state.reverify ? { reverify: state.reverify } : {}),
+                    ...(state.bugfixProof ? { bugfixProof: state.bugfixProof } : {}),
                   },
                 }
               : query === "decisions"
@@ -408,6 +411,7 @@ describe("Candidate review from chat", () => {
     state.savedRevert = null;
     state.status = "verified";
     state.reverify = undefined;
+    state.bugfixProof = undefined;
     state.detail = undefined;
     state.previousReport = false;
     state.unreadProof = false;
@@ -1981,6 +1985,45 @@ describe("Candidate review from chat", () => {
     }
     expect(state.deliver).not.toHaveBeenCalled();
   });
+  it("shows a bug fix's proof: verdict, reason, both commits and the cases it fixed", async () => {
+    reset();
+    const proof: FactoryBugfixProofView = {
+      outcome: "disproven",
+      reason: null,
+      baseSha: "base1234",
+      headSha: "head5678",
+      detail: "One case still fails on the head commit.",
+      testFiles: ["src/totals.test.ts"],
+      failedOnBase: ["src/totals.test.ts > adds tax", "src/totals.test.ts > rounds cents"],
+      notPassingOnHead: ["src/totals.test.ts > rounds cents"],
+      recordedAtMs: 1,
+    };
+    state.bugfixProof = proof;
+    {
+      await using screen = await render(slot);
+      await userEvent.click(screen.getByTestId("factory-review-build"));
+      const panel = screen.getByTestId("bugfix-proof");
+      await expect.element(panel).toBeVisible();
+      expect(panel.getByRole("status").element().textContent).toBe("Disproven");
+      expect(panel.element().textContent).toContain("Base base1234 · Head head5678");
+      expect(screen.getByTestId("bugfix-proof-fixed").element().textContent).toBe(
+        "src/totals.test.ts > adds tax",
+      );
+      expect(screen.getByTestId("bugfix-proof-still-failing").element().textContent).toBe(
+        "src/totals.test.ts > rounds cents",
+      );
+    }
+    state.bugfixProof = { ...proof, outcome: "unproven", reason: "no_test_changes" };
+    {
+      await using screen = await render(slot, { locale: "de" });
+      await userEvent.click(screen.getByTestId("factory-review-build"));
+      const panel = screen.getByTestId("bugfix-proof");
+      await expect.element(panel).toBeVisible();
+      expect(panel.getByRole("status").element().textContent).toBe("Nicht belegt");
+      expect(panel.element().textContent).not.toContain("no_test_changes");
+    }
+  });
+
   it("explains a blocked build in plain words, never as its raw reason code", async () => {
     for (const [detail, shown] of [
       [

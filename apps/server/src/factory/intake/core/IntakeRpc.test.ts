@@ -1985,4 +1985,116 @@ describe("C2-3 IntakeRpc", () => {
       );
     },
   );
+
+  it.effect("marks a work item as a bug and back, only for an owner, and audits it", () => {
+    const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+    const pluginHostLayer = Layer.succeed(PluginHostPort, PluginHostPort.of(makeFakePluginHost()));
+    const roles = makeFakeProjectRoleStore();
+    const rolesLayer = Layer.succeed(ProjectRolePort, ProjectRolePort.of(roles.service));
+    const storeLayer = IntakeStore.layer.pipe(Layer.provide(sqlite));
+    const auditLayer = AuditLogStore.layer.pipe(Layer.provide(sqlite));
+    const registryLayer = IntakePluginRegistry.layerWith({
+      initialAdapters: [ManualPmPushPlugin.manualPmPushPlugin],
+    }).pipe(Layer.provide(pluginHostLayer));
+    const manualLayer = ManualPmPushPlugin.layer.pipe(
+      Layer.provide(Layer.mergeAll(storeLayer, PayloadRedactor.layer)),
+    );
+    const pollerLayer = IntakePollerScheduler.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(storeLayer, registryLayer, PayloadRedactor.layer, pluginHostLayer),
+      ),
+    );
+    const rpcLayer = layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(storeLayer, manualLayer, pollerLayer, rolesLayer, sqlite, auditLayer),
+      ),
+    );
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runIntakeMigrations();
+      yield* runWorkflowCompositionMigrations();
+      yield* runInterpreterMigrations();
+      yield* runFactoryExecutionMigrations();
+      yield* runFactorySteeringMigrations();
+      yield* runOrgPolicyMigrations();
+      yield* runComplianceMigrations();
+      yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, project_id TEXT, payload_json TEXT, deleted_at TEXT)`;
+      const sessions = Object.fromEntries(
+        (["owner", "pm"] as const).map((role) => {
+          const actorId = SteeringAuthorId.make(`${role}-actor`);
+          const session = { ...PM_ALICE_SESSION, subject: `user:${role}` };
+          roles.registerPrincipal({ subject: session.subject, actorId, displayName: role });
+          return [role, { session, actorId, role }];
+        }),
+      );
+      for (const { actorId, role } of Object.values(sessions))
+        yield* roles.service.setRole({ projectId: PROJECT_ALPHA, actorId, role });
+      const owner = sessions.owner!.session;
+      const pm = sessions.pm!.session;
+      yield* sql`INSERT INTO factory_work_items(work_item_id,project_id,source,incident_key,occurrence_key,
+        trigger_kind,idempotency_key,redacted_summary,payload_digest_sha256,redacted_field_count,severity,
+        first_seen_at_ms,last_seen_at_ms,occurrence_count,workflow_run_id,request_id,created_at_ms,updated_at_ms)
+        VALUES ('wi-kind',${PROJECT_ALPHA},'manual','wi-kind','first','manual','key-kind','summary',
+          ${"a".repeat(64)},0,'high',1,1,1,NULL,'req-kind',1,1)`;
+      yield* sql`INSERT INTO factory_intake_outbox(outbox_id,work_item_id,project_id,idempotency_key,workflow_name,
+        workflow_version,payload_json,status,attempts,claimed_at_ms,dispatched_run_id,created_at_ms,updated_at_ms)
+        VALUES ('outbox-kind','wi-kind',${PROJECT_ALPHA},'key-kind','factory.intake.triage',1,'{}',
+          'pending',0,NULL,NULL,1,1)`;
+      const rpc = yield* IntakeRpc;
+      const setKind = (kind: "bug" | null, session: C2RpcSession = owner, id = "wi-kind") =>
+        rpc
+          .setWorkItemKind(
+            { projectId: PROJECT_ALPHA, workItemId: WorkItemId.make(id), kind },
+            session,
+          )
+          .pipe(Effect.result);
+      const refusal = (result: { _tag: string; failure?: unknown }) =>
+        result._tag === "Failure" ? (result.failure as { reason: string }).reason : "succeeded";
+      const board = (session: C2RpcSession) =>
+        rpc.listWorkItems({ projectId: PROJECT_ALPHA, includeOperations: true }, session).pipe(
+          Effect.map((result) => ({
+            kind: result.workItems[0]?.kind ?? null,
+            editable: result.operations?.[0]?.kindEditable ?? null,
+          })),
+        );
+      const audits = () =>
+        sql<{ actor_id: string; entity_id: string; summary: string }>`
+          SELECT actor_id, entity_id, summary FROM factory_audit_log ORDER BY seq`;
+
+      assert.deepStrictEqual(yield* board(owner), { kind: null, editable: true });
+      assert.deepStrictEqual(yield* board(pm), { kind: null, editable: null });
+      assert.strictEqual(refusal(yield* setKind("bug", pm)), "not_permitted");
+      assert.strictEqual(refusal(yield* setKind("bug", MCP_SESSION)), "not_permitted");
+      assert.strictEqual(refusal(yield* setKind("bug", owner, "wi-missing")), "not_found");
+      assert.lengthOf(yield* audits(), 0);
+
+      assert.strictEqual(refusal(yield* setKind("bug")), "succeeded");
+      // Marking it again changes nothing and is not audited twice.
+      assert.strictEqual(refusal(yield* setKind("bug")), "succeeded");
+      assert.deepStrictEqual(yield* board(pm), { kind: "bug", editable: null });
+      const [stored] = yield* sql<{ ticket_kind: string | null }>`
+        SELECT ticket_kind FROM factory_work_items WHERE work_item_id='wi-kind'`;
+      assert.strictEqual(stored?.ticket_kind, "bug");
+
+      assert.strictEqual(refusal(yield* setKind(null, pm)), "not_permitted");
+      assert.strictEqual(refusal(yield* setKind(null)), "succeeded");
+      assert.deepStrictEqual(yield* board(owner), { kind: null, editable: true });
+      assert.deepStrictEqual(yield* audits(), [
+        {
+          actor_id: "owner-actor",
+          entity_id: "wi-kind",
+          summary: "Marked work item wi-kind as a bug.",
+        },
+        {
+          actor_id: "owner-actor",
+          entity_id: "wi-kind",
+          summary: "Cleared the bug marker on work item wi-kind.",
+        },
+      ]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(sqlite, rolesLayer, storeLayer, manualLayer, pollerLayer, rpcLayer),
+      ),
+    );
+  });
 });

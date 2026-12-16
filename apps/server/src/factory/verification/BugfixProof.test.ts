@@ -6,6 +6,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import { runIntakeMigrations } from "../intake/core/IntakeMigrations.ts";
 import { runFactoryPluginMigrations } from "../plugins/host/PluginMigrations.ts";
+import { runFactorySourceMigrations } from "../sources/SourcesMigrations.ts";
 import {
   bugfixProofOutcome,
   proveCandidateBugfix,
@@ -325,6 +326,43 @@ it.effect("a preset can stop error-tracker items counting as bugs; a marked bug 
         assert.strictEqual(yield* proveCandidateBugfix(candidateFor(repo, "request-crash")), null);
         const proof = yield* proveCandidateBugfix(candidateFor(repo, "request-bug"));
         assert.strictEqual(proof?.kind === "proof" && proof.result.verdict.outcome, "proven");
+      }),
+    );
+  }).pipe(Effect.provide(Layer.fresh(Sqlite.layerMemory))),
+);
+
+const githubIssue = (requestId: string, eventKey: string, bug: boolean) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const snapshot = JSON.stringify({
+      title: "Totals are wrong",
+      body: "",
+      state: "open",
+      ...(bug ? { bug: true } : {}),
+    });
+    yield* sql`INSERT INTO factory_source_events (
+        project_id, event_key, source, thread_key, kind, sender_provider, sender_external_id,
+        source_order_ms, snapshot_json, snapshot_sha256, outcome, source_request_id, received_at_ms
+      ) VALUES (${PROJECT}, ${eventKey}, 'github_issues', 'github:1:7', 'labeled', 'github', '501',
+        0, ${snapshot}, ${"0".repeat(64)}, 'applied', ${requestId}, 0)`;
+    yield* sql`INSERT INTO factory_source_threads (
+        project_id, thread_key, source, source_request_id, current_event_key, current_order_ms,
+        created_at_ms, updated_at_ms
+      ) VALUES (${PROJECT}, 'github:1:7', 'github_issues', ${requestId}, ${eventKey}, 0, 0, 0)
+      ON CONFLICT (project_id, thread_key) DO UPDATE SET current_event_key = ${eventKey}`;
+  });
+
+it.effect("a GitHub issue is a bug ticket while it carries the bug label", () =>
+  Effect.gen(function* () {
+    yield* seedProject([{ platform: "web", tests: FIXTURE_TESTS }]);
+    yield* runFactorySourceMigrations();
+    yield* githubIssue("request-issue", "github:issue:labeled", true);
+    yield* withRepo("proven", (repo) =>
+      Effect.gen(function* () {
+        const proof = yield* proveCandidateBugfix(candidateFor(repo, "request-issue"));
+        assert.strictEqual(proof?.kind === "proof" && proof.result.verdict.outcome, "proven");
+        yield* githubIssue("request-issue", "github:issue:unlabeled", false);
+        assert.strictEqual(yield* proveCandidateBugfix(candidateFor(repo, "request-issue")), null);
       }),
     );
   }).pipe(Effect.provide(Layer.fresh(Sqlite.layerMemory))),

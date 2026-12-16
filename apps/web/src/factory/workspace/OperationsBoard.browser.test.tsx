@@ -70,6 +70,7 @@ const state = vi.hoisted(() => ({
   },
   refresh: vi.fn(),
   restart: vi.fn(),
+  setKind: vi.fn(),
   error: null as string | null,
   rosters: new Set<string>(),
   empty: false,
@@ -104,6 +105,7 @@ vi.mock(import("../factoryHttp"), () => ({ fetchFactoryHttp: http }));
 vi.mock(import("../intake/intakeRpc"), async (original) => ({
   ...(await original()),
   restartIntakeWorkItem: state.restart,
+  setIntakeWorkItemKind: state.setKind,
 }));
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => {
   const runtime = await original();
@@ -1414,6 +1416,47 @@ describe("Factory operations board", () => {
     } finally {
       delete checkout.reverify;
       checkout.verification = "verified";
+    }
+  });
+
+  it("lets an owner mark a ticket as a bug and clear it again", async () => {
+    const checkout = operations.find((op) => op.workItemId === "checkout")! as Record<
+      string,
+      unknown
+    >;
+    const item = items.find((entry) => entry.workItemId === "checkout")! as Record<string, unknown>;
+    state.setKind.mockReset().mockResolvedValue(AsyncResult.success({}));
+    const board = () => (
+      <OperationsBoard
+        environmentId={env}
+        projectId={alpha}
+        onInspect={vi.fn()}
+        onOpenChat={vi.fn()}
+      />
+    );
+    try {
+      await using screen = await render(board());
+      await userEvent.click(screen.getByTestId("board-item-checkout"));
+      const ticket = page.getByTestId("board-ticket");
+      expect(ticket.getByRole("button", { name: "Mark as bug" }).query()).toBeNull();
+      checkout.kindEditable = true;
+      await screen.rerender(board());
+      await userEvent.click(ticket.getByRole("button", { name: "Mark as bug" }));
+      expect(state.setKind.mock.calls[0]?.slice(1)).toEqual([
+        env,
+        { projectId: alpha, workItemId: "checkout", kind: "bug" },
+      ]);
+      item.kind = "bug";
+      await screen.rerender(board());
+      expect(ticket.element().textContent).toContain("Ticket typeBug");
+      await userEvent.click(ticket.getByRole("button", { name: "Not a bug" }));
+      expect(state.setKind.mock.calls[1]?.slice(1)).toEqual([
+        env,
+        { projectId: alpha, workItemId: "checkout", kind: null },
+      ]);
+    } finally {
+      delete checkout.kindEditable;
+      delete item.kind;
     }
   });
 

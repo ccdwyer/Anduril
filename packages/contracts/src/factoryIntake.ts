@@ -85,6 +85,8 @@ export const FactoryWorkItem = Schema.Struct({
   workflowRunId: Schema.NullOr(FactoryRunId),
   requestId: Schema.NullOr(FactoryRequestId),
   pmActorId: Schema.optionalKey(SteeringAuthorId),
+  /** A person marked this as a bug, so its fix must prove itself on the base and head commits. */
+  kind: Schema.optionalKey(Schema.Literal("bug")),
   createdAtMs: NonNegativeInt,
   updatedAtMs: NonNegativeInt,
 });
@@ -130,6 +132,7 @@ export const FACTORY_INTAKE_WS_METHODS = {
   listCursors: "factory.intake.listCursors",
   triggerPollNow: "factory.intake.triggerPollNow",
   restartWorkItem: "factory.intake.restartWorkItem",
+  setWorkItemKind: "factory.intake.setWorkItemKind",
 } as const;
 
 /** Project board projection. It never carries raw payload, provider output, or error text. */
@@ -151,6 +154,8 @@ export const FactoryWorkItemOperation = Schema.Struct({
   /** A queued build held by its request's deferral; `untilMs` null waits for someone to resume. */
   deferral: Schema.optionalKey(Schema.Struct({ untilMs: Schema.NullOr(NonNegativeInt) })),
   attempts: NonNegativeInt,
+  /** For owners: they may mark this work item as a bug, or clear the marker. */
+  kindEditable: Schema.optionalKey(Schema.Literal(true)),
   /** Why the latest start failed. Sent to project owners only. */
   startError: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /**
@@ -294,6 +299,20 @@ export const FactoryIntakeRestartWorkItemResult = Schema.Struct({
   restarted: Schema.Literals(["start", "run"]),
 });
 export type FactoryIntakeRestartWorkItemResult = typeof FactoryIntakeRestartWorkItemResult.Type;
+
+/** An owner marks a work item as a bug (`"bug"`) or clears the marker (`null`). */
+export const FactoryIntakeSetWorkItemKindInput = Schema.Struct({
+  projectId: ProjectId,
+  workItemId: WorkItemId,
+  kind: Schema.NullOr(Schema.Literal("bug")),
+});
+export type FactoryIntakeSetWorkItemKindInput = typeof FactoryIntakeSetWorkItemKindInput.Type;
+
+export const FactoryIntakeSetWorkItemKindResult = Schema.Struct({
+  workItemId: WorkItemId,
+  kind: Schema.NullOr(Schema.Literal("bug")),
+});
+export type FactoryIntakeSetWorkItemKindResult = typeof FactoryIntakeSetWorkItemKindResult.Type;
 
 export class FactoryIntakeError extends Schema.TaggedError<FactoryIntakeError>()(
   "FactoryIntakeError",

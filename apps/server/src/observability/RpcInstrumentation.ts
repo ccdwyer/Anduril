@@ -375,6 +375,7 @@ const RPC_AGGREGATES = {
   [FACTORY_INTAKE_WS_METHODS.listCursors]: "factory",
   [FACTORY_INTAKE_WS_METHODS.triggerPollNow]: "factory",
   [FACTORY_INTAKE_WS_METHODS.restartWorkItem]: "factory",
+  [FACTORY_INTAKE_WS_METHODS.setWorkItemKind]: "factory",
   [FACTORY_WORKFLOW_COMP_WS_METHODS.getCompositionTree]: "factory",
   [FACTORY_WORKFLOW_COMP_WS_METHODS.cancelNode]: "factory",
   [FACTORY_WORKFLOW_COMP_WS_METHODS.listPilotWorkflows]: "factory",

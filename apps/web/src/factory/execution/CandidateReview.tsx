@@ -26,6 +26,7 @@ import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/qu
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { memberDisplayName } from "../org/memberName";
 import { factoryPreviewEnvironment, publishFactoryPreview } from "../preview/previewRpc";
+import { BugfixProofPanel } from "./BugfixProofPanel";
 import { RevertDelivery } from "./RevertDelivery";
 import {
   checkFactoryPr,
@@ -728,6 +729,7 @@ export function CandidateReview({
         </span>
         {refreshButton}
       </div>
+      {job?.bugfixProof && <BugfixProofPanel proof={job.bugfixProof} />}
       <div className="space-y-1 rounded-md bg-muted/50 p-2 [overflow-wrap:anywhere]">
         <p className="font-medium">{target ?? gt`Missing repository or target branch.`}</p>
         <p>

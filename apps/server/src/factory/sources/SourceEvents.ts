@@ -32,6 +32,8 @@ export interface SourceSnapshot {
   readonly title: string | null;
   readonly body: string;
   readonly state: "open" | "closed";
+  /** The issue carries the project's bug label, so its fix must prove itself on base and head. */
+  readonly bug?: true;
 }
 
 export interface SourceEvent {
@@ -56,6 +58,8 @@ export interface SourceBindingConfig {
   readonly githubRepositories: ReadonlyArray<string>;
   /** Only open issues carrying this label open a request. Unset means no issue opens one. */
   readonly githubOpenLabel: string | undefined;
+  /** Issues carrying this label are bug tickets. Defaults to `bug`; `false` turns it off. */
+  readonly githubBugLabel: string | undefined;
   readonly slackTeamId: string | undefined;
   readonly slackChannels: ReadonlyArray<string>;
 }
@@ -74,6 +78,8 @@ export const parseSourceBindingConfig = (
   slackBotUserIds: stringList(config.slackBotUserIds),
   githubRepositories: stringList(config.githubRepositories),
   githubOpenLabel: optionalString(config.githubOpenLabel),
+  githubBugLabel:
+    config.githubBugLabel === false ? undefined : (optionalString(config.githubBugLabel) ?? "bug"),
   slackTeamId: optionalString(config.slackTeamId),
   slackChannels: stringList(config.slackChannels),
 });
@@ -195,7 +201,14 @@ const normalizeGitHub = (payload: Json, own: SourceBindingConfig): NormalizedDel
         state === "open" &&
         own.githubOpenLabel !== undefined &&
         labels.includes(own.githubOpenLabel),
-      snapshot: { title, body: scrub(rawBody), state },
+      snapshot: {
+        title,
+        body: scrub(rawBody),
+        state,
+        ...(own.githubBugLabel !== undefined && labels.includes(own.githubBugLabel)
+          ? { bug: true as const }
+          : {}),
+      },
     },
   };
 };
