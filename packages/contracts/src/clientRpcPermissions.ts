@@ -73,6 +73,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [FACTORY_INTAKE_WS_METHODS.submitManualPush]: AuthOrchestrationOperateScope,
   [FACTORY_INTAKE_WS_METHODS.triggerPollNow]: AuthOrchestrationOperateScope,
   [FACTORY_INTAKE_WS_METHODS.restartWorkItem]: AuthOrchestrationOperateScope,
+  [FACTORY_INTAKE_WS_METHODS.setWorkItemKind]: AuthOrchestrationOperateScope,
   [FACTORY_WORKFLOW_COMP_WS_METHODS.cancelNode]: AuthOrchestrationOperateScope,
   [FACTORY_AUTHORING_WS_METHODS.saveDraft]: AuthOrchestrationOperateScope,
   [FACTORY_AUTHORING_WS_METHODS.publishDraft]: AuthOrchestrationOperateScope,

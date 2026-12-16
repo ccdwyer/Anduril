@@ -225,8 +225,12 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       AND (w.project_id,${requiredRole}) IN (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))
     END`;
   const rows = yield* sql<
-    Omit<FactoryWorkItemOperation, "workerPaused" | "stepsLeftAfterPr" | "deferral"> & {
+    Omit<
+      FactoryWorkItemOperation,
+      "workerPaused" | "stepsLeftAfterPr" | "deferral" | "kindEditable"
+    > & {
       workerPaused: number | null;
+      kindEditable: number | null;
       stepsLeftAfterPr: "review" | "merged" | null;
       deferred: number | null;
       deferredUntilMs: number | null;
@@ -266,6 +270,9 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
             WHERE pr.project_id=w.project_id AND pr.request_id=w.request_id) IS NULL
             THEN 'run' ELSE 'pull_request' END
         END END AS restartable,
+      CASE WHEN (w.project_id,'owner') IN
+        (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)})) THEN 1 END
+        AS kindEditable,
       CASE WHEN o.status='dispatched' AND s.status='failed' AND (w.project_id,'owner') IN
         (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))
         THEN s.error_message END AS runError,
@@ -436,17 +443,21 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
     // A budget refusal names other turns, and a paused server is not a start failure.
     // Their holds already say what to do.
     Effect.map((ops) =>
-      ops.map(({ workerPaused, stepsLeftAfterPr, deferred, deferredUntilMs, ...withFlags }) => {
-        const shown: typeof withFlags & Pick<FactoryWorkItemOperation, "deferral"> = deferred
-          ? { ...withFlags, deferral: { untilMs: deferredUntilMs } }
-          : withFlags;
-        const op = stepsLeftAfterPr ? { ...shown, stepsLeftAfterPr } : shown;
-        return workerPaused
-          ? { ...op, workerPaused: true as const, startError: null }
-          : op.budgetHold
-            ? { ...op, startError: null }
-            : op;
-      }),
+      ops.map(
+        ({ workerPaused, stepsLeftAfterPr, deferred, deferredUntilMs, kindEditable, ...rest }) => {
+          const withFlags: typeof rest & Pick<FactoryWorkItemOperation, "kindEditable"> =
+            kindEditable ? { ...rest, kindEditable: true } : rest;
+          const shown: typeof withFlags & Pick<FactoryWorkItemOperation, "deferral"> = deferred
+            ? { ...withFlags, deferral: { untilMs: deferredUntilMs } }
+            : withFlags;
+          const op = stepsLeftAfterPr ? { ...shown, stepsLeftAfterPr } : shown;
+          return workerPaused
+            ? { ...op, workerPaused: true as const, startError: null }
+            : op.budgetHold
+              ? { ...op, startError: null }
+              : op;
+        },
+      ),
     ),
     Effect.mapError(storeError),
   );

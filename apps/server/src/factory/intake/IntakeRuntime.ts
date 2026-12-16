@@ -152,6 +152,7 @@ const layerRpcGateway = Layer.effect(
       listCursors: intake.listCursors,
       triggerPollNow: intake.triggerPollNow,
       restartWorkItem: intake.restartWorkItem,
+      setWorkItemKind: intake.setWorkItemKind,
       getCompositionTree: workflows.getCompositionTree,
       cancelNode: workflows.cancelNode,
       listPilotWorkflows: workflows.listPilotWorkflows,

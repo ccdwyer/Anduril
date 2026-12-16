@@ -100,6 +100,7 @@ interface WorkItemRow {
   readonly workflow_run_id: string | null;
   readonly request_id: string | null;
   readonly pm_actor_id?: string | null;
+  readonly ticket_kind?: string | null;
   readonly created_at_ms: number;
   readonly updated_at_ms: number;
 }
@@ -158,6 +159,7 @@ const workItemOfRow = (row: WorkItemRow): FactoryWorkItem => ({
   workflowRunId: row.workflow_run_id === null ? null : FactoryRunId.make(row.workflow_run_id),
   requestId: row.request_id === null ? null : FactoryRequestId.make(row.request_id),
   ...(isActorId(row.pm_actor_id) ? { pmActorId: row.pm_actor_id } : {}),
+  ...(row.ticket_kind === "bug" ? { kind: "bug" as const } : {}),
   createdAtMs: row.created_at_ms,
   updatedAtMs: row.updated_at_ms,
 });
@@ -813,7 +815,8 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
                 work_item_id, project_id, source, incident_key, occurrence_key, trigger_kind,
                 idempotency_key, redacted_summary, source_record_url, payload_digest_sha256,
                 redacted_field_count, vendor_event_id, severity, first_seen_at_ms, last_seen_at_ms,
-                occurrence_count, workflow_run_id, request_id, created_at_ms, updated_at_ms, ${originalActor}
+                occurrence_count, workflow_run_id, request_id, created_at_ms, updated_at_ms, ticket_kind,
+                ${originalActor}
               FROM factory_work_items
               WHERE (
                 project_id = ${item.projectId}
@@ -841,7 +844,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
                     work_item_id, project_id, source, incident_key, occurrence_key, trigger_kind,
                     idempotency_key, redacted_summary, source_record_url, payload_digest_sha256,
                     redacted_field_count, vendor_event_id, severity, first_seen_at_ms, last_seen_at_ms,
-                    occurrence_count, workflow_run_id, request_id, created_at_ms, updated_at_ms
+                    occurrence_count, workflow_run_id, request_id, created_at_ms, updated_at_ms, ticket_kind
                   FROM factory_work_items
                   WHERE project_id = ${item.projectId}
                     AND source = ${item.source}
@@ -856,7 +859,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
                     work_item_id, project_id, source, incident_key, occurrence_key, trigger_kind,
                     idempotency_key, redacted_summary, source_record_url, payload_digest_sha256,
                     redacted_field_count, vendor_event_id, severity, first_seen_at_ms, last_seen_at_ms,
-                    occurrence_count, workflow_run_id, request_id, created_at_ms, updated_at_ms
+                    occurrence_count, workflow_run_id, request_id, created_at_ms, updated_at_ms, ticket_kind
                   FROM factory_work_items
                   WHERE project_id = ${item.projectId}
                     AND source = ${item.source}
@@ -964,6 +967,7 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
               workflowRunId: null,
               requestId: item.requestId ?? null,
               ...(pmActorId ? { pmActorId } : {}),
+              ...(item.kind ? { kind: item.kind } : {}),
               createdAtMs: nowMs,
               updatedAtMs: nowMs,
             };
@@ -1532,7 +1536,8 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
         work_item_id, project_id, source, incident_key, occurrence_key, trigger_kind,
         idempotency_key, redacted_summary, source_record_url, payload_digest_sha256,
         redacted_field_count, vendor_event_id, severity, first_seen_at_ms, last_seen_at_ms,
-        occurrence_count, workflow_run_id, request_id, created_at_ms, updated_at_ms, ${originalActor}
+        occurrence_count, workflow_run_id, request_id, created_at_ms, updated_at_ms, ticket_kind,
+        ${originalActor}
       FROM factory_work_items
       WHERE ${sql.and([
         ...projectFilters(filter),
@@ -1562,7 +1567,8 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
         work_item_id, project_id, source, incident_key, occurrence_key, trigger_kind,
         idempotency_key, redacted_summary, source_record_url, payload_digest_sha256,
         redacted_field_count, vendor_event_id, severity, first_seen_at_ms, last_seen_at_ms,
-        occurrence_count, workflow_run_id, request_id, created_at_ms, updated_at_ms, ${originalActor}
+        occurrence_count, workflow_run_id, request_id, created_at_ms, updated_at_ms, ticket_kind,
+        ${originalActor}
       FROM factory_work_items
       WHERE work_item_id = ${workItemId}
     `.pipe(Effect.mapError(mapStoreError("Get intake work item")));

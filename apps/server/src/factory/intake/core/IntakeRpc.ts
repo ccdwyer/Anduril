@@ -18,6 +18,8 @@ import {
   type FactoryIntakeTriggerPollNowResult,
   type FactoryIntakeRestartWorkItemInput,
   type FactoryIntakeRestartWorkItemResult,
+  type FactoryIntakeSetWorkItemKindInput,
+  type FactoryIntakeSetWorkItemKindResult,
   type FactoryWorkItemOperation,
   type ProjectAccessAction,
   type ProjectId,
@@ -76,6 +78,10 @@ export class IntakeRpc extends Context.Service<
       input: FactoryIntakeRestartWorkItemInput,
       session: C2RpcSession,
     ) => Effect.Effect<FactoryIntakeRestartWorkItemResult, FactoryIntakeError>;
+    readonly setWorkItemKind: (
+      input: FactoryIntakeSetWorkItemKindInput,
+      session: C2RpcSession,
+    ) => Effect.Effect<FactoryIntakeSetWorkItemKindResult, FactoryIntakeError>;
   }
 >()("t3/factory/intake/core/IntakeRpc") {}
 
@@ -717,6 +723,79 @@ const make = Effect.gen(function* () {
       );
   });
 
+  // Owners only: clearing the marker drops the bug-fix proof the build would otherwise need.
+  const setWorkItemKind: IntakeRpc["Service"]["setWorkItemKind"] = Effect.fn(
+    "IntakeRpc.setWorkItemKind",
+  )(function* (input, session) {
+    yield* requireNonMcpSession(session);
+    const principal = yield* resolvePrincipalIfRolesActive(session);
+    if (
+      principal &&
+      !principal.globalOperator &&
+      !principal.rolesByProject[input.projectId]?.includes("owner")
+    ) {
+      return yield* new FactoryIntakeError({
+        reason: "not_permitted",
+        message: "Only a project owner can mark a work item as a bug.",
+      });
+    }
+    const auditLog = Option.orElse(
+      yield* Effect.serviceOption(AuditLogPort),
+      () => constructedAuditLog,
+    );
+    if (Option.isNone(sql) || Option.isNone(auditLog)) {
+      return yield* new FactoryIntakeError({
+        reason: "store",
+        message: "Intake storage or the audit log is unavailable. Nothing was changed.",
+      });
+    }
+    const db = sql.value;
+    return yield* db
+      .withTransaction(
+        Effect.gen(function* () {
+          const [row] = yield* db<{ kind: string | null }>`
+            SELECT ticket_kind AS kind FROM factory_work_items
+            WHERE project_id=${input.projectId} AND work_item_id=${input.workItemId}`;
+          if (!row) {
+            return yield* new FactoryIntakeError({
+              reason: "not_found",
+              message: `Work item "${input.workItemId}" not found.`,
+            });
+          }
+          if (row.kind === input.kind) return { workItemId: input.workItemId, kind: input.kind };
+          const nowMs = yield* Clock.currentTimeMillis;
+          yield* db`
+            UPDATE factory_work_items SET ticket_kind=${input.kind}, updated_at_ms=${nowMs}
+            WHERE project_id=${input.projectId} AND work_item_id=${input.workItemId}`;
+          yield* auditLog.value.append({
+            actorId: principal?.actorId ?? SteeringAuthorId.make(session.subject),
+            projectId: input.projectId,
+            category: "command",
+            entityId: input.workItemId,
+            summary:
+              input.kind === "bug"
+                ? `Marked work item ${input.workItemId} as a bug.`
+                : `Cleared the bug marker on work item ${input.workItemId}.`,
+            payloadSha256: sha256Hex(
+              [input.workItemId, row.kind ?? "", input.kind ?? ""].join("\n"),
+            ),
+            createdAtMs: nowMs,
+          });
+          return { workItemId: input.workItemId, kind: input.kind };
+        }),
+      )
+      .pipe(
+        Effect.mapError((error) =>
+          error._tag === "FactoryIntakeError"
+            ? error
+            : new FactoryIntakeError({
+                reason: "store",
+                message: "Could not change the work item. Nothing was changed.",
+              }),
+        ),
+      );
+  });
+
   return IntakeRpc.of({
     listWorkItems,
     getWorkItem,
@@ -724,6 +803,7 @@ const make = Effect.gen(function* () {
     listCursors,
     triggerPollNow,
     restartWorkItem,
+    setWorkItemKind,
   });
 });
 

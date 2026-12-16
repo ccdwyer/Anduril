@@ -3629,6 +3629,8 @@ const layerFactoryWsRpc = (currentSession: EnvironmentAuth.AuthenticatedSession)
           c2Rpc.triggerPollNow(input, currentSession),
         [FACTORY_INTAKE_WS_METHODS.restartWorkItem]: (input) =>
           c2Rpc.restartWorkItem(input, currentSession),
+        [FACTORY_INTAKE_WS_METHODS.setWorkItemKind]: (input) =>
+          c2Rpc.setWorkItemKind(input, currentSession),
         [FACTORY_WORKFLOW_COMP_WS_METHODS.getCompositionTree]: (input) =>
           c2Rpc.getCompositionTree(input, currentSession),
         [FACTORY_WORKFLOW_COMP_WS_METHODS.cancelNode]: (input) =>

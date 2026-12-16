@@ -70,6 +70,7 @@ const SnapshotJson = Schema.fromJsonString(
     title: Schema.NullOr(Schema.String),
     body: Schema.String,
     state: Schema.Literals(["open", "closed"]),
+    bug: Schema.optionalKey(Schema.Literal(true)),
   }),
 );
 const encodeSnapshot = Schema.encodeEffect(SnapshotJson);

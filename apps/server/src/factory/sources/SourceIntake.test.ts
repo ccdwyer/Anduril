@@ -30,6 +30,7 @@ const BINDING = {
   slackBotUserIds: ["U0FACTORY"],
   githubRepositories: ["acme/storefront"],
   githubOpenLabel: "factory",
+  githubBugLabel: "bug",
   slackTeamId: "T0ACME",
   slackChannels: ["C0STORE"],
 };

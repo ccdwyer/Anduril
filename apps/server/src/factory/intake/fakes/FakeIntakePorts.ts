@@ -1252,6 +1252,14 @@ export const makeFakeC2RpcGateway = (options: {
         }),
       ),
 
+    setWorkItemKind: () =>
+      Effect.fail(
+        new FactoryIntakeError({
+          reason: "unimplemented",
+          message: "The fake gateway does not change work item kinds.",
+        }),
+      ),
+
     triggerPollNow: Effect.fn("FakeC2RpcGateway.triggerPollNow")(function* (input) {
       const adapterOpt = yield* options.registry
         .getAdapter(input.pluginName)

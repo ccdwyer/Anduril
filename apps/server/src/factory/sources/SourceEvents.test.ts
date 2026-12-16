@@ -19,6 +19,7 @@ const binding: SourceBindingConfig = {
   slackBotUserIds: ["U0FACTORY"],
   githubRepositories: ["acme/storefront"],
   githubOpenLabel: "factory",
+  githubBugLabel: "bug",
   slackTeamId: "T0ACME",
   slackChannels: ["C0STORE"],
 };
@@ -313,6 +314,47 @@ describe("normalizeSourceDelivery", () => {
     expect(body).toContain("for access");
   });
 
+  it("marks an issue carrying the bug label as a bug, and only an issue event", () => {
+    const bug = (payload: unknown, config = binding) => {
+      const result = normalizeSourceDelivery("github_issues", bytes(payload), config);
+      return result._tag === "Event" ? result.event.snapshot.bug : result._tag;
+    };
+    expect(bug(githubIssueEvent({ labels: ["factory", "bug"] }))).toBe(true);
+    expect(bug(githubIssueEvent())).toBeUndefined();
+    expect(
+      bug(githubIssueEvent({ labels: ["factory", "defect"] }), {
+        ...binding,
+        githubBugLabel: "defect",
+      }),
+    ).toBe(true);
+    expect(
+      bug(githubIssueEvent({ labels: ["factory", "bug"] }), {
+        ...binding,
+        githubBugLabel: undefined,
+      }),
+    ).toBeUndefined();
+    expect(
+      bug(
+        githubIssueEvent({
+          action: "unlabeled",
+          labels: ["factory"],
+          updatedAt: "2026-12-12T09:30:00Z",
+        }),
+      ),
+    ).toBeUndefined();
+    const commentOnBug = {
+      ...githubIssueCommentEvent(),
+      issue: githubIssueEvent({ labels: ["factory", "bug"] }).issue,
+    };
+    expect(bug(commentOnBug)).toBeUndefined();
+  });
+
+  it("reads the bug label from the binding config, defaulting to bug, with false turning it off", () => {
+    expect(parseSourceBindingConfig({}).githubBugLabel).toBe("bug");
+    expect(parseSourceBindingConfig({ githubBugLabel: " defect " }).githubBugLabel).toBe("defect");
+    expect(parseSourceBindingConfig({ githubBugLabel: false }).githubBugLabel).toBeUndefined();
+  });
+
   it("reads the binding config, ignoring anything that is not a list of strings", () => {
     expect(
       parseSourceBindingConfig({
@@ -326,6 +368,7 @@ describe("normalizeSourceDelivery", () => {
       slackBotUserIds: [],
       githubRepositories: ["acme/storefront"],
       githubOpenLabel: "factory",
+      githubBugLabel: "bug",
       slackTeamId: undefined,
       slackChannels: [],
     });
