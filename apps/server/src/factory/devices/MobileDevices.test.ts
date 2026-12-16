@@ -403,6 +403,10 @@ it("downloads only a clean appium-ios clone, whatever the caller's PATH and git 
     machine.setFlags({ dirty: true });
     const dirty = await Devices.buildWda(machine.context, {}).catch((error: Error) => error);
     assert.include((dirty as Error).message, "files that differ from the download");
+    // An agent's own commit on top of the download.
+    machine.setFlags({ head: "fedcba9876543210fedcba9876543210fedcba98" });
+    const committed = await Devices.buildWda(machine.context, {}).catch((error: Error) => error);
+    assert.include((committed as Error).message, "it is at commit fedcba98");
     machine.setFlags({});
     NodeFS.writeFileSync(NodePath.join(source, ".fake-origin"), `${machine.root}/agent-wda`);
     const moved = await Devices.buildWda(machine.context, {}).catch((error: Error) => error);

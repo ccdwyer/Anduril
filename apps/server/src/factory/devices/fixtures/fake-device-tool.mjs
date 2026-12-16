@@ -127,7 +127,7 @@ switch (tool) {
     } else if (rest[0] === "status") {
       out(flags.dirty ? " M packages/webdriveragent/WebDriverAgentLib/FBServer.m" : "");
     } else if (rest.join(" ") === "rev-parse HEAD") {
-      out("0123456789abcdef0123456789abcdef01234567");
+      out(flags.head ?? "0123456789abcdef0123456789abcdef01234567");
     } else fail(`unknown git ${args.join(" ")}`);
     break;
   }

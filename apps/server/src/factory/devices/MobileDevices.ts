@@ -279,11 +279,19 @@ const Registry = Schema.Struct({
   version: Schema.Literal(1),
   devices: Schema.Array(Schema.Union([IosDevice, AndroidDevice])),
   wda: Schema.NullOr(WdaBuild),
+  /** The commit Anduril's appium-ios clone was at when it was downloaded. */
+  wdaCloneCommit: Schema.NullOr(Schema.String),
   wdaProcesses: Schema.Array(WdaProcess),
 });
 export type Registry = typeof Registry.Type;
 
-const EMPTY: Registry = { version: 1, devices: [], wda: null, wdaProcesses: [] };
+const EMPTY: Registry = {
+  version: 1,
+  devices: [],
+  wda: null,
+  wdaCloneCommit: null,
+  wdaProcesses: [],
+};
 const decodeRegistry = Schema.decodeUnknownSync(Schema.fromJsonString(Registry));
 
 /** Where Anduril keeps its device registry, audit log, logs and WebDriverAgent build. */
@@ -1434,13 +1442,28 @@ const git = (host: DeviceHost, args: ReadonlyArray<string>, options: ExecOptions
     { timeoutMs: 30_000, ...options },
   );
 
-/** Why Anduril's clone is not a clean copy of appium-ios, or null when it is. */
-const cloneProblem = async (host: DeviceHost, clone: string) => {
+const headCommit = async (host: DeviceHost, folder: string) => {
+  const head = await git(host, ["-C", folder, "rev-parse", "HEAD"]);
+  return head.code === 0 ? head.stdout.trim() : null;
+};
+
+/** Why Anduril's clone is not the copy of appium-ios it downloaded, or null when it is. */
+const cloneProblem = async (host: DeviceHost, clone: string, downloaded: string | null) => {
+  const head = await headCommit(host, clone);
+  if (downloaded === null) return "Anduril has no record of downloading it";
+  if (head !== downloaded) return `it is at commit ${head ?? "unknown"}, not ${downloaded}`;
   const origin = await git(host, ["-C", clone, "remote", "get-url", "origin"]);
   const url = origin.stdout.trim();
   if (origin.code !== 0 || url !== WDA_REPOSITORY)
     return `its origin is ${url || "missing"}, not ${WDA_REPOSITORY}`;
-  const status = await git(host, ["-C", clone, "status", "--porcelain", "--untracked-files=all"]);
+  const status = await git(host, [
+    "-C",
+    clone,
+    "status",
+    "--porcelain",
+    "--ignored",
+    "--untracked-files=all",
+  ]);
   if (status.code !== 0) return `git status failed: ${tail(status.stderr)}`;
   if (status.stdout.trim() !== "") return "it has files that differ from the download";
   return null;
@@ -1494,10 +1517,15 @@ const buildWdaNow = async (
       });
     }
     NodeFS.renameSync(partial, source);
-    audit(host, paths, context.actor, "download_wda", { repository: WDA_REPOSITORY });
+    const downloaded = await headCommit(host, source);
+    updateRegistry(paths, (registry) => ({ ...registry, wdaCloneCommit: downloaded }));
+    audit(host, paths, context.actor, "download_wda", {
+      repository: WDA_REPOSITORY,
+      commit: downloaded,
+    });
   }
   if (!options.source) {
-    const problem = await cloneProblem(host, source);
+    const problem = await cloneProblem(host, source, readRegistry(paths).wdaCloneCommit);
     if (problem)
       throw new DeviceError({
         message: `Anduril's clone in ${source} was changed: ${problem}. Nothing was built. Delete that folder and run \`${context.cli} factory devices wda build\` again to download a fresh copy.`,
@@ -1514,8 +1542,7 @@ const buildWdaNow = async (
     });
   source = folder;
   const version = readVersion(folder) ?? "unknown";
-  const head = await git(host, ["-C", folder, "rev-parse", "HEAD"]);
-  const commit = head.code === 0 ? head.stdout.trim() : null;
+  const commit = await headCommit(host, folder);
   const xcodeVersion = await host.exec("xcodebuild", ["-version"], { timeoutMs: 30_000 });
   if (xcodeVersion.code !== 0)
     throw new DeviceError({ message: "xcodebuild did not run; install Xcode first." });
