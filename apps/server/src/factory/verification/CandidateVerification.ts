@@ -28,6 +28,7 @@ import { isCurrentCandidate } from "./CandidateRerun.ts";
 import { mobileCoverage } from "../evidence/mobileCoverage.ts";
 import { raiseOperatorAlertLogged } from "../notifications/OperatorAlerts.ts";
 import { bugfixProofOutcome, proveCandidateBugfix } from "./BugfixProof.ts";
+import { recordTerminalRunOutcome } from "../org/budgets/RunOutcomeRecorder.ts";
 
 const BUILD_FAILURE_CAUSES = new Set<string>([
   "restore_failed",
@@ -169,6 +170,9 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
           requestId: candidate.requestId,
           runId: candidate.runId,
         });
+      // A run that ended before its verifiers did records its outcome once their verdicts are in.
+      if (row !== undefined && row.status !== "pending" && candidate)
+        yield* recordTerminalRunOutcome(sql, candidate.runId);
       return row?.status ?? "superseded";
     });
     if (!candidate || job.intent_revision === null)

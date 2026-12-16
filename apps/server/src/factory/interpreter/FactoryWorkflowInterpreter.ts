@@ -33,6 +33,7 @@ import {
 } from "./WorkflowInterpreterPort.ts";
 import { WorkflowValidatorPort } from "../authoring/validator/WorkflowValidatorPort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
+import { recordTerminalRunOutcome } from "../org/budgets/RunOutcomeRecorder.ts";
 import * as ControlFlowExecutor from "./ControlFlowExecutor.ts";
 import * as StepGovernance from "./StepGovernance.ts";
 
@@ -453,6 +454,7 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
     });
 
     const updatedAtMs = yield* progress.finish(execResult);
+    if (isTerminalStatus(execResult.status)) yield* recordTerminalRunOutcome(sql, runId);
 
     const pin: InterpretedRunPin = {
       runId,
@@ -493,6 +495,8 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
 
     const record = rowToRecord(row);
     if (isTerminalStatus(record.status) || (retry !== undefined && record.status !== "running")) {
+      // A resume of an ended run retries a write that failed earlier; a recorded run is left alone.
+      if (isTerminalStatus(record.status)) yield* recordTerminalRunOutcome(sql, runId);
       return record;
     }
 
@@ -572,6 +576,7 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
     });
 
     const updatedAtMs = yield* progress.finish(execResult);
+    if (isTerminalStatus(execResult.status)) yield* recordTerminalRunOutcome(sql, runId);
 
     return {
       ...record,

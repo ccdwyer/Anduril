@@ -42,6 +42,7 @@ import { LOCAL_COORDINATOR_PAUSED } from "../execution/LocalCoordinatorWorker.ts
 import { resolveServerProjectWorkspaceBinding } from "../execution/ProjectWorkspaceBinding.ts";
 
 import { restartWorkspaceBinding } from "../execution/WorktreeSessionCoordinator.ts";
+import { recordTerminalRunOutcome } from "../org/budgets/RunOutcomeRecorder.ts";
 
 import {
   checkoutUnavailable,
@@ -1450,6 +1451,7 @@ export const makeInProcessWorkflowStarterLayer = (
         const activeFiber = activeChildFibers.get(runId);
         let found = existing !== undefined || activeFiber !== undefined;
 
+        const cancelledRunIds: Array<string> = [];
         if ((yield* hasDurableTable()) && Option.isSome(sqlOpt)) {
           const sql = sqlOpt.value;
           const saved = yield* sql
@@ -1475,13 +1477,15 @@ export const makeInProcessWorkflowStarterLayer = (
                   (yield* sql`SELECT 1 FROM sqlite_schema
                   WHERE type='table' AND name='factory_interpreter_runs'`).length > 0
                 ) {
-                  yield* sql`UPDATE factory_interpreter_runs
+                  const child = yield* sql<{ run_id: string }>`UPDATE factory_interpreter_runs
                     SET status='cancelled', failure_reason=${reason}, updated_at_ms=${endedAtMs}
                     WHERE run_id=COALESCE(json_extract(${changed.output_json}, '$.interpretedRunId'),${`interp-run-${runId}`})
                       AND project_id=${changed.project_id} AND workflow_id=${changed.workflow_name}
                       AND version=${changed.version} AND status IN ('running','waiting_approval')
                       AND idempotency_key IN (${changed.idempotency_key},
-                        'proj-idem'||char(31)||${changed.project_id}||char(31)||${changed.idempotency_key})`;
+                        'proj-idem'||char(31)||${changed.project_id}||char(31)||${changed.idempotency_key})
+                    RETURNING run_id`;
+                  cancelledRunIds.push(...child.map((row) => row.run_id));
                 }
                 if (Option.isSome(executionLedgerOpt) && changed.project_id !== null) {
                   yield* sql`
@@ -1496,10 +1500,12 @@ export const makeInProcessWorkflowStarterLayer = (
                 WHERE outer_run_id=${runId} AND project_id=${changed.project_id}
               `;
                   if (binding?.interpreted_run_id) {
-                    yield* sql`UPDATE factory_interpreter_runs
+                    const bound = yield* sql<{ run_id: string }>`UPDATE factory_interpreter_runs
                   SET status='cancelled', failure_reason=${reason}, updated_at_ms=${endedAtMs}
                   WHERE run_id=${binding.interpreted_run_id} AND project_id=${changed.project_id}
-                    AND status IN ('running','waiting_approval')`;
+                    AND status IN ('running','waiting_approval')
+                  RETURNING run_id`;
+                    cancelledRunIds.push(...bound.map((row) => row.run_id));
                     // A settled run's approval must not wake it again.
                     yield* sql`UPDATE factory_approval_wakeups
                   SET status='cancelled', completed_at_ms=${endedAtMs}, last_error=${reason}
@@ -1536,6 +1542,10 @@ export const makeInProcessWorkflowStarterLayer = (
           });
         }
         if (activeFiber !== undefined) yield* Fiber.interrupt(activeFiber).pipe(Effect.ignore);
+        if (Option.isSome(sqlOpt))
+          yield* Effect.forEach(cancelledRunIds, (id) =>
+            recordTerminalRunOutcome(sqlOpt.value, id),
+          );
 
         if (!found) {
           return yield* new WorkflowStarterError({
