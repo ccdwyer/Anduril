@@ -20,7 +20,7 @@ import * as McpToolAccess from "../../../mcp/McpToolAccess.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { BuilderLessons } from "./LessonService.ts";
 
-export const FactoryLessonsAction = Schema.Literals(["list", "approve", "reject", "withdraw"]);
+const FactoryLessonsAction = Schema.Literals(["list", "approve", "reject", "withdraw"]);
 
 const FactoryLessonsTool = Tool.make("factory_lessons", {
   failure: OrchestratorMcpFailure,

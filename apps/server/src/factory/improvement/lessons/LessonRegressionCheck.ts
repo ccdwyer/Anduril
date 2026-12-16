@@ -10,7 +10,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { BuilderLessons, type StoredLesson } from "./LessonService.ts";
 
-export const DEFAULT_REGRESSION_CHECK_HOURS = 6;
+const DEFAULT_REGRESSION_CHECK_HOURS = 6;
 
 const readSetting = (name: string) =>
   Config.option(Config.String(name)).pipe(
