@@ -18,13 +18,16 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
 import { readBuilderRepoInstructions } from "../builder/BuilderIsolation.ts";
+import { StepFailed, type StepHandlerResult } from "../interpreter/ControlFlowExecutor.ts";
 import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
 import { DecisionMemoryStore, layer as memoryStoreLayer } from "../memory/DecisionMemoryStore.ts";
 import { DecisionRetrievalPort } from "../memory/DecisionRetrievalPort.ts";
@@ -37,6 +40,7 @@ import { runOrgPolicyMigrations } from "../org/policies/OrgPolicyMigrations.ts";
 import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
 import * as ProviderMeteredDispatcher from "./ProviderMeteredDispatcher.ts";
 import { runExecutionLedgerMigrations } from "./testkit/LedgerMigrations.ts";
+import { countRepairRounds, recordRepairFindings, repairLimitRefusal } from "./RepairRounds.ts";
 import { runGit } from "./WorktreeSessionCoordinator.ts";
 import {
   DECISION_SECTION_MAX_CHARS,
@@ -366,4 +370,173 @@ describe("repository instructions in builder prompts", () => {
       }),
     ),
   );
+});
+
+describe("repair round limit", () => {
+  const PROJECT = ProjectId.make("project-repair");
+  const RUN = "run-repair";
+
+  const withRepairHook = <A, E>(
+    body: (harness: {
+      readonly sql: SqlClient.SqlClient;
+      readonly finding: (head: string, revision?: number) => Effect.Effect<void, SqlError.SqlError>;
+      readonly failedVerification: (head: string) => Effect.Effect<void, SqlError.SqlError>;
+      readonly step: (
+        role?: "builder" | "reviewer",
+      ) => Effect.Effect<{ readonly message: string }, StepHandlerResult>;
+    }) => Effect.Effect<
+      A,
+      E,
+      SqlClient.SqlClient | ProviderMeteredDispatcher.ProviderMeteredDispatcher
+    >,
+    options: { readonly maxRepairRounds?: number; readonly env?: Record<string, string> } = {},
+  ) => {
+    const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+    const shared = Layer.mergeAll(
+      ExecutionLedgerStore.layer,
+      BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
+    ).pipe(Layer.provideMerge(sqlite));
+    const transport = Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
+      dispatchTurn: () => Effect.die("No turn may start in these tests."),
+    });
+    return Effect.gen(function* () {
+      yield* runExecutionLedgerMigrations();
+      yield* runOrgPolicyMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO factory_execution_correlations
+        (correlation_id, project_id, request_id, interpreted_run_id, intent_revision, created_at_ms, updated_at_ms)
+        VALUES ('corr-repair', ${PROJECT}, 'req-repair', ${RUN}, 1, 0, 0)`;
+      const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
+      const hook = dispatcher.makeInterpreterStepHook({
+        defaultProviderFamily: "claude",
+        defaultModel: "claude-opus-5-5",
+        resolveWorkspacePath: () => Effect.succeed(null),
+      });
+      let candidates = 0;
+      return yield* body({
+        sql,
+        finding: (head, revision = 1) =>
+          recordRepairFindings(sql, {
+            correlationId: "corr-repair",
+            intentRevision: revision,
+            headSha: head,
+            source: "changes_requested",
+            nowMs: 0,
+          }),
+        failedVerification: (head) =>
+          Effect.gen(function* () {
+            const id = `cand-${++candidates}`;
+            yield* sql`INSERT INTO factory_candidate_manifests
+              (candidate_id, correlation_id, project_id, request_id, run_id, step_id, attempt_id,
+               worker_id, lease_id, lease_fence, base_sha, head_sha, branch_name, workspace_path,
+               build_id, build_digest, changed_paths_json, status, created_at_ms)
+              VALUES (${id}, 'corr-repair', ${PROJECT}, 'req-repair', ${RUN}, 'build', 'a', 'w', 'l',
+               0, 'base', ${head}, 'factory/b', '/ws', 'build', 'digest', '[]', 'committed', 0)`;
+            yield* sql`UPDATE factory_candidate_jobs SET status = 'failed' WHERE candidate_id = ${id}`;
+          }),
+        step: (role) =>
+          Effect.flip(
+            hook({
+              runId: RUN as never,
+              definition: { workflowId: "wf" as never, projectId: PROJECT } as never,
+              node: {
+                nodeId: `step-${role ?? "untyped"}` as never,
+                kind: "step",
+                label: "Step",
+                ...(role === undefined ? {} : { role }),
+                extensions: {},
+              } as never,
+              pinnedTemplateVersion: null,
+              input: {},
+              outputs: {},
+            }),
+          ),
+      });
+    }).pipe(
+      Effect.provide(
+        ProviderMeteredDispatcher.layerWith(
+          options.maxRepairRounds === undefined ? {} : { maxRepairRounds: options.maxRepairRounds },
+        ).pipe(Layer.provideMerge(Layer.mergeAll(shared, transport))),
+      ),
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown(options.env ?? {}),
+      ),
+    );
+  };
+
+  it.effect("stops builder turns after three rounds of findings and says why", () =>
+    withRepairHook(({ finding, failedVerification, step }) =>
+      Effect.gen(function* () {
+        yield* finding("head-1");
+        // A head reported twice, by review and by the verifier, is one round.
+        yield* finding("head-1");
+        yield* failedVerification("head-1");
+        yield* failedVerification("head-2");
+        const before = yield* step("builder");
+        assert.notInstanceOf(before, StepFailed);
+        yield* finding("head-3");
+        const stopped = yield* step("builder");
+        assert.instanceOf(stopped, StepFailed);
+        assert.strictEqual(stopped.message, repairLimitRefusal(3));
+        // An untyped step can build too; a reviewer is not a patch.
+        assert.strictEqual((yield* step()).message, repairLimitRefusal(3));
+        assert.notInstanceOf(yield* step("reviewer"), StepFailed);
+      }),
+    ),
+  );
+
+  it.effect("starts a new count when the request is revised", () =>
+    withRepairHook(({ sql, finding, step }) =>
+      Effect.gen(function* () {
+        for (const head of ["head-1", "head-2", "head-3"]) yield* finding(head);
+        assert.instanceOf(yield* step("builder"), StepFailed);
+        yield* sql`UPDATE factory_execution_correlations SET intent_revision = 2`;
+        assert.strictEqual(yield* countRepairRounds(sql, "corr-repair", 2), 0);
+        assert.notInstanceOf(yield* step("builder"), StepFailed);
+      }),
+    ),
+  );
+
+  it.effect("reads the limit from the server setting, and from the layer option first", () =>
+    Effect.gen(function* () {
+      yield* withRepairHook(
+        ({ finding, step }) =>
+          Effect.gen(function* () {
+            yield* finding("head-1");
+            assert.notInstanceOf(yield* step("builder"), StepFailed);
+            yield* finding("head-2");
+            assert.strictEqual((yield* step("builder")).message, repairLimitRefusal(2));
+          }),
+        { env: { T3CODE_FACTORY_MAX_REPAIR_ROUNDS: "2" } },
+      );
+      yield* withRepairHook(
+        ({ finding, step }) =>
+          Effect.gen(function* () {
+            for (const head of ["head-1", "head-2", "head-3"]) yield* finding(head);
+            assert.notInstanceOf(yield* step("builder"), StepFailed);
+          }),
+        { maxRepairRounds: 4, env: { T3CODE_FACTORY_MAX_REPAIR_ROUNDS: "2" } },
+      );
+      // A value below one is a mistake: the default applies.
+      yield* withRepairHook(
+        ({ finding, step }) =>
+          Effect.gen(function* () {
+            for (const head of ["head-1", "head-2"]) yield* finding(head);
+            assert.notInstanceOf(yield* step("builder"), StepFailed);
+          }),
+        { env: { T3CODE_FACTORY_MAX_REPAIR_ROUNDS: "0" } },
+      );
+    }),
+  );
+
+  it("tells the builder its round, and asks for a rethink on the last one", () => {
+    assert.isUndefined(renderBuilderReference({ repair: { round: 0, limit: 3 } }));
+    const first = renderBuilderReference({ repair: { round: 1, limit: 3 } })!;
+    assert.include(first, "## Repair round");
+    assert.include(first, "drew review or verifier findings 1 time.");
+    assert.notInclude(first, "last round");
+    const last = renderBuilderReference({ repair: { round: 2, limit: 3 } })!;
+    assert.include(last, "This is the last round. Do not patch the latest findings one more time.");
+  });
 });

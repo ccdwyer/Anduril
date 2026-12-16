@@ -564,6 +564,21 @@ const migration0027VerifyHeadRuns = Effect.gen(function* () {
   `;
 });
 
+const migration0028RepairFindings = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Each PR head that drew review or CI findings, per request revision, for the repair limit.
+  yield* sql`
+    CREATE TABLE factory_repair_findings (
+      correlation_id TEXT NOT NULL CHECK (length(trim(correlation_id)) > 0),
+      intent_revision INTEGER NOT NULL,
+      head_sha TEXT NOT NULL CHECK (length(trim(head_sha)) > 0),
+      source TEXT NOT NULL CHECK (source IN ('changes_requested', 'ci_failed')),
+      recorded_at_ms INTEGER NOT NULL,
+      PRIMARY KEY (correlation_id, intent_revision, head_sha)
+    ) WITHOUT ROWID
+  `;
+});
+
 const FACTORY_EXECUTION_MIGRATIONS = {
   "1_ExecutionCorrelations": migration0001ExecutionCorrelations,
   "2_CandidateManifests": migration0002CandidateManifests,
@@ -592,6 +607,7 @@ const FACTORY_EXECUTION_MIGRATIONS = {
   "25_CandidateJobHistoryPresets": migration0025CandidateJobHistoryPresets,
   "26_ApprovalWakeupCancelled": migration0026ApprovalWakeupCancelled,
   "27_VerifyHeadRuns": migration0027VerifyHeadRuns,
+  "28_RepairFindings": migration0028RepairFindings,
 };
 
 const loader = Migrator.fromRecord(FACTORY_EXECUTION_MIGRATIONS);
