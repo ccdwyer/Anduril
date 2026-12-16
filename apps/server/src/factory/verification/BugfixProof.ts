@@ -50,25 +50,54 @@ export class BugfixProofError extends Schema.TaggedError<BugfixProofError>()("Bu
 
 const storeError = (message: string) => () => new BugfixProofError({ message });
 
-/** A request is a bug ticket when a person marked its work item as one, or an error tracker opened it. */
+const decodePresetFields = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      tests: Schema.optional(PresetTestCommand),
+      errorTrackerBugs: Schema.optional(Schema.Boolean),
+    }),
+  ),
+);
+
+/** The bug-proof fields of the project's enabled verifier presets. */
+const enabledPresetFields = Effect.fn("BugfixProof.enabledPresetFields")(function* (
+  projectId: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [installed] = yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table'
+      AND name = 'factory_plugin_project_bindings'`;
+  if (!installed) return [];
+  const bindings = yield* sql<{ configJson: string }>`
+      SELECT b.config_json AS configJson
+      FROM factory_plugin_project_bindings b JOIN factory_plugins p ON p.name = b.plugin_name
+      WHERE b.project_id = ${projectId} AND p.kind = 'verifier'
+        AND b.enabled = 1 AND b.requires_review = 0`;
+  return bindings.flatMap(({ configJson }) => Option.toArray(decodePresetFields(configJson)));
+});
+
+/**
+ * A request is a bug ticket when a person marked its work item as one, or an error tracker opened
+ * it, unless one of the project's presets sets `errorTrackerBugs: false`.
+ */
 const isBugRequest = Effect.fn("BugfixProof.isBugRequest")(
   function* (projectId: string, requestId: string) {
     const sql = yield* SqlClient.SqlClient;
     const [installed] = yield* sql`SELECT 1 FROM pragma_table_info('factory_work_items')
       WHERE name = 'ticket_kind'`;
     if (!installed) return false;
-    const [row] = yield* sql`SELECT 1 FROM factory_work_items
+    const rows = yield* sql<{ marked: number }>`SELECT ticket_kind = 'bug' AS marked
+      FROM factory_work_items
       WHERE project_id = ${projectId} AND request_id = ${requestId}
-        AND (ticket_kind = 'bug' OR source IN ${sql.in(BUG_SOURCES)}) LIMIT 1`;
-    return row !== undefined;
+        AND (ticket_kind = 'bug' OR source IN ${sql.in(BUG_SOURCES)})`;
+    if (rows.some((row) => Number(row.marked) === 1)) return true;
+    if (rows.length === 0) return false;
+    const presets = yield* enabledPresetFields(projectId);
+    return !presets.some((preset) => preset.errorTrackerBugs === false);
   },
   Effect.mapError(storeError("Could not read whether the request is a bug ticket.")),
 );
 
 const encodeTestCommand = Schema.encodeEffect(Schema.fromJsonString(PresetTestCommand));
-const decodeTests = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ tests: Schema.optional(PresetTestCommand) })),
-);
 
 export type ProjectTestCommand =
   | { readonly kind: "found"; readonly tests: PresetTestCommand }
@@ -77,20 +106,9 @@ export type ProjectTestCommand =
 /** The tests command of the project's enabled verifier presets; they must agree if several set one. */
 export const readProjectTestCommand = Effect.fn("BugfixProof.readProjectTestCommand")(
   function* (projectId: string) {
-    const sql = yield* SqlClient.SqlClient;
-    const [installed] = yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table'
-      AND name = 'factory_plugin_project_bindings'`;
-    if (!installed) return { kind: "unproven", reason: "no_test_command" } as ProjectTestCommand;
-    const bindings = yield* sql<{ configJson: string }>`
-      SELECT b.config_json AS configJson
-      FROM factory_plugin_project_bindings b JOIN factory_plugins p ON p.name = b.plugin_name
-      WHERE b.project_id = ${projectId} AND p.kind = 'verifier'
-        AND b.enabled = 1 AND b.requires_review = 0`;
     const found = new Map<string, PresetTestCommand>();
-    for (const { configJson } of bindings) {
-      const tests = Option.getOrUndefined(decodeTests(configJson))?.tests;
+    for (const { tests } of yield* enabledPresetFields(projectId))
       if (tests) found.set(yield* encodeTestCommand(tests), tests);
-    }
     const [only, ...others] = found.values();
     if (!only) return { kind: "unproven", reason: "no_test_command" } as ProjectTestCommand;
     if (others.length > 0)

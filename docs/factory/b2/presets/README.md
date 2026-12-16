@@ -31,6 +31,7 @@ Milestone B2 verifiers are strictly **config-only**: onboarding a new web or Exp
   - `command` (string[], required): An argv, run without a shell. `{files}` expands to the test files and `{report}` to the path of the JUnit XML report the command must write, for example `["npx", "vitest", "run", "--reporter=junit", "--outputFile={report}", "{files}"]`.
   - `setupCommand` (string[], optional): Run first in each fresh checkout, for example `["pnpm", "install", "--frozen-lockfile"]`.
   - `timeoutMs` (positive integer, optional): Each command's time limit (defaults to 10 minutes).
+- `errorTrackerBugs` (boolean, optional): Whether Sentry and Bugsnag items count as bug tickets (defaults to `true`). See [Bug-fix proof](#bug-fix-proof).
 
 ### Mobile Build Fields
 
@@ -112,7 +113,7 @@ Like the iOS simulator, the emulator must be kept for verification only. In part
 
 ## Bug-fix proof
 
-A request is a bug ticket when its work item was pushed with `kind: "bug"` or came from an error tracker (Sentry or Bugsnag). Its candidate verifies only when the fix is proven: the tests the change adds or edits, with their test-only support files (under `__tests__`, `__fixtures__`, `fixtures`, `test`, `tests` and similar folders), run on a clean checkout of the base commit and fail an assertion there, then run on a clean checkout of the head commit and pass. Only assertion failures count on the base; a file that does not load, a thrown error and a test with no assertions do not.
+A request is a bug ticket when its work item was pushed with `kind: "bug"` or came from an error tracker (Sentry or Bugsnag). To stop error-tracker items counting as bugs in a project, set `errorTrackerBugs: false` in any of its enabled verifier presets; a work item pushed with `kind: "bug"` still counts. Its candidate verifies only when the fix is proven: the tests the change adds or edits, with their test-only support files (under `__tests__`, `__fixtures__`, `fixtures`, `test`, `tests` and similar folders), run on a clean checkout of the base commit and fail an assertion there, then run on a clean checkout of the head commit and pass. Only assertion failures count on the base; a file that does not load, a thrown error and a test with no assertions do not.
 
 - **Disproven**: a case that failed on the base does not pass on the head. The candidate fails.
 - **Unproven**: the change edits dependency or lockfiles, adds or edits no tests, nothing failed on the base, a run wrote no report, or no preset (or more than one, differing) sets `tests`. The candidate is blocked for a person.

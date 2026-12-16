@@ -137,6 +137,8 @@ export const WebVerifierPresetConfig = Schema.Struct({
   platform: Schema.Literal("web"),
   description: Schema.optional(Schema.String),
   tests: Schema.optional(PresetTestCommand),
+  /** Whether Sentry and Bugsnag items count as bug tickets (default true). */
+  errorTrackerBugs: Schema.optional(Schema.Boolean),
   buildCommand: TrimmedNonEmptyString,
   previewCommand: TrimmedNonEmptyString,
   targetUrl: TrimmedNonEmptyString,
@@ -233,6 +235,8 @@ export const IosVerifierPresetConfig = Schema.Struct({
   platform: Schema.Literal("ios"),
   description: Schema.optional(Schema.String),
   tests: Schema.optional(PresetTestCommand),
+  /** Whether Sentry and Bugsnag items count as bug tickets (default true). */
+  errorTrackerBugs: Schema.optional(Schema.Boolean),
   ...mobileBuildFields,
   bundleId: TrimmedNonEmptyString,
   appLinkSchemes: Schema.Array(TrimmedNonEmptyString),
@@ -266,6 +270,8 @@ export const AndroidVerifierPresetConfig = Schema.Struct({
   platform: Schema.Literal("android"),
   description: Schema.optional(Schema.String),
   tests: Schema.optional(PresetTestCommand),
+  /** Whether Sentry and Bugsnag items count as bug tickets (default true). */
+  errorTrackerBugs: Schema.optional(Schema.Boolean),
   ...mobileBuildFields,
   packageName: TrimmedNonEmptyString,
   appLinkSchemes: Schema.Array(TrimmedNonEmptyString),
