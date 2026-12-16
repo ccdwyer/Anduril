@@ -43,7 +43,7 @@ The Board, Team, Designer, Needs you, and run inspector are the web surfaces for
 
 ## Architecture
 
-Clients share `@t3tools/client-runtime` and the wire contracts in `@t3tools/contracts`. They connect to one `anduril` server over HTTP and WebSocket. The server runs provider CLIs as the OS user it is started as. Factory services are Effect layers in that same process, gated by `T3CODE_FACTORY`. SQLite (`statev2.sqlite`) is the default store for membership, interpreter checkpoints, leases, and the accounting ledger. PostgreSQL, NATS, Redis, and an object store are optional and do not replace the coordinator.
+Clients share `@t3tools/client-runtime` and the wire contracts in `@t3tools/contracts`. They connect to one `anduril` server over HTTP and WebSocket. The server runs provider CLIs as the OS user it is started as. Factory services are Effect layers in that same process, gated by `ANDURIL_FACTORY`. SQLite (`statev2.sqlite`) is the default store for membership, interpreter checkpoints, leases, and the accounting ledger. PostgreSQL, NATS, Redis, and an object store are optional and do not replace the coordinator.
 
 ```mermaid
 flowchart TB
@@ -59,7 +59,7 @@ flowchart TB
 
   subgraph server [apps/server]
     orch["Orchestrator and provider sessions"]
-    factory["Factory services when T3CODE_FACTORY=1"]
+    factory["Factory services when ANDURIL_FACTORY=1"]
   end
 
   subgraph plane [Factory on the coordinator]
