@@ -57,8 +57,24 @@ const migration0001Lessons = Effect.gen(function* () {
   `;
 });
 
+// Which runs were shown which lesson, so a returning failure is judged only on runs that saw it.
+const migration0002LessonDeliveries = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE factory_lesson_deliveries (
+      lesson_id TEXT NOT NULL CHECK (length(trim(lesson_id)) > 0),
+      run_id TEXT NOT NULL CHECK (length(trim(run_id)) > 0),
+      project_id TEXT NOT NULL CHECK (length(trim(project_id)) > 0),
+      request_id TEXT NOT NULL CHECK (length(trim(request_id)) > 0),
+      delivered_at_ms INTEGER NOT NULL CHECK (delivered_at_ms >= 0),
+      PRIMARY KEY (lesson_id, run_id)
+    ) WITHOUT ROWID
+  `;
+});
+
 const LESSON_MIGRATIONS = {
   "1_Lessons": migration0001Lessons,
+  "2_LessonDeliveries": migration0002LessonDeliveries,
 };
 
 const loader = Migrator.fromRecord(LESSON_MIGRATIONS);

@@ -31,7 +31,7 @@ const FactoryLessonsTool = Tool.make("factory_lessons", {
     BuilderLessons,
   ],
   description:
-    "A project owner's builder lessons, from the anduril CLI only. Every action takes `projectId` and `ownerId`, the owner's Factory actor id, and returns lessons. list: every lesson, flagged ones included. approve / reject / withdraw: decide `lessonId`, with `note` saying why. Agents cannot call it.",
+    "A project owner's builder lessons, from the anduril CLI only. Every action takes `projectId` and `ownerId`, the owner's Factory actor id (taken as given and audited as self-declared), and returns lessons. list: every lesson, flagged ones included. approve / reject / withdraw: decide `lessonId`, with `note` saying why. Agents cannot call it.",
   parameters: Schema.Struct({
     action: FactoryLessonsAction,
     projectId: ProjectId,
@@ -80,7 +80,14 @@ const runAction = Effect.fn("FactoryLessonsTools.runAction")(function* (input: P
   if (input.action === "list") return { lessons: yield* lessons.list({ projectId, ownerId }) };
   if (input.lessonId === undefined || input.note === undefined)
     return yield* invalid(`${input.action} needs \`lessonId\` and \`note\`.`);
-  const target = { projectId, ownerId, lessonId: input.lessonId, note: input.note };
+  // No sign-in reaches this tool, so the owner id is the caller's word; the audit log says so.
+  const target = {
+    projectId,
+    ownerId,
+    lessonId: input.lessonId,
+    note: input.note,
+    source: "local_cli" as const,
+  };
   const lesson =
     input.action === "withdraw"
       ? yield* lessons.withdraw(target)

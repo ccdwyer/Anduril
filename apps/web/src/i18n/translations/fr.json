@@ -14429,6 +14429,7 @@
   "59fbf36040f48dec": "Étape commencée",
   "c892faccab6141ec": "Plafond de budget atteint",
   "93da8d85caa86e26": "Le tour a atteint sa limite d’emballement",
+  "de460dca26ea15e3": "Leçon du builder signalée",
   "5fd3e9d8430ef53c": "En file d’attente",
   "f0dbf2f3f1b238a1": "En attente d’envoi. Enregistrer les règles annule les événements en file d’attente.",
   "d3c941f564b40df8": "Impossible de vérifier l’accès. Factory vérifiera de nouveau les autorisations du propriétaire de la règle dans une minute.",

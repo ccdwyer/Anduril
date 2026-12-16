@@ -27,7 +27,7 @@ const lessonFlags = {
   ),
   owner: Flag.String("owner").pipe(
     Flag.withDescription(
-      "Your Factory actor id. You must be an owner of the project; you cannot approve a lesson you proposed.",
+      "Your Factory actor id. You must be an owner of the project, and you cannot approve a lesson you proposed. The CLI has no sign-in, so the server takes this id as given: the audit log records each decision as owner self-declared via local CLI.",
     ),
   ),
   json: jsonFlag,
@@ -115,13 +115,13 @@ const decisionCommand = (action: Exclude<Action, "list">, description: string) =
 
 export const factoryLessonsCommand = Command.make("lessons").pipe(
   Command.withDescription(
-    "Review the lessons Factory proposes for its builders. Only approved lessons reach builders. Owners only, in their own terminal.",
+    "Review the lessons Factory proposes for its builders. Approved and flagged lessons reach builders; withdraw one to stop it. Owners only, in their own terminal.",
   ),
   Command.withSubcommands([
     listCommand,
     decisionCommand(
       "approve",
-      "Approve a proposed, flagged or withdrawn lesson so builders get it.",
+      "Approve a proposed or withdrawn lesson so builders get it, or clear a flag.",
     ),
     decisionCommand("reject", "Reject a proposed lesson."),
     decisionCommand(

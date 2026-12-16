@@ -10,7 +10,11 @@ import { targetsFor } from "./WorkflowNotifications.ts";
  * Things only a person can resolve. They reach the destinations of every enabled, unfiltered
  * "blocked" rule: a rule scoped to one workflow or step was not asked about the whole project.
  */
-export type OperatorAlertKind = "budget_breached" | "verify_blocked" | "turn_runaway";
+export type OperatorAlertKind =
+  | "budget_breached"
+  | "verify_blocked"
+  | "turn_runaway"
+  | "lesson_flagged";
 
 export interface OperatorAlertInput {
   readonly projectId: string;

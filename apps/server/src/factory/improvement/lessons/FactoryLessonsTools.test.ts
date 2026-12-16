@@ -48,7 +48,8 @@ const run = (caller: Caller, input: { readonly [key: string]: Schema.Json }) => 
     proposeReady: () => Effect.die("unused"),
     flagRegressions: () => Effect.die("unused"),
     list: (args) => Effect.sync(() => (seen.push(`list ${args.ownerId}`), [stored])),
-    withdraw: (args) => Effect.sync(() => (seen.push(`withdraw ${args.ownerId}`), stored)),
+    withdraw: (args) =>
+      Effect.sync(() => (seen.push(`withdraw ${args.ownerId} ${args.source}`), stored)),
     decide: (args) =>
       args.ownerId === stored.createdBy
         ? Effect.fail(
@@ -58,7 +59,7 @@ const run = (caller: Caller, input: { readonly [key: string]: Schema.Json }) => 
               message: "owner-ada proposed this lesson and cannot approve it.",
             }),
           )
-        : Effect.sync(() => (seen.push(`${args.decision} ${args.ownerId}`), stored)),
+        : Effect.sync(() => (seen.push(`${args.decision} ${args.ownerId} ${args.source}`), stored)),
   });
   return Effect.gen(function* () {
     const toolkit = yield* FactoryLessonsTools.FactoryLessonsToolkit;
@@ -125,7 +126,7 @@ it.effect.each([
 );
 
 it.effect(
-  "the owner's CLI lists and decides as the named owner, and self-approval stays refused",
+  "the owner's CLI decides as the named owner, marked self-declared, and passes refusals through",
   () =>
     Effect.gen(function* () {
       const list = yield* run(owner, { action: "list", projectId: PROJECT, ownerId: "owner-bo" });
@@ -139,7 +140,7 @@ it.effect(
         lessonId: "lesson:a",
         note: "Seen twice.",
       });
-      assert.deepStrictEqual(approve.seen, ["approve owner-bo"]);
+      assert.deepStrictEqual(approve.seen, ["approve owner-bo local_cli"]);
 
       const self = yield* run(owner, {
         action: "approve",

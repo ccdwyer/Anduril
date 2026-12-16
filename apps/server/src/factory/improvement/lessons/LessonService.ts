@@ -4,9 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   FactoryImprovementError,
   FactoryRunId,
-  type FailureClusterView,
   type ProjectId,
-  type SplitManifestId,
   type SteeringAuthorId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -23,8 +21,7 @@ import {
   type OwnerReviewGateOptions,
 } from "../canary/OwnerReviewGate.ts";
 import { normalizeFailureSignature } from "../mining/FailureSignatureClusterer.ts";
-import { FailureMiningPort } from "../mining/FailureMiningPort.ts";
-import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
+import { verifyProposalSanitization } from "../proposals/ProposalSanitizer.ts";
 import {
   deterministicLessonClassifier,
   type DroppedObservation,
@@ -81,9 +78,11 @@ export interface RecordObservationInput {
 
 export interface ProposeLessonsInput {
   readonly projectId: ProjectId;
-  readonly splitManifestId: SplitManifestId;
   readonly createdBy: SteeringAuthorId;
 }
+
+/** How the owner was identified: a signed-in session, or an id typed at the local CLI. */
+export type OwnerDecisionSource = "session" | "local_cli";
 
 export interface ProposeLessonsResult {
   readonly proposed: ReadonlyArray<StoredLesson>;
@@ -96,6 +95,7 @@ export interface DecideLessonInput {
   readonly ownerId: SteeringAuthorId;
   readonly decision: "approve" | "reject";
   readonly note: string;
+  readonly source?: OwnerDecisionSource;
 }
 
 export interface WithdrawLessonInput {
@@ -103,11 +103,12 @@ export interface WithdrawLessonInput {
   readonly lessonId: string;
   readonly ownerId: SteeringAuthorId;
   readonly note: string;
+  readonly source?: OwnerDecisionSource;
 }
 
 /**
- * Builder lessons: candidates from corrected failures, proposals through the improvement proposal
- * store, and owner decisions. Nothing here writes to a prompt; builders read approved rows only.
+ * Builder lessons: candidates from corrected failures, proposed lessons, and owner decisions.
+ * Nothing here writes to a prompt; builders read approved and flagged rows only.
  */
 export class BuilderLessons extends Context.Service<
   BuilderLessons,
@@ -243,6 +244,98 @@ const tableExists = (sql: SqlClient.SqlClient, name: string) =>
   sql<{ readonly name: string }>`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${name}
   `.pipe(Effect.map((rows) => rows.length > 0));
+
+const readHeldOutRunIds = Effect.fn("Lessons.readHeldOutRunIds")(function* (
+  sql: SqlClient.SqlClient,
+  projectId: ProjectId,
+) {
+  if (
+    !(yield* tableExists(sql, "factory_eval_split_members")) ||
+    !(yield* tableExists(sql, "factory_eval_split_manifests"))
+  ) {
+    return new Set<string>();
+  }
+  const rows = yield* sql<{ readonly entity_id: string }>`
+    SELECT DISTINCT sm.entity_id FROM factory_eval_split_members sm
+    JOIN factory_eval_split_manifests m ON m.manifest_id = sm.manifest_id
+    WHERE m.project_id = ${projectId} AND sm.role = 'held_out_eval'
+  `;
+  return new Set(rows.map((row) => row.entity_id));
+});
+
+/** The failure signature every review correction is recorded under. */
+export const REVIEW_CORRECTION_SIGNATURE = normalizeFailureSignature("review: changes requested");
+
+interface ReturnedFailure {
+  readonly lessonId: string;
+  readonly requestId: string;
+  readonly deliveredAtMs: number;
+  readonly signature: string;
+}
+
+/**
+ * Failures in runs that were shown a lesson: a failed verifier verdict, under its signature, and
+ * reviewers asking for changes on the run's head, under the review-correction signature.
+ */
+const readReturnedFailures = Effect.fn("Lessons.readReturnedFailures")(function* (
+  sql: SqlClient.SqlClient,
+  projectId: ProjectId,
+) {
+  if (!(yield* tableExists(sql, "factory_lesson_deliveries"))) {
+    return [] as ReadonlyArray<ReturnedFailure>;
+  }
+  const out: Array<ReturnedFailure> = [];
+  if (yield* tableExists(sql, "factory_evidence_verdicts")) {
+    const rows = yield* sql<{
+      readonly lesson_id: string;
+      readonly request_id: string;
+      readonly delivered_at_ms: number;
+      readonly observed_summary: string;
+      readonly plugin_name: string;
+    }>`
+      SELECT d.lesson_id, d.request_id, d.delivered_at_ms, v.observed_summary, v.plugin_name
+      FROM factory_lesson_deliveries d
+      JOIN factory_evidence_verdicts v ON v.run_id = d.run_id
+      WHERE d.project_id = ${projectId} AND v.verdict = 'fail' AND v.invalidated_at_ms IS NULL
+    `;
+    for (const row of rows) {
+      const observed = row.observed_summary.trim();
+      out.push({
+        lessonId: row.lesson_id,
+        requestId: row.request_id,
+        deliveredAtMs: row.delivered_at_ms,
+        signature: normalizeFailureSignature(observed.length > 0 ? observed : row.plugin_name),
+      });
+    }
+  }
+  if (
+    (yield* tableExists(sql, "factory_candidate_manifests")) &&
+    (yield* tableExists(sql, "factory_repair_findings"))
+  ) {
+    const rows = yield* sql<{
+      readonly lesson_id: string;
+      readonly request_id: string;
+      readonly delivered_at_ms: number;
+    }>`
+      SELECT DISTINCT d.lesson_id, d.request_id, d.delivered_at_ms
+      FROM factory_lesson_deliveries d
+      JOIN factory_candidate_manifests m ON m.run_id = d.run_id
+      JOIN factory_repair_findings f
+        ON f.correlation_id = m.correlation_id AND f.head_sha = m.head_sha
+       AND f.source = 'changes_requested'
+      WHERE d.project_id = ${projectId}
+    `;
+    for (const row of rows) {
+      out.push({
+        lessonId: row.lesson_id,
+        requestId: row.request_id,
+        deliveredAtMs: row.delivered_at_ms,
+        signature: REVIEW_CORRECTION_SIGNATURE,
+      });
+    }
+  }
+  return out;
+});
 
 // A verifier failure counts only when a later run of the same request passed the same
 // criterion on a different head: that is the failing head, the fix and the passing rerun.
@@ -415,8 +508,6 @@ export const recordLessonObservation = Effect.fn("Lessons.recordObservation")(fu
 
 const make = Effect.fn("BuilderLessons.make")(function* (options: BuilderLessonsOptions = {}) {
   const sql = yield* SqlClient.SqlClient;
-  const mining = yield* FailureMiningPort;
-  const proposals = yield* ProposalStorePort;
   const ownerGate = yield* makeOwnerReviewGateService(options);
   const auditLog = yield* Effect.serviceOption(AuditLogPort);
   const classify = options.classify ?? deterministicLessonClassifier;
@@ -444,9 +535,12 @@ const make = Effect.fn("BuilderLessons.make")(function* (options: BuilderLessons
     actorId: SteeringAuthorId,
     projectId: ProjectId,
     lessonId: string,
-    summary: string,
-  ) =>
-    Option.isNone(auditLog)
+    action: string,
+    source: OwnerDecisionSource = "session",
+  ) => {
+    const summary =
+      source === "local_cli" ? `${action} (owner self-declared via local CLI)` : action;
+    return Option.isNone(auditLog)
       ? Effect.void
       : Clock.currentTimeMillis.pipe(
           Effect.flatMap((createdAtMs) =>
@@ -462,6 +556,7 @@ const make = Effect.fn("BuilderLessons.make")(function* (options: BuilderLessons
           ),
           Effect.ignore,
         );
+  };
 
   const screen = Effect.fn("BuilderLessons.screen")(function* (projectId: ProjectId) {
     const observations = yield* loadObservations(sql, projectId);
@@ -487,17 +582,6 @@ const make = Effect.fn("BuilderLessons.make")(function* (options: BuilderLessons
     (effect, input) => effect.pipe(Effect.mapError(mapStoreError("List lessons", input.projectId))),
   );
 
-  const pickCluster = (
-    clusters: ReadonlyArray<FailureClusterView>,
-    group: LessonGroup,
-  ): FailureClusterView | undefined => {
-    const runs = group.observations.map((observation) => observation.failingRunId);
-    return (
-      clusters.find((cluster) => cluster.signature === group.signature) ??
-      clusters.find((cluster) => runs.every((runId) => cluster.sourceRunIds.includes(runId)))
-    );
-  };
-
   const proposeReady: BuilderLessons["Service"]["proposeReady"] = Effect.fn(
     "BuilderLessons.proposeReady",
   )(
@@ -506,27 +590,17 @@ const make = Effect.fn("BuilderLessons.make")(function* (options: BuilderLessons
       const existing = new Set(
         (yield* loadLessons(sql, input.projectId)).map((row) => row.lessonId),
       );
-      const clusters = yield* mining.clusterFailures(input.projectId);
+      const heldOut = yield* readHeldOutRunIds(sql, input.projectId);
       const proposed: Array<StoredLesson> = [];
       const skipped: Array<{ lessonKey: string; reason: string }> = [];
       for (const group of screened.groups) {
+        const skip = (reason: string) => skipped.push({ lessonKey: group.lessonKey, reason });
         if (!group.ready) {
-          skipped.push({
-            lessonKey: group.lessonKey,
-            reason: `needs ${MIN_INDEPENDENT_RUNS} independent runs, has ${group.independentRuns}`,
-          });
+          skip(`needs ${MIN_INDEPENDENT_RUNS} independent runs, has ${group.independentRuns}`);
           continue;
         }
         if (existing.has(group.lessonKey)) {
-          skipped.push({ lessonKey: group.lessonKey, reason: "already proposed" });
-          continue;
-        }
-        const cluster = pickCluster(clusters, group);
-        if (cluster === undefined) {
-          skipped.push({
-            lessonKey: group.lessonKey,
-            reason: "no failure cluster cites these runs",
-          });
+          skip("already proposed");
           continue;
         }
         const evidence = group.observations.map((observation) => ({
@@ -536,39 +610,31 @@ const make = Effect.fn("BuilderLessons.make")(function* (options: BuilderLessons
           correctiveHeadSha: observation.correctiveHeadSha,
           passingRunId: observation.passingRunId,
         }));
-        const created = yield* proposals
-          .createProposal({
-            projectId: input.projectId,
-            clusterId: cluster.clusterId,
-            splitManifestId: input.splitManifestId,
-            targetKind: "prompt_template",
-            targetRef: `builder-lessons/${group.lessonKey}`,
-            title: "Builder lesson",
-            rationale: `Seen in ${group.independentRuns} independent corrected runs.`,
-            candidatePatchJson: {
-              kind: "builder_lesson",
-              signature: group.signature,
-              text: group.text,
-              evidence,
-            },
-            sourceRunIds: [...new Set(evidence.map((item) => item.failingRunId))],
-            requestedScope: "single_project",
-            createdBy: input.createdBy,
-          })
-          .pipe(
-            Effect.asSome,
-            Effect.catchTags({
-              FactoryImprovementError: (error) =>
-                error.reason === "store"
-                  ? Effect.fail(error)
-                  : Effect.sync(() => {
-                      skipped.push({ lessonKey: group.lessonKey, reason: error.message });
-                      return Option.none();
-                    }),
-            }),
-          );
-        if (Option.isNone(created)) continue;
-        const nowMs = created.value.createdAtMs;
+        // A lesson learned from a held-out run would leak that case into every later builder prompt.
+        if (
+          evidence.some((item) => heldOut.has(item.failingRunId) || heldOut.has(item.passingRunId))
+        ) {
+          skip("cites a held-out evaluation run");
+          continue;
+        }
+        const sanitized = yield* verifyProposalSanitization({
+          projectId: input.projectId,
+          requestedScope: "single_project",
+          targetRef: `builder-lessons/${group.lessonKey}`,
+          title: "Builder lesson",
+          candidatePatchJson: {
+            kind: "builder_lesson",
+            signature: group.signature,
+            text: group.text,
+          },
+        }).pipe(
+          Effect.as(true),
+          Effect.catchTags({
+            FactoryImprovementError: (error) => Effect.sync(() => (skip(error.message), false)),
+          }),
+        );
+        if (!sanitized) continue;
+        const nowMs = yield* Clock.currentTimeMillis;
         const evidenceJson = yield* encodeEvidenceJson(evidence);
         yield* sql`
           INSERT INTO factory_lessons (
@@ -576,8 +642,9 @@ const make = Effect.fn("BuilderLessons.make")(function* (options: BuilderLessons
             created_by, created_at_ms
           ) VALUES (
             ${group.lessonKey}, ${input.projectId}, ${group.signature}, ${group.text}, 'proposed',
-            ${created.value.proposalId}, ${evidenceJson}, ${input.createdBy}, ${nowMs}
+            ${`lesson:${group.lessonKey}`}, ${evidenceJson}, ${input.createdBy}, ${nowMs}
           )
+          ON CONFLICT (lesson_id) DO NOTHING
         `;
         proposed.push(yield* loadLesson(input.projectId, group.lessonKey));
       }
@@ -626,7 +693,13 @@ const make = Effect.fn("BuilderLessons.make")(function* (options: BuilderLessons
             decision_note = ${note}, flagged_reason = NULL, flagged_at_ms = NULL
         WHERE project_id = ${input.projectId} AND lesson_id = ${input.lessonId}
       `;
-      yield* audit(input.ownerId, input.projectId, input.lessonId, `Owner ${status} lesson`);
+      yield* audit(
+        input.ownerId,
+        input.projectId,
+        input.lessonId,
+        `Owner ${status} lesson`,
+        input.source,
+      );
       return yield* loadLesson(input.projectId, input.lessonId);
     },
     (effect, input) =>
@@ -655,15 +728,22 @@ const make = Effect.fn("BuilderLessons.make")(function* (options: BuilderLessons
             decision_note = ${note}
         WHERE project_id = ${input.projectId} AND lesson_id = ${input.lessonId}
       `;
-      yield* audit(input.ownerId, input.projectId, input.lessonId, "Owner withdrew lesson");
+      yield* audit(
+        input.ownerId,
+        input.projectId,
+        input.lessonId,
+        "Owner withdrew lesson",
+        input.source,
+      );
       return yield* loadLesson(input.projectId, input.lessonId);
     },
     (effect, input) =>
       effect.pipe(Effect.mapError(mapStoreError("Withdraw lesson", input.projectId))),
   );
 
-  // An approved lesson whose own failure keeps coming back in independent later runs is not
-  // helping. It stops reaching builders until an owner approves it again or withdraws it.
+  // An approved lesson whose failure keeps coming back in independent runs that were shown it is
+  // not helping. Flagging only tells the owner: the lesson keeps reaching builders, because a
+  // builder could otherwise reproduce a failure on purpose to switch off a lesson that constrains it.
   const flagRegressions: BuilderLessons["Service"]["flagRegressions"] = Effect.fn(
     "BuilderLessons.flagRegressions",
   )(
@@ -672,17 +752,22 @@ const make = Effect.fn("BuilderLessons.make")(function* (options: BuilderLessons
         (lesson) => lesson.status === "approved" && lesson.decidedAtMs !== null,
       );
       if (approved.length === 0) return [];
-      const clusters = yield* mining.clusterFailures(projectId);
+      const returned = yield* readReturnedFailures(sql, projectId);
       const flagged: Array<StoredLesson> = [];
       for (const lesson of approved) {
-        const cluster = clusters.find((item) => item.signature === lesson.signature);
-        if (cluster === undefined) continue;
-        const { runs } = yield* mining.getClusterRuns(projectId, cluster.clusterId);
-        const later = runs.filter((run) => run.completedAtMs > (lesson.decidedAtMs ?? 0));
-        const independent = new Set(later.map((run) => run.requestId)).size;
+        const independent = new Set(
+          returned
+            .filter(
+              (item) =>
+                item.lessonId === lesson.lessonId &&
+                item.deliveredAtMs >= (lesson.decidedAtMs ?? 0) &&
+                item.signature === lesson.signature,
+            )
+            .map((item) => item.requestId),
+        ).size;
         if (independent < MIN_INDEPENDENT_RUNS) continue;
         const nowMs = yield* Clock.currentTimeMillis;
-        const reason = `The failure this lesson targets came back in ${independent} independent runs after approval.`;
+        const reason = `The failure this lesson targets came back in ${independent} independent runs that were shown it.`;
         yield* sql`
           UPDATE factory_lessons
           SET status = 'flagged', flagged_reason = ${reason}, flagged_at_ms = ${nowMs}

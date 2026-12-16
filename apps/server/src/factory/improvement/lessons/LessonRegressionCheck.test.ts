@@ -9,6 +9,8 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import { runInterpreterMigrations } from "../../interpreter/InterpreterMigrations.ts";
+import { runFactoryPluginMigrations } from "../../plugins/host/PluginMigrations.ts";
 import * as LessonRegressionCheck from "./LessonRegressionCheck.ts";
 import { runLessonMigrations } from "./LessonMigrations.ts";
 import { BuilderLessons, type StoredLesson } from "./LessonService.ts";
@@ -28,10 +30,11 @@ const flaggedLesson = (projectId: ProjectId): StoredLesson => ({
   decidedBy: "owner-ada",
   decidedAtMs: 2,
   decisionNote: "Seen twice.",
-  flaggedReason: "The failure this lesson targets came back in 2 independent runs after approval.",
+  flaggedReason:
+    "The failure this lesson targets came back in 2 independent runs that were shown it.",
 });
 
-/** Projects `flagRegressions` was asked about, in order; `proj-broken` always fails. */
+/** What the pass asked for, in order; `proj-broken` always fails. */
 const fakeLessons = (checked: Array<string>) =>
   Effect.provideService(
     BuilderLessons,
@@ -39,7 +42,12 @@ const fakeLessons = (checked: Array<string>) =>
       recordObservation: () => Effect.die("unused"),
       report: () => Effect.die("unused"),
       list: () => Effect.die("unused"),
-      proposeReady: () => Effect.die("unused"),
+      proposeReady: ({ projectId, createdBy }) => {
+        checked.push(`propose ${projectId} by ${createdBy}`);
+        return projectId === "proj-broken"
+          ? Effect.fail(new FactoryImprovementError({ reason: "store", message: "locked" }))
+          : Effect.succeed({ proposed: [], skipped: [] });
+      },
       decide: () => Effect.die("unused"),
       withdraw: () => Effect.die("unused"),
       flagRegressions: (projectId) => {
@@ -52,8 +60,17 @@ const fakeLessons = (checked: Array<string>) =>
   );
 
 const seedLessons = Effect.gen(function* () {
+  yield* runFactoryPluginMigrations();
+  yield* runInterpreterMigrations();
   yield* runLessonMigrations();
   const sql = yield* SqlClient.SqlClient;
+  for (const project of ["proj-broken", "proj-new"]) {
+    yield* sql`INSERT INTO factory_lesson_observations (observation_id, project_id, source_kind,
+      signature, text, request_id, failing_run_id, failing_head_sha, corrective_head_sha,
+      passing_run_id, observed_at_ms)
+      VALUES (${`obs-${project}`}, ${project}, 'review_correction', 'sig', 'text', 'req', 'run-1',
+        'head-1', 'head-2', 'run-2', 1)`;
+  }
   for (const [id, project, status] of [
     ["a", "proj-broken", "approved"],
     ["b", "proj-shop", "approved"],
@@ -67,7 +84,7 @@ const seedLessons = Effect.gen(function* () {
 });
 
 it.effect(
-  "the interval defaults to 6 hours, takes an override, turns off at 0 and ignores junk",
+  "the interval defaults to 6 hours, takes an override, turns off at 0, ignores junk and never runs more than every 15 minutes",
   () =>
     Effect.gen(function* () {
       const hours = (env: Record<string, string>) =>
@@ -88,27 +105,41 @@ it.effect(
         yield* hours({ T3CODE_FACTORY_LESSON_REGRESSION_CHECK_HOURS: "soon" }),
         Option.some(6),
       );
+      assert.deepStrictEqual(
+        yield* hours({ T3CODE_FACTORY_LESSON_REGRESSION_CHECK_HOURS: "0.01" }),
+        Option.some(0.25),
+      );
     }),
 );
 
 it.effect(
-  "checks every project with an approved lesson at startup and on each interval, past a failing one",
+  "proposes and checks at startup and on each interval, past a failing project, and alerts the owner to each flag",
   () =>
     Effect.gen(function* () {
       yield* seedLessons;
       const checked: Array<string> = [];
       const fiber = yield* LessonRegressionCheck.run.pipe(
         fakeLessons(checked),
-        withEnv({ T3CODE_FACTORY: "1", T3CODE_FACTORY_LESSON_REGRESSION_CHECK_HOURS: "2" }),
+        withEnv({ T3CODE_FACTORY: "true", T3CODE_FACTORY_LESSON_REGRESSION_CHECK_HOURS: "2" }),
         Effect.forkChild,
       );
+      const pass = [
+        "propose proj-broken by factory",
+        "propose proj-new by factory",
+        "proj-broken",
+        "proj-shop",
+      ];
       yield* TestClock.adjust(Duration.millis(1));
-      assert.deepStrictEqual(checked, ["proj-broken", "proj-shop"]);
+      assert.deepStrictEqual(checked, pass);
       yield* TestClock.adjust(Duration.hours(1));
-      assert.strictEqual(checked.length, 2);
+      assert.strictEqual(checked.length, pass.length);
       yield* TestClock.adjust(Duration.hours(1));
-      assert.deepStrictEqual(checked, ["proj-broken", "proj-shop", "proj-broken", "proj-shop"]);
+      assert.deepStrictEqual(checked, [...pass, ...pass]);
       yield* Fiber.interrupt(fiber);
+      const sql = yield* SqlClient.SqlClient;
+      const alerts = yield* sql<{ readonly kind: string; readonly subject: string }>`
+        SELECT DISTINCT kind, subject FROM factory_operator_alerts`;
+      assert.deepStrictEqual(alerts, [{ kind: "lesson_flagged", subject: "lesson:proj-shop" }]);
 
       const once = yield* LessonRegressionCheck.checkOnce.pipe(fakeLessons([]));
       assert.deepStrictEqual(
@@ -124,7 +155,8 @@ it.effect("does not run while Factory is off or the check is turned off", () =>
     const checked: Array<string> = [];
     for (const env of [
       {},
-      { T3CODE_FACTORY: "1", T3CODE_FACTORY_LESSON_REGRESSION_CHECK_HOURS: "0" },
+      { T3CODE_FACTORY: "false" },
+      { T3CODE_FACTORY: "true", T3CODE_FACTORY_LESSON_REGRESSION_CHECK_HOURS: "0" },
     ])
       yield* LessonRegressionCheck.run.pipe(fakeLessons(checked), withEnv(env));
     assert.deepStrictEqual(checked, []);
