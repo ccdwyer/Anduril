@@ -52,6 +52,12 @@ Each scenario is one verifier run at one head and one screen. Each of its checks
 | `sign-in-wrong-password`        | the same, with a wrong password        | A refused sign-in blocks with "Sign-in failed" and what the app said             |
 | `sign-in-wall`                  | the same, with no sign-in configured   | A named screen behind a sign-in screen blocks and says a sign-in is in the way   |
 | `session-link`                  | a link carrying a session code         | A bound session token in a deep link signs the app in                            |
+| `new-version`                   | a full-screen "new version" view       | A full-screen view is read on top of the empty hosts drawn after it              |
+| `new-version-closed`            | the same, with a setup step            | A setup step taps the view's close button                                        |
+| `late-prompt`                   | home, with a prompt 3 s after launch   | A setup step waits for an element that appears late                              |
+| `setup-step-never-seen`         | home, with a step for a missing prompt | A step whose element never appears says so, with what the screen showed          |
+
+The sign-in form's password field has a show/hide icon button inside it, and the keyboard is up while sign-in types, as in most apps.
 
 Both build configurations bundle the JavaScript without dev mode, so React Native's LogBox and redbox never appear in the live check: there `logged-error` only logs, and `render-error` crashes the app. The verifier's handling of LogBox (closing a notice or panel, failing on a redbox) is proven on trees captured from these two screens in a dev build, kept next to the verifier's tests.
 
