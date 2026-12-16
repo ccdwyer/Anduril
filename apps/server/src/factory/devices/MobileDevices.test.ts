@@ -48,6 +48,12 @@ const runtimes = [
   },
 ];
 
+const deviceTypes = [
+  { identifier: "iphone-16", modelIdentifier: "iPhone17,3" },
+  { identifier: "iphone-17-pro", modelIdentifier: "iPhone18,1" },
+  { identifier: "ipad-pro", modelIdentifier: "iPad17,1" },
+];
+
 const makeMachine = (
   options: { readonly platform?: NodeJS.Platform; readonly images?: ReadonlyArray<string> } = {},
 ) => {
@@ -88,6 +94,7 @@ const makeMachine = (
     JSON.stringify({
       sims: [FOREIGN_SIM],
       runtimes,
+      devicetypes: deviceTypes,
       avds: ["mb_grok"],
       images: options.images ?? [],
     }),
@@ -198,6 +205,37 @@ it("provisions one iOS simulator, reuses it, and removes only it", async () => {
   } finally {
     machine.cleanup();
   }
+});
+
+const readFixture = <T>(name: string): T =>
+  JSON.parse(NodeFS.readFileSync(NodePath.join(NodePath.dirname(FAKE_TOOL), name), "utf8")) as T;
+
+it("picks the newest iPhone by model id, whatever order simctl lists them in", () => {
+  // Captured from Xcode 27: iOS 27.0 lists device types newest first, ending with iPhone 11.
+  const [runtime] = readFixture<{
+    runtimes: ReadonlyArray<{
+      supportedDeviceTypes: ReadonlyArray<{
+        name: string;
+        identifier: string;
+        productFamily: string;
+      }>;
+    }>;
+  }>("simctl-runtimes-ios27.json").runtimes;
+  const { devicetypes } = readFixture<{
+    devicetypes: ReadonlyArray<{ identifier: string; modelIdentifier?: string }>;
+  }>("simctl-devicetypes.json");
+  const iphones = runtime!.supportedDeviceTypes.filter((type) => type.productFamily === "iPhone");
+  assert.strictEqual(iphones.at(-1)?.name, "iPhone 11");
+
+  assert.strictEqual(Devices.defaultIphone(iphones, devicetypes)?.name, "iPhone 18 Pro");
+  assert.strictEqual(
+    Devices.defaultIphone(iphones.toReversed(), devicetypes)?.name,
+    "iPhone 18 Pro",
+  );
+  // Without model ids, the first iPhone offered.
+  assert.strictEqual(Devices.defaultIphone(iphones, [])?.name, "iPhone 18 Pro");
+  assert.strictEqual(Devices.defaultIphone(iphones.toReversed(), [])?.name, "iPhone 11");
+  assert.strictEqual(Devices.defaultIphone([], devicetypes), undefined);
 });
 
 it("refuses a same-named simulator Anduril did not create, and never changes it", async () => {

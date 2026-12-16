@@ -61,6 +61,8 @@ switch (tool) {
       );
     } else if (command === "list" && rest[0] === "runtimes") {
       out(JSON.stringify({ runtimes: state.runtimes }));
+    } else if (command === "list" && rest[0] === "devicetypes") {
+      out(JSON.stringify({ devicetypes: state.devicetypes ?? [] }));
     } else if (command === "create") {
       if (flags.createDelayMs)
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, flags.createDelayMs);
