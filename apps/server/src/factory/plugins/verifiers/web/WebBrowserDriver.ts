@@ -12,6 +12,13 @@ import type { Locator, Page, Request } from "playwright-core";
 import { inkIsReadable, isBlank } from "./InkCheck.ts";
 
 import {
+  DEFAULT_HTTP_REDACTION,
+  describeHttpResponse,
+  type HttpRedactionPolicy,
+  redactUrlsInText,
+} from "../../../evidence/HttpDiagnostics.ts";
+
+import {
   parseButtonAction,
   parseVisibleAssertion,
   type ScreenText,
@@ -104,6 +111,8 @@ export interface OpenWebBrowserSessionInput {
   readonly timeoutMs: number;
   /** How long a clicked action's result may take to appear; the no-click control waits as long. */
   readonly resultTimeoutMs?: number;
+  /** Redaction for the HTTP details an observation or failure records. */
+  readonly httpRedaction?: HttpRedactionPolicy;
 }
 
 /**
@@ -169,7 +178,11 @@ const fetchHttpDocument = (
   targetUrl: string,
   headers: Readonly<Record<string, string>> | undefined,
   timeoutMs: number,
-): Promise<{ readonly status: number; readonly body: string }> =>
+): Promise<{
+  readonly status: number;
+  readonly body: string;
+  readonly headers: Readonly<Record<string, string>>;
+}> =>
   new Promise((resolve, reject) => {
     const parsed = new URL(targetUrl);
     const client = parsed.protocol === "https:" ? NodeHttps : NodeHttp;
@@ -199,6 +212,12 @@ const fetchHttpDocument = (
           resolve({
             status: res.statusCode ?? 0,
             body: Buffer.concat(chunks).toString("utf8"),
+            headers: Object.fromEntries(
+              Object.entries(res.headers).map(([name, value]) => [
+                name,
+                Array.isArray(value) ? value.join(", ") : (value ?? ""),
+              ]),
+            ),
           });
         });
       },
@@ -227,6 +246,7 @@ const validateBuiltinSession = (input: OpenWebBrowserSessionInput) =>
 export const makeHttpDomWebBrowserDriver = (): WebBrowserDriver["Service"] => ({
   openSession: Effect.fn("WebBrowserDriver.httpDom.openSession")(function* (input) {
     yield* validateBuiltinSession(input);
+    const redaction = input.httpRedaction ?? DEFAULT_HTTP_REDACTION;
     const session: WebBrowserSession = {
       inspect: Effect.fn("WebBrowserDriver.httpDom.inspect")(function* (inspectInput) {
         yield* validateWebTargetUrl(inspectInput.url);
@@ -245,7 +265,10 @@ export const makeHttpDomWebBrowserDriver = (): WebBrowserDriver["Service"] => ({
           catch: (cause) =>
             new WebBrowserDriverError({
               reason: "navigation_failed",
-              message: `Failed to fetch ${inspectInput.url}: ${String(cause)}`,
+              message: redactUrlsInText(
+                `Failed to fetch ${inspectInput.url}: ${String(cause)}`,
+                redaction,
+              ),
             }),
         });
         const assertion = parseVisibleAssertion(inspectInput.criterion.expectationText);
@@ -259,7 +282,7 @@ export const makeHttpDomWebBrowserDriver = (): WebBrowserDriver["Service"] => ({
         const visibleText = stripHtmlTags(markup);
         const networkErrors =
           response.status < 200 || response.status >= 300
-            ? [`HTTP ${response.status} for ${inspectInput.url}`]
+            ? [describeHttpResponse({ ...response, url: inspectInput.url }, redaction)]
             : [];
         return {
           url: inspectInput.url,
@@ -1105,6 +1128,7 @@ const readRenderedLabels = async (locator: Locator) => {
  */
 export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] => ({
   openSession: Effect.fn("WebBrowserDriver.playwright.openSession")(function* (input) {
+    const redaction = input.httpRedaction ?? DEFAULT_HTTP_REDACTION;
     yield* validateBuiltinSession(input);
     const browser = yield* Effect.tryPromise({
       try: async () => {
@@ -1155,7 +1179,12 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
               });
               page.on("response", (res) => {
                 if (res.status() >= 400) {
-                  networkErrors.push(`HTTP ${res.status()} ${res.url()}`);
+                  networkErrors.push(
+                    describeHttpResponse(
+                      { status: res.status(), url: res.url(), headers: res.headers() },
+                      redaction,
+                    ),
+                  );
                 }
               });
 
@@ -1408,7 +1437,16 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
               );
               const httpStatus = response === null ? 0 : response.status();
               if (httpStatus < 200 || httpStatus >= 300) {
-                networkErrors.push(`HTTP ${httpStatus} ${inspectInput.url}`);
+                networkErrors.push(
+                  describeHttpResponse(
+                    {
+                      status: httpStatus,
+                      url: inspectInput.url,
+                      headers: response?.headers() ?? {},
+                    },
+                    redaction,
+                  ),
+                );
               }
               const screenshotBuffer = await page.screenshot({ fullPage: true, type: "png" });
               return {
@@ -1436,7 +1474,10 @@ export const makePlaywrightWebBrowserDriver = (): WebBrowserDriver["Service"] =>
           catch: (cause) =>
             new WebBrowserDriverError({
               reason: "navigation_failed",
-              message: `Playwright inspection failed for ${inspectInput.url}: ${String(cause)}`,
+              message: redactUrlsInText(
+                `Playwright inspection failed for ${inspectInput.url}: ${String(cause)}`,
+                redaction,
+              ),
             }),
         });
       }),

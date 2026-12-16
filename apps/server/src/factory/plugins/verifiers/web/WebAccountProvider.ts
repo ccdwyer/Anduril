@@ -14,6 +14,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { redactUrlsInText } from "../../../evidence/HttpDiagnostics.ts";
 
 export class WebAccountProviderError extends Schema.TaggedError<WebAccountProviderError>()(
   "WebAccountProviderError",
@@ -112,7 +113,7 @@ export const redactSensitiveText = (
   text: string,
   secrets?: Readonly<Record<string, string>>,
 ): string => {
-  let sanitized = text;
+  let sanitized = redactUrlsInText(text);
   if (secrets !== undefined) {
     for (const secretValue of Object.values(secrets)) {
       if (secretValue.length >= 4) {
