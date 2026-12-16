@@ -51,21 +51,30 @@
   "1d2cdba7f33a334f": "WSL バックエンドを起動できませんでした",
   "0a6afb675dd566d4": "Anduril を開けるように Windows バックエンドに切り替えます。WSL ディストリビューションを修正したら、設定 > 共有とアクセスで WSL バックエンドを再度有効にしてください。",
   "41df1db2d3b99a67": "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `--base-dir` with the service's Anduril home to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server.",
-  "dad8a11629352947": [
+  "18d0521fea737025": [
+    "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `",
+    ["flag"],
+    "` to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server."
+  ],
+  "0519fc6beca9a401": [
     "Anduril のバックグラウンドサービスがこの T3 ホームを使用しています (PID ",
     ["pid"],
     "、ポート ",
     ["port"],
     "、バージョン ",
     ["version"],
-    ")。この T3 ホームを指定した `--base-dir` を付けて `anduril service uninstall` で停止し、Anduril を開き直してください。別の ANDURIL_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
+    ")。`",
+    ["command"],
+    "` で停止し、Anduril を開き直してください。別の ANDURIL_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
   ],
-  "abdd04627dc31dfd": [
+  "6937d942660feb04": [
     "Anduril のバックグラウンドサービスがこの T3 ホームを使用しています (PID ",
     ["pid"],
     "、ポート ",
     ["port"],
-    ")。この T3 ホームを指定した `--base-dir` を付けて `anduril service uninstall` で停止し、Anduril を開き直してください。別の ANDURIL_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
+    ")。`",
+    ["command"],
+    "` で停止し、Anduril を開き直してください。別の ANDURIL_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
   ],
   "0bd0541cfe2b7e31": [
     "別の Anduril サーバー (`anduril serve` や SSH 経由で起動したものなど) がこの T3 ホームを使用しています (PID ",

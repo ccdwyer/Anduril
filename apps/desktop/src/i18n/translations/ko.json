@@ -51,21 +51,30 @@
   "1d2cdba7f33a334f": "WSL 백엔드를 시작할 수 없습니다",
   "0a6afb675dd566d4": "Anduril를 열 수 있도록 Windows 백엔드로 전환합니다. WSL 배포판을 고친 후 설정 > 공유 및 액세스에서 WSL 백엔드를 다시 켜세요.",
   "41df1db2d3b99a67": "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `--base-dir` with the service's Anduril home to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server.",
-  "dad8a11629352947": [
+  "18d0521fea737025": [
+    "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `",
+    ["flag"],
+    "` to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server."
+  ],
+  "0519fc6beca9a401": [
     "Anduril 백그라운드 서비스가 이 T3 홈을 사용 중입니다(PID ",
     ["pid"],
     ", 포트 ",
     ["port"],
     ", 버전 ",
     ["version"],
-    "). 이 T3 홈과 함께 `--base-dir`을 전달해 `anduril service uninstall`로 중지한 후 Anduril를 다시 여세요. 별도의 ANDURIL_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
+    "). `",
+    ["command"],
+    "`로 중지한 후 Anduril를 다시 여세요. 별도의 ANDURIL_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
   ],
-  "abdd04627dc31dfd": [
+  "6937d942660feb04": [
     "Anduril 백그라운드 서비스가 이 T3 홈을 사용 중입니다(PID ",
     ["pid"],
     ", 포트 ",
     ["port"],
-    "). 이 T3 홈과 함께 `--base-dir`을 전달해 `anduril service uninstall`로 중지한 후 Anduril를 다시 여세요. 별도의 ANDURIL_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
+    "). `",
+    ["command"],
+    "`로 중지한 후 Anduril를 다시 여세요. 별도의 ANDURIL_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
   ],
   "0bd0541cfe2b7e31": [
     "다른 Anduril 서버(예: `anduril serve` 또는 SSH로 시작한 서버)가 이 T3 홈을 사용 중입니다(PID ",

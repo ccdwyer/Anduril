@@ -51,21 +51,30 @@
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
   "0a6afb675dd566d4": "Faller tillbaka på Windows-backend så att Anduril kan öppnas. Aktivera WSL-backend igen i Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
   "41df1db2d3b99a67": "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `--base-dir` with the service's Anduril home to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server.",
-  "dad8a11629352947": [
+  "18d0521fea737025": [
+    "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `",
+    ["flag"],
+    "` to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server."
+  ],
+  "0519fc6beca9a401": [
     "Andurils bakgrundstjänst använder den här T3-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Stoppa den med `anduril service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna Anduril igen. Du kan också ange en separat ANDURIL_HOME och parkoppla med servern som körs."
+    "). Stoppa den med `",
+    ["command"],
+    "` och öppna Anduril igen. Du kan också ange en separat ANDURIL_HOME och parkoppla med servern som körs."
   ],
-  "abdd04627dc31dfd": [
+  "6937d942660feb04": [
     "Andurils bakgrundstjänst använder den här T3-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Stoppa den med `anduril service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna Anduril igen. Du kan också ange en separat ANDURIL_HOME och parkoppla med servern som körs."
+    "). Stoppa den med `",
+    ["command"],
+    "` och öppna Anduril igen. Du kan också ange en separat ANDURIL_HOME och parkoppla med servern som körs."
   ],
   "0bd0541cfe2b7e31": [
     "En annan Anduril-server (till exempel `anduril serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",

@@ -51,21 +51,30 @@
   "1d2cdba7f33a334f": "Le backend WSL n’a pas pu démarrer",
   "0a6afb675dd566d4": "Retour au backend Windows pour que Anduril puisse s’ouvrir. Réactivez le backend WSL depuis Paramètres > Partage et accès une fois la distribution WSL réparée.",
   "41df1db2d3b99a67": "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `--base-dir` with the service's Anduril home to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server.",
-  "dad8a11629352947": [
+  "18d0521fea737025": [
+    "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `",
+    ["flag"],
+    "` to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server."
+  ],
+  "0519fc6beca9a401": [
     "Le service en arrière-plan de Anduril utilise ce home T3 (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Arrêtez-le avec `anduril service uninstall` en passant `--base-dir` avec ce home T3, puis rouvrez Anduril. Vous pouvez aussi définir un ANDURIL_HOME distinct et vous appairer avec le serveur en cours d’exécution."
+    "). Arrêtez-le avec `",
+    ["command"],
+    "`, puis rouvrez Anduril. Vous pouvez aussi définir un ANDURIL_HOME distinct et vous appairer avec le serveur en cours d’exécution."
   ],
-  "abdd04627dc31dfd": [
+  "6937d942660feb04": [
     "Le service en arrière-plan de Anduril utilise ce home T3 (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Arrêtez-le avec `anduril service uninstall` en passant `--base-dir` avec ce home T3, puis rouvrez Anduril. Vous pouvez aussi définir un ANDURIL_HOME distinct et vous appairer avec le serveur en cours d’exécution."
+    "). Arrêtez-le avec `",
+    ["command"],
+    "`, puis rouvrez Anduril. Vous pouvez aussi définir un ANDURIL_HOME distinct et vous appairer avec le serveur en cours d’exécution."
   ],
   "0bd0541cfe2b7e31": [
     "Un autre serveur Anduril (par exemple `anduril serve`, ou un serveur démarré via SSH) utilise ce home T3 (PID ",

@@ -47,21 +47,30 @@
   "1d2cdba7f33a334f": "Nie udało się uruchomić backendu WSL",
   "0a6afb675dd566d4": "Przechodzimy na backend Windows, aby Anduril mógł się otworzyć. Po naprawieniu dystrybucji WSL włącz ponownie backend WSL w Ustawienia > Udostępnianie i dostęp.",
   "41df1db2d3b99a67": "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `--base-dir` with the service's Anduril home to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server.",
-  "dad8a11629352947": [
+  "18d0521fea737025": [
+    "Another Anduril server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `anduril update`. If the older launcher cannot update, run `anduril service uninstall` and optionally reinstall with `anduril service install` from a current CLI. Pass `",
+    ["flag"],
+    "` to each command. Then reopen Anduril. You can also set a separate ANDURIL_HOME and pair with the running server."
+  ],
+  "0519fc6beca9a401": [
     "Usługa w tle Anduril korzysta z tego katalogu domowego T3 (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", wersja ",
     ["version"],
-    "). Zatrzymaj ją poleceniem `anduril service uninstall`, przekazując `--base-dir` z tym katalogiem domowym T3, a następnie otwórz Anduril ponownie. Możesz też ustawić oddzielne ANDURIL_HOME i sparować się z uruchomionym serwerem."
+    "). Zatrzymaj ją poleceniem `",
+    ["command"],
+    "`, a następnie otwórz Anduril ponownie. Możesz też ustawić oddzielne ANDURIL_HOME i sparować się z uruchomionym serwerem."
   ],
-  "abdd04627dc31dfd": [
+  "6937d942660feb04": [
     "Usługa w tle Anduril korzysta z tego katalogu domowego T3 (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Zatrzymaj ją poleceniem `anduril service uninstall`, przekazując `--base-dir` z tym katalogiem domowym T3, a następnie otwórz Anduril ponownie. Możesz też ustawić oddzielne ANDURIL_HOME i sparować się z uruchomionym serwerem."
+    "). Zatrzymaj ją poleceniem `",
+    ["command"],
+    "`, a następnie otwórz Anduril ponownie. Możesz też ustawić oddzielne ANDURIL_HOME i sparować się z uruchomionym serwerem."
   ],
   "0bd0541cfe2b7e31": [
     "Inny serwer Anduril (na przykład `anduril serve` albo serwer uruchomiony przez SSH) korzysta z tego katalogu domowego T3 (PID ",
