@@ -1471,10 +1471,10 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
           { npmrc: npmrcs.join("\n"), pnpmSettings, lockfiles },
           preset.privateRegistry.url,
         );
+        // A policy refusal of the repository's own setting: the token itself is not at fault.
         if (exposure)
           return failed(
             `The build did not run: with privateRegistry, the repository may not change where or how the registry token is sent, but its ${exposure}. Remove that setting, or remove privateRegistry from the preset.`,
-            "registry_auth",
           );
       }
       const installFailure = yield* withRegistry((env) =>

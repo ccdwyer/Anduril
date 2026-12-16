@@ -528,14 +528,19 @@ const registryBase = (url: string) => {
     : null;
 };
 
-// pnpm settings that could send the token's requests elsewhere or load another config file.
+// npm and pnpm settings that could send the token's requests elsewhere, change how they are
+// authenticated or trusted, load another config file, or fetch and run another program. Any
+// scoped (`@scope:…`) or per-host (`//host/:…`) key counts.
 const NETWORK_SETTING =
-  /^(?:registry|registries|proxy|httpproxy|httpsproxy|noproxy|strictssl|ca|cafile|cert|key|userconfig|globalconfig|npmrcauthfile)$|:registry$|^\/\//;
+  /^(?:registry|registries|proxy|httpproxy|httpsproxy|noproxy|strictssl|ca|cafile|cert|certfile|key|keyfile|localaddress|userconfig|globalconfig|npmrcauthfile|auth|authtoken|password|username|alwaysauth|git|replaceregistryhost|usenodeversion)$|[:@]|^\/\//;
+
+/** A setting's name as npm and pnpm compare it: any case, `-` or `_`, and `[]` for a list. */
+const settingName = (key: string) => key.toLowerCase().replace(/\[\]$/, "").replaceAll(/[-_]/g, "");
 
 /**
  * What in a repository's package manager files could expose the registry token, if anything.
- * While the token is readable, an `.npmrc` may only name the preset's own registry, and pnpm
- * settings may not touch the network. The token is keyed by host and path, not scheme, so no
+ * While the token is readable, neither an `.npmrc` nor pnpm settings may touch the network, except
+ * to name the preset's own registry. The token is keyed by host and path, not scheme, so no
  * lockfile URL may reach the registry's host over plain http.
  */
 export const registryTokenExposure = (
@@ -551,9 +556,17 @@ export const registryTokenExposure = (
   for (const line of (files.npmrc ?? "").split(/[\r\n]+/)) {
     const text = line.trim();
     if (!text || text.startsWith("#") || text.startsWith(";")) continue;
-    const match = /^(@[a-z0-9][\w.-]*:)?registry\s*=\s*(\S+)$/i.exec(text);
-    if (!match?.[2] || registryBase(match[2]) !== ours)
-      return `.npmrc has a line other than the preset's own registry (${text.split("=")[0]?.trim().slice(0, 60)})`;
+    const separator = text.indexOf("=");
+    const key = (separator === -1 ? text : text.slice(0, separator)).trim();
+    const value = separator === -1 ? "" : text.slice(separator + 1).trim();
+    const refused = `.npmrc sets ${key.slice(0, 60)}`;
+    // The ini parser unquotes keys and drops escapes; npm expands ${VAR} in a key to anything.
+    const unquoted = key.replace(/^(["'])(.*)\1$/, "$2").replaceAll("\\", "");
+    if (text.startsWith("[") || unquoted.includes("${")) return refused;
+    const name = settingName(unquoted);
+    if (name === "registry" || /^@[a-z0-9][\w.-]*:registry$/.test(name)) {
+      if (!/^\S+$/.test(value) || registryBase(value) !== ours) return refused;
+    } else if (NETWORK_SETTING.test(name)) return refused;
   }
   const unreadable = [...(files.pnpmSettings ?? []), ...(files.lockfiles ?? [])].includes(
     UNREADABLE,
@@ -562,7 +575,7 @@ export const registryTokenExposure = (
   for (const settings of files.pnpmSettings ?? []) {
     if (typeof settings !== "object" || settings === null) continue;
     for (const key of Object.keys(settings))
-      if (key === "<<" || NETWORK_SETTING.test(key.toLowerCase().replaceAll(/[-_]/g, "")))
+      if (key === "<<" || NETWORK_SETTING.test(settingName(key)))
         return `pnpm settings set ${key.slice(0, 60)}`;
   }
   const registry = URL.parse(registryUrl);
