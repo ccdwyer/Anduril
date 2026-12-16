@@ -560,10 +560,10 @@ export const registryTokenExposure = (
     const key = (separator === -1 ? text : text.slice(0, separator)).trim();
     const value = separator === -1 ? "" : text.slice(separator + 1).trim();
     const refused = `.npmrc sets ${key.slice(0, 60)}`;
-    // The ini parser unquotes keys and drops escapes; npm expands ${VAR} in a key to anything.
-    const unquoted = key.replace(/^(["'])(.*)\1$/, "$2").replaceAll("\\", "");
-    if (text.startsWith("[") || unquoted.includes("${")) return refused;
-    const name = settingName(unquoted);
+    // The ini parser unquotes keys, drops escapes and cuts a key at `;` or `#`, and npm expands
+    // ${VAR} in a key to anything: a key it could read as another setting is refused outright.
+    if (text.startsWith("[") || !/^[\w.@:/[\]-]+$/.test(key)) return refused;
+    const name = settingName(key);
     if (name === "registry" || /^@[a-z0-9][\w.-]*:registry$/.test(name)) {
       if (!/^\S+$/.test(value) || registryBase(value) !== ours) return refused;
     } else if (NETWORK_SETTING.test(name)) return refused;

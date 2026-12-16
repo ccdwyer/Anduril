@@ -276,6 +276,9 @@ it("finds what in a repository could send the registry token elsewhere", () => {
     ["${PROXY_KEY}=http://127.0.0.1:9", "${PROXY_KEY}"],
     ["node-linker${X}=hoisted", "node-linker${X}"],
     ["[section]", "[section]"],
+    ["proxy;note=http://127.0.0.1:9", "proxy;note"],
+    ["strict-ssl#note=false", "strict-ssl#note"],
+    ['"node-linker"=hoisted', '"node-linker"'],
   ])
     assert.strictEqual(exposure({ npmrc }), `.npmrc sets ${key}`, npmrc);
   // Settings that change how packages are laid out or chosen, not where or how the token goes.
