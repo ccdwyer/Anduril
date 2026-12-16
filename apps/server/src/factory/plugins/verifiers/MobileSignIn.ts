@@ -105,7 +105,43 @@ export interface MobileSignInPlan {
   readonly launchEnv: Readonly<Record<string, string>>;
   /** Every secret value the run uses, for scrubbing what is stored. */
   readonly secretValues: ReadonlyArray<string>;
+  /** The preset's own ids, labels and app id: redaction leaves them whole. */
+  readonly presetTexts: ReadonlyArray<string>;
+  /** Secrets too short to tell apart from ordinary text, for a person to replace. */
+  readonly warnings: ReadonlyArray<string>;
 }
+
+// A secret shorter than this also turns up in ordinary words, so redaction hides more than it.
+const MIN_SECRET_LENGTH = 6;
+
+const markerTexts = (marker: MobileScreenMarker | undefined) => [
+  ...(marker?.texts ?? []),
+  ...(marker?.ids ?? []),
+];
+const selectorTexts = (selector: MobileElementSelector) => [
+  ...(selector.text !== undefined ? [selector.text] : []),
+  ...(selector.id !== undefined ? [selector.id] : []),
+];
+
+/** Text a reason may take from the preset: never a secret, since the preset is not one. */
+const presetTexts = (preset: MobilePreset) => [
+  ...new Set([
+    "bundleId" in preset ? preset.bundleId : preset.packageName,
+    ...markerTexts(preset.readyMarker),
+    ...Object.values(preset.screens ?? {}).flatMap(markerTexts),
+    ...(preset.setupSteps ?? []).flatMap((step) => selectorTexts(step.tap)),
+    ...(preset.signIn
+      ? [
+          ...selectorTexts(preset.signIn.usernameField),
+          ...selectorTexts(preset.signIn.secureField),
+          ...selectorTexts(preset.signIn.submitButton),
+          ...markerTexts(preset.signIn.signedIn),
+          ...markerTexts(preset.signIn.failed),
+        ]
+      : []),
+    ...markerTexts(preset.session?.signedIn),
+  ]),
+];
 
 /**
  * Resolves the preset's sign-in and session from bound secrets. `provided` is an account an
@@ -144,6 +180,28 @@ export const resolveMobileSignIn = (
         'The preset describes a sign-in screen but names no test account: set "login" to credentials with bound secrets, so the app was not signed in and nothing was checked.',
     };
   if (credentials !== undefined) secretValues.push(credentials.username, credentials.password);
+  const warnings: Array<string> = [];
+  const checkLength = (name: string, value: string) => {
+    if (Array.from(value).length < MIN_SECRET_LENGTH)
+      warnings.push(
+        `${name} is shorter than ${MIN_SECRET_LENGTH} characters, so it also matches ordinary text and redaction may hide parts of a reason that are not the secret. Use a longer value for the test account.`,
+      );
+  };
+  if (credentials !== undefined) {
+    const fromSecrets = provided === undefined && login.mode === "credentials";
+    checkLength(
+      fromSecrets
+        ? `The bound secret ${login.usernameSecretName}`
+        : "The account provider's username",
+      credentials.username,
+    );
+    checkLength(
+      fromSecrets
+        ? `The bound secret ${login.passwordSecretName}`
+        : "The account provider's password",
+      credentials.password,
+    );
+  }
 
   let launchUrl = preset.launchUrl;
   const launchEnv: Record<string, string> = {};
@@ -168,6 +226,7 @@ export const resolveMobileSignIn = (
     }
     if (session.launchEnv !== undefined) launchEnv[session.launchEnv] = token;
     secretValues.push(token);
+    checkLength(`The bound secret ${session.binding}`, token);
   }
   return {
     plan: {
@@ -187,6 +246,8 @@ export const resolveMobileSignIn = (
           ]),
         ),
       ],
+      presetTexts: presetTexts(preset),
+      warnings,
     },
   };
 };
@@ -195,26 +256,60 @@ const REDACTED = "[redacted]";
 // Shorter values match too much ordinary text to be told apart from a secret.
 const MIN_SCRUBBED_LENGTH = 3;
 
-/** The text with every secret value replaced, longest first. */
-export const scrubSecrets = (text: string, values: ReadonlyArray<string>) => {
-  let scrubbed = text;
-  for (const value of [...values].sort((a, b) => b.length - a.length))
-    if (value.length >= MIN_SCRUBBED_LENGTH) scrubbed = scrubbed.split(value).join(REDACTED);
+/**
+ * The text with every secret value replaced. A secret inside one of the `kept` texts is left, so
+ * a preset id such as "email-input" stays readable when the password is "input". A kept text that
+ * is itself a secret keeps nothing, because the screen may show the secret.
+ */
+export const scrubSecrets = (
+  text: string,
+  values: ReadonlyArray<string>,
+  kept: ReadonlyArray<string> = [],
+) => {
+  const secrets = values.filter((value) => value.length >= MIN_SCRUBBED_LENGTH);
+  if (secrets.length === 0) return text;
+  const covers: Array<readonly [number, number]> = [];
+  for (const cover of kept)
+    if (cover !== "" && !values.includes(cover))
+      for (let at = text.indexOf(cover); at !== -1; at = text.indexOf(cover, at + 1))
+        covers.push([at, at + cover.length]);
+  const hidden = new Array<boolean>(text.length).fill(false);
+  for (const secret of secrets)
+    for (let at = text.indexOf(secret); at !== -1; at = text.indexOf(secret, at + 1)) {
+      const end = at + secret.length;
+      if (!covers.some(([start, stop]) => start <= at && end <= stop)) hidden.fill(true, at, end);
+    }
+  let scrubbed = "";
+  for (let index = 0; index < text.length; index++)
+    if (!hidden[index]) scrubbed += text[index];
+    else if (index === 0 || !hidden[index - 1]) scrubbed += REDACTED;
   return scrubbed;
 };
 
 /** A copy with every string scrubbed of the secret values; binary data is kept as it is. */
-export const scrubDeep = <T>(value: T, values: ReadonlyArray<string>): T => {
+export const scrubDeep = <T>(
+  value: T,
+  values: ReadonlyArray<string>,
+  kept: ReadonlyArray<string> = [],
+): T => {
   if (values.length === 0) return value;
   const walk = (item: unknown): unknown =>
     typeof item === "string"
-      ? scrubSecrets(item, values)
+      ? scrubSecrets(item, values, kept)
       : item instanceof Uint8Array || item === null || typeof item !== "object"
         ? item
         : Array.isArray(item)
           ? item.map(walk)
           : Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, walk(inner)]));
   return walk(value) as T;
+};
+
+/** A reason scrubbed for the plan, saying why when a short secret hid part of it. */
+export const scrubReason = (plan: MobileSignInPlan, text: string) => {
+  const scrubbed = scrubSecrets(text, plan.secretValues, plan.presetTexts);
+  return scrubbed === text || plan.warnings.length === 0
+    ? scrubbed
+    : `${scrubbed} ${plan.warnings.join(" ")}`;
 };
 
 /** A secure field's value, as stored: never what was typed. */
