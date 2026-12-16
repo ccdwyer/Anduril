@@ -27,6 +27,7 @@ import { FactoryVerificationPipeline } from "./VerificationRuntime.ts";
 import { isCurrentCandidate } from "./CandidateRerun.ts";
 import { mobileCoverage } from "../evidence/mobileCoverage.ts";
 import { raiseOperatorAlertLogged } from "../notifications/OperatorAlerts.ts";
+import { bugfixProofOutcome, proveCandidateBugfix } from "./BugfixProof.ts";
 
 const BUILD_FAILURE_CAUSES = new Set<string>([
   "restore_failed",
@@ -230,22 +231,32 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
         Effect.forever,
         Effect.orElseSucceed(() => "lost" as const),
       );
-      const outcome = yield* Effect.raceFirst(
-        pipeline
-          .runVerificationForAttempt({
-            projectId,
-            requestId,
-            runId,
-            stepId,
-            attemptId,
-            intentRevision,
-            candidateId: candidate.candidateId,
-            verificationFence: lease.fenceToken,
-          })
-          .pipe(Effect.timeoutOption(budgetMs)),
+      // A bug ticket's fix also runs its own tests on the base and head commits, alongside the
+      // verifiers. Its commands carry their own time limits, so the verifier budget is not its.
+      const raced = yield* Effect.raceFirst(
+        Effect.all(
+          [
+            pipeline
+              .runVerificationForAttempt({
+                projectId,
+                requestId,
+                runId,
+                stepId,
+                attemptId,
+                intentRevision,
+                candidateId: candidate.candidateId,
+                verificationFence: lease.fenceToken,
+              })
+              .pipe(Effect.timeoutOption(budgetMs)),
+            proveCandidateBugfix(candidate),
+          ],
+          { concurrency: 2 },
+        ),
         keepLease,
       );
-      if (outcome === "lost") return yield* lostLease;
+      if (raced === "lost") return yield* lostLease;
+      const [outcome, proof] = raced;
+      const bugfix = bugfixProofOutcome(proof);
       if (Option.isNone(outcome))
         return yield* finish(
           "blocked",
@@ -343,7 +354,9 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
             (requirement) => requirement.unavailable || !checked.has(requirement.platform),
           );
           if (missing) return yield* finish("blocked", missing.detail);
-          return yield* finish("verified", coverage.notes.join(" ") || null);
+          if (bugfix.status !== "verified") return yield* finish(bugfix.status, bugfix.note);
+          const notes = bugfix.note ? [...coverage.notes, bugfix.note] : coverage.notes;
+          return yield* finish("verified", notes.join(" ") || null);
         }),
       );
     }).pipe(
