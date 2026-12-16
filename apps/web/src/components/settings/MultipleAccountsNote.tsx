@@ -1,13 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
+import { appUserDocUrl } from "@t3tools/contracts/appIdentity";
 import { T, Var } from "gt-react";
 import { InfoIcon } from "lucide-react";
 
 import { serverEnvironment } from "../../state/server";
 import { Alert, AlertDescription } from "../ui/alert";
 
-const MULTIPLE_ACCOUNTS_FAQ_URL =
-  "https://github.com/pingdotgg/t3code/blob/main/docs/user/faq.md#can-i-add-a-bunch-of-accounts-for-one-provider";
+const MULTIPLE_ACCOUNTS_FAQ_URL = appUserDocUrl(
+  "faq.md#can-i-add-a-bunch-of-accounts-for-one-provider",
+);
 
 const PROVIDER_NAMES = new Map<string, string>([
   ["codex", "Codex"],

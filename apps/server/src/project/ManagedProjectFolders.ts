@@ -7,7 +7,7 @@ import {
   type ThreadId,
   VcsProcessSpawnError,
 } from "@t3tools/contracts";
-import { APP_DISPLAY_NAME, appEnvName } from "@t3tools/contracts/appIdentity";
+import { APP_DISPLAY_NAME, APP_REPOSITORY_URL, appEnvName } from "@t3tools/contracts/appIdentity";
 import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -207,7 +207,7 @@ function namedProjectReadme(name: string): string {
     "",
     `# ${name}`,
     "",
-    "Created in [Anduril](https://t3.codes).",
+    `Created in [Anduril](${APP_REPOSITORY_URL}).`,
     "",
   ].join("\n");
 }

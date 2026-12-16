@@ -97,7 +97,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: node scripts/i18n-check.ts
 
-      - name: Workflow off-switch tests
+      # Runtime code reads hosted endpoints from the environment: see docs/self-hosting.md.
+      - name: No upstream hosted endpoints
+        if: ${{ !cancelled() }}
+        run: node scripts/anduril/upstream-endpoints.ts
+
+      - name: Workflow off-switch and endpoint check tests
         if: ${{ !cancelled() }}
         working-directory: scripts
         run: vp test run --config ../vite.config.ts --dir . anduril

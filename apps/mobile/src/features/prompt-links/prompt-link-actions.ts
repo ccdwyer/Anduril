@@ -3,6 +3,7 @@ import { buildNewThreadLink, type LinkedPrompt } from "@t3tools/shared/promptLin
 import { getMessages, msg, type M } from "gt-react-native";
 
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { HOSTED_APP_URL } from "../cloud/publicConfig";
 import {
   getComposerDraftSnapshot,
   replaceComposerDraftAttachments,
@@ -53,7 +54,12 @@ export async function applyLinkedPromptToThreadDraft(
 
 export async function copyPromptLink(prompt: string): Promise<void> {
   const m = await getMessages();
-  if (!(await tryCopyTextWithHaptic(buildNewThreadLink({ prompt }), { target: "prompt link" }))) {
+  if (
+    !(await tryCopyTextWithHaptic(
+      buildNewThreadLink({ prompt, ...(HOSTED_APP_URL ? { origin: HOSTED_APP_URL } : {}) }),
+      { target: "prompt link" },
+    ))
+  ) {
     Dialog.alert(m(msg("Could not copy")), m(msg("Try again.")));
   }
 }

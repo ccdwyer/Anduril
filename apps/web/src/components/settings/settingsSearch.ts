@@ -1,3 +1,4 @@
+import { PRIVACY_POLICY_URL } from "~/legalLinks";
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
@@ -1157,12 +1158,16 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/about",
     searchTerms: [msg("credits attribution tribute thank you theo t3code ping labs")],
   },
-  {
-    id: "privacy-policy",
-    title: msg("Privacy policy"),
-    to: "/settings/about",
-    searchTerms: [msg("Legal"), msg("telemetry analytics usage data tracking legal opt out")],
-  },
+  ...(PRIVACY_POLICY_URL
+    ? ([
+        {
+          id: "privacy-policy",
+          title: msg("Privacy policy"),
+          to: "/settings/about",
+          searchTerms: [msg("Legal"), msg("telemetry analytics usage data tracking legal opt out")],
+        },
+      ] as const)
+    : []),
   {
     id: "telemetry-export",
     title: msg("OpenTelemetry export"),

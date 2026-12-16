@@ -1,4 +1,8 @@
-import { APP_CLI_NAME, APP_RELEASE_REPOSITORY } from "@t3tools/contracts/appIdentity";
+import {
+  APP_CLI_NAME,
+  APP_RELEASE_REPOSITORY,
+  APP_REPOSITORY_URL,
+} from "@t3tools/contracts/appIdentity";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -104,10 +108,9 @@ export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
   return cliReleaseChannelOf(version) === "nightly" ? "nightly" : "latest";
 }
 
-export function desktopDownloadPage(channel: "latest" | "nightly"): string {
-  return channel === "nightly"
-    ? "https://t3.codes/download?channel=nightly"
-    : "https://t3.codes/download";
+/** Anduril's own release page, which lists both tracks. */
+export function desktopDownloadPage(_channel: "latest" | "nightly"): string {
+  return `${APP_REPOSITORY_URL}/releases`;
 }
 
 /**

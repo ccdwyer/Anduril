@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
+import { appUserDocUrl } from "./appIdentity.ts";
 import { ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
 import { ProjectScriptIcon } from "./project.ts";
 import type { ProjectScopedServerSettingKey, ServerSettings } from "./settings.ts";
@@ -150,8 +151,7 @@ export const T3ProjectFile = Schema.Struct({
   ),
 }).annotate({
   title: "T3 project file",
-  description:
-    "Checked-in project configuration for Anduril (t3.json at the repository root). See https://t3.codes for documentation.",
+  description: `Checked-in project configuration for Anduril (t3.json at the repository root). See ${appUserDocUrl("project-settings.md")} for documentation.`,
 });
 export type T3ProjectFile = typeof T3ProjectFile.Type;
 

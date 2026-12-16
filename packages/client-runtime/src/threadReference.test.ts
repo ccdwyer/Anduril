@@ -41,6 +41,13 @@ describe("resolveThreadReferenceCopyTarget", () => {
   });
 
   it("copies a thread chip that pastes back as the same thread on its machine", () => {
+    expect(
+      resolveThreadReferenceCopyTarget({
+        ...thread,
+        linkedPullRequestUrl: null,
+        hostedAppUrl: "https://app.example.test",
+      })!.value,
+    ).toBe("https://app.example.test/threads/env-1/thread-1");
     const target = resolveThreadReferenceCopyTarget({ ...thread, linkedPullRequestUrl: null });
 
     expect(target).toMatchObject({
@@ -61,8 +68,8 @@ describe("resolveThreadReferenceCopyTarget", () => {
         }),
       ],
     });
-    // The plain text opens the thread anywhere and pastes back as the copied record's chip.
-    expect(target!.value).toBe("https://app.t3.codes/threads/env-1/thread-1");
+    // With no hosted app, the plain text is the app's own link and pastes back as the chip.
+    expect(target!.value).toBe("[Fix the login flow](t3-thread://v2/env-1/thread-1)");
     expect(threadLinkContextReferences(target!.value, pasted!.records, () => undefined)).toEqual({
       text: `[Fix the login flow](t3-context://v1/thread/${pasted!.records[0]!.contextId})`,
       records: pasted!.records,

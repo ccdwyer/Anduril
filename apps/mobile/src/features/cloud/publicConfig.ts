@@ -3,6 +3,9 @@ import { relayClerkTokenOptions } from "@t3tools/shared/relayAuth";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
 
+/** The hosted web app copied links open through; unset builds copy Anduril's own links. */
+export const HOSTED_APP_URL = process.env.EXPO_PUBLIC_HOSTED_APP_URL?.trim() || undefined;
+
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
   "CloudPublicConfigMissingError",
   {

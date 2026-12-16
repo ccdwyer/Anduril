@@ -35,6 +35,7 @@ import {
   type HardwareKeyboardCommand,
 } from "./hardwareKeyboardCommands";
 import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
+import { HOSTED_APP_URL } from "../cloud/publicConfig";
 
 const EMPTY_COPY_FEEDBACK: GitActionProgress = {
   phase: "idle",
@@ -71,6 +72,7 @@ export function HardwareKeyboardCommandProvider({
               pullRequests: activeThread?.pullRequests,
               linkedPullRequestUrl:
                 (activeThread?.linkedPullRequest ?? activeThread?.branchPullRequest)?.url ?? null,
+              ...(HOSTED_APP_URL ? { hostedAppUrl: HOSTED_APP_URL } : {}),
             },
             messages,
           ),

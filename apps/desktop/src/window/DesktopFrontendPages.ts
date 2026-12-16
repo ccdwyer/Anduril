@@ -1,11 +1,12 @@
+import { APP_REPOSITORY_URL, appUserDocUrl } from "@t3tools/contracts/appIdentity";
 import { getLocale, msg } from "gt-i18n";
 
 import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { m } from "../i18n/messages.ts";
 
 export const PICKER_ORIGIN = "https://frontend-picker.invalid";
-export const GUIDE = "https://t3.codes/docs/custom-frontends";
-export const TERMS = "https://t3.codes/terms-of-service#liability";
+export const GUIDE = appUserDocUrl("custom-frontends.md");
+export const TERMS = `${APP_REPOSITORY_URL}/blob/main/LICENSE`;
 
 const escapeHtml = (value: string) =>
   value.replace(

@@ -34,6 +34,7 @@ const makeService = Effect.fnUntraced(function* (
   run: ProcessRunner.ProcessRunner["Service"]["run"],
   publicRegistry: HttpClient.HttpClient = noPublicRegistry,
   npmInstalled = true,
+  npmPackage: string | null = "t3",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -47,6 +48,7 @@ const makeService = Effect.fnUntraced(function* (
     Effect.provideService(HostProcess.Environment, {
       PATH: npmInstalled ? npmBin : "",
       PATHEXT: ".CMD",
+      ...(npmPackage === null ? {} : { T3CODE_NPM_PACKAGE: npmPackage }),
     }),
   );
 }, Effect.provide(NodeServices.layer));
@@ -149,6 +151,19 @@ it.effect("falls back to public npm only when npm is not installed", () =>
       "https://registry.npmjs.org/t3/9.9.9",
       "https://registry.npmjs.org/t3/latest",
     ]);
+  }),
+);
+
+it.effect("reports no release and contacts nothing when no npm package is configured", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService(
+      () => Effect.die("an unconfigured lookup must not spawn npm"),
+      HttpClient.make(() => Effect.die("an unconfigured lookup must not reach npm")),
+      false,
+      null,
+    );
+    expect(yield* service.get({ spec: "latest" })).toBeNull();
+    expect(yield* service.get({ spec: version })).toBeNull();
   }),
 );
 

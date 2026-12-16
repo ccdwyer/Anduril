@@ -105,6 +105,7 @@ import {
   type ThreadRowItemContent,
   TITLE_TEXT_LAYOUT,
 } from "./ThreadRowLines.tsx";
+import { HOSTED_APP_URL } from "../../cloud/config.ts";
 
 // apps/mobile's ThreadListRow (features/threads/thread-list-items.tsx) and its metrics: body
 // text 16/23, label text 13/17, a 20 pt project icon, 20/10 row padding.
@@ -1327,7 +1328,7 @@ function ThreadListRowView(props: ThreadRowData) {
           threadChipCopyTarget(
             { environmentId: thread.environmentId, threadId: thread.id },
             thread.title,
-            undefined,
+            HOSTED_APP_URL,
             m,
           ).value,
         );

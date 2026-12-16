@@ -6,7 +6,6 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified, type Processor } from "unified";
 
-import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { parseUrl } from "./url.ts";
@@ -14,7 +13,10 @@ import { parseUrl } from "./url.ts";
 export const THREAD_LINK_PROTOCOL = "t3-thread";
 const V1_PREFIX = `${THREAD_LINK_PROTOCOL}://v1/`;
 const V2_PREFIX = `${THREAD_LINK_PROTOCOL}://v2/`;
-const HOSTED_PREFIX = `${DEFAULT_HOSTED_APP_URL}/threads/`;
+// Upstream's hosted-link format, kept as a link format: messages already hold links in it and
+// thread links with unsafe ids are written in it. It is only parsed, never fetched or offered.
+const LEGACY_HOSTED_ORIGIN = "https://app.t3.codes";
+const HOSTED_PREFIX = `${LEGACY_HOSTED_ORIGIN}/threads/`;
 const HOSTED_SEGMENT = "[A-Za-z0-9_%-]+(?:\\.+[A-Za-z0-9_%-]+)*";
 const HOSTED_LINK = `${HOSTED_PREFIX.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}${HOSTED_SEGMENT}/${HOSTED_SEGMENT}`;
 const THREAD_HREF = String.raw`t3-thread:\/\/v[12]\/`;
@@ -190,10 +192,17 @@ const hostedSegment = (id: string) =>
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
   );
 
-/** Opens the thread from anywhere: the hosted app offers the desktop app, the mobile app, or itself. */
-export function hostedThreadLink(ref: ScopedThreadRef, origin = DEFAULT_HOSTED_APP_URL): string {
+function hostedThreadLinkAt(ref: ScopedThreadRef, origin: string): string {
   const path = `/threads/${hostedSegment(ref.environmentId)}/${hostedSegment(ref.threadId)}`;
   return new URL(path, origin).toString();
+}
+
+/**
+ * Opens the thread from anywhere: the hosted app offers the desktop app, the mobile app, or itself.
+ * Without a configured hosted app it is the thread link Anduril itself reads.
+ */
+export function hostedThreadLink(ref: ScopedThreadRef, origin?: string): string {
+  return origin ? hostedThreadLinkAt(ref, origin) : threadLinkHref(ref);
 }
 
 const HOSTED_PATH = new RegExp(`^(${HOSTED_SEGMENT})/(${HOSTED_SEGMENT})$`);
@@ -314,7 +323,7 @@ function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
   }
   // A v2 link splits at its first slash, so an environment id holding one cannot be written there.
   return environmentId.includes("/") || UNSAFE_HREF.test(environmentId + threadId)
-    ? hostedThreadLink({ environmentId, threadId })
+    ? hostedThreadLinkAt({ environmentId, threadId }, LEGACY_HOSTED_ORIGIN)
     : `${V2_PREFIX}${environmentId}/${threadId}`;
 }
 

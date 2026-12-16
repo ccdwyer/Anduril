@@ -15,7 +15,11 @@ export const APP_DEFAULT_PORT = 4773;
 export const APP_TAILSCALE_SERVE_PORT = 8443;
 /** Where Anduril's own releases live. The CLI and desktop updaters never read T3 Code's. */
 export const APP_RELEASE_REPOSITORY = "ccdwyer/Anduril";
-/** Anduril's installers. T3 Code's, at t3.codes/install.sh, install T3 Code's CLI. */
+/** Anduril's own source, issues and docs. In-app links never point at T3 Code's. */
+export const APP_REPOSITORY_URL = `https://github.com/${APP_RELEASE_REPOSITORY}`;
+export const appUserDocUrl = (page: string): string =>
+  `${APP_REPOSITORY_URL}/blob/main/docs/user/${page}`;
+/** Anduril's installers. T3 Code's own installer installs T3 Code's CLI. */
 const APP_INSTALL_SCRIPTS = `https://raw.githubusercontent.com/${APP_RELEASE_REPOSITORY}/main/scripts`;
 export const APP_INSTALL_SH_URL = `${APP_INSTALL_SCRIPTS}/install.sh`;
 export const APP_INSTALL_PS1_URL = `${APP_INSTALL_SCRIPTS}/install.ps1`;

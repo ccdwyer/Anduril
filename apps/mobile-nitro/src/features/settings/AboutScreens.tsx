@@ -9,6 +9,7 @@ import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
+import { MARKETING_SITE_URL } from "../../cloud/config.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { environmentCacheSize } from "../../connection/cache.ts";
@@ -87,12 +88,14 @@ export function AboutScreen() {
           chevron
           onPress={() => navigation.push("Licenses", undefined)}
         />
-        <GroupedRow
-          icon="doc.text"
-          title={m(msg("Legal"))}
-          chevron
-          onPress={() => navigation.push("Legal", undefined)}
-        />
+        {LEGAL_URL ? (
+          <GroupedRow
+            icon="doc.text"
+            title={m(msg("Legal"))}
+            chevron
+            onPress={() => navigation.push("Legal", undefined)}
+          />
+        ) : null}
       </GroupedSection>
       {presentations.size === 0 ? null : (
         <GroupedSection title={m(msg("Environments"))}>
@@ -352,15 +355,17 @@ export function LicenseDetailScreen() {
   );
 }
 
-const LEGAL_URL = "https://t3.codes/legal";
+const legalDocumentUrl = (page: string) =>
+  MARKETING_SITE_URL && URL.canParse(MARKETING_SITE_URL)
+    ? new URL(page, `${MARKETING_SITE_URL.replace(/\/+$/, "")}/`).toString()
+    : null;
+
+const LEGAL_URL = legalDocumentUrl("legal");
 
 // apps/mobile's legal-document-url allow list: the legal index and the pages it links to.
-const LEGAL_DOCUMENT_URLS = [
-  LEGAL_URL,
-  "https://t3.codes/privacy-policy",
-  "https://t3.codes/terms-of-service",
-  "https://t3.codes/security-policy",
-];
+const LEGAL_DOCUMENT_URLS = ["legal", "privacy-policy", "terms-of-service", "security-policy"]
+  .map(legalDocumentUrl)
+  .filter((url): url is string => url !== null);
 
 function isLegalDocumentUrl(value: string): boolean {
   if (!URL.canParse(value)) return false;
@@ -374,13 +379,24 @@ function isLegalDocumentUrl(value: string): boolean {
  * leave them open in the system browser.
  */
 export function LegalScreen() {
+  const m = useMessages();
+  return LEGAL_URL ? (
+    <LegalWebView legalUrl={LEGAL_URL} />
+  ) : (
+    <SettingsPage>
+      <Note>{m(msg("This build has no legal documents configured."))}</Note>
+    </SettingsPage>
+  );
+}
+
+function LegalWebView({ legalUrl }: { readonly legalUrl: string }) {
   const theme = useTheme();
   const m = useMessages();
   const isAndroid = Platform.OS === "android";
   const [reloadKey, setReloadKey] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [currentUrl, setCurrentUrl] = useState(LEGAL_URL);
+  const [currentUrl, setCurrentUrl] = useState(legalUrl);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -393,13 +409,13 @@ export function LegalScreen() {
               systemImage: isAndroid ? "globe" : "safari",
             },
           ],
-          onSelect: () => openUrl(isLegalDocumentUrl(currentUrl) ? currentUrl : LEGAL_URL),
+          onSelect: () => openUrl(isLegalDocumentUrl(currentUrl) ? currentUrl : legalUrl),
         }}
       />
       {error === null ? (
         <WebView
           key={reloadKey}
-          source={{ url: LEGAL_URL }}
+          source={{ url: legalUrl }}
           allowedURLs={LEGAL_DOCUMENT_URLS}
           opensLinksExternally
           javaScriptEnabled={false}
@@ -450,7 +466,7 @@ export function LegalScreen() {
             <Button
               label={m(msg("Open in Browser"))}
               tone="text"
-              onPress={() => openUrl(LEGAL_URL)}
+              onPress={() => openUrl(legalUrl)}
             />
           </View>
         </View>

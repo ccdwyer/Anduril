@@ -4,6 +4,7 @@ import type { SourceControlProviderKind } from "@t3tools/contracts";
 import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
 import { parseFactoryDeliveryTrackingLink } from "@t3tools/contracts";
 
+import { HOSTED_APP_URL } from "../cloud/config.ts";
 import { validFactoryId } from "./factoryLinks.ts";
 
 /**
@@ -135,7 +136,14 @@ export type SettingsLinkScreen =
 
 /** Custom schemes (`t3nitro`, `t3nitro-dev`, `anduril`, `anduril-dev`, `anduril-preview`) and hosted universal links. */
 const APP_SCHEME = /^(?:t3nitro(?:-dev)?|anduril(?:-dev|-preview)?):\/*/i;
-const HOSTED_UNIVERSAL_LINK = /^https:\/\/app\.t3\.codes(?:\/|$|\?|#)/i;
+// Universal links come only from the configured hosted app; a build without one has none.
+const HOSTED_ORIGIN =
+  HOSTED_APP_URL && URL.canParse(HOSTED_APP_URL) ? new URL(HOSTED_APP_URL).origin : null;
+const hostedUniversalLinkRest = (href: string): string | null => {
+  if (HOSTED_ORIGIN === null || !href.toLowerCase().startsWith(HOSTED_ORIGIN)) return null;
+  const rest = href.slice(HOSTED_ORIGIN.length);
+  return rest === "" || /^[/?#]/.test(rest) ? rest.replace(/^\//, "") : null;
+};
 const IGNORED_LIFECYCLE_LINK =
   /:\/\/(?:expo-development-client|expo-sharing|incoming-share)(?:\/|$|\?|#)/i;
 
@@ -196,7 +204,7 @@ function withHost<A extends object>(link: A, host: string | null): A & { readonl
 }
 
 /**
- * The screen `href` opens: a `t3nitro://`, `anduril://`, or `https://app.t3.codes/...` URL, or an
+ * The screen `href` opens: a `t3nitro://`, `anduril://`, or hosted-app `https://` URL, or an
  * app path such as a notification's `/threads/<environmentId>/<threadId>`. `null` for unsupported URLs.
  */
 export function parseAppLink(href: string): AppLink | null {
@@ -207,10 +215,11 @@ export function parseAppLink(href: string): AppLink | null {
   if (IGNORED_LIFECYCLE_LINK.test(routeOnly)) return null;
 
   let rest: string;
+  const hostedRest = hostedUniversalLinkRest(trimmed);
   if (APP_SCHEME.test(trimmed)) {
     rest = trimmed.replace(APP_SCHEME, "");
-  } else if (HOSTED_UNIVERSAL_LINK.test(trimmed)) {
-    rest = trimmed.replace(/^https:\/\/app\.t3\.codes\/?/i, "");
+  } else if (hostedRest !== null) {
+    rest = hostedRest;
   } else if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
     rest = trimmed.slice(1);
   } else {

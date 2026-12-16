@@ -33,6 +33,7 @@ import {
   subscribeToHardwareKeyboardCommandRegistrations,
   type HardwareKeyboardCommand,
 } from "./hardwareKeyboardCommands.ts";
+import { HOSTED_APP_URL } from "../../cloud/config.ts";
 
 const NO_THREAD = Atom.make(null);
 
@@ -71,6 +72,7 @@ export function HardwareKeyboardCommandProvider() {
               pullRequests: activeThread?.pullRequests,
               linkedPullRequestUrl:
                 (activeThread?.linkedPullRequest ?? activeThread?.branchPullRequest)?.url ?? null,
+              ...(HOSTED_APP_URL ? { hostedAppUrl: HOSTED_APP_URL } : {}),
             },
             m,
           ),

@@ -7,9 +7,8 @@ export function providerAuthReturnUrl(value: string | undefined): string | undef
     const url = new URL(value);
     const desktop =
       [`${APP_URL_SCHEME}:`, `${APP_DEV_URL_SCHEME}:`].includes(url.protocol) && url.host === "app";
-    const web =
-      ["http:", "https:"].includes(url.protocol) &&
-      (isLoopbackHost(url.hostname) || url.origin === "https://app.t3.codes");
+    // No hosted origin is trusted by default: a return goes to the desktop app or a loopback page.
+    const web = ["http:", "https:"].includes(url.protocol) && isLoopbackHost(url.hostname);
     if (
       url.username ||
       url.password ||

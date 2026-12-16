@@ -1,16 +1,17 @@
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-association.json";
 import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
+const publicEnv = vi.hoisted((): Record<string, string> => ({}));
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT, ...publicEnv }),
 }));
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  for (const key of Object.keys(publicEnv)) delete publicEnv[key];
 });
 
 async function loadConfig(variant: string | undefined) {
@@ -32,15 +33,30 @@ it.each([
   const config = await loadConfig(value);
   expect(config.ios?.bundleIdentifier).toBe(identifier);
   expect(config.android?.package).toBe(identifier);
-  // Copied thread links open this app only while app.t3.codes lists it. That host is T3 Code's,
-  // so it never lists Anduril and T3 Code's links keep opening T3 Code.
-  const host = new URL(DEFAULT_HOSTED_APP_URL).host;
-  expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);
   expect(appleAppSiteAssociation.applinks.details[0]?.appIDs).not.toContain(
     `${config.ios?.appleTeamId}.${identifier}`,
   );
-  expect(config.android?.intentFilters?.[0]?.data).toEqual([
-    { scheme: "https", host, pathPrefix: "/threads/" },
-  ]);
   expect(assetLinks.map((link) => link.target.package_name)).not.toContain(identifier);
+});
+
+it("claims no web domains and sends no traces when no hosted app or Clerk instance is configured", async () => {
+  const config = await loadConfig("production");
+  expect(config.ios?.associatedDomains).toEqual([]);
+  expect(config.android?.intentFilters).toEqual([]);
+  expect(config.extra?.observability?.tracesUrl).toBeNull();
+});
+
+it("claims the configured hosted app and Clerk instance domains", async () => {
+  publicEnv.EXPO_PUBLIC_HOSTED_APP_URL = "https://app.example.test";
+  // Encodes the Clerk frontend API host clerk.example.test.
+  publicEnv.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==";
+  const config = await loadConfig("production");
+  expect(config.ios?.associatedDomains).toEqual([
+    "applinks:clerk.example.test",
+    "webcredentials:clerk.example.test",
+    "applinks:app.example.test",
+  ]);
+  expect(config.android?.intentFilters?.[0]?.data).toEqual([
+    { scheme: "https", host: "app.example.test", pathPrefix: "/threads/" },
+  ]);
 });
