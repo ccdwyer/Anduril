@@ -21,6 +21,7 @@ import {
   type FactoryVerifyHeadRefKind,
   type FactoryVerifyHeadRun,
 } from "@t3tools/contracts";
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -462,7 +463,13 @@ export const startVerifyHead = Effect.fn("VerifyHead.startVerifyHead")(function*
   if (platforms.length === 0)
     return yield* fail(
       "invalid_input",
-      "No verifier is turned on for this project. Set up web, iOS or Android verification in the Board first.",
+      [
+        "No verifier is turned on for this project. To set one up from a terminal:",
+        `1. \`${APP_CLI_NAME} factory verifier add --project ${projectId} --preset <file>\`, with a web, iOS or Android preset (examples in docs/factory/b2/presets).`,
+        `2. For iOS or Android, \`${APP_CLI_NAME} factory devices provision --platform <ios|android> --project ${projectId} --update-preset\` creates a device and puts it in that preset.`,
+        "3. Run verify again.",
+        "Or turn a verifier on in the Board's Project setup.",
+      ].join("\n"),
     );
   const off = platforms.filter((platform) => !enabled.has(platform));
   if (off.length > 0)
