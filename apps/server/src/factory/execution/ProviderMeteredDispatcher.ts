@@ -60,13 +60,14 @@ import {
 import type { PromptTemplateResolverPort } from "../steering/templates/promptTemplates.ts";
 import { resolveServerProjectWorkspaceBinding } from "./ProjectWorkspaceBinding.ts";
 import { readApprovedLessons } from "../improvement/lessons/LessonPrompt.ts";
+import { readBuilderRepoInstructions } from "../builder/BuilderIsolation.ts";
 import { DecisionRetrievalPort } from "../memory/DecisionRetrievalPort.ts";
 import {
   readBuilderDecisions,
   renderBuilderReference,
   renderWorkflowStepPrompt,
 } from "./WorkflowStepPrompt.ts";
-import { WorktreeSessionCoordinator } from "./WorktreeSessionCoordinator.ts";
+import { runGit, WorktreeSessionCoordinator } from "./WorktreeSessionCoordinator.ts";
 import {
   LOCAL_COORDINATOR_PAUSED,
   LOCAL_COORDINATOR_WORKER_ID,
@@ -1846,8 +1847,19 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
               // Read after the project, lease and checkout checks, so a moved project or a
               // revoked member gets nothing, and again on every resume.
               const isBuilder = context.node.role === "builder" || context.node.role == null;
+              const checkout = workspacePath;
               const reference = isBuilder
                 ? renderBuilderReference({
+                    repoInstructions: yield* readBuilderRepoInstructions({
+                      git: (args) => runGit(checkout, args),
+                      revision: preparedBaseSha,
+                    }).pipe(
+                      Effect.catch((cause) =>
+                        Effect.logWarning("factory.builder.repo-instructions-unreadable", {
+                          cause,
+                        }).pipe(Effect.as(undefined)),
+                      ),
+                    ),
                     decisions: yield* readBuilderDecisions({
                       projectId,
                       actorId:

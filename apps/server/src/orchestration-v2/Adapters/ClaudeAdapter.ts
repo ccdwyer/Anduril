@@ -243,7 +243,6 @@ import {
   builderClaudeVersionWarning,
   builderEnvironment,
   builderLaunch,
-  readBuilderRepoInstructions,
   type FactoryBuilderConfig,
 } from "../../factory/builder/BuilderIsolation.ts";
 import {
@@ -2975,8 +2974,6 @@ export function makeClaudeQueryOptions(input: {
    * here, and no user settings, so none of the user's own servers, hooks or plugins load.
    */
   readonly builder?: boolean;
-  /** A builder's repository instructions, which T3 reads since no worktree settings load. */
-  readonly builderRepoInstructions?: string;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
@@ -3148,7 +3145,8 @@ export function makeClaudeQueryOptions(input: {
       : {}),
     ...(environment === undefined ? {} : { env: environment }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
-    // No settings from the worktree: the builder can write them to steer its next turn.
+    // No settings from the worktree: the builder can write them to steer its next turn. Its
+    // CLAUDE.md and AGENTS.md come in Factory's step prompt, read from the admitted commit.
     ...(input.builder === true ? { strictMcpConfig: true, settingSources: [] } : {}),
     systemPrompt: {
       type: "preset" as const,
@@ -3168,7 +3166,6 @@ export function makeClaudeQueryOptions(input: {
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
-        ...(input.builderRepoInstructions === undefined ? [] : [input.builderRepoInstructions]),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
@@ -15793,34 +15790,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           // Read before closing the live process so a bad path leaves it running.
-          const [
-            appendSystemPromptFileText,
-            toolSearchOverride,
-            claudeInChrome,
-            builderRepoInstructions,
-          ] = yield* Effect.all(
-            [
-              readClaudeAppendSystemPromptFile({
-                settings: adapterOptions.settings,
-                cwd: turnInput.runtimePolicy.cwd,
-                fileSystem,
-                path,
-              }),
-              resolveToolSearchOverride(turnInput.runtimePolicy.cwd, launchArgSettings),
-              resolveClaudeInChrome(
-                mcpSession?.capabilities?.has("preview") === true,
-                turnInput.runtimePolicy.cwd,
-              ),
-              input.builder === undefined
-                ? Effect.undefined
-                : readBuilderRepoInstructions({
-                    cwd: turnInput.runtimePolicy.cwd,
-                    fileSystem,
-                    path,
-                  }),
-            ],
-            { concurrency: "unbounded" },
-          );
+          const [appendSystemPromptFileText, toolSearchOverride, claudeInChrome] =
+            yield* Effect.all(
+              [
+                readClaudeAppendSystemPromptFile({
+                  settings: adapterOptions.settings,
+                  cwd: turnInput.runtimePolicy.cwd,
+                  fileSystem,
+                  path,
+                }),
+                resolveToolSearchOverride(turnInput.runtimePolicy.cwd, launchArgSettings),
+                resolveClaudeInChrome(
+                  mcpSession?.capabilities?.has("preview") === true,
+                  turnInput.runtimePolicy.cwd,
+                ),
+              ],
+              { concurrency: "unbounded" },
+            );
           const closingExisting =
             existing !== null && (yield* Ref.get(queryContext)) === existing ? existing : null;
           const closedExistingNativeThreadId =
@@ -15913,7 +15899,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
             claudeInChrome,
             ...(input.builder === undefined ? {} : { builder: true }),
-            ...(builderRepoInstructions === undefined ? {} : { builderRepoInstructions }),
           });
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
