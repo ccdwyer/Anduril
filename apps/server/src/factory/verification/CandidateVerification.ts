@@ -231,8 +231,8 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
         Effect.forever,
         Effect.orElseSucceed(() => "lost" as const),
       );
-      // A bug ticket's fix also runs its own tests on the base and head commits, alongside the
-      // verifiers. Its commands carry their own time limits, so the verifier budget is not its.
+      // A bug ticket's fix then runs its own tests on the base and head commits, after the verifiers
+      // so heavy builds never overlap. Its commands carry their own time limits.
       const raced = yield* Effect.raceFirst(
         Effect.all(
           [
@@ -250,7 +250,7 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
               .pipe(Effect.timeoutOption(budgetMs)),
             proveCandidateBugfix(candidate),
           ],
-          { concurrency: 2 },
+          { concurrency: 1 },
         ),
         keepLease,
       );
