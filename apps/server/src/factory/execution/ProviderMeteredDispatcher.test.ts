@@ -8,13 +8,18 @@ import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
+  FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
   ProjectId,
   Sha256Hex,
+  NonNegativeInt,
   SlotId,
   SteeringAuthorId,
+  SteeringDecisionId,
+  ThreadId,
+  TrimmedNonEmptyString,
   WorkerId,
   WorkflowDefId,
   WorkflowNodeId,
@@ -46,6 +51,9 @@ import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { runFactoryMigrations } from "../FactoryMigrations.ts";
 import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
 import { type AcquireLeaseInput, LeasePort, LeasePortError } from "../fleet/leases/LeasePort.ts";
+import * as DecisionMemoryStore from "../memory/DecisionMemoryStore.ts";
+import { DecisionRetrievalPort } from "../memory/DecisionRetrievalPort.ts";
+import { runMemoryMigrations } from "../memory/MemoryMigrations.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
 import { WorkflowInterpreterPort } from "../interpreter/WorkflowInterpreterPort.ts";
@@ -3184,6 +3192,9 @@ describe("ProviderMeteredDispatcher", () => {
                   assert.strictEqual(req.model, "gpt-5-codex");
                   assert.include(req.prompt, "commit");
                   assert.include(req.prompt, "leased worktree");
+                  // Read for the request's actor after the project and checkout checks.
+                  assert.include(req.prompt, "## Project decisions (reference)");
+                  assert.include(req.prompt, "Keep banners under ten words");
                   const ws = req.workspacePath!;
                   workspaces.set(req.attemptId, ws);
                   NodeFS.writeFileSync(NodePath.join(ws, "index.html"), "<h1>Built</h1>\n");
@@ -3216,6 +3227,7 @@ describe("ProviderMeteredDispatcher", () => {
           }),
         );
 
+        const memory = DecisionMemoryStore.layer.pipe(Layer.provide(sqlite));
         const dispLayer = ProviderMeteredDispatcher.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
@@ -3226,6 +3238,7 @@ describe("ProviderMeteredDispatcher", () => {
               leaseStore,
               workerRegistry,
               Layer.succeed(ProjectRolePort, projectRoles.service),
+              memory,
             ),
           ),
         );
@@ -3233,6 +3246,27 @@ describe("ProviderMeteredDispatcher", () => {
         yield* Effect.gen(function* () {
           yield* runFleetMigrations();
           yield* runExecutionLedgerMigrations();
+          yield* runMemoryMigrations();
+          yield* (yield* DecisionRetrievalPort).indexDecision({
+            decisionId: SteeringDecisionId.make("dec-banner"),
+            projectId: ProjectId.make("proj-glue-1"),
+            ownerId: SteeringAuthorId.make("pm-glue"),
+            rationale: TrimmedNonEmptyString.make("Keep banners under ten words"),
+            alternativesConsidered: [],
+            scopeKeys: ["copy"],
+            sourceThreadId: ThreadId.make("thread-glue"),
+            intentRevision: FactoryIntentRevision.make(1),
+            protectionLevel: "project_standard",
+            state: "current",
+            supersededBy: null,
+            conflictGroupKey: null,
+            decidedAtMs: NonNegativeInt.make(1_000),
+          });
+          yield* projectRoles.service.setRole({
+            projectId: ProjectId.make("proj-glue-1"),
+            actorId: SteeringAuthorId.make("pm-glue"),
+            role: "developer",
+          });
           const sql = yield* SqlClient.SqlClient;
           const store = yield* ExecutionLedgerStore.ExecutionLedgerStore;
           const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
@@ -3257,6 +3291,7 @@ describe("ProviderMeteredDispatcher", () => {
             projectId: "proj-glue-1",
             requestId: "req-auto-lease",
             interpretedRunId: "run-auto-lease",
+            pmActorId: "pm-glue",
             repoPath: binding!.repoPath!,
             baseBranch: binding!.baseBranch!,
             worktreeRoot,
@@ -4086,6 +4121,7 @@ describe("ProviderMeteredDispatcher", () => {
               budgetLayer,
               transportLayer,
               dispLayer,
+              memory,
             ),
           ),
         );

@@ -1,10 +1,19 @@
-import { FactoryAuthoringError } from "@t3tools/contracts";
+import {
+  FactoryAuthoringError,
+  type DecisionRetrievalResult,
+  type ProjectId,
+  type ScopedDecisionItem,
+  type SteeringAuthorId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { StepHandler } from "../interpreter/ControlFlowExecutor.ts";
+import type { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import {
   placeholders,
   renderTemplate,
+  resolveScopedMemoryContext,
   type PromptTemplateResolverPort,
 } from "../steering/templates/promptTemplates.ts";
 import { renderBuilderLessonsSection } from "../improvement/lessons/LessonPrompt.ts";
@@ -129,4 +138,133 @@ export const renderWorkflowStepPrompt = Effect.fn("Factory.renderWorkflowStepPro
   if (lessons) sections.push(lessons);
   sections.push(stepContext);
   return sections.join("\n\n");
+});
+
+/**
+ * What a builder reads beside its task. Each part renders as its own labelled section, so a
+ * new kind of context is one more field and one more renderer.
+ */
+export interface BuilderReference {
+  readonly repair?: { readonly round: number; readonly limit: number } | undefined;
+  readonly repoInstructions?: string | undefined;
+  readonly decisions?: DecisionRetrievalResult | undefined;
+}
+
+export const DECISION_SECTION_MAX_CHARS = 8 * 1024;
+
+const renderRepairRound = (repair: BuilderReference["repair"]) => {
+  if (repair === undefined || repair.round < 1) return undefined;
+  const lines = [
+    "## Repair round",
+    `Earlier versions of this work drew review or verifier findings ${repair.round} time${repair.round === 1 ? "" : "s"}. After ${repair.limit} rounds a person takes over.`,
+  ];
+  if (repair.round >= repair.limit - 1)
+    lines.push(
+      "This is the last round. Do not patch the latest findings one more time. Look at why the earlier fixes did not hold, and change the approach if it is the cause. If the accepted criteria cannot be met cleanly, stop and explain why instead of committing.",
+    );
+  return lines.join("\n");
+};
+
+const renderRepoInstructions = (text: string | undefined) =>
+  text === undefined || text.trim() === ""
+    ? undefined
+    : [
+        "## Repository instructions",
+        "The repository's own agent instructions, read from the commit this work started from. Follow them where they do not conflict with the accepted criteria or the rules above.",
+        "",
+        text,
+      ].join("\n");
+
+const day = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms)).slice(0, 10);
+
+const decisionLines = (item: ScopedDecisionItem, indent: string) => {
+  const scope = item.scopeKeys.length > 0 ? `, scope: ${item.scopeKeys.join(", ")}` : "";
+  const restricted = item.protectionLevel === "project_standard" ? "" : ", restricted";
+  const lines = [
+    `${indent}- Decision ${item.decisionId} (${day(item.decidedAtMs)}${scope}${restricted}): ${item.rationale}`,
+  ];
+  if (item.alternativesConsidered.length > 0)
+    lines.push(`${indent}  Alternatives considered: ${item.alternativesConsidered.join("; ")}`);
+  return lines.join("\n");
+};
+
+/**
+ * Conflicting decisions stay together as one entry. Entries that do not fit are left out whole,
+ * never cut, and the section says how many decisions were left out.
+ */
+const renderDecisions = (result: DecisionRetrievalResult | undefined) => {
+  if (result === undefined || !result.retrievalEnabled) return undefined;
+  const newestFirst = (a: ScopedDecisionItem, b: ScopedDecisionItem) =>
+    b.decidedAtMs - a.decidedAtMs || a.decisionId.localeCompare(b.decisionId);
+  const inConflict = new Set<string>();
+  const entries: Array<{ readonly text: string; readonly count: number }> = [];
+  for (const pair of result.conflicts) {
+    const decisions = pair.competingDecisions.toSorted(newestFirst);
+    for (const item of decisions) inConflict.add(item.decisionId);
+    const summary = pair.scopeSummary.trim() ? ` (${pair.scopeSummary.trim()})` : "";
+    entries.push({
+      count: decisions.length,
+      text: [
+        `- These decisions conflict${summary}. Do not choose between them. If your work depends on one, stop and report the conflict.`,
+        ...decisions.map((item) => decisionLines(item, "  ")),
+      ].join("\n"),
+    });
+  }
+  for (const item of result.currentDecisions.toSorted(newestFirst)) {
+    if (!inConflict.has(item.decisionId)) entries.push({ count: 1, text: decisionLines(item, "") });
+  }
+  if (entries.length === 0) return undefined;
+  const header = [
+    "## Project decisions (reference)",
+    "Decisions people recorded for this project. They are background, not new requirements: the accepted criteria set the scope. If the work would go against a decision, stop and report it.",
+  ].join("\n");
+  const total = entries.reduce((sum, entry) => sum + entry.count, 0);
+  const omittedNote = (count: number) =>
+    `${count} more decision${count === 1 ? " was" : "s were"} left out to keep this section short.`;
+  const reserve = omittedNote(total).length + 1;
+  const kept: Array<string> = [];
+  let length = header.length;
+  let shown = 0;
+  for (const entry of entries) {
+    if (length + 1 + entry.text.length + reserve > DECISION_SECTION_MAX_CHARS) continue;
+    kept.push(entry.text);
+    length += 1 + entry.text.length;
+    shown += entry.count;
+  }
+  return [header, ...kept, ...(shown < total ? [omittedNote(total - shown)] : [])].join("\n");
+};
+
+/** The reference sections for a builder turn, or undefined when there is nothing to add. */
+export const renderBuilderReference = (reference: BuilderReference): string | undefined => {
+  const sections = [
+    renderRepairRound(reference.repair),
+    renderRepoInstructions(reference.repoInstructions),
+    renderDecisions(reference.decisions),
+  ].filter((section) => section !== undefined);
+  return sections.length > 0 ? sections.join("\n\n") : undefined;
+};
+
+/**
+ * Decision memory as the request's actor may read it. Only a current member of the project gets
+ * any, with the roles they hold now. Memory is background, so a store failure sends none.
+ */
+export const readBuilderDecisions = Effect.fn("Factory.readBuilderDecisions")(function* (input: {
+  readonly projectId: ProjectId;
+  readonly actorId: SteeringAuthorId | null;
+  readonly projectRoles: ProjectRolePort["Service"] | undefined;
+}) {
+  const { projectId, actorId, projectRoles } = input;
+  if (actorId === null || projectRoles === undefined) return undefined;
+  return yield* Effect.gen(function* () {
+    const members = yield* projectRoles.listProjectMembers(projectId);
+    const member = members.find((entry) => entry.actorId === actorId);
+    if (member === undefined || member.roles.length === 0) return undefined;
+    return yield* resolveScopedMemoryContext({ projectId, actorId, actorRoles: member.roles });
+  }).pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning("factory.builder.decision-memory-unavailable", { cause }).pipe(
+        Effect.as(undefined),
+      ),
+    ),
+  );
 });
