@@ -1472,6 +1472,8 @@ export const makeSimctlIosSimulatorDriver = (
         | undefined;
       // Why sign-in or a setup step did not finish, so nothing on screen is judged.
       let setupBlocked: string | undefined;
+      // LogBox notices closed before sign-in, which they can cover; evidence for the observations.
+      let signInLogBox: ReadonlyArray<string> = [];
 
       const eraseSimulator: IosSimulatorSession["eraseSimulator"] = Effect.fn(
         "IosSimulatorDriver.simctl.eraseSimulator",
@@ -1880,6 +1882,7 @@ export const makeSimctlIosSimulatorDriver = (
           urlUnopened = undefined;
           starting = undefined;
           setupBlocked = undefined;
+          signInLogBox = [];
           const failed = (cause: unknown) =>
             new IosSimulatorDriverError({
               reason: "launch_failed",
@@ -1921,6 +1924,7 @@ export const makeSimctlIosSimulatorDriver = (
             if (setupSteps?.length) yield* runSteps(setupSteps);
             if (setupBlocked !== undefined || (signIn === undefined && signedIn === undefined))
               return;
+            signInLogBox = yield* dismissLogBox(wdaBaseUrl);
             const device = signInDevice(wdaBaseUrl);
             setupBlocked =
               signIn !== undefined
@@ -2088,14 +2092,13 @@ export const makeSimctlIosSimulatorDriver = (
             });
             let parsed = yield* readScreen;
             // A dev build's LogBox is closed and the screen under it read again.
-            const logBoxDismissed =
+            const closedNow =
               nextLogBoxDismissal(readLogBox(parsed.accessibilityTree)) === undefined
                 ? []
                 : yield* dismissLogBox(baseUrl);
-            if (logBoxDismissed.length > 0) {
-              reactNativeDev = true;
-              parsed = yield* readScreen;
-            }
+            if (closedNow.length > 0) parsed = yield* readScreen;
+            const logBoxDismissed = [...signInLogBox, ...closedNow];
+            if (logBoxDismissed.length > 0) reactNativeDev = true;
 
             if (parsed.unreadable !== undefined)
               return yield* unreadableScreen(
