@@ -58,7 +58,51 @@ This confirms the project folder as the repository builds start from. Anduril de
 
 If the server administrator manages the binding with `ANDURIL_FACTORY_PROJECT_REPOS_JSON`, the command says so and changes nothing.
 
-## 5. Add a verifier preset
+## 5. Get the machine ready for mobile verification
+
+Skip this step if you verify only on the web. iOS needs a Mac. A Linux machine can verify Android only.
+
+```sh
+anduril factory devices status
+```
+
+This lists what the machine has and what is missing: Xcode, simctl and an iOS runtime, and WebDriverAgent on a Mac; the Android SDK, adb, the emulator, avdmanager, Java and a system image everywhere. On Linux it also checks that `/dev/kvm` is usable, because the emulator needs hardware acceleration. Each missing item comes with the command that fixes it. Add `--json` for a script.
+
+### macOS: iOS and Android
+
+```sh
+anduril factory devices provision --platform ios
+anduril factory devices wda build
+anduril factory devices provision --platform android
+```
+
+- `provision --platform ios` creates a simulator named `anduril-verify-ios` on the newest installed iOS runtime and the newest iPhone it offers, and boots it. Pass `--runtime 27.0` or `--device-type "iPhone 17 Pro"` to choose.
+- `wda build` downloads the [appium-ios](https://github.com/appium/appium-ios) repository and builds its WebDriverAgent for the simulator. Pass `--source <folder>` to build a checkout you already have. The build is kept in Anduril's cache with its version, and it is rebuilt only when that version or Xcode changes. You do not start WebDriverAgent yourself: the iOS verifier starts it on Anduril's simulator when it needs it.
+
+### Linux: Android only
+
+Install the Android command-line tools in `~/Android/Sdk` (or set `ANDROID_HOME`), with Java 17 or newer, then:
+
+```sh
+anduril factory devices status
+anduril factory devices provision --platform android --install-image "system-images;android-36;google_apis;x86_64"
+```
+
+`--install-image` runs `sdkmanager` and accepts its licenses. Without it, nothing is downloaded: the command names the image to install and stops. If a system image is installed already, leave the flag out.
+
+### What provisioning does
+
+- `provision --platform android` creates an emulator named `anduril-verify-android` from the newest installed system image (or `--image <id>`), starts it with no window, and waits for it to boot.
+- Running `provision` again reuses the device, and starts it again if it stopped. It never makes a second one.
+- Anduril records the devices it creates in its data folder. It never changes a device it did not create. If a device with its name already exists and Anduril did not make it, the command stops and says so.
+- Long downloads and builds show progress. Press Ctrl-C to stop them; nothing half-built is kept.
+- `anduril factory devices remove` stops and deletes the devices Anduril created, and any WebDriverAgent it started. Add `--platform ios` or `--platform android` to remove just one.
+
+Provisioning prints the device's UDID or serial and the preset fields that name it. Put those fields in the preset in the next step. If the project already has a preset for that platform, add `--update-preset` to `provision` to write them in for you. Like `verifier update`, that needs the running server and your own terminal.
+
+The devices and WebDriverAgent decide what the iOS and Android verifiers see, so in an agent's shell `provision`, `remove` and `wda build` run only under a setup grant with the `devices` scope (see [Let an agent do the setup](#let-an-agent-do-the-setup)). The running server checks the grant and records each use before the command starts, and a command still running when the grant expires is stopped. `provision --update-preset` changes the preset, so it also needs the `verifier` scope. `status` runs anywhere.
+
+## 6. Add a verifier preset
 
 Write the preset as a JSON file. Its `platform` field (`web`, `ios` or `android`) picks the verifier. [Portable verifier presets](b2/presets/README.md) describes every field and includes examples.
 
@@ -90,7 +134,7 @@ anduril factory verifier secrets unset --platform ios --name SIGN_IN_PASSWORD
 
 `list` shows each declared secret as bound and set on the server, bound but not set, or not bound, with its variable. The Board's verifier settings show the same. `unset` removes the binding and leaves the variable alone.
 
-## 6. Publish the recommended workflow
+## 7. Publish the recommended workflow
 
 ```sh
 anduril factory workflow publish
@@ -98,7 +142,7 @@ anduril factory workflow publish
 
 This runs the recommended workflow in the sandbox and publishes it if the dry run passes, as **Publish recommended workflow** does on the Board. If it is already published, the command changes nothing. If a different version is published, or a draft is open in Designer, the command refuses. Change the workflow in Designer instead.
 
-## 7. Check a head
+## 8. Check a head
 
 ```sh
 anduril factory verify --ref main --criteria criteria.txt --wait
@@ -116,7 +160,7 @@ anduril factory grant-setup --minutes 30 --thread <thread-id> --scope verifier,s
 
 The agent can then run the setup commands the grant covers until it expires. Nothing passes through chat: the grant is a key in a file in the server's data folder that only your OS user can read, and the commands in the agent's shell use it to sign each request. The command prints the grant id, its scopes and when it expires, never the key.
 
-- `--scope` lists what the agent may change: `bind` (the repository), `verifier` (presets), `secrets` (secret bindings) and `publish` (the recommended workflow). Reading the setup is always allowed. Give a comma-separated list, or repeat the flag. A preset with bound secrets decides where those secrets are used, so changing it needs `secrets` as well as `verifier`.
+- `--scope` lists what the agent may change: `bind` (the repository), `verifier` (presets), `secrets` (secret bindings), `publish` (the recommended workflow) and `devices` (`anduril factory devices provision`, `remove` and `wda build`). Reading the setup is always allowed. Give a comma-separated list, or repeat the flag. A preset with bound secrets decides where those secrets are used, so changing it needs `secrets` as well as `verifier`.
 - `--minutes` is how long the grant lasts, at most 120.
 - `--thread` limits the grant to one Anduril thread. Without it, the first Anduril thread to use the grant gets it. Agents outside Anduril threads share a single claim, so give them a grant only while one such agent runs.
 

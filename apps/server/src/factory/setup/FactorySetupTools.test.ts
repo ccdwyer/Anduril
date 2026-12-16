@@ -851,6 +851,66 @@ it.live(
     ),
 );
 
+it.live(
+  "device commands run under a setup grant only while it is in force and has the devices scope",
+  () =>
+    withGrantLayer(() =>
+      Effect.gen(function* () {
+        const devices = { action: "use_devices", projectId: PROJECT } as const;
+        const verifierOnly = generateSetupGrantKeys();
+        const verifierId =
+          (yield* issueGrant(verifierOnly, { scopes: ["verifier"], threadId: SETUP_THREAD }))
+            .issuedGrant?.grantId ?? "";
+        expect(yield* grantCall(verifierOnly, verifierId, SETUP_THREAD, devices)).toMatchObject({
+          code: "capability_denied",
+          message: "This setup grant does not include the devices scope.",
+        });
+
+        const keys = generateSetupGrantKeys();
+        const grantId =
+          (yield* issueGrant(keys, { scopes: ["devices"], threadId: SETUP_THREAD })).issuedGrant
+            ?.grantId ?? "";
+        expect((yield* grantCall(keys, grantId, SETUP_THREAD, devices)).change).toBe(
+          "Device commands are allowed.",
+        );
+        // The devices scope changes no preset: provision --update-preset needs verifier as well.
+        expect(
+          yield* grantCall(keys, grantId, SETUP_THREAD, {
+            action: "set_verifier",
+            projectId: PROJECT,
+            preset: IOS_PRESET,
+          }),
+        ).toMatchObject({
+          code: "capability_denied",
+          message: "This setup grant does not include the verifier scope.",
+        });
+
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE factory_setup_grants SET expires_at_ms = 1 WHERE grant_id = ${grantId}`;
+        expect((yield* grantCall(keys, grantId, SETUP_THREAD, devices)).message).toBe(
+          "This setup grant has expired. Ask the owner for a new one.",
+        );
+
+        const later = generateSetupGrantKeys();
+        const laterId =
+          (yield* issueGrant(later, { scopes: ["devices"], threadId: SETUP_THREAD })).issuedGrant
+            ?.grantId ?? "";
+        yield* call({ action: "revoke_setup_grants", projectId: PROJECT });
+        expect((yield* grantCall(later, laterId, SETUP_THREAD, devices)).message).toBe(
+          "This setup grant was revoked.",
+        );
+
+        expect((yield* grantUses).map((use) => [use.grant_id, use.action, use.outcome])).toEqual([
+          [verifierId, "use_devices", "refused"],
+          [grantId, "use_devices", "done"],
+          [grantId, "set_verifier", "refused"],
+          [grantId, "use_devices", "refused"],
+          [laterId, "use_devices", "refused"],
+        ]);
+      }),
+    ),
+);
+
 it.live("a setup grant is refused once it expires, and uses left open are closed", () =>
   withGrantLayer(() =>
     Effect.gen(function* () {

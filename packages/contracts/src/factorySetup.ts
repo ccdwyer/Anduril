@@ -21,10 +21,11 @@ export const FactorySetupAction = Schema.Literals([
   "unbind_secret",
   "grant_setup",
   "revoke_setup_grants",
+  "use_devices",
 ]);
 export type FactorySetupAction = typeof FactorySetupAction.Type;
 
-/** What a setup grant lets an agent change: `devices` is reserved for device provisioning. */
+/** What a setup grant lets an agent change: `devices` covers `anduril factory devices`. */
 export const FactorySetupGrantScope = Schema.Literals([
   "bind",
   "verifier",

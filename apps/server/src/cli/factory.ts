@@ -23,6 +23,7 @@ import { Command, Flag } from "effect/cli";
 import { generateSetupGrantKeys, signSetupGrantUse } from "../factory/setup/setupGrantProof.ts";
 import { agentShellMarker } from "./agentShell.ts";
 import { projectLocationFlags } from "./config.ts";
+import { type DeviceSetupFlags, makeDevicesCommand, presetFieldsText } from "./factoryDevices.ts";
 import {
   jsonFlag,
   printJson,
@@ -323,20 +324,27 @@ const agentSetupGrant = Effect.fn("cli.factory.agentSetupGrant")(function* (
   return { ...grant.value, threadId: env.T3CODE_THREAD_ID?.trim() || null };
 });
 
-/** Runs one `factory_setup` action for the project and prints the setup it returns. */
-const runSetup = Effect.fn("cli.factory.runSetup")(function* (
+type SetupCall = (action: Readonly<Record<string, unknown>>) => ReturnType<typeof callSetup>;
+
+/**
+ * Opens a local-operator session for the project and gives `body` a `factory_setup` caller. In an
+ * agent's shell every call is signed with the owner's setup grant, which the server checks.
+ */
+const withSetupCalls = Effect.fn("cli.factory.withSetupCalls")(function* <A, E, R>(
   flags: {
     readonly baseDir: Option.Option<string>;
     readonly project: string;
     readonly json: boolean;
   },
   name: string,
-  args: Readonly<Record<string, unknown>>,
-  check?: (state: FactorySetupState) => Effect.Effect<void, ThreadUsageError>,
-  print: (state: FactorySetupState) => Effect.Effect<void> = (state) =>
-    flags.json ? printJson(state) : printSetup(state),
+  body: (
+    call: SetupCall,
+    grant:
+      | { readonly grantId: string; readonly threadId: string | null; readonly expiresAtMs: number }
+      | undefined,
+  ) => Effect.Effect<A, E, R>,
 ) {
-  yield* withThreadTools(
+  return yield* withThreadTools(
     { ...flags, clientLabel: `${APP_CLI_NAME} factory ${name}`, localOperator: true },
     Effect.fn("cli.factory.setup")(function* (tools, session) {
       const grant = yield* agentSetupGrant(name, session.secretsDir);
@@ -351,8 +359,34 @@ const runSetup = Effect.fn("cli.factory.runSetup")(function* (
           projectId: project.id,
         }),
       };
-      const call = (action: Readonly<Record<string, unknown>>) =>
-        callSetup(tools, { ...action, projectId: project.id, ...(setupGrant && { setupGrant }) });
+      return yield* body(
+        (action) =>
+          callSetup(tools, { ...action, projectId: project.id, ...(setupGrant && { setupGrant }) }),
+        grant && {
+          grantId: grant.grantId,
+          threadId: grant.threadId,
+          expiresAtMs: grant.expiresAtMs,
+        },
+      );
+    }),
+  );
+});
+
+/** Runs one `factory_setup` action for the project and prints the setup it returns. */
+const runSetup = Effect.fn("cli.factory.runSetup")(function* (
+  flags: {
+    readonly baseDir: Option.Option<string>;
+    readonly project: string;
+    readonly json: boolean;
+  },
+  name: string,
+  args: Readonly<Record<string, unknown>>,
+  check?: (state: FactorySetupState) => Effect.Effect<void, ThreadUsageError>,
+  print: (state: FactorySetupState) => Effect.Effect<void> = (state) =>
+    flags.json ? printJson(state) : printSetup(state),
+) {
+  yield* withSetupCalls(flags, name, (call) =>
+    Effect.gen(function* () {
       if (check) yield* check(yield* call({ action: "status" }));
       yield* print(yield* call(args));
     }),
@@ -602,6 +636,50 @@ const verifierSecretsCommand = Command.make("secrets").pipe(
   ),
   Command.withSubcommands([secretsSetCommand, secretsListCommand, secretsUnsetCommand]),
 );
+/**
+ * What `devices` needs from the server: a check that an agent's setup grant covers device
+ * commands, and a way to merge a provisioned device into the platform's preset.
+ */
+const deviceSetup = {
+  authorize: Effect.fn("cli.factory.devices.authorize")(function* (
+    flags: DeviceSetupFlags,
+    command: string,
+  ) {
+    // In a person's own terminal device commands need no server; only a grant does.
+    if (!agentShellMarker(yield* HostProcess.Environment)) return undefined;
+    return yield* withSetupCalls(flags, `devices ${command}`, (call, grant) =>
+      call({ action: "use_devices" }).pipe(Effect.as(grant)),
+    );
+  }),
+  // Saved through set_verifier, so under a grant it needs the verifier scope, and secrets too
+  // when the preset has bound secrets.
+  updatePreset: (
+    flags: DeviceSetupFlags,
+    platform: "ios" | "android",
+    fields: Readonly<Record<string, string | number>>,
+  ) =>
+    withSetupCalls(flags, "devices provision --update-preset", (call) =>
+      Effect.gen(function* () {
+        const state = yield* call({ action: "status" });
+        const current = state.verifiers.find((verifier) => verifier.platform === platform);
+        if (!current)
+          return yield* new ThreadUsageError({
+            detail: `This server has no ${platform} verifier. Check ANDURIL_FACTORY_VERIFIERS_ENABLED and ANDURIL_FACTORY_${platform.toUpperCase()}_VERIFIER.`,
+          });
+        if (current.preset === null)
+          return yield* new ThreadUsageError({
+            detail: `The project has no ${platform} preset yet. Add one with \`${APP_CLI_NAME} factory verifier add\` that includes ${presetFieldsText(fields)}.`,
+          });
+        const next = yield* call({
+          action: "set_verifier",
+          preset: { ...current.preset, ...fields },
+          enabled: current.enabled,
+        });
+        if (flags.json) yield* printJson(next);
+        else yield* printSetup(next);
+      }),
+    ),
+};
 
 const verifierCommand = Command.make("verifier").pipe(
   Command.withDescription("Add, list or update a project's verifier presets and their secrets."),
@@ -730,6 +808,7 @@ export const factoryCommand = Command.make("factory").pipe(
     workflowCommand,
     verifierCommand,
     grantSetupCommand,
+    makeDevicesCommand(deviceSetup),
     verifyCommand,
     statusCommand,
   ]),

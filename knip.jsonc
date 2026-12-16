@@ -75,6 +75,8 @@
         "graphql.config.ts",
         // Executed by path as a fake Codex app-server. It never ships.
         "src/factory/execution/testkit/FakeCodexTurn.fixture.mjs",
+        // Executed by path as fake simctl, adb, emulator and xcodebuild in device tests.
+        "src/factory/devices/fixtures/fake-device-tool.mjs",
       ],
       // The generated operations export every selection's class.
       "ignoreIssues": {

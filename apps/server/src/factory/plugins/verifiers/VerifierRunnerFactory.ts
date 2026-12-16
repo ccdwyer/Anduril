@@ -88,6 +88,7 @@ import {
 } from "./android/AndroidVerifierPlugin.ts";
 import { readApkPackageName } from "./android/ApkManifest.ts";
 import { ANDROID_VERIFIER_MANIFEST, ANDROID_VERIFIER_PLUGIN_NAME } from "./android/manifest.ts";
+import { devicePaths, nodeDeviceHost, startWdaOnDemand } from "../../devices/MobileDevices.ts";
 import { readInfoPlistStrings } from "./ios/InfoPlist.ts";
 import { IosAccountProvider, makeLiveIosAccountProvider } from "./ios/IosAccountProvider.ts";
 import {
@@ -501,6 +502,11 @@ export interface ProductionVerifierRunnersOptions {
    * Node downloads a build would otherwise repeat in its throwaway HOME. Never the user's HOME.
    */
   readonly mobileToolCacheDir?: string;
+  /**
+   * The server's data folder. When it holds a simulator and a WebDriverAgent build that
+   * `anduril factory devices` made, the iOS verifier starts that WebDriverAgent if it is not up.
+   */
+  readonly deviceBaseDir?: string;
 }
 
 export interface ProductionVerifierRunners {
@@ -2281,6 +2287,29 @@ const recordBuildLog = Effect.fn("VerifierRunnerFactory.recordBuildLog")(functio
   return ids;
 });
 
+// Started before the build, from Anduril's own build, so the screen still never comes from the head.
+const startProvisionedWda = Effect.fn("VerifierRunnerFactory.startProvisionedWda")(function* (
+  baseDir: string | undefined,
+  preset: VerifierRunInput["preset"],
+) {
+  if (baseDir === undefined || preset.platform !== "ios") return;
+  const udid = preset.simulatorUdid?.trim();
+  if (preset.wdaPort === undefined || !udid) return;
+  const host = nodeDeviceHost({
+    platform: yield* HostProcess.Platform,
+    arch: yield* HostProcess.Architecture,
+    home: yield* HostProcess.HomeDirectory,
+    env: yield* HostProcess.Environment,
+  });
+  const port = preset.wdaPort;
+  const reason = yield* Effect.tryPromise({
+    try: (signal) => startWdaOnDemand(host, devicePaths(baseDir), { udid, port }, { signal }),
+    catch: (cause) => String(cause),
+  }).pipe(Effect.catch((detail) => Effect.succeed(detail)));
+  if (reason !== null)
+    yield* Effect.logInfo("WebDriverAgent was not started for the iOS verifier", { reason, port });
+});
+
 const makeIosVerifierRunner = (
   options: ProductionVerifierRunnersOptions,
   reuse: MobileBuildReuse = makeMobileBuildReuse(),
@@ -2319,6 +2348,7 @@ const makeIosVerifierRunner = (
       );
       const review = yield* pendingReview(options.reviewStore, runInput, ctx, options.reviewProof);
       if (review?.block) return yield* review.block(IOS_VERIFIER_MANIFEST, ctx);
+      yield* startProvisionedWda(options.deviceBaseDir, runInput.preset);
       const build = yield* buildForRun(
         runInput,
         ctx,

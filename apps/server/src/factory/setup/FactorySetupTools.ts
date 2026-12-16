@@ -53,7 +53,7 @@ const FactorySetupTool = Tool.make("factory_setup", {
     SqlClient.SqlClient,
   ],
   description:
-    "Set up a Factory project the way the Board's project setup does. Every action takes `projectId` and returns the project's setup. status: read it. bind_repository: confirm the project's Git checkout, with optional `baseBranch`, `worktreeRoot` (an absolute folder outside every checkout) and `repo` (owner/name). set_verifier: save `preset`, a verifier preset object whose `platform` is web, ios or android; `enabled` defaults to true. bind_secret / unbind_secret: bind `name`, a secret the `platform` verifier declares, to the project's own server variable, or remove that binding; never a value. publish_workflow: dry-run the recommended workflow and publish it. grant_setup and revoke_setup_grants are the owner's alone. A call made under a setup grant passes `setupGrant`, which the CLI fills in.",
+    "Set up a Factory project the way the Board's project setup does. Every action takes `projectId` and returns the project's setup. status: read it. bind_repository: confirm the project's Git checkout, with optional `baseBranch`, `worktreeRoot` (an absolute folder outside every checkout) and `repo` (owner/name). set_verifier: save `preset`, a verifier preset object whose `platform` is web, ios or android; `enabled` defaults to true. bind_secret / unbind_secret: bind `name`, a secret the `platform` verifier declares, to the project's own server variable, or remove that binding; never a value. publish_workflow: dry-run the recommended workflow and publish it. use_devices: check that the call's setup grant covers device commands, which the CLI then runs on this machine. grant_setup and revoke_setup_grants are the owner's alone. A call made under a setup grant passes `setupGrant`, which the CLI fills in.",
   parameters: Schema.Struct({
     action: FactorySetupAction,
     projectId: ProjectId,
@@ -381,6 +381,7 @@ const GRANTS: Record<Params["action"], FactorySetupGrant> = {
   publish_workflow: "publish_recommended_workflow",
   grant_setup: "read_setup",
   revoke_setup_grants: "read_setup",
+  use_devices: "read_setup",
 };
 
 const denied = (message: string) =>
@@ -504,6 +505,8 @@ const runAction = Effect.fn("FactorySetupTools.runAction")(
         return yield* grantSetup(input, actorId);
       case "revoke_setup_grants":
         return yield* revokeGrants(input);
+      case "use_devices":
+        return yield* readState(input.projectId, "Device commands are allowed.");
     }
   },
   (effect, input, actorId) =>
