@@ -67,10 +67,12 @@ The verifier reads the app id from the built binary and refuses a build whose id
 - `simulatorDriver` (`"simctl" | "argent"`, optional): Simulator driver adapter (defaults to `"simctl"`).
 - `simulatorDeviceName` (string, optional): The name that simulator must have (for example `"iPhone 17 Pro"`). The verifier checks it before it erases or uninstalls anything, and touches nothing if they differ.
 - `simulatorUdid` (string, optional; required for a production binding): The simulator the verifier uses. Give it a simulator kept for verification only, never one open in T3 Code's Device panel or used by a person: the verifier reinstalls or erases it and drives it. It must appear in `xcrun simctl list devices` for the user that runs the verifier; otherwise the run is blocked before anything is touched. See [Devices for mobile verification](../../../../README.md#devices-for-mobile-verification).
+- `wdaPort` (integer from 1024 to 65535, optional; needed for sign-in and setup steps): The port WebDriverAgent listens on for this simulator, always on `127.0.0.1`. Through it the verifier reads the screen, knows which app is in front, runs `setupSteps`, and signs in with `signIn` or `session`. Without it, sign-in is blocked with "Sign-in needs WebDriverAgent on iOS" and setup steps do not run. `anduril factory devices provision --platform ios` picks a free port and prints it with `simulatorUdid` and `simulatorDeviceName`; `--update-preset` writes all three into the project's iOS preset. Build WebDriverAgent once with `anduril factory devices wda build`. You do not start it yourself: when `wdaPort` and `simulatorUdid` name Anduril's simulator and nothing answers on the port, the verifier starts WebDriverAgent there before the build. A WebDriverAgent you started yourself on that port is used as it is. See [Get the machine ready for mobile verification](../../setup-from-terminal.md#5-get-the-machine-ready-for-mobile-verification).
 - `bootTimeoutMs` (positive integer up to 1800000, optional): How long one simulator boot may take, apart from `timeoutMs` (defaults to 600000, 10 minutes). A boot that runs out is tried once more before the run is blocked, since a simulator idle for days can take minutes to boot the first time.
 - `resetMode` (`"uninstall_reinstall" | "erase_boot"`, optional): State reset strategy between verification attempts.
 - `derivedDataDir` (string, optional): Relative Xcode derived data directory (for example `"ios/build"`).
-- `toolPaths` (record of string to string, optional): Explicit tool binary overrides (for example `{ "xcrun": "xcrun" }`). Never hardcode personal user home paths.
+- `toolPaths` (record of string to string, optional): Explicit tool binary overrides (for example `{ "xcrun": "xcrun" }`). Never hardcode personal user home paths. Without `wdaPort`, `{ "argent": "argent" }` lets the verifier read the screen through the argent CLI instead; it cannot sign in or run setup steps that way.
+- `sourcePaths` (string[], optional): Repository folders outside the app's own folder that the app also builds from, for example `["packages/ui"]`. The app's folder is the one above `ios/` in `appPath` or `derivedDataDir`. Anduril uses the app's folder and these to tell whether a change touches the app.
 
 ### Android-Specific Fields (`platform: "android"`)
 
@@ -78,7 +80,14 @@ The verifier reads the app id from the built binary and refuses a build whose id
 - `apkPath` (string, optional): Relative path of the built APK (defaults to `android/app/build/outputs/apk/release/app-release.apk`).
 - `emulatorSerial` (string, required unless `deviceId` is set): The emulator the verifier uses, for example `emulator-5580`. There is no default device.
 - `emulatorAvdName` (string, optional): The AVD that serial must be. The verifier checks it before it uninstalls or clears anything, and touches nothing if they differ.
-- `emulatorDriver` (`"adb"`, optional): `adb` is the driver that can read the screen.
+- `emulatorDriver` (`"adb"`, optional): `adb` is the driver that can read the screen, and the default. `"agent_device"` is accepted but blocks every run, since it cannot read the screen yet.
+- `deviceId` (string, optional): Another name for the device serial, used when `emulatorSerial` is not set.
+- `resetMode` (`"uninstall_reinstall" | "wipe_data"`, optional): State reset strategy between verification attempts.
+- `appLinkSchemes` (string[], required) and `launchUrl` (string, optional): As on iOS.
+- `toolPaths` (record of string to string, optional): Explicit tool binary overrides, for example `{ "adb": "adb" }`.
+- `sourcePaths` (string[], optional): As on iOS, with the folder above `android/` in `apkPath`.
+
+`anduril factory devices provision --platform android` creates an emulator and prints `emulatorSerial` and `emulatorAvdName` for it; `--update-preset` writes them into the project's Android preset.
 
 ### Mobile Screen Fields (`platform: "ios"` and `"android"`, all optional)
 
@@ -109,7 +118,7 @@ Like the iOS simulator, the emulator must be kept for verification only. In part
 1. Copy either `react-web-vite.preset.json` or `expo-ios-blank.preset.json` into your project configuration.
 2. Update `presetId`, `buildCommand` or `buildRecipe`, `targetUrl` / `bundleId`, and `appLinkSchemes`.
 3. Leave `accountProvider.mode` and `login.mode` set to `"none"` for public apps, or configure `"script"` / `"http_fixture"` and secret names (never raw secret values) for authenticated apps.
-4. Validate your preset with `PresetLoader.loadFile(...)` and bind it via `factory.plugins.bindProject` without editing any factory source code.
+4. Add it with `anduril factory verifier add --preset <file>`, which validates it and turns the verifier on. For iOS or Android, then run `anduril factory devices provision --platform <ios|android> --update-preset` to give the preset a device. See [Set up Factory from a terminal](../../setup-from-terminal.md).
 
 ## Bug-fix proof
 
