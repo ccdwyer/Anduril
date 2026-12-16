@@ -1757,6 +1757,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         for (const key of BUILDER_CODEX_FEATURES_OFF) {
           assert.strictEqual(requests[0]?.config[key], false, key);
         }
+        // Factory's step prompt carries AGENTS.md from the admitted commit; Codex does not
+        // read it again from the checkout.
+        assert.strictEqual(requests[0]?.config.project_doc_max_bytes, 0);
         const stock = yield* builderMcpScenario(
           "builder-features-stock",
           { result: builderServers },
@@ -1766,6 +1769,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         for (const key of BUILDER_CODEX_FEATURES_OFF) {
           assert.notProperty(stock[0]?.config ?? {}, key);
         }
+        assert.notProperty(stock[0]?.config ?? {}, "project_doc_max_bytes");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -1780,6 +1784,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.include(args, `${key}=false`);
       assert.isAbove(args.lastIndexOf(`${key}=false`), args.indexOf("features.memories=true"));
     }
+    assert.include(args, "project_doc_max_bytes=0");
   });
 
   it.effect("does not start a builder's thread when its MCP config cannot be read", () =>

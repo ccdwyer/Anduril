@@ -1,4 +1,10 @@
-import { assert, describe, it } from "@effect/vitest";
+// oxlint-disable effecttsgo/node-builtin-import -- builds a disposable git repository fixture.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { afterAll, assert, describe, it } from "@effect/vitest";
 import {
   FactoryIntentRevision,
   FactoryRequestId,
@@ -18,6 +24,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import { readBuilderRepoInstructions } from "../builder/BuilderIsolation.ts";
 import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
 import { DecisionMemoryStore, layer as memoryStoreLayer } from "../memory/DecisionMemoryStore.ts";
 import { DecisionRetrievalPort } from "../memory/DecisionRetrievalPort.ts";
@@ -30,6 +37,7 @@ import { runOrgPolicyMigrations } from "../org/policies/OrgPolicyMigrations.ts";
 import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
 import * as ProviderMeteredDispatcher from "./ProviderMeteredDispatcher.ts";
 import { runExecutionLedgerMigrations } from "./testkit/LedgerMigrations.ts";
+import { runGit } from "./WorktreeSessionCoordinator.ts";
 import {
   DECISION_SECTION_MAX_CHARS,
   readBuilderDecisions,
@@ -61,6 +69,11 @@ const decision = (
   ...extra,
 });
 
+interface SendOptions {
+  readonly providerFamily?: "claude" | "codex";
+  readonly repoInstructions?: string | undefined;
+}
+
 /** Runs builder turns through the real dispatcher and keeps each outbound prompt. */
 const withBuilderTurns = <A, E>(
   body: (harness: {
@@ -72,6 +85,7 @@ const withBuilderTurns = <A, E>(
     ) => Effect.Effect<void, ProjectRoleError>;
     readonly send: (
       attempt: string,
+      options?: SendOptions,
     ) => Effect.Effect<void, ProviderMeteredDispatcher.ProviderDispatchError>;
     readonly memory: DecisionMemoryStore["Service"];
   }) => Effect.Effect<A, E, SqlClient.SqlClient>,
@@ -122,7 +136,7 @@ const withBuilderTurns = <A, E>(
     );
     const memory = yield* DecisionMemoryStore;
     // Each send is a fresh server process over the same database.
-    const send = (attempt: string) =>
+    const send = (attempt: string, options: SendOptions = {}) =>
       Effect.gen(function* () {
         const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
         const decisions = yield* readBuilderDecisions({
@@ -130,7 +144,10 @@ const withBuilderTurns = <A, E>(
           actorId: ACTOR,
           projectRoles: roles.service,
         }).pipe(Effect.provideService(DecisionRetrievalPort, retrieval));
-        const reference = renderBuilderReference({ decisions });
+        const reference = renderBuilderReference({
+          decisions,
+          repoInstructions: options.repoInstructions,
+        });
         yield* dispatcher.dispatchStep({
           correlationId: "corr",
           projectId: ALPHA,
@@ -138,8 +155,8 @@ const withBuilderTurns = <A, E>(
           nodeId: "build",
           stepId: "build",
           attemptId: attempt,
-          providerFamily: "claude",
-          model: "claude-opus-5-5",
+          providerFamily: options.providerFamily ?? "claude",
+          model: options.providerFamily === "codex" ? "gpt-5-codex" : "claude-opus-5-5",
           prompt: "Build the accepted criteria.",
           ...(reference === undefined ? {} : { reference }),
         });
@@ -302,6 +319,50 @@ describe("decision memory in builder prompts", () => {
             `${20 - shown.length} more decisions were left out to keep this section short.`,
           ),
         );
+      }),
+    ),
+  );
+});
+
+describe("repository instructions in builder prompts", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "builder-context-"));
+  afterAll(() => NodeFS.rmSync(root, { recursive: true, force: true }));
+  const git = (args: ReadonlyArray<string>) =>
+    NodeChildProcess.execFileSync("git", [...args], {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "Test",
+        GIT_AUTHOR_EMAIL: "test@example.com",
+        GIT_COMMITTER_NAME: "Test",
+        GIT_COMMITTER_EMAIL: "test@example.com",
+      },
+    }).trim();
+  NodeFS.writeFileSync(NodePath.join(root, "AGENTS.md"), "SHARED_AGENTS: run the checks\n");
+  NodeFS.writeFileSync(NodePath.join(root, "CLAUDE.md"), "@AGENTS.md\nCLAUDE_EXTRA: small diffs\n");
+  NodeFS.mkdirSync(NodePath.join(root, "app"));
+  NodeFS.writeFileSync(NodePath.join(root, "app", "AGENTS.md"), "APP_NESTED: use the app kit\n");
+  git(["init", "-q", "-b", "main"]);
+  git(["add", "-A"]);
+  git(["commit", "-q", "-m", "fixture"]);
+  const revision = git(["rev-parse", "HEAD"]);
+
+  it.effect("delivers the same instructions once to Claude and Codex builders", () =>
+    withBuilderTurns(({ prompts, send }) =>
+      Effect.gen(function* () {
+        const repoInstructions = yield* readBuilderRepoInstructions({
+          git: (args) => runGit(root, args),
+          revision,
+        });
+        yield* send("claude-turn", { providerFamily: "claude", repoInstructions });
+        yield* send("codex-turn", { providerFamily: "codex", repoInstructions });
+        const [claude, codex] = prompts;
+        assert.strictEqual(claude, codex);
+        for (const marker of ["SHARED_AGENTS", "CLAUDE_EXTRA", "APP_NESTED"])
+          assert.strictEqual(claude!.split(marker).length, 2, marker);
+        assert.include(claude!, "## Repository instructions");
+        assert.include(claude!, "--- app/AGENTS.md (files under app/) ---");
       }),
     ),
   );

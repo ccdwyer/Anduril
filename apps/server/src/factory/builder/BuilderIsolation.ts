@@ -1,6 +1,7 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- hashes Git objects to check them.
+import * as NodeCrypto from "node:crypto";
+
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
-import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import type { McpCapability } from "../../mcp/McpInvocationContext.ts";
@@ -103,7 +104,7 @@ export const BUILDER_CLAUDE_ENV: Readonly<Record<string, string>> = {
  * (their turns land on child threads no dispatch prices), no background memory model calls, no
  * hooks, goals, plugins or apps, and no hosted image generation.
  */
-export const BUILDER_CODEX_CONFIG: Readonly<Record<string, boolean>> = {
+export const BUILDER_CODEX_CONFIG: Readonly<Record<string, boolean | number>> = {
   "features.multi_agent": false,
   "features.multi_agent_v2": false,
   // Catalog models declaring multi_agent_version still get agent tools without this.
@@ -114,50 +115,208 @@ export const BUILDER_CODEX_CONFIG: Readonly<Record<string, boolean>> = {
   "features.plugins": false,
   "features.apps": false,
   "features.image_generation": false,
+  // Factory sends the repository's AGENTS.md from the admitted commit in the step prompt. Codex's
+  // own read would load it twice, from a checkout the builder can rewrite between turns.
+  project_doc_max_bytes: 0,
 };
 
-const REPO_INSTRUCTION_FILES = ["CLAUDE.md", ".claude/CLAUDE.md"];
-const MAX_INSTRUCTION_CHARS = 64 * 1024;
+export const MAX_REPO_INSTRUCTION_CHARS = 64 * 1024;
+const MAX_LINK_HOPS = 8;
+const INSTRUCTION_FILE_ORDER = ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"];
+
+interface GitOutput {
+  readonly stdout: string;
+  readonly code: number;
+}
+
+/** A path relative to the repository root, or null when it leaves the repository. */
+const inRepository = (fromDirectory: string, target: string): string | null => {
+  if (target.startsWith("/")) return null;
+  const parts = fromDirectory === "" ? [] : fromDirectory.split("/");
+  for (const segment of target.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment !== "..") parts.push(segment);
+    else if (parts.pop() === undefined) return null;
+  }
+  return parts.length === 0 ? null : parts.join("/");
+};
+
+const directoryOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+
+/** Where a file applies: `.claude/CLAUDE.md` speaks for the folder that holds `.claude`. */
+const scopeOf = (path: string) => {
+  const directory = directoryOf(path);
+  return path.endsWith(".claude/CLAUDE.md") ? directoryOf(directory) : directory;
+};
+
+// Dot-folders hold tooling and vendored copies whose instructions are not this repository's.
+const isInstructionFile = (path: string) =>
+  path === ".claude/CLAUDE.md" ||
+  (/(^|\/)(AGENTS|CLAUDE)\.md$/.test(path) && !/(^|\/)\./.test(path));
+
+/** A Git object id, SHA-1 or SHA-256 to match the id it should have. */
+const gitObjectId = (type: string, body: Buffer, expected: string) =>
+  NodeCrypto.createHash(expected.length === 64 ? "sha256" : "sha1")
+    .update(Buffer.concat([Buffer.from(`${type} ${body.length}\0`), body]))
+    .digest("hex");
+
+interface TreeEntry {
+  readonly mode: string;
+  readonly type: string;
+  readonly sha: string;
+}
 
 /**
- * A Claude builder loads no settings from its worktree, which it can write for its next turn, and
- * Claude Code reads CLAUDE.md only with project settings. So T3 passes the repo's CLAUDE.md itself,
- * with whole-line `@path` imports that resolve inside the worktree; nested and rule files are not.
+ * Parses `ls-tree -r -t -z` output and rebuilds each tree object from its listed entries, in
+ * Git's stored order, to check it hashes to its id. Null when any tree does not match.
  */
-export const readBuilderRepoInstructions = Effect.fn("readBuilderRepoInstructions")(
-  function* (input: {
-    readonly cwd: string | null;
-    readonly fileSystem: FileSystem.FileSystem;
-    readonly path: Path.Path;
-  }) {
-    const { fileSystem, path } = input;
-    if (input.cwd === null) return undefined;
-    const root = yield* fileSystem.realPath(input.cwd).pipe(Effect.orElseSucceed(() => null));
-    if (root === null) return undefined;
-    const readInside = Effect.fnUntraced(function* (relative: string) {
-      const real = yield* fileSystem
-        .realPath(path.resolve(root, relative))
-        .pipe(Effect.orElseSucceed(() => null));
-      if (real === null || !real.startsWith(root + path.sep)) return null;
-      const text = yield* fileSystem.readFileString(real).pipe(Effect.orElseSucceed(() => null));
-      return text === null ? null : text.slice(0, MAX_INSTRUCTION_CHARS);
-    });
-    const sections: Array<string> = [];
-    for (const file of REPO_INSTRUCTION_FILES) {
-      const text = yield* readInside(file);
-      if (text === null) continue;
-      const lines: Array<string> = [];
-      for (const line of text.split("\n")) {
-        const target = /^@([^\s~]\S*)\s*$/.exec(line)?.[1];
-        const imported =
-          target === undefined ? null : yield* readInside(path.join(path.dirname(file), target));
-        lines.push(imported ?? line);
-      }
-      sections.push(`Contents of ${file} in this worktree:\n\n${lines.join("\n")}`);
+const verifiedTree = (rootTree: string, listing: string) => {
+  const entries = new Map<string, TreeEntry>();
+  const children = new Map<string, Array<Buffer>>([["", []]]);
+  for (const record of listing.split("\0")) {
+    if (record === "") continue;
+    const match = /^(\d+) (\w+) ([0-9a-f]+)\t(.+)$/s.exec(record);
+    if (match === null) return null;
+    const [, mode, type, sha, path] = match as unknown as [string, string, string, string, string];
+    entries.set(path, { mode, type, sha });
+    if (type === "tree") children.set(path, []);
+    const siblings = children.get(directoryOf(path));
+    if (siblings === undefined) return null;
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    siblings.push(Buffer.from(`${mode.replace(/^0+/, "")} ${name}\0`), Buffer.from(sha, "hex"));
+  }
+  for (const [path, body] of children) {
+    const id = path === "" ? rootTree : entries.get(path)?.sha;
+    if (id === undefined || gitObjectId("tree", Buffer.concat(body), id) !== id) return null;
+  }
+  return entries;
+};
+
+/**
+ * Instructions come from Git objects at the admitted revision, never the checkout a builder can
+ * rewrite. Per folder `AGENTS.md` leads and a differing `CLAUDE.md` is added; links and imports
+ * resolve inside the repository; duplicates collapse; files past the cap are named, not cut.
+ */
+export const readBuilderRepoInstructions = Effect.fn("readBuilderRepoInstructions")(function* <
+  E,
+>(input: {
+  readonly git: (args: ReadonlyArray<string>) => Effect.Effect<GitOutput, E>;
+  readonly revision: string;
+}) {
+  const { git, revision } = input;
+  // The builder can write to the object store, and Git does not check what it reads back, so
+  // the commit, every tree and every blob used is hashed here against the admitted revision.
+  const commit = yield* git(["cat-file", "commit", revision]);
+  const rootTree = /^tree ([0-9a-f]+)$/m.exec(commit.stdout)?.[1];
+  if (commit.code !== 0 || rootTree === undefined) return undefined;
+  if (gitObjectId("commit", Buffer.from(commit.stdout), revision) !== revision) return undefined;
+  const listing = yield* git(["ls-tree", "-r", "-t", "-z", "--full-tree", rootTree]);
+  if (listing.code !== 0) return undefined;
+  const entries = verifiedTree(rootTree, listing.stdout);
+  if (entries === null) return undefined;
+  const files = [...entries.keys()].filter(
+    (path) => entries.get(path)!.type === "blob" && isInstructionFile(path),
+  );
+  if (files.length === 0) return undefined;
+
+  const blob = Effect.fnUntraced(function* (sha: string) {
+    const out = yield* git(["cat-file", "blob", sha]);
+    return out.code === 0 && gitObjectId("blob", Buffer.from(out.stdout), sha) === sha
+      ? out.stdout
+      : null;
+  });
+  // Follow links inside the repository; a link out of it, or a loop, reads as missing.
+  const resolve = Effect.fnUntraced(function* (path: string) {
+    let current = path;
+    for (let hop = 0; hop <= MAX_LINK_HOPS; hop++) {
+      const entry = entries.get(current);
+      if (entry === undefined || entry.type !== "blob") return null;
+      if (entry.mode !== "120000") return entry.sha;
+      const target = yield* blob(entry.sha);
+      const next = target === null ? null : inRepository(directoryOf(current), target);
+      if (next === null) return null;
+      current = next;
     }
-    return sections.length === 0 ? undefined : sections.join("\n\n");
-  },
-);
+    return null;
+  });
+
+  const byScope = new Map<string, Array<string>>();
+  for (const path of files)
+    byScope.set(scopeOf(path), [...(byScope.get(scopeOf(path)) ?? []), path]);
+  const scopes = [...byScope.keys()].toSorted(
+    (a, b) =>
+      (a === "" ? 0 : a.split("/").length) - (b === "" ? 0 : b.split("/").length) ||
+      a.localeCompare(b),
+  );
+  const order = (path: string) =>
+    INSTRUCTION_FILE_ORDER.findIndex((name) => path === name || path.endsWith(`/${name}`));
+
+  const sections: Array<{ path: string; scope: string; aliases: Array<string>; text: string }> = [];
+  const bySha = new Map<string, (typeof sections)[number]>();
+  const byText = new Map<string, (typeof sections)[number]>();
+  for (const scope of scopes) {
+    for (const path of byScope.get(scope)!.toSorted((a, b) => order(a) - order(b))) {
+      const sha = yield* resolve(path);
+      if (sha === null) continue;
+      const same = bySha.get(sha);
+      if (same !== undefined) {
+        same.aliases.push(path);
+        continue;
+      }
+      const raw = yield* blob(sha);
+      if (raw === null) continue;
+      const lines: Array<string> = [];
+      const pointsTo = new Set<(typeof sections)[number]>();
+      for (const line of raw.split("\n")) {
+        const target = path.endsWith("CLAUDE.md") ? /^@([^\s~]\S*)\s*$/.exec(line)?.[1] : undefined;
+        const importPath = target === undefined ? null : inRepository(directoryOf(path), target);
+        const importSha = importPath === null ? null : yield* resolve(importPath);
+        const shown = importSha === null ? undefined : bySha.get(importSha);
+        if (shown !== undefined) {
+          pointsTo.add(shown);
+          lines.push(`(See ${shown.path} above.)`);
+        } else lines.push((importSha === null ? null : yield* blob(importSha)) ?? line);
+      }
+      const text = lines.join("\n").trim();
+      // A file that only imports one shown file, or repeats one, is that file under another name.
+      const onlyImports =
+        pointsTo.size === 1 && lines.every((line) => line.trim() === "" || line.startsWith("(See "))
+          ? [...pointsTo][0]
+          : undefined;
+      const sameText = onlyImports ?? byText.get(text);
+      if (sameText !== undefined) {
+        sameText.aliases.push(path);
+        bySha.set(sha, sameText);
+        continue;
+      }
+      if (text === "") continue;
+      const section = { path, scope, aliases: [], text };
+      sections.push(section);
+      bySha.set(sha, section);
+      byText.set(text, section);
+    }
+  }
+
+  const rendered: Array<string> = [];
+  const leftOut: Array<string> = [];
+  let length = 0;
+  for (const section of sections) {
+    const applies = section.scope === "" ? "whole repository" : `files under ${section.scope}/`;
+    const also = section.aliases.length > 0 ? `; same as ${section.aliases.join(", ")}` : "";
+    const block = `--- ${section.path} (${applies}${also}) ---\n${section.text}`;
+    if (length + block.length + 2 > MAX_REPO_INSTRUCTION_CHARS) {
+      leftOut.push(section.path);
+      continue;
+    }
+    rendered.push(block);
+    length += block.length + 2;
+  }
+  if (leftOut.length > 0)
+    rendered.push(
+      `Left out to stay within ${MAX_REPO_INSTRUCTION_CHARS / 1024} KiB. Read them in the worktree if your work touches their folders: ${leftOut.join(", ")}.`,
+    );
+  return rendered.length > 0 ? rendered.join("\n\n") : undefined;
+});
 
 /** The builder's base environment, before the provider instance's variables. */
 export const builderEnvironment = (host: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
