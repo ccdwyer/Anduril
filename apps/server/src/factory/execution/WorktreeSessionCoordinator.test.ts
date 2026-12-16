@@ -1129,6 +1129,8 @@ describe("WorktreeSessionCoordinator", () => {
           assert.lengthOf(yield* sql`SELECT candidate_id FROM factory_candidate_manifests`, 1);
           assert.deepEqual(yield* readModes, [true, true]);
           assert.deepStrictEqual(manifest.changedPaths, [unusual, "feature.txt"]);
+          // The diff was read and nothing in it loosens a baseline.
+          assert.deepStrictEqual(manifest.baselineFindings, []);
           assert.notStrictEqual(manifest.headSha, manifest.baseSha);
           assert.strictEqual(manifest.buildDigest.length, 64);
 

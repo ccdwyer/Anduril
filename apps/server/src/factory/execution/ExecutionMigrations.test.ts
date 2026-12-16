@@ -32,6 +32,7 @@ describe("ExecutionMigrations", () => {
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           yield* runFactoryExecutionMigrations();
+          yield* sql`ALTER TABLE factory_candidate_manifests DROP COLUMN baseline_findings_json`;
           yield* sql`DROP TABLE factory_repair_findings`;
           yield* sql`DROP TABLE factory_verify_head_runs`;
           yield* sql`ALTER TABLE factory_candidate_job_history DROP COLUMN presets_json`;
@@ -94,6 +95,7 @@ describe("ExecutionMigrations", () => {
             [26, "ApprovalWakeupCancelled"],
             [27, "VerifyHeadRuns"],
             [28, "RepairFindings"],
+            [29, "BaselineFindings"],
           ]);
           // Migration 26 rebuilds the wakeups table to allow 'cancelled': every column survives.
           const sql = yield* SqlClient.SqlClient;
@@ -198,6 +200,7 @@ describe("ExecutionMigrations", () => {
           [26, "ApprovalWakeupCancelled"],
           [27, "VerifyHeadRuns"],
           [28, "RepairFindings"],
+          [29, "BaselineFindings"],
         ]);
         assert.isFalse(yield* hasPendingFactoryExecutionMigrations());
 

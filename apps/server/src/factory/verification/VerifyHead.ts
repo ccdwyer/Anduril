@@ -33,7 +33,7 @@ import { FactoryCoordinator } from "../FactoryCoordinator.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import { ensureLocalCoordinator } from "../execution/LocalCoordinatorWorker.ts";
 import { resolveServerProjectWorkspaceBinding } from "../execution/ProjectWorkspaceBinding.ts";
-import { runGit } from "../execution/WorktreeSessionCoordinator.ts";
+import { readBaselineFindings, runGit } from "../execution/WorktreeSessionCoordinator.ts";
 import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
 import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
 import {
@@ -483,6 +483,12 @@ export const startVerifyHead = Effect.fn("VerifyHead.startVerifyHead")(function*
   const head = yield* resolveHead(repoPath, input.ref, binding.baseBranch);
   const baseSha = yield* resolveBase(repoPath, head);
   const changedPaths = yield* changedPathsBetween(repoPath, baseSha, head.headSha);
+  const baselineFindings = yield* readBaselineFindings(
+    repoPath,
+    baseSha,
+    head.headSha,
+    changedPaths,
+  );
 
   const worker = yield* ensureLocalCoordinator(workers).pipe(
     Effect.mapError(
@@ -592,6 +598,7 @@ export const startVerifyHead = Effect.fn("VerifyHead.startVerifyHead")(function*
           buildId: `build:${head.headSha.slice(0, 12)}:${buildDigest.slice(0, 12)}`,
           buildDigest,
           changedPaths,
+          baselineFindings,
           status: "committed",
         });
       }),

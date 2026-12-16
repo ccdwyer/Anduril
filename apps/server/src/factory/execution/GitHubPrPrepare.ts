@@ -31,7 +31,11 @@ import {
   type RemotePullRequestView,
 } from "./GitHubPrDeliveryModel.ts";
 
-import { makeEligibility } from "./GitHubPrEligibility.ts";
+import {
+  makeEligibility,
+  NEEDS_PERSON_TO_MERGE,
+  needsPersonDetail,
+} from "./GitHubPrEligibility.ts";
 import { recordRepairFindings } from "./RepairRounds.ts";
 
 export const makePreparePr = (
@@ -803,6 +807,20 @@ export const makePreparePr = (
     });
 
     const merge = Effect.gen(function* () {
+      const baselineFindings = manifest.baselineFindings ?? [];
+      if (baselineFindings.length > 0) {
+        yield* recordDelivery({
+          expectedCandidateId: manifest.candidateId,
+          prHeadSha: manifest.headSha,
+          status: "pr_blocked",
+          repairReason: null,
+        });
+        return yield* new GitHubPrDeliveryError({
+          reason: "eligibility_failed",
+          message: needsPersonDetail(baselineFindings),
+          blockingReasons: [NEEDS_PERSON_TO_MERGE],
+        });
+      }
       // Step 3: Re-verify server-side eligibility IMMEDIATELY BEFORE merge
       yield* recheck("pre_merge");
 

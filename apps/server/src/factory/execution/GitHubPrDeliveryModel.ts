@@ -21,6 +21,7 @@ import {
   type ExecutionMergeMethod,
   type ReviewRequirement,
 } from "./ExecutionLedgerStore.ts";
+import { describeBaselineFinding } from "./BaselineTightening.ts";
 
 export type { ReviewRequirement };
 
@@ -514,6 +515,18 @@ export const renderFactoryPrBody = (input: {
     }
     for (const p of input.manifest.sensitivePaths) {
       lines.push(`- \`${p}\``);
+    }
+  }
+
+  const baselineFindings = input.manifest.baselineFindings ?? [];
+  if (baselineFindings.length > 0) {
+    lines.push(
+      "",
+      "## Needs a person to merge",
+      "This change loosens a check baseline or edits a policy file, so Factory will not merge it:",
+    );
+    for (const finding of baselineFindings) {
+      lines.push(`- ${sanitizeUntrustedPrText(describeBaselineFinding(finding))}`);
     }
   }
 
