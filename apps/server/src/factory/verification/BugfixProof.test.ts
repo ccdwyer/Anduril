@@ -314,3 +314,18 @@ it.effect.each([
     assert.deepStrictEqual(result.evidence.testFiles, ["src/math.test.mjs"]);
   }).pipe(Effect.provide(Layer.fresh(Sqlite.layerMemory))),
 );
+
+it.effect("a preset can stop error-tracker items counting as bugs; a marked bug still counts", () =>
+  Effect.gen(function* () {
+    yield* seedProject([{ platform: "web", tests: FIXTURE_TESTS, errorTrackerBugs: false }]);
+    yield* workItem("request-crash", "bugsnag", null);
+    yield* workItem("request-bug", "manual", "bug");
+    yield* withRepo("proven", (repo) =>
+      Effect.gen(function* () {
+        assert.strictEqual(yield* proveCandidateBugfix(candidateFor(repo, "request-crash")), null);
+        const proof = yield* proveCandidateBugfix(candidateFor(repo, "request-bug"));
+        assert.strictEqual(proof?.kind === "proof" && proof.result.verdict.outcome, "proven");
+      }),
+    );
+  }).pipe(Effect.provide(Layer.fresh(Sqlite.layerMemory))),
+);
