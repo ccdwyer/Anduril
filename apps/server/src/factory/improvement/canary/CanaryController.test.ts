@@ -15,6 +15,7 @@ import {
 import { canonicalDefinitionSha256 } from "../../authoring/registry/CanonicalSerializer.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -154,6 +155,41 @@ const makePassingCases = (): ReadonlyArray<MatchedCaseOutcome> => [
     candidateCostUsd: 0.8,
   },
 ];
+
+/** Turns a report back into one recorded before replay checks; the returned effect restores it. */
+const asPreReplayReport = Effect.fn("asPreReplayReport")(function* (
+  evalId: string,
+  strip: "case_set_hash" | "trials",
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [run] = yield* sql<{ readonly case_set_sha256: string }>`
+    SELECT case_set_sha256 FROM factory_offline_eval_runs WHERE eval_id = ${evalId}
+  `;
+  const [pair] = yield* sql<{ readonly case_id: string; readonly case_diff_json: string }>`
+    SELECT case_id, case_diff_json FROM factory_offline_eval_case_pairs
+    WHERE eval_id = ${evalId} ORDER BY case_id LIMIT 1
+  `;
+  if (strip === "case_set_hash") {
+    yield* sql`UPDATE factory_offline_eval_runs SET case_set_sha256 = NULL WHERE eval_id = ${evalId}`;
+  } else {
+    yield* sql`
+      UPDATE factory_offline_eval_case_pairs
+      SET case_diff_json = json_remove(case_diff_json, '$.baselineTrial', '$.candidateTrial')
+      WHERE eval_id = ${evalId} AND case_id = ${pair!.case_id}
+    `;
+  }
+  return sql`
+    UPDATE factory_offline_eval_runs SET case_set_sha256 = ${run!.case_set_sha256} WHERE eval_id = ${evalId}
+  `.pipe(
+    Effect.andThen(
+      sql`
+        UPDATE factory_offline_eval_case_pairs SET case_diff_json = ${pair!.case_diff_json}
+        WHERE eval_id = ${evalId} AND case_id = ${pair!.case_id}
+      `,
+    ),
+    Effect.asVoid,
+  );
+});
 
 describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
   it.effect(
@@ -743,6 +779,30 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
           }),
         );
         assert.strictEqual(scopeErr.reason, "not_permitted");
+
+        // The approved pass came from before replay checks: no canary.
+        for (const strip of ["case_set_hash", "trials"] as const) {
+          const restore = yield* asPreReplayReport(passEval.evalId, strip);
+          const preReplayErr = yield* Effect.flip(
+            canary.startCanary({
+              projectId: PROJECT_MAIN,
+              proposalId: proposal.proposalId,
+              canaryProjectId: PROJECT_MAIN,
+              rollbackPointer: {
+                targetKind: "prompt_template",
+                targetRef: TrimmedNonEmptyString.make("builder"),
+                previousVersion: 1,
+                previousContentSha256: SHA_V1,
+              },
+              candidateVersion: 2,
+              candidateContentSha256: SHA_V2,
+              actorId: OWNER,
+              nowMs: 4_250,
+            }),
+          );
+          assert.strictEqual(preReplayErr.reason, "eval_not_passed");
+          yield* restore;
+        }
 
         // Start valid single-project canary on PROJECT_MAIN.
         const activeRollout = yield* canary.startCanary({

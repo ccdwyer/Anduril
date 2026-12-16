@@ -24,7 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
 import { OrgRolePolicyPort } from "../../org/policies/OrgRolePolicyPort.ts";
 import type { RecordOwnerDecisionInput } from "./CanaryVersionOverridePort.ts";
-import { OfflineEvalPort } from "../evaluation/OfflineEvalPort.ts";
+import { isReplayCheckedPass, OfflineEvalPort } from "../evaluation/OfflineEvalPort.ts";
 import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 
 const isFactoryImprovementError = Schema.is(FactoryImprovementError);
@@ -220,6 +220,13 @@ export const makeOwnerReviewGateService = Effect.fn("OwnerReviewGate.make")(func
           reason: "eval_not_passed",
           projectId: input.projectId,
           message: `Cannot approve proposal ${input.proposalId}: offline evaluation ${input.evalId} has verdict "${evalReport.verdict}" (proposals are advisory-only until F-7 passes).`,
+        });
+      }
+      if (!isReplayCheckedPass(evalReport)) {
+        return yield* new FactoryImprovementError({
+          reason: "eval_not_passed",
+          projectId: input.projectId,
+          message: `Cannot approve proposal ${input.proposalId}: offline evaluation ${input.evalId} passed before trials were checked for a fair comparison. Run the evaluation again.`,
         });
       }
 
