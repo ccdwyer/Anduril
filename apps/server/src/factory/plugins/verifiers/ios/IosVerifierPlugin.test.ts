@@ -1365,20 +1365,26 @@ it("never reads text under a later overlay or window as displayed (MB-6 residual
       name,
     );
   }
-  // E2: a later view the size of the screen covers even with nothing in it. E1: so does a later
-  // sheet whose top edge only cuts through the text.
+  // E2: a later view the size of the screen covers even with nothing in it, once content is drawn
+  // after it. E1: so does a later sheet whose top edge only cuts through the text.
+  const curtain = { type: "XCUIElementTypeOther", rect: R(0, 0, 390, 844), children: [] };
   for (const later of [
-    { type: "XCUIElementTypeOther", rect: R(0, 0, 390, 844), children: [] },
-    {
-      type: "XCUIElementTypeOther",
-      rect: R(0, 305, 390, 539),
-      children: [text("Payment failed", R(20, 400, 300, 20))],
-    },
+    [curtain, text("Payment failed", R(20, 400, 300, 20))],
+    [
+      {
+        type: "XCUIElementTypeOther",
+        rect: R(0, 305, 390, 539),
+        children: [text("Payment failed", R(20, 400, 300, 20))],
+      },
+    ],
   ]) {
-    const result = evaluate(order, parseWdaSourceTree(app([text("Order placed"), later])));
+    const result = evaluate(order, parseWdaSourceTree(app([text("Order placed"), ...later])));
     assert.strictEqual(result.verdict, "blocked", result.observedSummary);
     assert.include(result.observedSummary, "under another view");
   }
+  // Drawn last, with nothing after it, an empty full-screen view is a host that covers nothing (#51).
+  const host = evaluate(order, parseWdaSourceTree(app([text("Order placed"), curtain])));
+  assert.strictEqual(host.verdict, "pass", host.observedSummary);
   // A later view beside the text leaves it displayed.
   const bar = {
     type: "XCUIElementTypeOther",
@@ -1884,8 +1890,8 @@ it("keeps console errors and LogBox as evidence; fails only crashes, exits and r
       "fail",
     );
 
-  // Empty full-screen views drawn after the top-most full-screen layer, such as React Native's
-  // dev overlays, cover nothing even without a sign of a dev build (#51).
+  // Empty full-screen views drawn last, such as React Native's dev overlays here, cover nothing
+  // even without a sign of a dev build (#51).
   expectReal(notes, 'Shows "Item notes"', "pass");
 
   // A notice is not the app's text: its message neither shows nor counts as shown.
