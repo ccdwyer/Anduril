@@ -794,6 +794,39 @@ it.effect(
         { env, prepare: prepareGrant(keys) },
       );
       assert.include(ownSource.errors.join("\n"), "builds only Anduril's own clone");
+
+      // --update-preset asks the server about the preset before any device is made.
+      const presetRefusal =
+        "Writing the device into the android preset needs the verifier scope as well as devices.";
+      const withPreset = yield* runCli(
+        () => [
+          "devices",
+          "provision",
+          "--platform",
+          "android",
+          "--update-preset",
+          "--project",
+          PROJECT_ID,
+        ],
+        (tool, input) =>
+          tool === "t3_project_list"
+            ? serving("verified")(tool, input)
+            : Effect.succeed({
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: JSON.stringify({ code: "capability_denied", message: presetRefusal }),
+                  },
+                ],
+              }),
+        { env, prepare: prepareGrant(keys) },
+      );
+      assert.include(withPreset.errors.join("\n"), presetRefusal);
+      assert.deepStrictEqual(
+        withPreset.calls.map(({ setupGrant: _grant, ...call }) => call),
+        [{ action: "use_devices", projectId: PROJECT_ID, platform: "android" }],
+      );
     }),
 );
 

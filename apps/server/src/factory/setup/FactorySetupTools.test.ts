@@ -884,6 +884,14 @@ it.live(
           code: "capability_denied",
           message: "This setup grant does not include the verifier scope.",
         });
+        // provision --update-preset asks first, so a devices-only grant changes no device either.
+        expect(
+          yield* grantCall(keys, grantId, SETUP_THREAD, { ...devices, platform: "ios" }),
+        ).toMatchObject({
+          code: "capability_denied",
+          message:
+            "Writing the device into the ios preset needs the verifier scope as well as devices.",
+        });
 
         const sql = yield* SqlClient.SqlClient;
         yield* sql`UPDATE factory_setup_grants SET expires_at_ms = 1 WHERE grant_id = ${grantId}`;
@@ -904,6 +912,7 @@ it.live(
           [verifierId, "use_devices", "refused"],
           [grantId, "use_devices", "done"],
           [grantId, "set_verifier", "refused"],
+          [grantId, "use_devices", "failed"],
           [grantId, "use_devices", "refused"],
           [laterId, "use_devices", "refused"],
         ]);

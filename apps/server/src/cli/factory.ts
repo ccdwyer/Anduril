@@ -644,11 +644,15 @@ const deviceSetup = {
   authorize: Effect.fn("cli.factory.devices.authorize")(function* (
     flags: DeviceSetupFlags,
     command: string,
+    presetPlatform?: "ios" | "android",
   ) {
     // In a person's own terminal device commands need no server; only a grant does.
     if (!agentShellMarker(yield* HostProcess.Environment)) return undefined;
     return yield* withSetupCalls(flags, `devices ${command}`, (call, grant) =>
-      call({ action: "use_devices" }).pipe(Effect.as(grant)),
+      call({
+        action: "use_devices",
+        ...(presetPlatform ? { platform: presetPlatform } : {}),
+      }).pipe(Effect.as(grant)),
     );
   }),
   // Saved through set_verifier, so under a grant it needs the verifier scope, and secrets too

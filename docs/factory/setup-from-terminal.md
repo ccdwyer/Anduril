@@ -77,7 +77,7 @@ anduril factory devices provision --platform android
 ```
 
 - `provision --platform ios` creates a simulator named `anduril-verify-ios` on the newest installed iOS runtime and the newest iPhone it offers, and boots it. Pass `--runtime 27.0` or `--device-type "iPhone 17 Pro"` to choose.
-- `wda build` downloads the [appium-ios](https://github.com/appium/appium-ios) repository and builds its WebDriverAgent for the simulator. Pass `--source <folder>` to build a checkout you already have. The build is kept in Anduril's cache with its version, and it is rebuilt only when that version or Xcode changes. You do not start WebDriverAgent yourself: the iOS verifier starts it on Anduril's simulator when it needs it.
+- `wda build` downloads the [appium-ios](https://github.com/appium/appium-ios) repository and builds its WebDriverAgent for the simulator. Pass `--source <folder>` to build a checkout you already have. Anduril downloads its copy once and builds it with the Xcode that `xcode-select -p` names, ignoring `DEVELOPER_DIR`. The build is kept in Anduril's cache and reused until the checkout's commit or Xcode changes. To move to a newer WebDriverAgent, delete the `appium-ios` folder in Anduril's cache and run `wda build` again; if that copy was changed after the download, `wda build` refuses and says the same. You do not start WebDriverAgent yourself: the iOS verifier starts it on Anduril's simulator when it needs it.
 
 ### Linux: Android only
 
@@ -95,12 +95,13 @@ anduril factory devices provision --platform android --install-image "system-ima
 - `provision --platform android` creates an emulator named `anduril-verify-android` from the newest installed system image (or `--image <id>`), starts it with no window, and waits for it to boot.
 - Running `provision` again reuses the device, and starts it again if it stopped. It never makes a second one.
 - Anduril records the devices it creates in its data folder. It never changes a device it did not create. If a device with its name already exists and Anduril did not make it, the command stops and says so.
-- Long downloads and builds show progress. Press Ctrl-C to stop them; nothing half-built is kept.
+- Long downloads and builds show progress. Press Ctrl-C to stop them: a partial download or build is deleted, and a device that was booting is stopped. A device already created stays recorded, so `remove` deletes it.
+- Only one device command changes devices at a time. One started meanwhile stops at once and says so.
 - `anduril factory devices remove` stops and deletes the devices Anduril created, and any WebDriverAgent it started. Add `--platform ios` or `--platform android` to remove just one.
 
-Provisioning prints the device's UDID or serial and the preset fields that name it. Put those fields in the preset in the next step. If the project already has a preset for that platform, add `--update-preset` to `provision` to write them in for you. Like `verifier update`, that needs the running server and your own terminal.
+Provisioning prints the device's UDID or serial and the preset fields that name it. Put those fields in the preset in the next step. If the project already has a preset for that platform, add `--update-preset` to `provision` to write them in for you. Like `verifier update`, that needs the running server, and in an agent's shell a grant with the `verifier` scope as well as `devices`.
 
-The devices and WebDriverAgent decide what the iOS and Android verifiers see, so in an agent's shell `provision`, `remove` and `wda build` run only under a setup grant with the `devices` scope (see [Let an agent do the setup](#let-an-agent-do-the-setup)). The running server checks the grant and records each use before the command starts, and a command still running when the grant expires is stopped. `provision --update-preset` changes the preset, so it also needs the `verifier` scope. Under a grant, `wda build` builds only Anduril's own clone of appium-ios, never a `--source` folder. `status` runs anywhere.
+The devices and WebDriverAgent decide what the iOS and Android verifiers see, so in an agent's shell `provision`, `remove` and `wda build` run only under a setup grant with the `devices` scope (see [Let an agent do the setup](#let-an-agent-do-the-setup)). The running server checks the grant and records each use when the command starts. A command still running when the grant expires is stopped and cleaned up as Ctrl-C does. A revocation is not noticed until the next command. `provision --update-preset` changes the preset, so it also needs the `verifier` scope, which the server checks before any device is made. Under a grant, `wda build` builds only Anduril's own clone of appium-ios, never a `--source` folder, and the Android commands use the SDK Anduril recorded or the standard one and the system's Java, ignoring `ANDROID_HOME` and `JAVA_HOME`. `status` runs anywhere.
 
 ## 6. Add a verifier preset
 
@@ -164,7 +165,7 @@ The agent can then run the setup commands the grant covers until it expires. Not
 - `--minutes` is how long the grant lasts, at most 120.
 - `--thread` limits the grant to one Anduril thread. Without it, the first Anduril thread to use the grant gets it. Agents outside Anduril threads share a single claim, so give them a grant only while one such agent runs.
 
-A grant works for one thread only, and a new grant replaces the one in force. An agent cannot create, extend or revoke a grant, and threads that Factory runs (builders, verifiers, the PM, workflow steps and subagents) are refused even with one. Every use is recorded in the Factory audit log with the grant id and the thread, before the change runs. Each change checks the grant again just before it saves anything. A change still running when the grant expires or is revoked is stopped, and the audit log says whether it was saved first. Like the shell markers, a grant is a guard rail: the key file and the thread id are readable and settable by anything that runs as your OS user.
+A grant works for one thread only, and a new grant replaces the one in force. An agent cannot create, extend or revoke a grant, and threads that Factory runs (builders, verifiers, the PM, workflow steps and subagents) are refused even with one. Every use is recorded in the Factory audit log with the grant id and the thread, before the change runs. Each setup change checks the grant again just before it saves anything. A change still running when the grant expires or is revoked is stopped, and the audit log says whether it was saved first. Device commands are the exception: they run on your machine, not in the server, so the grant is checked once when one starts. Expiry still stops it, but a revocation reaches only the next one. Like the shell markers, a grant is a guard rail: the key file and the thread id are readable and settable by anything that runs as your OS user.
 
 To end a grant early:
 
