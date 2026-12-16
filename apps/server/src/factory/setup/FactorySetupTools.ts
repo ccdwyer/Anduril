@@ -10,10 +10,14 @@ import {
   type FactoryAuthoringError,
   type FactoryPluginError,
   FactorySetupAction,
+  FactorySetupGrantRequest,
+  type FactorySetupGrantScope,
+  FactorySetupGrantUse,
   FactorySetupState,
   OrchestratorMcpFailure,
   ProjectId,
   SteeringAuthorId,
+  ThreadId,
   TrimmedNonEmptyString,
   VerifierPlatform,
 } from "@t3tools/contracts";
@@ -21,8 +25,10 @@ import {
   intakeStarterDraftId,
   prepareIntakeStarter,
 } from "@t3tools/shared/factoryWorkflowProposals";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import { Tool, Toolkit } from "effect/ai";
 
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
@@ -34,6 +40,7 @@ import { canonicalDefinitionSha256 } from "../authoring/registry/CanonicalSerial
 import { FactoryOwnerCaller, type FactorySetupGrant } from "../roles/FactoryOwnerCaller.ts";
 import { B2RpcGateway } from "../verification/VerificationGateways.ts";
 import { projectVerifierSecretVariable } from "../verification/verifierSecrets.ts";
+import * as SetupGrants from "./SetupGrants.ts";
 
 const FactorySetupTool = Tool.make("factory_setup", {
   failure: OrchestratorMcpFailure,
@@ -43,9 +50,10 @@ const FactorySetupTool = Tool.make("factory_setup", {
     ThreadManagementService.ThreadManagementService,
     B2RpcGateway,
     DRpcGateway,
+    SqlClient.SqlClient,
   ],
   description:
-    "Set up a Factory project the way the Board's project setup does. Every action takes `projectId` and returns the project's setup. status: read it. bind_repository: confirm the project's Git checkout, with optional `baseBranch`, `worktreeRoot` (an absolute folder outside every checkout) and `repo` (owner/name). set_verifier: save `preset`, a verifier preset object whose `platform` is web, ios or android; `enabled` defaults to true. bind_secret / unbind_secret: bind `name`, a secret the `platform` verifier declares, to the project's own server variable, or remove that binding; never a value. publish_workflow: dry-run the recommended workflow and publish it.",
+    "Set up a Factory project the way the Board's project setup does. Every action takes `projectId` and returns the project's setup. status: read it. bind_repository: confirm the project's Git checkout, with optional `baseBranch`, `worktreeRoot` (an absolute folder outside every checkout) and `repo` (owner/name). set_verifier: save `preset`, a verifier preset object whose `platform` is web, ios or android; `enabled` defaults to true. bind_secret / unbind_secret: bind `name`, a secret the `platform` verifier declares, to the project's own server variable, or remove that binding; never a value. publish_workflow: dry-run the recommended workflow and publish it. grant_setup and revoke_setup_grants are the owner's alone. A call made under a setup grant passes `setupGrant`, which the CLI fills in.",
   parameters: Schema.Struct({
     action: FactorySetupAction,
     projectId: ProjectId,
@@ -56,6 +64,8 @@ const FactorySetupTool = Tool.make("factory_setup", {
     enabled: Schema.optional(Schema.Boolean),
     platform: Schema.optional(VerifierPlatform),
     name: Schema.optional(TrimmedNonEmptyString),
+    request: Schema.optional(FactorySetupGrantRequest),
+    setupGrant: Schema.optional(FactorySetupGrantUse),
   }),
   success: FactorySetupState,
 }).annotate(Tool.Destructive, false);
@@ -84,6 +94,15 @@ const refused = (error: FactoryPluginError | FactoryAuthoringError) =>
 
 // The caller has no browser session; FactoryOwnerCaller, provided below, is what authorizes it.
 const NO_SESSION = { subject: MCP_CLIENT_SUBJECT, scopes: [] };
+
+/** Under a setup grant: the guard every write goes through, and the grant's scopes. */
+const SetupGrantInForce = Context.Reference<{
+  readonly guardWrite: SetupGrants.GuardWrite;
+  readonly scopes: ReadonlyArray<FactorySetupGrantScope>;
+} | null>("t3/factory/setup/SetupGrantInForce", { defaultValue: () => null });
+
+const guarded = <A, E, R>(write: Effect.Effect<A, E, R>) =>
+  Effect.flatMap(SetupGrantInForce, (grant) => (grant ? grant.guardWrite(write) : write));
 
 const verifierPluginName = (platform: VerifierPlatform) => `factory.verifier.${platform}`;
 
@@ -161,17 +180,19 @@ const bindRepository = Effect.fn("FactorySetupTools.bindRepository")(function* (
     worktreeRoot: input.worktreeRoot ?? repository.worktreeRoot,
   };
   const b2 = yield* B2RpcGateway;
-  yield* b2
-    .bindPluginProject(
-      {
-        projectId: input.projectId,
-        pluginName: FACTORY_REPOSITORY_PLUGIN,
-        expectedUpdatedAtMs: repository.expectedUpdatedAtMs,
-        config,
-      },
-      NO_SESSION,
-    )
-    .pipe(Effect.mapError(refused));
+  yield* guarded(
+    b2
+      .bindPluginProject(
+        {
+          projectId: input.projectId,
+          pluginName: FACTORY_REPOSITORY_PLUGIN,
+          expectedUpdatedAtMs: repository.expectedUpdatedAtMs,
+          config,
+        },
+        NO_SESSION,
+      )
+      .pipe(Effect.mapError(refused)),
+  );
   return yield* readState(
     input.projectId,
     `Repository ${config.repoPath} confirmed: base branch ${config.baseBranch}, worktrees in ${config.worktreeRoot}.`,
@@ -196,20 +217,32 @@ const setVerifier = Effect.fn("FactorySetupTools.setVerifier")(function* (input:
       `This server has no ${platform.value} verifier. Check that it is enabled.`,
     );
   const binding = listed.bindings.find((item) => item.pluginName === pluginName);
+  const grant = yield* SetupGrantInForce;
+  // The preset decides where its bound secrets are typed, so changing it reaches them.
+  if (
+    grant !== null &&
+    !grant.scopes.includes("secrets") &&
+    Object.keys(binding?.secretBindings ?? {}).length > 0
+  )
+    return yield* denied(
+      `The ${platform.value} verifier has bound secrets, and its preset decides where they are used. Changing it under a setup grant needs the secrets scope as well as verifier.`,
+    );
   const enabled = input.enabled ?? true;
-  yield* b2
-    .bindPluginProject(
-      {
-        projectId: input.projectId,
-        pluginName,
-        enabled,
-        expectedUpdatedAtMs: binding?.updatedAtMs ?? null,
-        config: preset,
-        ...(binding ? { secretBindings: binding.secretBindings } : {}),
-      },
-      NO_SESSION,
-    )
-    .pipe(Effect.mapError(refused));
+  yield* guarded(
+    b2
+      .bindPluginProject(
+        {
+          projectId: input.projectId,
+          pluginName,
+          enabled,
+          expectedUpdatedAtMs: binding?.updatedAtMs ?? null,
+          config: preset,
+          ...(binding ? { secretBindings: binding.secretBindings } : {}),
+        },
+        NO_SESSION,
+      )
+      .pipe(Effect.mapError(refused)),
+  );
   const verb = binding === undefined ? "added" : "updated";
   return yield* readState(
     input.projectId,
@@ -247,21 +280,23 @@ const setSecret = Effect.fn("FactorySetupTools.setSecret")(function* (
   const variable = projectVerifierSecretVariable(input.projectId, name);
   const { [name]: _previous, ...others } = binding.secretBindings;
   if (bind ? binding.secretBindings[name] !== variable : _previous !== undefined)
-    yield* b2
-      .bindPluginProject(
-        {
-          projectId: input.projectId,
-          pluginName,
-          enabled: binding.enabled,
-          expectedUpdatedAtMs: binding.updatedAtMs,
-          config: binding.config,
-          secretBindings: bind
-            ? { ...others, [name]: TrimmedNonEmptyString.make(variable) }
-            : others,
-        },
-        NO_SESSION,
-      )
-      .pipe(Effect.mapError(refused));
+    yield* guarded(
+      b2
+        .bindPluginProject(
+          {
+            projectId: input.projectId,
+            pluginName,
+            enabled: binding.enabled,
+            expectedUpdatedAtMs: binding.updatedAtMs,
+            config: binding.config,
+            secretBindings: bind
+              ? { ...others, [name]: TrimmedNonEmptyString.make(variable) }
+              : others,
+          },
+          NO_SESSION,
+        )
+        .pipe(Effect.mapError(refused)),
+    );
   const state = yield* readState(input.projectId, null);
   const present = state.verifiers
     .find((verifier) => verifier.platform === platform)
@@ -328,9 +363,9 @@ const publishWorkflow = Effect.fn("FactorySetupTools.publishWorkflow")(function*
         "The dry run did not pass for the recommended workflow, so nothing was published.",
       );
   }
-  const { published } = yield* authoring
-    .publishDraft(prepared.publish, NO_SESSION)
-    .pipe(Effect.mapError(refused));
+  const { published } = yield* guarded(
+    authoring.publishDraft(prepared.publish, NO_SESSION).pipe(Effect.mapError(refused)),
+  );
   return yield* readState(
     projectId,
     `Published version ${published.definition.version} of ${published.definition.workflowId}.`,
@@ -344,50 +379,175 @@ const GRANTS: Record<Params["action"], FactorySetupGrant> = {
   bind_secret: "set_verifier_secrets",
   unbind_secret: "set_verifier_secrets",
   publish_workflow: "publish_recommended_workflow",
+  grant_setup: "read_setup",
+  revoke_setup_grants: "read_setup",
 };
 
+const denied = (message: string) =>
+  new OrchestratorMcpFailure({ code: "capability_denied", message });
+
+const storeFailed = () =>
+  new OrchestratorMcpFailure({
+    code: "orchestration_error",
+    message: "Factory could not record the setup grant, so nothing was changed.",
+  });
+
 /**
- * The owner at a terminal: a session the `anduril` CLI issued on this machine, which no sign-in
- * flow can grant. Every agent turn, a Factory builder's or verifier's included, is refused,
- * whatever its runtime mode, as is every other client.
+ * A session the `anduril` CLI issued on this machine, which no sign-in flow can grant: the owner
+ * at a terminal, or, with a setup grant, the supervised agent the owner granted. Every agent
+ * turn, a Factory builder's or verifier's included, is refused, as is every other client.
  */
-const localOperator = McpInvocationContext.McpInvocationContext.pipe(
+const localCaller = McpInvocationContext.McpInvocationContext.pipe(
   Effect.flatMap((scope) =>
     scope.thread === undefined && scope.client?.localOperator === true && !scope.client.linked
-      ? Effect.succeed(SteeringAuthorId.make(`operator:${scope.client.label}`))
+      ? Effect.succeed({ label: scope.client.label, sessionId: scope.client.sessionId })
       : Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "capability_denied",
-            message:
-              "Only the anduril CLI, run by the machine's owner, can change Factory setup. Agents and other clients cannot; use the Board instead.",
-          }),
+          denied(
+            "Only the anduril CLI, run by the machine's owner, can change Factory setup. Agents and other clients cannot; use the Board instead.",
+          ),
         ),
   ),
 );
+
+/**
+ * Why a thread may not use a setup grant, or null if it may. A grant is for a person's own
+ * thread: never a Factory builder, verifier or PM, a workflow step, a subagent, a thread another
+ * agent or environment started, or any thread whose root is one of these.
+ */
+const threadRefusal = Effect.fn("FactorySetupTools.threadRefusal")(function* (
+  threadId: string | null,
+  projectId: ProjectId,
+) {
+  if (threadId === null) return null;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const sql = yield* SqlClient.SqlClient;
+  const shellOf = (id: string) =>
+    threads.getThreadShell(ThreadId.make(id)).pipe(Effect.orElseSucceed(() => null));
+  const roleOf = (id: string) =>
+    sql<{
+      readonly role: string;
+    }>`SELECT role FROM factory_thread_roles WHERE thread_id = ${id}`.pipe(
+      Effect.map(([row]) => row?.role ?? null),
+      Effect.orElseSucceed(() => null),
+    );
+  const shell = yield* shellOf(threadId);
+  if (shell === null || shell.deletedAt !== null)
+    return `Thread ${threadId} is not a thread on this server.`;
+  if (shell.projectId !== projectId) return `Thread ${threadId} belongs to another project.`;
+  const root =
+    shell.lineage.rootThreadId === shell.id ? shell : yield* shellOf(shell.lineage.rootThreadId);
+  for (const thread of [shell, root]) {
+    if (
+      thread === null ||
+      thread.id.startsWith("factory:") ||
+      thread.createdBy !== "user" ||
+      thread.workflowRun !== undefined ||
+      thread.lineage.workflowStep === true ||
+      thread.lineage.relationshipToParent === "subagent" ||
+      thread.linkOrigin !== undefined ||
+      thread.delegatedFrom !== undefined ||
+      (yield* roleOf(thread.id)) === "pm"
+    )
+      return `Thread ${threadId} is run by Factory or by another agent, and such sessions cannot use a setup grant.`;
+  }
+  return null;
+});
+
+const grantSetup = Effect.fn("FactorySetupTools.grantSetup")(function* (
+  input: Params,
+  issuedBy: SteeringAuthorId,
+) {
+  const request = input.request;
+  if (request === undefined) return yield* invalid("This action needs `request`.");
+  if (request.threadId !== undefined) {
+    const refusal = yield* threadRefusal(request.threadId, input.projectId);
+    if (refusal !== null) return yield* invalid(refusal);
+  }
+  const issued = yield* SetupGrants.issue({ projectId: input.projectId, request, issuedBy }).pipe(
+    Effect.catchTags({
+      SetupGrantRefused: (refusal) => Effect.fail(invalid(refusal.message)),
+      SqlError: () => Effect.fail(storeFailed()),
+    }),
+  );
+  return {
+    ...(yield* readState(input.projectId, `Setup grant ${issued.grantId} issued.`)),
+    issuedGrant: issued,
+  };
+});
+
+const revokeGrants = Effect.fn("FactorySetupTools.revokeGrants")(function* (input: Params) {
+  const count = yield* SetupGrants.revokeAll().pipe(Effect.mapError(storeFailed));
+  return yield* readState(
+    input.projectId,
+    count === 0
+      ? "No setup grant was in force."
+      : `Revoked ${count === 1 ? "the setup grant" : `${count} setup grants`} in force.`,
+  );
+});
+
+const runAction = Effect.fn("FactorySetupTools.runAction")(
+  function* (input: Params, actorId: SteeringAuthorId) {
+    switch (input.action) {
+      case "status":
+        return yield* readState(input.projectId, null);
+      case "bind_repository":
+        return yield* bindRepository(input);
+      case "set_verifier":
+        return yield* setVerifier(input);
+      case "bind_secret":
+        return yield* setSecret(input, true);
+      case "unbind_secret":
+        return yield* setSecret(input, false);
+      case "publish_workflow":
+        return yield* publishWorkflow(input, actorId);
+      case "grant_setup":
+        return yield* grantSetup(input, actorId);
+      case "revoke_setup_grants":
+        return yield* revokeGrants(input);
+    }
+  },
+  (effect, input, actorId) =>
+    effect.pipe(
+      Effect.provideService(FactoryOwnerCaller, { actorId, grant: GRANTS[input.action] }),
+    ),
+);
+
+const grantRefused = (refusal: { readonly message: string }) =>
+  Effect.fail(denied(refusal.message));
+const grantStoreFailed = () => Effect.fail(storeFailed());
+
+/** Runs an action under a setup grant: recorded before it runs, and stopped when the grant ends. */
+const runGranted = Effect.fn("FactorySetupTools.runGranted")(function* (
+  input: Params,
+  use: FactorySetupGrantUse,
+  sessionId: string,
+) {
+  const started = yield* SetupGrants.begin({
+    use,
+    sessionId,
+    projectId: input.projectId,
+    action: input.action,
+    threadRefusal: threadRefusal(use.threadId, input.projectId),
+  }).pipe(Effect.catchTags({ SetupGrantRefused: grantRefused, SqlError: grantStoreFailed }));
+  const actorId = SteeringAuthorId.make(
+    `${started.grantId} thread:${use.threadId ?? "outside Anduril threads"}`,
+  );
+  return yield* SetupGrants.runWhileInForce(started, (guardWrite) =>
+    runAction(input, actorId).pipe(
+      Effect.provideService(SetupGrantInForce, { guardWrite, scopes: started.scopes }),
+    ),
+  ).pipe(Effect.catchTags({ SetupGrantEnded: grantRefused, SqlError: grantStoreFailed }));
+});
 
 export const handlers = McpToolAccess.toLayer(FactorySetupToolkit, {
   // Setup decides which commands verifiers run on this machine, as the owner's work does.
   factory_setup: McpToolAccess.writesOwnerWork("change Factory setup", (input) =>
     Effect.gen(function* () {
-      const actorId = yield* localOperator;
-      const run = Effect.gen(function* () {
-        switch (input.action) {
-          case "status":
-            return yield* readState(input.projectId, null);
-          case "bind_repository":
-            return yield* bindRepository(input);
-          case "set_verifier":
-            return yield* setVerifier(input);
-          case "bind_secret":
-            return yield* setSecret(input, true);
-          case "unbind_secret":
-            return yield* setSecret(input, false);
-          case "publish_workflow":
-            return yield* publishWorkflow(input, actorId);
-        }
-      });
-      return yield* run.pipe(
-        Effect.provideService(FactoryOwnerCaller, { actorId, grant: GRANTS[input.action] }),
+      const caller = yield* localCaller;
+      if (input.setupGrant !== undefined)
+        return yield* runGranted(input, input.setupGrant, caller.sessionId);
+      return yield* runAction(input, SteeringAuthorId.make(`operator:${caller.label}`)).pipe(
+        Effect.catchTags({ SetupGrantEnded: grantRefused, SqlError: grantStoreFailed }),
       );
     }),
   ),

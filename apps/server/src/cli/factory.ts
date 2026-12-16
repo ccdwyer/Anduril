@@ -1,4 +1,5 @@
 import {
+  FactorySetupGrantScope,
   FactorySetupState,
   FactoryVerifyHeadPlatform,
   FactoryVerifyHeadRun,
@@ -8,15 +9,18 @@ import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 
+import { generateSetupGrantKeys, signSetupGrantUse } from "../factory/setup/setupGrantProof.ts";
 import { agentShellMarker } from "./agentShell.ts";
 import { projectLocationFlags } from "./config.ts";
 import {
@@ -266,6 +270,59 @@ const refuseAgentShell = Effect.fn("cli.factory.refuseAgentShell")(function* (na
     });
 });
 
+/** Where `grant-setup` leaves the grant: beside the server's own keys, readable by its user only. */
+const SETUP_GRANT_FILE = "factory-setup-grant.json";
+const SetupGrantFile = Schema.Struct({
+  grantId: Schema.String,
+  projectId: Schema.String,
+  expiresAtMs: Schema.Number,
+  /** The grant's P-384 private key, PEM-encoded. Nothing prints it. */
+  pem: Schema.String,
+});
+const SetupGrantFileJson = Schema.fromJsonString(SetupGrantFile);
+const decodeSetupGrantFile = Schema.decodeUnknownOption(SetupGrantFileJson);
+const encodeSetupGrantFile = Schema.encodeSync(SetupGrantFileJson);
+
+const setupGrantPath = (secretsDir: string) =>
+  Effect.map(Path.Path, (path) => path.join(secretsDir, SETUP_GRANT_FILE));
+
+const writeSetupGrantFile = Effect.fn("cli.factory.writeSetupGrantFile")(function* (
+  secretsDir: string,
+  grant: typeof SetupGrantFile.Type,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const file = yield* setupGrantPath(secretsDir);
+  yield* fs.makeDirectory(secretsDir, { recursive: true, mode: 0o700 });
+  yield* fs.remove(file, { force: true });
+  yield* fs.writeFileString(file, encodeSetupGrantFile(grant), { flag: "wx", mode: 0o600 });
+  yield* fs.chmod(file, 0o600);
+  return file;
+});
+
+/**
+ * In an agent's shell, setup runs only under a setup grant the owner issued. The grant's key
+ * stays in its file: the CLI signs each call with it, and nothing prints it.
+ */
+const agentSetupGrant = Effect.fn("cli.factory.agentSetupGrant")(function* (
+  name: string,
+  secretsDir: string,
+) {
+  const env = yield* HostProcess.Environment;
+  const marker = agentShellMarker(env);
+  if (!marker) return undefined;
+  const fs = yield* FileSystem.FileSystem;
+  const text = yield* fs
+    .readFileString(yield* setupGrantPath(secretsDir))
+    .pipe(Effect.orElseSucceed(() => ""));
+  const grant = decodeSetupGrantFile(text);
+  if (Option.isNone(grant))
+    return yield* new ThreadUsageError({
+      detail: `${APP_CLI_NAME} factory ${name} cannot run inside an agent's shell (${marker} is set) without a setup grant. Run it in your own terminal, or ask the owner to run \`${APP_CLI_NAME} factory grant-setup\` in theirs.`,
+    });
+  // An Anduril thread's shell keeps its adopted thread id; any other agent is outside one.
+  return { ...grant.value, threadId: env.T3CODE_THREAD_ID?.trim() || null };
+});
+
 /** Runs one `factory_setup` action for the project and prints the setup it returns. */
 const runSetup = Effect.fn("cli.factory.runSetup")(function* (
   flags: {
@@ -276,16 +333,28 @@ const runSetup = Effect.fn("cli.factory.runSetup")(function* (
   name: string,
   args: Readonly<Record<string, unknown>>,
   check?: (state: FactorySetupState) => Effect.Effect<void, ThreadUsageError>,
+  print: (state: FactorySetupState) => Effect.Effect<void> = (state) =>
+    flags.json ? printJson(state) : printSetup(state),
 ) {
-  yield* refuseAgentShell(name);
   yield* withThreadTools(
     { ...flags, clientLabel: `${APP_CLI_NAME} factory ${name}`, localOperator: true },
-    Effect.fn("cli.factory.setup")(function* (tools) {
+    Effect.fn("cli.factory.setup")(function* (tools, session) {
+      const grant = yield* agentSetupGrant(name, session.secretsDir);
       const project = yield* resolveProject(tools, flags.project);
-      if (check) yield* check(yield* callSetup(tools, { action: "status", projectId: project.id }));
-      const state = yield* callSetup(tools, { ...args, projectId: project.id });
-      if (flags.json) yield* printJson(state);
-      else yield* printSetup(state);
+      const setupGrant = grant && {
+        grantId: grant.grantId,
+        threadId: grant.threadId,
+        proof: signSetupGrantUse(grant.pem, {
+          grantId: grant.grantId,
+          sessionId: session.sessionId,
+          threadId: grant.threadId,
+          projectId: project.id,
+        }),
+      };
+      const call = (action: Readonly<Record<string, unknown>>) =>
+        callSetup(tools, { ...action, projectId: project.id, ...(setupGrant && { setupGrant }) });
+      if (check) yield* check(yield* call({ action: "status" }));
+      yield* print(yield* call(args));
     }),
   );
 });
@@ -438,18 +507,14 @@ const verifierUpdateCommand = Command.make("update", presetFlags).pipe(
 const verifierListCommand = Command.make("list", setupFlags).pipe(
   Command.withDescription("List a project's verifier presets. --json prints each preset in full."),
   Command.withHandler((flags) =>
-    withThreadTools(
-      { ...flags, clientLabel: `${APP_CLI_NAME} factory verifier list` },
-      Effect.fn("cli.factory.verifierList")(function* (tools) {
-        const project = yield* resolveProject(tools, flags.project);
-        const state = yield* callSetup(tools, { action: "status", projectId: project.id });
-        if (flags.json) return yield* printJson(state.verifiers);
-        if (state.verifiers.length === 0)
-          return yield* Console.log(
-            "This server has no verifiers. Check ANDURIL_FACTORY_VERIFIERS_ENABLED.",
-          );
-        for (const verifier of state.verifiers) yield* Console.log(verifierLine(verifier));
-      }),
+    runSetup(flags, "verifier list", { action: "status" }, undefined, (state) =>
+      flags.json
+        ? printJson(state.verifiers)
+        : state.verifiers.length === 0
+          ? Console.log("This server has no verifiers. Check ANDURIL_FACTORY_VERIFIERS_ENABLED.")
+          : Effect.forEach(state.verifiers, (verifier) => Console.log(verifierLine(verifier)), {
+              discard: true,
+            }),
     ).pipe(reportThreadErrors),
   ),
 );
@@ -523,14 +588,10 @@ const secretsListCommand = Command.make("list", setupFlags).pipe(
     "List each secret the project's verifiers declare: bound or not, and whether the running server has its variable. Never shows a value.",
   ),
   Command.withHandler((flags) =>
-    withThreadTools(
-      { ...flags, clientLabel: `${APP_CLI_NAME} factory verifier secrets list` },
-      Effect.fn("cli.factory.secretsList")(function* (tools) {
-        const project = yield* resolveProject(tools, flags.project);
-        const state = yield* callSetup(tools, { action: "status", projectId: project.id });
-        if (flags.json) return yield* printJson(state.verifiers.flatMap((v) => v.secrets));
-        yield* printSecrets(state.verifiers);
-      }),
+    runSetup(flags, "verifier secrets list", { action: "status" }, undefined, (state) =>
+      flags.json
+        ? printJson(state.verifiers.flatMap((verifier) => verifier.secrets))
+        : printSecrets(state.verifiers),
     ).pipe(reportThreadErrors),
   ),
 );
@@ -552,6 +613,115 @@ const verifierCommand = Command.make("verifier").pipe(
   ]),
 );
 
+const decodeGrantScope = Schema.decodeUnknownOption(FactorySetupGrantScope);
+
+const grantSetupCommand = Command.make("grant-setup", {
+  ...setupFlags,
+  minutes: Flag.Int("minutes").pipe(
+    Flag.withDescription("How long the grant lasts, at most 120 minutes."),
+    Flag.optional,
+  ),
+  thread: Flag.String("thread").pipe(
+    Flag.withDescription(
+      "The Anduril thread whose agent may use the grant. Without it, the first thread to use the grant claims it, and agents outside Anduril threads share one claim.",
+    ),
+    Flag.optional,
+  ),
+  scope: Flag.String("scope").pipe(
+    Flag.withDescription(
+      "What the agent may change: bind, verifier, secrets, publish or devices. Repeat it, or separate scopes with commas. Reading the setup needs no scope.",
+    ),
+    Flag.atLeast(0),
+  ),
+  revoke: Flag.Boolean("revoke").pipe(
+    Flag.withDescription("Revoke every setup grant in force and delete the grant file."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Let a supervised agent run Factory setup for a short time. Writes the grant to a file only this user can read; it never needs pasting into a chat.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      // Only the owner issues, extends or revokes a grant, never the agent it covers.
+      yield* refuseAgentShell("grant-setup");
+      const scopes = flags.scope.flatMap((value) =>
+        value
+          .split(",")
+          .map((scope) => scope.trim())
+          .filter(Boolean),
+      );
+      const decoded = scopes.map((scope) => ({ scope, valid: decodeGrantScope(scope) }));
+      const unknown = decoded.find((item) => Option.isNone(item.valid));
+      if (unknown)
+        return yield* new ThreadUsageError({
+          detail: `Unknown scope ${unknown.scope}. Use bind, verifier, secrets, publish or devices.`,
+        });
+      if (!flags.revoke && Option.isNone(flags.minutes))
+        return yield* new ThreadUsageError({
+          detail: "Say how long the grant lasts with --minutes.",
+        });
+      if (!flags.revoke && scopes.length === 0)
+        return yield* new ThreadUsageError({
+          detail:
+            "Choose what the agent may change with --scope, such as --scope verifier,secrets.",
+        });
+      yield* withThreadTools(
+        { ...flags, clientLabel: `${APP_CLI_NAME} factory grant-setup`, localOperator: true },
+        Effect.fn("cli.factory.grantSetup")(function* (tools, session) {
+          const fs = yield* FileSystem.FileSystem;
+          const project = yield* resolveProject(tools, flags.project);
+          if (flags.revoke) {
+            const state = yield* callSetup(tools, {
+              action: "revoke_setup_grants",
+              projectId: project.id,
+            });
+            yield* fs.remove(yield* setupGrantPath(session.secretsDir), { force: true });
+            return yield* flags.json ? printJson(state) : Console.log(state.change ?? "");
+          }
+          const keys = generateSetupGrantKeys();
+          const state = yield* callSetup(tools, {
+            action: "grant_setup",
+            projectId: project.id,
+            request: {
+              publicKey: keys.publicKey,
+              minutes: Option.getOrElse(flags.minutes, () => 0),
+              scopes,
+              ...Option.match(flags.thread, {
+                onNone: () => ({}),
+                onSome: (threadId) => ({ threadId }),
+              }),
+            },
+          });
+          const issued = state.issuedGrant;
+          if (!issued)
+            return yield* new ThreadUsageError({
+              detail: `The server issued no grant. Update ${APP_CLI_NAME} to match the server.`,
+            });
+          const file = yield* writeSetupGrantFile(session.secretsDir, {
+            grantId: issued.grantId,
+            projectId: issued.projectId,
+            expiresAtMs: issued.expiresAtMs,
+            pem: keys.privateKey,
+          });
+          if (flags.json) return yield* printJson(issued);
+          yield* Console.log(`Setup grant ${issued.grantId} for project ${issued.projectId}`);
+          yield* Console.log(`  scopes   ${issued.scopes.join(", ")}`);
+          yield* Console.log(
+            `  thread   ${issued.threadId === null ? "the first thread that uses it" : issued.threadId}`,
+          );
+          yield* Console.log(
+            `  expires  ${DateTime.formatIso(DateTime.makeUnsafe(issued.expiresAtMs))}`,
+          );
+          yield* Console.log(
+            `The agent's ${APP_CLI_NAME} factory commands read it from ${file}. Do not paste it anywhere. End it early with \`${APP_CLI_NAME} factory grant-setup --revoke\`.`,
+          );
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const factoryCommand = Command.make("factory").pipe(
   Command.withDescription("Set up Factory projects and verify their code on the running server."),
   Command.withSubcommands([
@@ -559,6 +729,7 @@ export const factoryCommand = Command.make("factory").pipe(
     repositoryCommand,
     workflowCommand,
     verifierCommand,
+    grantSetupCommand,
     verifyCommand,
     statusCommand,
   ]),

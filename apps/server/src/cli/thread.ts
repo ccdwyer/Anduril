@@ -252,6 +252,12 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
 };
 export type ThreadTools = ReturnType<typeof makeThreadTools>;
 
+/** The short-lived session a command signs in with, and where this server keeps its secrets. */
+export interface ThreadToolsSession {
+  readonly sessionId: string;
+  readonly secretsDir: string;
+}
+
 export const ThreadToolSessionConnector = Context.Reference<typeof mcpToolSession>(
   "@t3tools/server/cli/thread/ThreadToolSessionConnector",
   {
@@ -271,7 +277,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     /** Marks the session as the owner at this terminal, for tools no agent may call. */
     readonly localOperator?: boolean;
   },
-  run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
+  run: (tools: ThreadTools, session: ThreadToolsSession) => Effect.Effect<A, E, R>,
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
@@ -302,7 +308,10 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
       authorization: `Bearer ${issued.token}`,
       clientName: "t3-thread-cli",
     }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
-    return yield* run(makeThreadTools(session, origin));
+    return yield* run(makeThreadTools(session, origin), {
+      sessionId: issued.sessionId,
+      secretsDir: config.secretsDir,
+    });
   }).pipe(
     Effect.scoped,
     Effect.provideService(References.MinimumLogLevel, minimumLogLevel),

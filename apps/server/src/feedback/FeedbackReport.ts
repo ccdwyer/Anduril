@@ -201,6 +201,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 factory verifier secrets set",
   "t3 factory verifier secrets list",
   "t3 factory verifier secrets unset",
+  "t3 factory grant-setup",
   "t3 factory verify",
   "t3 factory verification",
   "t3 up",

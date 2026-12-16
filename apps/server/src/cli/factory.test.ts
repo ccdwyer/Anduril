@@ -11,6 +11,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Runtime from "effect/Runtime";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
@@ -23,6 +24,7 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
+import { generateSetupGrantKeys, isSetupGrantPublicKey } from "../factory/setup/setupGrantProof.ts";
 import { factoryCommand } from "./factory.ts";
 import { ThreadToolSessionConnector } from "./thread.ts";
 
@@ -116,6 +118,14 @@ const runCli = (
     readonly stdin?: string;
     readonly poll?: boolean;
     readonly env?: Record<string, string>;
+    /** Prepares the data folder before the command runs. */
+    readonly prepare?: (
+      baseDir: string,
+    ) => Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem>;
+    /** Reads the data folder after the command ends. */
+    readonly inspect?: (
+      baseDir: string,
+    ) => Effect.Effect<unknown, PlatformError.PlatformError, FileSystem.FileSystem>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -131,6 +141,7 @@ const runCli = (
     });
     yield* fs.writeFileString(path.join(baseDir, "criteria.txt"), CRITERIA);
     yield* fs.writeFileString(path.join(baseDir, "preset.json"), JSON.stringify(WEB_PRESET));
+    if (options.prepare) yield* options.prepare(baseDir).pipe(Effect.orDie);
     const calls: Array<{ tool: string; input: Readonly<Record<string, unknown>> }> = [];
     const started = yield* Deferred.make<void>();
     const fiber = yield* Command.runWith(factoryCommand, { version: "0.0.0" })([
@@ -164,6 +175,7 @@ const runCli = (
     const { error } = yield* Fiber.join(fiber);
     return {
       error,
+      inspected: options.inspect ? yield* options.inspect(baseDir).pipe(Effect.orDie) : undefined,
       calls: calls.filter((entry) => entry.tool !== "t3_project_list").map((e) => e.input),
       lines: yield* TestConsole.logLines,
       errors: yield* TestConsole.errorLines,
@@ -558,4 +570,176 @@ it.effect(
       assert.include(shell.errors.join("\n"), "cannot run inside an agent's shell");
       assert.deepStrictEqual(shell.calls, []);
     }),
+);
+
+const grantFile = (baseDir: string) => `${baseDir}/userdata/secrets/factory-setup-grant.json`;
+const ISSUED = {
+  grantId: "setup-grant:0000",
+  projectId: PROJECT_ID,
+  scopes: ["secrets", "verifier"],
+  threadId: "thread-setup",
+  expiresAtMs: 1_800_000_000_000,
+};
+
+it.effect(
+  "grant-setup sends only a public key and leaves the grant in a file only this user can read",
+  () =>
+    Effect.gen(function* () {
+      const issued = yield* runCli(
+        () => [
+          "grant-setup",
+          "--project",
+          PROJECT_ID,
+          "--minutes",
+          "30",
+          "--thread",
+          "thread-setup",
+          "--scope",
+          "verifier,secrets",
+        ],
+        (tool, input) =>
+          tool === "t3_project_list"
+            ? serving("verified")(tool, input)
+            : Effect.succeed({
+                structuredContent: { ...setupState({ change: "issued" }), issuedGrant: ISSUED },
+              }),
+        {
+          inspect: (baseDir) =>
+            Effect.gen(function* () {
+              const fs = yield* FileSystem.FileSystem;
+              return {
+                text: yield* fs.readFileString(grantFile(baseDir)),
+                mode: (yield* fs.stat(grantFile(baseDir))).mode & 0o777,
+              };
+            }),
+        },
+      );
+      assert.isUndefined(issued.error);
+      const [request] = issued.calls;
+      assert.strictEqual(request?.action, "grant_setup");
+      const sent = request?.request as {
+        readonly publicKey: string;
+        readonly minutes: number;
+        readonly scopes: ReadonlyArray<string>;
+        readonly threadId: string;
+      };
+      assert.isTrue(isSetupGrantPublicKey(sent.publicKey));
+      assert.deepStrictEqual(
+        { minutes: sent.minutes, scopes: sent.scopes, threadId: sent.threadId },
+        { minutes: 30, scopes: ["verifier", "secrets"], threadId: "thread-setup" },
+      );
+      const { text, mode } = issued.inspected as { readonly text: string; readonly mode: number };
+      assert.strictEqual(mode, 0o600);
+      const file = JSON.parse(text) as { readonly grantId: string; readonly pem: string };
+      assert.strictEqual(file.grantId, ISSUED.grantId);
+      const pemBody = file.pem.split("\n").slice(1, -2).join("");
+      assert.isAbove(pemBody.length, 0);
+      assert.notInclude(JSON.stringify([issued.calls, issued.lines, issued.errors]), pemBody);
+      assert.include(issued.lines, `Setup grant ${ISSUED.grantId} for project ${PROJECT_ID}`);
+    }),
+);
+
+it.effect(
+  "grant-setup refuses bad scopes and a missing duration, and never runs in an agent's shell",
+  () =>
+    Effect.gen(function* () {
+      for (const [args, message] of [
+        [["--minutes", "30", "--scope", "everything"], "Unknown scope everything."],
+        [["--scope", "verifier"], "Say how long the grant lasts with --minutes."],
+        [["--minutes", "30"], "Choose what the agent may change with --scope"],
+      ] as const) {
+        const refused = yield* runCli(
+          () => ["grant-setup", "--project", PROJECT_ID, ...args],
+          servingSetup(setupState(), "unused"),
+        );
+        assert.include(refused.errors.join("\n"), message);
+        assert.deepStrictEqual(refused.calls, []);
+      }
+      for (const env of [{ CLAUDECODE: "1" }, { ANDURIL_AGENT_SHELL: "T3CODE_THREAD_ID" }]) {
+        const shell = yield* runCli(
+          () => ["grant-setup", "--project", PROJECT_ID, "--minutes", "30", "--scope", "verifier"],
+          servingSetup(setupState(), "unused"),
+          { env },
+        );
+        assert.include(shell.errors.join("\n"), "cannot run inside an agent's shell");
+        assert.deepStrictEqual(shell.calls, []);
+      }
+    }),
+);
+
+/** Leaves a grant file, as `grant-setup` does, in the data folder. */
+const prepareGrant = (keys: ReturnType<typeof generateSetupGrantKeys>) => (baseDir: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
+    yield* fs.writeFileString(
+      grantFile(baseDir),
+      JSON.stringify({ ...ISSUED, pem: keys.privateKey }),
+      { mode: 0o600 },
+    );
+  });
+
+it.effect(
+  "in an agent's shell, a setup command runs only under the grant file, signing each call and never sending its key",
+  () =>
+    Effect.gen(function* () {
+      const keys = generateSetupGrantKeys();
+      const set = [
+        "verifier",
+        "secrets",
+        "set",
+        "--project",
+        PROJECT_ID,
+        "--platform",
+        "ios",
+        "--name",
+        "SIGN_IN_PASSWORD",
+      ];
+      for (const [env, threadId] of [
+        [{ T3CODE_THREAD_ID: "thread-setup" }, "thread-setup"],
+        [{ CLAUDECODE: "1" }, null],
+      ] as const) {
+        const granted = yield* runCli(() => set, servingSetup(setupState(), "bound"), {
+          env,
+          prepare: prepareGrant(keys),
+        });
+        assert.isUndefined(granted.error);
+        const [call] = granted.calls;
+        const grant = call?.setupGrant as {
+          readonly grantId: string;
+          readonly threadId: string | null;
+          readonly proof: string;
+        };
+        assert.strictEqual(grant.grantId, ISSUED.grantId);
+        assert.strictEqual(grant.threadId, threadId);
+        assert.isAbove(Buffer.from(grant.proof, "base64").length, 0);
+        assert.notInclude(JSON.stringify(granted.calls), keys.privateKey.split("\n")[1] ?? "-");
+      }
+      const without = yield* runCli(() => set, servingSetup(setupState(), "unused"), {
+        env: { CLAUDECODE: "1" },
+      });
+      assert.include(without.errors.join("\n"), "without a setup grant");
+      assert.include(without.errors.join("\n"), "factory grant-setup");
+      assert.deepStrictEqual(without.calls, []);
+    }),
+);
+
+it.effect("grant-setup --revoke ends every grant and deletes the grant file", () =>
+  Effect.gen(function* () {
+    const revoked = yield* runCli(
+      () => ["grant-setup", "--project", PROJECT_ID, "--revoke"],
+      servingSetup(setupState(), "Revoked the setup grant in force."),
+      {
+        prepare: prepareGrant(generateSetupGrantKeys()),
+        inspect: (baseDir) =>
+          Effect.flatMap(FileSystem.FileSystem, (fs) => fs.exists(grantFile(baseDir))),
+      },
+    );
+    assert.isUndefined(revoked.error);
+    assert.deepStrictEqual(revoked.calls, [
+      { action: "revoke_setup_grants", projectId: PROJECT_ID },
+    ]);
+    assert.strictEqual(revoked.inspected, false);
+    assert.include(revoked.lines, "Revoked the setup grant in force.");
+  }),
 );

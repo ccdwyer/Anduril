@@ -8,6 +8,7 @@ import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
   type FactorySetupState,
+  type OrchestrationV2ThreadShell,
   ProjectId,
   ProviderInstanceId,
   SteeringAuthorId,
@@ -25,6 +26,7 @@ import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
+import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as AuthoringAccessGuard from "../authoring/acl/AuthoringAccessGuard.ts";
 import { AuthoringAclPort } from "../authoring/acl/AuthoringAclPort.ts";
 import { layer as authoringRpcLayer } from "../authoring/acl/AuthoringRpc.ts";
@@ -59,6 +61,8 @@ import { runFactorySteeringMigrations } from "../steering/SteeringMigrations.ts"
 import { B2RpcGateway } from "../verification/VerificationGateways.ts";
 import { projectVerifierSecretVariable } from "../verification/verifierSecrets.ts";
 import * as FactorySetupTools from "./FactorySetupTools.ts";
+import { setupGrantsMigration } from "./SetupGrants.ts";
+import { generateSetupGrantKeys, signSetupGrantUse } from "./setupGrantProof.ts";
 
 const PROJECT = ProjectId.make("project-shop");
 const fullAccess = {
@@ -103,7 +107,37 @@ const makeCheckout = () => {
   return { root, repo };
 };
 
-const makeLayer = (repo: string, caller: Caller, options: { readonly ios?: boolean } = {}) => {
+const threadsLayer = (threads: Readonly<Record<string, Partial<OrchestrationV2ThreadShell>>>) =>
+  Layer.effect(
+    ThreadManagementService.ThreadManagementService,
+    Effect.map(ThreadManagementService.ThreadManagementService, (real) =>
+      ThreadManagementService.ThreadManagementService.of({
+        ...real,
+        getThreadShell: (threadId) => {
+          const shell = threads[threadId];
+          return Effect.succeed(
+            shell === undefined
+              ? null
+              : {
+                  ...McpToolAccessTestkit.liveThreadShell(threadId),
+                  projectId: PROJECT,
+                  ...shell,
+                },
+          );
+        },
+      }),
+    ),
+  ).pipe(Layer.provide(McpToolAccessTestkit.liveThreadsLayer));
+
+const makeLayer = (
+  repo: string,
+  caller: Caller,
+  options: {
+    readonly ios?: boolean;
+    /** Threads this server has, by id; any other id is not a thread here. */
+    readonly threads?: Readonly<Record<string, Partial<OrchestrationV2ThreadShell>>>;
+  } = {},
+) => {
   const roles = makeFakeProjectRoleStore();
   let clock = 1_700_000_000_000;
   const now = () => (clock += 1_000);
@@ -121,6 +155,7 @@ const makeLayer = (repo: string, caller: Caller, options: { readonly ios?: boole
           yield* runComplianceMigrations();
           yield* runInterpreterMigrations();
           yield* runFactorySteeringMigrations();
+          yield* setupGrantsMigration;
           const db = yield* SqlClient.SqlClient;
           yield* db`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, workspace_root TEXT, deleted_at TEXT)`;
           yield* db`INSERT INTO projection_projects VALUES (${PROJECT}, ${repo}, NULL)`;
@@ -161,7 +196,9 @@ const makeLayer = (repo: string, caller: Caller, options: { readonly ios?: boole
   return McpToolAccess.HandlersLayer.layer(FactorySetupTools.handlers).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        McpToolAccessTestkit.liveThreadsLayer,
+        options.threads === undefined
+          ? McpToolAccessTestkit.liveThreadsLayer
+          : threadsLayer(options.threads),
         Layer.succeed(McpInvocationContext.McpInvocationContext, {
           environmentId: EnvironmentId.make("environment:setup"),
           requestNamespace: "client:setup",
@@ -579,4 +616,486 @@ it.live(
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),
     );
   },
+);
+
+const SETUP_THREAD = "thread-setup";
+const THREADS: Readonly<Record<string, Partial<OrchestrationV2ThreadShell>>> = {
+  [SETUP_THREAD]: {},
+  "thread-other": {},
+  "thread-builder": {},
+  "thread-subagent": {
+    lineage: {
+      rootThreadId: ThreadId.make(SETUP_THREAD),
+      parentThreadId: ThreadId.make(SETUP_THREAD),
+      relationshipToParent: "subagent",
+    },
+  },
+  "factory:dispatch-1": { createdBy: "system", creationSource: "server" },
+  "thread-workflow-step": {
+    lineage: {
+      rootThreadId: ThreadId.make("thread-workflow-step"),
+      parentThreadId: null,
+      relationshipToParent: null,
+      workflowStep: true,
+    },
+  },
+  "thread-agent-made": { createdBy: "agent", creationSource: "mcp" },
+  "thread-under-factory": {
+    lineage: {
+      rootThreadId: ThreadId.make("factory:dispatch-1"),
+      parentThreadId: ThreadId.make("factory:dispatch-1"),
+      relationshipToParent: "fork",
+    },
+  },
+  "thread-elsewhere": { projectId: OTHER_PROJECT },
+};
+
+const agentClient = {
+  sessionId: "session-agent",
+  label: "anduril factory verifier add",
+  access: "full-access",
+  localOperator: true,
+} as const;
+
+const asCaller =
+  (caller: Caller) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.provideService(effect, McpInvocationContext.McpInvocationContext, {
+      environmentId: EnvironmentId.make("environment:setup"),
+      requestNamespace: "client:setup",
+      ...caller,
+      capabilities: new Set(["orchestration" as const]),
+      issuedAt: 0,
+    });
+
+type GrantKeys = ReturnType<typeof generateSetupGrantKeys>;
+
+const issueGrant = (
+  keys: GrantKeys,
+  request: {
+    readonly scopes: ReadonlyArray<string>;
+    readonly threadId?: string;
+    readonly minutes?: number;
+  },
+) =>
+  call({
+    action: "grant_setup",
+    projectId: PROJECT,
+    request: {
+      publicKey: keys.publicKey,
+      minutes: request.minutes ?? 30,
+      ...request,
+      scopes: [...request.scopes],
+    },
+  });
+
+/** A call an agent's CLI makes under a grant, signed as the CLI signs it. */
+const grantCall = (
+  keys: GrantKeys,
+  grantId: string,
+  threadId: string | null,
+  input: { readonly [key: string]: Schema.Json },
+  options: {
+    readonly sessionId?: string;
+    readonly signedSession?: string;
+    readonly signedProject?: string;
+  } = {},
+) => {
+  const sessionId = options.sessionId ?? agentClient.sessionId;
+  const proof = signSetupGrantUse(keys.privateKey, {
+    grantId,
+    sessionId: options.signedSession ?? sessionId,
+    threadId,
+    projectId: options.signedProject ?? String(input.projectId),
+  });
+  return call({ ...input, setupGrant: { grantId, threadId, proof } }).pipe(
+    asCaller({ thread: undefined, client: { ...agentClient, sessionId } }),
+  );
+};
+
+const grantUses = Effect.flatMap(
+  SqlClient.SqlClient,
+  (sql) =>
+    sql<{
+      readonly grant_id: string;
+      readonly thread_id: string | null;
+      readonly action: string;
+      readonly outcome: string;
+      readonly detail: string | null;
+    }>`SELECT grant_id, thread_id, action, outcome, detail FROM factory_setup_grant_uses ORDER BY use_id`,
+);
+
+const withGrantLayer = <A, E, R>(
+  effect: (repo: string, root: string) => Effect.Effect<A, E, R>,
+) => {
+  const { root, repo } = makeCheckout();
+  return effect(repo, root).pipe(
+    Effect.provide(makeLayer(repo, operator, { ios: true, threads: THREADS })),
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),
+  );
+};
+
+it.live(
+  "an agent with the owner's setup grant changes only what its scopes allow, and every use is recorded with the grant and the thread before it runs",
+  () =>
+    withGrantLayer(() =>
+      Effect.gen(function* () {
+        const keys = generateSetupGrantKeys();
+        const issued = yield* issueGrant(keys, {
+          scopes: ["verifier", "secrets"],
+          threadId: SETUP_THREAD,
+        });
+        const grant = issued.issuedGrant;
+        expect(grant).toMatchObject({
+          projectId: PROJECT,
+          scopes: ["secrets", "verifier"],
+          threadId: SETUP_THREAD,
+        });
+        const grantId = grant?.grantId ?? "";
+        expect(issued.change).toBe(`Setup grant ${grantId} issued.`);
+
+        const read = yield* grantCall(keys, grantId, SETUP_THREAD, {
+          action: "status",
+          projectId: PROJECT,
+        });
+        expect(read.repository.status).toBe("unbound");
+        const saved = yield* grantCall(keys, grantId, SETUP_THREAD, {
+          action: "set_verifier",
+          projectId: PROJECT,
+          preset: IOS_PRESET,
+        });
+        expect(saved.change).toBe("The ios verifier preset was added and is on.");
+        const bound = yield* grantCall(keys, grantId, SETUP_THREAD, {
+          action: "bind_secret",
+          projectId: PROJECT,
+          platform: "ios",
+          name: NAME,
+        });
+        expect(iosSecret(bound)?.boundVariable).toBe(projectVerifierSecretVariable(PROJECT, NAME));
+        for (const [action, scope] of [
+          ["bind_repository", "bind"],
+          ["publish_workflow", "publish"],
+        ] as const)
+          expect(
+            yield* grantCall(keys, grantId, SETUP_THREAD, { action, projectId: PROJECT }),
+          ).toMatchObject({
+            code: "capability_denied",
+            message: `This setup grant does not include the ${scope} scope.`,
+          });
+
+        expect(
+          (yield* grantUses).map((use) => [use.grant_id, use.thread_id, use.action, use.outcome]),
+        ).toEqual([
+          [grantId, SETUP_THREAD, "status", "done"],
+          [grantId, SETUP_THREAD, "set_verifier", "done"],
+          [grantId, SETUP_THREAD, "bind_secret", "done"],
+          [grantId, SETUP_THREAD, "bind_repository", "refused"],
+          [grantId, SETUP_THREAD, "publish_workflow", "refused"],
+        ]);
+        // The changes themselves are audited under the grant and its thread.
+        const audit = yield* (yield* AuditLogPort).query({
+          actorId: SteeringAuthorId.make(`${grantId} thread:${SETUP_THREAD}`),
+        });
+        expect(audit.map((event) => event.summary)).toEqual(
+          expect.arrayContaining([
+            expect.stringContaining("factory.verifier.ios for project-shop: turned on"),
+            expect.stringContaining(`secret ${NAME} bound to`),
+          ]),
+        );
+        const stored = yield* Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql`SELECT * FROM factory_setup_grants`,
+        );
+        const pemBody = keys.privateKey.split("\n").slice(1, -2).join("");
+        expect(
+          JSON.stringify([issued, read, saved, bound, audit, stored, yield* grantUses]),
+        ).not.toContain(pemBody);
+      }),
+    ),
+);
+
+it.live(
+  "under a setup grant, a verifier preset with bound secrets changes only with the secrets scope too",
+  () =>
+    withGrantLayer(() =>
+      Effect.gen(function* () {
+        const preset = { action: "set_verifier", projectId: PROJECT, preset: IOS_PRESET };
+        const verifierOnly = generateSetupGrantKeys();
+        let grantId =
+          (yield* issueGrant(verifierOnly, { scopes: ["verifier"], threadId: SETUP_THREAD }))
+            .issuedGrant?.grantId ?? "";
+        // With no secret bound, the verifier scope is enough.
+        expect((yield* grantCall(verifierOnly, grantId, SETUP_THREAD, preset)).change).toBe(
+          "The ios verifier preset was added and is on.",
+        );
+        yield* call({ action: "bind_secret", projectId: PROJECT, platform: "ios", name: NAME });
+        grantId =
+          (yield* issueGrant(verifierOnly, { scopes: ["verifier"], threadId: SETUP_THREAD }))
+            .issuedGrant?.grantId ?? "";
+        expect(yield* grantCall(verifierOnly, grantId, SETUP_THREAD, preset)).toMatchObject({
+          code: "capability_denied",
+          message:
+            "The ios verifier has bound secrets, and its preset decides where they are used. Changing it under a setup grant needs the secrets scope as well as verifier.",
+        });
+        const both = generateSetupGrantKeys();
+        grantId =
+          (yield* issueGrant(both, { scopes: ["verifier", "secrets"], threadId: SETUP_THREAD }))
+            .issuedGrant?.grantId ?? "";
+        expect((yield* grantCall(both, grantId, SETUP_THREAD, preset)).change).toBe(
+          "The ios verifier preset was updated and is on.",
+        );
+        expect(
+          iosSecret(yield* call({ action: "status", projectId: PROJECT }))?.boundVariable,
+        ).toBe(projectVerifierSecretVariable(PROJECT, NAME));
+      }),
+    ),
+);
+
+it.live("a setup grant is refused once it expires, and uses left open are closed", () =>
+  withGrantLayer(() =>
+    Effect.gen(function* () {
+      const keys = generateSetupGrantKeys();
+      const grantId =
+        (yield* issueGrant(keys, { scopes: ["verifier"] })).issuedGrant?.grantId ?? "";
+      const sql = yield* SqlClient.SqlClient;
+      // A use whose command died mid-way, then the grant runs out.
+      yield* sql`INSERT INTO factory_setup_grant_uses
+        (grant_id, thread_id, project_id, action, outcome, started_at_ms)
+        VALUES (${grantId}, ${SETUP_THREAD}, ${PROJECT}, 'set_verifier', 'started', 1)`;
+      yield* sql`UPDATE factory_setup_grants SET expires_at_ms = 1 WHERE grant_id = ${grantId}`;
+      expect(
+        yield* grantCall(keys, grantId, SETUP_THREAD, { action: "status", projectId: PROJECT }),
+      ).toMatchObject({
+        code: "capability_denied",
+        message: "This setup grant has expired. Ask the owner for a new one.",
+      });
+      expect((yield* grantUses).map((use) => use.outcome)).toEqual([
+        "closed: grant ended",
+        "refused",
+      ]);
+    }),
+  ),
+);
+
+it.live("the owner's revocation, or a new grant, ends a setup grant", () =>
+  withGrantLayer(() =>
+    Effect.gen(function* () {
+      const first = generateSetupGrantKeys();
+      const firstId =
+        (yield* issueGrant(first, { scopes: ["verifier"] })).issuedGrant?.grantId ?? "";
+      const second = generateSetupGrantKeys();
+      const secondId =
+        (yield* issueGrant(second, { scopes: ["verifier"] })).issuedGrant?.grantId ?? "";
+      expect(
+        (yield* grantCall(first, firstId, SETUP_THREAD, { action: "status", projectId: PROJECT }))
+          .message,
+      ).toBe("This setup grant was revoked.");
+      expect(
+        (yield* grantCall(second, secondId, SETUP_THREAD, { action: "status", projectId: PROJECT }))
+          .repository.status,
+      ).toBe("unbound");
+      const revoked = yield* call({ action: "revoke_setup_grants", projectId: PROJECT });
+      expect(revoked.change).toBe("Revoked the setup grant in force.");
+      expect(
+        (yield* grantCall(second, secondId, SETUP_THREAD, { action: "status", projectId: PROJECT }))
+          .message,
+      ).toBe("This setup grant was revoked.");
+      expect((yield* call({ action: "revoke_setup_grants", projectId: PROJECT })).change).toBe(
+        "No setup grant was in force.",
+      );
+    }),
+  ),
+);
+
+it.live(
+  "a setup grant works for one thread: its bound thread, or the first that uses it, and is signed for that session and project",
+  () =>
+    withGrantLayer(() =>
+      Effect.gen(function* () {
+        const keys = generateSetupGrantKeys();
+        const bound =
+          (yield* issueGrant(keys, { scopes: ["verifier"], threadId: SETUP_THREAD })).issuedGrant
+            ?.grantId ?? "";
+        const status = { action: "status", projectId: PROJECT };
+        expect((yield* grantCall(keys, bound, "thread-other", status)).message).toBe(
+          `This setup grant is for thread ${SETUP_THREAD} only.`,
+        );
+        expect((yield* grantCall(keys, bound, null, status)).message).toBe(
+          `This setup grant is for thread ${SETUP_THREAD} only.`,
+        );
+        // A signature made for another session, or another project, does not carry over.
+        expect(
+          (yield* grantCall(keys, bound, SETUP_THREAD, status, { signedSession: "session-old" }))
+            .message,
+        ).toBe("The setup grant's signature does not match this session.");
+        expect(
+          (yield* grantCall(keys, bound, SETUP_THREAD, status, { signedProject: OTHER_PROJECT }))
+            .message,
+        ).toBe("The setup grant's signature does not match this session.");
+        expect(
+          (yield* grantCall(keys, bound, SETUP_THREAD, {
+            action: "status",
+            projectId: OTHER_PROJECT,
+          })).message,
+        ).toBe(`This setup grant is for project ${PROJECT}.`);
+        // Another key cannot use the grant at all.
+        expect(
+          (yield* grantCall(generateSetupGrantKeys(), bound, SETUP_THREAD, status)).message,
+        ).toBe("The setup grant's signature does not match this session.");
+
+        const open = generateSetupGrantKeys();
+        const unbound =
+          (yield* issueGrant(open, { scopes: ["verifier"] })).issuedGrant?.grantId ?? "";
+        expect((yield* grantCall(open, unbound, SETUP_THREAD, status)).repository.status).toBe(
+          "unbound",
+        );
+        // Every later command signs in afresh, and the claiming thread keeps the grant.
+        expect(
+          (yield* grantCall(open, unbound, SETUP_THREAD, status, { sessionId: "session-next" }))
+            .repository.status,
+        ).toBe("unbound");
+        expect((yield* grantCall(open, unbound, "thread-other", status)).message).toBe(
+          `Thread ${SETUP_THREAD} already used this setup grant. It works for one thread only.`,
+        );
+        expect((yield* grantCall(open, unbound, null, status)).message).toBe(
+          `Thread ${SETUP_THREAD} already used this setup grant. It works for one thread only, and agents outside Anduril threads share a single claim, so ask the owner for a grant of your own.`,
+        );
+        // Agents outside Anduril threads share one claim, so a thread cannot take it from them.
+        const shared = generateSetupGrantKeys();
+        const outside =
+          (yield* issueGrant(shared, { scopes: ["verifier"] })).issuedGrant?.grantId ?? "";
+        expect((yield* grantCall(shared, outside, null, status)).repository.status).toBe("unbound");
+        expect((yield* grantCall(shared, outside, SETUP_THREAD, status)).message).toBe(
+          "An agent outside Anduril threads already used this setup grant. It works for one thread only, and agents outside Anduril threads share a single claim.",
+        );
+      }),
+    ),
+);
+
+it.live.each([
+  ["a subagent", "thread-subagent"],
+  ["a Factory dispatch", "factory:dispatch-1"],
+  ["a workflow step", "thread-workflow-step"],
+  ["a thread another agent started", "thread-agent-made"],
+  ["a thread whose root Factory runs", "thread-under-factory"],
+  ["a thread of another project", "thread-elsewhere"],
+  ["a thread this server does not have", "thread-missing"],
+] as const)("%s cannot use or be given a setup grant", ([_who, threadId]) =>
+  withGrantLayer(() =>
+    Effect.gen(function* () {
+      const keys = generateSetupGrantKeys();
+      const given = yield* issueGrant(keys, { scopes: ["verifier"], threadId });
+      expect(given).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining(threadId),
+      });
+      const grantId =
+        (yield* issueGrant(keys, { scopes: ["verifier"] })).issuedGrant?.grantId ?? "";
+      const refused = yield* grantCall(keys, grantId, threadId, {
+        action: "set_verifier",
+        projectId: PROJECT,
+        preset: IOS_PRESET,
+      });
+      expect(refused).toMatchObject({
+        code: "capability_denied",
+        message: expect.stringContaining(threadId),
+      });
+      expect((yield* call({ action: "status", projectId: PROJECT })).verifiers).toContainEqual(
+        expect.objectContaining({ platform: "ios", preset: null }),
+      );
+      // Refused before it claimed the grant: the owner's own thread may still use it.
+      expect(
+        (yield* grantCall(keys, grantId, SETUP_THREAD, { action: "status", projectId: PROJECT }))
+          .repository.status,
+      ).toBe("unbound");
+    }),
+  ),
+);
+
+it.live("only the owner issues, extends or revokes a setup grant", () =>
+  withGrantLayer(() =>
+    Effect.gen(function* () {
+      const keys = generateSetupGrantKeys();
+      const grantId =
+        (yield* issueGrant(keys, { scopes: ["bind", "verifier", "secrets", "publish"] }))
+          .issuedGrant?.grantId ?? "";
+      for (const action of ["grant_setup", "revoke_setup_grants"])
+        expect(
+          yield* grantCall(keys, grantId, SETUP_THREAD, {
+            action,
+            projectId: PROJECT,
+            request: {
+              publicKey: generateSetupGrantKeys().publicKey,
+              minutes: 60,
+              scopes: ["bind"],
+            },
+          }),
+        ).toMatchObject({
+          code: "capability_denied",
+          message: "A setup grant cannot issue, extend or revoke grants. The owner does that.",
+        });
+      const signed = (sessionId: string) =>
+        signSetupGrantUse(keys.privateKey, {
+          grantId,
+          sessionId,
+          threadId: SETUP_THREAD,
+          projectId: PROJECT,
+        });
+      const setupGrant = { grantId, threadId: SETUP_THREAD, proof: signed("provider-session") };
+      // An agent's own MCP session, or a client the CLI did not issue, is refused with or without a grant.
+      expect(
+        yield* call({ action: "status", projectId: PROJECT, setupGrant }).pipe(asCaller(agentTurn)),
+      ).toMatchObject({ code: "capability_denied" });
+      expect(
+        yield* call({
+          action: "status",
+          projectId: PROJECT,
+          setupGrant: { ...setupGrant, proof: signed(fullAccess.sessionId) },
+        }).pipe(asCaller({ thread: undefined, client: fullAccess })),
+      ).toMatchObject({ code: "capability_denied" });
+      // The owner's limits on what a grant may be.
+      for (const [request, message] of [
+        [{ minutes: 121, scopes: ["bind"] }, "A setup grant lasts at most 120 minutes."],
+        [{ minutes: 10, scopes: [] }, "A setup grant needs at least one scope."],
+      ] as const)
+        expect(
+          yield* call({
+            action: "grant_setup",
+            projectId: PROJECT,
+            request: { publicKey: keys.publicKey, ...request, scopes: [...request.scopes] },
+          }),
+        ).toMatchObject({ code: "invalid_request", message });
+      expect(
+        (yield* call({
+          action: "grant_setup",
+          projectId: PROJECT,
+          request: { publicKey: "bm90IGEga2V5", minutes: 10, scopes: ["bind"] },
+        })).message,
+      ).toBe("The setup grant's public key is not a P-384 key.");
+    }),
+  ),
+);
+
+it.live("a use that cannot be recorded does not run", () =>
+  withGrantLayer(() =>
+    Effect.gen(function* () {
+      const keys = generateSetupGrantKeys();
+      const grantId =
+        (yield* issueGrant(keys, { scopes: ["verifier"] })).issuedGrant?.grantId ?? "";
+      yield* Effect.flatMap(SqlClient.SqlClient, (sql) => sql`DROP TABLE factory_setup_grant_uses`);
+      expect(
+        yield* grantCall(keys, grantId, SETUP_THREAD, {
+          action: "set_verifier",
+          projectId: PROJECT,
+          preset: IOS_PRESET,
+        }),
+      ).toMatchObject({
+        code: "orchestration_error",
+        message: "Factory could not record the setup grant, so nothing was changed.",
+      });
+      expect((yield* call({ action: "status", projectId: PROJECT })).verifiers).toContainEqual(
+        expect.objectContaining({ platform: "ios", preset: null }),
+      );
+    }),
+  ),
 );
