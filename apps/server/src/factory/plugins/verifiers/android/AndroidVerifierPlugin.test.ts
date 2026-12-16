@@ -2255,16 +2255,33 @@ it("never reads text under the app's own later overlay as displayed (AND-2)", ()
   assert.strictEqual(covered.verdict, "blocked", covered.observedSummary);
   assert.include(covered.observedSummary, "under another view");
   assert.strictEqual(evaluate('Displays "Payment failed"', order, overlay).verdict, "pass");
-  // E4: a later view the size of the screen covers even with nothing in it. E1: so does one
-  // whose edge only cuts through the text.
-  for (const later of [
-    node("", "[0,0][1080,2400]", node("", "[0,0][10,10]")),
+  // E1: a later view whose edge only cuts through the text covers it too.
+  const cut = evaluate(
+    'Displays "Order placed"',
+    order,
     node("", "[0,640][1080,2400]", node("Payment failed", "[0,1100][1080,1200]")),
-  ]) {
-    const result = evaluate('Displays "Order placed"', order, later);
-    assert.strictEqual(result.verdict, "blocked", result.observedSummary);
-    assert.include(result.observedSummary, "under another view");
-  }
+  );
+  assert.strictEqual(cut.verdict, "blocked", cut.observedSummary);
+  assert.include(cut.observedSummary, "under another view");
+  // E4: a later view the size of the screen covers even with nothing in it, once content is drawn
+  // after it, as uiautomator hoists a cover's children beside it.
+  const hoisted = evaluate(
+    'Displays "Order placed"',
+    order,
+    node("", "[0,0][1080,2400]"),
+    node("Update required", "[0,1100][1080,1200]"),
+  );
+  assert.strictEqual(hoisted.verdict, "blocked", hoisted.observedSummary);
+  // Drawn last, with nothing after it, it is a host such as React Native apps leave above their
+  // screens, and covers nothing (#51).
+  assert.strictEqual(
+    evaluate(
+      'Displays "Order placed"',
+      order,
+      node("", "[0,0][1080,2400]", node("", "[0,0][10,10]")),
+    ).verdict,
+    "pass",
+  );
   // A later view beside the text leaves it displayed.
   assert.strictEqual(
     evaluate(

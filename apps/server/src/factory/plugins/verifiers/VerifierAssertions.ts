@@ -502,10 +502,9 @@ const insideOf = (over: ScreenFrame, under: ScreenFrame) =>
   over.width * over.height < under.width * under.height;
 
 /**
- * Visible text nodes that a later subtree, drawn on top of them, may cover: its frame overlaps
- * theirs, and it shows content of its own or spans the screen (an empty curtain still hides).
- * Bridges report no hit-test and an overlay may be transparent, so these are undecided rather
- * than hidden; a transparent full-screen wrapper makes its earlier text "not checked".
+ * Visible text nodes a later subtree may cover: it overlaps them and shows content, or spans the
+ * screen with content drawn after it (a cover whose children a dump hoisted). Bridges report no
+ * hit-test, so these are undecided. Empty hosts drawn last (portals, toasts) cover nothing.
  */
 export function underLaterLayers(
   nodes: ReadonlyArray<LayeredNode>,
@@ -519,19 +518,16 @@ export function underLaterLayers(
     end[parent] = Math.max(end[parent]!, end[index]!);
     shows[parent] = shows[parent]! || shows[index]!;
   }
-  const spans = (frame: ScreenFrame | undefined) =>
-    screen !== undefined &&
-    frame !== undefined &&
-    overlapArea(frame, screen) >= 0.9 * screen.width * screen.height;
-  // The top-most full-screen layer with content is above the empty full-screen views after it:
-  // React Native apps leave empty hosts (portals, toasts) there. Inside it, they still cover.
-  const top = nodes.findLastIndex(
-    (node, index) => node.visible && shows[index] && spans(node.frame),
-  );
+  // Whether anything from this index on shows content.
+  const contentFrom = nodes.map(() => false).concat(false);
+  for (let index = nodes.length - 1; index >= 0; index--)
+    contentFrom[index] =
+      contentFrom[index + 1]! || (nodes[index]!.visible && nodes[index]!.content);
+  const spans = (frame: ScreenFrame) =>
+    screen !== undefined && overlapArea(frame, screen) >= 0.9 * screen.width * screen.height;
   const covered = new Set<number>();
   nodes.forEach((node, index) => {
     if (!node.visible || !node.text.trim() || !node.frame) return;
-    const onTop = top >= 0 && index >= top && index <= end[top]!;
     for (let later = end[index]! + 1; later < nodes.length; later++) {
       const over = nodes[later]!;
       if (
@@ -539,7 +535,7 @@ export function underLaterLayers(
         over.frame &&
         drawnOver(over.frame, node.frame) &&
         !insideOf(over.frame, node.frame) &&
-        (shows[later] || ((!onTop || later <= end[top]!) && spans(over.frame)))
+        (shows[later] || (spans(over.frame) && contentFrom[end[later]! + 1]!))
       ) {
         covered.add(index);
         return;

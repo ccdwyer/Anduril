@@ -403,6 +403,47 @@ describe("Android device output on API 36", () => {
     assert.deepStrictEqual(keyboardRoot?.frame, { x: 0, y: 1517, width: 1080, height: 883 });
   });
 
+  it("reads a full-screen view past the empty hosts drawn after it (#51)", () => {
+    // uiautomator lists the view's container empty and hoists its children beside it, as in
+    // api36-cover; two empty full-screen hosts follow.
+    const whole = (order: string) => node({ bounds: "[0,0][1080,2400]", order });
+    const { nodes } = parseUiAutomatorDump(
+      `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">${node(
+        { bounds: "[0,0][1080,2400]" },
+        [
+          whole("1"),
+          node({
+            class: "android.widget.TextView",
+            text: "close",
+            bounds: "[900,120][1060,240]",
+            order: "2",
+          }),
+          node({
+            class: "android.widget.TextView",
+            text: "A new version is available",
+            bounds: "[0,600][1080,720]",
+            order: "3",
+          }),
+          node({
+            class: "android.widget.TextView",
+            text: "Update Now",
+            bounds: "[40,2100][1040,2220]",
+            order: "4",
+          }),
+          whole("5"),
+          whole("6"),
+        ].join(""),
+      )}</hierarchy>`,
+      SCREEN,
+      LIVE,
+    );
+    assert.deepStrictEqual(shownTexts(nodes), [
+      "close",
+      "A new version is available",
+      "Update Now",
+    ]);
+  });
+
   it("never counts an icon inside a field as covering it (#52)", () => {
     const { nodes } = parseUiAutomatorDump(
       `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">${signInForm(true)}</hierarchy>`,

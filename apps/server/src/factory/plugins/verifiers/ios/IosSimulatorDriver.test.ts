@@ -976,7 +976,7 @@ const updatePromptTree = (closeLabel = "close") => {
   });
 };
 
-it("reads the top-most full-screen layer past the empty hosts drawn after it (#51)", () => {
+it("reads a full-screen view past the empty hosts drawn after it (#51)", () => {
   const prompt = parseWdaSourceTree(updatePromptTree());
   for (const label of ["close", "A new version is available", "Update Now"]) {
     const [node] = nodeLabelled(prompt, label);
