@@ -404,8 +404,15 @@ it("finds what in a repository could send the registry token elsewhere", () => {
   for (const registryUrl of [url, "http://127.0.0.1:4873"])
     assert.include(
       registryTokenExposure({ lockfiles: [runtimeLockfile] }, registryUrl) ?? "",
-      "lockfile pins a runtime pnpm downloads during the install (runtime:22.11.0",
+      "lockfile pins a runtime pnpm downloads during the install (node@runtime:22.11.0",
     );
+  for (const lockfile of [
+    { packages: { "node@runtime:22.11.0": {} } },
+    { importers: { ".": { devDependencies: { node: { version: "npm:node@runtime:22" } } } } },
+    { packages: { "x@1.0.0": { resolution: { type: "binary", url: "https://x.test/n.tgz" } } } },
+  ])
+    assert.include(exposure({ lockfiles: [lockfile] }) ?? "", "lockfile pins a runtime");
+  assert.isUndefined(exposure({ lockfiles: [{ packages: { "runtime-utils@1.0.0": {} } }] }));
   assert.strictEqual(REGISTRY_INSTALL_ENV.pnpm_config_runtime, "false");
 });
 
