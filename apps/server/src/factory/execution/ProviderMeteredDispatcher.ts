@@ -68,7 +68,11 @@ import {
   renderBuilderReference,
   renderWorkflowStepPrompt,
 } from "./WorkflowStepPrompt.ts";
-import { runGit, WorktreeSessionCoordinator } from "./WorktreeSessionCoordinator.ts";
+import {
+  runGit,
+  streamGitRecords,
+  WorktreeSessionCoordinator,
+} from "./WorktreeSessionCoordinator.ts";
 import {
   countRepairRounds,
   DEFAULT_MAX_REPAIR_ROUNDS,
@@ -1876,6 +1880,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                     repair: { round: repairRounds, limit: maxRepairRounds },
                     repoInstructions: yield* readBuilderRepoInstructions({
                       git: (args) => runGit(checkout, args),
+                      streamRecords: (args, onRecord) => streamGitRecords(checkout, args, onRecord),
                       revision: preparedBaseSha,
                     }).pipe(
                       Effect.catch((cause) =>

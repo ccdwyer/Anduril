@@ -207,6 +207,20 @@ const buildIsolatedGitEnv = (): NodeJS.ProcessEnv => ({
   GIT_TERMINAL_PROMPT: "0",
 });
 
+const ISOLATED_GIT_ARGS = [
+  "--no-replace-objects",
+  "-c",
+  "core.hooksPath=/dev/null",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "credential.helper=",
+  "-c",
+  "protocol.allow=never",
+  "-c",
+  "advice.detachedHead=false",
+];
+
 export const runGit = (
   cwd: string,
   args: ReadonlyArray<string>,
@@ -218,20 +232,7 @@ export const runGit = (
     const env = buildIsolatedGitEnv();
     const child = NodeChildProcess.execFile(
       "git",
-      [
-        "--no-replace-objects",
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "credential.helper=",
-        "-c",
-        "protocol.allow=never",
-        "-c",
-        "advice.detachedHead=false",
-        ...args,
-      ],
+      [...ISOLATED_GIT_ARGS, ...args],
       {
         cwd,
         env,
@@ -257,6 +258,63 @@ export const runGit = (
       child.kill("SIGTERM");
     });
   });
+
+/**
+ * Runs git like `runGit`, but hands each NUL-terminated stdout record to `onRecord` as it arrives,
+ * so output past the buffer `runGit` keeps is still read. `onRecord` returns false to stop git;
+ * the result then has a non-zero code, as does a timeout.
+ */
+export const streamGitRecords = (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  onRecord: (record: string) => boolean | void,
+): Effect.Effect<{ readonly code: number }> =>
+  Effect.callback<{ readonly code: number }>((resume) => {
+    const child = NodeChildProcess.spawn("git", [...ISOLATED_GIT_ARGS, ...args], {
+      cwd,
+      env: buildIsolatedGitEnv(),
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const decoder = new TextDecoder("utf-8");
+    let partial = "";
+    let stopped = false;
+    let settled = false;
+    const settle = (code: number) => {
+      if (settled) return;
+      settled = true;
+      resume(Effect.succeed({ code }));
+    };
+    const stop = () => {
+      stopped = true;
+      child.kill("SIGTERM");
+    };
+    const deliver = (text: string) => {
+      const records = text.split("\0");
+      partial = records.pop() ?? "";
+      for (const record of records) {
+        if (stopped) return;
+        if (onRecord(record) === false) stop();
+      }
+    };
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (!stopped) deliver(partial + decoder.decode(chunk, { stream: true }));
+    });
+    child.on("error", () => settle(1));
+    child.on("close", (code) => {
+      // A record without its terminator is a cut-off listing.
+      const tail = partial + decoder.decode();
+      settle(stopped || tail !== "" ? 1 : (code ?? 1));
+    });
+    return Effect.sync(() => {
+      stopped = true;
+      child.kill("SIGTERM");
+    });
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: GIT_TIMEOUT_MS,
+      orElse: () => Effect.succeed({ code: 1 }),
+    }),
+  );
 
 export const runGitChecked = Effect.fn("WorktreeSessionCoordinator.runGitChecked")(function* (
   cwd: string,

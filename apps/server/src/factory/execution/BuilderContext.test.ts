@@ -55,7 +55,7 @@ import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
 import * as ProviderMeteredDispatcher from "./ProviderMeteredDispatcher.ts";
 import { runExecutionLedgerMigrations } from "./testkit/LedgerMigrations.ts";
 import { countRepairRounds, recordRepairFindings, repairLimitRefusal } from "./RepairRounds.ts";
-import { runGit } from "./WorktreeSessionCoordinator.ts";
+import { runGit, streamGitRecords } from "./WorktreeSessionCoordinator.ts";
 import {
   DECISION_SECTION_MAX_CHARS,
   readBuilderDecisions,
@@ -400,6 +400,7 @@ describe("repository instructions in builder prompts", () => {
       Effect.gen(function* () {
         const repoInstructions = yield* readBuilderRepoInstructions({
           git: (args) => runGit(root, args),
+          streamRecords: (args, onRecord) => streamGitRecords(root, args, onRecord),
           revision,
         });
         yield* send("claude-turn", { providerFamily: "claude", repoInstructions });
