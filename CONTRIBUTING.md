@@ -145,3 +145,19 @@ If you want changes outside our scope, you are welcome to fork the MIT-licensed 
 ## Setup
 
 See the [development runbook](docs/operations/00_development.md#first-checkout).
+
+## Private names
+
+This repo is public. Fixtures, comments and docs use made-up names, never a real employer, customer,
+product or private repo. `scripts/privacy-check.ts` checks for a list of names you keep outside the
+repo, so the list itself is never committed:
+
+```bash
+export ANDURIL_PRIVATE_TERMS_FILE=~/private-terms.txt   # one name per line; # starts a comment
+node scripts/privacy-check.ts            # every tracked and untracked file, except .repos/
+node scripts/privacy-check.ts --staged   # only lines added in the staged diff
+```
+
+`ANDURIL_PRIVATE_TERMS` (one name per line) works too. Case and separators are ignored, so `a-b` also
+matches `a b` and `ab`. A hit prints only `file:line: private name` and exits 1. With no names
+configured, the check prints a notice and exits 0.
