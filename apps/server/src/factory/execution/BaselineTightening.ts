@@ -123,6 +123,9 @@ interface FileChange {
   readonly path: string;
   readonly added: Array<string>;
   readonly removed: Array<string>;
+  /** Per line: lines of one kind that sat next to each other in a hunk share a run number. */
+  readonly addedRuns: Array<number>;
+  readonly removedRuns: Array<number>;
 }
 
 const C_ESCAPES: Record<string, number> = {
@@ -180,6 +183,8 @@ const parseUnifiedDiff = (diff: string): ReadonlyArray<FileChange> | undefined =
   let current: FileChange | undefined;
   let oldLeft = 0;
   let newLeft = 0;
+  let run = 0;
+  let lastKind: "+" | "-" | undefined;
   const fileFor = (padded: string, prefix: string) => {
     // Git pads the header with a tab when the name has a space; a real trailing tab is quoted.
     const header = padded.endsWith("\t") ? padded.slice(0, -1) : padded;
@@ -188,7 +193,13 @@ const parseUnifiedDiff = (diff: string): ReadonlyArray<FileChange> | undefined =
     const path = raw.slice(prefix.length);
     const existing = files.get(path);
     if (existing) return existing;
-    const created: FileChange = { path, added: [], removed: [] };
+    const created: FileChange = {
+      path,
+      added: [],
+      removed: [],
+      addedRuns: [],
+      removedRuns: [],
+    };
     files.set(path, created);
     return created;
   };
@@ -196,12 +207,19 @@ const parseUnifiedDiff = (diff: string): ReadonlyArray<FileChange> | undefined =
     if (oldLeft > 0 || newLeft > 0) {
       if (current === undefined) return undefined;
       if (line.startsWith("+") && newLeft > 0) {
+        if (lastKind !== "+") run++;
+        lastKind = "+";
         current.added.push(line.slice(1));
+        current.addedRuns.push(run);
         newLeft--;
       } else if (line.startsWith("-") && oldLeft > 0) {
+        if (lastKind !== "-") run++;
+        lastKind = "-";
         current.removed.push(line.slice(1));
+        current.removedRuns.push(run);
         oldLeft--;
       } else if (line.startsWith(" ") && oldLeft > 0 && newLeft > 0) {
+        lastKind = undefined;
         oldLeft--;
         newLeft--;
       } else if (!line.startsWith("\\")) {
@@ -226,6 +244,7 @@ const parseUnifiedDiff = (diff: string): ReadonlyArray<FileChange> | undefined =
     } else if (line.startsWith("@@")) {
       const hunk = HUNK.exec(line);
       if (hunk === null || current === undefined) return undefined;
+      lastKind = undefined;
       oldLeft = hunk[1] === undefined ? 1 : Number(hunk[1]);
       newLeft = hunk[2] === undefined ? 1 : Number(hunk[2]);
     } else if (line.startsWith("Binary files ")) {
@@ -267,17 +286,38 @@ const newLines = (file: FileChange) => {
   return added;
 };
 
-/** Added marker lines that are not a removed line moved elsewhere unchanged. */
+/**
+ * A marker with the line it applies to, the next changed line of its run. Generic markers such as
+ * `// @ts-expect-error` read alike, so a marker counts as moved only when that line moved with it.
+ * Undefined when the next line is unchanged, blank or absent: the move cannot be told apart from
+ * a new marker placed over existing code.
+ */
+const markerWithTarget = (
+  lines: ReadonlyArray<string>,
+  runs: ReadonlyArray<number>,
+  index: number,
+) => {
+  const next = lines[index + 1];
+  if (next === undefined || runs[index + 1] !== runs[index] || next.trim().length === 0) {
+    return undefined;
+  }
+  return `${lines[index]!.trim()}\n${next.trim()}`;
+};
+
+/** Added marker lines that are not a removed marker moved elsewhere with the line it applies to. */
 const newMarkers = (file: FileChange, pattern: RegExp) => {
   const removed = new Map<string, number>();
-  for (const line of file.removed) {
-    if (pattern.test(line)) removed.set(line.trim(), (removed.get(line.trim()) ?? 0) + 1);
+  for (const [index, line] of file.removed.entries()) {
+    if (!pattern.test(line)) continue;
+    const key = markerWithTarget(file.removed, file.removedRuns, index);
+    if (key !== undefined) removed.set(key, (removed.get(key) ?? 0) + 1);
   }
   let added = 0;
-  for (const line of file.added) {
+  for (const [index, line] of file.added.entries()) {
     if (!pattern.test(line)) continue;
-    const left = removed.get(line.trim()) ?? 0;
-    if (left > 0) removed.set(line.trim(), left - 1);
+    const key = markerWithTarget(file.added, file.addedRuns, index);
+    const left = key === undefined ? 0 : (removed.get(key) ?? 0);
+    if (key !== undefined && left > 0) removed.set(key, left - 1);
     else added++;
   }
   return added;

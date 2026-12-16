@@ -233,13 +233,60 @@ describe("BaselineTightening", () => {
     assert.deepStrictEqual(findings, [{ kind: "skip_added", path, detail: "adds a skipped test" }]);
   });
 
-  it("flags a skip swapped for another, but not one moved unchanged", () => {
+  it("flags a skip swapped for another, but not one moved unchanged with its body", () => {
     const path = "src/cart.test.ts";
     const skipA = '  it.skip("totals the cart", () => {';
     const skipB = '  it.skip("charges tax", () => {';
-    assert.deepStrictEqual(check(path, [skipA], [skipA]), []);
-    assert.deepStrictEqual(check(path, [skipA], [skipB]), [
+    const body = "    expect(total(cart)).toBe(12);";
+    assert.deepStrictEqual(check(path, [skipA, body], [skipA, body]), []);
+    assert.deepStrictEqual(check(path, [skipA, body], [skipB, body]), [
       { kind: "skip_added", path, detail: "adds a skipped test" },
+    ]);
+  });
+
+  it("does not take a generic marker re-added elsewhere for a moved one", () => {
+    const path = "src/cart.ts";
+    const marker = "  // @ts-expect-error";
+    const suppressed = {
+      kind: "skip_added",
+      path,
+      detail: "adds a suppressed type error",
+    } as const;
+    // One marker deleted with the line it covered, an identical one added over another line.
+    assert.deepStrictEqual(
+      check(path, [marker, "  legacy.total = 1;"], [marker, "  cart.total = 'free';"]),
+      [suppressed],
+    );
+    // A marker added over an unchanged line: nothing shows what it covers, so it counts as new.
+    assert.deepStrictEqual(check(path, [marker, "  legacy.total = 1;"], [marker]), [suppressed]);
+    assert.deepStrictEqual(check(path, [marker], [marker]), [suppressed]);
+    assert.deepStrictEqual(check(path, [marker, ""], [marker, ""]), [suppressed]);
+    // Moved together with the line it covers: not new.
+    assert.deepStrictEqual(
+      check(path, [marker, "  legacy.total = 1;"], [marker, "  legacy.total = 1;"]),
+      [],
+    );
+  });
+
+  it("pairs a marker only with the next line of its own run", () => {
+    const path = "src/cart.ts";
+    const marker = "  // @ts-expect-error";
+    const covered = "  legacy.total = 1;";
+    // The removed marker ended its hunk; the covered line sits in a later hunk.
+    const diff = [
+      `diff --git a/${path} b/${path}`,
+      `--- a/${path}`,
+      `+++ b/${path}`,
+      "@@ -3 +2,0 @@",
+      `-${marker}`,
+      "@@ -9 +7,0 @@",
+      `-${covered}`,
+      "@@ -20,0 +19,2 @@",
+      `+${marker}`,
+      `+${covered}`,
+    ].join("\n");
+    assert.deepStrictEqual(findBaselineLoosening({ changedPaths: [path], diff, policy }), [
+      { kind: "skip_added", path, detail: "adds a suppressed type error" },
     ]);
   });
 
