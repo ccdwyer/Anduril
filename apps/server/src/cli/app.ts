@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import {
   DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
   DesktopAppActivationErrorCode,
@@ -39,7 +40,7 @@ export class DesktopAppSshUnsupportedError extends Schema.TaggedError<DesktopApp
   {},
 ) {
   override get message(): string {
-    return "`t3 app` only controls a desktop app on the same machine. It cannot run over SSH.";
+    return `\`${APP_CLI_NAME} app\` only controls a desktop app on the same machine. It cannot run over SSH.`;
   }
 }
 
@@ -48,7 +49,7 @@ export class DesktopAppPlatformUnsupportedError extends Schema.TaggedError<Deskt
   { platform: Schema.String },
 ) {
   override get message(): string {
-    return `\`t3 app\` is not supported on ${this.platform}.`;
+    return `\`${APP_CLI_NAME} app\` is not supported on ${this.platform}.`;
   }
 }
 
@@ -62,7 +63,7 @@ export class DesktopAppUnreachableError extends Schema.TaggedError<DesktopAppUnr
   },
 ) {
   override get message(): string {
-    return "Could not reach the Anduril desktop app. Start or update the desktop app on this machine, then run `t3 app` again. A running Anduril server is not enough.";
+    return `Could not reach the Anduril desktop app. Start or update the desktop app on this machine, then run \`${APP_CLI_NAME} app\` again. A running Anduril server is not enough.`;
   }
 }
 

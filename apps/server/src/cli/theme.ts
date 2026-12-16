@@ -4,6 +4,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import {
   EnvironmentThemeFile,
   EnvironmentThemeId,
@@ -180,7 +181,7 @@ export class ThemeTargetMissingError extends Schema.TaggedError<ThemeTargetMissi
   {},
 ) {
   override get message(): string {
-    return "Provide a theme id or file, or run `t3 theme clear` to remove the theme.";
+    return `Provide a theme id or file, or run \`${APP_CLI_NAME} theme clear\` to remove the theme.`;
   }
 }
 

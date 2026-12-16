@@ -166,7 +166,7 @@ const describeStatus = (record: HostEnrollment.LocalHostRequest) => {
     case "expired":
     case "failed":
       return `${record.status[0]!.toUpperCase()}${record.status.slice(1)}. ${
-        record.lastError ?? "Run `t3 connect --for <email>` to ask again."
+        record.lastError ?? `Run \`${APP_CLI_NAME} connect --for <email>\` to ask again.`
       }`;
   }
 };

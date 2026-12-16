@@ -1,3 +1,4 @@
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import {
   AuthRelayReadScope,
   AuthRelayWriteScope,
@@ -383,7 +384,7 @@ export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(
   yield* Console.error(
     formatAlertBox(
       last === null
-        ? "✕ Could not check Anduril Connect\n  The T3 server on this machine did not answer.\n  Fix: run `t3 service status`, then `t3 connect status`."
+        ? `✕ Could not check Anduril Connect\n  The T3 server on this machine did not answer.\n  Fix: run \`${APP_CLI_NAME} service status\`, then \`${APP_CLI_NAME} connect status\`.`
         : formatReachabilityFailure(last),
     ),
   );
@@ -476,11 +477,11 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
       yield* Console.warn(
         input.clearAuthorization
           ? "Could not revoke the relay-side environment record before signing out.\nThe stored CLI authorization was still removed locally."
-          : "Could not revoke the relay-side environment record yet.\nRun `t3 connect unlink` again when the relay is reachable, or deregister it from the Anduril Connect page of your T3 account.",
+          : `Could not revoke the relay-side environment record yet.\nRun \`${APP_CLI_NAME} connect unlink\` again when the relay is reachable, or deregister it from the Anduril Connect page of your T3 account.`,
       );
     } else if (input.relayResult.value.status === "not-authenticated") {
       yield* Console.warn(
-        "The relay-side environment record was not revoked.\nDeregister it from the Anduril Connect page of your T3 account, or run `t3 connect login` and retry.",
+        `The relay-side environment record was not revoked.\nDeregister it from the Anduril Connect page of your T3 account, or run \`${APP_CLI_NAME} connect login\` and retry.`,
       );
     } else if (input.relayResult.value.status === "revoked") {
       yield* Console.log("Revoked the relay-side environment record.");
@@ -521,7 +522,7 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
 
   if (options.clearAuthorization) {
     yield* Console.log(
-      "Signed out of Anduril Connect locally.\nThe background service is managed separately with `t3 service`.",
+      `Signed out of Anduril Connect locally.\nThe background service is managed separately with \`${APP_CLI_NAME} service\`.`,
     );
   }
   return liveResult;

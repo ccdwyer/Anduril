@@ -1,3 +1,4 @@
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { RelayProtectedError } from "@t3tools/contracts/relay";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -71,7 +72,7 @@ function recoveryHint(error: RelayProtectedError): string {
     case "RelayEnvironmentLinkLimitExceededError":
       return "Unlink an unused environment in Anduril Connect, then restart Anduril on this machine.";
     case "RelayAuthInvalidError":
-      return "Run `t3 connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `t3 connect logout`, then run `t3 connect` again. Restart Anduril after signing in.";
+      return `Run \`${APP_CLI_NAME} connect login\` to check this machine's authorization. If the stored credential was revoked, sign out with \`${APP_CLI_NAME} connect logout\`, then run \`${APP_CLI_NAME} connect\` again. Restart Anduril after signing in.`;
     case "RelayEnvironmentLinkProofInvalidError":
       if (error.reason === "environment_key_mismatch") {
         return "Anduril Connect already has this environment linked with a different key. Unlink it in Anduril Connect, then restart Anduril on this machine.";
