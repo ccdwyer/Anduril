@@ -100,7 +100,7 @@ anduril factory devices provision --platform android --install-image "system-ima
 
 Provisioning prints the device's UDID or serial and the preset fields that name it. Put those fields in the preset in the next step. If the project already has a preset for that platform, add `--update-preset` to `provision` to write them in for you. Like `verifier update`, that needs the running server and your own terminal.
 
-The devices and WebDriverAgent decide what the iOS and Android verifiers see, so in an agent's shell `provision`, `remove` and `wda build` run only under a setup grant with the `devices` scope (see [Let an agent do the setup](#let-an-agent-do-the-setup)). The running server checks the grant and records each use before the command starts, and a command still running when the grant expires is stopped. `provision --update-preset` changes the preset, so it also needs the `verifier` scope. `status` runs anywhere.
+The devices and WebDriverAgent decide what the iOS and Android verifiers see, so in an agent's shell `provision`, `remove` and `wda build` run only under a setup grant with the `devices` scope (see [Let an agent do the setup](#let-an-agent-do-the-setup)). The running server checks the grant and records each use before the command starts, and a command still running when the grant expires is stopped. `provision --update-preset` changes the preset, so it also needs the `verifier` scope. Under a grant, `wda build` builds only Anduril's own clone of appium-ios, never a `--source` folder. `status` runs anywhere.
 
 ## 6. Add a verifier preset
 

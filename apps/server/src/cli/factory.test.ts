@@ -779,6 +779,21 @@ it.effect(
       assert.strictEqual(grant.grantId, ISSUED.grantId);
       assert.strictEqual(grant.threadId, "thread-setup");
       assert.include(granted.lines, "Anduril has no devices to remove.");
+
+      const ownSource = yield* runCli(
+        () => [
+          "devices",
+          "wda",
+          "build",
+          "--project",
+          PROJECT_ID,
+          "--source",
+          "/Users/dev/agent-webdriveragent",
+        ],
+        servingSetup(setupState(), "unused"),
+        { env, prepare: prepareGrant(keys) },
+      );
+      assert.include(ownSource.errors.join("\n"), "builds only Anduril's own clone");
     }),
 );
 
