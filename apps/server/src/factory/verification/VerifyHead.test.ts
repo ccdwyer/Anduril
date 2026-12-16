@@ -308,6 +308,22 @@ it.effect("replays a command, and refuses one reused for another head", () =>
   ),
 );
 
+it.effect("names the commands that set up a verifier when none is on", () =>
+  withRepos(() =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE factory_plugin_project_bindings SET enabled = 0`;
+      const error = yield* start("feature").pipe(Effect.flip);
+      assert.strictEqual(error.reason, "invalid_input");
+      assert.include(error.message, `anduril factory verifier add --project ${PROJECT} --preset`);
+      assert.include(
+        error.message,
+        `anduril factory devices provision --platform <ios|android> --project ${PROJECT} --update-preset`,
+      );
+    }),
+  ),
+);
+
 it.effect.each([
   ["an unknown branch", "nope", {}, "not_found", /not a branch or commit/],
   ["an option-like ref", "--upload-pack=x", {}, "invalid_input", /not a commit, branch/],
