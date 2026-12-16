@@ -53,6 +53,10 @@ import { PromptTemplateStorePort } from "../authoring/templates/PromptTemplateSt
 import * as ERuntime from "../ops/OpsRuntime.ts";
 import { RetentionDeletionPort } from "../ops/retention/RetentionDeletionPort.ts";
 import * as OfflineEvaluator from "./evaluation/OfflineEvaluator.ts";
+import {
+  makeFakeDatasetCaseEvaluator,
+  makeFakeHeldOutCaseEvaluator,
+} from "./fakes/FakeCaseEvaluators.ts";
 import { DecisionMemoryStore } from "../memory/DecisionMemoryStore.ts";
 import * as AuditLogStore from "../ops/audit/AuditLogStore.ts";
 import { deleteDecisionCascade } from "../ops/retention/CascadingDeleter.ts";
@@ -533,7 +537,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
       const stack = makeFullLiveStack({
         fRuntime: {
           offlineEvaluator: {
-            caseRunner: OfflineEvaluator.makeDatasetCaseEvaluator(
+            caseRunner: makeFakeDatasetCaseEvaluator(
               (proposal) => heldOutCasesByProposal.get(proposal.proposalId) ?? [],
             ),
           },
@@ -1324,7 +1328,7 @@ describe("Milestone F Wave 2 end-to-end real-SQLite integration", () => {
           makeFullLiveStack({
             fRuntime: {
               offlineEvaluator: {
-                caseRunner: OfflineEvaluator.makeDeterministicTestCaseEvaluator(),
+                caseRunner: makeFakeHeldOutCaseEvaluator(),
               },
             },
           }),

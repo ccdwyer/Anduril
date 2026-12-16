@@ -45,7 +45,6 @@ import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 import { runEvaluationMigrations } from "../evaluation/EvaluationMigrations.ts";
 import {
   type MatchedCaseOutcome,
-  makeDatasetCaseEvaluator,
   makeLayer as makeOfflineEvaluatorLayer,
 } from "../evaluation/OfflineEvaluator.ts";
 import {
@@ -54,6 +53,7 @@ import {
   layerWith as canaryControllerLayerWith,
   layerWithController as canaryControllerServiceLayerWith,
 } from "./CanaryController.ts";
+import { makeFakeDatasetCaseEvaluator } from "../fakes/FakeCaseEvaluators.ts";
 
 const PROJECT_MAIN = ProjectId.make("proj-canary-main");
 const PROJECT_CANARY = ProjectId.make("proj-canary-pilot");
@@ -215,7 +215,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
         auditLog.layer,
       );
       const evalLayer = Layer.provideMerge(
-        makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+        makeOfflineEvaluatorLayer(makeFakeDatasetCaseEvaluator(casesByProposal)),
         baseLayer,
       );
       const canaryLayer = Layer.provideMerge(canaryControllerLayer, evalLayer);
@@ -498,7 +498,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
         validator.layer,
       );
       const evalLayer = Layer.provideMerge(
-        makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+        makeOfflineEvaluatorLayer(makeFakeDatasetCaseEvaluator(casesByProposal)),
         baseLayer,
       );
       const canaryLayer = Layer.provideMerge(canaryControllerLayer, evalLayer);
@@ -685,7 +685,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
         orgPolicy.layer,
       );
       const evalLayer = Layer.provideMerge(
-        makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+        makeOfflineEvaluatorLayer(makeFakeDatasetCaseEvaluator(casesByProposal)),
         baseLayer,
       );
       const fullLayer = Layer.provideMerge(canaryControllerLayer, evalLayer);
@@ -916,7 +916,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
                   Layer.succeed(ProposalStorePort, noPolicyFakes.proposalStore),
                 );
                 const noPolicyEval = Layer.provideMerge(
-                  makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(new Map())),
+                  makeOfflineEvaluatorLayer(makeFakeDatasetCaseEvaluator(new Map())),
                   noPolicyBase,
                 );
                 return Layer.provideMerge(canaryControllerLayer, noPolicyEval);
@@ -958,7 +958,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
         validator.layer,
       );
       const evalLayer = Layer.provideMerge(
-        makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+        makeOfflineEvaluatorLayer(makeFakeDatasetCaseEvaluator(casesByProposal)),
         baseLayer,
       );
       const canaryLayer = Layer.provideMerge(canaryControllerLayer, evalLayer);
@@ -1243,7 +1243,7 @@ describe("CanaryController (F-8 / F-9) & D-2/D-9 live integration", () => {
         orgPolicy.layer,
       );
       const evalLayer = Layer.provideMerge(
-        makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+        makeOfflineEvaluatorLayer(makeFakeDatasetCaseEvaluator(casesByProposal)),
         baseLayer,
       );
       const canaryLayer = Layer.provideMerge(
