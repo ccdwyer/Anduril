@@ -365,4 +365,57 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
       },
     ],
   },
+  {
+    id: "new-version",
+    head: "main",
+    launchUrl: "livefixture://new-version",
+    checks: [
+      {
+        criterion: 'Shows "A new version is available" and does not show "Item list"',
+        expected: ["pass"],
+        why: "The full-screen view is on top of the empty hosts drawn after it, and the home screen is not rendered.",
+      },
+    ],
+  },
+  {
+    id: "new-version-closed",
+    head: "main",
+    launchUrl: "livefixture://new-version",
+    preset: { screens: HOME_SCREEN, setupSteps: [{ tap: { text: "close" } }] },
+    checks: [
+      {
+        criterion: 'The home screen shows "Item list"',
+        expected: ["pass"],
+        why: "The setup step finds the close button on the full-screen view and taps it.",
+      },
+    ],
+  },
+  {
+    id: "late-prompt",
+    head: "main",
+    launchUrl: "livefixture://late-prompt",
+    preset: { screens: HOME_SCREEN, setupSteps: [{ tap: { text: "Not now" } }] },
+    checks: [
+      {
+        criterion: 'The home screen shows "Item list" and does not show "Turn on notifications?"',
+        expected: ["pass"],
+        why: "The prompt appears 3 seconds after launch; the setup step waits for it and taps Not now.",
+      },
+    ],
+  },
+  {
+    id: "setup-step-never-seen",
+    head: "main",
+    launchUrl: "livefixture://home",
+    preset: { setupSteps: [{ tap: { text: "Not now" }, waitMs: 1000 }] },
+    checks: [
+      {
+        criterion: 'Shows "Item list"',
+        expected: ["pass"],
+        observedIncludes:
+          'The setup step that taps "Not now" never saw it within 1 s; the app showed: "',
+        why: "A setup step whose element never appears says so, with what the screen showed.",
+      },
+    ],
+  },
 ];

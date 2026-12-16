@@ -33,10 +33,19 @@ type Screen =
   | "build"
   | "logged-error"
   | "render-error"
-  | "account";
+  | "account"
+  | "new-version"
+  | "late-prompt";
 const SCREENS: Screen[] = ["home", "form", "modal", "overlay", "media", "actions", "build"];
 // Screens a link opens that have no tab.
-const LINK_ONLY: Screen[] = ["gate", "logged-error", "render-error", "account"];
+const LINK_ONLY: Screen[] = [
+  "gate",
+  "logged-error",
+  "render-error",
+  "account",
+  "new-version",
+  "late-prompt",
+];
 
 // livefixture://<screen> opens that screen directly; a link to any other screen is ignored.
 // livefixture://gate is the home screen behind a full-screen "Update required" interstitial.
@@ -44,6 +53,8 @@ const LINK_ONLY: Screen[] = ["gate", "logged-error", "render-error", "account"];
 // throws while it renders. In a dev build the first brings up a LogBox notice and the second a
 // full-screen redbox; in a release build the first logs only and the second crashes the app.
 // livefixture://account is a home screen behind a sign-in wall; ?session=<code> signs in directly.
+// livefixture://new-version shows a full-screen "new version" view in place of every screen, with a
+// close button; livefixture://late-prompt is the home screen, with a prompt that appears a moment later.
 const screenOf = (url: string | null | undefined): Screen | null => {
   if (!url) return null;
   const name = url.replace(/^livefixture:\/\//, "").split(/[/?#]/)[0];
@@ -222,6 +233,7 @@ function RenderError(): never {
 function Account({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: () => void }) {
   const [user, setUser] = useState("");
   const [phrase, setPhrase] = useState("");
+  const [revealed, setRevealed] = useState(false);
   const [error, setError] = useState("");
   if (signedIn)
     return (
@@ -245,16 +257,25 @@ function Account({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: () => vo
         spellCheck={false}
       />
       <Text>Password</Text>
-      <TextInput
-        testID="sign-in-password"
-        style={styles.input}
-        value={phrase}
-        onChangeText={setPhrase}
-        placeholder="Password"
-        secureTextEntry
-        autoCapitalize="none"
-        autoCorrect={false}
-      />
+      {/* A show/hide-password icon button inside the field, as many sign-in forms have. */}
+      <View>
+        <TextInput
+          testID="sign-in-password"
+          style={styles.input}
+          value={phrase}
+          onChangeText={setPhrase}
+          placeholder="Password"
+          secureTextEntry={!revealed}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={revealed ? "Hide password" : "Show password"}
+          onPress={() => setRevealed(!revealed)}
+          style={styles.eye}
+        />
+      </View>
       {error ? <Text style={styles.row}>{error}</Text> : null}
       <Pressable
         testID="sign-in-submit"
@@ -268,6 +289,47 @@ function Account({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: () => vo
         <Text style={styles.buttonText}>Sign in</Text>
       </Pressable>
     </ScrollView>
+  );
+}
+
+// An optional update prompt drawn in place of the whole app, followed by two empty full-screen
+// hosts, as a portal host and a toast host leave in many apps.
+function NewVersion({ onClose }: { onClose: () => void }) {
+  return (
+    <View style={styles.fill}>
+      <View style={styles.newVersion}>
+        <Pressable accessibilityRole="button" onPress={onClose} style={styles.close}>
+          <Text>close</Text>
+        </Pressable>
+        <Text style={styles.h1}>A new version is available</Text>
+        <Text style={styles.row}>Update to keep using every feature.</Text>
+        <Pressable style={[styles.button, styles.bottom]}>
+          <Text style={styles.buttonText}>Update Now</Text>
+        </Pressable>
+      </View>
+      <View collapsable={false} pointerEvents="none" style={styles.host} />
+      <View collapsable={false} pointerEvents="none" style={styles.host} />
+    </View>
+  );
+}
+
+// How long the late prompt waits before it appears, as one that waits for a network call does.
+const LATE_PROMPT_MS = 3000;
+
+function LatePrompt({ onDismiss }: { onDismiss: () => void }) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), LATE_PROMPT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!shown) return null;
+  return (
+    <View style={styles.gate}>
+      <Text style={styles.h1}>Turn on notifications?</Text>
+      <Pressable onPress={onDismiss}>
+        <Text style={styles.link}>Not now</Text>
+      </Pressable>
+    </View>
   );
 }
 
@@ -307,11 +369,12 @@ export default function App() {
     return () => sub.remove();
   }, []);
   if (splash) return <View style={styles.splash} />;
+  if (screen === "new-version") return <NewVersion onClose={() => setScreen("home")} />;
   return (
     <SafeAreaView style={styles.fill}>
       <StatusBar style="auto" />
       <View style={styles.fill}>
-        {(screen === "home" || screen === "gate") && <Home />}
+        {(screen === "home" || screen === "gate" || screen === "late-prompt") && <Home />}
         {screen === "form" && <Form />}
         {screen === "modal" && <ModalScreen transparent={false} />}
         {screen === "overlay" && <ModalScreen transparent />}
@@ -330,6 +393,7 @@ export default function App() {
         ))}
       </View>
       {screen === "gate" && <UpdateGate onLater={() => setScreen("home")} />}
+      {screen === "late-prompt" && <LatePrompt onDismiss={() => setScreen("home")} />}
     </SafeAreaView>
   );
 }
@@ -351,6 +415,11 @@ const styles = StyleSheet.create({
   tabText: { textAlign: "center", fontSize: 12 },
   tabActive: { fontWeight: "700" },
   splash: { flex: 1, backgroundColor: "#7a1f3d" },
+  eye: { position: "absolute", top: 4, right: 4, bottom: 4, width: 32, backgroundColor: "#ddd" },
+  newVersion: { flex: 1, backgroundColor: "#fff", paddingTop: 48 },
+  close: { alignSelf: "flex-end", padding: 16 },
+  bottom: { position: "absolute", left: 0, right: 0, bottom: 48 },
+  host: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
   gate: {
     position: "absolute",
     top: 0,
