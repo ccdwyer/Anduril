@@ -2548,10 +2548,11 @@ it.effect(
           for (const dir of dirs) NodeFS.rmSync(dir, { recursive: true, force: true });
         }),
       );
-      // A stand-in pnpm: it logs each call, and the install prints the npmrc it was given.
+      // A stand-in pnpm: it logs each call, and the install prints the npmrc it was given. It
+      // needs the network settings by both spellings: pnpm 11 and later read only pnpm_config_*.
       NodeFS.writeFileSync(
         NodePath.join(tools, "pnpm"),
-        `#!/bin/sh\necho "$1 $2" >> pnpm-calls\nif [ "$1" = install ]; then mkdir -p node_modules; cat "$npm_config_userconfig"; dirname "$npm_config_userconfig" > "$HOME/registry-dir"; case "$*" in *--ignore-pnpmfile*) ;; *) exit 8 ;; esac; [ "$npm_config_noproxy" = "*" ] && [ "$npm_config_strict_ssl" = true ] && [ "$npm_config_git" = git ] || exit 10; fi\nif [ "$1" = run ] && [ -e "$(cat "$HOME/registry-dir")" ]; then exit 9; fi\n`,
+        `#!/bin/sh\necho "$1 $2" >> pnpm-calls\nif [ "$1" = install ]; then mkdir -p node_modules; cat "$npm_config_userconfig"; dirname "$npm_config_userconfig" > "$HOME/registry-dir"; case "$*" in *--ignore-pnpmfile*) ;; *) exit 8 ;; esac; [ "$npm_config_noproxy" = "*" ] && [ "$npm_config_strict_ssl" = true ] && [ "$npm_config_git" = git ] || exit 10; [ "$pnpm_config_noproxy" = "*" ] && [ "$pnpm_config_strict_ssl" = true ] && [ "$pnpm_config_git" = git ] && [ "$pnpm_config_userconfig" = "$npm_config_userconfig" ] || exit 11; fi\nif [ "$1" = run ] && [ -e "$(cat "$HOME/registry-dir")" ]; then exit 9; fi\n`,
         { mode: 0o755 },
       );
       vi.stubEnv(
