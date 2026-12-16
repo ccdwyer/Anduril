@@ -298,7 +298,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       cause: "routes",
       userMessage: `No terminal. Choose access with ${
         before.connect === null ? "--lan" : "--connect or --lan"
-      }, or use --yes for the default. See \`t3 up --help\`.`,
+      }, or use --yes for the default. See \`${APP_CLI_NAME} up --help\`.`,
     });
   }
   if (routes.connect && !current.connect) yield* requireConnectAllowed;
@@ -458,7 +458,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
         }
         if (outcome === "skipped") {
           yield* Console.log(
-            "The installed service was not restarted. Run `t3 service status` to see why.",
+            `The installed service was not restarted. Run \`${APP_CLI_NAME} service status\` to see why.`,
           );
         }
         started = outcome === "restarted";
@@ -513,7 +513,7 @@ export const upCommand = Command.make("up", {
     { command: `${APP_CLI_NAME} up --lan`, description: "Allow LAN access with pairing codes." },
     { command: `${APP_CLI_NAME} up --no-lan`, description: "Stop LAN access." },
     { command: `${APP_CLI_NAME} up --yes`, description: "Take the defaults with no questions." },
-    { command: "t3 status --json", description: "Read the settings from a script." },
+    { command: `${APP_CLI_NAME} status --json`, description: "Read the settings from a script." },
   ]),
   Command.withHandler((flags) => runCloudCommand(flags, setUp(flags), { quietLogs: true })),
 );
@@ -527,12 +527,15 @@ export const connectCommand = Command.make("connect", {
     `Set up Anduril Connect for this machine. Same as \`${APP_CLI_NAME} up --connect\`. With --for, ask a signed-in device to add it instead of signing in here.`,
   ),
   Command.withExamples([
-    { command: "t3 connect", description: "Sign in here and turn on Anduril Connect." },
     {
-      command: "t3 connect --for you@example.com --json",
+      command: `${APP_CLI_NAME} connect`,
+      description: "Sign in here and turn on Anduril Connect.",
+    },
+    {
+      command: `${APP_CLI_NAME} connect --for you@example.com --json`,
       description: "Ask to join that account. Approve from a signed-in device, even hours later.",
     },
-    { command: "t3 connect request status", description: "Check that request." },
+    { command: `${APP_CLI_NAME} connect request status`, description: "Check that request." },
   ]),
   Command.withHandler((flags) =>
     runCloudCommand(
@@ -595,8 +598,8 @@ export const statusCommand = Command.make("status", {
 }).pipe(
   Command.withDescription("Show service setup and remote access settings."),
   Command.withExamples([
-    { command: "t3 status", description: "Show the settings." },
-    { command: "t3 status --json", description: "Print them for scripts and agents." },
+    { command: `${APP_CLI_NAME} status`, description: "Show the settings." },
+    { command: `${APP_CLI_NAME} status --json`, description: "Print them for scripts and agents." },
   ]),
   Command.withHandler(
     Effect.fn("cli.status")(function* (flags) {

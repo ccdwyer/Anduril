@@ -1,3 +1,4 @@
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
@@ -493,7 +494,7 @@ const runRequestedReclaim = Effect.fn("DatabaseMaintenance.runRequestedReclaim")
             .writeFileString(
               failure,
               error._tag === "DatabaseInUseError"
-                ? "Another program kept the database open. Close other Anduril apps and t3 commands on this machine, then try again."
+                ? `Another program kept the database open. Close other Anduril apps and ${APP_CLI_NAME} commands on this machine, then try again.`
                 : error.message,
             )
             .pipe(

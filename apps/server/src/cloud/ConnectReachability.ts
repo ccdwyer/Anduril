@@ -1,5 +1,6 @@
 import * as NodeNet from "node:net";
 
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import {
   connectReachabilityHelpUrl,
   type EnvironmentConnectReachability,
@@ -88,14 +89,14 @@ export function classifyReachability(
     fix: string,
     hint: string | null = null,
   ): Unreachable => ({ status: "unreachable", checkedAt, cause, reason, hint, fix });
-  const restart = "Restart Anduril. If it stays, run `t3 connect` again.";
+  const restart = `Restart Anduril. If it stays, run \`${APP_CLI_NAME} connect\` again.`;
 
   if (!facts.managedTunnelConfigured) {
     // A running server reads the link `t3 connect` stores only at startup.
     return fail(
       "not_linked",
       "The server has not set up an Anduril Connect tunnel.",
-      "Run `t3 connect`, then restart Anduril so it applies the link.",
+      `Run \`${APP_CLI_NAME} connect\`, then restart Anduril so it applies the link.`,
     );
   }
   if (connector === null) {
@@ -166,7 +167,7 @@ export function classifyReachability(
     return fail(
       "dns_failed",
       "The Anduril Connect address no longer points to this machine's tunnel (Cloudflare error 1016). Anduril Connect may have removed this environment.",
-      "Link this environment again. Turn Anduril Connect off and on in Settings > Sharing & access, or run `t3 connect link` and then restart Anduril.",
+      `Link this environment again. Turn Anduril Connect off and on in Settings > Sharing & access, or run \`${APP_CLI_NAME} connect link\` and then restart Anduril.`,
     );
   }
   if (status !== null) {

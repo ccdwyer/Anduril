@@ -184,8 +184,8 @@ function formatProtection(
     !protection.memoryControllerAvailable
       ? `  Memory protection: unavailable, ${MEMORY_CONTROLLER_DISABLED}`
       : protection.unprotected === undefined
-        ? `  Memory protection: on${protection.setByProtect ? " (t3 service protect)" : ""}`
-        : `  Memory protection: off, ${protection.unprotected} grants none. Run \`t3 service protect\`.`,
+        ? `  Memory protection: on${protection.setByProtect ? ` (${APP_CLI_NAME} service protect)` : ""}`
+        : `  Memory protection: off, ${protection.unprotected} grants none. Run \`${APP_CLI_NAME} service protect\`.`,
     ...(protection.oomScoreAdj === undefined ? [] : [`  OOM score: ${protection.oomScoreAdj}`]),
   ];
 }
@@ -294,7 +294,7 @@ const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
       flags,
       Effect.gen(function* () {
         yield* Console.log(
-          "`t3 service update` is deprecated: run `t3 update` to move to a newer release, or `t3 service install` to repair the service. Repairing now.",
+          `\`${APP_CLI_NAME} service update\` is deprecated: run \`${APP_CLI_NAME} update\` to move to a newer release, or \`${APP_CLI_NAME} service install\` to repair the service. Repairing now.`,
         );
         const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
         if (!result.changed) {
@@ -422,7 +422,7 @@ const serviceProtectCommand = Command.make("protect", {
       // Before resolving config, which creates T3 directories that root would then own.
       if ((yield* HostProcess.UserId) === 0) {
         return yield* Console.log(
-          "Run `t3 service protect` as the user that runs Anduril, without sudo. It asks for sudo when it needs root.",
+          `Run \`${APP_CLI_NAME} service protect\` as the user that runs Anduril, without sudo. It asks for sudo when it needs root.`,
         );
       }
       return yield* runServiceCommand(
@@ -459,7 +459,7 @@ const serviceProtectCommand = Command.make("protect", {
             if (!(yield* confirm(flags.yes, "Remove Anduril service protection?"))) return;
             yield* ServiceProtection.removeProtection(installed);
             return yield* Console.log(
-              "Removed Anduril service protection. The server's OOM score returns to normal after `t3 service restart`.",
+              `Removed Anduril service protection. The server's OOM score returns to normal after \`${APP_CLI_NAME} service restart\`.`,
             );
           }
 
@@ -468,7 +468,7 @@ const serviceProtectCommand = Command.make("protect", {
               "Keeps Anduril running when agents fill this machine's memory:",
               "  - reserves memory for the Anduril server, so the kernel takes memory from agents first",
               "  - makes the out-of-memory killer pick agents before the server",
-              "It adds systemd drop-in files and changes nothing else. Undo with `t3 service protect --undo`.",
+              `It adds systemd drop-in files and changes nothing else. Undo with \`${APP_CLI_NAME} service protect --undo\`.`,
             ].join("\n"),
           );
           const names = remote.map((unit) => unit.replace(/\.service$/, "")).join(" and ");
@@ -499,8 +499,8 @@ const serviceProtectCommand = Command.make("protect", {
           yield* ServiceProtection.applyProtection(plan);
           yield* Console.log(
             memoryController
-              ? "Protected Anduril. Memory protection applies now; the server takes its OOM score after `t3 service restart`. Undo with `t3 service protect --undo`."
-              : "Protected Anduril's OOM score; the server takes it after `t3 service restart`. Memory protection applies once the kernel's memory controller is enabled. Undo with `t3 service protect --undo`.",
+              ? `Protected Anduril. Memory protection applies now; the server takes its OOM score after \`${APP_CLI_NAME} service restart\`. Undo with \`${APP_CLI_NAME} service protect --undo\`.`
+              : `Protected Anduril's OOM score; the server takes it after \`${APP_CLI_NAME} service restart\`. Memory protection applies once the kernel's memory controller is enabled. Undo with \`${APP_CLI_NAME} service protect --undo\`.`,
           );
         }).pipe(Effect.provide(ProcessRunner.layer)),
       );

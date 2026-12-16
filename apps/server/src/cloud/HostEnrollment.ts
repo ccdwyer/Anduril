@@ -1,5 +1,6 @@
 import * as NodeOS from "node:os";
 
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import {
   RelayHostRequestHostView,
   RelayHostRequestStatus,
@@ -32,7 +33,7 @@ import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
  * normal link flow exactly once. See docs/internals/06_t3-connect.md.
  */
 
-const RETRY_HINT = "Run `t3 connect --for <email>` to ask again.";
+const RETRY_HINT = `Run \`${APP_CLI_NAME} connect --for <email>\` to ask again.`;
 
 /** `failed` is local only: the approval was spent but this machine did not finish linking. */
 export const LocalHostRequestStatus = Schema.Union([
