@@ -12,6 +12,7 @@ import {
   FactoryStepId,
   ProjectId,
   SlotId,
+  SteeringAuthorId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -58,8 +59,13 @@ import {
 } from "./StepOutputContract.ts";
 import type { PromptTemplateResolverPort } from "../steering/templates/promptTemplates.ts";
 import { resolveServerProjectWorkspaceBinding } from "./ProjectWorkspaceBinding.ts";
-import { renderWorkflowStepPrompt } from "./WorkflowStepPrompt.ts";
 import { readApprovedLessons } from "../improvement/lessons/LessonPrompt.ts";
+import { DecisionRetrievalPort } from "../memory/DecisionRetrievalPort.ts";
+import {
+  readBuilderDecisions,
+  renderBuilderReference,
+  renderWorkflowStepPrompt,
+} from "./WorkflowStepPrompt.ts";
 import { WorktreeSessionCoordinator } from "./WorktreeSessionCoordinator.ts";
 import {
   LOCAL_COORDINATOR_PAUSED,
@@ -582,6 +588,11 @@ export interface DispatchMeteredStepInput<A = Schema.Json, I = unknown> {
   readonly providerFamily: ExecutionProviderFamily;
   readonly model: string;
   readonly prompt: string;
+  /**
+   * Background sent after the prompt: repo instructions, decisions. It is read again on every
+   * resume and kept out of the attempt's input digest, so a changed decision is never resent.
+   */
+  readonly reference?: string;
   readonly workspacePath?: string | null;
   readonly threadId?: string | null;
   readonly role?: string | null;
@@ -739,6 +750,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
   const ambientWorktreeOpt = yield* Effect.serviceOption(WorktreeSessionCoordinator);
   const ambientLeaseOpt = yield* Effect.serviceOption(LeasePort);
   const ambientWorkerRegistryOpt = yield* Effect.serviceOption(WorkerRegistryPort);
+  const decisionMemory = yield* Effect.serviceOption(DecisionRetrievalPort);
 
   const defaultTimeoutMs = Math.max(100, options.defaultTimeoutMs ?? 300_000);
   const currentTimeMs = (): Effect.Effect<number> =>
@@ -1050,6 +1062,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
       readonly providerFamily: SupportedExecutionProvider;
       readonly model: string;
       readonly prompt: string;
+      readonly reference?: string | undefined;
       readonly workspacePath: string | null;
       readonly threadId: string | null;
       readonly role: string | null;
@@ -1099,7 +1112,8 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         attemptId: input.attemptId,
         providerFamily: input.providerFamily,
         model: input.model,
-        prompt: input.prompt,
+        prompt:
+          input.reference === undefined ? input.prompt : `${input.prompt}\n\n${input.reference}`,
         workspacePath: input.workspacePath,
         threadId: input.threadId,
         timeoutMs: input.timeoutMs,
@@ -1303,6 +1317,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
       providerFamily: input.providerFamily,
       model: input.model,
       prompt: input.prompt,
+      reference: input.reference,
       workspacePath: input.workspacePath ?? null,
       threadId: input.threadId ?? null,
       role: input.role ?? null,
@@ -1828,6 +1843,23 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                 })
                 .pipe(Effect.mapError((err) => leaseFailure(err.message)));
               yield* verifyWorkspace;
+              // Read after the project, lease and checkout checks, so a moved project or a
+              // revoked member gets nothing, and again on every resume.
+              const isBuilder = context.node.role === "builder" || context.node.role == null;
+              const reference = isBuilder
+                ? renderBuilderReference({
+                    decisions: yield* readBuilderDecisions({
+                      projectId,
+                      actorId:
+                        corr.pmActorId === null ? null : SteeringAuthorId.make(corr.pmActorId),
+                      projectRoles: Option.getOrUndefined(projectRoles),
+                    }).pipe(
+                      Option.isSome(decisionMemory)
+                        ? Effect.provideService(DecisionRetrievalPort, decisionMemory.value)
+                        : (effect) => effect,
+                    ),
+                  })
+                : undefined;
               const heartbeat = Effect.forever(
                 Effect.gen(function* () {
                   yield* Effect.sleep(
@@ -1871,6 +1903,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                   providerFamily: rawProvider,
                   model,
                   prompt,
+                  ...(reference === undefined ? {} : { reference }),
                   workspacePath,
                   role: context.node.role ?? null,
                   timeoutMs,

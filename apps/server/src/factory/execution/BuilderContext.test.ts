@@ -1,0 +1,308 @@
+import { assert, describe, it } from "@effect/vitest";
+import {
+  FactoryIntentRevision,
+  FactoryRequestId,
+  type FactoryProjectRole,
+  NonNegativeInt,
+  ProjectId,
+  type ScopedDecisionItem,
+  SteeringAuthorId,
+  SteeringDecisionId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
+
+import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
+import { DecisionMemoryStore, layer as memoryStoreLayer } from "../memory/DecisionMemoryStore.ts";
+import { DecisionRetrievalPort } from "../memory/DecisionRetrievalPort.ts";
+import { runMemoryMigrations } from "../memory/MemoryMigrations.ts";
+import type { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
+import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
+import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
+import type { ProjectRoleError } from "../roles/ProjectRolePort.ts";
+import { runOrgPolicyMigrations } from "../org/policies/OrgPolicyMigrations.ts";
+import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
+import * as ProviderMeteredDispatcher from "./ProviderMeteredDispatcher.ts";
+import { runExecutionLedgerMigrations } from "./testkit/LedgerMigrations.ts";
+import {
+  DECISION_SECTION_MAX_CHARS,
+  readBuilderDecisions,
+  renderBuilderReference,
+} from "./WorkflowStepPrompt.ts";
+
+const ALPHA = ProjectId.make("project-alpha");
+const BETA = ProjectId.make("project-beta");
+const ACTOR = SteeringAuthorId.make("pm-actor");
+
+const decision = (
+  id: string,
+  rationale: string,
+  extra: Partial<ScopedDecisionItem> = {},
+): ScopedDecisionItem => ({
+  decisionId: SteeringDecisionId.make(id),
+  projectId: ALPHA,
+  ownerId: SteeringAuthorId.make("owner"),
+  rationale: TrimmedNonEmptyString.make(rationale),
+  alternativesConsidered: [],
+  scopeKeys: ["storage"],
+  sourceThreadId: ThreadId.make("thread-1"),
+  intentRevision: FactoryIntentRevision.make(1),
+  protectionLevel: "project_standard",
+  state: "current",
+  supersededBy: null,
+  conflictGroupKey: null,
+  decidedAtMs: NonNegativeInt.make(1_000),
+  ...extra,
+});
+
+/** Runs builder turns through the real dispatcher and keeps each outbound prompt. */
+const withBuilderTurns = <A, E>(
+  body: (harness: {
+    readonly prompts: Array<string>;
+    readonly crashBeforeLaunch: (attempt: string) => Effect.Effect<void>;
+    readonly grant: (
+      role: FactoryProjectRole,
+      projectId?: ProjectId,
+    ) => Effect.Effect<void, ProjectRoleError>;
+    readonly send: (
+      attempt: string,
+    ) => Effect.Effect<void, ProviderMeteredDispatcher.ProviderDispatchError>;
+    readonly memory: DecisionMemoryStore["Service"];
+  }) => Effect.Effect<A, E, SqlClient.SqlClient>,
+) => {
+  const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+  const shared = Layer.mergeAll(
+    ExecutionLedgerStore.layer,
+    BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
+    memoryStoreLayer,
+  ).pipe(Layer.provideMerge(sqlite));
+  const prompts: Array<string> = [];
+  let crash = false;
+  const accepted = new Set<string>();
+  const transport = Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
+    verifiesLaunch: true,
+    findReservation: (record) =>
+      Effect.succeed(
+        accepted.has(record.dispatchId) ? { threadId: "thread", turnId: record.attemptId } : null,
+      ),
+    dispatchTurn: (req) =>
+      Effect.gen(function* () {
+        yield* req.verifyLaunch!;
+        prompts.push(req.prompt);
+        // The process stops after the last launch check, before the provider gets the turn.
+        if (crash) return yield* Effect.never;
+        accepted.add(req.dispatchId);
+        yield* req.onAccepted!("thread", req.attemptId);
+        return {
+          threadId: "thread",
+          turnId: req.attemptId,
+          text: "done",
+          status: "completed" as const,
+          usage: { inputTokens: 1, outputTokens: 1, providerReportedCostUsd: 0.01 },
+        };
+      }),
+  });
+  const roles = makeFakeProjectRoleStore();
+  return Effect.gen(function* () {
+    yield* runExecutionLedgerMigrations();
+    yield* runOrgPolicyMigrations();
+    yield* runMemoryMigrations();
+    const retrieval = yield* DecisionRetrievalPort;
+    const ledgerAndBudget = yield* Effect.context<
+      ExecutionLedgerStore.ExecutionLedgerStore | BudgetEnforcementPort
+    >();
+    const process = ProviderMeteredDispatcher.layer.pipe(
+      Layer.provide(Layer.mergeAll(transport, Layer.succeedContext(ledgerAndBudget))),
+    );
+    const memory = yield* DecisionMemoryStore;
+    // Each send is a fresh server process over the same database.
+    const send = (attempt: string) =>
+      Effect.gen(function* () {
+        const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
+        const decisions = yield* readBuilderDecisions({
+          projectId: ALPHA,
+          actorId: ACTOR,
+          projectRoles: roles.service,
+        }).pipe(Effect.provideService(DecisionRetrievalPort, retrieval));
+        const reference = renderBuilderReference({ decisions });
+        yield* dispatcher.dispatchStep({
+          correlationId: "corr",
+          projectId: ALPHA,
+          requestId: FactoryRequestId.make("req"),
+          nodeId: "build",
+          stepId: "build",
+          attemptId: attempt,
+          providerFamily: "claude",
+          model: "claude-opus-5-5",
+          prompt: "Build the accepted criteria.",
+          ...(reference === undefined ? {} : { reference }),
+        });
+      }).pipe(Effect.provide(process));
+    return yield* body({
+      prompts,
+      crashBeforeLaunch: (attempt) =>
+        Effect.gen(function* () {
+          crash = true;
+          const fiber = yield* Effect.forkChild(send(attempt));
+          yield* TestClock.adjust("10 millis");
+          yield* Fiber.interrupt(fiber);
+          crash = false;
+          yield* TestClock.adjust("1 second");
+        }),
+      grant: (role, projectId = ALPHA) =>
+        roles.service.setRole({ projectId, actorId: ACTOR, role }).pipe(Effect.asVoid),
+      send,
+      memory,
+    });
+  }).pipe(Effect.provide(shared));
+};
+
+describe("decision memory in builder prompts", () => {
+  it.effect("sends a member's decisions as a labelled reference after the task", () =>
+    withBuilderTurns(({ prompts, grant, send, memory }) =>
+      Effect.gen(function* () {
+        yield* grant("developer");
+        yield* memory.indexDecision(decision("dec-cache", "Cache thumbnails on disk"));
+        yield* send("a1");
+        const [prompt] = prompts;
+        assert.isTrue(prompt!.startsWith("Build the accepted criteria.\n\n## Project decisions"));
+        assert.include(prompt!, "Decision dec-cache (1970-01-01, scope: storage)");
+        assert.include(prompt!, "Cache thumbnails on disk");
+      }),
+    ),
+  );
+
+  it.effect("sends no decisions while the project's memory is switched off", () =>
+    withBuilderTurns(({ prompts, grant, send, memory }) =>
+      Effect.gen(function* () {
+        yield* grant("owner");
+        yield* memory.indexDecision(decision("dec-cache", "Cache thumbnails on disk"));
+        yield* memory.setProjectEnabled(ALPHA, false, ACTOR);
+        yield* send("a1");
+        assert.strictEqual(prompts[0], "Build the accepted criteria.");
+      }),
+    ),
+  );
+
+  it.effect("gates restricted decisions on the actor's current roles", () =>
+    withBuilderTurns(({ prompts, grant, send, memory }) =>
+      Effect.gen(function* () {
+        yield* memory.indexDecision(decision("dec-open", "Use the shared logger"));
+        yield* memory.indexDecision(
+          decision("dec-secret", "Rotate the signing key monthly", {
+            protectionLevel: "project_restricted",
+          }),
+        );
+        // Not a member: nothing at all.
+        yield* send("a0");
+        assert.strictEqual(prompts[0], "Build the accepted criteria.");
+        yield* grant("developer");
+        yield* send("a1");
+        assert.include(prompts[1]!, "Use the shared logger");
+        assert.notInclude(prompts[1]!, "signing key");
+        yield* grant("owner");
+        yield* send("a2");
+        assert.include(prompts[2]!, "Rotate the signing key monthly");
+        assert.include(prompts[2]!, "Decision dec-secret (1970-01-01, scope: storage, restricted)");
+      }),
+    ),
+  );
+
+  it.effect("keeps another project's decisions out", () =>
+    withBuilderTurns(({ prompts, grant, send, memory }) =>
+      Effect.gen(function* () {
+        yield* grant("owner");
+        yield* grant("owner", BETA);
+        yield* memory.indexDecision(decision("dec-alpha", "Alpha keeps its own queue"));
+        yield* memory.indexDecision(
+          decision("dec-beta", "Beta drops the queue", { projectId: BETA }),
+        );
+        yield* send("a1");
+        assert.include(prompts[0]!, "Alpha keeps its own queue");
+        assert.notInclude(prompts[0]!, "Beta drops the queue");
+      }),
+    ),
+  );
+
+  it.effect("re-reads decisions on resume, without a superseded or deleted one", () =>
+    withBuilderTurns(({ prompts, grant, send, memory, crashBeforeLaunch }) =>
+      Effect.gen(function* () {
+        yield* grant("developer");
+        yield* memory.indexDecision(decision("dec-old", "Store sessions in memory"));
+        yield* memory.indexDecision(decision("dec-gone", "Log every request body"));
+        yield* crashBeforeLaunch("attempt");
+        assert.include(prompts[0]!, "Store sessions in memory");
+        assert.include(prompts[0]!, "Log every request body");
+
+        yield* memory.indexDecision(
+          decision("dec-new", "Store sessions in the database", {
+            decidedAtMs: NonNegativeInt.make(2_000),
+          }),
+        );
+        yield* memory.markSuperseded(
+          ALPHA,
+          SteeringDecisionId.make("dec-old"),
+          SteeringDecisionId.make("dec-new"),
+        );
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DELETE FROM factory_memory_decisions WHERE decision_id = 'dec-gone'`;
+        yield* sql`DELETE FROM factory_memory_fts WHERE decision_id = 'dec-gone'`;
+        memory.invalidateCache(SteeringDecisionId.make("dec-gone"), ALPHA);
+
+        // The same attempt resumes: its digest ignores the reference, so it is not refused.
+        yield* send("attempt");
+        assert.lengthOf(prompts, 2);
+        assert.include(prompts[1]!, "Store sessions in the database");
+        assert.notInclude(prompts[1]!, "Store sessions in memory");
+        assert.notInclude(prompts[1]!, "Log every request body");
+      }),
+    ),
+  );
+
+  it.effect("caps the section, dropping whole entries and keeping conflicts together", () =>
+    withBuilderTurns(({ prompts, grant, send, memory }) =>
+      Effect.gen(function* () {
+        yield* grant("developer");
+        for (const side of ["a", "b"])
+          yield* memory.indexDecision(
+            decision(`dec-conflict-${side}`, `Conflict side ${side}`, {
+              conflictGroupKey: TrimmedNonEmptyString.make("queue"),
+              decidedAtMs: NonNegativeInt.make(5_000),
+            }),
+          );
+        const filler = "x".repeat(900);
+        for (let index = 0; index < 20; index++)
+          yield* memory.indexDecision(
+            decision(`dec-${String(index).padStart(2, "0")}`, `Entry ${index} ${filler}`, {
+              decidedAtMs: NonNegativeInt.make(1_000 + index),
+            }),
+          );
+        yield* send("a1");
+        const section = prompts[0]!.slice(prompts[0]!.indexOf("## Project decisions"));
+        assert.isAtMost(section.length, DECISION_SECTION_MAX_CHARS);
+        const conflict = section.indexOf("These decisions conflict");
+        assert.isAbove(conflict, -1);
+        assert.include(section, "Conflict side a");
+        assert.include(section, "Conflict side b");
+        const shown = section.match(/^- Decision dec-\d\d /gm) ?? [];
+        assert.isAbove(shown.length, 0);
+        assert.isBelow(shown.length, 20);
+        // Newest first, and no entry is cut mid-way.
+        assert.include(section, "Entry 19 ");
+        for (const line of section.split("\n").filter((l) => l.startsWith("- Decision dec-")))
+          assert.isTrue(line.endsWith(filler));
+        assert.isTrue(
+          section.endsWith(
+            `${20 - shown.length} more decisions were left out to keep this section short.`,
+          ),
+        );
+      }),
+    ),
+  );
+});
