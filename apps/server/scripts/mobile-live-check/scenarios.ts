@@ -15,7 +15,7 @@ export interface Check {
 export interface Scenario {
   readonly id: string;
   /**
-   * `main` is the fixture as committed; `renamed` changes the home heading to "Bottle list";
+   * `main` is the fixture as committed; `renamed` changes the home heading to "Renamed list";
    * `slow-start` shows a blank splash for 4 seconds before the first screen.
    */
   readonly head: "main" | "renamed" | "slow-start";
@@ -31,16 +31,16 @@ export interface Scenario {
   readonly checks: ReadonlyArray<Check>;
 }
 
-const HOME_SCREEN = { home: { texts: ["Cellar list"] } };
+const HOME_SCREEN = { home: { texts: ["Item list"] } };
 
 // The fixture's made-up local test account (fixture/App.tsx) and a wrong value for it.
-const ACCOUNT = ["cellar-tester", "corkscrew-4711"] as const;
+const ACCOUNT = ["fixture-tester", "sample-pass-4711"] as const;
 const account = (phrase: string) =>
   Object.fromEntries([
     ["SIGN_IN_USERNAME", ACCOUNT[0]],
     ["SIGN_IN_PASSWORD", phrase],
   ]);
-const SESSION_CODE = ["SESSION_TOKEN", "cellar-door-2468"] as const;
+const SESSION_CODE = ["SESSION_TOKEN", "sample-code-2468"] as const;
 const LOGIN = Object.fromEntries([
   ["mode", "credentials"],
   ["usernameSecretName", "SIGN_IN_USERNAME"],
@@ -61,12 +61,12 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     launchUrl: "livefixture://home",
     checks: [
       {
-        criterion: 'Shows "Cellar list"',
+        criterion: 'Shows "Item list"',
         expected: ["pass"],
         why: "The heading is on screen.",
       },
       {
-        criterion: 'Shows "Cellar list" and does not show "Wine number 1"',
+        criterion: 'Shows "Item list" and does not show "Item number 1"',
         expected: ["fail"],
         why: "The first row of the list is on screen under the heading.",
       },
@@ -76,7 +76,7 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
         why: "No such text exists in the app.",
       },
       {
-        criterion: "Cellar list is visible",
+        criterion: "Item list is visible",
         expected: ["blocked"],
         why: 'The verifier has no check for this phrasing; only Shows "X" is checked.',
       },
@@ -87,7 +87,7 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     head: "main",
     checks: [
       {
-        criterion: 'Shows "Cellar list"',
+        criterion: 'Shows "Item list"',
         expected: ["pass"],
         why: "Launching with no link opens the home screen.",
       },
@@ -99,12 +99,12 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     launchUrl: "livefixture://home",
     checks: [
       {
-        criterion: 'Shows "Cellar list"',
+        criterion: 'Shows "Item list"',
         expected: ["fail"],
         why: "This head renamed the heading.",
       },
       {
-        criterion: 'Shows "Bottle list"',
+        criterion: 'Shows "Renamed list"',
         expected: ["pass"],
         why: "The renamed heading is on screen.",
       },
@@ -176,7 +176,7 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     head: "slow-start",
     checks: [
       {
-        criterion: 'Shows "Cellar list"',
+        criterion: 'Shows "Item list"',
         expected: ["pass"],
         why: "The verifier waits past the 4-second splash and judges the home screen, not the splash.",
       },
@@ -194,12 +194,12 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
         why: "The interstitial is in front.",
       },
       {
-        criterion: 'Shows "Cellar list"',
+        criterion: 'Shows "Item list"',
         expected: ["blocked"],
         why: "The home heading is under the full-screen interstitial: not checked, and the reason names the update prompt. It must never fail.",
       },
       {
-        criterion: 'The home screen shows "Cellar list"',
+        criterion: 'The home screen shows "Item list"',
         expected: ["blocked"],
         why: "The home screen's marker is covered, so the home screen was not reached.",
       },
@@ -212,7 +212,7 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     preset: { screens: HOME_SCREEN, setupSteps: [{ tap: { text: "Later" }, maxTries: 2 }] },
     checks: [
       {
-        criterion: 'The home screen shows "Cellar list"',
+        criterion: 'The home screen shows "Item list"',
         expected: ["pass"],
         why: "The preset's setup step taps Later, so the home screen is in front when it is judged.",
       },
@@ -225,12 +225,12 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     preset: { screens: { ...HOME_SCREEN, settings: { ids: ["settings-screen"] } } },
     checks: [
       {
-        criterion: 'The settings screen shows "Cellar list"',
+        criterion: 'The settings screen shows "Item list"',
         expected: ["blocked"],
         why: "The app has no settings screen and stays on home: the text is there, but on the wrong screen.",
       },
       {
-        criterion: 'The home screen shows "Cellar list"',
+        criterion: 'The home screen shows "Item list"',
         expected: ["pass"],
         why: "Home is the screen in front.",
       },
@@ -316,7 +316,7 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     head: "main",
     launchUrl: "livefixture://account",
     preset: { screens: HOME_SCREEN, login: LOGIN, signIn: SIGN_IN },
-    secrets: account("corkscrew-0000"),
+    secrets: account("sample-pass-0000"),
     checks: [
       {
         criterion: 'The home screen shows "Signed in"',
@@ -333,7 +333,7 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     preset: { screens: HOME_SCREEN },
     checks: [
       {
-        criterion: 'The home screen shows "Cellar list"',
+        criterion: 'The home screen shows "Item list"',
         expected: ["blocked"],
         observedIncludes: "sign-in screen is in the way",
         why: "No sign-in is configured and the sign-in screen is in front, so the home screen was not reached.",

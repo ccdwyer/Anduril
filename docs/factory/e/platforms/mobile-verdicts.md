@@ -4,9 +4,9 @@ The iOS and Android verifiers follow one rule: **a criterion may pass or fail on
 
 ## The screen a criterion names
 
-A criterion may name its screen: `The home screen shows "Cellar list"`, `The settings page shows "Dark mode" and does not show "Beta"`. `Shows "X"`, `The screen shows "X"` and `The app shows "X"` name none.
+A criterion may name its screen: `The home screen shows "Item list"`, `The settings page shows "Dark mode" and does not show "Beta"`. `Shows "X"`, `The screen shows "X"` and `The app shows "X"` name none.
 
-- With a marker for that screen in the preset's `screens`, the marker must be on screen, or the criterion blocks: _the settings screen was not reached; the app showed: "Cellar list", "Wine number 1", …_.
+- With a marker for that screen in the preset's `screens`, the marker must be on screen, or the criterion blocks: _the settings screen was not reached; the app showed: "Item list", "Item number 1", …_.
 - Without a marker, only the expected text itself confirms the screen. If it is not visible, the criterion blocks rather than fails, and the reason suggests adding a marker. So a criterion that names a screen fails only on a screen proven to be that one: add markers for the screens your criteria name.
 - A criterion that names no screen is judged on the screen in front, as before. A fail lists the texts on screen, so a person can see what was judged.
 

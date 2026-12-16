@@ -67,7 +67,7 @@ it("reads LogBox notices, panels and redboxes from real trees on both platforms"
       renderError?.panel,
       {
         title: "Render Error",
-        message: "Fixture render error: the cellar data is missing",
+        message: "Fixture render error: the item data is missing",
         fatal: true,
       },
       platform,
@@ -95,7 +95,7 @@ it("reads a notice counting several logs, but never an app row that looks like o
   const row = readLogBox(
     parseWdaSourceTree(
       fixture("ios/fixtures/wda-home.source.json").replaceAll(
-        '"Wine number 2"',
+        '"Item number 2"',
         '"2, Chapter two"',
       ),
     ).accessibilityTree,

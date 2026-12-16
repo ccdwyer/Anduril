@@ -52,8 +52,8 @@ const screenOf = (url: string | null | undefined): Screen | null => {
 
 // A made-up local test account and session code, checked on the device with no backend. The live
 // check binds them to the verifier as secrets, as a real preset binds a dedicated test account.
-const TEST_ACCOUNT = ["cellar-tester", "corkscrew-4711"];
-const SESSION_CODE = "cellar-door-2468";
+const TEST_ACCOUNT = ["fixture-tester", "sample-pass-4711"];
+const SESSION_CODE = "sample-code-2468";
 const sessionOf = (url: string | null | undefined) =>
   decodeURIComponent(/[?&]session=([^&#]*)/.exec(url ?? "")?.[1] ?? "") === SESSION_CODE;
 
@@ -61,12 +61,12 @@ const sessionOf = (url: string | null | undefined) =>
 // screen. The live check's slow-start head sets it.
 const SPLASH_MS = 0;
 
-const ITEMS = Array.from({ length: 40 }, (_, i) => `Wine number ${i + 1}`);
+const ITEMS = Array.from({ length: 40 }, (_, i) => `Item number ${i + 1}`);
 
 function Home() {
   return (
     <View style={styles.fill}>
-      <Text style={styles.h1}>Cellar list</Text>
+      <Text style={styles.h1}>Item list</Text>
       <FlatList
         data={ITEMS}
         keyExtractor={(item) => item}
@@ -96,8 +96,8 @@ function Form() {
   const [gift, setGift] = useState(false);
   return (
     <ScrollView contentContainerStyle={styles.pad}>
-      <Text style={styles.h1}>Add a bottle</Text>
-      <Text>Bottle name</Text>
+      <Text style={styles.h1}>Add an item</Text>
+      <Text>Item name</Text>
       <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Name" />
       <Text>Tasting notes</Text>
       <TextInput style={styles.input} value={notes} onChangeText={setNotes} placeholder="Notes" multiline />
@@ -105,8 +105,8 @@ function Form() {
         <Text>Gift</Text>
         <Switch value={gift} onValueChange={setGift} />
       </View>
-      <Pressable style={styles.button} onPress={() => Alert.alert("Saved", `Saved ${name || "bottle"}`)}>
-        <Text style={styles.buttonText}>Save bottle</Text>
+      <Pressable style={styles.button} onPress={() => Alert.alert("Saved", `Saved ${name || "item"}`)}>
+        <Text style={styles.buttonText}>Save item</Text>
       </Pressable>
     </ScrollView>
   );
@@ -216,7 +216,7 @@ function LoggedError() {
 }
 
 function RenderError(): never {
-  throw new Error("Fixture render error: the cellar data is missing");
+  throw new Error("Fixture render error: the item data is missing");
 }
 
 function Account({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: () => void }) {

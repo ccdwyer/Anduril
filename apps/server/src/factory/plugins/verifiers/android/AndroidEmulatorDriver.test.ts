@@ -299,7 +299,7 @@ describe("Android device output on API 36", () => {
     const plain = parseUiAutomatorDump(fixture("api36-home.xml"), SCREEN, LIVE);
     assert.isFalse(windows.nodes.some((node) => node.foreign));
     assert.deepStrictEqual(shownTexts(windows.nodes), shownTexts(plain.nodes));
-    assert.include(shownTexts(windows.nodes), "Cellar list");
+    assert.include(shownTexts(windows.nodes), "Item list");
     assert.strictEqual(windows.nodes.filter((node) => node.topLevel).length, 1);
     // Without the screenshot's size the full-screen window, not the status bar, is the screen.
     assert.deepStrictEqual(
@@ -318,7 +318,7 @@ describe("Android device output on API 36", () => {
     const xml = `<displays><display id="0">${appWindow("api36-alert.windows.xml")}${home}</display></displays>`;
     const { nodes } = parseUiAutomatorDump(xml, SCREEN, LIVE);
     assert.deepStrictEqual(shownTexts(nodes), ["Fixture alert", "This is an in-app alert.", "OK"]);
-    const cellar = nodes.find((node) => node.text === "Cellar list")!;
-    assert.isTrue(cellar.visible && cellar.underLayer);
+    const heading = nodes.find((node) => node.text === "Item list")!;
+    assert.isTrue(heading.visible && heading.underLayer);
   });
 });
