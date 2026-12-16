@@ -2,9 +2,7 @@ import { FactoryRunId, type ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { recordLessonObservation } from "./LessonService.ts";
-
-const REVIEW_CORRECTION_SIGNATURE = "review: changes requested";
+import { recordLessonObservation, REVIEW_CORRECTION_SIGNATURE } from "./LessonService.ts";
 
 /**
  * Anduril learns that reviewers asked for changes, not what they asked for, so the lesson can only

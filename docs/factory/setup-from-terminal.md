@@ -175,16 +175,20 @@ anduril factory grant-setup --revoke
 
 ## Review builder lessons
 
-Factory proposes lessons for its builders from failures that a later run fixed: a verifier check that failed and then passed, or a pull request reviewers asked to change and then accepted. A lesson reaches builders only after a project owner approves it:
+Factory proposes lessons for its builders from failures that a later run fixed. There are two kinds. One is a verifier check that failed on one head and passed on a later head of the same request. The other is a pull request that reviewers asked to change and then accepted. A lesson is proposed once the same failure was fixed in two separate requests. It reaches builders only after a project owner approves it:
 
 ```sh
 anduril factory lessons list --owner <your-actor-id>
 anduril factory lessons approve --owner <your-actor-id> --lesson <lesson-id> --note "Seen on two tickets."
 ```
 
-`reject` turns down a proposed lesson, and `withdraw` stops an approved one. You cannot approve a lesson you proposed. These commands refuse to run in an agent's shell, and no setup grant covers them.
+`reject` turns down a proposed lesson, and `withdraw` stops an approved one. You cannot approve a lesson you proposed. The CLI has no sign-in, so the server takes `--owner` as given and records each decision in the audit log as self-declared through the local CLI. The server still checks that the id belongs to an owner of the project.
 
-Every 6 hours, Factory checks whether the failure an approved lesson targets keeps coming back. If it does, Factory flags the lesson and stops giving it to builders. `list` shows flagged lessons with the reason. Approve one again to keep it, or withdraw it. `ANDURIL_FACTORY_LESSON_REGRESSION_CHECK_HOURS` changes the interval, and `0` turns the check off.
+These commands refuse to run in an agent's shell. That check only keeps honest agents out, because an agent running as your user can hide its shell. What actually protects these commands is that the server accepts only your own CLI session and requires the owner role. No setup grant covers them.
+
+Every 6 hours, Factory proposes the lessons that are ready. It also checks whether the failure an approved lesson targets keeps coming back in runs that were shown that lesson. If the failure returns in two separate requests, Factory flags the lesson and sends an alert through the project's "Failed or over budget" notification rules. A flagged lesson keeps reaching builders until you withdraw it. Otherwise a builder could fail on purpose to get rid of a lesson that constrains it. `list` shows flagged lessons with the reason. Approve one again to clear the flag, or withdraw it.
+
+`ANDURIL_FACTORY_LESSON_REGRESSION_CHECK_HOURS` changes the interval. The shortest interval is 15 minutes, and `0` turns the pass off.
 
 ## When a command fails
 

@@ -1,15 +1,40 @@
 import { assert, it } from "@effect/vitest";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId, SteeringAuthorId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
+import { makeFakeOrgRolePolicyPort } from "../../ops/fakes/FakeOpsPorts.ts";
+import { OfflineEvalPort } from "../evaluation/OfflineEvalPort.ts";
+import { makeFakeFPorts } from "../fakes/FakeImprovementPorts.ts";
+import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 import { runLessonMigrations } from "./LessonMigrations.ts";
-import { readLessonReport } from "./LessonService.ts";
+import { readDeliverableLessons, readLessonsForRun } from "./LessonPrompt.ts";
+import { BuilderLessons, layer as builderLessonsLayer, readLessonReport } from "./LessonService.ts";
 import { recordAcceptedReviewCorrections, REVIEW_CORRECTION_TEXT } from "./ReviewCorrections.ts";
 
 const PROJECT = ProjectId.make("project-shop");
+const OWNER = SteeringAuthorId.make("owner-ada");
+
+const lessonsLayer = <E>(sql: Layer.Layer<SqlClient.SqlClient, E>) => {
+  const orgPolicy = makeFakeOrgRolePolicyPort();
+  orgPolicy.setActorRoles(PROJECT, OWNER, ["owner"]);
+  const fakes = makeFakeFPorts();
+  return builderLessonsLayer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        sql,
+        orgPolicy.layer,
+        Layer.succeed(OfflineEvalPort, fakes.offlineEval),
+        Layer.succeed(ProposalStorePort, fakes.proposalStore),
+      ),
+    ),
+  );
+};
+const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
 
 const manifest = (correlation: string, run: string, head: string, createdAtMs: number) =>
   Effect.flatMap(
@@ -44,7 +69,7 @@ const accept = (correlation: string, run: string, head: string) =>
   });
 
 it.effect(
-  "an accepted head records each earlier head reviewers asked to change, once, and two requests make a candidate",
+  "an accepted head records each earlier head reviewers asked to change, once, and two requests propose a lesson that later flags",
   () =>
     Effect.gen(function* () {
       yield* runFactoryExecutionMigrations();
@@ -92,5 +117,46 @@ it.effect(
         report.groups.map((group) => [group.ready, group.independentRuns, group.status]),
         [[true, 2, "candidate"]],
       );
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+
+      // No failure cluster cites these runs: their heads passed verification. They still propose.
+      const lessons = yield* BuilderLessons;
+      const { proposed } = yield* lessons.proposeReady({
+        projectId: PROJECT,
+        createdBy: SteeringAuthorId.make("factory"),
+      });
+      assert.deepStrictEqual(
+        proposed.map((lesson) => [lesson.status, lesson.text]),
+        [["proposed", REVIEW_CORRECTION_TEXT]],
+      );
+      const lessonId = proposed[0]!.lessonId;
+      yield* TestClock.setTime(100);
+      yield* lessons.decide({
+        projectId: PROJECT,
+        lessonId,
+        ownerId: OWNER,
+        decision: "approve",
+        note: "Reviewers keep asking for the same things.",
+      });
+
+      // Reviewers asking for changes again, on heads built by runs shown the lesson, flags it.
+      for (const correlation of ["corr-c", "corr-d"]) {
+        const run = `run-${correlation}-1`;
+        yield* readLessonsForRun(sql, {
+          projectId: PROJECT,
+          requestId: `req-${correlation}`,
+          runId: run,
+        });
+        yield* manifest(correlation, run, `${correlation}-head-1`, 200);
+        yield* finding(correlation, `${correlation}-head-1`, "changes_requested", 210);
+      }
+      const flagged = yield* lessons.flagRegressions(PROJECT);
+      assert.deepStrictEqual(
+        flagged.map((lesson) => [lesson.lessonId, lesson.status]),
+        [[lessonId, "flagged"]],
+      );
+      assert.deepStrictEqual(
+        (yield* readDeliverableLessons(sql, PROJECT)).map((lesson) => lesson.lessonId),
+        [lessonId],
+      );
+    }).pipe(Effect.provide(Layer.provideMerge(lessonsLayer(sqlite), sqlite))),
 );

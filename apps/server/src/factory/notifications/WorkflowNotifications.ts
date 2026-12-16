@@ -254,6 +254,7 @@ const alertTitle: Record<OperatorAlertKind, string> = {
   budget_breached: "Budget cap reached",
   verify_blocked: "Verification blocked",
   turn_runaway: "Turn hit its runaway limit",
+  lesson_flagged: "Builder lesson flagged",
 };
 
 // The server knows no public origin, so the link is a path on the operator's own Anduril host.

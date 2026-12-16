@@ -60,7 +60,7 @@ import {
 } from "./StepOutputContract.ts";
 import type { PromptTemplateResolverPort } from "../steering/templates/promptTemplates.ts";
 import { resolveServerProjectWorkspaceBinding } from "./ProjectWorkspaceBinding.ts";
-import { readApprovedLessons } from "../improvement/lessons/LessonPrompt.ts";
+import { readLessonsForRun } from "../improvement/lessons/LessonPrompt.ts";
 import { readBuilderRepoInstructions } from "../builder/BuilderIsolation.ts";
 import { DecisionRetrievalPort } from "../memory/DecisionRetrievalPort.ts";
 import {
@@ -1896,7 +1896,11 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                     ),
                     // Lessons are optional guidance: if they cannot be read, the step runs without them.
                     lessons: Option.isSome(sql)
-                      ? yield* readApprovedLessons(sql.value, projectId).pipe(
+                      ? yield* readLessonsForRun(sql.value, {
+                          projectId,
+                          requestId,
+                          runId: context.runId,
+                        }).pipe(
                           Effect.tapError((cause) =>
                             Effect.logWarning("Failed to read lessons", { cause }),
                           ),
