@@ -2287,7 +2287,8 @@ const recordBuildLog = Effect.fn("VerifierRunnerFactory.recordBuildLog")(functio
   return ids;
 });
 
-// Started before the build, from Anduril's own build, so the screen still never comes from the head.
+// Starts Anduril's own WebDriverAgent before the build when nothing answers on the port. Whatever
+// already answers there is used as it is; the log below says when that is not Anduril's own.
 const startProvisionedWda = Effect.fn("VerifierRunnerFactory.startProvisionedWda")(function* (
   baseDir: string | undefined,
   preset: VerifierRunInput["preset"],

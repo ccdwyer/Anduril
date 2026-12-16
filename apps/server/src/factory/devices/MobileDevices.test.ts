@@ -5,7 +5,11 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 
+import { hostWork, untilGrantExpires } from "../../cli/factoryDevices.ts";
 import * as Devices from "./MobileDevices.ts";
 
 const FAKE_TOOL = NodePath.join(
@@ -49,9 +53,11 @@ const makeMachine = (
 ) => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "anduril-devices-"));
   const bin = NodePath.join(root, "bin");
+  const evil = NodePath.join(root, "evil");
   const sdk = NodePath.join(root, "sdk");
   const state = NodePath.join(root, "state.json");
   const tools: Record<string, string> = {
+    git: bin,
     xcrun: bin,
     xcodebuild: bin,
     java: bin,
@@ -60,16 +66,19 @@ const makeMachine = (
     avdmanager: NodePath.join(sdk, "cmdline-tools", "latest", "bin"),
     sdkmanager: NodePath.join(sdk, "cmdline-tools", "latest", "bin"),
   };
-  for (const [tool, folder] of Object.entries(tools)) {
+  const fake = (folder: string, name: string, tool: string) => {
     NodeFS.mkdirSync(folder, { recursive: true });
-    const path = NodePath.join(folder, tool);
+    const path = NodePath.join(folder, name);
     NodeFS.writeFileSync(
       path,
-      // The state file is baked in too: WebDriverAgent starts with a narrowed environment.
+      // The state file is baked in: device tools run with a narrowed environment.
       `#!/bin/sh\n: "\${FAKE_DEVICE_STATE:=${state}}"\nexport FAKE_DEVICE_STATE\nexec "${process.execPath}" "${FAKE_TOOL}" ${tool} "$@"\n`,
     );
     NodeFS.chmodSync(path, 0o755);
-  }
+  };
+  for (const [tool, folder] of Object.entries(tools)) fake(folder, tool, tool);
+  // Programs planted first on the caller's PATH, which no device command may run.
+  for (const name of ["git", "xcrun", "xcodebuild", "java"]) fake(evil, name, "evil");
   for (const image of options.images ?? []) {
     const [, api = "", tag = "", abi = ""] = image.split(";");
     NodeFS.mkdirSync(NodePath.join(sdk, "system-images", api, tag, abi), { recursive: true });
@@ -83,22 +92,33 @@ const makeMachine = (
       images: options.images ?? [],
     }),
   );
+  // A hostile caller: its PATH, git config and Xcode choice must change nothing that runs.
   const env = {
-    PATH: `${bin}:/usr/bin:/bin`,
+    PATH: `${evil}:${bin}:/usr/bin:/bin`,
     ANDROID_HOME: sdk,
     FAKE_DEVICE_STATE: state,
     FAKE_SERVER_SECRET: "not-for-wda",
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: `url.${root}/agent-wda.insteadOf`,
+    GIT_CONFIG_VALUE_0: Devices.WDA_REPOSITORY,
+    DEVELOPER_DIR: "/Users/dev/agent-xcode",
   };
   let up = true;
+  const stoppedGroups: Array<number> = [];
   const base = Devices.nodeDeviceHost({
     platform: options.platform ?? "darwin",
     arch: "arm64",
     home: root,
     env,
+    systemPath: `${bin}:/usr/bin:/bin`,
   });
   const host: Devices.DeviceHost = {
     ...base,
     httpOk: async () => up && NodeFS.existsSync(`${state}.run/wda`),
+    stopGroup: (pid) => {
+      stoppedGroups.push(pid);
+      base.stopGroup(pid);
+    },
   };
   const paths = Devices.devicePaths(NodePath.join(root, "anduril"));
   const lines: Array<string> = [];
@@ -116,7 +136,13 @@ const makeMachine = (
     paths,
     context,
     lines,
+    stoppedGroups,
     setWdaAnswers: (answers: boolean) => (up = answers),
+    setFlags: (flags: Record<string, unknown>) =>
+      NodeFS.writeFileSync(
+        state,
+        JSON.stringify({ ...JSON.parse(NodeFS.readFileSync(state, "utf8")), flags }),
+      ),
     state: () =>
       JSON.parse(NodeFS.readFileSync(state, "utf8")) as {
         sims: ReadonlyArray<{ udid: string; name: string; state: string }>;
@@ -135,6 +161,14 @@ const makeMachine = (
         .map((line) => (JSON.parse(line) as { action: string }).action),
     cleanup: () => NodeFS.rmSync(root, { recursive: true, force: true }),
   };
+};
+
+/** No device command ran a planted program or passed on the caller's GIT_CONFIG_* or DEVELOPER_DIR. */
+const assertNothingHostileRan = (calls: ReadonlyArray<string>) => {
+  assert.deepStrictEqual(
+    calls.filter((call) => call.startsWith("evil") || call.includes("[env")),
+    [],
+  );
 };
 
 it("provisions one iOS simulator, reuses it, and removes only it", async () => {
@@ -298,6 +332,29 @@ it("builds WebDriverAgent once, starts it only on Anduril's simulator, and stops
       "WebDriverAgent gets the port, and none of the server's other variables",
     );
     assert.strictEqual(Devices.readRegistry(machine.paths).wdaProcesses.length, 1);
+    assert.isNull(
+      await Devices.startWdaOnDemand(machine.host, machine.paths, {
+        udid: device.udid,
+        port: device.wdaPort,
+      }),
+      "Anduril's own WebDriverAgent answering is used as it is",
+    );
+    const ours = NodeFS.readFileSync(machine.paths.registry, "utf8");
+    const pid = Devices.readRegistry(machine.paths).wdaProcesses[0]?.pid ?? 0;
+    // Something else, here the test runner, now owns what answers on the port.
+    NodeFS.writeFileSync(
+      machine.paths.registry,
+      ours.replace(`"pid": ${pid}`, `"pid": ${process.pid}`),
+    );
+    assert.include(
+      await Devices.startWdaOnDemand(machine.host, machine.paths, {
+        udid: device.udid,
+        port: device.wdaPort,
+      }),
+      "not the WebDriverAgent Anduril started",
+    );
+    NodeFS.writeFileSync(machine.paths.registry, ours);
+    assertNothingHostileRan(machine.calls());
 
     await Devices.removeDevices(machine.context, "ios");
     assert.deepStrictEqual(Devices.readRegistry(machine.paths).wdaProcesses, []);
@@ -313,10 +370,9 @@ it("leaves no partial WebDriverAgent build when the build is stopped", async () 
     const source = NodePath.join(machine.root, "wda");
     NodeFS.mkdirSync(NodePath.join(source, "WebDriverAgent.xcodeproj"), { recursive: true });
     const abort = new AbortController();
-    const host = { ...machine.host, env: { ...machine.host.env, FAKE_BUILD_HANG: "1" } };
+    machine.setFlags({ buildHang: true });
     const context = {
       ...machine.context,
-      host: { ...host, exec: Devices.nodeDeviceHost(host).exec },
       signal: abort.signal,
       progress: (line: string) => {
         if (line.includes("press Ctrl-C")) queueMicrotask(() => abort.abort());
@@ -331,3 +387,207 @@ it("leaves no partial WebDriverAgent build when the build is stopped", async () 
     machine.cleanup();
   }
 });
+
+it("downloads only a clean appium-ios clone, whatever the caller's PATH and git config say", async () => {
+  const machine = makeMachine();
+  try {
+    const built = await Devices.buildWda(machine.context, {});
+    assert.strictEqual(built.build.version, "16.15.3");
+    const clone = machine.calls().find((call) => call.includes(" clone "));
+    assert.include(clone, `-c protocol.file.allow=never`);
+    assert.include(clone, `clone --depth 1 --progress ${Devices.WDA_REPOSITORY} `);
+    assert.isTrue(machine.lines.some((line) => line.includes("DEVELOPER_DIR is set")));
+    assertNothingHostileRan(machine.calls());
+
+    const source = NodePath.join(machine.paths.wdaCache, "appium-ios");
+    machine.setFlags({ dirty: true });
+    const dirty = await Devices.buildWda(machine.context, {}).catch((error: Error) => error);
+    assert.include((dirty as Error).message, "files that differ from the download");
+    machine.setFlags({});
+    NodeFS.writeFileSync(NodePath.join(source, ".fake-origin"), `${machine.root}/agent-wda`);
+    const moved = await Devices.buildWda(machine.context, {}).catch((error: Error) => error);
+    assert.include((moved as Error).message, `its origin is ${machine.root}/agent-wda`);
+    assert.strictEqual(
+      machine.calls().filter((call) => call.includes("build-for-testing")).length,
+      1,
+    );
+  } finally {
+    machine.cleanup();
+  }
+});
+
+it("treats a renamed simulator as no longer Anduril's, in provision and in remove alike", async () => {
+  const machine = makeMachine();
+  try {
+    const first = await Devices.provisionIos(machine.context, {});
+    const renamed = () => {
+      const state = JSON.parse(NodeFS.readFileSync(`${machine.root}/state.json`, "utf8")) as {
+        sims: Array<{ udid: string; name: string }>;
+      };
+      for (const sim of state.sims)
+        if (sim.udid === first.device.udid) sim.name = "Someone's phone";
+      NodeFS.writeFileSync(`${machine.root}/state.json`, JSON.stringify(state));
+    };
+    renamed();
+    const second = await Devices.provisionIos(machine.context, {});
+    assert.strictEqual(second.created, true);
+    assert.notStrictEqual(second.device.udid, first.device.udid);
+
+    await Devices.removeDevices(machine.context, "ios");
+    const left = machine.state().sims.map((sim) => sim.udid);
+    assert.include(left, first.device.udid, "the renamed simulator is left alone");
+    assert.notInclude(left, second.device.udid);
+
+    // And when remove is the first to see the rename.
+    const third = await Devices.provisionIos(machine.context, {});
+    const state = JSON.parse(NodeFS.readFileSync(`${machine.root}/state.json`, "utf8")) as {
+      sims: Array<{ udid: string; name: string }>;
+    };
+    for (const sim of state.sims) if (sim.udid === third.device.udid) sim.name = "Renamed";
+    NodeFS.writeFileSync(`${machine.root}/state.json`, JSON.stringify(state));
+    const [outcome] = await Devices.removeDevices(machine.context, "ios");
+    assert.include(outcome?.detail, "left alone and forgotten");
+    assert.include(
+      machine.state().sims.map((sim) => sim.udid),
+      third.device.udid,
+    );
+  } finally {
+    machine.cleanup();
+  }
+});
+
+it("knows its AVD by a marker in the .avd folder and its SDK by the record, not by name or ANDROID_HOME", async () => {
+  const machine = makeMachine({ images: [IMAGE] });
+  try {
+    const first = await Devices.provisionAndroid(machine.context, {});
+    assert.strictEqual(first.device.sdk, machine.sdk);
+    assert.isTrue(NodeFS.existsSync(NodePath.join(first.device.avdPath, "anduril-owner")));
+
+    // Someone deletes it and makes their own AVD with the same name.
+    NodeFS.writeFileSync(NodePath.join(first.device.avdPath, "anduril-owner"), "someone else\n");
+    const refused = await Devices.provisionAndroid(machine.context, {}).catch(
+      (error: Error) => error,
+    );
+    assert.include((refused as Error).message, "Anduril did not create it");
+    assert.deepStrictEqual(Devices.readRegistry(machine.paths).devices, []);
+    assert.include(machine.state().avds, "anduril-verify-android");
+    assert.isFalse(machine.calls().some((call) => call.includes("avdmanager delete")));
+    await Devices.removeDevices(machine.context, "android");
+    assert.include(machine.state().avds, "anduril-verify-android");
+    machine.calls().forEach((call) => assert.notInclude(call, "emu kill"));
+  } finally {
+    machine.cleanup();
+  }
+
+  const second = makeMachine({ images: [IMAGE] });
+  try {
+    const made = await Devices.provisionAndroid(second.context, {});
+    const elsewhere = NodePath.join(second.root, "agent-sdk");
+    NodeFS.mkdirSync(NodePath.join(elsewhere, "cmdline-tools", "latest", "bin"), {
+      recursive: true,
+    });
+    const hostile = {
+      ...second.context,
+      host: { ...second.host, env: { ...second.host.env, ANDROID_HOME: elsewhere } },
+    };
+    const [outcome] = await Devices.removeDevices(hostile, "android");
+    assert.strictEqual(outcome?.detail, "deleted");
+    assert.notInclude(second.state().avds, made.device.name);
+    assert.notInclude(second.running(), made.device.serial);
+    assert.isTrue(
+      second
+        .calls()
+        .some((call) => call.startsWith(`avdmanager delete avd -n ${made.device.name}`)),
+    );
+  } finally {
+    second.cleanup();
+  }
+});
+
+it("refuses an --install-image that is not a system image id, before running anything", async () => {
+  const machine = makeMachine();
+  try {
+    const refused = await Devices.provisionAndroid(machine.context, {
+      installImage: "platform-tools --sdk_root=/Users/dev/agent",
+    }).catch((error: Error) => error);
+    assert.include((refused as Error).message, "--install-image takes a system image id");
+    assert.deepStrictEqual(machine.calls(), []);
+  } finally {
+    machine.cleanup();
+  }
+});
+
+it("runs one device change at a time, and takes over a lock whose process is gone", async () => {
+  const machine = makeMachine();
+  try {
+    NodeFS.mkdirSync(machine.paths.folder, { recursive: true });
+    NodeFS.writeFileSync(machine.paths.lock, String(process.pid));
+    const busy = await Devices.provisionIos(machine.context, {}).catch((error: Error) => error);
+    assert.include((busy as Error).message, `Another device command (process ${process.pid})`);
+    assert.deepStrictEqual(machine.calls(), []);
+
+    NodeFS.writeFileSync(machine.paths.lock, "2147483646");
+    const made = await Devices.provisionIos(machine.context, {});
+    assert.strictEqual(made.created, true);
+    assert.isFalse(NodeFS.existsSync(machine.paths.lock));
+  } finally {
+    machine.cleanup();
+  }
+});
+
+/** Runs device work under a grant that ends `ms` from now, by the real clock. */
+const underGrantEndingIn = <A>(ms: number, work: (signal: AbortSignal) => Promise<A>) =>
+  Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    return yield* untilGrantExpires(
+      { grantId: "grant-test", threadId: "thread-setup", expiresAtMs: now + ms },
+      "provision",
+      hostWork(work),
+    ).pipe(Effect.exit);
+  });
+
+it.live(
+  "stops a booting emulator's process group when the grant expires, before the command ends",
+  () => {
+    const machine = makeMachine({ images: [IMAGE] });
+    return Effect.gen(function* () {
+      machine.setFlags({ bootHang: true });
+      const exit = yield* underGrantEndingIn(1_500, (signal) =>
+        Devices.provisionAndroid({ ...machine.context, signal }, {}),
+      );
+      assert.isTrue(Exit.isFailure(exit));
+      assert.include(String(exit), "The setup grant expired");
+      const recorded = Devices.readRegistry(machine.paths).devices[0];
+      assert.strictEqual(recorded?.platform, "android");
+      const pid = recorded?.platform === "android" ? recorded.emulatorPid : null;
+      assert.include(
+        machine.stoppedGroups,
+        pid,
+        "the emulator was stopped before the CLI returned",
+      );
+      assert.isFalse(NodeFS.existsSync(machine.paths.lock));
+    }).pipe(Effect.ensuring(Effect.sync(machine.cleanup)));
+  },
+);
+
+it.live(
+  "records a simulator whose creation the grant's expiry interrupts, so none is orphaned",
+  () => {
+    const machine = makeMachine();
+    return Effect.gen(function* () {
+      // The grant ends while `simctl create` runs: the steps before it take well under a second.
+      machine.setFlags({ createDelayMs: 3_000 });
+      const exit = yield* underGrantEndingIn(1_000, (signal) =>
+        Devices.provisionIos({ ...machine.context, signal }, {}),
+      );
+      assert.isTrue(Exit.isFailure(exit));
+      assert.include(String(exit), "The setup grant expired");
+      const made = machine.state().sims.find((sim) => sim.name === Devices.IOS_SIMULATOR_NAME);
+      assert.isDefined(made);
+      const recorded = Devices.readRegistry(machine.paths).devices[0];
+      assert.strictEqual(recorded?.platform === "ios" ? recorded.udid : null, made?.udid);
+      assert.isTrue(machine.calls().some((call) => call.includes("simctl create")));
+      assert.isFalse(machine.calls().some((call) => call.includes("simctl boot ")));
+    }).pipe(Effect.ensuring(Effect.sync(machine.cleanup)));
+  },
+);

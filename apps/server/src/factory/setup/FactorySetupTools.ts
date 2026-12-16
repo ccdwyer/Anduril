@@ -53,7 +53,7 @@ const FactorySetupTool = Tool.make("factory_setup", {
     SqlClient.SqlClient,
   ],
   description:
-    "Set up a Factory project the way the Board's project setup does. Every action takes `projectId` and returns the project's setup. status: read it. bind_repository: confirm the project's Git checkout, with optional `baseBranch`, `worktreeRoot` (an absolute folder outside every checkout) and `repo` (owner/name). set_verifier: save `preset`, a verifier preset object whose `platform` is web, ios or android; `enabled` defaults to true. bind_secret / unbind_secret: bind `name`, a secret the `platform` verifier declares, to the project's own server variable, or remove that binding; never a value. publish_workflow: dry-run the recommended workflow and publish it. use_devices: check that the call's setup grant covers device commands, which the CLI then runs on this machine. grant_setup and revoke_setup_grants are the owner's alone. A call made under a setup grant passes `setupGrant`, which the CLI fills in.",
+    "Set up a Factory project the way the Board's project setup does. Every action takes `projectId` and returns the project's setup. status: read it. bind_repository: confirm the project's Git checkout, with optional `baseBranch`, `worktreeRoot` (an absolute folder outside every checkout) and `repo` (owner/name). set_verifier: save `preset`, a verifier preset object whose `platform` is web, ios or android; `enabled` defaults to true. bind_secret / unbind_secret: bind `name`, a secret the `platform` verifier declares, to the project's own server variable, or remove that binding; never a value. publish_workflow: dry-run the recommended workflow and publish it. use_devices: check that the call's setup grant covers device commands, which the CLI then runs on this machine; with `platform`, also that it may change that platform's preset. grant_setup and revoke_setup_grants are the owner's alone. A call made under a setup grant passes `setupGrant`, which the CLI fills in.",
   parameters: Schema.Struct({
     action: FactorySetupAction,
     projectId: ProjectId,
@@ -201,6 +201,44 @@ const bindRepository = Effect.fn("FactorySetupTools.bindRepository")(function* (
 
 const decodePlatform = Schema.decodeUnknownOption(VerifierPlatform);
 
+/**
+ * Device commands run on the CLI's machine once this passes. With `platform`, the command will
+ * also write that platform's preset, so the grant must allow what set_verifier will ask then.
+ */
+const useDevices = Effect.fn("FactorySetupTools.useDevices")(function* (input: Params) {
+  const grant = yield* SetupGrantInForce;
+  const platform = input.platform;
+  if (grant !== null && platform !== undefined) {
+    if (!grant.scopes.includes("verifier"))
+      return yield* denied(
+        `Writing the device into the ${platform} preset needs the verifier scope as well as devices.`,
+      );
+    const listed = yield* (yield* B2RpcGateway)
+      .listPlugins({ projectId: input.projectId, kind: "verifier" }, NO_SESSION)
+      .pipe(Effect.mapError(refused));
+    const pluginName = verifierPluginName(platform);
+    const secretsRefusal = boundSecretsRefusal(
+      grant,
+      platform,
+      listed.bindings.find((item) => item.pluginName === pluginName),
+    );
+    if (secretsRefusal !== null) return yield* denied(secretsRefusal);
+  }
+  return yield* readState(input.projectId, "Device commands are allowed.");
+});
+
+/** The preset decides where its bound secrets are typed, so changing it reaches them. */
+const boundSecretsRefusal = (
+  grant: { readonly scopes: ReadonlyArray<string> } | null,
+  platform: string,
+  binding: { readonly secretBindings?: Readonly<Record<string, unknown>> } | undefined,
+) =>
+  grant !== null &&
+  !grant.scopes.includes("secrets") &&
+  Object.keys(binding?.secretBindings ?? {}).length > 0
+    ? `The ${platform} verifier has bound secrets, and its preset decides where they are used. Changing it under a setup grant needs the secrets scope as well as verifier.`
+    : null;
+
 const setVerifier = Effect.fn("FactorySetupTools.setVerifier")(function* (input: Params) {
   const preset = input.preset;
   if (preset === undefined) return yield* invalid("This action needs `preset`.");
@@ -217,16 +255,8 @@ const setVerifier = Effect.fn("FactorySetupTools.setVerifier")(function* (input:
       `This server has no ${platform.value} verifier. Check that it is enabled.`,
     );
   const binding = listed.bindings.find((item) => item.pluginName === pluginName);
-  const grant = yield* SetupGrantInForce;
-  // The preset decides where its bound secrets are typed, so changing it reaches them.
-  if (
-    grant !== null &&
-    !grant.scopes.includes("secrets") &&
-    Object.keys(binding?.secretBindings ?? {}).length > 0
-  )
-    return yield* denied(
-      `The ${platform.value} verifier has bound secrets, and its preset decides where they are used. Changing it under a setup grant needs the secrets scope as well as verifier.`,
-    );
+  const secretsRefusal = boundSecretsRefusal(yield* SetupGrantInForce, platform.value, binding);
+  if (secretsRefusal !== null) return yield* denied(secretsRefusal);
   const enabled = input.enabled ?? true;
   yield* guarded(
     b2
@@ -506,7 +536,7 @@ const runAction = Effect.fn("FactorySetupTools.runAction")(
       case "revoke_setup_grants":
         return yield* revokeGrants(input);
       case "use_devices":
-        return yield* readState(input.projectId, "Device commands are allowed.");
+        return yield* useDevices(input);
     }
   },
   (effect, input, actorId) =>

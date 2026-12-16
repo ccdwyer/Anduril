@@ -5,6 +5,7 @@
  * and nothing that file does not name is ever changed or removed.
  */
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
@@ -20,6 +21,10 @@ const WDA_PORTS = { first: 8100, last: 8199 };
 const EMULATOR_PORTS = { first: 5600, last: 5680 };
 const BOOT_TIMEOUT_MS = 300_000;
 const WDA_START_TIMEOUT_MS = 180_000;
+/** Where device tools are looked up: never the caller's PATH, which could put other programs first. */
+const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+/** A stopped tool that ignores SIGTERM gets SIGKILL after this long. */
+const KILL_AFTER_MS = 10_000;
 
 // ── Host ────────────────────────────────────────────────────────────────────
 
@@ -45,6 +50,8 @@ export interface DeviceHost {
   readonly arch: string;
   readonly home: string;
   readonly env: NodeJS.ProcessEnv;
+  /** The PATH every device tool runs with. */
+  readonly systemPath: string;
   readonly exec: (
     command: string,
     args: ReadonlyArray<string>,
@@ -64,106 +71,152 @@ export interface DeviceHost {
   readonly now: () => number;
 }
 
+/**
+ * The environment device tools run with. It names only the user and a fixed PATH, so variables
+ * such as GIT_CONFIG_*, DEVELOPER_DIR or a server's secrets never reach git, Xcode or WebDriverAgent.
+ */
+const toolEnvironment = (
+  host: Pick<DeviceHost, "env" | "home" | "systemPath">,
+  extra: Readonly<Record<string, string>> = {},
+): NodeJS.ProcessEnv => ({
+  ...Object.fromEntries(
+    ["USER", "LOGNAME", "TMPDIR", "LANG"].flatMap((name) => {
+      const value = host.env[name];
+      return value ? [[name, value]] : [];
+    }),
+  ),
+  HOME: host.home,
+  PATH: host.systemPath,
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_TERMINAL_PROMPT: "0",
+  ...extra,
+});
+
+/** Stops a process group: SIGTERM, then SIGKILL if it is still there. */
+const stopProcessGroup = (pid: number) => {
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    return;
+  }
+  setTimeout(() => {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  }, KILL_AFTER_MS).unref();
+};
+
 export const nodeDeviceHost = (input: {
   readonly platform: NodeJS.Platform;
   readonly arch: string;
   readonly home: string;
   readonly env: NodeJS.ProcessEnv;
-}): DeviceHost => ({
-  ...input,
-  exec: (command, args, options = {}) =>
-    new Promise((resolve) => {
-      let stdout = "";
-      let stderr = "";
-      let settled = false;
+  readonly systemPath?: string;
+}): DeviceHost => {
+  const host = { ...input, systemPath: input.systemPath ?? SYSTEM_PATH };
+  return {
+    ...host,
+    exec: (command, args, options = {}) =>
+      new Promise((resolve) => {
+        if (options.signal?.aborted) {
+          resolve({ stdout: "", stderr: "Stopped before it started.", code: null });
+          return;
+        }
+        let stdout = "";
+        let stderr = "";
+        let settled = false;
+        // Its own process group, so stopping it stops whatever it started too.
+        const child = NodeChildProcess.spawn(command, [...args], {
+          env: options.env ?? toolEnvironment(host),
+          stdio: ["pipe", "pipe", "pipe"],
+          detached: true,
+        });
+        const stop = () => {
+          if (child.pid !== undefined) stopProcessGroup(child.pid);
+        };
+        options.signal?.addEventListener("abort", stop, { once: true });
+        const finish = (code: number | null) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          options.signal?.removeEventListener("abort", stop);
+          resolve({ stdout, stderr, code });
+        };
+        const timer = setTimeout(() => {
+          stop();
+          finish(null);
+        }, options.timeoutMs ?? 120_000);
+        let pending = "";
+        const lines = (chunk: string) => {
+          if (!options.onLine) return;
+          pending += chunk;
+          const parts = pending.split(/\r?\n|\r/);
+          pending = parts.pop() ?? "";
+          for (const line of parts) if (line.trim()) options.onLine(line);
+        };
+        child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+          stdout += chunk;
+          lines(chunk);
+        });
+        child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+          stderr += chunk;
+          lines(chunk);
+        });
+        child.on("error", (error) => {
+          stderr += String(error.message);
+          finish(null);
+        });
+        child.on("close", (code) => finish(code));
+        child.stdin.on("error", () => undefined);
+        child.stdin.end(options.input ?? "");
+      }),
+    spawnDetached: (command, args, { logFile, env }) => {
+      NodeFS.mkdirSync(NodePath.dirname(logFile), { recursive: true });
+      const out = NodeFS.openSync(logFile, "a");
       const child = NodeChildProcess.spawn(command, [...args], {
-        env: options.env ?? input.env,
-        stdio: ["pipe", "pipe", "pipe"],
-        ...(options.signal ? { signal: options.signal } : {}),
+        detached: true,
+        stdio: ["ignore", out, out],
+        env: env ?? toolEnvironment(host),
       });
-      const finish = (code: number | null) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve({ stdout, stderr, code });
-      };
-      const timer = setTimeout(() => {
-        child.kill("SIGTERM");
-        finish(null);
-      }, options.timeoutMs ?? 120_000);
-      let pending = "";
-      const lines = (chunk: string) => {
-        if (!options.onLine) return;
-        pending += chunk;
-        const parts = pending.split(/\r?\n|\r/);
-        pending = parts.pop() ?? "";
-        for (const line of parts) if (line.trim()) options.onLine(line);
-      };
-      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-        stdout += chunk;
-        lines(chunk);
-      });
-      child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-        stderr += chunk;
-        lines(chunk);
-      });
-      child.on("error", (error) => {
-        stderr += String(error.message);
-        finish(null);
-      });
-      child.on("close", (code) => finish(code));
-      child.stdin.on("error", () => undefined);
-      child.stdin.end(options.input ?? "");
-    }),
-  spawnDetached: (command, args, { logFile, env }) => {
-    NodeFS.mkdirSync(NodePath.dirname(logFile), { recursive: true });
-    const out = NodeFS.openSync(logFile, "a");
-    const child = NodeChildProcess.spawn(command, [...args], {
-      detached: true,
-      stdio: ["ignore", out, out],
-      env: env ?? input.env,
-    });
-    NodeFS.closeSync(out);
-    child.on("error", () => undefined);
-    child.unref();
-    return child.pid ?? -1;
-  },
-  isAlive: (pid) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  },
-  stopGroup: (pid) => {
-    try {
-      process.kill(-pid, "SIGTERM");
-    } catch {
-      // Already gone.
-    }
-  },
-  httpOk: (url) =>
-    fetch(url, { signal: AbortSignal.timeout(3_000) }).then(
-      (response) => response.ok,
-      () => false,
-    ),
-  portFree: (port) =>
-    new Promise((resolve) => {
-      const server = NodeNet.createServer()
-        .once("error", () => resolve(false))
-        .listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
-    }),
-  sleep: (ms, signal) =>
-    new Promise((resolve) => {
-      const timer = setTimeout(resolve, ms);
-      signal?.addEventListener("abort", () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    }),
-  now: () => Date.now(),
-});
+      NodeFS.closeSync(out);
+      child.on("error", () => undefined);
+      child.unref();
+      return child.pid ?? -1;
+    },
+    isAlive: (pid) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    stopGroup: stopProcessGroup,
+    httpOk: (url) =>
+      fetch(url, { signal: AbortSignal.timeout(3_000) }).then(
+        (response) => response.ok,
+        () => false,
+      ),
+    portFree: (port) =>
+      new Promise((resolve) => {
+        const server = NodeNet.createServer()
+          .once("error", () => resolve(false))
+          .listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
+      }),
+    sleep: (ms, signal) =>
+      new Promise((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      }),
+    now: () => Date.now(),
+  };
+};
 
 /** A refusal or failure a person can act on; its message is the whole explanation. */
 export class DeviceError extends Schema.TaggedError<DeviceError>()("DeviceError", {
@@ -196,6 +249,11 @@ const AndroidDevice = Schema.Struct({
   port: Schema.Number,
   serial: Schema.String,
   emulatorPid: Schema.NullOr(Schema.Number),
+  /** The SDK it was made with; its own tools stop and delete it, whatever ANDROID_HOME says later. */
+  sdk: Schema.String,
+  /** Its .avd folder, which holds a file with `owner`, so a same-named AVD is never taken for it. */
+  avdPath: Schema.String,
+  owner: Schema.String,
   createdAtMs: Schema.Number,
 });
 export type AndroidDevice = typeof AndroidDevice.Type;
@@ -236,6 +294,7 @@ export const devicePaths = (baseDir: string) => {
     registry: NodePath.join(folder, "devices.json"),
     audit: NodePath.join(folder, "audit.jsonl"),
     logs: NodePath.join(folder, "logs"),
+    lock: NodePath.join(folder, "devices.lock"),
     wdaCache: NodePath.join(baseDir, "caches", "webdriveragent"),
   };
 };
@@ -287,6 +346,37 @@ const withoutDevice = (registry: Registry, platform: "ios" | "android"): Registr
   devices: registry.devices.filter((device) => device.platform !== platform),
 });
 
+/**
+ * Runs one change to Anduril's devices at a time on this machine, so two provisions cannot both
+ * create a device and record only one. A lock whose process is gone is taken over.
+ */
+const withDeviceLock = async <A>(
+  context: { readonly host: DeviceHost; readonly paths: DevicePaths },
+  work: () => Promise<A>,
+): Promise<A> => {
+  const { host, paths } = context;
+  NodeFS.mkdirSync(paths.folder, { recursive: true });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      NodeFS.writeFileSync(paths.lock, String(process.pid), { flag: "wx" });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt > 0) throw error;
+      const holder = Number(NodeFS.readFileSync(paths.lock, "utf8").trim());
+      if (Number.isInteger(holder) && holder > 0 && host.isAlive(holder))
+        throw new DeviceError({
+          message: `Another device command (process ${holder}) is changing Anduril's devices. Wait for it to finish, then run this again.`,
+        });
+      NodeFS.rmSync(paths.lock, { force: true });
+    }
+  }
+  try {
+    return await work();
+  } finally {
+    NodeFS.rmSync(paths.lock, { force: true });
+  }
+};
+
 const iosRecord = (registry: Registry) =>
   registry.devices.find((device): device is IosDevice => device.platform === "ios");
 const androidRecord = (registry: Registry) =>
@@ -296,11 +386,19 @@ const androidRecord = (registry: Registry) =>
 
 const exists = (path: string) => NodeFS.existsSync(path);
 
-const androidTools = (host: DeviceHost) => {
-  const sdk = androidSdkFolder(host.env, host.home, host.platform);
+const androidTools = (
+  host: DeviceHost,
+  sdk = androidSdkFolder(host.env, host.home, host.platform),
+) => {
   if (!sdk) return null;
   return {
     sdk,
+    // The SDK named here, not one the caller's variables pick.
+    env: toolEnvironment(host, {
+      ANDROID_HOME: sdk,
+      ANDROID_SDK_ROOT: sdk,
+      ...(host.env.JAVA_HOME ? { JAVA_HOME: host.env.JAVA_HOME } : {}),
+    }),
     adb: NodePath.join(sdk, "platform-tools", "adb"),
     emulator: NodePath.join(sdk, "emulator", "emulator"),
     avdmanager: NodePath.join(sdk, "cmdline-tools", "latest", "bin", "avdmanager"),
@@ -308,6 +406,52 @@ const androidTools = (host: DeviceHost) => {
   };
 };
 type AndroidTools = NonNullable<ReturnType<typeof androidTools>>;
+
+const androidExec = (
+  host: DeviceHost,
+  tools: AndroidTools,
+  command: string,
+  args: ReadonlyArray<string>,
+  options: ExecOptions = {},
+) => host.exec(command, args, { env: tools.env, ...options });
+
+const AVD_OWNER_FILE = "anduril-owner";
+
+/** The .avd folder that `<name>.ini` in the AVD home points to, or null when there is none. */
+const avdFolder = (host: DeviceHost, name: string) => {
+  try {
+    const ini = NodeFS.readFileSync(
+      NodePath.join(host.home, ".android", "avd", `${name}.ini`),
+      "utf8",
+    );
+    return /^path=(.+)$/m.exec(ini)?.[1]?.trim() ?? null;
+  } catch {
+    return null;
+  }
+};
+
+const samePath = (a: string, b: string) => {
+  try {
+    return NodeFS.realpathSync(a) === NodeFS.realpathSync(b);
+  } catch {
+    return false;
+  }
+};
+
+/** Whether the AVD with this name is still the one Anduril created and recorded. */
+const ownsAvd = (host: DeviceHost, device: AndroidDevice) => {
+  const folder = avdFolder(host, device.name);
+  if (folder === null || !samePath(folder, device.avdPath)) return false;
+  try {
+    return (
+      NodeFS.readFileSync(NodePath.join(folder, AVD_OWNER_FILE), "utf8").trim() === device.owner
+    );
+  } catch {
+    return false;
+  }
+};
+
+const INSTALL_IMAGE = /^system-images;android-[\w.-]+;[a-z_]+;(arm64-v8a|x86_64)$/;
 
 const androidAbi = (host: DeviceHost) => (host.arch === "arm64" ? "arm64-v8a" : "x86_64");
 const IMAGE_TAGS = ["google_apis_playstore", "google_apis", "default"];
@@ -398,14 +542,14 @@ const iosRuntimes = async (host: DeviceHost) =>
 // ── adb ─────────────────────────────────────────────────────────────────────
 
 const avdNameOn = async (host: DeviceHost, tools: AndroidTools, serial: string) => {
-  const result = await host.exec(tools.adb, ["-s", serial, "emu", "avd", "name"], {
+  const result = await androidExec(host, tools, tools.adb, ["-s", serial, "emu", "avd", "name"], {
     timeoutMs: 10_000,
   });
   return result.code === 0 ? (result.stdout.split(/\r?\n/)[0]?.trim() ?? "") : null;
 };
 
 const listedSerials = async (host: DeviceHost, tools: AndroidTools) => {
-  const result = await host.exec(tools.adb, ["devices"], { timeoutMs: 15_000 });
+  const result = await androidExec(host, tools, tools.adb, ["devices"], { timeoutMs: 15_000 });
   return result.stdout
     .split(/\r?\n/)
     .slice(1)
@@ -414,7 +558,9 @@ const listedSerials = async (host: DeviceHost, tools: AndroidTools) => {
 };
 
 const listedAvds = async (host: DeviceHost, tools: AndroidTools) => {
-  const result = await host.exec(tools.emulator, ["-list-avds"], { timeoutMs: 30_000 });
+  const result = await androidExec(host, tools, tools.emulator, ["-list-avds"], {
+    timeoutMs: 30_000,
+  });
   return result.stdout
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -558,7 +704,7 @@ export const deviceStatus = async (
     );
   }
 
-  const tools = androidTools(host);
+  const tools = androidTools(host, androidRecord(registry)?.sdk);
   if (!tools) {
     add({
       id: "android_sdk",
@@ -660,8 +806,7 @@ export const deviceStatus = async (
             },
       );
     const avd = androidRecord(registry);
-    const avdListed =
-      avd && exists(tools.emulator) ? (await listedAvds(host, tools)).includes(avd.name) : false;
+    const avdListed = avd ? ownsAvd(host, avd) : false;
     const running =
       avd && avdListed && exists(tools.adb) ? await emulatorRunning(host, tools, avd) : false;
     add(
@@ -680,7 +825,7 @@ export const deviceStatus = async (
             label: "Emulator",
             state: "missing",
             detail: avd
-              ? `The recorded AVD ${avd.name} is gone.`
+              ? `The recorded AVD ${avd.name} is gone or no longer the one Anduril created.`
               : "Anduril has not created a verification emulator.",
             fix: `${cli} factory devices provision --platform android`,
           },
@@ -736,7 +881,7 @@ const freePort = async (
   return null;
 };
 
-export const provisionIos = async (
+const provisionIosNow = async (
   context: ProvisionContext,
   options: { readonly deviceType?: string; readonly runtime?: string },
 ): Promise<ProvisionResult<IosDevice>> => {
@@ -744,7 +889,9 @@ export const provisionIos = async (
   if (host.platform !== "darwin") throw new DeviceError({ message: IOS_NEEDS_MAC });
   const listed = await simDevices(host);
   const recorded = iosRecord(readRegistry(paths));
-  const live = recorded && listed.find((device) => device.udid === recorded.udid);
+  const found = recorded && listed.find((device) => device.udid === recorded.udid);
+  // A simulator renamed since Anduril made it is no longer provably its own, as remove agrees.
+  const live = found && found.name === recorded.name ? found : undefined;
   let device: IosDevice;
   let created = false;
   if (recorded && live) {
@@ -752,7 +899,11 @@ export const provisionIos = async (
     progress(`Reusing simulator ${device.name} ${device.udid}.`);
   } else {
     if (recorded) {
-      progress(`The recorded simulator ${recorded.udid} is gone; creating a new one.`);
+      progress(
+        found
+          ? `The recorded simulator ${recorded.udid} is now named ${found.name}, so Anduril leaves it alone and creates a new one.`
+          : `The recorded simulator ${recorded.udid} is gone; creating a new one.`,
+      );
       updateRegistry(paths, (registry) => withoutDevice(registry, "ios"));
     }
     const foreign = listed.find((candidate) => candidate.name === IOS_SIMULATOR_NAME);
@@ -799,6 +950,7 @@ export const provisionIos = async (
       });
     stopped(signal, "creating the simulator");
     progress(`Creating simulator ${IOS_SIMULATOR_NAME} (${type.name}, iOS ${runtime.version}).`);
+    // Not stopped part way: CoreSimulator may finish creating it anyway, so it is recorded first.
     const made = await host.exec("xcrun", [
       "simctl",
       "create",
@@ -830,6 +982,7 @@ export const provisionIos = async (
       runtime: device.runtime,
     });
     created = true;
+    stopped(signal, "creating the simulator; it is recorded, so `devices remove` deletes it");
   }
   const state = live?.state ?? "Shutdown";
   if (state !== "Booted") {
@@ -840,7 +993,8 @@ export const provisionIos = async (
       timeoutMs: BOOT_TIMEOUT_MS * 2,
       ...(signal ? { signal } : {}),
     });
-    stopped(signal, "booting the simulator");
+    if (signal?.aborted) await host.exec("xcrun", ["simctl", "shutdown", device.udid]);
+    stopped(signal, "booting the simulator; it was shut down");
     if (booted.code !== 0)
       throw new DeviceError({
         message: `Simulator ${device.udid} did not boot: ${tail(booted.stderr || booted.stdout)}`,
@@ -849,12 +1003,18 @@ export const provisionIos = async (
   return { device, created, started: state !== "Booted" };
 };
 
-export const provisionAndroid = async (
+const provisionAndroidNow = async (
   context: ProvisionContext,
   options: { readonly image?: string; readonly installImage?: string },
 ): Promise<ProvisionResult<AndroidDevice>> => {
   const { host, paths, signal, progress, cli } = context;
-  const tools = androidTools(host);
+  if (options.installImage !== undefined && !INSTALL_IMAGE.test(options.installImage))
+    throw new DeviceError({
+      message: `--install-image takes a system image id like "${suggestedImage(host)}", not ${JSON.stringify(options.installImage)}.`,
+    });
+  const recordedAtStart = androidRecord(readRegistry(paths));
+  // A device Anduril made is handled with the SDK it was made with.
+  const tools = androidTools(host, recordedAtStart?.sdk);
   if (!tools)
     throw new DeviceError({
       message: `No Android SDK: set ANDROID_HOME or install the command-line tools. \`${cli} factory devices status\` says what to install.`,
@@ -884,17 +1044,23 @@ export const provisionAndroid = async (
     if (!installedImages(host, tools.sdk).includes(options.installImage)) {
       progress(`Installing ${options.installImage} with sdkmanager. Press Ctrl-C to stop.`);
       let last = "";
-      const installed = await host.exec(tools.sdkmanager, ["--install", options.installImage], {
-        timeoutMs: 3_600_000,
-        input: "y\n".repeat(20),
-        ...(signal ? { signal } : {}),
-        onLine: (line) => {
-          const percent = /(\d+)%/.exec(line)?.[1];
-          const shown = percent ? `${percent}%` : line.trim();
-          if (shown !== last && (!percent || Number(percent) % 10 === 0)) progress(`  ${shown}`);
-          last = shown;
+      const installed = await androidExec(
+        host,
+        tools,
+        tools.sdkmanager,
+        ["--install", options.installImage],
+        {
+          timeoutMs: 3_600_000,
+          input: "y\n".repeat(20),
+          ...(signal ? { signal } : {}),
+          onLine: (line) => {
+            const percent = /(\d+)%/.exec(line)?.[1];
+            const shown = percent ? `${percent}%` : line.trim();
+            if (shown !== last && (!percent || Number(percent) % 10 === 0)) progress(`  ${shown}`);
+            last = shown;
+          },
         },
-      });
+      );
       stopped(signal, "installing the system image");
       if (installed.code !== 0)
         throw new DeviceError({
@@ -908,15 +1074,19 @@ export const provisionAndroid = async (
   const recorded = androidRecord(readRegistry(paths));
   let device: AndroidDevice;
   let created = false;
-  if (recorded && avds.includes(recorded.name)) {
+  if (recorded && ownsAvd(host, recorded)) {
     device = recorded;
     progress(`Reusing AVD ${device.name}.`);
   } else {
     if (recorded) {
-      progress(`The recorded AVD ${recorded.name} is gone; creating a new one.`);
+      progress(
+        avdFolder(host, recorded.name) === null
+          ? `The recorded AVD ${recorded.name} is gone; creating a new one.`
+          : `The AVD named ${recorded.name} is no longer the one Anduril created, so Anduril forgets it and leaves it alone.`,
+      );
       updateRegistry(paths, (registry) => withoutDevice(registry, "android"));
     }
-    if (avds.includes(ANDROID_AVD_NAME))
+    if (avds.includes(ANDROID_AVD_NAME) || avdFolder(host, ANDROID_AVD_NAME) !== null)
       throw new DeviceError({
         message: `An AVD named ${ANDROID_AVD_NAME} exists, but Anduril did not create it, so it was left alone. Delete or rename it yourself, then provision again.`,
       });
@@ -931,19 +1101,25 @@ export const provisionAndroid = async (
     stopped(signal, "creating the AVD");
     progress(`Creating AVD ${ANDROID_AVD_NAME} from ${image}.`);
     const create = (extra: ReadonlyArray<string>) =>
-      host.exec(
+      androidExec(
+        host,
+        tools,
         tools.avdmanager,
         ["create", "avd", "-n", ANDROID_AVD_NAME, "-k", image, ...extra],
         {
           input: "no\n",
         },
       );
+    // Not stopped part way, so the AVD it makes is always marked and recorded.
     let made = await create(["-d", "pixel_8"]);
     if (made.code !== 0) made = await create([]);
-    if (made.code !== 0)
+    const avdPath = made.code === 0 ? avdFolder(host, ANDROID_AVD_NAME) : null;
+    if (avdPath === null)
       throw new DeviceError({
         message: `avdmanager could not create the AVD: ${tail(made.stderr || made.stdout)}`,
       });
+    const owner = NodeCrypto.randomUUID();
+    NodeFS.writeFileSync(NodePath.join(avdPath, AVD_OWNER_FILE), `${owner}\n`);
     device = {
       platform: "android",
       name: ANDROID_AVD_NAME,
@@ -951,6 +1127,9 @@ export const provisionAndroid = async (
       port: 0,
       serial: "",
       emulatorPid: null,
+      sdk: tools.sdk,
+      avdPath,
+      owner,
       createdAtMs: host.now(),
     };
     const next = device;
@@ -958,8 +1137,9 @@ export const provisionAndroid = async (
       ...withoutDevice(registry, "android"),
       devices: [...withoutDevice(registry, "android").devices, next],
     }));
-    audit(host, paths, context.actor, "create_avd", { name: ANDROID_AVD_NAME, image });
+    audit(host, paths, context.actor, "create_avd", { name: ANDROID_AVD_NAME, image, avdPath });
     created = true;
+    stopped(signal, "creating the AVD; it is recorded, so `devices remove` deletes it");
   }
 
   if (device.serial && (await emulatorRunning(host, tools, device)))
@@ -992,7 +1172,7 @@ export const provisionAndroid = async (
       "-no-boot-anim",
       "-no-snapshot-save",
     ],
-    { logFile: NodePath.join(paths.logs, `${device.name}.log`) },
+    { logFile: NodePath.join(paths.logs, `${device.name}.log`), env: tools.env },
   );
   device = { ...device, port, serial, emulatorPid: pid };
   const started = device;
@@ -1027,7 +1207,9 @@ export const provisionAndroid = async (
       ours = name === device.name;
     }
     if (ours) {
-      const booted = await host.exec(
+      const booted = await androidExec(
+        host,
+        tools,
         tools.adb,
         ["-s", serial, "shell", "getprop", "sys.boot_completed"],
         {
@@ -1054,8 +1236,17 @@ export const provisionAndroid = async (
     "transition_animation_scale",
     "animator_duration_scale",
   ])
-    await host.exec(tools.adb, ["-s", serial, "shell", "settings", "put", "global", setting, "0"]);
-  await host.exec(tools.adb, ["-s", serial, "shell", "wm", "dismiss-keyguard"]);
+    await androidExec(host, tools, tools.adb, [
+      "-s",
+      serial,
+      "shell",
+      "settings",
+      "put",
+      "global",
+      setting,
+      "0",
+    ]);
+  await androidExec(host, tools, tools.adb, ["-s", serial, "shell", "wm", "dismiss-keyguard"]);
   return { device, created, started: true };
 };
 
@@ -1069,6 +1260,19 @@ export interface RemoveOutcome {
   readonly detail: string;
 }
 
+/** Whether the process Anduril recorded for a WebDriverAgent is still that xcodebuild run. */
+const isOurWda = async (host: DeviceHost, run: { readonly pid: number; readonly udid: string }) => {
+  if (!host.isAlive(run.pid)) return false;
+  const command = await host.exec("ps", ["-o", "command=", "-p", String(run.pid)], {
+    timeoutMs: 5_000,
+  });
+  return (
+    command.code === 0 &&
+    command.stdout.includes("test-without-building") &&
+    command.stdout.includes(run.udid)
+  );
+};
+
 /** Stops each WebDriverAgent Anduril started, but only while it is still that xcodebuild run. */
 const stopWdaProcesses = async (context: ProvisionContext, udid: string | null) => {
   const { host, paths } = context;
@@ -1076,14 +1280,7 @@ const stopWdaProcesses = async (context: ProvisionContext, udid: string | null) 
   for (const run of registry.wdaProcesses.filter(
     (process) => udid === null || process.udid === udid,
   )) {
-    const command = await host.exec("ps", ["-o", "command=", "-p", String(run.pid)], {
-      timeoutMs: 5_000,
-    });
-    if (
-      command.code === 0 &&
-      command.stdout.includes("test-without-building") &&
-      command.stdout.includes(run.udid)
-    ) {
+    if (await isOurWda(host, run)) {
       host.stopGroup(run.pid);
       audit(host, paths, context.actor, "stop_wda", { udid: run.udid, pid: run.pid });
     }
@@ -1094,7 +1291,7 @@ const stopWdaProcesses = async (context: ProvisionContext, udid: string | null) 
   }));
 };
 
-export const removeDevices = async (
+const removeDevicesNow = async (
   context: ProvisionContext,
   platform: "ios" | "android" | "all",
 ): Promise<ReadonlyArray<RemoveOutcome>> => {
@@ -1142,13 +1339,27 @@ export const removeDevices = async (
     updateRegistry(paths, (current) => withoutDevice(current, "ios"));
   }
   const avd = platform === "ios" ? undefined : androidRecord(registry);
-  if (avd) {
-    const tools = androidTools(host);
+  if (avd && !ownsAvd(host, avd)) {
+    const gone = avdFolder(host, avd.name) === null;
+    outcomes.push({
+      platform: "android",
+      name: avd.name,
+      id: avd.serial || avd.name,
+      removed: gone,
+      detail: gone
+        ? "was already gone"
+        : "is no longer the AVD Anduril created, so it was left alone and forgotten",
+    });
+    updateRegistry(paths, (current) => withoutDevice(current, "android"));
+  } else if (avd) {
+    const tools = androidTools(host, avd.sdk);
     if (!tools)
       throw new DeviceError({ message: "No Android SDK, so the recorded AVD cannot be removed." });
     if (avd.serial && (await emulatorRunning(host, tools, avd))) {
       progress(`Stopping ${avd.serial}.`);
-      await host.exec(tools.adb, ["-s", avd.serial, "emu", "kill"], { timeoutMs: 15_000 });
+      await androidExec(host, tools, tools.adb, ["-s", avd.serial, "emu", "kill"], {
+        timeoutMs: 15_000,
+      });
       for (
         let tries = 0;
         tries < 30 && (await listedSerials(host, tools)).includes(avd.serial);
@@ -1162,30 +1373,25 @@ export const removeDevices = async (
       });
       if (command.stdout.includes(`-avd ${avd.name}`)) host.stopGroup(avd.emulatorPid);
     }
-    if ((await listedAvds(host, tools)).includes(avd.name)) {
-      progress(`Deleting AVD ${avd.name}.`);
-      const deleted = await host.exec(tools.avdmanager, ["delete", "avd", "-n", avd.name]);
-      if (deleted.code !== 0)
-        throw new DeviceError({
-          message: `avdmanager delete avd -n ${avd.name} failed: ${tail(deleted.stderr || deleted.stdout)}`,
-        });
-      audit(host, paths, context.actor, "delete_avd", { name: avd.name });
-      outcomes.push({
-        platform: "android",
-        name: avd.name,
-        id: avd.serial || avd.name,
-        removed: true,
-        detail: "deleted",
+    progress(`Deleting AVD ${avd.name}.`);
+    const deleted = await androidExec(host, tools, tools.avdmanager, [
+      "delete",
+      "avd",
+      "-n",
+      avd.name,
+    ]);
+    if (deleted.code !== 0)
+      throw new DeviceError({
+        message: `avdmanager delete avd -n ${avd.name} failed: ${tail(deleted.stderr || deleted.stdout)}`,
       });
-    } else {
-      outcomes.push({
-        platform: "android",
-        name: avd.name,
-        id: avd.serial || avd.name,
-        removed: true,
-        detail: "was already gone",
-      });
-    }
+    audit(host, paths, context.actor, "delete_avd", { name: avd.name });
+    outcomes.push({
+      platform: "android",
+      name: avd.name,
+      id: avd.serial || avd.name,
+      removed: true,
+      detail: "deleted",
+    });
     updateRegistry(paths, (current) => withoutDevice(current, "android"));
   }
   return outcomes;
@@ -1212,6 +1418,34 @@ const readVersion = (folder: string) => {
   }
 };
 
+/** git with no hooks, no fsmonitor and no file:// remotes; its environment has no GIT_CONFIG_*. */
+const git = (host: DeviceHost, args: ReadonlyArray<string>, options: ExecOptions = {}) =>
+  host.exec(
+    "git",
+    [
+      "-c",
+      "protocol.file.allow=never",
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      "core.hooksPath=/dev/null",
+      ...args,
+    ],
+    { timeoutMs: 30_000, ...options },
+  );
+
+/** Why Anduril's clone is not a clean copy of appium-ios, or null when it is. */
+const cloneProblem = async (host: DeviceHost, clone: string) => {
+  const origin = await git(host, ["-C", clone, "remote", "get-url", "origin"]);
+  const url = origin.stdout.trim();
+  if (origin.code !== 0 || url !== WDA_REPOSITORY)
+    return `its origin is ${url || "missing"}, not ${WDA_REPOSITORY}`;
+  const status = await git(host, ["-C", clone, "status", "--porcelain", "--untracked-files=all"]);
+  if (status.code !== 0) return `git status failed: ${tail(status.stderr)}`;
+  if (status.stdout.trim() !== "") return "it has files that differ from the download";
+  return null;
+};
+
 const findXctestrun = (products: string) => {
   if (!exists(products)) return null;
   const name = NodeFS.readdirSync(products).find((entry) => entry.endsWith(".xctestrun"));
@@ -1223,7 +1457,7 @@ export interface WdaBuildResult {
   readonly reused: boolean;
 }
 
-export const buildWda = async (
+const buildWdaNow = async (
   context: ProvisionContext,
   options: { readonly source?: string },
 ): Promise<WdaBuildResult> => {
@@ -1238,8 +1472,8 @@ export const buildWda = async (
     NodeFS.rmSync(partial, { recursive: true, force: true });
     NodeFS.mkdirSync(paths.wdaCache, { recursive: true });
     let last = "";
-    const cloned = await host.exec(
-      "git",
+    const cloned = await git(
+      host,
       ["clone", "--depth", "1", "--progress", WDA_REPOSITORY, partial],
       {
         timeoutMs: 1_800_000,
@@ -1262,6 +1496,17 @@ export const buildWda = async (
     NodeFS.renameSync(partial, source);
     audit(host, paths, context.actor, "download_wda", { repository: WDA_REPOSITORY });
   }
+  if (!options.source) {
+    const problem = await cloneProblem(host, source);
+    if (problem)
+      throw new DeviceError({
+        message: `Anduril's clone in ${source} was changed: ${problem}. Nothing was built. Delete that folder and run \`${context.cli} factory devices wda build\` again to download a fresh copy.`,
+      });
+  }
+  if (host.env.DEVELOPER_DIR)
+    progress(
+      "DEVELOPER_DIR is set, but Anduril builds with the Xcode `xcode-select -p` names, as the iOS verifier runs it.",
+    );
   const folder = wdaProjectFolder(source);
   if (!folder)
     throw new DeviceError({
@@ -1269,7 +1514,7 @@ export const buildWda = async (
     });
   source = folder;
   const version = readVersion(folder) ?? "unknown";
-  const head = await host.exec("git", ["-C", folder, "rev-parse", "HEAD"], { timeoutMs: 10_000 });
+  const head = await git(host, ["-C", folder, "rev-parse", "HEAD"]);
   const commit = head.code === 0 ? head.stdout.trim() : null;
   const xcodeVersion = await host.exec("xcodebuild", ["-version"], { timeoutMs: 30_000 });
   if (xcodeVersion.code !== 0)
@@ -1339,10 +1584,6 @@ export const buildWda = async (
   return { build, reused: cached !== null };
 };
 
-/**
- * Starts WebDriverAgent from Anduril's own build on a simulator Anduril created, when nothing
- * listens on the port yet. Returns null when it is up, or why it was not started.
- */
 /** Whether `path`, with links resolved, lies inside `folder`. */
 const insideFolder = (folder: string, path: string) => {
   try {
@@ -1353,11 +1594,10 @@ const insideFolder = (folder: string, path: string) => {
   }
 };
 
-/** xcodebuild needs only these; the server's own variables, secrets included, stay out of WDA. */
-const WDA_ENVIRONMENT = ["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "DEVELOPER_DIR"];
-const wdaEnvironment = (env: NodeJS.ProcessEnv) =>
-  Object.fromEntries(WDA_ENVIRONMENT.flatMap((name) => (env[name] ? [[name, env[name]]] : [])));
-
+/**
+ * Starts WebDriverAgent from Anduril's own build on a simulator Anduril created, when nothing
+ * answers on the port yet. Returns null when Anduril's WebDriverAgent answers there, or why not.
+ */
 export const startWdaOnDemand = async (
   host: DeviceHost,
   paths: DevicePaths,
@@ -1373,7 +1613,14 @@ export const startWdaOnDemand = async (
   if (!insideFolder(NodePath.join(paths.wdaCache, "builds"), wda.xctestrun))
     return "The recorded WebDriverAgent build is outside Anduril's cache, so it was not started. Run `devices wda build` again.";
   const url = `http://127.0.0.1:${target.port}/status`;
-  if (await host.httpOk(url)) return null;
+  if (await host.httpOk(url)) {
+    const run = registry.wdaProcesses.find(
+      (process) => process.udid === target.udid && process.port === target.port,
+    );
+    return run && (await isOurWda(host, run))
+      ? null
+      : `Something already answers on port ${target.port}, but it is not the WebDriverAgent Anduril started, so Anduril started none.`;
+  }
   const pid = host.spawnDetached(
     "xcodebuild",
     [
@@ -1385,11 +1632,10 @@ export const startWdaOnDemand = async (
     ],
     {
       logFile: NodePath.join(paths.logs, `wda-${target.udid}.log`),
-      env: {
-        ...wdaEnvironment(host.env),
+      env: toolEnvironment(host, {
         USE_PORT: String(target.port),
         TEST_RUNNER_USE_PORT: String(target.port),
-      },
+      }),
     },
   );
   updateRegistry(paths, (current) => ({
@@ -1411,3 +1657,21 @@ export const startWdaOnDemand = async (
   host.stopGroup(pid);
   return `WebDriverAgent did not answer on port ${target.port} in time, so it was stopped. See ${NodePath.join(paths.logs, `wda-${target.udid}.log`)}.`;
 };
+
+// Each change to the machine runs under the device lock.
+
+export const provisionIos = (
+  context: ProvisionContext,
+  options: Parameters<typeof provisionIosNow>[1],
+) => withDeviceLock(context, () => provisionIosNow(context, options));
+
+export const provisionAndroid = (
+  context: ProvisionContext,
+  options: Parameters<typeof provisionAndroidNow>[1],
+) => withDeviceLock(context, () => provisionAndroidNow(context, options));
+
+export const removeDevices = (context: ProvisionContext, platform: "ios" | "android" | "all") =>
+  withDeviceLock(context, () => removeDevicesNow(context, platform));
+
+export const buildWda = (context: ProvisionContext, options: { readonly source?: string }) =>
+  withDeviceLock(context, () => buildWdaNow(context, options));

@@ -33,6 +33,8 @@ export interface DeviceSetup<E = never, R = never> {
   readonly authorize: (
     flags: DeviceSetupFlags,
     command: string,
+    /** Also check, before anything runs, that the grant lets this platform's preset change. */
+    presetPlatform?: "ios" | "android",
   ) => Effect.Effect<DeviceGrant | undefined, E, R>;
   /** Saves device fields into the project's preset for a platform, as `verifier update` does. */
   readonly updatePreset: (
@@ -42,6 +44,9 @@ export interface DeviceSetup<E = never, R = never> {
   ) => Effect.Effect<void, E, R>;
 }
 
+/** Variables that pick which SDK or Java runs; an agent's shell does not get to choose them. */
+const TOOL_CHOOSERS = ["ANDROID_HOME", "ANDROID_SDK_ROOT", "JAVA_HOME"];
+
 /**
  * WebDriverAgent is what the iOS verifier reads the screen with, and the devices are what it
  * judges on, so an agent's own shell may change them only under a grant with the devices scope.
@@ -50,14 +55,19 @@ const deviceContext = Effect.fn("cli.factory.devices.context")(function* <E, R>(
   setup: DeviceSetup<E, R>,
   flags: DeviceSetupFlags,
   command: string,
+  presetPlatform?: "ios" | "android",
 ) {
   const env = yield* HostProcess.Environment;
-  const grant = command === "status" ? undefined : yield* setup.authorize(flags, command);
+  const grant =
+    command === "status" ? undefined : yield* setup.authorize(flags, command, presetPlatform);
   const host = Devices.nodeDeviceHost({
     platform: yield* HostProcess.Platform,
     arch: yield* HostProcess.Architecture,
     home: yield* HostProcess.HomeDirectory,
-    env,
+    // Under a grant the SDK is the recorded or standard one, and Java the system's.
+    env: grant
+      ? Object.fromEntries(Object.entries(env).filter(([name]) => !TOOL_CHOOSERS.includes(name)))
+      : env,
   });
   const paths = Devices.devicePaths(yield* resolveBaseDir(Option.getOrUndefined(flags.baseDir)));
   const who = grant
@@ -75,7 +85,7 @@ const deviceContext = Effect.fn("cli.factory.devices.context")(function* <E, R>(
 });
 
 /** Stops device work, as Ctrl-C does, when the setup grant it runs under expires. */
-const untilGrantExpires = <A, E, R>(
+export const untilGrantExpires = <A, E, R>(
   grant: DeviceGrant | undefined,
   command: string,
   work: Effect.Effect<A, E, R>,
@@ -89,23 +99,34 @@ const untilGrantExpires = <A, E, R>(
             orElse: () =>
               Effect.fail(
                 new ThreadUsageError({
-                  detail: `The setup grant expired, so ${APP_CLI_NAME} factory devices ${command} was stopped. Nothing half-made is kept.`,
+                  detail: `The setup grant expired, so ${APP_CLI_NAME} factory devices ${command} was stopped. A partial download or build was deleted and a booting device was stopped; a device it had already created is recorded, so \`${APP_CLI_NAME} factory devices remove\` deletes it.`,
                 }),
               ),
           }),
         ),
       );
 
-/** Runs host work that Ctrl-C (an interrupt) stops, turning its refusals into CLI errors. */
-const hostWork = <A>(work: (signal: AbortSignal) => Promise<A>) =>
-  Effect.tryPromise({
-    try: work,
-    catch: (cause) =>
-      new ThreadUsageError({
-        detail: cause instanceof Error ? cause.message : String(cause),
-        cause,
-      }),
-  });
+const usageError = (cause: unknown) =>
+  new ThreadUsageError({ detail: cause instanceof Error ? cause.message : String(cause), cause });
+
+/**
+ * Runs host work that an interrupt (Ctrl-C, or the grant expiring) stops. The interrupt aborts the
+ * work and then waits for it to finish its own cleanup, so the CLI never exits half-way through it.
+ */
+export const hostWork = <A>(work: (signal: AbortSignal) => Promise<A>) =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.suspend(() => {
+      const controller = new AbortController();
+      const running = work(controller.signal);
+      return restore(Effect.tryPromise({ try: () => running, catch: usageError })).pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => controller.abort()).pipe(
+            Effect.andThen(Effect.promise(() => running.then(Boolean, Boolean))),
+          ),
+        ),
+      );
+    }),
+  );
 
 const STATE_LABELS: Record<Devices.DeviceCheck["state"], string> = {
   ok: "ok",
@@ -213,7 +234,12 @@ const makeProvisionCommand = <E, R>(setup: DeviceSetup<E, R>) =>
     ),
     Command.withHandler((flags) =>
       Effect.gen(function* () {
-        const context = yield* deviceContext(setup, flags, "provision");
+        const context = yield* deviceContext(
+          setup,
+          flags,
+          "provision",
+          flags.updatePreset ? flags.platform : undefined,
+        );
         const options = {
           ...Option.match(flags.deviceType, {
             onNone: () => ({}),
