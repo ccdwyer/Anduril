@@ -62,7 +62,8 @@ import {
   refuseDataChangingPreset,
   resolveMobileSignIn,
   scrubDeep,
-  scrubSecrets,
+  scrubReason,
+  type MobileSignInPlan,
 } from "../MobileSignIn.ts";
 import { IosAccountProvider, type IosAccountProviderError } from "./IosAccountProvider.ts";
 import {
@@ -81,9 +82,9 @@ import {
 /** What is stored and judged of a screen read: no secret, and no secure field's value. */
 const storedIosObservation = (
   observation: IosSimulatorObservation,
-  secretValues: ReadonlyArray<string>,
-): IosSimulatorObservation =>
-  scrubDeep(
+  plan: MobileSignInPlan,
+): IosSimulatorObservation => {
+  const stored = scrubDeep(
     {
       ...observation,
       accessibilityTree: observation.accessibilityTree.map((node) =>
@@ -92,8 +93,13 @@ const storedIosObservation = (
           : node,
       ),
     },
-    secretValues,
+    plan.secretValues,
+    plan.presetTexts,
   );
+  return observation.setupBlocked === undefined
+    ? stored
+    : { ...stored, setupBlocked: scrubReason(plan, observation.setupBlocked) };
+};
 
 export class IosVerifierError extends Schema.TaggedError<IosVerifierError>()("IosVerifierError", {
   reason: Schema.Literals(["invalid_preset", "target_inspection_failed", "port_error"]),
@@ -872,10 +878,11 @@ const make = Effect.gen(function* () {
       );
     }
     const signInPlan = resolved.plan;
+    for (const warning of signInPlan.warnings) yield* Effect.logWarning(warning);
     const validatedLaunchUrl = signInPlan.launchUrl ?? null;
     const launchEnv = { ...accountContext.launchEnv, ...signInPlan.launchEnv };
     // Nothing stored or reported may hold a secret the run used.
-    const scrub = (text: string) => scrubSecrets(text, signInPlan.secretValues);
+    const scrub = (text: string) => scrubReason(signInPlan, text);
     const block = (cause: BlockedCause, observed: string) =>
       submitBlockedForAll(input, iosCriteria, cause, scrub(observed), recordedAtMs);
 
@@ -1009,7 +1016,7 @@ const make = Effect.gen(function* () {
             inspectExit.success.bundleId === preset.bundleId &&
             inspectExit.success.simulatorUdid === session.simulatorUdid &&
             inspectExit.success.launchUrl === validatedLaunchUrl;
-          const simObs = storedIosObservation(inspectExit.success, signInPlan.secretValues);
+          const simObs = storedIosObservation(inspectExit.success, signInPlan);
           const screenshotComplete = launchedApp && (yield* completePng(simObs.screenshotPng));
           const evaluation: IosCriterionEvaluationResult = launchedApp
             ? screenshotComplete

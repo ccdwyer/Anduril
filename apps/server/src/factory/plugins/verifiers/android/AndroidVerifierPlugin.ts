@@ -62,7 +62,8 @@ import {
   refuseDataChangingPreset,
   resolveMobileSignIn,
   scrubDeep,
-  scrubSecrets,
+  scrubReason,
+  type MobileSignInPlan,
 } from "../MobileSignIn.ts";
 import { readApkPackageName } from "./ApkManifest.ts";
 import {
@@ -81,17 +82,22 @@ import {
 /** What is stored and judged of a screen read: no secret, and no password field's text. */
 const storedAndroidObservation = (
   observation: AndroidEmulatorObservation,
-  secretValues: ReadonlyArray<string>,
-): AndroidEmulatorObservation =>
-  scrubDeep(
+  plan: MobileSignInPlan,
+): AndroidEmulatorObservation => {
+  const stored = scrubDeep(
     {
       ...observation,
       uiHierarchy: observation.uiHierarchy.map((node) =>
         node.password && node.text ? { ...node, text: REDACTED_FIELD_VALUE } : node,
       ),
     },
-    secretValues,
+    plan.secretValues,
+    plan.presetTexts,
   );
+  return observation.setupBlocked === undefined
+    ? stored
+    : { ...stored, setupBlocked: scrubReason(plan, observation.setupBlocked) };
+};
 
 export class AndroidVerifierError extends Schema.TaggedError<AndroidVerifierError>()(
   "AndroidVerifierError",
@@ -911,8 +917,9 @@ const make = Effect.gen(function* () {
         recordedAtMs,
       );
     const signInPlan = resolved.plan;
+    for (const warning of signInPlan.warnings) yield* Effect.logWarning(warning);
     // Nothing stored or reported may hold a secret the run used.
-    const scrub = (text: string) => scrubSecrets(text, signInPlan.secretValues);
+    const scrub = (text: string) => scrubReason(signInPlan, text);
 
     // 1. Validate optional deep-link launchUrl against configured appLinkSchemes.
     const launchUrlExit = yield* Effect.result(
@@ -1116,7 +1123,7 @@ const make = Effect.gen(function* () {
           inspectExit.success.emulatorSerial === session.emulatorSerial &&
           inspectExit.success.driverKind === session.driverKind &&
           inspectExit.success.launchUrl === validatedLaunchUrl;
-        const emuObs = storedAndroidObservation(inspectExit.success, signInPlan.secretValues);
+        const emuObs = storedAndroidObservation(inspectExit.success, signInPlan);
         const screenshotComplete = launchedApp && (yield* completePng(emuObs.screenshotPng));
         const evaluation: AndroidCriterionEvaluationResult = launchedApp
           ? screenshotComplete

@@ -8,6 +8,7 @@ import {
   resolveMobileSignIn,
   runSignIn,
   scrubDeep,
+  scrubSecrets,
   type MobileCredentials,
   type SignInDevice,
   type SignInNode,
@@ -145,6 +146,63 @@ describe("resolveMobileSignIn", () => {
     assert.includeMembers([...resolved.plan.secretValues], [ACCOUNT.username, ACCOUNT.password]);
   });
 
+  it("lists the preset's own ids and labels, so redaction can leave them whole", () => {
+    const resolved = resolveMobileSignIn(
+      preset({
+        login: CREDENTIALS_LOGIN,
+        signIn: SIGN_IN,
+        readyMarker: { texts: ["Item list"], ids: ["item-list"] },
+        screens: { form: { ids: ["item-form"] } },
+        setupSteps: [{ tap: { text: "Not now", id: "dismiss-prompt" } }],
+        session: { binding: TOKEN_NAME, launchEnv: "APP_SESSION", signedIn: { ids: ["home"] } },
+      }),
+      SECRETS,
+    );
+    assert("plan" in resolved);
+    assert.includeMembers(
+      [...resolved.plan.presetTexts],
+      [
+        "dev.example.app",
+        "sign-in-username",
+        "sign-in-password",
+        "Sign in",
+        "Signed in",
+        "Wrong username or password",
+        "Item list",
+        "item-list",
+        "item-form",
+        "Not now",
+        "dismiss-prompt",
+        "home",
+      ],
+    );
+  });
+
+  it("warns about a sign-in secret too short to be told apart from ordinary text", () => {
+    const warnings = (secrets: Record<string, string>, provided?: MobileCredentials) => {
+      const resolved = resolveMobileSignIn(
+        preset({
+          login: CREDENTIALS_LOGIN,
+          signIn: SIGN_IN,
+          session: { binding: TOKEN_NAME, launchEnv: "APP_SESSION" },
+        }),
+        secrets,
+        provided,
+      );
+      return "plan" in resolved ? resolved.plan.warnings : ["refused"];
+    };
+    assert.deepStrictEqual(warnings(SECRETS), []);
+    const short = warnings({ ...SECRETS, [SECURE_NAME]: "input", [TOKEN_NAME]: "tok42" });
+    assert.lengthOf(short, 2);
+    assert.include(short[0], "SIGN_IN_PASSWORD is shorter than 6 characters");
+    assert.include(short[1], "SESSION_TOKEN is shorter than 6 characters");
+    assert.include(
+      warnings(SECRETS, account("qa", "provider-pass-one"))[0] ?? "",
+      "The account provider's username is shorter than 6 characters",
+    );
+    assert.deepStrictEqual(warnings({ ...SECRETS, [SECURE_NAME]: "sixsix" }), []);
+  });
+
   it("prefers an account the account provider returned", () => {
     const provided = account("made-for-this-run", "provider-pass-one");
     const resolved = resolveMobileSignIn(
@@ -227,6 +285,26 @@ it("scrubs every secret from every stored string and keeps screenshots as they a
     screenshotPng: png,
   });
   assert.strictEqual(scrubbed.screenshotPng, png);
+});
+
+it("leaves preset ids and labels whole when a short secret occurs inside them", () => {
+  const values = ["input", "Sign in"];
+  const kept = ["email-input", "Sign in", "Sign in to your account"];
+  assert.strictEqual(
+    scrubSecrets(
+      "Sign-in failed: the username field id email-input was not on screen; the app showed: input, Sign in to your account, Sign in. So nothing was checked.",
+      values,
+      kept,
+    ),
+    // A preset text equal to a secret is no cover for it: the screen may show the secret itself.
+    "Sign-in failed: the username field id email-input was not on screen; the app showed: [redacted], Sign in to your account, [redacted]. So nothing was checked.",
+  );
+  // A secret longer than the preset text inside it is still redacted whole.
+  assert.strictEqual(
+    scrubSecrets("showed: email-input-7", ["email-input-7"], kept),
+    "showed: [redacted]",
+  );
+  assert.strictEqual(scrubSecrets("inputinput", ["input"], kept), "[redacted]");
 });
 
 describe("runSignIn", () => {

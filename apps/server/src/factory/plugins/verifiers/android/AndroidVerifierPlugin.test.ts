@@ -2090,6 +2090,29 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
         `mobileapp://account?session=${encodeURIComponent(token)}`,
       );
       assert.notInclude(session.stored, encodeURIComponent(token));
+
+      // A short password inside a preset id: the id stays whole, the screen's copy does not.
+      const shortSecret = yield* verifyWith(
+        {
+          ...signInPreset,
+          signIn: { ...signInPreset.signIn!, usernameField: { id: "email-input" } },
+        },
+        { ...bound, SIGN_IN_PASSWORD: "input" },
+        signInDump,
+        'Shows "Signed in"',
+        {
+          setupBlocked:
+            'Sign-in failed: the username field id email-input was not on screen; the app showed: "input". So nothing was checked.',
+        },
+      );
+      assert.include(
+        shortSecret.observation?.observed,
+        'the username field id email-input was not on screen; the app showed: "[redacted]".',
+      );
+      assert.include(
+        shortSecret.observation?.observed,
+        "SIGN_IN_PASSWORD is shorter than 6 characters",
+      );
     });
   });
 
