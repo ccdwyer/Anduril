@@ -36,6 +36,7 @@ export interface IntakeBatchItemInput {
   readonly sourceRecordUrl: string | null;
   readonly externalPayloadRef: ExternalPayloadRef;
   readonly severity: IntakeSeverity;
+  readonly kind?: "bug";
   readonly observedAtMs: number;
   readonly firstSeenAtMs?: number;
   readonly workflowName?: string;

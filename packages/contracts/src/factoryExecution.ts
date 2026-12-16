@@ -362,6 +362,34 @@ export const FactoryCandidateReverifyReason = Schema.Literals([
 ]);
 export type FactoryCandidateReverifyReason = typeof FactoryCandidateReverifyReason.Type;
 
+/** Why a bug fix could not be proven either way; a person decides. */
+export const FactoryBugfixProofUnprovenReason = Schema.Literals([
+  "no_test_changes",
+  "dependencies_changed",
+  "no_test_command",
+  "conflicting_test_commands",
+  "base_did_not_run",
+  "nothing_failed_on_base",
+  "head_did_not_run",
+]);
+export type FactoryBugfixProofUnprovenReason = typeof FactoryBugfixProofUnprovenReason.Type;
+
+/** A bug ticket's fix, with its own new or changed tests run on the base and on the head commit. */
+export const FactoryBugfixProofView = Schema.Struct({
+  outcome: Schema.Literals(["proven", "disproven", "unproven"]),
+  reason: Schema.NullOr(FactoryBugfixProofUnprovenReason),
+  baseSha: Schema.String,
+  headSha: Schema.String,
+  detail: Schema.String,
+  testFiles: Schema.Array(Schema.String),
+  /** Cases with a real assertion failure on the base commit. */
+  failedOnBase: Schema.Array(Schema.String),
+  /** Cases from failedOnBase that did not pass on the head commit. */
+  notPassingOnHead: Schema.Array(Schema.String),
+  recordedAtMs: Schema.Number,
+});
+export type FactoryBugfixProofView = typeof FactoryBugfixProofView.Type;
+
 export const FactoryExecutionGetCandidateManifestResult = Schema.Struct({
   manifest: FactoryExecutionCandidateManifestView,
   verification: Schema.optional(
@@ -369,6 +397,7 @@ export const FactoryExecutionGetCandidateManifestResult = Schema.Struct({
       status: Schema.String,
       detail: Schema.NullOr(Schema.String),
       reverify: Schema.optional(FactoryCandidateReverifyReason),
+      bugfixProof: Schema.optional(FactoryBugfixProofView),
     }),
   ),
 });

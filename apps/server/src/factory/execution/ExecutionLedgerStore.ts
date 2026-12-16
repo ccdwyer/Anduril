@@ -2,7 +2,12 @@
 import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeCrypto from "node:crypto";
 
-import { FactoryRequestId, ProjectId, type WorkflowDefinitionV1 } from "@t3tools/contracts";
+import {
+  type FactoryBugfixProofView,
+  FactoryRequestId,
+  ProjectId,
+  type WorkflowDefinitionV1,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -24,6 +29,7 @@ import {
 import { featureTurnHold } from "../features/FeatureBudget.ts";
 import { allowsMemberProviderReservation } from "./MemberProviders.ts";
 import { pinCandidatePresets } from "../plugins/host/CandidateVerifierPresets.ts";
+import { readBugfixProof } from "../verification/BugfixProof.ts";
 import type { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 
 /** Starts the error of a turn a project owner settled at its estimate. */
@@ -543,6 +549,7 @@ export class ExecutionLedgerStore extends Context.Service<
           readonly intentRevision: number | null;
           readonly status: string;
           readonly detail: string | null;
+          readonly bugfixProof?: FactoryBugfixProofView;
         }
       | undefined,
       ExecutionLedgerError
@@ -2535,13 +2542,21 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     markBuiltModes,
     recordCandidateManifest,
     getCandidateVerification: Effect.fn("ExecutionLedgerStore.getCandidateVerification")(
-      (candidateId: string) =>
-        sql<{ intentRevision: number | null; status: string; detail: string | null }>`
+      function* (candidateId: string) {
+        const [job] = yield* sql<{
+          intentRevision: number | null;
+          status: string;
+          detail: string | null;
+        }>`
       SELECT intent_revision AS intentRevision,status,detail FROM factory_candidate_jobs WHERE candidate_id=${candidateId}
-    `.pipe(
-          Effect.map((rows) => rows[0]),
-          Effect.mapError(mapStoreError("getCandidateVerification")),
-        ),
+    `;
+        if (!job) return undefined;
+        const bugfixProof = yield* readBugfixProof(candidateId).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+        );
+        return bugfixProof ? { ...job, bugfixProof } : job;
+      },
+      Effect.mapError(mapStoreError("getCandidateVerification")),
     ),
     getLatestCandidateManifest,
     getCandidateManifestById,

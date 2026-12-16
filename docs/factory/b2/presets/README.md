@@ -27,6 +27,10 @@ Milestone B2 verifiers are strictly **config-only**: onboarding a new web or Exp
   - `{ "mode": "credentials", "usernameSecretName": "...", "passwordSecretName": "...", "loginPath"?: "...", "usernameSelector"?: "...", "passwordSelector"?: "...", "submitSelector"?: "..." }`: Optional form login using secret names bound per project.
   - `{ "mode": "custom", "scriptCommand": "...", "args"?: [...], "envSecretNames"?: [...] }`: Project-supplied custom login step.
 - `timeoutMs` (positive integer, optional): Timeout for browser or simulator verification steps.
+- `tests` (object, optional): How the project runs a chosen set of its tests. Bug tickets need it: their fix must prove itself on the base and head commits (see [Bug-fix proof](#bug-fix-proof)).
+  - `command` (string[], required): An argv, run without a shell. `{files}` expands to the test files and `{report}` to the path of the JUnit XML report the command must write, for example `["npx", "vitest", "run", "--reporter=junit", "--outputFile={report}", "{files}"]`.
+  - `setupCommand` (string[], optional): Run first in each fresh checkout, for example `["pnpm", "install", "--frozen-lockfile"]`.
+  - `timeoutMs` (positive integer, optional): Each command's time limit (defaults to 10 minutes).
 
 ### Mobile Build Fields
 
@@ -105,3 +109,12 @@ Like the iOS simulator, the emulator must be kept for verification only. In part
 2. Update `presetId`, `buildCommand` or `buildRecipe`, `targetUrl` / `bundleId`, and `appLinkSchemes`.
 3. Leave `accountProvider.mode` and `login.mode` set to `"none"` for public apps, or configure `"script"` / `"http_fixture"` and secret names (never raw secret values) for authenticated apps.
 4. Validate your preset with `PresetLoader.loadFile(...)` and bind it via `factory.plugins.bindProject` without editing any factory source code.
+
+## Bug-fix proof
+
+A request is a bug ticket when its work item was pushed with `kind: "bug"` or came from an error tracker (Sentry or Bugsnag). Its candidate verifies only when the fix is proven: the tests the change adds or edits, with their test-only support files (under `__tests__`, `__fixtures__`, `fixtures`, `test`, `tests` and similar folders), run on a clean checkout of the base commit and fail an assertion there, then run on a clean checkout of the head commit and pass. Only assertion failures count on the base; a file that does not load, a thrown error and a test with no assertions do not.
+
+- **Disproven**: a case that failed on the base does not pass on the head. The candidate fails.
+- **Unproven**: the change edits dependency or lockfiles, adds or edits no tests, nothing failed on the base, a run wrote no report, or no preset (or more than one, differing) sets `tests`. The candidate is blocked for a person.
+
+Every enabled verifier preset that sets `tests` must set the same command. The result, tied to both commit SHAs, is shown with the candidate's verification.

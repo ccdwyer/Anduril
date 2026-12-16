@@ -217,6 +217,12 @@ const INTAKE_MIGRATIONS = {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`ALTER TABLE factory_intake_settlements ADD COLUMN ended_deferral_json TEXT`;
   }),
+  // A bug ticket's fix must prove itself on the base commit (verification/BugfixProof.ts).
+  "10_WorkItemTicketKind": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE factory_work_items
+      ADD COLUMN ticket_kind TEXT CHECK (ticket_kind IS NULL OR ticket_kind = 'bug')`;
+  }),
 };
 
 const loader = Migrator.fromRecord(INTAKE_MIGRATIONS);

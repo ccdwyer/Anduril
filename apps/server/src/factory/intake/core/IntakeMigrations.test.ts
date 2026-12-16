@@ -22,6 +22,7 @@ it.effect("runs all intake migrations cleanly and stays idempotent under query_o
       [7, "IntakeOutboxStartError"],
       [8, "SettlementMutationAndReason"],
       [9, "SettlementEndedDeferral"],
+      [10, "WorkItemTicketKind"],
     ]);
     assert.isFalse(yield* hasPendingIntakeMigrations());
 

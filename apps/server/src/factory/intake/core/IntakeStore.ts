@@ -929,13 +929,15 @@ const make = Effect.fn("IntakeStore.make")(function* (options: IntakeStoreOption
                 work_item_id, project_id, source, incident_key, occurrence_key, trigger_kind,
                 idempotency_key, redacted_summary, source_record_url, payload_digest_sha256,
                 redacted_field_count, vendor_event_id, severity, first_seen_at_ms, last_seen_at_ms,
-                occurrence_count, workflow_run_id, request_id, created_at_ms, updated_at_ms
+                occurrence_count, workflow_run_id, request_id, created_at_ms, updated_at_ms,
+                ticket_kind
               ) VALUES (
                 ${workItemId}, ${item.projectId}, ${item.source}, ${item.incidentKey},
                 ${item.occurrenceKey}, ${item.trigger}, ${item.idempotencyKey}, ${redactedSummary},
                 ${sourceRecordUrl}, ${item.externalPayloadRef.digestSha256},
                 ${item.externalPayloadRef.redactedFieldCount}, ${vendorEventId}, ${item.severity},
-                ${firstSeenAtMs}, ${lastSeenAtMs}, 1, ${null}, ${item.requestId ?? null}, ${nowMs}, ${nowMs}
+                ${firstSeenAtMs}, ${lastSeenAtMs}, 1, ${null}, ${item.requestId ?? null}, ${nowMs}, ${nowMs},
+                ${item.kind ?? null}
               )
             `;
 

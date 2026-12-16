@@ -544,6 +544,7 @@ const make = Effect.fn("ManualPmPushService.make")(function* (options: ManualPmP
               sourceRecordUrl: redacted.sourceRecordUrl,
               externalPayloadRef: redacted.externalPayloadRef,
               severity: normalized.severity,
+              ...(input.kind === undefined ? {} : { kind: input.kind }),
               observedAtMs: normalized.observedAtMs,
               ...(options.defaultWorkflowName === undefined
                 ? {}
