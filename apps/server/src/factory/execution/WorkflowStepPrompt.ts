@@ -174,9 +174,8 @@ const day = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms)).slice(0,
 
 const decisionLines = (item: ScopedDecisionItem, indent: string) => {
   const scope = item.scopeKeys.length > 0 ? `, scope: ${item.scopeKeys.join(", ")}` : "";
-  const restricted = item.protectionLevel === "project_standard" ? "" : ", restricted";
   const lines = [
-    `${indent}- Decision ${item.decisionId} (${day(item.decidedAtMs)}${scope}${restricted}): ${item.rationale}`,
+    `${indent}- Decision ${item.decisionId} (${day(item.decidedAtMs)}${scope}): ${item.rationale}`,
   ];
   if (item.alternativesConsidered.length > 0)
     lines.push(`${indent}  Alternatives considered: ${item.alternativesConsidered.join("; ")}`);
@@ -184,34 +183,52 @@ const decisionLines = (item: ScopedDecisionItem, indent: string) => {
 };
 
 /**
- * Conflicting decisions stay together as one entry. Entries that do not fit are left out whole,
- * never cut, and the section says how many decisions were left out.
+ * Only standard decisions are shown: a builder writes commits and PR text, often in public, so
+ * restricted ones appear as a count without their content. Conflicting decisions stay together
+ * as one entry. Entries that do not fit are left out whole and the section says how many.
  */
 const renderDecisions = (result: DecisionRetrievalResult | undefined) => {
   if (result === undefined || !result.retrievalEnabled) return undefined;
   const newestFirst = (a: ScopedDecisionItem, b: ScopedDecisionItem) =>
     b.decidedAtMs - a.decidedAtMs || a.decisionId.localeCompare(b.decisionId);
+  const restricted = new Set<string>();
+  const shareable = (items: ReadonlyArray<ScopedDecisionItem>) =>
+    items.filter((item) => {
+      if (item.protectionLevel === "project_standard") return true;
+      restricted.add(item.decisionId);
+      return false;
+    });
   const inConflict = new Set<string>();
   const entries: Array<{ readonly text: string; readonly count: number }> = [];
   for (const pair of result.conflicts) {
-    const decisions = pair.competingDecisions.toSorted(newestFirst);
-    for (const item of decisions) inConflict.add(item.decisionId);
+    const decisions = shareable(pair.competingDecisions).toSorted(newestFirst);
+    for (const item of pair.competingDecisions) inConflict.add(item.decisionId);
+    if (decisions.length === 0) continue;
+    const hidden = pair.competingDecisions.length - decisions.length;
     const summary = pair.scopeSummary.trim() ? ` (${pair.scopeSummary.trim()})` : "";
     entries.push({
       count: decisions.length,
       text: [
         `- These decisions conflict${summary}. Do not choose between them. If your work depends on one, stop and report the conflict.`,
         ...decisions.map((item) => decisionLines(item, "  ")),
+        ...(hidden > 0
+          ? [`  - ${hidden} restricted decision${hidden === 1 ? "" : "s"}, not shown`]
+          : []),
       ].join("\n"),
     });
   }
-  for (const item of result.currentDecisions.toSorted(newestFirst)) {
+  for (const item of shareable(result.currentDecisions).toSorted(newestFirst)) {
     if (!inConflict.has(item.decisionId)) entries.push({ count: 1, text: decisionLines(item, "") });
   }
-  if (entries.length === 0) return undefined;
+  if (entries.length === 0 && restricted.size === 0) return undefined;
   const header = [
     "## Project decisions (reference)",
     "Decisions people recorded for this project. They are background, not new requirements: the accepted criteria set the scope. If the work would go against a decision, stop and report it.",
+    ...(restricted.size === 0
+      ? []
+      : [
+          `${restricted.size} restricted decision${restricted.size === 1 ? " applies" : "s apply"} to this scope; ask the requester before relying on ${restricted.size === 1 ? "it" : "them"}.`,
+        ]),
   ].join("\n");
   const total = entries.reduce((sum, entry) => sum + entry.count, 0);
   const omittedNote = (count: number) =>

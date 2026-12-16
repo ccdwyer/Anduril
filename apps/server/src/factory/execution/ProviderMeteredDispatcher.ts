@@ -1522,7 +1522,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             });
           if (repairRounds >= maxRepairRounds)
             return yield* new StepFailed({
-              reason: "store",
+              reason: "repair_limit",
               message: repairLimitRefusal(repairRounds),
             });
         }

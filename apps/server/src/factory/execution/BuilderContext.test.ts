@@ -8,6 +8,7 @@ import { afterAll, assert, describe, it } from "@effect/vitest";
 import {
   FactoryIntentRevision,
   FactoryRequestId,
+  FactoryRunId,
   type FactoryProjectRole,
   NonNegativeInt,
   ProjectId,
@@ -16,6 +17,8 @@ import {
   SteeringDecisionId,
   ThreadId,
   TrimmedNonEmptyString,
+  WorkflowDefId,
+  WorkflowNodeId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -28,7 +31,17 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { readBuilderRepoInstructions } from "../builder/BuilderIsolation.ts";
 import { MAX_PROMPT_LESSONS } from "../improvement/lessons/LessonPrompt.ts";
-import { StepFailed, type StepHandlerResult } from "../interpreter/ControlFlowExecutor.ts";
+import {
+  StepFailed,
+  type StepHandler,
+  type StepHandlerResult,
+} from "../interpreter/ControlFlowExecutor.ts";
+import * as FactoryWorkflowInterpreter from "../interpreter/FactoryWorkflowInterpreter.ts";
+import { runInterpreterMigrations } from "../interpreter/InterpreterMigrations.ts";
+import { WorkflowInterpreterPort } from "../interpreter/WorkflowInterpreterPort.ts";
+import { runAuthoringMigrations } from "../authoring/registry/AuthoringMigrations.ts";
+import * as PromptTemplateStore from "../authoring/templates/PromptTemplateStore.ts";
+import { makeFakeWorkflowDefinitionStore } from "../authoring/fakes/FakeAuthoringPorts.ts";
 import { makeFakeProjectRoleStore } from "../fleet/fakes/FakeFleetPorts.ts";
 import { DecisionMemoryStore, layer as memoryStoreLayer } from "../memory/DecisionMemoryStore.ts";
 import { DecisionRetrievalPort } from "../memory/DecisionRetrievalPort.ts";
@@ -214,7 +227,7 @@ describe("decision memory in builder prompts", () => {
     ),
   );
 
-  it.effect("gates restricted decisions on the actor's current roles", () =>
+  it.effect("names restricted decisions only by count, and only to roles that may read them", () =>
     withBuilderTurns(({ prompts, grant, send, memory }) =>
       Effect.gen(function* () {
         yield* memory.indexDecision(decision("dec-open", "Use the shared logger"));
@@ -223,17 +236,38 @@ describe("decision memory in builder prompts", () => {
             protectionLevel: "project_restricted",
           }),
         );
+        for (const [id, level] of [
+          ["dec-queue-open", "project_standard"],
+          ["dec-queue-secret", "project_restricted"],
+        ] as const)
+          yield* memory.indexDecision(
+            decision(id, `Queue rule ${id}`, {
+              protectionLevel: level,
+              conflictGroupKey: TrimmedNonEmptyString.make("queue"),
+            }),
+          );
         // Not a member: nothing at all.
         yield* send("a0");
         assert.strictEqual(prompts[0], "Build the accepted criteria.");
+        // A developer cannot read restricted decisions, so the builder hears nothing of them.
         yield* grant("developer");
         yield* send("a1");
         assert.include(prompts[1]!, "Use the shared logger");
-        assert.notInclude(prompts[1]!, "signing key");
+        assert.notInclude(prompts[1]!, "restricted");
+        // An owner can, but a builder writes in public: a count, never the content.
         yield* grant("owner");
         yield* send("a2");
-        assert.include(prompts[2]!, "Rotate the signing key monthly");
-        assert.include(prompts[2]!, "Decision dec-secret (1970-01-01, scope: storage, restricted)");
+        assert.include(prompts[2]!, "Use the shared logger");
+        assert.include(
+          prompts[2]!,
+          "2 restricted decisions apply to this scope; ask the requester before relying on them.",
+        );
+        assert.include(
+          prompts[2]!,
+          "Queue rule dec-queue-open\n  - 1 restricted decision, not shown",
+        );
+        for (const secret of ["signing key", "dec-secret", "dec-queue-secret"])
+          assert.notInclude(prompts[2]!, secret);
       }),
     ),
   );
@@ -393,6 +427,7 @@ describe("repair round limit", () => {
       readonly step: (
         role?: "builder" | "reviewer",
       ) => Effect.Effect<{ readonly message: string }, StepHandlerResult>;
+      readonly hook: StepHandler;
     }) => Effect.Effect<
       A,
       E,
@@ -424,6 +459,7 @@ describe("repair round limit", () => {
       let candidates = 0;
       return yield* body({
         sql,
+        hook,
         finding: (head, revision = 1) =>
           recordRepairFindings(sql, {
             correlationId: "corr-repair",
@@ -487,10 +523,67 @@ describe("repair round limit", () => {
         yield* finding("head-3");
         const stopped = yield* step("builder");
         assert.instanceOf(stopped, StepFailed);
+        assert.strictEqual(stopped.reason, "repair_limit");
         assert.strictEqual(stopped.message, repairLimitRefusal(3));
         // An untyped step can build too; a reviewer is not a patch.
         assert.strictEqual((yield* step()).message, repairLimitRefusal(3));
         assert.notInstanceOf(yield* step("reviewer"), StepFailed);
+      }),
+    ),
+  );
+
+  it.effect("ends the run failed with the reason for a person, and a resume starts no turn", () =>
+    withRepairHook(({ finding, hook }) =>
+      Effect.gen(function* () {
+        for (const head of ["head-1", "head-2", "head-3"]) yield* finding(head);
+        const workflowId = WorkflowDefId.make("wf-repair");
+        const store = makeFakeWorkflowDefinitionStore();
+        store.seedPublished({
+          schemaVersion: 1,
+          workflowId,
+          version: 1,
+          projectId: PROJECT,
+          name: "Build",
+          entryNodeId: WorkflowNodeId.make("build"),
+          pinnedTemplates: {},
+          nodes: [
+            {
+              nodeId: WorkflowNodeId.make("build"),
+              kind: "step",
+              label: "Build",
+              role: TrimmedNonEmptyString.make("builder"),
+            },
+          ],
+          edges: [],
+          layout: {},
+        });
+        const hooks = Layer.succeed(FactoryWorkflowInterpreter.FactoryInterpreterHooks, {
+          stepHandler: hook,
+        });
+        // The transport dies on any turn, so reaching these asserts means no turn was sent.
+        yield* Effect.gen(function* () {
+          yield* runAuthoringMigrations();
+          yield* runInterpreterMigrations();
+          const interpreter = yield* WorkflowInterpreterPort;
+          const run = yield* interpreter.startInterpretedRun({
+            runId: FactoryRunId.make(RUN),
+            projectId: PROJECT,
+            workflowId,
+            input: {},
+            idempotencyKey: "build",
+          });
+          assert.strictEqual(run.status, "failed");
+          assert.strictEqual(run.failureReason, repairLimitRefusal(3));
+          const resumed = yield* interpreter.resumeRun(run.runId);
+          assert.strictEqual(resumed.status, "failed");
+          assert.strictEqual(resumed.failureReason, repairLimitRefusal(3));
+        }).pipe(
+          Effect.provide(
+            FactoryWorkflowInterpreter.layer.pipe(
+              Layer.provide(Layer.mergeAll(PromptTemplateStore.layer, store.layer, hooks)),
+            ),
+          ),
+        );
       }),
     ),
   );
