@@ -340,7 +340,7 @@ turn has ended, outside the turn it was bound to. Codex takes a steer into the e
   - `resendOf` takes a steering command id, and the contracts test covers it.
 - **Live checks on real Claude (2026-12-06, unscored).** Fable 17:46 R3 (a steer confirmed inside the running
   native turn) and Fable 18:08 condition 4 (does a resumed session replay queued input). One trial each, in a
-  disposable pilot home (`pilot.sh` from `factory/integration`) with the fabricated `cellar-ledger-fixture`
+  disposable pilot home (`pilot.sh` from `factory/integration`) with the fabricated `item-ledger-fixture`
   workload and synthetic corrections only. The home, the server and Claude's transcripts of the workload were
   removed afterwards. Server at `bf1d3d01c2` with `T3CODE_FACTORY=1`, `claude-haiku-5-5`, Claude Code 2.1.337. The
   steers were sent as the operate principal over `/ws` (`factory.steering.send`) and clarified immaterial, since

@@ -4,8 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 
 /**
- * Partial YOLO safe-path evaluator — exact TypeScript port of `sample-app/factory/yolo_safe.py`
- * (and `glob_match` from `sample-app/factory/sensitive.py`).
+ * Partial YOLO safe-path evaluator, ported from an earlier factory.
  *
  * Fails closed on any ambiguity, operator-path overlap, alias/extends indirection, dynamic
  * require/import, symlink/submodule, or size cap violation.
@@ -214,7 +213,7 @@ const compileGlob = (pattern: string): RegExp => {
   return rx;
 };
 
-// Case-insensitive glob matching ported from `sample-app/factory/sensitive.py`.
+// Case-insensitive glob matching.
 // `**` crosses `/`, `*` does not. A pattern with no `/` (ignoring a leading `**/`)
 // matches any single path segment.
 export const globMatch = (pattern: string, targetPath: string): boolean => {

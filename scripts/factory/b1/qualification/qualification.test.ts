@@ -497,7 +497,7 @@ describe("B1-20 report", () => {
       "action",
       at,
       { type: "action", itemKind: "file_change" },
-      { label: "Edited tasting-notes.txt" },
+      { label: "Edited item-notes.txt" },
     );
   const goodFile = (lines: number, chars = 30_000) => ({
     lines,
@@ -572,8 +572,8 @@ describe("B1-20 report", () => {
       editFile: { missing: true },
     });
     assert.deepStrictEqual(analysis.invalid, [
-      "no completed write of data/tasting-notes.txt",
-      "data/tasting-notes.txt is missing",
+      "no completed write of data/item-notes.txt",
+      "data/item-notes.txt is missing",
     ]);
     assert.strictEqual(analysis.longestSilenceMs, null);
     // A record from before the check cannot count.
@@ -672,12 +672,10 @@ describe("B1-20 report", () => {
       { length: 30_400, carriedLines: 12 },
     ]) {
       assert.deepStrictEqual(commandTrial({ "item:write": generating }).invalid, [
-        "no completed write of data/tasting-notes.txt",
+        "no completed write of data/item-notes.txt",
       ]);
     }
-    assert.deepStrictEqual(commandTrial({}).invalid, [
-      "no completed write of data/tasting-notes.txt",
-    ]);
+    assert.deepStrictEqual(commandTrial({}).invalid, ["no completed write of data/item-notes.txt"]);
     // The lines with a padded length are not the file either.
     assert.deepStrictEqual(
       commandTrial({ "item:write": { length: 90_000, carriedLines: 450 } }).invalid,
@@ -793,7 +791,7 @@ describe("B1-20 report", () => {
       .split("\n")
       .map((line) => `+${line}`)
       .join("\n")}\n`;
-    const full = `--- /dev/null\n+++ b/data/tasting-notes.txt\n${body}`;
+    const full = `--- /dev/null\n+++ b/data/item-notes.txt\n${body}`;
     const cut = `${full.slice(0, 32_768 - 40)}\n… output truncated for transport`;
     const evidence = fileChangeEvidence(cut, text);
     assert.strictEqual(evidence.truncated, true);
@@ -816,7 +814,7 @@ describe("B1-20 report", () => {
     // Codex's r5-edit-1 asks for 450 lines; the only reason left is the length, not the carry.
     assert.deepStrictEqual(long.invalid, ["900 lines, not 450"]);
     // Sol B7 S1: a write into an existing empty file has the same hunk, but did not create it.
-    const intoEmpty = `--- a/data/tasting-notes.txt\n+++ b/data/tasting-notes.txt\n${body}`;
+    const intoEmpty = `--- a/data/item-notes.txt\n+++ b/data/item-notes.txt\n${body}`;
     assert.strictEqual(
       fileChangeEvidence(
         `${intoEmpty.slice(0, 32_768 - 40)}\n… output truncated for transport`,
@@ -884,10 +882,10 @@ describe("B1-20 report", () => {
       "900 lines, not 450",
     ]);
     // Sol B7 S1: a multi-file change named after another file, with this one listed second, shows
-    // no second "Edited tasting-notes.txt" event; the driver still records it (Sol B7 R6 S2).
+    // no second "Edited item-notes.txt" event; the driver still records it (Sol B7 R6 S2).
     const codexItem = {
       fileName: "README.md",
-      changes: [{ path: "/work/README.md" }, { path: "/work/tasting-notes.txt" }],
+      changes: [{ path: "/work/README.md" }, { path: "/work/item-notes.txt" }],
     };
     assert.isTrue(touchesEditFile(codexItem));
     assert.isFalse(

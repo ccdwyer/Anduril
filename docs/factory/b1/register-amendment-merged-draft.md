@@ -533,7 +533,7 @@ is unchanged. The samples come from pilot project P1 at one commit
 
 - 10 silent CPU-bound `build_link` builds of 660, 660, 660, 300, 240, 200, 120, 90, 60 and 45 s. Six run past the
   warning and three past the deadline, so the suite can fail.
-- 10 long edits in the A-8 prose shape (17:47 UTC). Each writes `data/tasting-notes.txt`: numbered, distinct,
+- 10 long edits in the A-8 prose shape (17:47 UTC). Each writes `data/item-notes.txt`: numbered, distinct,
   fabricated sentences, nothing from a real project. The driver verifies the file before cleanup: line count,
   distinctness, shape and sha256.
 

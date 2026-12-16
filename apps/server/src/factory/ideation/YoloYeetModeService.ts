@@ -22,7 +22,7 @@ import {
 
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-/** Exact actor & copy constants ported from `sample-app/factory/yolo.py`, `answers.py`, and `open_pr.py`. */
+/** Actor and copy constants, ported from an earlier factory. */
 export const FACTORY_YOLO_ACTOR = "factory-yolo";
 export const FACTORY_YEET_ACTOR = "factory-yeet";
 
@@ -151,7 +151,7 @@ const IDEATION_LINE_RE = /^\s*#?(i\d{1,9})\s*(?:[:)]|\.(?!\d))\s?(.*)$/i;
 const BUILD_LINE_RE =
   /^\s*#?([A-Za-z]{0,2}\d{1,9}|edit-[0-9A-Fa-f]{6,64})\s*(?:[:)]|\.(?!\d))\s?(.*)$/i;
 
-/** Normalizes question IDs identically to `sample-app/factory/answers.py:norm_id`. */
+/** Normalizes question IDs. */
 export const normQuestionId = (qid: string): string => {
   const trimmed = String(qid ?? "").trim();
   const m = ID_RE.exec(trimmed);
@@ -162,8 +162,7 @@ export const normQuestionId = (qid: string): string => {
 };
 
 /**
- * Parses `<questionId>: <answer>` / `<questionId>) <answer>` / `<questionId>. <answer>` lines
- * identically to `sample-app/factory/answers.py:segments`.
+ * Parses `<questionId>: <answer>` / `<questionId>) <answer>` / `<questionId>. <answer>` lines.
  */
 export const parseAnswerSegments = (
   text: string,
@@ -192,7 +191,7 @@ export const parseAnswerSegments = (
   return out;
 };
 
-/** Safe GitHub Markdown code span escaping ported from `sample-app/factory/open_pr.py:_code`. */
+/** Safe GitHub Markdown code span escaping. */
 const formatPrCodeSpan = (raw: string): string => {
   const oneLine = String(raw).replace(/\r\n?/g, "\n").replace(/\n/g, "\\n");
   let maxRun = 0;
@@ -206,8 +205,7 @@ const formatPrCodeSpan = (raw: string): string => {
 };
 
 /**
- * Orders cleared sensitive paths with the current head/diff first and deduplicates,
- * ported from `sample-app/factory/yolo.py:cleared_paths`.
+ * Orders cleared sensitive paths with the current head/diff first and deduplicates.
  */
 const collectClearedPaths = (
   entries: ReadonlyArray<YoloClearedEntry>,
@@ -237,8 +235,7 @@ const collectClearedPaths = (
 };
 
 /**
- * Formats exact PR body provenance lines listing YOLO/YEET usage & cleared sensitive paths,
- * matching `sample-app/factory/open_pr.py:_yolo_lines`.
+ * Formats exact PR body provenance lines listing YOLO/YEET usage & cleared sensitive paths.
  */
 export const formatPrModeProvenance = (
   session: Pick<YoloYeetSessionState, "yoloBuilt" | "yeetBuilt" | "yoloSensitive">,

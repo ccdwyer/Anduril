@@ -146,7 +146,7 @@ describe("YoloYeetModeService", () => {
         ) VALUES
           ('1', 'sess:1', 'spec_review', 'Which cache TTL?', 'engineer', 0, 0, '60 seconds', 'open', 1000, 1000),
           ('2', 'sess:1', 'spec_review', 'Which helper pattern?', 'engineer', 0, 0, NULL, 'open', 1001, 1001),
-          ('3', 'sess:1', 'spec_review', 'Which setup fixture seeds 10 wines?', 'engineer', 0, 1, NULL, 'open', 1002, 1002),
+          ('3', 'sess:1', 'spec_review', 'Which setup fixture seeds 10 items?', 'engineer', 0, 1, NULL, 'open', 1002, 1002),
           ('4', 'sess:1', 'spec_review', 'Use standard button radius?', 'product', 0, 0, 'Yes, 8px', 'open', 1003, 1003),
           ('5', 'sess:1', 'spec_review', 'Allow deleting shared lists?', 'product', 1, 0, 'No, owner only', 'open', 1004, 1004),
           ('6', 'sess:1', 'spec_review', 'What copy for legal banner?', 'product', 1, 0, NULL, 'open', 1005, 1005),

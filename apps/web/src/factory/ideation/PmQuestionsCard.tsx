@@ -37,7 +37,7 @@ export interface PmQuestionsCardProps {
 }
 
 /**
- * Port of `sample-app/web/src/cards/QuestionsBody.tsx`: renders product vs engineer questions
+ * Ported from an earlier factory: renders product vs engineer questions
  * with Factory's recommended answer chip, one-click accept recommendation or free-text reply,
  * and inline human override for YOLO/YEET-answered questions.
  */
