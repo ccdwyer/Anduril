@@ -77,6 +77,7 @@ describe("Milestone F contracts", () => {
     expect(isOfflineEvalVerdict("fail_false_pass_increase")).toBe(true);
     expect(isOfflineEvalVerdict("fail_regression")).toBe(true);
     expect(isOfflineEvalVerdict("inconclusive")).toBe(true);
+    expect(isOfflineEvalVerdict("invalid")).toBe(true);
     expect(isOfflineEvalVerdict("override_pass")).toBe(false);
   });
 

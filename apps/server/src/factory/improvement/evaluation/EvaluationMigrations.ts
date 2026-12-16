@@ -190,10 +190,81 @@ const migration0003ActiveCanaryUniqueness = Effect.gen(function* () {
   `;
 });
 
+const migration0004ReplayIntegrity = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  // The verdict CHECK must allow 'invalid', so the runs table is rebuilt. The case pairs are
+  // rebuilt first against the new table: dropping the old parent would cascade-delete them.
+  yield* sql`
+    CREATE TABLE factory_offline_eval_runs_v4 (
+      eval_id TEXT PRIMARY KEY CHECK (length(trim(eval_id)) > 0),
+      proposal_id TEXT NOT NULL CHECK (length(trim(proposal_id)) > 0),
+      split_manifest_id TEXT NOT NULL CHECK (length(trim(split_manifest_id)) > 0),
+      matched_case_count INTEGER NOT NULL CHECK (matched_case_count >= 0),
+      min_required_cases INTEGER NOT NULL CHECK (min_required_cases >= 1),
+      baseline_false_passes INTEGER NOT NULL CHECK (baseline_false_passes >= 0),
+      candidate_false_passes INTEGER NOT NULL CHECK (candidate_false_passes >= 0),
+      baseline_false_failures INTEGER NOT NULL CHECK (baseline_false_failures >= 0),
+      candidate_false_failures INTEGER NOT NULL CHECK (candidate_false_failures >= 0),
+      baseline_median_cost_usd REAL NOT NULL CHECK (baseline_median_cost_usd >= 0),
+      candidate_median_cost_usd REAL NOT NULL CHECK (candidate_median_cost_usd >= 0),
+      verdict TEXT NOT NULL CHECK (
+        verdict IN ('pass', 'fail_false_pass_increase', 'fail_regression', 'inconclusive', 'invalid')
+      ),
+      completed_at_ms INTEGER NOT NULL CHECK (completed_at_ms >= 0),
+      case_set_sha256 TEXT CHECK (case_set_sha256 IS NULL OR length(case_set_sha256) = 64),
+      invalid_reasons_json TEXT CHECK (
+        invalid_reasons_json IS NULL
+        OR (json_valid(invalid_reasons_json) AND json_type(invalid_reasons_json) = 'array')
+      ),
+      CHECK ((verdict = 'invalid') = (invalid_reasons_json IS NOT NULL))
+    )
+  `;
+  yield* sql`
+    INSERT INTO factory_offline_eval_runs_v4 (
+      rowid, eval_id, proposal_id, split_manifest_id, matched_case_count, min_required_cases,
+      baseline_false_passes, candidate_false_passes, baseline_false_failures,
+      candidate_false_failures, baseline_median_cost_usd, candidate_median_cost_usd,
+      verdict, completed_at_ms
+    )
+    SELECT
+      rowid, eval_id, proposal_id, split_manifest_id, matched_case_count, min_required_cases,
+      baseline_false_passes, candidate_false_passes, baseline_false_failures,
+      candidate_false_failures, baseline_median_cost_usd, candidate_median_cost_usd,
+      verdict, completed_at_ms
+    FROM factory_offline_eval_runs
+  `;
+  yield* sql`
+    CREATE TABLE factory_offline_eval_case_pairs_v4 (
+      eval_id TEXT NOT NULL CHECK (length(trim(eval_id)) > 0),
+      case_id TEXT NOT NULL CHECK (length(trim(case_id)) > 0),
+      case_diff_json TEXT NOT NULL CHECK (length(case_diff_json) >= 2),
+      PRIMARY KEY (eval_id, case_id),
+      FOREIGN KEY (eval_id) REFERENCES factory_offline_eval_runs_v4 (eval_id) ON DELETE CASCADE
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    INSERT INTO factory_offline_eval_case_pairs_v4 (eval_id, case_id, case_diff_json)
+    SELECT eval_id, case_id, case_diff_json FROM factory_offline_eval_case_pairs
+  `;
+  yield* sql`DROP TABLE factory_offline_eval_case_pairs`;
+  yield* sql`DROP TABLE factory_offline_eval_runs`;
+  // Renaming the parent also rewrites the child's foreign key to the final name.
+  yield* sql`ALTER TABLE factory_offline_eval_runs_v4 RENAME TO factory_offline_eval_runs`;
+  yield* sql`
+    ALTER TABLE factory_offline_eval_case_pairs_v4 RENAME TO factory_offline_eval_case_pairs
+  `;
+  yield* sql`
+    CREATE INDEX factory_offline_eval_runs_by_proposal
+    ON factory_offline_eval_runs (proposal_id, completed_at_ms, eval_id)
+  `;
+});
+
 const EVALUATION_MIGRATIONS = {
   "1_OfflineEvaluations": migration0001OfflineEvaluations,
   "2_PromotionsAndCanaries": migration0002PromotionsAndCanaries,
   "3_ActiveCanaryUniqueness": migration0003ActiveCanaryUniqueness,
+  "4_ReplayIntegrity": migration0004ReplayIntegrity,
 };
 
 const loader = Migrator.fromRecord(EVALUATION_MIGRATIONS);

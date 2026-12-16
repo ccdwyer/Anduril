@@ -117,17 +117,29 @@ export const ImprovementProposal = Schema.Struct({
 export type ImprovementProposal = typeof ImprovementProposal.Type;
 
 /**
- * F-7: Matched-case offline evaluation verdict.
- * Any increase in false passes MUST yield `fail_false_pass_increase` unconditionally; sparse
- * matched data (`matchedCaseCount < minRequiredCases`) MUST yield `inconclusive`, never `pass`.
+ * F-7: Any false-pass increase yields `fail_false_pass_increase`; sparse matched data yields
+ * `inconclusive`, never `pass`. `invalid`: the trials did not compare like with like (another
+ * model, tool set or fixture, or an unapplied candidate), so no other verdict can be trusted.
  */
 export const OfflineEvalVerdict = Schema.Literals([
   "pass",
   "fail_false_pass_increase",
   "fail_regression",
   "inconclusive",
+  "invalid",
 ]);
 export type OfflineEvalVerdict = typeof OfflineEvalVerdict.Type;
+
+/** What one evaluation trial reported about how it actually ran. */
+export const OfflineEvalTrialProvenance = Schema.Struct({
+  /** The model that answered, which a fallback can change under the same request. */
+  observedModel: Schema.NullOr(TrimmedNonEmptyString),
+  toolSetSha256: Schema.NullOr(Sha256Hex),
+  fixtureSha256: Schema.NullOr(Sha256Hex),
+  /** Whether the trial confirmed it ran with the proposal's change in place. */
+  candidateApplied: Schema.Boolean,
+});
+export type OfflineEvalTrialProvenance = typeof OfflineEvalTrialProvenance.Type;
 
 export const OfflineEvalCaseDiff = Schema.Struct({
   caseId: TrimmedNonEmptyString,
@@ -141,6 +153,8 @@ export const OfflineEvalCaseDiff = Schema.Struct({
   baselineCostUsd: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
   candidateCostUsd: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
   notes: Schema.optional(Schema.String),
+  baselineTrial: Schema.optional(OfflineEvalTrialProvenance),
+  candidateTrial: Schema.optional(OfflineEvalTrialProvenance),
 });
 export type OfflineEvalCaseDiff = typeof OfflineEvalCaseDiff.Type;
 
@@ -160,6 +174,10 @@ export const OfflineEvalReport = Schema.Struct({
   verdict: OfflineEvalVerdict,
   caseDiffs: Schema.Array(OfflineEvalCaseDiff),
   completedAtMs: NonNegativeInt,
+  /** SHA-256 of the held-out case set the evaluation ran; absent on reports made before it. */
+  caseSetSha256: Schema.optional(Sha256Hex),
+  /** Why the verdict is `invalid`; empty otherwise. */
+  invalidReasons: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
 });
 export type OfflineEvalReport = typeof OfflineEvalReport.Type;
 
