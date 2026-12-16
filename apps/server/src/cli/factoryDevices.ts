@@ -312,6 +312,11 @@ const makeWdaBuildCommand = <E, R>(setup: DeviceSetup<E, R>) =>
     Command.withHandler((flags) =>
       Effect.gen(function* () {
         const context = yield* deviceContext(setup, flags, "wda build");
+        // The build is what the iOS verifier reads the screen with, so an agent builds only Anduril's clone.
+        if (context.grant && Option.isSome(flags.source))
+          return yield* new ThreadUsageError({
+            detail: `Under a setup grant, ${APP_CLI_NAME} factory devices wda build builds only Anduril's own clone of ${Devices.WDA_REPOSITORY}. Leave out --source, or run it in your own terminal.`,
+          });
         const result = yield* untilGrantExpires(
           context.grant,
           "wda build",
