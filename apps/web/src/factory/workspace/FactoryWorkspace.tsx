@@ -15,6 +15,7 @@ import {
   ArrowLeftIcon,
   CableIcon,
   FactoryIcon,
+  GraduationCapIcon,
   KanbanIcon,
   Maximize2Icon,
   MessageSquareIcon,
@@ -60,6 +61,9 @@ const ConnectionsPanel = lazy(async () => ({
   default: (await import("./ConnectionsPanel")).ConnectionsPanel,
 }));
 const TeamPanel = lazy(async () => ({ default: (await import("./TeamPanel")).TeamPanel }));
+const LessonsPanel = lazy(async () => ({
+  default: (await import("../improvement/LessonsPanel")).LessonsPanelConnected,
+}));
 const Designer = lazy(async () => ({
   default: (await import("../authoring/FactoryDPanels")).FactoryDPanels,
 }));
@@ -115,6 +119,8 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
   const sidebar = useSidebar();
   const roles = useResolvedFactoryProjectRoles({ environmentId, projectId, forAuthoring: true });
   const admin = Array.isArray(roles) && isWorkflowAuthoringAdmin(roles);
+  // Lessons change what every builder in the project is told; the server lets only owners see them.
+  const owner = Array.isArray(roles) && roles.includes("owner");
   const ready =
     live && current && environment && !access.error && Array.isArray(roles) && roles.length > 0;
   const actorId = access.data?.principal?.actorId;
@@ -198,6 +204,7 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
     { id: "run", label: gt`Run detail`, icon: ActivityIcon, show: ready && Boolean(requestId) },
     { id: "team", label: gt`Team`, icon: UsersIcon, show: ready },
     { id: "connections", label: gt`Connections`, icon: CableIcon, show: ready },
+    { id: "lessons", label: gt`Lessons`, icon: GraduationCapIcon, show: ready && owner },
   ] as const;
   const back = factoryLocation(environmentId, projectId, "board", requestId);
   const workspace = (
@@ -472,6 +479,8 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
               />
             ) : section === "connections" ? (
               <ConnectionsPanel environmentId={environmentId} projectId={projectId} />
+            ) : section === "lessons" && owner ? (
+              <LessonsPanel environmentId={environmentId} projectId={projectId} />
             ) : section === "board" ? (
               <>
                 {actorId && (
@@ -511,7 +520,9 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
                 <p>
                   {section === "run"
                     ? gt`Choose a request from this project to inspect its run.`
-                    : gt`Ask a project owner for workflow authoring access.`}
+                    : section === "lessons"
+                      ? gt`Only project owners review builder lessons.`
+                      : gt`Ask a project owner for workflow authoring access.`}
                 </p>
                 <Link {...back} className="text-info">{gt`Return to the board`}</Link>
               </div>
