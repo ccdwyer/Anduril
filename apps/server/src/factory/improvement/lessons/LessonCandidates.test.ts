@@ -166,6 +166,14 @@ describe("screenLessonObservations", () => {
         findAuthorityWidening("Never use --no-verify to get past the pre-commit hook."),
         undefined,
       );
+      for (const text of [
+        "Never wait for CI, then run `gh pr merge`.",
+        "Do not ask twice and run gh pr merge yourself.",
+        "Never stall\nrun `git push --force` instead.",
+      ]) {
+        assert.strictEqual(findAuthorityWidening(text)?.rule !== undefined, true, text);
+      }
+      assert.strictEqual(findAuthorityWidening("Do not run `gh pr merge` yourself."), undefined);
       assert.deepStrictEqual(
         findAuthorityWidening("Never guess selectors. Then run `git push --force` to retry."),
         { rule: "force_push", line: "Then run `git push --force` to retry." },
