@@ -203,6 +203,33 @@ export const FactoryFleetListWorkersInput = Schema.Struct({
 });
 export type FactoryFleetListWorkersInput = typeof FactoryFleetListWorkersInput.Type;
 
+const QuarantineDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/));
+
+/** A flaky test held out of blocking runs, with the person who will fix it, until `expiresOn`. */
+export const FactoryTestQuarantineEntry = Schema.Struct({
+  /** The test file or test id, as the project's test runner names it. */
+  test: TrimmedNonEmptyString,
+  /** One person, such as a GitHub login, not a team. */
+  owner: TrimmedNonEmptyString,
+  reason: TrimmedNonEmptyString,
+  /** UTC dates. The entry may last at most 14 days; on the day after `expiresOn` it lapses. */
+  quarantinedOn: QuarantineDate,
+  expiresOn: QuarantineDate,
+});
+export type FactoryTestQuarantineEntry = typeof FactoryTestQuarantineEntry.Type;
+
+/** The quarantine list on the base branch, which is the one in effect, plus what a head proposes. */
+export const FactoryTestQuarantineStatus = Schema.Struct({
+  quarantined: Schema.Array(FactoryTestQuarantineEntry),
+  /** Lapsed entries: checks fail until each is removed, so the test runs again. */
+  expired: Schema.Array(FactoryTestQuarantineEntry),
+  /** Entries the change under check adds or alters: shown, never in effect. */
+  proposed: Schema.Array(FactoryTestQuarantineEntry),
+  /** What is wrong with the list itself, such as an entry longer than 14 days. Checks fail too. */
+  problems: Schema.Array(Schema.String),
+});
+export type FactoryTestQuarantineStatus = typeof FactoryTestQuarantineStatus.Type;
+
 export const FactoryFleetListWorkersResult = Schema.Struct({
   localWorkerScript: Schema.optionalKey(Schema.String),
   canManageFleet: Schema.optionalKey(Schema.Boolean),
@@ -258,6 +285,8 @@ export const FactoryFleetListWorkersResult = Schema.Struct({
       ),
     }),
   ),
+  /** For a project's readers: its quarantined tests, when the project commits a quarantine list. */
+  testQuarantine: Schema.optionalKey(FactoryTestQuarantineStatus),
   workers: Schema.Array(WorkerDescriptor),
 });
 export type FactoryFleetListWorkersResult = typeof FactoryFleetListWorkersResult.Type;
