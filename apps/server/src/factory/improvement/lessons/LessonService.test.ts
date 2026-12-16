@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   type AttributableRunOutcome,
+  type FactoryImprovementError,
   FactoryRequestId,
   FactoryRunId,
   ProjectId,
@@ -21,11 +22,14 @@ import {
 } from "../../org/budgets/RunOutcomeLedger.ts";
 import { runOrgPolicyMigrations } from "../../org/policies/OrgPolicyMigrations.ts";
 import { makeFakeOrgRolePolicyPort } from "../../ops/fakes/FakeOpsPorts.ts";
+import { CanaryVersionOverridePort } from "../canary/CanaryVersionOverridePort.ts";
 import { OfflineEvalPort } from "../evaluation/OfflineEvalPort.ts";
 import { makeFakeFPorts } from "../fakes/FakeImprovementPorts.ts";
 import { runFailureMiningMigrations } from "../mining/FailureMiningMigrations.ts";
 import { FailureMiningPort } from "../mining/FailureMiningPort.ts";
 import { layer as failureSignatureClustererLayer } from "../mining/FailureSignatureClusterer.ts";
+import { OutcomeReportPort } from "../outcomes/OutcomeReportPort.ts";
+import { ImprovementRpc, layer as improvementRpcLayer } from "../outcomes/ImprovementRpc.ts";
 import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 import { layer as proposalServiceLayer } from "../proposals/ProposalService.ts";
 import { DataSplitPort } from "../splits/DataSplitPort.ts";
@@ -68,9 +72,24 @@ const testLayer = () => {
   const mining = failureSignatureClustererLayer.pipe(Layer.provide(sql));
   const splits = dataSplitRegistryLayer.pipe(Layer.provide(sql));
   const proposals = proposalServiceLayer.pipe(Layer.provide(Layer.mergeAll(sql, splits, mining)));
-  const offlineEval = Layer.succeed(OfflineEvalPort, makeFakeFPorts().offlineEval);
+  const fakes = makeFakeFPorts();
+  const offlineEval = Layer.succeed(OfflineEvalPort, fakes.offlineEval);
   const lessons = builderLessonsLayer.pipe(
     Layer.provide(Layer.mergeAll(sql, mining, proposals, offlineEval, orgPolicy.layer)),
+  );
+  const rpc = improvementRpcLayer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        mining,
+        splits,
+        proposals,
+        offlineEval,
+        lessons,
+        orgPolicy.layer,
+        Layer.succeed(CanaryVersionOverridePort, fakes.canaryOverride),
+        Layer.succeed(OutcomeReportPort, fakes.outcomeReport),
+      ),
+    ),
   );
   return Layer.mergeAll(
     sql,
@@ -79,6 +98,7 @@ const testLayer = () => {
     splits,
     proposals,
     lessons,
+    rpc,
   );
 };
 
@@ -238,6 +258,85 @@ describe("BuilderLessons", () => {
           note: "Reworded checks landed.",
         });
         assert.deepStrictEqual(yield* readApprovedLessons(sql, PROJECT), [LESSON]);
+      }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect(
+    "only a project owner lists or decides lessons over RPC, flagged ones included, and never their own",
+    () =>
+      Effect.gen(function* () {
+        const manifest = yield* seed;
+        const lessons = yield* BuilderLessons;
+        const rpc = yield* ImprovementRpc;
+        yield* observe("fail-1", LESSON, 6_000);
+        yield* observe("fail-2", LESSON, 6_100);
+        const { proposed } = yield* lessons.proposeReady({
+          projectId: PROJECT,
+          splitManifestId: manifest.splitManifestId,
+          createdBy: OWNER,
+        });
+        const lessonId = proposed[0]!.lessonId;
+        const session = (subject: string) => ({ subject, scopes: [] });
+
+        for (const subject of [DEVELOPER, "stranger"]) {
+          const reasonOf = <A>(effect: Effect.Effect<A, FactoryImprovementError>) =>
+            Effect.map(Effect.flip(effect), (error) => error.reason);
+          assert.deepStrictEqual(
+            yield* Effect.all([
+              reasonOf(rpc.listLessons({ projectId: PROJECT }, session(subject))),
+              reasonOf(
+                rpc.decideLesson(
+                  { projectId: PROJECT, lessonId, decision: "approve", note: "Looks right." },
+                  session(subject),
+                ),
+              ),
+              reasonOf(
+                rpc.withdrawLesson(
+                  { projectId: PROJECT, lessonId, note: "Not useful." },
+                  session(subject),
+                ),
+              ),
+            ]),
+            ["not_permitted", "not_permitted", "not_permitted"],
+          );
+        }
+        assert.strictEqual(
+          (yield* Effect.flip(lessons.list({ projectId: PROJECT, ownerId: DEVELOPER }))).reason,
+          "not_permitted",
+        );
+        const selfApproval = yield* Effect.flip(
+          rpc.decideLesson(
+            { projectId: PROJECT, lessonId, decision: "approve", note: "Mine." },
+            session(OWNER),
+          ),
+        );
+        assert.strictEqual(selfApproval.reason, "not_permitted");
+        assert.match(selfApproval.message, /cannot approve it/);
+
+        yield* TestClock.setTime(10_000);
+        const { lesson } = yield* rpc.decideLesson(
+          { projectId: PROJECT, lessonId, decision: "approve", note: "Seen twice." },
+          session(SECOND_OWNER),
+        );
+        assert.strictEqual(lesson.status, "approved");
+        assert.strictEqual(lesson.decidedBy, SECOND_OWNER);
+
+        const ledger = yield* RunOutcomeLedger;
+        yield* ledger.recordRunOutcome(outcome("later-1", 20_000));
+        yield* ledger.recordRunOutcome(outcome("later-2", 21_000));
+        yield* lessons.flagRegressions(PROJECT);
+        const listed = yield* rpc.listLessons({ projectId: PROJECT }, session(OWNER));
+        assert.deepStrictEqual(
+          listed.lessons.map((item) => [item.lessonId, item.status]),
+          [[lessonId, "flagged"]],
+        );
+        assert.match(listed.lessons[0]?.flaggedReason ?? "", /came back in 2 independent runs/);
+
+        const withdrawn = yield* rpc.withdrawLesson(
+          { projectId: PROJECT, lessonId, note: "Did not help." },
+          session(OWNER),
+        );
+        assert.strictEqual(withdrawn.lesson.status, "withdrawn");
       }).pipe(Effect.provide(testLayer())),
   );
 });

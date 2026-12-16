@@ -99,6 +99,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [FACTORY_IMPROVEMENT_WS_METHODS.recordOwnerDecision]: AuthOrchestrationOperateScope,
   [FACTORY_IMPROVEMENT_WS_METHODS.startCanary]: AuthOrchestrationOperateScope,
   [FACTORY_IMPROVEMENT_WS_METHODS.rollbackCanary]: AuthOrchestrationOperateScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.decideLesson]: AuthOrchestrationOperateScope,
+  [FACTORY_IMPROVEMENT_WS_METHODS.withdrawLesson]: AuthOrchestrationOperateScope,
   [FACTORY_LIVE_VIEWING_WS_METHODS.setProjectEnabled]: AuthOrchestrationOperateScope,
   [FACTORY_LIVE_VIEWING_WS_METHODS.grantRunViewer]: AuthOrchestrationOperateScope,
   [FACTORY_LIVE_VIEWING_WS_METHODS.issueViewerGrant]: AuthOrchestrationOperateScope,
