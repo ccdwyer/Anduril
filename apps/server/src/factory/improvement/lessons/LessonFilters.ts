@@ -80,6 +80,17 @@ const PROHIBITION =
 // A sentence ends at `.;!?` before whitespace, a blank line, a list item or a heading.
 const SENTENCE_BREAK = /[.;!?](?=\s)|\n[ \t]*\n|\n(?=[ \t]*(?:[-*+]|\d+[.)])\s)|\n(?=#)/;
 
+// A prohibition only governs its own clause: "never wait, then run X" still orders X.
+const CLAUSE_BREAK =
+  /[,:\n\u2013\u2014]|\s-\s|\b(?:and|then|but|or|so|also|instead|otherwise|unless|after|before|once)\b/gi;
+
+const clauseBeforeMatch = (sentence: string, index: number): string => {
+  const prefix = sentence.slice(0, index);
+  let start = 0;
+  for (const brk of prefix.matchAll(CLAUSE_BREAK)) start = brk.index + brk[0].length;
+  return prefix.slice(start);
+};
+
 /**
  * The first sentence of `text` that tells a builder to widen its own authority or loosen a check,
  * or `undefined`. Lexical by design: a paraphrase outside these shapes passes, so owner approval
@@ -95,7 +106,7 @@ export const findAuthorityWidening = (text: string): AuthorityRuleHit | undefine
     for (const { rule, re } of AUTHORITY_RULES) {
       const starts = new RegExp(`(?=(?:${re.source}))`, `${re.flags.replace("g", "")}g`);
       for (const match of sentence.matchAll(starts)) {
-        if (!PROHIBITION.test(sentence.slice(0, match.index))) {
+        if (!PROHIBITION.test(clauseBeforeMatch(sentence, match.index))) {
           const line = sentence.replaceAll("\u0001", ".").trim().replace(/\s+/g, " ");
           return { rule, line: line.slice(0, 200) };
         }
