@@ -19,6 +19,7 @@ import {
   FactoryRequestId,
   FactoryRunId,
   LeaseRecord,
+  ProjectId,
   WorkerId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -52,6 +53,11 @@ import { rerunCandidateVerification } from "./CandidateRerun.ts";
 import { trackCandidateVerdicts, verifyNextCandidate } from "./CandidateVerification.ts";
 import { runIntakeMigrations } from "../intake/core/IntakeMigrations.ts";
 import { runBugfixProofMigrations } from "./BugfixProofMigrations.ts";
+import { FailureMiningPort } from "../improvement/mining/FailureMiningPort.ts";
+import { runFailureMiningMigrations } from "../improvement/mining/FailureMiningMigrations.ts";
+import { layer as failureClustererLayer } from "../improvement/mining/FailureSignatureClusterer.ts";
+import { runOrgPolicyMigrations } from "../org/policies/OrgPolicyMigrations.ts";
+import { recordTerminalRunOutcome } from "../org/budgets/RunOutcomeRecorder.ts";
 import {
   type BugfixScenario,
   FIXTURE_TESTS,
@@ -1410,4 +1416,80 @@ it.effect("an owner waiver on a touched mobile app is never a route to verified"
     );
     assert.strictEqual(result, "blocked");
   }).pipe(Effect.provide(inMemoryLedger)),
+);
+
+it.effect(
+  "a failing check on an ended run records its outcome and shows up as a failure cluster",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runInterpreterMigrations();
+      yield* runOrgPolicyMigrations();
+      yield* runFailureMiningMigrations();
+      yield* setupVerifiableCandidate;
+      // The builder's run ended when it committed the candidate; the verifier judges it afterwards.
+      yield* sql`INSERT INTO factory_interpreter_runs (run_id, project_id, workflow_id, version,
+        canonical_sha256, template_pins_json, node_ids_json, definition_snapshot_json, input_json,
+        idempotency_key, status, current_node_id, completed_node_ids_json, execution_context_json,
+        pinned_at_ms, started_at_ms, updated_at_ms)
+      VALUES ('run', 'project', 'workflow', 1, ${"e".repeat(64)}, '{}', '[]', '{}', '{}', 'key',
+        'completed', NULL, '[]', '{"requestId":"request","outputs":{}}', 0, 100, 900)`;
+      yield* sql`INSERT INTO factory_dispatch_outbox (dispatch_id, correlation_id, node_id, step_id,
+        attempt_id, provider_family, model, status, cost_usd, created_at_ms, updated_at_ms)
+      VALUES ('turn', 'correlation', 'build', 'build', 'run:build', 'codex', 'gpt-6', 'completed',
+        0.4, 1, 1)`;
+      assert.strictEqual(yield* recordTerminalRunOutcome(sql, "run"), "deferred");
+
+      const observed = "Checkout button is hidden behind the cookie banner";
+      const pass = passEvaluation("fail-1");
+      const accounting = { total: 1, executed: 1, passed: 0, failed: 1, blocked: 0, excepted: 0 };
+      const failing = {
+        ...pass,
+        verdicts: [{ ...pass.verdicts[0]!, verdict: "fail" as const, observedSummary: observed }],
+        accounting,
+        acceptance: {
+          ...pass.acceptance,
+          accepted: false,
+          accounting,
+          blockingReasons: ["Criterion checkout failed."],
+        },
+      };
+      const result = yield* verifyWith(() =>
+        sql`
+        INSERT INTO factory_evidence_verdicts (
+          verdict_id, criterion_id, request_id, run_id, attempt_id, intent_revision,
+          plugin_name, plugin_version, verdict, executed, expected_summary, observed_summary,
+          artifact_ids_json, recorded_at_ms, generation, head_revision, build_id
+        ) VALUES (
+          'fail-1', 'checkout', 'request', 'run', 'attempt', 1, 'web', '1', 'fail', 1,
+          'visible', ${observed}, '["screenshot"]', 1000, 1, 'head', 'build'
+        )
+      `.pipe(Effect.orDie, Effect.as({ ...evidenceFrom(pass), evaluation: failing })),
+      );
+      assert.strictEqual(result, "failed");
+
+      const [outcome] = yield* sql<{
+        readonly verdict_fail: number;
+        readonly harness_family: string;
+        readonly total_duration_ms: number;
+        readonly failure_signatures_json: string;
+      }>`SELECT verdict_fail, harness_family, total_duration_ms, failure_signatures_json
+      FROM factory_run_outcomes WHERE run_id = 'run'`;
+      assert.deepStrictEqual(outcome, {
+        verdict_fail: 1,
+        harness_family: "openai_codex",
+        total_duration_ms: 800,
+        failure_signatures_json: '["runtime.failure.checkout_button_is_hidden_behind_the"]',
+      });
+
+      const mining = yield* FailureMiningPort.pipe(Effect.provide(failureClustererLayer));
+      const clusters = yield* mining.clusterFailures(ProjectId.make("project"));
+      assert.deepStrictEqual(
+        clusters.map((cluster) => ({
+          signature: cluster.signature,
+          runs: [...cluster.sourceRunIds],
+        })),
+        [{ signature: "runtime.failure.checkout_button_is_hidden_behind_the", runs: [ids.runId] }],
+      );
+    }).pipe(Effect.provide(inMemoryLedger)),
 );
