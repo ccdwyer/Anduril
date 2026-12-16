@@ -2,7 +2,9 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   FactoryIntakeError,
   type EnvironmentId,
+  type FactoryBugTicketReason,
   type FactoryWorkItem,
+  type FactoryWorkItemKind,
   type FactoryWorkItemOperation,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -12,13 +14,33 @@ import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
 
-import { Button } from "../../components/ui/button";
+import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { setIntakeWorkItemKind } from "./intakeRpc";
 
 const isFactoryIntakeError = Schema.is(FactoryIntakeError);
+const AUTOMATIC = "automatic";
 
-/** Owners mark a work item as a bug, so its fix must prove itself, or clear the marker. */
-export function MarkBug({
+/** Whether the build needs the bug-fix proof, and why. */
+export function bugTicketLabel(
+  reason: FactoryBugTicketReason | null,
+  gt: ReturnType<typeof useGT>,
+) {
+  switch (reason) {
+    case "marked":
+      return gt`Bug (marked by an owner)`;
+    case "github_label":
+      return gt`Bug (GitHub label)`;
+    case "error_tracker":
+      return gt`Bug (error tracker)`;
+    case "not_bug":
+      return gt`Not a bug (owner's choice)`;
+    case null:
+      return gt`Not a bug`;
+  }
+}
+
+/** Owners choose whether a ticket is a bug, or leave it to the GitHub label and error-tracker rules. */
+export function BugKindChoice({
   environmentId,
   item,
   operation,
@@ -34,7 +56,6 @@ export function MarkBug({
   const [pending, setPending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   if (!operation?.kindEditable) return null;
-  const bug = item.kind === "bug";
   function refusal(result: AsyncResult.AsyncResult<unknown, unknown> | undefined) {
     const error =
       result && AsyncResult.isFailure(result)
@@ -44,42 +65,50 @@ export function MarkBug({
       return gt`Could not change the ticket. Refresh and try again.`;
     switch (error.reason) {
       case "not_permitted":
-        return gt`Only a project owner can mark a ticket as a bug.`;
+        return gt`Only a project owner can choose whether a ticket is a bug.`;
       case "not_found":
         return gt`This build no longer exists.`;
       default:
         return gt`Could not change the ticket. Refresh and try again.`;
     }
   }
-  async function toggle() {
+  async function choose(kind: FactoryWorkItemKind | null) {
+    if (kind === (item.kind ?? null)) return;
     setPending(true);
     setRefused(null);
     const result = await setIntakeWorkItemKind(registry, environmentId, {
       projectId: item.projectId,
       workItemId: item.workItemId,
-      kind: bug ? null : "bug",
+      kind,
     }).catch(() => undefined);
     setPending(false);
     if (!result || !AsyncResult.isSuccess(result)) setRefused(refusal(result));
     refresh();
   }
   return (
-    <>
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
+    <div className="flex w-full flex-wrap items-center gap-2 text-xs">
+      <ToggleGroup
+        aria-label={gt`Bug-fix proof`}
         disabled={pending}
-        aria-pressed={bug}
-        onClick={() => void toggle()}
+        value={[item.kind ?? AUTOMATIC]}
+        onValueChange={(next) => {
+          const value = next[0];
+          if (value === AUTOMATIC) void choose(null);
+          else if (value === "bug" || value === "not_bug") void choose(value);
+        }}
       >
-        {bug ? gt`Not a bug` : gt`Mark as bug`}
-      </Button>
+        <Toggle value={AUTOMATIC}>{gt`Automatic`}</Toggle>
+        <Toggle value="bug">{gt`Bug`}</Toggle>
+        <Toggle value="not_bug">{gt`Not a bug`}</Toggle>
+      </ToggleGroup>
+      {operation.bugTicket !== undefined && (
+        <span role="status">{bugTicketLabel(operation.bugTicket, gt)}</span>
+      )}
       {refused && (
-        <p className="w-full text-xs" role="alert">
+        <p className="w-full" role="alert">
           {refused}
         </p>
       )}
-    </>
+    </div>
   );
 }

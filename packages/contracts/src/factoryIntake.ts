@@ -66,6 +66,21 @@ export const ExternalPayloadRef = Schema.Struct({
 });
 export type ExternalPayloadRef = typeof ExternalPayloadRef.Type;
 
+export const FactoryWorkItemKind = Schema.Literals(["bug", "not_bug"]);
+export type FactoryWorkItemKind = typeof FactoryWorkItemKind.Type;
+
+/**
+ * Why a ticket's fix must prove itself: an owner marked it, its GitHub issue carried the bug label,
+ * or an error tracker opened it. `not_bug` is an owner's override of those.
+ */
+export const FactoryBugTicketReason = Schema.Literals([
+  "marked",
+  "github_label",
+  "error_tracker",
+  "not_bug",
+]);
+export type FactoryBugTicketReason = typeof FactoryBugTicketReason.Type;
+
 /** Unified work-item contract for PM manual push, Bugsnag, Sentry, and external SDK plugins. */
 export const FactoryWorkItem = Schema.Struct({
   workItemId: WorkItemId,
@@ -85,8 +100,8 @@ export const FactoryWorkItem = Schema.Struct({
   workflowRunId: Schema.NullOr(FactoryRunId),
   requestId: Schema.NullOr(FactoryRequestId),
   pmActorId: Schema.optionalKey(SteeringAuthorId),
-  /** A person marked this as a bug, so its fix must prove itself on the base and head commits. */
-  kind: Schema.optionalKey(Schema.Literal("bug")),
+  /** An owner's choice: `bug` forces the bug-fix proof, `not_bug` turns it off. Absent is automatic. */
+  kind: Schema.optionalKey(FactoryWorkItemKind),
   createdAtMs: NonNegativeInt,
   updatedAtMs: NonNegativeInt,
 });
@@ -154,8 +169,10 @@ export const FactoryWorkItemOperation = Schema.Struct({
   /** A queued build held by its request's deferral; `untilMs` null waits for someone to resume. */
   deferral: Schema.optionalKey(Schema.Struct({ untilMs: Schema.NullOr(NonNegativeInt) })),
   attempts: NonNegativeInt,
-  /** For owners: they may mark this work item as a bug, or clear the marker. */
+  /** For owners: they may choose whether this work item is a bug. */
   kindEditable: Schema.optionalKey(Schema.Literal(true)),
+  /** Whether the build needs the bug-fix proof and why; null when it does not. */
+  bugTicket: Schema.optionalKey(Schema.NullOr(FactoryBugTicketReason)),
   /** Why the latest start failed. Sent to project owners only. */
   startError: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /**
@@ -300,17 +317,17 @@ export const FactoryIntakeRestartWorkItemResult = Schema.Struct({
 });
 export type FactoryIntakeRestartWorkItemResult = typeof FactoryIntakeRestartWorkItemResult.Type;
 
-/** An owner marks a work item as a bug (`"bug"`) or clears the marker (`null`). */
+/** An owner marks a work item as a bug, as not a bug, or (`null`) leaves it to the automatic rules. */
 export const FactoryIntakeSetWorkItemKindInput = Schema.Struct({
   projectId: ProjectId,
   workItemId: WorkItemId,
-  kind: Schema.NullOr(Schema.Literal("bug")),
+  kind: Schema.NullOr(FactoryWorkItemKind),
 });
 export type FactoryIntakeSetWorkItemKindInput = typeof FactoryIntakeSetWorkItemKindInput.Type;
 
 export const FactoryIntakeSetWorkItemKindResult = Schema.Struct({
   workItemId: WorkItemId,
-  kind: Schema.NullOr(Schema.Literal("bug")),
+  kind: Schema.NullOr(FactoryWorkItemKind),
 });
 export type FactoryIntakeSetWorkItemKindResult = typeof FactoryIntakeSetWorkItemKindResult.Type;
 

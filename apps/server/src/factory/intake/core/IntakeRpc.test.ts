@@ -1986,7 +1986,7 @@ describe("C2-3 IntakeRpc", () => {
     },
   );
 
-  it.effect("marks a work item as a bug and back, only for an owner, and audits it", () => {
+  it.effect("lets only an owner choose bug, not a bug or automatic, and audits each choice", () => {
     const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
     const pluginHostLayer = Layer.succeed(PluginHostPort, PluginHostPort.of(makeFakePluginHost()));
     const roles = makeFakeProjectRoleStore();
@@ -2041,7 +2041,11 @@ describe("C2-3 IntakeRpc", () => {
         VALUES ('outbox-kind','wi-kind',${PROJECT_ALPHA},'key-kind','factory.intake.triage',1,'{}',
           'pending',0,NULL,NULL,1,1)`;
       const rpc = yield* IntakeRpc;
-      const setKind = (kind: "bug" | null, session: C2RpcSession = owner, id = "wi-kind") =>
+      const setKind = (
+        kind: "bug" | "not_bug" | null,
+        session: C2RpcSession = owner,
+        id = "wi-kind",
+      ) =>
         rpc
           .setWorkItemKind(
             { projectId: PROJECT_ALPHA, workItemId: WorkItemId.make(id), kind },
@@ -2055,15 +2059,17 @@ describe("C2-3 IntakeRpc", () => {
           Effect.map((result) => ({
             kind: result.workItems[0]?.kind ?? null,
             editable: result.operations?.[0]?.kindEditable ?? null,
+            bugTicket: result.operations?.[0]?.bugTicket,
           })),
         );
       const audits = () =>
         sql<{ actor_id: string; entity_id: string; summary: string }>`
           SELECT actor_id, entity_id, summary FROM factory_audit_log ORDER BY seq`;
 
-      assert.deepStrictEqual(yield* board(owner), { kind: null, editable: true });
-      assert.deepStrictEqual(yield* board(pm), { kind: null, editable: null });
-      assert.strictEqual(refusal(yield* setKind("bug", pm)), "not_permitted");
+      assert.deepStrictEqual(yield* board(owner), { kind: null, editable: true, bugTicket: null });
+      assert.deepStrictEqual(yield* board(pm), { kind: null, editable: null, bugTicket: null });
+      for (const kind of ["bug", "not_bug", null] as const)
+        assert.strictEqual(refusal(yield* setKind(kind, pm)), "not_permitted");
       assert.strictEqual(refusal(yield* setKind("bug", MCP_SESSION)), "not_permitted");
       assert.strictEqual(refusal(yield* setKind("bug", owner, "wi-missing")), "not_found");
       assert.lengthOf(yield* audits(), 0);
@@ -2071,14 +2077,23 @@ describe("C2-3 IntakeRpc", () => {
       assert.strictEqual(refusal(yield* setKind("bug")), "succeeded");
       // Marking it again changes nothing and is not audited twice.
       assert.strictEqual(refusal(yield* setKind("bug")), "succeeded");
-      assert.deepStrictEqual(yield* board(pm), { kind: "bug", editable: null });
+      assert.deepStrictEqual(yield* board(pm), {
+        kind: "bug",
+        editable: null,
+        bugTicket: "marked",
+      });
       const [stored] = yield* sql<{ ticket_kind: string | null }>`
         SELECT ticket_kind FROM factory_work_items WHERE work_item_id='wi-kind'`;
       assert.strictEqual(stored?.ticket_kind, "bug");
 
-      assert.strictEqual(refusal(yield* setKind(null, pm)), "not_permitted");
+      assert.strictEqual(refusal(yield* setKind("not_bug")), "succeeded");
+      assert.deepStrictEqual(yield* board(pm), {
+        kind: "not_bug",
+        editable: null,
+        bugTicket: "not_bug",
+      });
       assert.strictEqual(refusal(yield* setKind(null)), "succeeded");
-      assert.deepStrictEqual(yield* board(owner), { kind: null, editable: true });
+      assert.deepStrictEqual(yield* board(owner), { kind: null, editable: true, bugTicket: null });
       assert.deepStrictEqual(yield* audits(), [
         {
           actor_id: "owner-actor",
@@ -2088,7 +2103,12 @@ describe("C2-3 IntakeRpc", () => {
         {
           actor_id: "owner-actor",
           entity_id: "wi-kind",
-          summary: "Cleared the bug marker on work item wi-kind.",
+          summary: "Marked work item wi-kind as not a bug.",
+        },
+        {
+          actor_id: "owner-actor",
+          entity_id: "wi-kind",
+          summary: "Left work item wi-kind to the automatic bug rules.",
         },
       ]);
     }).pipe(

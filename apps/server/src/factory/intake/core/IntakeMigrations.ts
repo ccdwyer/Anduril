@@ -223,6 +223,16 @@ const INTAKE_MIGRATIONS = {
     yield* sql`ALTER TABLE factory_work_items
       ADD COLUMN ticket_kind TEXT CHECK (ticket_kind IS NULL OR ticket_kind = 'bug')`;
   }),
+  // An owner may also say a ticket is not a bug. SQLite cannot widen a CHECK in place, so the
+  // column is copied into a new one that keeps every existing 'bug' marker.
+  "11_WorkItemKindOverride": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE factory_work_items ADD COLUMN ticket_kind_next TEXT
+      CHECK (ticket_kind_next IS NULL OR ticket_kind_next IN ('bug', 'not_bug'))`;
+    yield* sql`UPDATE factory_work_items SET ticket_kind_next = ticket_kind`;
+    yield* sql`ALTER TABLE factory_work_items DROP COLUMN ticket_kind`;
+    yield* sql`ALTER TABLE factory_work_items RENAME COLUMN ticket_kind_next TO ticket_kind`;
+  }),
 };
 
 const loader = Migrator.fromRecord(INTAKE_MIGRATIONS);

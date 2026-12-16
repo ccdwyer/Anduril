@@ -39,7 +39,7 @@ import {
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { useEnvironmentQuery } from "../../state/query";
 import { Discussion } from "../collaboration/RequestCollaboration";
-import { MarkBug } from "../intake/MarkBug";
+import { BugKindChoice, bugTicketLabel } from "../intake/BugKindChoice";
 import { RestartBuild } from "../intake/RestartBuild";
 import { VerifyHeadAction } from "../execution/VerifyHeadAction";
 import { fetchFactoryHttp } from "../factoryHttp";
@@ -482,7 +482,7 @@ function TicketPanel({
     [gt`Requested by`, name(op?.requester)],
     [gt`Assigned to`, name(op?.assignee)],
     [gt`Workflow`, op?.workflow],
-    [gt`Ticket type`, item.kind === "bug" ? gt`Bug` : null],
+    [gt`Ticket type`, op?.bugTicket ? bugTicketLabel(op.bugTicket, gt) : null],
     [gt`Dispatch run`, item.workflowRunId ?? budgetStarterId(ticket)],
     [gt`Run`, op?.runId],
     [gt`Step`, op?.currentNode],
@@ -624,7 +624,12 @@ function TicketPanel({
               />
             )}
           <RestartBuild environmentId={environmentId} operation={op} refresh={refresh} size="sm" />
-          <MarkBug environmentId={environmentId} item={item} operation={op} refresh={refresh} />
+          <BugKindChoice
+            environmentId={environmentId}
+            item={item}
+            operation={op}
+            refresh={refresh}
+          />
           {request && op?.runId ? (
             <Button
               type="button"
