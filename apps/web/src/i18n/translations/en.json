@@ -14097,6 +14097,7 @@
   "b1db077cc27e4b9b": "Run completed",
   "59fbf36040f48dec": "Step entered",
   "c892faccab6141ec": "Budget cap reached",
+  "93da8d85caa86e26": "Turn hit its runaway limit",
   "5fd3e9d8430ef53c": "Queued",
   "f0dbf2f3f1b238a1": "Waiting for dispatch. Saving rules cancels queued events.",
   "d3c941f564b40df8": "Access check unavailable. Factory will recheck the rule owner’s permissions in one minute.",

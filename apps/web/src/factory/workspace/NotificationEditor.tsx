@@ -63,6 +63,7 @@ function ProjectRules({ projectId, data, binding, canEdit, onSave }: Props) {
     ...triggers,
     budget_breached: gt`Budget cap reached`,
     verify_blocked: gt`Verification blocked`,
+    turn_runaway: gt`Turn hit its runaway limit`,
   };
   const outcomes = new Map([
     ["pending", [gt`Queued`, gt`Waiting for dispatch. Saving rules cancels queued events.`]],

@@ -21,6 +21,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
+import type { OperatorAlertKind } from "./OperatorAlerts.ts";
 import { readControlMode } from "../steering/FactoryDrainControl.ts";
 
 export const notificationManifest: PluginManifest = {
@@ -249,9 +250,10 @@ interface Delivery {
   attempted_ms: number | null;
 }
 
-const alertTitle: Record<string, string> = {
+const alertTitle: Record<OperatorAlertKind, string> = {
   budget_breached: "Budget cap reached",
   verify_blocked: "Verification blocked",
+  turn_runaway: "Turn hit its runaway limit",
 };
 
 // The server knows no public origin, so the link is a path on the operator's own Anduril host.
@@ -409,7 +411,7 @@ export const dispatchNext = Effect.fn("WorkflowNotifications.dispatchNext")(func
       ? {
           text: (alert
             ? [
-                `Factory · ${alertTitle[alert.kind] ?? alert.kind}${alert.repeated ? " (repeated)" : ""}`,
+                `Factory · ${alertTitle[alert.kind as OperatorAlertKind] ?? alert.kind}${alert.repeated ? " (repeated)" : ""}`,
                 event.project_id,
                 alert.kind === "verify_blocked" ? `candidate ${alert.subject}` : alert.subject,
                 alert.reason,
