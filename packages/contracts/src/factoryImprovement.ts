@@ -462,7 +462,7 @@ export class FactoryImprovementError extends Schema.TaggedError<FactoryImproveme
   },
 ) {}
 
-/** A builder lesson's lifecycle. Only `approved` lessons reach builder prompts. */
+/** A builder lesson's lifecycle. `approved` and `flagged` lessons reach builder prompts. */
 export const BuilderLessonStatus = Schema.Literals([
   "proposed",
   "approved",
@@ -471,6 +471,16 @@ export const BuilderLessonStatus = Schema.Literals([
   "withdrawn",
 ]);
 export type BuilderLessonStatus = typeof BuilderLessonStatus.Type;
+
+/** A failing run and the run that passed after the correction, behind one lesson. */
+export const BuilderLessonEvidence = Schema.Struct({
+  sourceKind: Schema.String,
+  failingRunId: Schema.String,
+  passingRunId: Schema.String,
+  /** Absent on lessons proposed before evidence recorded its request. */
+  requestId: Schema.optionalKey(Schema.String),
+});
+export type BuilderLessonEvidence = typeof BuilderLessonEvidence.Type;
 
 export const BuilderLessonView = Schema.Struct({
   lessonId: Schema.String,
@@ -484,8 +494,10 @@ export const BuilderLessonView = Schema.Struct({
   decidedBy: Schema.NullOr(Schema.String),
   decidedAtMs: Schema.NullOr(NonNegativeInt),
   decisionNote: Schema.NullOr(Schema.String),
-  /** Why the regression check stopped delivering an approved lesson. */
+  /** Why the regression check flagged an approved lesson, which still reaches builders. */
   flaggedReason: Schema.NullOr(Schema.String),
+  /** Optional so a newer client still reads lessons from an older server. */
+  evidence: Schema.optionalKey(Schema.Array(BuilderLessonEvidence)),
 });
 export type BuilderLessonView = typeof BuilderLessonView.Type;
 

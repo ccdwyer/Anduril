@@ -1,7 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, FactoryRequestId, ProjectId } from "@t3tools/contracts";
 
-export type FactorySection = "board" | "designer" | "run" | "connections" | "team";
+export type FactorySection = "board" | "designer" | "run" | "connections" | "team" | "lessons";
 export interface FactoryLocation {
   readonly factoryProject?: string | undefined;
   readonly section?: FactorySection | undefined;
@@ -33,6 +33,7 @@ export function readFactoryLocation(raw: Record<string, unknown>): FactoryLocati
       section === "designer" ||
       section === "connections" ||
       section === "team" ||
+      section === "lessons" ||
       (section === "run" && validId(raw.request))
         ? section
         : "board",

@@ -2244,6 +2244,39 @@ it("denies direct designer links for project PMs", async () => {
   expect(screen.getByRole("link", { name: "Designer" }).query()).toBeNull();
 });
 
+it.each(["en", "de"] as const)(
+  "shows builder lessons to project owners only (%s)",
+  async (locale) => {
+    const lessons = () => (
+      <SidebarProvider>
+        <FactoryWorkspace env="env" project="alpha" location={{ section: "lessons" }} />
+      </SidebarProvider>
+    );
+    const tab = locale === "de" ? "Lektionen" : "Lessons";
+    setup();
+    await using screen = await render(lessons(), { locale });
+    await expect.element(screen.getByTestId("lessons-panel")).toBeVisible();
+    expect(screen.getByRole("link", { name: tab }).element().getAttribute("href")).toContain(
+      "section=lessons",
+    );
+    for (const role of ["pm", "operator", "developer"]) {
+      state.role = role;
+      await screen.rerender(lessons());
+      await expect
+        .element(
+          screen.getByText(
+            locale === "de"
+              ? "Nur Projektinhaber prüfen Builder-Lektionen."
+              : "Only project owners review builder lessons.",
+          ),
+        )
+        .toBeVisible();
+      expect(screen.getByRole("link", { name: tab }).query()).toBeNull();
+      expect(screen.getByTestId("lessons-panel").query()).toBeNull();
+    }
+  },
+);
+
 it("drops foreign chat links and blocks archived projects even for an owner", async () => {
   setup();
   state.rootProject = "other-project";

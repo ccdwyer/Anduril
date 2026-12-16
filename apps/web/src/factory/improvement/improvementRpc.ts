@@ -8,10 +8,12 @@ import {
   FACTORY_IMPROVEMENT_WS_METHODS,
   type FactoryImprovementCreateDataSplitInput,
   type FactoryImprovementCreateProposalInput,
+  type FactoryImprovementDecideLessonInput,
   type FactoryImprovementRecordOwnerDecisionInput,
   type FactoryImprovementRollbackCanaryInput,
   type FactoryImprovementRunOfflineEvalInput,
   type FactoryImprovementStartCanaryInput,
+  type FactoryImprovementWithdrawLessonInput,
 } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
 
@@ -19,7 +21,7 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 
 const improvementLabel = (name: string) => `environment-data:factory:improvement-${name}`;
 
-/** Typed WS RPC queries and commands for all 9 `FACTORY_IMPROVEMENT_WS_METHODS`. */
+/** Typed WS RPC queries and commands for every `FACTORY_IMPROVEMENT_WS_METHODS` entry. */
 export const factoryImprovementEnvironment = {
   listFailureClusters: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: improvementLabel("list-failure-clusters"),
@@ -56,6 +58,18 @@ export const factoryImprovementEnvironment = {
   rollbackCanary: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: improvementLabel("rollback-canary"),
     tag: FACTORY_IMPROVEMENT_WS_METHODS.rollbackCanary,
+  }),
+  listLessons: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: improvementLabel("list-lessons"),
+    tag: FACTORY_IMPROVEMENT_WS_METHODS.listLessons,
+  }),
+  decideLesson: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: improvementLabel("decide-lesson"),
+    tag: FACTORY_IMPROVEMENT_WS_METHODS.decideLesson,
+  }),
+  withdrawLesson: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: improvementLabel("withdraw-lesson"),
+    tag: FACTORY_IMPROVEMENT_WS_METHODS.withdrawLesson,
   }),
 };
 
@@ -135,4 +149,28 @@ export const rollbackImprovementCanary = (
     factoryImprovementEnvironment.rollbackCanary,
     { environmentId, input },
     { reportFailure: false, ...(signal === undefined ? {} : { signal }) },
+  );
+
+export const decideBuilderLesson = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryImprovementDecideLessonInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryImprovementEnvironment.decideLesson,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+
+export const withdrawBuilderLesson = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryImprovementWithdrawLessonInput,
+) =>
+  runAtomCommand(
+    registry,
+    factoryImprovementEnvironment.withdrawLesson,
+    { environmentId, input },
+    { reportFailure: false },
   );

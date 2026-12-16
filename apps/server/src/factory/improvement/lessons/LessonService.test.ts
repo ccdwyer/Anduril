@@ -335,6 +335,14 @@ describe("BuilderLessons", () => {
           [[lessonId, "flagged"]],
         );
         assert.match(listed.lessons[0]?.flaggedReason ?? "", /came back in 2 independent runs/);
+        // The Board links each run behind a lesson through its request.
+        assert.deepStrictEqual(
+          listed.lessons[0]?.evidence?.map((item) => [item.requestId, item.failingRunId]),
+          [
+            ["req-fail-1", "run-fail-1"],
+            ["req-fail-2", "run-fail-2"],
+          ],
+        );
 
         const withdrawn = yield* rpc.withdrawLesson(
           { projectId: PROJECT, lessonId, note: "Did not help." },

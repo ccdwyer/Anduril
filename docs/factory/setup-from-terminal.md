@@ -175,7 +175,9 @@ anduril factory grant-setup --revoke
 
 ## Review builder lessons
 
-Factory proposes lessons for its builders from failures that a later run fixed. There are two kinds. One is a verifier check that failed on one head and passed on a later head of the same request. The other is a pull request that reviewers asked to change and then accepted. A lesson is proposed once the same failure was fixed in two separate requests. It reaches builders only after a project owner approves it:
+Factory proposes lessons for its builders from failures that a later run fixed. There are two kinds. One is a verifier check that failed on one head and passed on a later head of the same request. The other is a pull request that reviewers asked to change and then accepted. A lesson is proposed once the same failure was fixed in two separate requests. It reaches builders only after a project owner approves it.
+
+The Board is the preferred place to decide. Project owners see a **Lessons** tab in the Factory workspace with every lesson, its evidence runs and its history. There the server takes the owner from your Board session instead of a typed `--owner`, so one owner cannot decide as another and nobody can approve a lesson they proposed. The CLI below is still available:
 
 ```sh
 anduril factory lessons list --owner <your-actor-id>

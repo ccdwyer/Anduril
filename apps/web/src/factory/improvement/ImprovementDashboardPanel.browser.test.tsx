@@ -376,8 +376,8 @@ describe("ImprovementDashboardPanel (F-4..F-10)", () => {
       .toHaveAttribute("data-verdict", "inconclusive");
     await expect.element(screenSparse.getByTestId("improvement-approve-button")).toBeDisabled();
 
-    // Verify typed browser RPC client exposes all 9 Milestone F improvement endpoints and command helpers.
-    expect(Object.keys(factoryImprovementEnvironment)).toHaveLength(9);
+    // Verify typed browser RPC client exposes all 12 Milestone F improvement endpoints and command helpers.
+    expect(Object.keys(factoryImprovementEnvironment)).toHaveLength(12);
     expect(typeof createImprovementDataSplit).toBe("function");
     expect(typeof createImprovementProposal).toBe("function");
     expect(typeof runImprovementOfflineEval).toBe("function");

@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  BuilderLessonEvidence,
   FactoryImprovementError,
   FactoryRunId,
   type ProjectId,
@@ -48,6 +49,7 @@ export interface StoredLesson {
   readonly decidedAtMs: number | null;
   readonly decisionNote: string | null;
   readonly flaggedReason: string | null;
+  readonly evidence?: ReadonlyArray<BuilderLessonEvidence>;
 }
 
 export interface LessonReportGroup extends LessonGroup {
@@ -143,6 +145,9 @@ interface BuilderLessonsOptions extends OwnerReviewGateOptions {
 
 const isImprovementError = Schema.is(FactoryImprovementError);
 const encodeEvidenceJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeEvidenceJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(BuilderLessonEvidence)),
+);
 const mapStoreError =
   (operation: string, projectId?: ProjectId) =>
   (cause: unknown): FactoryImprovementError =>
@@ -184,6 +189,7 @@ interface LessonRow {
   readonly decided_at_ms: number | null;
   readonly decision_note: string | null;
   readonly flagged_reason: string | null;
+  readonly evidence_json: string;
 }
 
 interface VerifierFixRow {
@@ -212,6 +218,7 @@ const rowToLesson = (row: LessonRow): StoredLesson => ({
   decidedAtMs: row.decided_at_ms,
   decisionNote: row.decision_note,
   flaggedReason: row.flagged_reason,
+  evidence: Option.getOrElse(decodeEvidenceJson(row.evidence_json), () => []),
 });
 
 const rowToObservation = (row: ObservationRow): LessonObservation => ({
@@ -414,7 +421,8 @@ const loadObservations = Effect.fn("Lessons.loadObservations")(function* (
 const loadLessons = (sql: SqlClient.SqlClient, projectId: ProjectId) =>
   sql<LessonRow>`
     SELECT lesson_id, project_id, signature, text, status, proposal_id, created_by,
-           created_at_ms, decided_by, decided_at_ms, decision_note, flagged_reason
+           created_at_ms, decided_by, decided_at_ms, decision_note, flagged_reason,
+           evidence_json
     FROM factory_lessons WHERE project_id = ${projectId}
     ORDER BY created_at_ms ASC, lesson_id ASC
   `.pipe(Effect.map((rows) => rows.map(rowToLesson)));
@@ -518,7 +526,8 @@ const make = Effect.fn("BuilderLessons.make")(function* (options: BuilderLessons
   ) {
     const [row] = yield* sql<LessonRow>`
       SELECT lesson_id, project_id, signature, text, status, proposal_id, created_by,
-             created_at_ms, decided_by, decided_at_ms, decision_note, flagged_reason
+             created_at_ms, decided_by, decided_at_ms, decision_note, flagged_reason,
+             evidence_json
       FROM factory_lessons WHERE project_id = ${projectId} AND lesson_id = ${lessonId}
     `;
     if (row === undefined) {
@@ -605,6 +614,7 @@ const make = Effect.fn("BuilderLessons.make")(function* (options: BuilderLessons
         }
         const evidence = group.observations.map((observation) => ({
           sourceKind: observation.sourceKind,
+          requestId: observation.requestId,
           failingRunId: observation.failingRunId,
           failingHeadSha: observation.failingHeadSha,
           correctiveHeadSha: observation.correctiveHeadSha,
