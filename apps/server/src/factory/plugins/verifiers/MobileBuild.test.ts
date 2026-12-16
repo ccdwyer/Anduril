@@ -20,6 +20,7 @@ import {
   pnpmAllowedBuilds,
   privateRegistryNpmrc,
   parsePackageFile,
+  REGISTRY_INSTALL_ENV,
   registryTokenExposure,
   removeSwiftPmLocksUnder,
   reservedBuildEnvNames,
@@ -332,6 +333,8 @@ it("finds what in a repository could send the registry token elsewhere", () => {
     { configDependencies: { "pnpm-plugin-example": "1.0.0+sha512-x" } },
     { managePackageManagerVersions: true },
     { pmOnFail: "download" },
+    { runtime: true },
+    { runtimeOnFail: "download" },
   ])
     assert.include(exposure({ pnpmSettings: [settings] }) ?? "", "pnpm settings set");
   assert.strictEqual(
@@ -371,6 +374,39 @@ it("finds what in a repository could send the registry token elsewhere", () => {
       "http://127.0.0.1:4873",
     ),
   );
+  // pnpm 10 downloads the Node runtime a lockfile pins whatever the environment says, on any
+  // registry. As pnpm 11 wrote it for devEngines.runtime with onFail "download":
+  const runtimeLockfile = parsePackageFile(
+    [
+      "lockfileVersion: '9.0'",
+      "importers:",
+      "  .:",
+      "    devDependencies:",
+      "      node:",
+      "        specifier: runtime:22.11.0",
+      "        version: runtime:22.11.0",
+      "packages:",
+      "  node@runtime:22.11.0:",
+      "    resolution:",
+      "      type: variations",
+      "      variants:",
+      "        - resolution:",
+      "            archive: tarball",
+      "            type: binary",
+      "            url: https://nodejs.org/download/release/v22.11.0/node-v22.11.0-darwin-arm64.tar.gz",
+      "          targets:",
+      "            - cpu: arm64",
+      "              os: darwin",
+      "",
+    ].join("\n"),
+    "yaml",
+  );
+  for (const registryUrl of [url, "http://127.0.0.1:4873"])
+    assert.include(
+      registryTokenExposure({ lockfiles: [runtimeLockfile] }, registryUrl) ?? "",
+      "lockfile pins a runtime pnpm downloads during the install (runtime:22.11.0",
+    );
+  assert.strictEqual(REGISTRY_INSTALL_ENV.pnpm_config_runtime, "false");
 });
 
 it("builds an Expo app for the simulator and the emulator from its generated native folders", () => {

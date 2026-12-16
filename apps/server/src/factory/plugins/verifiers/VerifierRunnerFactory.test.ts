@@ -2551,10 +2551,11 @@ it.effect(
       );
       // A stand-in pnpm: it logs each call, and the install prints the npmrc it was given. It
       // needs the network settings by both spellings: pnpm 11 and later read only pnpm_config_*.
-      // Neither may fetch and run the pnpm release package.json names while the token is readable.
+      // Neither may fetch and run the pnpm release package.json names, or a Node runtime, while
+      // the token is readable.
       NodeFS.writeFileSync(
         NodePath.join(tools, "pnpm"),
-        `#!/bin/sh\necho "$1 $2" >> pnpm-calls\nif [ "$1" = install ]; then mkdir -p node_modules; cat "$npm_config_userconfig"; dirname "$npm_config_userconfig" > "$HOME/registry-dir"; case "$*" in *--ignore-pnpmfile*) ;; *) exit 8 ;; esac; [ "$npm_config_noproxy" = "*" ] && [ "$npm_config_strict_ssl" = true ] && [ "$npm_config_git" = git ] || exit 10; [ "$pnpm_config_noproxy" = "*" ] && [ "$pnpm_config_strict_ssl" = true ] && [ "$pnpm_config_git" = git ] && [ "$pnpm_config_userconfig" = "$npm_config_userconfig" ] || exit 11; [ "$pnpm_config_pm_on_fail" = ignore ] && [ "$pnpm_config_manage_package_manager_versions" = false ] && [ "$npm_config_manage_package_manager_versions" = false ] || exit 12; fi\nif [ "$1" = run ] && [ -e "$(cat "$HOME/registry-dir")" ]; then exit 9; fi\n`,
+        `#!/bin/sh\necho "$1 $2" >> pnpm-calls\nif [ "$1" = install ]; then mkdir -p node_modules; cat "$npm_config_userconfig"; dirname "$npm_config_userconfig" > "$HOME/registry-dir"; case "$*" in *--ignore-pnpmfile*) ;; *) exit 8 ;; esac; [ "$npm_config_noproxy" = "*" ] && [ "$npm_config_strict_ssl" = true ] && [ "$npm_config_git" = git ] || exit 10; [ "$pnpm_config_noproxy" = "*" ] && [ "$pnpm_config_strict_ssl" = true ] && [ "$pnpm_config_git" = git ] && [ "$pnpm_config_userconfig" = "$npm_config_userconfig" ] || exit 11; [ "$pnpm_config_pm_on_fail" = ignore ] && [ "$pnpm_config_manage_package_manager_versions" = false ] && [ "$npm_config_manage_package_manager_versions" = false ] && [ "$pnpm_config_runtime" = false ] || exit 12; fi\nif [ "$1" = run ] && [ -e "$(cat "$HOME/registry-dir")" ]; then exit 9; fi\n`,
         { mode: 0o755 },
       );
       vi.stubEnv(
@@ -2666,6 +2667,22 @@ it.effect(
         ),
         ownAuth?.detail,
       );
+      // pnpm 10 would download the Node runtime devEngines.runtime pins while the token is
+      // readable, so the install never starts.
+      NodeFS.rmSync(NodePath.join(repo.dir, ".npmrc"));
+      NodeFS.writeFileSync(
+        NodePath.join(repo.dir, "package.json"),
+        '{"packageManager":"pnpm@10.0.0","devEngines":{"runtime":{"name":"node","version":"22.11.0","onFail":"download"}}}',
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(repo.dir, "pnpm-lock.yaml"),
+        "lockfileVersion: '9.0'\nimporters:\n  .:\n    devDependencies:\n      node:\n        specifier: runtime:22.11.0\n        version: runtime:22.11.0\n",
+      );
+      repo.git("add", "-A");
+      repo.git("commit", "-qm", "node runtime");
+      const runtime = refusal(yield* build(registry, token));
+      assert.strictEqual(runtime?.cause, "other");
+      assert.include(runtime?.detail ?? "", "its lockfile pins a runtime pnpm downloads");
     }).pipe(Effect.scoped),
 );
 
