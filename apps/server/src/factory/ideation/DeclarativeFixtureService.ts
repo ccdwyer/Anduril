@@ -7,8 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 /**
- * Declarative fixture seed-plan validation service ported from `damage-control/factory/workers/make_fixture.py`
- * and `damage-control/factory/seedplan.py`.
+ * Declarative fixture seed-plan validation service, ported from an earlier factory.
  *
  * Project-agnostic: enforces schema, safe fixture paths, required account roles, credential redaction,
  * and strictly forbids arbitrary executable seed code authored by models.
@@ -182,7 +181,7 @@ export const redactFixtureSecrets = (input: string): string => {
   return out;
 };
 
-/** Normalizes a template path like `/wines/{wine_id}/notes/` to `wines/{}/notes`. */
+/** Normalizes a template path like `/items/{item_id}/notes/` to `items/{}/notes`. */
 const normalizeFixtureTemplate = (rawPath: string): string => {
   let s = rawPath.replace(/\{[a-z][a-z0-9_]*\}/g, "{}");
   if (s.startsWith("/")) s = s.slice(1);

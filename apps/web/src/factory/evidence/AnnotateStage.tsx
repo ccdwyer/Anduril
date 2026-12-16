@@ -276,7 +276,7 @@ const CORNER_POS: Readonly<Record<Corner, string>> = {
 };
 
 /**
- * Port of `damage-control/web/src/review/AnnotateStage.tsx`: normalized image-space pin & box
+ * Ported from an earlier factory: normalized image-space pin & box
  * drawing surface over verification screenshots with zoom/fit controls and keyboard accessibility.
  */
 export function AnnotateStage(props: AnnotateStageProps) {

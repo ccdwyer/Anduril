@@ -27,7 +27,7 @@ mkdir -p "$dir/src" "$dir/test" "$dir/scripts"
 
 cat >"$dir/package.json" <<'EOF'
 {
-  "name": "cellar-ledger-fixture",
+  "name": "item-ledger-fixture",
   "private": true,
   "type": "module",
   "scripts": {
@@ -38,9 +38,9 @@ cat >"$dir/package.json" <<'EOF'
 EOF
 
 cat >"$dir/README.md" <<'EOF'
-# cellar-ledger-fixture
+# item-ledger-fixture
 
-A fabricated ledger of wine bottles, used as a factory test workload. Every name and number here is
+A fabricated ledger of stock items, used as a factory test workload. Every name and number here is
 invented.
 
 - `npm run build` checks the sources and writes `dist/`. It prints nothing until it finishes.
@@ -48,15 +48,15 @@ invented.
 EOF
 
 cat >"$dir/src/ledger.mjs" <<'EOF'
-/** A ledger entry: { label, vintage, bottles }. All data in this project is fabricated. */
+/** A ledger entry: { label, year, units }. All data in this project is fabricated. */
 
-export function totalBottles(entries) {
-  return entries.reduce((sum, entry) => sum + entry.bottles, 0);
+export function totalUnits(entries) {
+  return entries.reduce((sum, entry) => sum + entry.units, 0);
 }
 
-export function oldestVintage(entries) {
+export function oldestYear(entries) {
   if (entries.length === 0) return null;
-  return Math.min(...entries.map((entry) => entry.vintage));
+  return Math.min(...entries.map((entry) => entry.year));
 }
 EOF
 
@@ -64,21 +64,21 @@ cat >"$dir/test/ledger.test.mjs" <<'EOF'
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { oldestVintage, totalBottles } from "../src/ledger.mjs";
+import { oldestYear, totalUnits } from "../src/ledger.mjs";
 
 const entries = [
-  { label: "Example Ridge Red", vintage: 2014, bottles: 6 },
-  { label: "Sample Valley White", vintage: 2019, bottles: 3 },
-  { label: "Placeholder Estate", vintage: 1998, bottles: 2 },
+  { label: "Example Item A", year: 2014, units: 6 },
+  { label: "Example Item B", year: 2019, units: 3 },
+  { label: "Example Item C", year: 1998, units: 2 },
 ];
 
-test("totalBottles adds every entry", () => {
-  assert.equal(totalBottles(entries), 11);
+test("totalUnits adds every entry", () => {
+  assert.equal(totalUnits(entries), 11);
 });
 
-test("oldestVintage finds the earliest year", () => {
-  assert.equal(oldestVintage(entries), 1998);
-  assert.equal(oldestVintage([]), null);
+test("oldestYear finds the earliest year", () => {
+  assert.equal(oldestYear(entries), 1998);
+  assert.equal(oldestYear([]), null);
 });
 EOF
 

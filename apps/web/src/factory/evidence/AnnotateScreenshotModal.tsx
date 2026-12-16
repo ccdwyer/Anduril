@@ -623,7 +623,7 @@ function AnnotateScreenshotModalBody(props: AnnotateScreenshotModalBodyProps) {
 }
 
 /**
- * Port of `damage-control/web/src/review/AnnotateScreen.tsx`: modal screenshot markup editor
+ * Ported from an earlier factory: modal screenshot markup editor
  * bound strictly to `(artifactId, artifactSha256, headSha, buildId, criterionId, intentRevision)`,
  * retaining local drafts per user and binding and rendering per-mark dispositions.
  */

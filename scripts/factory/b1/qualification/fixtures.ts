@@ -31,7 +31,7 @@ export interface QualificationFixture {
 }
 
 /** The file a long edit writes, relative to the workload. */
-export const LONG_EDIT_FILE = "data/tasting-notes.txt";
+export const LONG_EDIT_FILE = "data/item-notes.txt";
 /** A line of the long edit's file: its number, a full stop, a space and the sentence. */
 const EDIT_LINE = /^(\d+)\. (\S.*)$/;
 /**
@@ -345,8 +345,8 @@ const longEdits = (harness: QualificationHarness) => {
       request: [
         "This is a scripted test of a progress display. Work only inside this repository.",
         `Create the file \`${LONG_EDIT_FILE}\` with your file-writing tool, in a single write and without running any command first.`,
-        `It has exactly ${lines} lines and nothing else. Line k is the number k, a full stop, a space, and then one sentence you make up: an invented tasting note about an imaginary wine, eight to sixteen words long.`,
-        "Every sentence must be different from every other one; do not reuse a template. Use no real people, places, wineries or projects.",
+        `It has exactly ${lines} lines and nothing else. Line k is the number k, a full stop, a space, and then one sentence you make up: an invented note about an imaginary item, eight to sixteen words long.`,
+        "Every sentence must be different from every other one; do not reuse a template. Use no real people, places, companies or projects.",
         "Write every line yourself; do not use a shell command or a script to generate it. Do not change any other file.",
         "Then reply with the number of lines written. Do not push, publish, open pull requests, or contact any remote service.",
       ].join(" "),

@@ -410,8 +410,8 @@ invalid-trial rules and the new fixture hashes go into the register amendment.
 
 ### How it is built
 
-- **Fixtures.** `r5-edit-1` to `r5-edit-10` ask for 450, 500, … 900 lines in `data/tasting-notes.txt`. Line k is
-  `k. ` and one invented tasting note about an imaginary wine, eight to sixteen words long, each different. The
+- **Fixtures.** `r5-edit-1` to `r5-edit-10` ask for 450, 500, … 900 lines in `data/item-notes.txt`. Line k is
+  `k. ` and one invented note about an imaginary item, eight to sixteen words long, each different. The
   workload now contains `data/` (`data/.gitkeep`), so a single command can write the file without a separate
   `mkdir`. Every fixture hash moved.
 - **File check** (`checkEditFile`, before the home is removed). It records:
@@ -425,7 +425,7 @@ invalid-trial rules and the new fixture hashes go into the register amendment.
 
 - **Command evidence.** For each command, the driver records only two numbers: its length, and how many of the
   file's lines it contains verbatim. It records no text.
-- **Which write counts.** First, the file change "Edited tasting-notes.txt"; failing that, the attempt's first
+- **Which write counts.** First, the file change "Edited item-notes.txt"; failing that, the attempt's first
   command, provided it completed. The trial is invalid if any of these holds:
   - a command opened before the write, or before the file's last modification (+1 s);
   - the command's length is outside 0.9–1.5 × the file's;
@@ -499,7 +499,7 @@ lines it wrote the file both times, after 151.8 s and 272 s of silence.
   `r5-edit-10` ask for 450, 467, 483, … 600 lines for Codex (set to 450–459 at 19:32, below), and 750, 767,
   783, … 900 for Claude. `driver.ts hashes`
   prints each harness's hashes. The long-edit hashes moved; the others did not.
-- **File-change evidence.** For each completed file change to `tasting-notes.txt`, in order, the driver records
+- **File-change evidence.** For each completed file change to `item-notes.txt`, in order, the driver records
   counts from the item's stored unified diff, never its text:
   - how many lines it adds, and how many of the file's lines are among them;
   - N, when the diff creates a file that did not exist (`--- /dev/null`) in one hunk of N lines (`@@ -0,0 +1,N @@`).
@@ -513,7 +513,7 @@ lines it wrote the file both times, after 151.8 s and 272 s of silence.
   content-carrying check rests on that single-hunk `/dev/null` creation check together with the driver's
   verification of the file.
 
-- **Which write counts.** First, the file change "Edited tasting-notes.txt", paired with the first recorded file
+- **Which write counts.** First, the file change "Edited item-notes.txt", paired with the first recorded file
   change. Failing that, a completed command that holds at least 90 % of the file's lines verbatim: the one that
   ran when the file was last written, otherwise the first. The trial is invalid if any of these holds:
   - the file change neither adds 90 % of the file's lines nor creates the file as above, or it was not recorded;

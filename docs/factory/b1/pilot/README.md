@@ -22,7 +22,7 @@ Use this preset for an **unscored** end-to-end factory trial. Scoring still need
     - Git reads no user or system config and no inherited `GIT_*` variable.
     - The request tells the agent not to publish.
     - `HOME` stays real so the providers keep their sign-in.
-- `make-workload.sh <home>/workload` creates the workload, a small fabricated git repo (`cellar-ledger-fixture`). `pilot_setup` calls it.
+- `make-workload.sh <home>/workload` creates the workload, a small fabricated git repo (`item-ledger-fixture`). `pilot_setup` calls it.
   - `npm run build` is CPU-bound and silent for `BUILD_SECONDS` (default 40). It stands in for a compile that prints nothing until it finishes, which is the quiet phase B1 has to show truthfully.
   - `npm test` runs `node --test`.
   - The repo has no dependencies and needs no network. Every name and number in it is invented.
@@ -41,8 +41,8 @@ H="$(bash -c 'source docs/factory/b1/pilot/pilot.sh && pilot_setup' | tail -1)"
 bash -c 'source docs/factory/b1/pilot/pilot.sh && pilot_serve "$0" 47432' "$H"
 # Then:
 bash -c 'source docs/factory/b1/pilot/pilot.sh &&
-  pilot_t3 "$0" project add "$0/workload" --title "Cellar ledger fixture" &&
-  pilot_t3 "$0" thread start "$0/workload" --title "Pilot: bottles by decade" \
+  pilot_t3 "$0" project add "$0/workload" --title "Item ledger fixture" &&
+  pilot_t3 "$0" thread start "$0/workload" --title "Pilot: units by decade" \
     --provider codex --model "$1" --wait --json - < docs/factory/b1/pilot/request.md' "$H" "$MODEL"
 # Afterwards:
 bash -c 'source docs/factory/b1/pilot/pilot.sh && pilot_stop "$0" && pilot_clean "$0"' "$H"
