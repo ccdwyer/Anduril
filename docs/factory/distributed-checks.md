@@ -52,6 +52,27 @@ node scripts/factory/distributed/worker.mjs
 
 Use an HTTPS origin without a path. Plain HTTP requires a literal loopback IP. Each process executes one job at a time. With `--once` the worker polls once and exits, including when idle. Check the recorded result to verify execution. The executable limit is 16 MiB. Combined stdout and stderr are limited to 64 KiB. Only the exit outcome and SHA-256 of stdout are returned.
 
+## Quarantine a flaky test
+
+A project can hold a flaky test out of blocking runs by committing `.anduril/test-quarantine.json` to its repository. Your test command reads the same file to skip or report-only the listed tests, so adding a test to the list goes through review like any other change.
+
+```json
+{
+  "version": 1,
+  "entries": [
+    {
+      "test": "src/cart.test.ts",
+      "owner": "octo-dev",
+      "reason": "Times out about one run in ten on a loaded runner.",
+      "quarantinedOn": "2026-12-10",
+      "expiresOn": "2026-12-20"
+    }
+  ]
+}
+```
+
+Each entry needs one person as owner, a reason and UTC dates no more than 14 days apart. On the day after `expiresOn` the entry lapses. Every trusted check of the project then fails until the entry is removed, so the test runs again, or added again with new dates. An entry that is too long, dated in the future or listed twice fails checks the same way. Only the list on the base branch counts. A change that adds or extends an entry, such as a quarantine for its own failing test, fails its checks: merge a quarantine on its own. An uncommitted edit to the list in the checkout, or a list Factory cannot read, also fails checks. The Board lists the current, lapsed, invalid and proposed entries under **Quarantined tests**.
+
 ## Recovery and rollback
 
 - The workflow budget includes queue time. Supported durations range from 1 to 900 seconds and default to 120 seconds. Leases last up to 30 seconds and renew within the original deadline. Cancellation prevents new receipts. An already running process stops when it observes the lost lease or reaches its local deadline. Cancellation cannot undo earlier effects.

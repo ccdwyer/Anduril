@@ -29,6 +29,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { formatFullTimestamp } from "../../timestampFormat";
 import { FleetStatusPanel } from "./FleetStatusPanel";
 import { PlacementBadge } from "./PlacementBadge";
+import { TestQuarantinePanel } from "./TestQuarantinePanel";
 import type {
   PendingCheck,
   RegisteredCheck,
@@ -435,6 +436,10 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
           {...(leasesQuery.data && !leasesQuery.error && !leasesExpired ? { leases } : {})}
           checkpoints={checkpointsQuery.error === null ? checkpoints : []}
         />
+      ) : null}
+
+      {!unavailable && workersQuery.data?.testQuarantine ? (
+        <TestQuarantinePanel status={workersQuery.data.testQuarantine} />
       ) : null}
 
       {canManageFleet ? (

@@ -46,6 +46,7 @@ import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import type { C1RpcSession } from "../FleetGateways.ts";
 import { LeasePort, type LeasePortError } from "../leases/LeasePort.ts";
 import { checkSetup, settingRoutes } from "../../distributed/RemoteCheck.ts";
+import { readTestQuarantine } from "../checks/TestQuarantine.ts";
 import * as JobStore from "../../distributed/JobStore.ts";
 import { QueueClient } from "../../distributed/QueueClient.ts";
 import { registerTrustedCheck, removeTrustedCheck, routeCheck } from "../checks/TrustedChecks.ts";
@@ -419,10 +420,24 @@ const make = Effect.gen(function* () {
       const held = [...holds.values()];
       return { health: { remoteChecks, thisServer, ...(held.length ? { held } : {}) } };
     }).pipe(Effect.orElseSucceed(() => ({})));
+    const quarantine = Effect.gen(function* () {
+      if (!input.projectId) return {};
+      const binding = yield* resolveServerProjectWorkspaceBinding(
+        input.projectId,
+        yield* resolveSql(),
+      );
+      if (!binding?.repoPath || binding.requiresConfirmation) return {};
+      const testQuarantine = yield* readTestQuarantine(
+        binding.repoPath,
+        binding.baseBranch ?? "HEAD",
+      );
+      return testQuarantine === null ? {} : { testQuarantine };
+    }).pipe(Effect.orElseSucceed(() => ({})));
     if (callerPrincipal === null || callerPrincipal.globalOperator) {
       return {
         workers: [...workers],
         ...(yield* health),
+        ...(yield* quarantine),
         ...(callerPrincipal ? yield* setup : {}),
       };
     }
@@ -465,6 +480,7 @@ const make = Effect.gen(function* () {
     );
     return {
       ...(yield* health),
+      ...(yield* quarantine),
       ...(input.projectId && permitted.has(input.projectId) ? yield* setup : {}),
       ...(input.projectId
         ? { canManageFleet: permitted.has(input.projectId), manageableWorkerIds: [...manageable] }

@@ -31,6 +31,7 @@ import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
 import { OrgRolePolicyPort } from "../org/policies/OrgRolePolicyPort.ts";
 import { QueueClient } from "../distributed/QueueClient.ts";
 import { makeRemoteCheckHandler } from "../distributed/RemoteCheck.ts";
+import { withTestQuarantine } from "../fleet/checks/TestQuarantine.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
 import {
   hasTrustedActionAccess,
@@ -343,6 +344,29 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
               roles,
             )
           : Effect.succeed(null);
+      const resolveLeasedWorkspace = Effect.fn("resolveWorkspace")(function* (
+        runId: string,
+        projectId: string,
+      ) {
+        if (Option.isNone(ledgerOpt)) return null;
+        const workspacePath = yield* resolveWorkspaceRoot(runId, projectId);
+        if (!workspacePath) return null;
+        const record = yield* ledgerOpt.value
+          .getCorrelationByInterpretedRun(runId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (
+          Option.isNone(record) ||
+          record.value.workspacePath !== workspacePath ||
+          record.value.projectId !== projectId ||
+          !record.value.baseSha
+        )
+          return null;
+        return {
+          workspacePath,
+          baseSha: record.value.baseSha,
+          requestId: record.value.requestId,
+        };
+      });
       const local = Option.isSome(scriptExecutorOpt)
         ? scriptExecutorOpt.value.makeInterpreterTrustedActionHook({
             resolveWorkspaceRoot,
@@ -372,34 +396,15 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
             })
           : failClosedStepHandler,
         trustedActionHandler: Option.isSome(sql)
-          ? makeRemoteCheckHandler({
-              local,
-              sql: Option.getOrElse(queue, () => sql.value),
-              stateSql: sql.value,
-              resolveWorkspace: Effect.fn("resolveWorkspace")(function* (
-                runId: string,
-                projectId: string,
-              ) {
-                if (Option.isNone(ledgerOpt)) return null;
-                const workspacePath = yield* resolveWorkspaceRoot(runId, projectId);
-                if (!workspacePath) return null;
-                const record = yield* ledgerOpt.value
-                  .getCorrelationByInterpretedRun(runId)
-                  .pipe(Effect.orElseSucceed(() => Option.none()));
-                if (
-                  Option.isNone(record) ||
-                  record.value.workspacePath !== workspacePath ||
-                  record.value.projectId !== projectId ||
-                  !record.value.baseSha
-                )
-                  return null;
-                return {
-                  workspacePath,
-                  baseSha: record.value.baseSha,
-                  requestId: record.value.requestId,
-                };
+          ? withTestQuarantine(
+              makeRemoteCheckHandler({
+                local,
+                sql: Option.getOrElse(queue, () => sql.value),
+                stateSql: sql.value,
+                resolveWorkspace: resolveLeasedWorkspace,
               }),
-            })
+              resolveLeasedWorkspace,
+            )
           : failClosedTrustedActionHandler,
       };
     }),
