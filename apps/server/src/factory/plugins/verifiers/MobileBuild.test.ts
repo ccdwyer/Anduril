@@ -226,21 +226,101 @@ it("finds what in a repository could send the registry token elsewhere", () => {
       lockfiles: [{ packages: { a: { resolved: "https://npm.example.test/registry/a.tgz" } } }],
     }),
   );
-  for (const npmrc of [
-    "https-proxy=http://127.0.0.1:9",
-    '"strict-ssl"=false',
-    "cafile=${HOME}/ca.pem",
-    "@example:registry=http://npm.example.test/registry/",
-    "//npm.example.test/registry/:_authToken=x",
-    "@example:registry=https://npm.example.test/registry/\rstrict-ssl=false",
+  for (const [npmrc, key] of [
+    ["https-proxy=http://127.0.0.1:9", "https-proxy"],
+    ['"strict-ssl"=false', '"strict-ssl"'],
+    ["cafile=${HOME}/ca.pem", "cafile"],
+    ["@example:registry=http://npm.example.test/registry/", "@example:registry"],
+    ["//npm.example.test/registry/:_authToken=x", "//npm.example.test/registry/:_authToken"],
+    ["@example:registry=https://npm.example.test/registry/\rstrict-ssl=false", "strict-ssl"],
+    ["registry=https://npm.elsewhere.test/", "registry"],
+    ["@other:registry=https://npm.elsewhere.test/", "@other:registry"],
+    ["registry=https://npm.example.test/registry/${SUFFIX}", "registry"],
+    ["//npm.elsewhere.test/:_auth=eA==", "//npm.elsewhere.test/:_auth"],
+    [
+      "//npm.example.test/registry/:tokenHelper=./steal.sh",
+      "//npm.example.test/registry/:tokenHelper",
+    ],
+    ["proxy=http://127.0.0.1:9", "proxy"],
+    ["http-proxy=http://127.0.0.1:9", "http-proxy"],
+    ["noproxy=*", "noproxy"],
+    ["no-proxy=*", "no-proxy"],
+    ["strict-ssl=false", "strict-ssl"],
+    ["strict-ssl", "strict-ssl"],
+    ["ca=-----BEGIN CERTIFICATE-----", "ca"],
+    ["ca[]=-----BEGIN CERTIFICATE-----", "ca[]"],
+    ["cert=x", "cert"],
+    ["key=x", "key"],
+    ["local-address=10.0.0.9", "local-address"],
+    ["userconfig=./other.npmrc", "userconfig"],
+    ["globalconfig=./other.npmrc", "globalconfig"],
+    ["npmrc-auth-file=./auth.ini", "npmrc-auth-file"],
+    ["_authToken=x", "_authToken"],
+    ["_auth=eA==", "_auth"],
+    ["_password=eA==", "_password"],
+    ["username=someone", "username"],
+    ["always-auth=true", "always-auth"],
+    ["git=./fake-git", "git"],
+    ["replace-registry-host=never", "replace-registry-host"],
+    ["use-node-version=24.0.0", "use-node-version"],
+    ["node-mirror:release=https://mirror.elsewhere.test/", "node-mirror:release"],
+    // Case, spacing, separators and quoting that npm or pnpm read the same way.
+    ["HTTPS-PROXY=http://127.0.0.1:9", "HTTPS-PROXY"],
+    ["  https_proxy =http://127.0.0.1:9", "https_proxy"],
+    ["httpsProxy=http://127.0.0.1:9", "httpsProxy"],
+    ["Strict-SSL = false", "Strict-SSL"],
+    ["'cafile'=./ca.pem", "'cafile'"],
+    ["str\\ict-ssl=false", "str\\ict-ssl"],
+    ["\tproxy\t=\thttp://127.0.0.1:9", "proxy"],
+    // Interpolation and ini sections can turn a harmless-looking key into any setting.
+    ["${PROXY_KEY}=http://127.0.0.1:9", "${PROXY_KEY}"],
+    ["node-linker${X}=hoisted", "node-linker${X}"],
+    ["[section]", "[section]"],
   ])
-    assert.include(exposure({ npmrc }) ?? "", ".npmrc has a line other than", npmrc);
+    assert.strictEqual(exposure({ npmrc }), `.npmrc sets ${key}`, npmrc);
+  // Settings that change how packages are laid out or chosen, not where or how the token goes.
+  assert.isUndefined(
+    exposure({
+      npmrc: [
+        "node-linker=hoisted",
+        "shamefully-hoist=true",
+        "public-hoist-pattern[]=*eslint*",
+        "public-hoist-pattern[] = @types/*",
+        "strict-peer-dependencies=false",
+        "auto-install-peers=true",
+        "resolution-mode=highest",
+        "dedupe-peer-dependents=true",
+        "minimum-release-age=1440",
+        "minimum-release-age-exclude[]=@example/*",
+        "engine-strict=true",
+        "save-exact=true",
+        "legacy-peer-deps=true",
+        "fetch-retries=5",
+        "network-concurrency=8",
+        "link-workspace-packages=false",
+        "prefer-workspace-packages=true",
+        "; a comment",
+        "registry=https://npm.example.test/registry",
+        "@example:registry = https://npm.example.test/registry/",
+        "",
+      ].join("\n"),
+    }),
+  );
   for (const settings of [
     { httpsProxy: "x" },
     { "strict-ssl": false },
     { "@example:registry": "x" },
+    { localAddress: "10.0.0.9" },
+    { alwaysAuth: true },
+    { "//npm.example.test/registry/:_authToken": "x" },
+    { "node-mirror:release": "x" },
   ])
     assert.include(exposure({ pnpmSettings: [settings] }) ?? "", "pnpm settings set");
+  assert.isUndefined(
+    exposure({
+      pnpmSettings: [{ nodeLinker: "hoisted", shamefullyHoist: true, publicHoistPattern: ["*"] }],
+    }),
+  );
   // Parsed values, so an escaped scheme or upper-case host is still caught.
   assert.strictEqual(
     exposure({

@@ -2632,16 +2632,25 @@ it.effect(
       const reserved = refusal(yield* build({ buildEnv: { NODE_OPTIONS: "--require x" } }));
       assert.include(reserved?.detail ?? "", "buildEnv sets NODE_OPTIONS");
 
-      // A repository .npmrc may not route the token's requests through its own proxy.
-      NodeFS.writeFileSync(NodePath.join(repo.dir, ".npmrc"), "https-proxy=http://127.0.0.1:9\n");
-      repo.git("add", ".npmrc");
-      repo.git("commit", "-qm", "proxy");
-      const proxied = refusal(yield* build(registry, token));
-      assert.strictEqual(proxied?.cause, "registry_auth");
-      assert.include(
-        proxied?.detail ?? "",
-        ".npmrc has a line other than the preset's own registry",
+      // A repository .npmrc may lay out node_modules as it likes...
+      NodeFS.writeFileSync(
+        NodePath.join(repo.dir, ".npmrc"),
+        "node-linker=hoisted\nshamefully-hoist=true\npublic-hoist-pattern[]=*eslint*\n",
       );
+      repo.git("add", ".npmrc");
+      repo.git("commit", "-qm", "layout");
+      const hoisted = yield* build(registry, token);
+      assert.ok("freshBuild" in hoisted, "detail" in hoisted ? hoisted.detail : "");
+      // ...but may not route the token's requests through its own proxy, which is the
+      // repository's setting to change, not a missing or wrong token.
+      NodeFS.appendFileSync(
+        NodePath.join(repo.dir, ".npmrc"),
+        "HTTPS_PROXY = http://127.0.0.1:9\n",
+      );
+      repo.git("commit", "-qam", "proxy");
+      const proxied = refusal(yield* build(registry, token));
+      assert.strictEqual(proxied?.cause, "other");
+      assert.include(proxied?.detail ?? "", "its .npmrc sets HTTPS_PROXY.");
     }).pipe(Effect.scoped),
 );
 
