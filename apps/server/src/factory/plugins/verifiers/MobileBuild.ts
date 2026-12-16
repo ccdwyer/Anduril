@@ -516,6 +516,10 @@ export const REGISTRY_INSTALL_ENV = {
   npm_config_manage_package_manager_versions: "false",
   pnpm_config_manage_package_manager_versions: "false",
   pnpm_config_pm_on_fail: "ignore",
+  // pnpm 11 and later skip a Node runtime the lockfile pins (devEngines.runtime with onFail
+  // "download") and still check the frozen lockfile. pnpm 10 has no such switch, so
+  // registryTokenExposure refuses a lockfile that pins one.
+  pnpm_config_runtime: "false",
   HTTP_PROXY: undefined,
   HTTPS_PROXY: undefined,
   ALL_PROXY: undefined,
@@ -534,10 +538,11 @@ const registryBase = (url: string) => {
 };
 
 // Settings that could send the token's requests elsewhere, change their auth or trust, load
-// another config file, or fetch and run a program (a config dependency or another pnpm release;
-// pnpm 10 ranks pnpm-workspace.yaml over the environment). Any `@scope:…` or `//host/:…` key.
+// another config file, or fetch and run a program (a config dependency, another pnpm release or a
+// Node runtime; pnpm 10 ranks pnpm-workspace.yaml over the environment). Any `@scope:…` or
+// `//host/:…` key.
 const NETWORK_SETTING =
-  /^(?:registry|registries|proxy|httpproxy|httpsproxy|noproxy|strictssl|ca|cafile|cert|certfile|key|keyfile|localaddress|userconfig|globalconfig|npmrcauthfile|auth|authtoken|password|username|alwaysauth|git|replaceregistryhost|usenodeversion|configdependencies|managepackagemanagerversions|pmonfail)$|[:@]|^\/\//;
+  /^(?:registry|registries|proxy|httpproxy|httpsproxy|noproxy|strictssl|ca|cafile|cert|certfile|key|keyfile|localaddress|userconfig|globalconfig|npmrcauthfile|auth|authtoken|password|username|alwaysauth|git|replaceregistryhost|usenodeversion|configdependencies|managepackagemanagerversions|pmonfail|runtime|runtimeonfail)$|[:@]|^\/\//;
 
 /** A setting's name as npm and pnpm compare it: any case, `-` or `_`, and `[]` for a list. */
 const settingName = (key: string) => key.toLowerCase().replace(/\[\]$/, "").replaceAll(/[-_]/g, "");
@@ -585,6 +590,13 @@ export const registryTokenExposure = (
     for (const key of Object.keys(settings))
       if (key === "<<" || NETWORK_SETTING.test(settingName(key)))
         return `pnpm settings set ${key.slice(0, 60)}`;
+  }
+  const pinned: Array<unknown> = [...(files.lockfiles ?? [])];
+  while (pinned.length > 0) {
+    const value = pinned.pop();
+    if (typeof value === "string" && value.trim().startsWith("runtime:"))
+      return `lockfile pins a runtime pnpm downloads during the install (${value.trim().slice(0, 40)}, from devEngines.runtime or engines.runtime with onFail "download")`;
+    if (typeof value === "object" && value !== null) pinned.push(...Object.values(value));
   }
   const registry = URL.parse(registryUrl);
   if (registry?.protocol !== "https:") return undefined;
