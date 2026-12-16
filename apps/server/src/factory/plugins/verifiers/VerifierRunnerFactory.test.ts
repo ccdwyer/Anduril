@@ -2650,6 +2650,20 @@ it.effect(
       const proxied = refusal(yield* build(registry, token));
       assert.strictEqual(proxied?.cause, "other");
       assert.include(proxied?.detail ?? "", "its .npmrc sets HTTPS_PROXY.");
+      // A committed auth line for the preset's own registry would replace the bound token.
+      NodeFS.writeFileSync(
+        NodePath.join(repo.dir, ".npmrc"),
+        "//127.0.0.1:4873/:_authToken=${NPM_TOKEN}\n",
+      );
+      repo.git("commit", "-qam", "auth line");
+      const ownAuth = refusal(yield* build(registry, token));
+      assert.strictEqual(ownAuth?.cause, "other");
+      assert.isTrue(
+        ownAuth?.detail.endsWith(
+          "its .npmrc sets //127.0.0.1:4873/:_authToken, which would replace the token the preset supplies for its own registry: remove that line from .npmrc and let the preset supply the token.",
+        ),
+        ownAuth?.detail,
+      );
     }).pipe(Effect.scoped),
 );
 

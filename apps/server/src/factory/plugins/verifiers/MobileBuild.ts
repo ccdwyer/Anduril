@@ -564,6 +564,9 @@ export const registryTokenExposure = (
     // ${VAR} in a key to anything: a key it could read as another setting is refused outright.
     if (text.startsWith("[") || !/^[\w.@:/[\]-]+$/.test(key)) return refused;
     const name = settingName(key);
+    const host = key.startsWith("//") ? key.slice(0, key.lastIndexOf(":")) : "";
+    if (host && registryBase(`${URL.parse(registryUrl)?.protocol}${host}`) === ours)
+      return `${refused}, which would replace the token the preset supplies for its own registry: remove that line from .npmrc and let the preset supply the token`;
     if (name === "registry" || /^@[a-z0-9][\w.-]*:registry$/.test(name)) {
       if (!/^\S+$/.test(value) || registryBase(value) !== ours) return refused;
     } else if (NETWORK_SETTING.test(name)) return refused;

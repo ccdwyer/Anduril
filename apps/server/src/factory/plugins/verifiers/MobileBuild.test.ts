@@ -231,16 +231,12 @@ it("finds what in a repository could send the registry token elsewhere", () => {
     ['"strict-ssl"=false', '"strict-ssl"'],
     ["cafile=${HOME}/ca.pem", "cafile"],
     ["@example:registry=http://npm.example.test/registry/", "@example:registry"],
-    ["//npm.example.test/registry/:_authToken=x", "//npm.example.test/registry/:_authToken"],
     ["@example:registry=https://npm.example.test/registry/\rstrict-ssl=false", "strict-ssl"],
     ["registry=https://npm.elsewhere.test/", "registry"],
     ["@other:registry=https://npm.elsewhere.test/", "@other:registry"],
     ["registry=https://npm.example.test/registry/${SUFFIX}", "registry"],
     ["//npm.elsewhere.test/:_auth=eA==", "//npm.elsewhere.test/:_auth"],
-    [
-      "//npm.example.test/registry/:tokenHelper=./steal.sh",
-      "//npm.example.test/registry/:tokenHelper",
-    ],
+    ["//npm.example.test/other/:_authToken=x", "//npm.example.test/other/:_authToken"],
     ["proxy=http://127.0.0.1:9", "proxy"],
     ["http-proxy=http://127.0.0.1:9", "http-proxy"],
     ["noproxy=*", "noproxy"],
@@ -281,6 +277,17 @@ it("finds what in a repository could send the registry token elsewhere", () => {
     ['"node-linker"=hoisted', '"node-linker"'],
   ])
     assert.strictEqual(exposure({ npmrc }), `.npmrc sets ${key}`, npmrc);
+  // The preset's own registry gets its token from the preset; a repository line would replace it.
+  for (const key of [
+    "//npm.example.test/registry/:_authToken",
+    "//npm.example.test/registry/:tokenHelper",
+    "//NPM.example.test/registry/:_auth",
+  ])
+    assert.strictEqual(
+      exposure({ npmrc: `${key}=\${NPM_TOKEN}` }),
+      `.npmrc sets ${key}, which would replace the token the preset supplies for its own registry: remove that line from .npmrc and let the preset supply the token`,
+      key,
+    );
   // Settings that change how packages are laid out or chosen, not where or how the token goes.
   assert.isUndefined(
     exposure({
