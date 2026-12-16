@@ -73,6 +73,52 @@ describe("refuseDataChangingPreset", () => {
     );
   });
 
+  it("refuses taps that save, send or otherwise write, matching whole words only", () => {
+    const refusal = (tap: { text?: string; id?: string }) =>
+      refuseDataChangingPreset(preset({ setupSteps: [{ tap }] }));
+    for (const [tap, word] of [
+      [{ text: "Save item" }, "save"],
+      [{ text: "Submit" }, "submit"],
+      [{ text: "Send invite" }, "send"],
+      [{ text: "Post comment" }, "post"],
+      [{ text: "Update item" }, "update"],
+      [{ id: "publishButton" }, "publish"],
+      [{ text: "Archive" }, "archive"],
+      [{ text: "Add to cart" }, "add to cart"],
+      [{ id: "add_to_cart" }, "add to cart"],
+      [{ text: "Mark as read" }, "mark as"],
+      [{ id: "markAsDone" }, "mark as"],
+    ] as const)
+      assert.include(refusal(tap) ?? "", `looks like it changes data ("${word}")`);
+    for (const text of [
+      "Saved items",
+      "Submitted",
+      "Sender",
+      "Posts",
+      "Postcode",
+      "Updates",
+      "Archived",
+      "Published",
+      "Add an item later",
+      "Cart",
+      "Marked",
+      "Item list",
+    ])
+      assert.isUndefined(refusal({ text }), text);
+  });
+
+  it("lets the sign-in block's own submit button write, but never destroy", () => {
+    for (const text of ["Submit", "Send code", "Save and sign in"])
+      assert.isUndefined(
+        refuseDataChangingPreset(preset({ signIn: { ...SIGN_IN, submitButton: { text } } })),
+        text,
+      );
+    assert.include(
+      refuseDataChangingPreset(preset({ setupSteps: [{ tap: { text: "Submit" } }] })) ?? "",
+      "allowDataChangingTaps",
+    );
+  });
+
   it("lets read-only taps through, and any tap the preset explicitly allows", () => {
     assert.isUndefined(
       refuseDataChangingPreset(
@@ -399,6 +445,20 @@ describe("runSignIn", () => {
       assert.deepStrictEqual(refused.tapped, []);
       const allowed = device([screenWith("Signed in")], withBuy);
       assert.isUndefined(yield* runSignIn(allowed.service, plan, true));
+    }),
+  );
+
+  it.effect("taps a sign-in button whose label only writes, such as Submit", () =>
+    Effect.gen(function* () {
+      const withSubmit = {
+        ...SIGN_IN_SCREEN,
+        nodes: SIGN_IN_SCREEN.nodes.map((candidate) =>
+          candidate.point.x === 4 ? { ...candidate, texts: ["Sign in", "Submit"] } : candidate,
+        ),
+      };
+      const submitted = device([screenWith("Signed in")], withSubmit);
+      assert.isUndefined(yield* runSignIn(submitted.service, plan, false));
+      assert.lengthOf(submitted.tapped, 1);
     }),
   );
 });
