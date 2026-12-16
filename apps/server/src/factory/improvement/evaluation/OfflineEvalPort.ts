@@ -8,6 +8,17 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 
+/**
+ * A pass counts for promotion only with the replay checks behind it: reports from before them
+ * carry no case-set hash or trial records, and their pass cannot be trusted.
+ */
+export const isReplayCheckedPass = (report: OfflineEvalReport): boolean =>
+  report.verdict === "pass" &&
+  report.caseSetSha256 !== undefined &&
+  report.caseDiffs.every(
+    (diff) => diff.baselineTrial !== undefined && diff.candidateTrial !== undefined,
+  );
+
 export interface EvaluateProposalInput {
   readonly proposalId: ProposalId;
   readonly minRequiredCases?: number;

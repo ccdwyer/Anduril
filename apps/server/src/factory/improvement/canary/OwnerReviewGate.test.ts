@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -35,6 +36,41 @@ const OWNER = SteeringAuthorId.make("owner-1");
 const PM = SteeringAuthorId.make("pm-1");
 const DEV = SteeringAuthorId.make("dev-1");
 const GATE_APPROVER = SteeringAuthorId.make("approver-1");
+
+/** Turns a report back into one recorded before replay checks; the returned effect restores it. */
+const asPreReplayReport = Effect.fn("asPreReplayReport")(function* (
+  evalId: string,
+  strip: "case_set_hash" | "trials",
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [run] = yield* sql<{ readonly case_set_sha256: string }>`
+    SELECT case_set_sha256 FROM factory_offline_eval_runs WHERE eval_id = ${evalId}
+  `;
+  const [pair] = yield* sql<{ readonly case_id: string; readonly case_diff_json: string }>`
+    SELECT case_id, case_diff_json FROM factory_offline_eval_case_pairs
+    WHERE eval_id = ${evalId} ORDER BY case_id LIMIT 1
+  `;
+  if (strip === "case_set_hash") {
+    yield* sql`UPDATE factory_offline_eval_runs SET case_set_sha256 = NULL WHERE eval_id = ${evalId}`;
+  } else {
+    yield* sql`
+      UPDATE factory_offline_eval_case_pairs
+      SET case_diff_json = json_remove(case_diff_json, '$.baselineTrial', '$.candidateTrial')
+      WHERE eval_id = ${evalId} AND case_id = ${pair!.case_id}
+    `;
+  }
+  return sql`
+    UPDATE factory_offline_eval_runs SET case_set_sha256 = ${run!.case_set_sha256} WHERE eval_id = ${evalId}
+  `.pipe(
+    Effect.andThen(
+      sql`
+        UPDATE factory_offline_eval_case_pairs SET case_diff_json = ${pair!.case_diff_json}
+        WHERE eval_id = ${evalId} AND case_id = ${pair!.case_id}
+      `,
+    ),
+    Effect.asVoid,
+  );
+});
 
 describe("OwnerReviewGate (F-8)", () => {
   it.effect(
@@ -243,6 +279,25 @@ describe("OwnerReviewGate (F-8)", () => {
           nowMs: 5_000,
         });
         assert.strictEqual(passEval.verdict, "pass");
+
+        // A pass recorded before replay checks, with no case-set hash or trial records, is refused.
+        for (const strip of ["case_set_hash", "trials"] as const) {
+          const restore = yield* asPreReplayReport(passEval.evalId, strip);
+          const preReplayErr = yield* Effect.flip(
+            gate.recordOwnerDecision({
+              projectId: PROJECT_A,
+              proposalId: singleScopeProposal.proposalId,
+              evalId: passEval.evalId,
+              ownerId: OWNER,
+              decision: "approve",
+              allowedScope: "single_project",
+              rationale: "Approve an evaluation from before replay checks",
+              nowMs: 5_050,
+            }),
+          );
+          assert.strictEqual(preReplayErr.reason, "eval_not_passed");
+          yield* restore;
+        }
 
         // Non-owner roles (pm, developer, gate_approver) MUST be refused.
         for (const nonOwner of [PM, DEV, GATE_APPROVER]) {

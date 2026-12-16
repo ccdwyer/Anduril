@@ -35,7 +35,7 @@ import {
   type StartCanaryInput,
 } from "./CanaryVersionOverridePort.ts";
 import { DataSplitPort } from "../splits/DataSplitPort.ts";
-import { OfflineEvalPort } from "../evaluation/OfflineEvalPort.ts";
+import { isReplayCheckedPass, OfflineEvalPort } from "../evaluation/OfflineEvalPort.ts";
 import { ProposalStorePort } from "../proposals/ProposalStorePort.ts";
 import { contentHash, getRegisteredTemplate } from "../../steering/templates/promptTemplates.ts";
 import { registerB2PromptTemplates } from "../../verification/templates/b2Templates.ts";
@@ -551,7 +551,7 @@ const makeCanaryController = Effect.fn("CanaryController.make")(function* (
       Option.isNone(latest) ||
       latest.value.evalId !== ownerDecision.evalId ||
       latest.value.splitManifestId !== proposal.splitManifestId ||
-      latest.value.verdict !== "pass"
+      !isReplayCheckedPass(latest.value)
     ) {
       return yield* new FactoryImprovementError({
         reason: "eval_not_passed",
