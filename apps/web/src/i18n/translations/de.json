@@ -22882,6 +22882,33 @@
   "c3117ef9971dd962": "Spezifikation prüfen",
   "bc130c9c62fe1591": "Überarbeitete Spezifikation",
   "5fe8dd05109d4a10": "Bereit für den Build",
+  "990a04f9567ff29f": [["caseId"], " (Baseline)"],
+  "73ab00b8fb3320a4": [["caseId"], " (Kandidat)"],
+  "ca8a26e1e4aca4b0": ["Kein Nachweis, wie diese Versuche liefen: ", ["trials"], "."],
+  "8477d767c0eaf4f1": [
+    "Diese Versuche haben nicht gemeldet, welches Modell geantwortet hat: ",
+    ["trials"],
+    "."
+  ],
+  "b63edd9e8da9f775": ["Diese Versuche haben ihren Tool-Satz nicht gemeldet: ", ["trials"], "."],
+  "09fe397e2c2c784f": ["Diese Versuche haben ihr Fixture nicht gemeldet: ", ["trials"], "."],
+  "6f25e4fe197d6415": [
+    "Baseline und Kandidat liefen mit unterschiedlichen Fixtures für: ",
+    ["cases"],
+    "."
+  ],
+  "2c6ec3ec4d07bf21": ["Die Kandidatenänderung wurde nicht angewendet für: ", ["cases"], "."],
+  "674b2b2b9c997721": [
+    "Die Baseline enthielt die Kandidatenänderung bereits für: ",
+    ["cases"],
+    "."
+  ],
+  "e372bf6030b40ee9": [
+    "Die Versuche wurden von unterschiedlichen Modellen beantwortet (",
+    ["models"],
+    ")."
+  ],
+  "fe67ff9e3cd8f6ea": ["Die Versuche liefen mit unterschiedlichen Tool-Sätzen: ", ["count"], "."],
   "0e88dac7ddf70b5d": "Bestanden",
   "2bd712892ce97265": "Nicht bestanden: mehr falsche Bestanden-Ergebnisse",
   "6b9714e3eebd8eb6": "Nicht bestanden: Regression",

@@ -22930,6 +22930,25 @@
   "c3117ef9971dd962": "Examen de la spécification",
   "bc130c9c62fe1591": "Spécification révisée",
   "5fe8dd05109d4a10": "Prêt pour la compilation",
+  "990a04f9567ff29f": [["caseId"], " (référence)"],
+  "73ab00b8fb3320a4": [["caseId"], " (candidat)"],
+  "ca8a26e1e4aca4b0": ["Aucune trace de l’exécution de ces essais : ", ["trials"], "."],
+  "8477d767c0eaf4f1": ["Ces essais n’ont pas indiqué quel modèle a répondu : ", ["trials"], "."],
+  "b63edd9e8da9f775": ["Ces essais n’ont pas indiqué leur jeu d’outils : ", ["trials"], "."],
+  "09fe397e2c2c784f": ["Ces essais n’ont pas indiqué leur fixture : ", ["trials"], "."],
+  "6f25e4fe197d6415": [
+    "La référence et le candidat ont utilisé des fixtures différentes pour : ",
+    ["cases"],
+    "."
+  ],
+  "2c6ec3ec4d07bf21": ["La modification candidate n’a pas été appliquée pour : ", ["cases"], "."],
+  "674b2b2b9c997721": [
+    "La référence contenait déjà la modification candidate pour : ",
+    ["cases"],
+    "."
+  ],
+  "e372bf6030b40ee9": ["Les essais ont été traités par des modèles différents (", ["models"], ")."],
+  "fe67ff9e3cd8f6ea": ["Les essais ont utilisé des jeux d’outils différents : ", ["count"], "."],
   "0e88dac7ddf70b5d": "Réussite",
   "2bd712892ce97265": "Échec : hausse des faux succès",
   "6b9714e3eebd8eb6": "Échec : régression",

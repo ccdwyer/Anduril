@@ -534,7 +534,7 @@ describe("OfflineEvaluator replay integrity", () => {
         baselineTrial: baseline,
         candidateTrial: { ...candidate, observedModel: "small-fallback-model" },
       },
-      reason: "Trials were answered by different models (small-fallback-model, test-model).",
+      reason: { code: "models_differ", models: ["small-fallback-model", "test-model"] },
     },
     {
       name: "a different tool set",
@@ -542,7 +542,7 @@ describe("OfflineEvaluator replay integrity", () => {
         baselineTrial: baseline,
         candidateTrial: { ...candidate, toolSetSha256: otherSha },
       },
-      reason: "Trials ran with 2 different tool sets.",
+      reason: { code: "tool_sets_differ", count: 2 },
     },
     {
       name: "a different fixture",
@@ -550,7 +550,7 @@ describe("OfflineEvaluator replay integrity", () => {
         baselineTrial: { ...baseline, fixtureSha256: otherSha },
         candidateTrial: candidate,
       },
-      reason: "Baseline and candidate ran different fixtures for: case-1.",
+      reason: { code: "fixtures_differ", caseIds: ["case-1"] },
     },
     {
       name: "a candidate the trial ignored",
@@ -558,22 +558,22 @@ describe("OfflineEvaluator replay integrity", () => {
         baselineTrial: baseline,
         candidateTrial: { ...candidate, candidateApplied: false },
       },
-      reason: "The candidate change was not applied for: case-1.",
+      reason: { code: "candidate_not_applied", caseIds: ["case-1"] },
     },
     {
       name: "a baseline that already had the candidate",
       trials: { baselineTrial: { ...baseline, candidateApplied: true }, candidateTrial: candidate },
-      reason: "The baseline already had the candidate change for: case-1.",
+      reason: { code: "baseline_has_candidate", caseIds: ["case-1"] },
     },
     {
       name: "a trial with no record",
       trials: { baselineTrial: baseline },
-      reason: "No record of how these trials ran: case-1 (candidate).",
+      reason: { code: "trials_unrecorded", trials: [{ caseId: "case-1", side: "candidate" }] },
     },
     {
       name: "a trial that did not report its model",
       trials: { baselineTrial: { ...baseline, observedModel: null }, candidateTrial: candidate },
-      reason: "These trials did not report the model that answered: case-1 (baseline).",
+      reason: { code: "model_unreported", trials: [{ caseId: "case-1", side: "baseline" }] },
     },
   ] as const)("marks $name invalid", ({ trials, reason }) => {
     assert.deepStrictEqual(checkReplayIntegrity([{ caseId: "case-1", ...trials } as never]), [
@@ -592,7 +592,7 @@ describe("OfflineEvaluator replay integrity", () => {
           candidateTrial: { ...candidate, observedModel: "model-b" as never },
         },
       ]),
-      ["Trials were answered by different models (model-b, test-model)."],
+      [{ code: "models_differ", models: ["model-b", "test-model"] }],
     );
   });
 
@@ -665,7 +665,7 @@ describe("OfflineEvaluator replay integrity", () => {
       });
       assert.strictEqual(invalidReport.verdict, "invalid");
       assert.deepStrictEqual(invalidReport.invalidReasons, [
-        "Trials were answered by different models (small-fallback-model, test-model).",
+        { code: "models_differ", models: ["small-fallback-model", "test-model"] },
       ]);
 
       const stored = yield* evaluator.getReport(invalidReport.evalId);
@@ -679,6 +679,17 @@ describe("OfflineEvaluator replay integrity", () => {
           { ...candidate, observedModel: "small-fallback-model" },
         );
       }
+
+      // Reports stored before reason codes kept English sentences; they still load as written.
+      const sql = yield* SqlClient.SqlClient;
+      const legacyReason = "Trials were answered by different models (model-a, model-b).";
+      yield* sql`
+        UPDATE factory_offline_eval_runs
+        SET invalid_reasons_json = ${JSON.stringify([legacyReason])}
+        WHERE eval_id = ${invalidReport.evalId}
+      `;
+      const legacy = yield* evaluator.getReport(invalidReport.evalId);
+      assert.deepStrictEqual(Option.getOrThrow(legacy).invalidReasons, [legacyReason]);
     }).pipe(Effect.provide(testLayer));
   });
 });

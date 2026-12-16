@@ -22843,6 +22843,25 @@
   "c3117ef9971dd962": "Revisión de la especificación",
   "bc130c9c62fe1591": "Especificación revisada",
   "5fe8dd05109d4a10": "Listo para compilar",
+  "990a04f9567ff29f": [["caseId"], " (referencia)"],
+  "73ab00b8fb3320a4": [["caseId"], " (candidato)"],
+  "ca8a26e1e4aca4b0": ["No hay registro de cómo se ejecutaron estas pruebas: ", ["trials"], "."],
+  "8477d767c0eaf4f1": ["Estas pruebas no informaron qué modelo respondió: ", ["trials"], "."],
+  "b63edd9e8da9f775": [
+    "Estas pruebas no informaron su conjunto de herramientas: ",
+    ["trials"],
+    "."
+  ],
+  "09fe397e2c2c784f": ["Estas pruebas no informaron su fixture: ", ["trials"], "."],
+  "6f25e4fe197d6415": [
+    "La referencia y el candidato usaron fixtures distintos en: ",
+    ["cases"],
+    "."
+  ],
+  "2c6ec3ec4d07bf21": ["El cambio candidato no se aplicó en: ", ["cases"], "."],
+  "674b2b2b9c997721": ["La referencia ya incluía el cambio candidato en: ", ["cases"], "."],
+  "e372bf6030b40ee9": ["Las pruebas las respondieron modelos distintos (", ["models"], ")."],
+  "fe67ff9e3cd8f6ea": ["Las pruebas usaron conjuntos de herramientas distintos: ", ["count"], "."],
   "0e88dac7ddf70b5d": "Superado",
   "2bd712892ce97265": "Fallo: aumento de aprobados falsos",
   "6b9714e3eebd8eb6": "Fallo: regresión",

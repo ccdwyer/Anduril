@@ -4,6 +4,7 @@ import {
   type FactoryImprovementRollbackCanaryInput,
   type FailureClusterView,
   type ImprovementProposal,
+  type OfflineEvalInvalidReasonEntry,
   type OfflineEvalReport,
   type OfflineEvalVerdict,
   type OwnerDecisionKind,
@@ -151,6 +152,44 @@ function ImprovementDashboardPanelBody(
     evalReport.candidateFalsePasses <= evalReport.baselineFalsePasses &&
     evalReport.candidateFalseFailures <= evalReport.baselineFalseFailures;
   const allowCrossProject = proposal?.requestedScope === "cross_project_sanitized";
+
+  const invalidReasonText = (reason: OfflineEvalInvalidReasonEntry): string => {
+    if (typeof reason === "string") return reason;
+    if ("trials" in reason) {
+      const trials = reason.trials
+        .map(({ caseId, side }) =>
+          side === "baseline" ? gt`${{ caseId }} (baseline)` : gt`${{ caseId }} (candidate)`,
+        )
+        .join(", ");
+      switch (reason.code) {
+        case "trials_unrecorded":
+          return gt`No record of how these trials ran: ${{ trials }}.`;
+        case "model_unreported":
+          return gt`These trials did not report the model that answered: ${{ trials }}.`;
+        case "tool_set_unreported":
+          return gt`These trials did not report their tool set: ${{ trials }}.`;
+        case "fixture_unreported":
+          return gt`These trials did not report their fixture: ${{ trials }}.`;
+      }
+    }
+    if ("caseIds" in reason) {
+      const cases = reason.caseIds.join(", ");
+      switch (reason.code) {
+        case "fixtures_differ":
+          return gt`Baseline and candidate ran different fixtures for: ${{ cases }}.`;
+        case "candidate_not_applied":
+          return gt`The candidate change was not applied for: ${{ cases }}.`;
+        case "baseline_has_candidate":
+          return gt`The baseline already had the candidate change for: ${{ cases }}.`;
+      }
+    }
+    if (reason.code === "models_differ") {
+      const models = reason.models.join(", ");
+      return gt`Trials were answered by different models (${{ models }}).`;
+    }
+    const { count } = reason;
+    return gt`Trials ran with different tool sets: ${{ count }}.`;
+  };
 
   const verdictLabel = (verdict: OfflineEvalVerdict): string => {
     switch (verdict) {
@@ -409,9 +448,10 @@ function ImprovementDashboardPanelBody(
               <div data-testid="improvement-eval-invalid-reasons" className="text-destructive">
                 <p className="font-medium">{gt`Baseline and candidate trials are not comparable:`}</p>
                 <ul className="list-disc pl-4">
-                  {evalReport.invalidReasons.map((reason) => (
-                    <li key={reason}>{reason}</li>
-                  ))}
+                  {evalReport.invalidReasons.map((reason) => {
+                    const text = invalidReasonText(reason);
+                    return <li key={text}>{text}</li>;
+                  })}
                 </ul>
               </div>
             ) : null}

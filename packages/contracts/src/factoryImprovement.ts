@@ -158,6 +158,41 @@ export const OfflineEvalCaseDiff = Schema.Struct({
 });
 export type OfflineEvalCaseDiff = typeof OfflineEvalCaseDiff.Type;
 
+export const OfflineEvalTrialSide = Schema.Literals(["baseline", "candidate"]);
+export type OfflineEvalTrialSide = typeof OfflineEvalTrialSide.Type;
+
+/** Why baseline and candidate trials are not comparable, as a code the client translates. */
+export const OfflineEvalInvalidReason = Schema.Union([
+  Schema.Struct({
+    code: Schema.Literals([
+      "trials_unrecorded",
+      "model_unreported",
+      "tool_set_unreported",
+      "fixture_unreported",
+    ]),
+    trials: Schema.Array(
+      Schema.Struct({ caseId: TrimmedNonEmptyString, side: OfflineEvalTrialSide }),
+    ),
+  }),
+  Schema.Struct({
+    code: Schema.Literals(["fixtures_differ", "candidate_not_applied", "baseline_has_candidate"]),
+    caseIds: Schema.Array(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    code: Schema.Literal("models_differ"),
+    models: Schema.Array(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({ code: Schema.Literal("tool_sets_differ"), count: PositiveInt }),
+]);
+export type OfflineEvalInvalidReason = typeof OfflineEvalInvalidReason.Type;
+
+/** Reports stored before reason codes hold English sentences; clients show those unchanged. */
+export const OfflineEvalInvalidReasonEntry = Schema.Union([
+  TrimmedNonEmptyString,
+  OfflineEvalInvalidReason,
+]);
+export type OfflineEvalInvalidReasonEntry = typeof OfflineEvalInvalidReasonEntry.Type;
+
 /** F-7: Matched-case offline evaluation report on strictly held-out cases. */
 export const OfflineEvalReport = Schema.Struct({
   evalId: OfflineEvalId,
@@ -177,7 +212,7 @@ export const OfflineEvalReport = Schema.Struct({
   /** SHA-256 of the held-out case set the evaluation ran; absent on reports made before it. */
   caseSetSha256: Schema.optional(Sha256Hex),
   /** Why the verdict is `invalid`; empty otherwise. */
-  invalidReasons: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  invalidReasons: Schema.optional(Schema.Array(OfflineEvalInvalidReasonEntry)),
 });
 export type OfflineEvalReport = typeof OfflineEvalReport.Type;
 

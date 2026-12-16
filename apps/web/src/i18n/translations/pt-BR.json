@@ -22865,6 +22865,25 @@
   "c3117ef9971dd962": "Revisão da especificação",
   "bc130c9c62fe1591": "Especificação revisada",
   "5fe8dd05109d4a10": "Pronto para compilar",
+  "990a04f9567ff29f": [["caseId"], " (referência)"],
+  "73ab00b8fb3320a4": [["caseId"], " (candidata)"],
+  "ca8a26e1e4aca4b0": ["Não há registro de como estas execuções rodaram: ", ["trials"], "."],
+  "8477d767c0eaf4f1": ["Estas execuções não informaram o modelo que respondeu: ", ["trials"], "."],
+  "b63edd9e8da9f775": [
+    "Estas execuções não informaram seu conjunto de ferramentas: ",
+    ["trials"],
+    "."
+  ],
+  "09fe397e2c2c784f": ["Estas execuções não informaram seu fixture: ", ["trials"], "."],
+  "6f25e4fe197d6415": [
+    "A referência e a candidata usaram fixtures diferentes em: ",
+    ["cases"],
+    "."
+  ],
+  "2c6ec3ec4d07bf21": ["A mudança candidata não foi aplicada em: ", ["cases"], "."],
+  "674b2b2b9c997721": ["A referência já tinha a mudança candidata em: ", ["cases"], "."],
+  "e372bf6030b40ee9": ["As execuções foram respondidas por modelos diferentes (", ["models"], ")."],
+  "fe67ff9e3cd8f6ea": ["As execuções usaram conjuntos de ferramentas diferentes: ", ["count"], "."],
   "0e88dac7ddf70b5d": "Aprovado",
   "2bd712892ce97265": "Falha: aumento de falsas aprovações",
   "6b9714e3eebd8eb6": "Falha: regressão",
