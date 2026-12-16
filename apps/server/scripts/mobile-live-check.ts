@@ -19,6 +19,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { devicePaths, provisionedDevice } from "../src/factory/devices/MobileDevices.ts";
 import { androidSdkFolder } from "../src/factory/plugins/verifiers/MobileBuild.ts";
 import { makeProductionVerifierRunners } from "../src/factory/plugins/verifiers/VerifierRunnerFactory.ts";
 import {
@@ -45,6 +46,7 @@ const { values: flags } = NodeUtil.parseArgs({
   options: {
     platform: { type: "string", default: "both" },
     "keep-devices": { type: "boolean", default: false },
+    "device-base-dir": { type: "string" },
     scenario: { type: "string", multiple: true },
     wda: { type: "string" },
     "tool-cache": {
@@ -62,6 +64,9 @@ const { values: flags } = NodeUtil.parseArgs({
 const USAGE = `Usage: node apps/server/scripts/mobile-live-check.ts [options]
   --platform ios|android|both   which devices to create and check (default both)
   --keep-devices                leave the created devices for inspection; prints how to delete them
+  --device-base-dir <dir>       verify on the devices \`factory devices provision\` recorded in this Anduril
+                                data folder instead; the iOS verifier starts Anduril's WebDriverAgent
+                                build itself. Nothing is created or deleted
   --scenario <id>               run only this scenario (repeatable): ${SCENARIOS.map((s) => s.id).join(", ")}
   --wda <path>                  WebDriverAgent: packages/webdriveragent in an appium-ios checkout (required for iOS)
   --tool-cache <dir>            build and tool downloads kept between runs (default: a folder in the temp dir)
@@ -420,6 +425,53 @@ const createAndroid = async (): Promise<Device> => {
   };
 };
 
+/** The devices `factory devices` provisioned, used as they are: never created or deleted here. */
+const deviceBaseDir = flags["device-base-dir"]
+  ? NodePath.resolve(flags["device-base-dir"])
+  : undefined;
+
+const provisionedAndroid = (baseDir: string): Device => {
+  const device = provisionedDevice(devicePaths(baseDir), "android");
+  return {
+    describe: `${device.name} (${device.serial}), provisioned`,
+    preset: {
+      schemaVersion: 1,
+      presetId: "live-check-android",
+      platform: "android",
+      ...buildFields,
+      packageName: BUNDLE_ID,
+      appLinkSchemes: ["livefixture"],
+      emulatorDriver: "adb",
+      emulatorSerial: device.serial,
+      emulatorAvdName: device.name,
+      toolPaths: { adb: NodePath.join(device.sdk, "platform-tools/adb") },
+      accountProvider: { mode: "none" },
+      login: { mode: "none" },
+    },
+  };
+};
+
+const provisionedIos = (baseDir: string): Device => {
+  const device = provisionedDevice(devicePaths(baseDir), "ios");
+  return {
+    describe: `${device.name} (${device.udid}), provisioned; WebDriverAgent on ${device.wdaPort} on demand`,
+    preset: {
+      schemaVersion: 1,
+      presetId: "live-check-ios",
+      platform: "ios",
+      ...buildFields,
+      bundleId: BUNDLE_ID,
+      appLinkSchemes: ["livefixture"],
+      simulatorDriver: "simctl",
+      simulatorUdid: device.udid,
+      simulatorDeviceName: device.name,
+      wdaPort: device.wdaPort,
+      accountProvider: { mode: "none" },
+      login: { mode: "none" },
+    },
+  };
+};
+
 const createIos = async (): Promise<Device> => {
   const wdaProject = flags.wda
     ? NodePath.resolve(flags.wda, "WebDriverAgent.xcodeproj")
@@ -584,6 +636,7 @@ const runScenario = async (
       enableIos: platform === "ios",
       enableAndroid: platform === "android",
       mobileToolCacheDir: toolCache,
+      ...(deviceBaseDir ? { deviceBaseDir } : {}),
       secretResolver,
     });
   runnersByPlatform.set(platform, runners);
@@ -698,7 +751,13 @@ const main = async () => {
   for (const platform of platforms) {
     let device: Device;
     try {
-      device = platform === "android" ? await createAndroid() : await createIos();
+      device = deviceBaseDir
+        ? platform === "android"
+          ? provisionedAndroid(deviceBaseDir)
+          : provisionedIos(deviceBaseDir)
+        : platform === "android"
+          ? await createAndroid()
+          : await createIos();
     } catch (error) {
       if (abort.signal.aborted) throw error;
       log(

@@ -390,6 +390,26 @@ const iosRecord = (registry: Registry) =>
 const androidRecord = (registry: Registry) =>
   registry.devices.find((device): device is AndroidDevice => device.platform === "android");
 
+/**
+ * The device Anduril recorded for a platform, for a tool that verifies on it without creating
+ * one. iOS also needs the WebDriverAgent build the verifier starts on demand.
+ */
+export function provisionedDevice(paths: DevicePaths, platform: "ios"): IosDevice;
+export function provisionedDevice(paths: DevicePaths, platform: "android"): AndroidDevice;
+export function provisionedDevice(paths: DevicePaths, platform: "ios" | "android") {
+  const registry = readRegistry(paths);
+  const device = platform === "ios" ? iosRecord(registry) : androidRecord(registry);
+  if (!device)
+    throw new DeviceError({
+      message: `${paths.registry} records no ${platform} device. Run \`factory devices provision --platform ${platform}\` first.`,
+    });
+  if (platform === "ios" && !(registry.wda && exists(registry.wda.xctestrun)))
+    throw new DeviceError({
+      message: `${paths.registry} records no WebDriverAgent build. Run \`factory devices wda build\` first.`,
+    });
+  return device;
+}
+
 // ── Tools ───────────────────────────────────────────────────────────────────
 
 const exists = (path: string) => NodeFS.existsSync(path);

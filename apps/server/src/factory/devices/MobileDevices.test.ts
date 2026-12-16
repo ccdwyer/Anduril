@@ -595,3 +595,24 @@ it.live(
     }).pipe(Effect.ensuring(Effect.sync(machine.cleanup)));
   },
 );
+
+it("hands a verifier tool the recorded device, and says what to run when there is none", async () => {
+  const machine = makeMachine({ images: [IMAGE] });
+  try {
+    const missing = (() => {
+      try {
+        return Devices.provisionedDevice(machine.paths, "android");
+      } catch (error) {
+        return error as Error;
+      }
+    })();
+    assert.include((missing as Error).message, "provision --platform android");
+    const { device } = await Devices.provisionAndroid(machine.context, {});
+    assert.deepStrictEqual(Devices.provisionedDevice(machine.paths, "android"), device);
+
+    await Devices.provisionIos(machine.context, {});
+    assert.throws(() => Devices.provisionedDevice(machine.paths, "ios"), /wda build/);
+  } finally {
+    machine.cleanup();
+  }
+});
