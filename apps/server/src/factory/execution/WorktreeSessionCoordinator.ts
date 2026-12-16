@@ -47,6 +47,8 @@ const GIT_TIMEOUT_MS = 60_000;
 const SCRATCH_DIR = "ideation";
 const FULL_COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+// One streamed record past this (a path is far shorter) stops git, so it cannot hold memory.
+const GIT_MAX_RECORD_CHARS = 64 * 1024;
 
 export class WorktreeSessionError extends Schema.TaggedError<WorktreeSessionError>()(
   "WorktreeSessionError",
@@ -262,7 +264,7 @@ export const runGit = (
 /**
  * Runs git like `runGit`, but hands each NUL-terminated stdout record to `onRecord` as it arrives,
  * so output past the buffer `runGit` keeps is still read. `onRecord` returns false to stop git;
- * the result then has a non-zero code, as does a timeout.
+ * the result then has a non-zero code, as do a timeout and an overlong record.
  */
 export const streamGitRecords = (
   cwd: string,
@@ -291,6 +293,7 @@ export const streamGitRecords = (
     const deliver = (text: string) => {
       const records = text.split("\0");
       partial = records.pop() ?? "";
+      if (partial.length > GIT_MAX_RECORD_CHARS) stop();
       for (const record of records) {
         if (stopped) return;
         if (onRecord(record) === false) stop();
