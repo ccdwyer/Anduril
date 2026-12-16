@@ -355,6 +355,64 @@ export const readLessonReport = Effect.fn("Lessons.readLessonReport")(function* 
   } satisfies LessonReport;
 });
 
+/**
+ * Stores one corrected failure: the failing run and head, a different corrective head and a
+ * separate passing rerun. Filters run later, when candidates are screened, so nothing here decides
+ * whether it becomes a lesson. Repeats of one observation are stored once.
+ */
+export const recordLessonObservation = Effect.fn("Lessons.recordObservation")(function* (
+  input: RecordObservationInput,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const text = input.text.trim().replace(/\s+/g, " ");
+  const fields = [
+    input.requestId,
+    input.failingRunId,
+    input.failingHeadSha,
+    input.correctiveHeadSha,
+    input.passingRunId,
+    text,
+  ];
+  if (
+    fields.some((field) => field.trim().length === 0) ||
+    input.failingHeadSha.trim() === input.correctiveHeadSha.trim() ||
+    input.failingRunId === input.passingRunId
+  ) {
+    return yield* new FactoryImprovementError({
+      reason: "invalid_input",
+      projectId: input.projectId,
+      message:
+        "A lesson observation needs the failing run and head, a different corrective head, and a separate passing rerun.",
+    });
+  }
+  const base = {
+    projectId: input.projectId,
+    sourceKind: input.sourceKind,
+    signature: normalizeFailureSignature(input.signature),
+    text,
+    requestId: input.requestId.trim(),
+    failingRunId: input.failingRunId,
+    failingHeadSha: input.failingHeadSha.trim(),
+    correctiveHeadSha: input.correctiveHeadSha.trim(),
+    passingRunId: input.passingRunId,
+    observedAtMs: input.observedAtMs ?? (yield* Clock.currentTimeMillis),
+  };
+  const observation: LessonObservation = { ...base, observationId: observationIdFor(base) };
+  yield* sql`
+    INSERT INTO factory_lesson_observations (
+      observation_id, project_id, source_kind, signature, text, request_id, failing_run_id,
+      failing_head_sha, corrective_head_sha, passing_run_id, observed_at_ms
+    ) VALUES (
+      ${observation.observationId}, ${observation.projectId}, ${observation.sourceKind},
+      ${observation.signature}, ${observation.text}, ${observation.requestId},
+      ${observation.failingRunId}, ${observation.failingHeadSha},
+      ${observation.correctiveHeadSha}, ${observation.passingRunId}, ${observation.observedAtMs}
+    )
+    ON CONFLICT (observation_id) DO NOTHING
+  `.pipe(Effect.mapError(mapStoreError("Record lesson observation", input.projectId)));
+  return observation;
+});
+
 const make = Effect.fn("BuilderLessons.make")(function* (options: BuilderLessonsOptions = {}) {
   const sql = yield* SqlClient.SqlClient;
   const mining = yield* FailureMiningPort;
@@ -410,57 +468,8 @@ const make = Effect.fn("BuilderLessons.make")(function* (options: BuilderLessons
     return yield* screenLessonObservations(projectId, observations, classify);
   });
 
-  const recordObservation: BuilderLessons["Service"]["recordObservation"] = Effect.fn(
-    "BuilderLessons.recordObservation",
-  )(function* (input) {
-    const text = input.text.trim().replace(/\s+/g, " ");
-    const fields = [
-      input.requestId,
-      input.failingRunId,
-      input.failingHeadSha,
-      input.correctiveHeadSha,
-      input.passingRunId,
-      text,
-    ];
-    if (
-      fields.some((field) => field.trim().length === 0) ||
-      input.failingHeadSha.trim() === input.correctiveHeadSha.trim() ||
-      input.failingRunId === input.passingRunId
-    ) {
-      return yield* new FactoryImprovementError({
-        reason: "invalid_input",
-        projectId: input.projectId,
-        message:
-          "A lesson observation needs the failing run and head, a different corrective head, and a separate passing rerun.",
-      });
-    }
-    const base = {
-      projectId: input.projectId,
-      sourceKind: input.sourceKind,
-      signature: normalizeFailureSignature(input.signature),
-      text,
-      requestId: input.requestId.trim(),
-      failingRunId: input.failingRunId,
-      failingHeadSha: input.failingHeadSha.trim(),
-      correctiveHeadSha: input.correctiveHeadSha.trim(),
-      passingRunId: input.passingRunId,
-      observedAtMs: input.observedAtMs ?? (yield* Clock.currentTimeMillis),
-    };
-    const observation: LessonObservation = { ...base, observationId: observationIdFor(base) };
-    yield* sql`
-      INSERT INTO factory_lesson_observations (
-        observation_id, project_id, source_kind, signature, text, request_id, failing_run_id,
-        failing_head_sha, corrective_head_sha, passing_run_id, observed_at_ms
-      ) VALUES (
-        ${observation.observationId}, ${observation.projectId}, ${observation.sourceKind},
-        ${observation.signature}, ${observation.text}, ${observation.requestId},
-        ${observation.failingRunId}, ${observation.failingHeadSha},
-        ${observation.correctiveHeadSha}, ${observation.passingRunId}, ${observation.observedAtMs}
-      )
-      ON CONFLICT (observation_id) DO NOTHING
-    `.pipe(Effect.mapError(mapStoreError("Record lesson observation", input.projectId)));
-    return observation;
-  });
+  const recordObservation: BuilderLessons["Service"]["recordObservation"] = (input) =>
+    recordLessonObservation(input).pipe(Effect.provideService(SqlClient.SqlClient, sql));
 
   const report: BuilderLessons["Service"]["report"] = (projectId) =>
     readLessonReport(projectId, classify).pipe(

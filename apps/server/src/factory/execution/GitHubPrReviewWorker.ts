@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { recordAcceptedReviewCorrections } from "../improvement/lessons/ReviewCorrections.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { isRequestSettled } from "../collaboration/RequestSettled.ts";
 import { ExecutionLedgerStore, type ExecutionCorrelationRecord } from "./ExecutionLedgerStore.ts";
@@ -180,6 +181,20 @@ export const makePrReviewScan = Effect.fn("GitHubPrReviewWorker.make")(function*
       expectedHeadSha: manifest.headSha,
       expectedBuildId: manifest.buildId,
     });
+    // Accepted after reviewers asked for changes: a lesson candidate. Never holds up delivery.
+    yield* recordAcceptedReviewCorrections({
+      correlationId,
+      projectId: ProjectId.make(saved.projectId),
+      requestId: saved.requestId,
+      intentRevision: saved.intentRevision,
+      headSha: manifest.headSha,
+      runId: manifest.runId,
+    }).pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("factory.lessons.review-correction-unrecorded", { correlationId, cause }),
+      ),
+    );
   });
 
   return Effect.gen(function* () {
