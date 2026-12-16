@@ -1958,6 +1958,7 @@ it.effect("signs in with the bound account, stores none of it, and names a sign-
     secrets: Readonly<Record<string, string>>,
     screen: string,
     expectation: string,
+    device: Partial<IosSimulatorObservation> = {},
   ) => {
     const fakeB2 = makeFakeB2Layer();
     const parsed = parseWdaSourceTree(screen);
@@ -1977,6 +1978,7 @@ it.effect("signs in with the bound account, stores none of it, and names a sign-
         appProcessAlive: true,
         screenshotPng: MINIMAL_PNG_BYTES,
         assertionsExecuted: 1,
+        ...device,
       }),
     });
     const testLayer = IosVerifierPlugin.layer.pipe(
@@ -2085,5 +2087,20 @@ it.effect("signs in with the bound account, stores none of it, and names a sign-
     assert.strictEqual(saving.observation?.verdict, "blocked");
     assert.include(saving.observation?.observed, '"Save item"');
     assert.include(saving.observation?.observed, "allowDataChangingTaps");
+
+    // Setup steps the driver could not run (no WebDriverAgent) block, and the reason is kept (#74).
+    const noWda =
+      "Setup steps need WebDriverAgent on iOS (the preset's wdaPort), so they did not run and nothing was checked.";
+    const unrun = yield* verifyWith(
+      { setupSteps: [{ tap: { text: "Close modal" } }] } as Partial<IosVerifierPresetConfig>,
+      {},
+      source(text("Item list")),
+      'The home screen shows "Item list"',
+      { setupBlocked: noWda },
+    );
+    assert.strictEqual(unrun.observation?.verdict, "blocked");
+    assert.strictEqual(unrun.observation?.blockedCause, "no_check_executed");
+    assert.strictEqual(unrun.observation?.observed, noWda);
+    assert.include(unrun.stored, `"observed":${JSON.stringify(noWda)}`);
   });
 });

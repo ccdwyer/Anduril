@@ -1936,7 +1936,10 @@ export const makeSimctlIosSimulatorDriver = (
           // Only WebDriverAgent says which app is in front; other bridges read whatever shows.
           if (wdaBaseUrl === undefined) {
             if (launchUrl !== null) yield* openUrl(launchUrl);
-            if (signIn !== undefined || signedIn !== undefined)
+            if (setupSteps?.length)
+              setupBlocked =
+                "Setup steps need WebDriverAgent on iOS (the preset's wdaPort), so they did not run and nothing was checked.";
+            else if (signIn !== undefined || signedIn !== undefined)
               setupBlocked =
                 "Sign-in needs WebDriverAgent on iOS (the preset's wdaPort), so the app was not signed in and nothing was checked.";
             return;
