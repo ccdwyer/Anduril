@@ -4,7 +4,7 @@ Anduril is a software factory for shipping code with coding agents. It is this r
 
 The factory is the layer on top of that control plane. A person describes a change, or an intake source opens one. Anduril turns the accepted brief into a versioned workflow run, builds it in an isolated Git worktree, checks the result, publishes a preview, and can open or merge a pull request after a release decision. Factory services stay off until the server is started with `ANDURIL_FACTORY=1`.
 
-The command-line package is still named `t3`, and library packages still use the `@t3tools` scope. The web app title is Anduril. User guides under `docs/user/` were written for the upstream product and still describe that control plane.
+The command-line package is still named `anduril`, and library packages still use the `@t3tools` scope. The web app title is Anduril. User guides under `docs/user/` were written for the upstream product and still describe that control plane.
 
 ## Contents
 
@@ -43,7 +43,7 @@ The Board, Team, Designer, Needs you, and run inspector are the web surfaces for
 
 ## Architecture
 
-Clients share `@t3tools/client-runtime` and the wire contracts in `@t3tools/contracts`. They connect to one `t3` server over HTTP and WebSocket. The server runs provider CLIs as the OS user it is started as. Factory services are Effect layers in that same process, gated by `T3CODE_FACTORY`. SQLite (`statev2.sqlite`) is the default store for membership, interpreter checkpoints, leases, and the accounting ledger. PostgreSQL, NATS, Redis, and an object store are optional and do not replace the coordinator.
+Clients share `@t3tools/client-runtime` and the wire contracts in `@t3tools/contracts`. They connect to one `anduril` server over HTTP and WebSocket. The server runs provider CLIs as the OS user it is started as. Factory services are Effect layers in that same process, gated by `T3CODE_FACTORY`. SQLite (`statev2.sqlite`) is the default store for membership, interpreter checkpoints, leases, and the accounting ledger. PostgreSQL, NATS, Redis, and an object store are optional and do not replace the coordinator.
 
 ```mermaid
 flowchart TB
@@ -98,33 +98,33 @@ Control-plane providers with adapters in this repo include Claude Code, Codex, C
 
 ## Repository layout
 
-| Path                                                           | What it is                                                                                                                        |
-| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/server`                                                  | The `t3` server and CLI. Factory implementation is `apps/server/src/factory`. Default listen port is `3773` (`DEFAULT_PORT`).     |
-| `apps/web`                                                     | Vite React client. Factory UI is `apps/web/src/factory`. The document title is Anduril.                                           |
-| `apps/desktop`                                                 | Electron shell around the web app and the server runner.                                                                          |
-| `apps/mobile`                                                  | Expo React Native client, branded Anduril, Anduril Dev, and Anduril Preview.                                                      |
-| `apps/mobile-nitro`                                            | Trial Nitro UI port of the mobile client. Its own README still titles the trial as T3 Code on Nitro UI.                           |
-| `apps/marketing`                                               | Astro marketing site.                                                                                                             |
-| `apps/docs`                                                    | Blume docs package (`@t3tools/docs`) consumed by marketing.                                                                       |
-| `packages/contracts`                                           | Effect Schema wire contracts, including factory RPC.                                                                              |
-| `packages/client-runtime`                                      | Connection and domain state shared by web and mobile.                                                                             |
-| `packages/shared`                                              | Shared runtime helpers, including factory submission and activity helpers.                                                        |
-| `packages/factory-intake-sdk`                                  | Contract for an intake plugin that lives outside the server.                                                                      |
-| `packages/provider-*`, `effect-acp`, `effect-codex-app-server` | Provider adapters.                                                                                                                |
-| `packages/source-control-*`                                    | Git hosting adapters (GitHub, GitLab, Bitbucket, Azure DevOps, Forgejo, GitCafe, Cursor Origin, TanStack Source).                 |
-| `packages/secret-provider-*`                                   | Secret provider adapters, including 1Password.                                                                                    |
-| `packages/issue-tracker-*`                                     | Linear and Jira.                                                                                                                  |
-| `packages/ssh`, `packages/tailscale`                           | SSH askpass helper and Tailscale status.                                                                                          |
-| `docs/`                                                        | User guides, internals, operations, and [factory docs](docs/factory/README.md).                                                   |
-| `infra/factory`                                                | Optional Docker Compose stack: PostgreSQL, NATS, Redis, SeaweedFS, OpenTelemetry, Grafana, and an optional MediaMTX profile.      |
-| `infra/relay`                                                  | T3 Connect relay deployment.                                                                                                      |
-| `scripts/factory`                                              | Operator scripts: B2 installer, worker enrollment, distributed worker, drills, and qualification harnesses.                       |
-| `evals/`                                                       | Paid-model evals for agent-facing text. CI runs graders and typecheck only.                                                       |
-| `examples/factory-intake-sample-plugin`                        | Sample intake plugin that imports only `@t3tools/factory-intake-sdk`.                                                             |
-| `deploy/factory`                                               | Solo and team bills of materials, plus branding and upstream-license rules.                                                       |
-| `native/`                                                      | Rust and C helpers for the control plane: resource monitor, Ghostty terminal, browser secret, Linux window capture, Apple speech. |
-| `.repos/`                                                      | Vendored read-only references. Do not edit or import them.                                                                        |
+| Path                                                           | What it is                                                                                                                         |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/server`                                                  | The `anduril` server and CLI. Factory implementation is `apps/server/src/factory`. Default listen port is `3773` (`DEFAULT_PORT`). |
+| `apps/web`                                                     | Vite React client. Factory UI is `apps/web/src/factory`. The document title is Anduril.                                            |
+| `apps/desktop`                                                 | Electron shell around the web app and the server runner.                                                                           |
+| `apps/mobile`                                                  | Expo React Native client, branded Anduril, Anduril Dev, and Anduril Preview.                                                       |
+| `apps/mobile-nitro`                                            | Trial Nitro UI port of the mobile client. Its own README still titles the trial as T3 Code on Nitro UI.                            |
+| `apps/marketing`                                               | Astro marketing site.                                                                                                              |
+| `apps/docs`                                                    | Blume docs package (`@t3tools/docs`) consumed by marketing.                                                                        |
+| `packages/contracts`                                           | Effect Schema wire contracts, including factory RPC.                                                                               |
+| `packages/client-runtime`                                      | Connection and domain state shared by web and mobile.                                                                              |
+| `packages/shared`                                              | Shared runtime helpers, including factory submission and activity helpers.                                                         |
+| `packages/factory-intake-sdk`                                  | Contract for an intake plugin that lives outside the server.                                                                       |
+| `packages/provider-*`, `effect-acp`, `effect-codex-app-server` | Provider adapters.                                                                                                                 |
+| `packages/source-control-*`                                    | Git hosting adapters (GitHub, GitLab, Bitbucket, Azure DevOps, Forgejo, GitCafe, Cursor Origin, TanStack Source).                  |
+| `packages/secret-provider-*`                                   | Secret provider adapters, including 1Password.                                                                                     |
+| `packages/issue-tracker-*`                                     | Linear and Jira.                                                                                                                   |
+| `packages/ssh`, `packages/tailscale`                           | SSH askpass helper and Tailscale status.                                                                                           |
+| `docs/`                                                        | User guides, internals, operations, and [factory docs](docs/factory/README.md).                                                    |
+| `infra/factory`                                                | Optional Docker Compose stack: PostgreSQL, NATS, Redis, SeaweedFS, OpenTelemetry, Grafana, and an optional MediaMTX profile.       |
+| `infra/relay`                                                  | T3 Connect relay deployment.                                                                                                       |
+| `scripts/factory`                                              | Operator scripts: B2 installer, worker enrollment, distributed worker, drills, and qualification harnesses.                        |
+| `evals/`                                                       | Paid-model evals for agent-facing text. CI runs graders and typecheck only.                                                        |
+| `examples/factory-intake-sample-plugin`                        | Sample intake plugin that imports only `@t3tools/factory-intake-sdk`.                                                              |
+| `deploy/factory`                                               | Solo and team bills of materials, plus branding and upstream-license rules.                                                        |
+| `native/`                                                      | Rust and C helpers for the control plane: resource monitor, Ghostty terminal, browser secret, Linux window capture, Apple speech.  |
+| `.repos/`                                                      | Vendored read-only references. Do not edit or import them.                                                                         |
 
 ### Factory modules on the server
 
@@ -227,7 +227,7 @@ Anduril and T3 Code can be installed and run on the same machine at the same tim
 
 |                         | T3 Code                                                           | Anduril                                                         |
 | ----------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------- |
-| CLI                     | `t3`                                                              | `anduril`                                                       |
+| CLI                     | `anduril`                                                         | `anduril`                                                       |
 | Data folder             | `~/.t3`                                                           | `~/.anduril`                                                    |
 | Default port            | `3773`                                                            | `4773`                                                          |
 | Tailscale Serve port    | `443`                                                             | `8443`                                                          |
@@ -520,7 +520,7 @@ How tests should be written: [docs/internals/15_testing.md](docs/internals/15_te
 Local development and a deployed coordinator are the same server with different flags and state directories.
 
 - **Default state.** SQLite under the server's state directory. Dev clones use `~/.t3/dev`. `T3_FACTORY_STATE_DIR` overrides the factory state root.
-- **Listen address.** The server default port is `3773` on loopback. The solo BOM treats `127.0.0.1:3773` as the coordinator port and says not to bind that port on a public interface without TLS and session tokens. The dev runner uses `13773` / `5733` instead, so a dev session and a default `t3` process can run side by side.
+- **Listen address.** The server default port is `3773` on loopback. The solo BOM treats `127.0.0.1:3773` as the coordinator port and says not to bind that port on a public interface without TLS and session tokens. The dev runner uses `13773` / `5733` instead, so a dev session and a default `anduril` process can run side by side.
 - **One writer.** One active coordinator owns requests, leases, and the audit log. A session lock rejects a second writer. There is no replicated failover. Restoring a coordinator means stopping the old process and starting the replacement with the same state, repository paths, secrets, and database.
 - **Queue cutover.** Set `T3CODE_FACTORY_QUEUE_POSTGRES_URL` only after a backup, on an empty dedicated database. Removing the variable later does not safely return the queue to SQLite. [infra/factory](infra/factory/README.md) is the local way to get PostgreSQL, NATS, Redis, and SeaweedFS.
 - **Identity.** Pairing is the control plane's session. Factory project membership is separate. Optional SSO is `T3CODE_FACTORY_OIDC`. The team BOM still says to terminate a proxy-style `FACTORY_OIDC_*` integration outside the server, because that prefix is not parsed.
