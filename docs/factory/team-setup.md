@@ -55,6 +55,10 @@ Open **Team workspace** on a request or current run. People with the workspace o
 
 For live viewing, follow the [sharing guide](lv/live-viewing-runbook.md). Removing a viewer from a share ends that session. Revoke run access to prevent future viewing.
 
+Builders read the repository's `AGENTS.md` and `CLAUDE.md` files, nested ones included, as they were in the commit the work started from. Changes a builder makes to them apply only to later requests. Builders also see the project's recorded decisions that the requester is allowed to read, unless decision memory is turned off for the project.
+
+When three versions of a request have drawn review, CI or verifier findings, Factory stops starting builder turns for it and the run stops with that reason. Rethink the approach, or revise the request, which starts a new count. A server administrator can change the limit with `ANDURIL_FACTORY_MAX_REPAIR_ROUNDS`.
+
 ## Configure model accounts
 
 New setup conversations use the member’s choice, then the shared project choice, then the server-wide organization choice, then existing project settings. Only a global operator can set the organization choice. These preferences select configured models and do not create provider accounts.

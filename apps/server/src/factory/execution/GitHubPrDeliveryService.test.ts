@@ -4037,6 +4037,14 @@ describe("GitHubPrDeliveryService", () => {
         assert.strictEqual(held.repairHeadSha, "head-sha-1");
         if (feedback === "pr_conflict") assert.strictEqual(held.status, "pr_conflict");
         else assert.strictEqual(held.repairReason, feedback);
+        // Review and CI findings count toward the repair limit, once per PR head.
+        const sql = yield* SqlClient.SqlClient;
+        assert.deepStrictEqual(
+          yield* sql`SELECT head_sha, source, intent_revision FROM factory_repair_findings`,
+          feedback === "pr_conflict"
+            ? []
+            : [{ head_sha: "head-sha-1", source: feedback, intent_revision: 1 }],
+        );
         assert.strictEqual(held.pmActorId, "pm-1");
         assert.strictEqual(held.prNumber, 101);
         assert.strictEqual((yield* Effect.flip(deliver(1))).reason, "transport_error");
