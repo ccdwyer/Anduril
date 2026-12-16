@@ -1385,6 +1385,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
               install({
                 ...REGISTRY_INSTALL_ENV,
                 npm_config_userconfig: NodePath.join(dir, "npmrc"),
+                pnpm_config_userconfig: NodePath.join(dir, "npmrc"),
               }),
             (dir) =>
               Effect.promise(() => NodeFS.promises.rm(dir, { recursive: true, force: true })),
