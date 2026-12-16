@@ -41,6 +41,7 @@ describe("EvaluationMigrations", () => {
           [1, "OfflineEvaluations"],
           [2, "PromotionsAndCanaries"],
           [3, "ActiveCanaryUniqueness"],
+          [4, "ReplayIntegrity"],
         ]);
         assert.isFalse(yield* hasPendingEvaluationMigrations());
 
@@ -156,5 +157,86 @@ describe("EvaluationMigrations", () => {
         `);
         assert.isTrue(Exit.isFailure(deleteDecision));
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("4_ReplayIntegrity keeps existing reports and their case pairs", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA foreign_keys = ON`;
+      // A database at migration 3, reduced to the two tables migration 4 rebuilds.
+      yield* sql`
+        CREATE TABLE factory_evaluation_sql_migrations (
+          migration_id integer primary key not null,
+          created_at datetime not null default current_timestamp,
+          name VARCHAR(255) NOT NULL
+        )
+      `;
+      yield* sql`
+        INSERT INTO factory_evaluation_sql_migrations (migration_id, name)
+        VALUES (1, 'OfflineEvaluations'), (2, 'PromotionsAndCanaries'), (3, 'ActiveCanaryUniqueness')
+      `;
+      yield* sql`
+        CREATE TABLE factory_offline_eval_runs (
+          eval_id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL, split_manifest_id TEXT NOT NULL,
+          matched_case_count INTEGER NOT NULL, min_required_cases INTEGER NOT NULL,
+          baseline_false_passes INTEGER NOT NULL, candidate_false_passes INTEGER NOT NULL,
+          baseline_false_failures INTEGER NOT NULL, candidate_false_failures INTEGER NOT NULL,
+          baseline_median_cost_usd REAL NOT NULL, candidate_median_cost_usd REAL NOT NULL,
+          verdict TEXT NOT NULL CHECK (
+            verdict IN ('pass', 'fail_false_pass_increase', 'fail_regression', 'inconclusive')
+          ),
+          completed_at_ms INTEGER NOT NULL
+        )
+      `;
+      yield* sql`
+        CREATE TABLE factory_offline_eval_case_pairs (
+          eval_id TEXT NOT NULL, case_id TEXT NOT NULL, case_diff_json TEXT NOT NULL,
+          PRIMARY KEY (eval_id, case_id),
+          FOREIGN KEY (eval_id) REFERENCES factory_offline_eval_runs (eval_id) ON DELETE CASCADE
+        ) WITHOUT ROWID
+      `;
+      yield* sql`
+        INSERT INTO factory_offline_eval_runs VALUES
+          ('eval:old', 'proposal:1', 'split:1', 1, 1, 0, 0, 0, 0, 1, 1, 'pass', 1000)
+      `;
+      yield* sql`
+        INSERT INTO factory_offline_eval_case_pairs VALUES ('eval:old', 'case-1', '{"caseId":"case-1"}')
+      `;
+
+      assert.deepStrictEqual(yield* runEvaluationMigrations(), [[4, "ReplayIntegrity"]]);
+
+      const pairs = yield* sql<{ readonly case_id: string }>`
+        SELECT case_id FROM factory_offline_eval_case_pairs WHERE eval_id = 'eval:old'
+      `;
+      assert.deepStrictEqual(
+        pairs.map((row) => row.case_id),
+        ["case-1"],
+      );
+      const [old] = yield* sql<{ readonly verdict: string; readonly case_set_sha256: null }>`
+        SELECT verdict, case_set_sha256 FROM factory_offline_eval_runs WHERE eval_id = 'eval:old'
+      `;
+      assert.deepStrictEqual(old, { verdict: "pass", case_set_sha256: null });
+
+      yield* sql`
+        INSERT INTO factory_offline_eval_runs (
+          eval_id, proposal_id, split_manifest_id, matched_case_count, min_required_cases,
+          baseline_false_passes, candidate_false_passes, baseline_false_failures,
+          candidate_false_failures, baseline_median_cost_usd, candidate_median_cost_usd,
+          verdict, completed_at_ms, case_set_sha256, invalid_reasons_json
+        ) VALUES (
+          'eval:new', 'proposal:1', 'split:1', 0, 1, 0, 0, 0, 0, 0, 0, 'invalid', 2000,
+          ${SHA_A}, '["Trials were answered by different models (a, b)."]'
+        )
+      `;
+      const invalidWithoutReason = yield* Effect.exit(sql`
+        UPDATE factory_offline_eval_runs SET invalid_reasons_json = NULL WHERE eval_id = 'eval:new'
+      `);
+      assert.isTrue(Exit.isFailure(invalidWithoutReason));
+
+      // The case pairs still follow their report.
+      yield* sql`DELETE FROM factory_offline_eval_runs WHERE eval_id = 'eval:old'`;
+      const orphans = yield* sql`SELECT 1 FROM factory_offline_eval_case_pairs`;
+      assert.strictEqual(orphans.length, 0);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

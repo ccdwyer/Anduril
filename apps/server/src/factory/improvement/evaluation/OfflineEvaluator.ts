@@ -7,6 +7,7 @@ import {
   OfflineEvalCaseDiff,
   OfflineEvalId,
   type OfflineEvalReport,
+  type OfflineEvalTrialProvenance,
   type OfflineEvalVerdict,
   type ProposalId,
   type SplitEntityKind,
@@ -45,12 +46,17 @@ export interface MatchedCaseOutcome {
   readonly baselineCostUsd: number;
   readonly candidateCostUsd: number;
   readonly notes?: string;
+  /** What each side's trial reported about how it ran. A side without one makes the run invalid. */
+  readonly baselineTrial?: OfflineEvalTrialProvenance;
+  readonly candidateTrial?: OfflineEvalTrialProvenance;
 }
 
 export interface MatchedCaseEvaluationContext {
   readonly proposal: ImprovementProposal;
   readonly splitManifest: SplitManifestView;
   readonly heldOutCases: ReadonlyArray<HeldOutEvalCaseDescriptor>;
+  /** Hash of `heldOutCases`, recorded on the report. */
+  readonly caseSetSha256: string;
 }
 
 export type MatchedCaseEvaluatorFn = (
@@ -77,6 +83,8 @@ interface OfflineEvalRunRow {
   readonly candidate_median_cost_usd: number;
   readonly verdict: OfflineEvalVerdict;
   readonly completed_at_ms: number;
+  readonly case_set_sha256: string | null;
+  readonly invalid_reasons_json: string | null;
 }
 
 interface OfflineEvalCasePairRow {
@@ -94,8 +102,113 @@ const computeMedian = (values: ReadonlyArray<number>): number => {
   return ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
 };
 
-const sha256Short = (input: string): string =>
-  NodeCrypto.createHash("sha256").update(input, "utf8").digest("hex").slice(0, 12);
+const sha256Hex = (input: string): string =>
+  NodeCrypto.createHash("sha256").update(input, "utf8").digest("hex");
+
+const sha256Short = (input: string): string => sha256Hex(input).slice(0, 12);
+
+const encodeReasonsJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+const decodeReasonsJson = Schema.decodeSync(
+  Schema.fromJsonString(Schema.Array(TrimmedNonEmptyString)),
+);
+
+/** Identifies the held-out case set: every case's kind and ID, in a fixed order. */
+export const computeCaseSetSha256 = (cases: ReadonlyArray<HeldOutEvalCaseDescriptor>): string =>
+  sha256Hex(
+    cases
+      .map((c) => `${c.entityKind}\t${c.caseId}`)
+      .toSorted()
+      .join("\n"),
+  );
+
+type TrialSide = "baseline" | "candidate";
+
+const listValues = (values: ReadonlySet<string>) => [...values].toSorted().join(", ");
+
+/**
+ * Comparable only when every trial ran one model and tool set, each case's trials ran one fixture,
+ * and only the candidate trial had the change. Otherwise a model fallback or an ignored candidate
+ * looks like "no effect" or a false improvement. Returns why the comparison is invalid.
+ */
+export const checkReplayIntegrity = (
+  cases: ReadonlyArray<{
+    readonly caseId: string;
+    readonly baselineTrial?: OfflineEvalTrialProvenance | undefined;
+    readonly candidateTrial?: OfflineEvalTrialProvenance | undefined;
+  }>,
+): ReadonlyArray<string> => {
+  const reasons: Array<string> = [];
+  const models = new Set<string>();
+  const toolSets = new Set<string>();
+  const unrecorded: Array<string> = [];
+  const unreported = { model: [] as string[], toolSet: [] as string[], fixture: [] as string[] };
+  const fixtureMismatch: Array<string> = [];
+  const candidateIgnored: Array<string> = [];
+  const baselineContaminated: Array<string> = [];
+
+  for (const item of cases) {
+    const trials: ReadonlyArray<readonly [TrialSide, OfflineEvalTrialProvenance | undefined]> = [
+      ["baseline", item.baselineTrial],
+      ["candidate", item.candidateTrial],
+    ];
+    for (const [side, trial] of trials) {
+      if (trial === undefined) {
+        unrecorded.push(`${item.caseId} (${side})`);
+        continue;
+      }
+      const label = `${item.caseId} (${side})`;
+      if (trial.observedModel === null) unreported.model.push(label);
+      else models.add(trial.observedModel);
+      if (trial.toolSetSha256 === null) unreported.toolSet.push(label);
+      else toolSets.add(trial.toolSetSha256);
+      if (trial.fixtureSha256 === null) unreported.fixture.push(label);
+    }
+    const { baselineTrial, candidateTrial } = item;
+    if (baselineTrial?.candidateApplied === true) baselineContaminated.push(item.caseId);
+    if (candidateTrial !== undefined && !candidateTrial.candidateApplied) {
+      candidateIgnored.push(item.caseId);
+    }
+    if (
+      baselineTrial?.fixtureSha256 != null &&
+      candidateTrial?.fixtureSha256 != null &&
+      baselineTrial.fixtureSha256 !== candidateTrial.fixtureSha256
+    ) {
+      fixtureMismatch.push(item.caseId);
+    }
+  }
+
+  const named = (ids: ReadonlyArray<string>) => ids.join(", ");
+  if (unrecorded.length > 0) {
+    reasons.push(`No record of how these trials ran: ${named(unrecorded)}.`);
+  }
+  if (unreported.model.length > 0) {
+    reasons.push(
+      `These trials did not report the model that answered: ${named(unreported.model)}.`,
+    );
+  }
+  if (unreported.toolSet.length > 0) {
+    reasons.push(`These trials did not report their tool set: ${named(unreported.toolSet)}.`);
+  }
+  if (unreported.fixture.length > 0) {
+    reasons.push(`These trials did not report their fixture: ${named(unreported.fixture)}.`);
+  }
+  if (models.size > 1) {
+    reasons.push(`Trials were answered by different models (${listValues(models)}).`);
+  }
+  if (toolSets.size > 1) reasons.push(`Trials ran with ${toolSets.size} different tool sets.`);
+  if (fixtureMismatch.length > 0) {
+    reasons.push(`Baseline and candidate ran different fixtures for: ${named(fixtureMismatch)}.`);
+  }
+  if (candidateIgnored.length > 0) {
+    reasons.push(`The candidate change was not applied for: ${named(candidateIgnored)}.`);
+  }
+  if (baselineContaminated.length > 0) {
+    reasons.push(
+      `The baseline already had the candidate change for: ${named(baselineContaminated)}.`,
+    );
+  }
+  return reasons;
+};
 
 /**
  * F-7 verdict gate: any false-pass increase fails unconditionally; sparse data yields inconclusive;
@@ -120,6 +233,27 @@ export const computeOfflineEvalVerdict = (input: {
   }
   return "pass";
 };
+
+const TEST_TOOL_SET_SHA256 = sha256Hex("test-tool-set");
+const TEST_FIXTURE_SHA256 = sha256Hex("test-fixture");
+
+/** Trial records for a sound test comparison: one model, tool set and fixture on both sides. */
+export const soundTestTrials = (): Pick<MatchedCaseOutcome, "baselineTrial" | "candidateTrial"> => {
+  const trial = {
+    observedModel: TrimmedNonEmptyString.make("test-model"),
+    toolSetSha256: TEST_TOOL_SET_SHA256,
+    fixtureSha256: TEST_FIXTURE_SHA256,
+  };
+  return {
+    baselineTrial: { ...trial, candidateApplied: false },
+    candidateTrial: { ...trial, candidateApplied: true },
+  };
+};
+
+const withTestTrials = (outcome: MatchedCaseOutcome): MatchedCaseOutcome =>
+  outcome.baselineTrial !== undefined || outcome.candidateTrial !== undefined
+    ? outcome
+    : { ...outcome, ...soundTestTrials() };
 
 /**
  * Explicit deterministic test helper for matched-case evaluation over `held_out_eval` split
@@ -146,11 +280,15 @@ export const makeDeterministicTestCaseEvaluator =
           baselineCostUsd,
           candidateCostUsd,
           notes: `Deterministic test held-out matched case (${descriptor.entityKind})`,
+          ...soundTestTrials(),
         };
       }),
     );
 
-/** Convenience helper for injecting deterministic held-out case datasets in tests and R23 harnesses. */
+/**
+ * Convenience helper for injecting deterministic held-out case datasets in tests and R23 harnesses.
+ * A case that gives neither trial record gets `soundTestTrials()`.
+ */
 export const makeDatasetCaseEvaluator =
   (
     resolveCases:
@@ -159,10 +297,11 @@ export const makeDatasetCaseEvaluator =
   ): MatchedCaseEvaluatorFn =>
   ({ proposal }) =>
     Effect.sync(() => {
-      if (typeof resolveCases === "function") {
-        return resolveCases(proposal);
-      }
-      return resolveCases.get(proposal.proposalId) ?? [];
+      const cases =
+        typeof resolveCases === "function"
+          ? resolveCases(proposal)
+          : (resolveCases.get(proposal.proposalId) ?? []);
+      return cases.map(withTestTrials);
     });
 
 const mapStoreError =
@@ -222,6 +361,10 @@ const rowToReport = (
   verdict: row.verdict,
   caseDiffs,
   completedAtMs: row.completed_at_ms,
+  ...(row.case_set_sha256 !== null ? { caseSetSha256: row.case_set_sha256 } : {}),
+  ...(row.invalid_reasons_json !== null
+    ? { invalidReasons: decodeReasonsJson(row.invalid_reasons_json) }
+    : {}),
 });
 
 const collectHeldOutDescriptors = (
@@ -324,6 +467,7 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
     const splitManifest = splitOpt.value;
 
     const heldOutCases = collectHeldOutDescriptors(splitManifest);
+    const caseSetSha256 = computeCaseSetSha256(heldOutCases);
     // Older manifests could reuse an ID across runs and fixtures. The runner returns only IDs.
     const formationIds = new Set<string>([
       ...splitManifest.proposalFormationRunIds,
@@ -346,6 +490,7 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
             proposal,
             splitManifest,
             heldOutCases,
+            caseSetSha256,
           })
         : [];
 
@@ -411,6 +556,8 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
         baselineCostUsd: outcome.baselineCostUsd,
         candidateCostUsd: outcome.candidateCostUsd,
         ...(outcome.notes !== undefined ? { notes: outcome.notes } : {}),
+        ...(outcome.baselineTrial !== undefined ? { baselineTrial: outcome.baselineTrial } : {}),
+        ...(outcome.candidateTrial !== undefined ? { candidateTrial: outcome.candidateTrial } : {}),
       });
     }
 
@@ -435,12 +582,15 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
       baselineFalseFailures,
       candidateFalseFailures,
     });
+    const invalidReasons = caseDiffs.length > 0 ? checkReplayIntegrity(caseDiffs) : [];
     const verdict: OfflineEvalVerdict =
       caseRunner === undefined
         ? "inconclusive"
-        : rawVerdict === "pass" && missingHeldOutDescriptor
-          ? "inconclusive"
-          : rawVerdict;
+        : invalidReasons.length > 0
+          ? "invalid"
+          : rawVerdict === "pass" && missingHeldOutDescriptor
+            ? "inconclusive"
+            : rawVerdict;
 
     const completedAtMs = yield* currentTimeMs(input.nowMs);
     evalSeq += 1;
@@ -461,12 +611,13 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
               eval_id, proposal_id, split_manifest_id, matched_case_count, min_required_cases,
               baseline_false_passes, candidate_false_passes, baseline_false_failures,
               candidate_false_failures, baseline_median_cost_usd, candidate_median_cost_usd,
-              verdict, completed_at_ms
+              verdict, completed_at_ms, case_set_sha256, invalid_reasons_json
             ) VALUES (
               ${evalId}, ${proposal.proposalId}, ${proposal.splitManifestId}, ${matchedCaseCount},
               ${minRequiredCases}, ${baselineFalsePasses}, ${candidateFalsePasses},
               ${baselineFalseFailures}, ${candidateFalseFailures}, ${baselineMedianCostUsd},
-              ${candidateMedianCostUsd}, ${verdict}, ${completedAtMs}
+              ${candidateMedianCostUsd}, ${verdict}, ${completedAtMs}, ${caseSetSha256},
+              ${invalidReasons.length > 0 ? encodeReasonsJson(invalidReasons) : null}
             )
           `;
 
@@ -501,6 +652,10 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
       verdict,
       caseDiffs: sortedDiffs,
       completedAtMs,
+      caseSetSha256,
+      ...(invalidReasons.length > 0
+        ? { invalidReasons: invalidReasons.map((reason) => TrimmedNonEmptyString.make(reason)) }
+        : {}),
     } satisfies OfflineEvalReport;
   });
 
@@ -512,7 +667,7 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
         eval_id, proposal_id, split_manifest_id, matched_case_count, min_required_cases,
         baseline_false_passes, candidate_false_passes, baseline_false_failures,
         candidate_false_failures, baseline_median_cost_usd, candidate_median_cost_usd,
-        verdict, completed_at_ms
+        verdict, completed_at_ms, case_set_sha256, invalid_reasons_json
       FROM factory_offline_eval_runs
       WHERE eval_id = ${evalId}
       LIMIT 1
@@ -529,7 +684,7 @@ const make = Effect.fn("OfflineEvaluator.make")(function* (options: OfflineEvalu
           eval_id, proposal_id, split_manifest_id, matched_case_count, min_required_cases,
           baseline_false_passes, candidate_false_passes, baseline_false_failures,
           candidate_false_failures, baseline_median_cost_usd, candidate_median_cost_usd,
-          verdict, completed_at_ms
+          verdict, completed_at_ms, case_set_sha256, invalid_reasons_json
         FROM factory_offline_eval_runs
         WHERE proposal_id = ${proposalId}
         ORDER BY completed_at_ms DESC, rowid DESC

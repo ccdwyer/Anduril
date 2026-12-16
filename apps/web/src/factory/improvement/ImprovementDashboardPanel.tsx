@@ -48,6 +48,8 @@ const verdictBadgeClass = (verdict: OfflineEvalVerdict): string => {
       return "border-destructive/40 bg-destructive/10 text-destructive";
     case "inconclusive":
       return "border-warning/50 bg-warning/15 text-warning";
+    case "invalid":
+      return "border-destructive/50 bg-destructive/15 text-destructive";
   }
 };
 
@@ -160,6 +162,8 @@ function ImprovementDashboardPanelBody(
         return gt`Fail: regression`;
       case "inconclusive":
         return gt`Inconclusive`;
+      case "invalid":
+        return gt`Invalid comparison`;
     }
   };
 
@@ -193,19 +197,20 @@ function ImprovementDashboardPanelBody(
         setDecisionError(
           gt`Decision unconfirmed. Refresh and check the owner record before retrying.`,
         );
+        setSubmittingDecision(false);
         return;
       }
       setDecisionMessage(
         decision === "approve" ? gt`Owner approval recorded.` : gt`Owner rejection recorded.`,
       );
       setDecisionRationale("");
+      setSubmittingDecision(false);
     } catch (error) {
       setDecisionError(
         error instanceof Error && error.message.trim().length > 0
           ? error.message
           : gt`Failed to record owner decision.`,
       );
-    } finally {
       setSubmittingDecision(false);
     }
   };
@@ -237,19 +242,20 @@ function ImprovementDashboardPanelBody(
         setRollbackError(
           gt`Rollback unconfirmed. Refresh and check the canary version before retrying.`,
         );
+        setRollingBack(false);
         return;
       }
       setRollbackMessage(
         gt`Manual rollback recorded. Verify the next run uses the previous version.`,
       );
       setRollbackReason("");
+      setRollingBack(false);
     } catch (error) {
       setRollbackError(
         error instanceof Error && error.message.trim().length > 0
           ? error.message
           : gt`Failed to submit manual canary rollback.`,
       );
-    } finally {
       setRollingBack(false);
     }
   };
@@ -399,6 +405,16 @@ function ImprovementDashboardPanelBody(
             <p className="text-muted-foreground">
               {gt`Evaluation`} · {evalReport.evalId}
             </p>
+            {evalReport.invalidReasons && evalReport.invalidReasons.length > 0 ? (
+              <div data-testid="improvement-eval-invalid-reasons" className="text-destructive">
+                <p className="font-medium">{gt`Baseline and candidate trials are not comparable:`}</p>
+                <ul className="list-disc pl-4">
+                  {evalReport.invalidReasons.map((reason) => (
+                    <li key={reason}>{reason}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {evalReport.matchedCaseCount > 0 ? (
               <table
                 data-testid="improvement-eval-table"

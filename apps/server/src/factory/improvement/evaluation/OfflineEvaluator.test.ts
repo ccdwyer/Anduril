@@ -20,12 +20,15 @@ import { runEvaluationMigrations } from "./EvaluationMigrations.ts";
 import {
   DEFAULT_MIN_REQUIRED_CASES,
   type MatchedCaseOutcome,
+  checkReplayIntegrity,
+  computeCaseSetSha256,
   computeOfflineEvalVerdict,
   layer as offlineEvaluatorLayer,
   layerWith as offlineEvaluatorLayerWith,
   makeDatasetCaseEvaluator,
   makeDeterministicTestCaseEvaluator,
   makeLayer as makeOfflineEvaluatorLayer,
+  soundTestTrials,
 } from "./OfflineEvaluator.ts";
 
 const PROJECT_MAIN = ProjectId.make("proj-eval-main");
@@ -514,4 +517,166 @@ describe("OfflineEvaluator (F-7)", () => {
       );
     },
   );
+});
+
+describe("OfflineEvaluator replay integrity", () => {
+  const sound = soundTestTrials();
+  const baseline = sound.baselineTrial!;
+  const candidate = sound.candidateTrial!;
+  const otherSha = "b".repeat(64);
+
+  it.each([
+    {
+      name: "a model fallback on the candidate side",
+      trials: {
+        baselineTrial: baseline,
+        candidateTrial: { ...candidate, observedModel: "small-fallback-model" },
+      },
+      reason: "Trials were answered by different models (small-fallback-model, test-model).",
+    },
+    {
+      name: "a different tool set",
+      trials: {
+        baselineTrial: baseline,
+        candidateTrial: { ...candidate, toolSetSha256: otherSha },
+      },
+      reason: "Trials ran with 2 different tool sets.",
+    },
+    {
+      name: "a different fixture",
+      trials: {
+        baselineTrial: { ...baseline, fixtureSha256: otherSha },
+        candidateTrial: candidate,
+      },
+      reason: "Baseline and candidate ran different fixtures for: case-1.",
+    },
+    {
+      name: "a candidate the trial ignored",
+      trials: {
+        baselineTrial: baseline,
+        candidateTrial: { ...candidate, candidateApplied: false },
+      },
+      reason: "The candidate change was not applied for: case-1.",
+    },
+    {
+      name: "a baseline that already had the candidate",
+      trials: { baselineTrial: { ...baseline, candidateApplied: true }, candidateTrial: candidate },
+      reason: "The baseline already had the candidate change for: case-1.",
+    },
+    {
+      name: "a trial with no record",
+      trials: { baselineTrial: baseline },
+      reason: "No record of how these trials ran: case-1 (candidate).",
+    },
+    {
+      name: "a trial that did not report its model",
+      trials: { baselineTrial: { ...baseline, observedModel: null }, candidateTrial: candidate },
+      reason: "These trials did not report the model that answered: case-1 (baseline).",
+    },
+  ] as const)("marks $name invalid", ({ trials, reason }) => {
+    assert.deepStrictEqual(checkReplayIntegrity([{ caseId: "case-1", ...trials } as never]), [
+      reason,
+    ]);
+  });
+
+  it("compares the model across cases, not only within one", () => {
+    assert.deepStrictEqual(checkReplayIntegrity([{ caseId: "case-1", ...sound }]), []);
+    assert.deepStrictEqual(
+      checkReplayIntegrity([
+        { caseId: "case-1", ...sound },
+        {
+          caseId: "case-2",
+          baselineTrial: { ...baseline, observedModel: "model-b" as never },
+          candidateTrial: { ...candidate, observedModel: "model-b" as never },
+        },
+      ]),
+      ["Trials were answered by different models (model-b, test-model)."],
+    );
+  });
+
+  it.effect("records the case set hash and reports an invalid comparison with its reasons", () => {
+    const casesByProposal = new Map<ProposalId, ReadonlyArray<MatchedCaseOutcome>>();
+    const fakes = makeFakeFPorts();
+    const testLayer = Layer.provideMerge(
+      makeOfflineEvaluatorLayer(makeDatasetCaseEvaluator(casesByProposal)),
+      Layer.mergeAll(
+        NodeSqliteClient.layer({ filename: ":memory:" }),
+        Layer.succeed(DataSplitPort, fakes.dataSplit),
+        Layer.succeed(ProposalStorePort, fakes.proposalStore),
+      ),
+    );
+    const improved = (caseId: string): MatchedCaseOutcome => ({
+      caseId,
+      baselinePassed: false,
+      candidatePassed: true,
+      groundTruthPassed: true,
+      baselineCostUsd: 1,
+      candidateCostUsd: 0.5,
+    });
+    const caseIds = [
+      "run-eval-1",
+      "run-eval-2",
+      "run-eval-3",
+      "fix-eval-4",
+      "fix-eval-5",
+      "fix-eval-6",
+    ];
+
+    return Effect.gen(function* () {
+      yield* runEvaluationMigrations();
+      const evaluator = yield* OfflineEvalPort;
+      const { proposal } = yield* setupProposalAndSplit;
+      const expectedHash = computeCaseSetSha256([
+        { caseId: "run-eval-3", entityKind: "run" },
+        { caseId: "run-eval-1", entityKind: "run" },
+        { caseId: "run-eval-2", entityKind: "run" },
+        { caseId: "fix-eval-4", entityKind: "fixture" },
+        { caseId: "fix-eval-5", entityKind: "fixture" },
+        { caseId: "fix-eval-6", entityKind: "fixture" },
+      ]);
+
+      casesByProposal.set(proposal.proposalId, caseIds.map(improved));
+      const soundReport = yield* evaluator.evaluateProposal({
+        proposalId: proposal.proposalId,
+        nowMs: 10_000,
+      });
+      assert.strictEqual(soundReport.verdict, "pass");
+      assert.strictEqual(soundReport.caseSetSha256, expectedHash);
+      assert.isUndefined(soundReport.invalidReasons);
+
+      // Every case "improved", but the candidate side fell back to another model on one case.
+      casesByProposal.set(
+        proposal.proposalId,
+        caseIds.map((caseId, index) => ({
+          ...improved(caseId),
+          ...(index === 0
+            ? {
+                baselineTrial: baseline,
+                candidateTrial: { ...candidate, observedModel: "small-fallback-model" as never },
+              }
+            : {}),
+        })),
+      );
+      const invalidReport = yield* evaluator.evaluateProposal({
+        proposalId: proposal.proposalId,
+        nowMs: 11_000,
+      });
+      assert.strictEqual(invalidReport.verdict, "invalid");
+      assert.deepStrictEqual(invalidReport.invalidReasons, [
+        "Trials were answered by different models (small-fallback-model, test-model).",
+      ]);
+
+      const stored = yield* evaluator.getReport(invalidReport.evalId);
+      assert.isTrue(Option.isSome(stored));
+      if (Option.isSome(stored)) {
+        assert.strictEqual(stored.value.verdict, "invalid");
+        assert.strictEqual(stored.value.caseSetSha256, expectedHash);
+        assert.deepStrictEqual(stored.value.invalidReasons, invalidReport.invalidReasons);
+        assert.deepStrictEqual(
+          stored.value.caseDiffs.find((diff) => diff.caseId === "run-eval-1")?.candidateTrial,
+          { ...candidate, observedModel: "small-fallback-model" },
+        );
+      }
+    }).pipe(Effect.provide(testLayer));
+  });
 });
