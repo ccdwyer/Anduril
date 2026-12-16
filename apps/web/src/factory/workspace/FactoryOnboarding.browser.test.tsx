@@ -32,6 +32,7 @@ import {
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
+  environmentConnected,
   installFakeEnvironment,
   publishProject,
   type FakeDriver,
@@ -224,6 +225,7 @@ it("leads a first-time owner from an empty app to Factory through the selected p
   const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
+  await environmentConnected();
   let actions = 0;
   const click = async (target: ReturnType<typeof page.getByRole>) => {
     await expect.element(target, { timeout: 3000 }).toBeVisible();
