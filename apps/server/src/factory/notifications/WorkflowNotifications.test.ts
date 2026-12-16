@@ -672,6 +672,28 @@ it.effect(
           ["budget_breached", "ops", "delivered"],
         ],
       );
+
+      // A runaway run alerts once, once more marked repeated, then only records, whatever the count.
+      const runaway = (calls: number) =>
+        raiseOperatorAlert({
+          projectId,
+          kind: "turn_runaway",
+          subject: "run run-7",
+          reason: `One turn made ${calls} tool calls (limit 400). Report only: the turn kept running.`,
+          requestId: "req-1",
+          runId: "run-7",
+        });
+      assert.deepStrictEqual(
+        [yield* runaway(400), yield* runaway(800), yield* runaway(1_200)].map((alert) => [
+          alert.delivery,
+          alert.repeated,
+        ]),
+        [
+          ["queued", false],
+          ["queued", true],
+          ["repeat_suppressed", true],
+        ],
+      );
     }).pipe(
       Effect.provide(
         PluginRegistry.layer.pipe(

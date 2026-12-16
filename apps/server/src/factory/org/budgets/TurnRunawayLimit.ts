@@ -9,10 +9,12 @@ import {
   type TurnTokenUsage,
 } from "@t3tools/contracts";
 import * as Config from "effect/Config";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
@@ -22,14 +24,12 @@ import {
   type OrchestratorV2Error,
 } from "../../../orchestration-v2/Orchestrator.ts";
 import { forkParked } from "../../../serverActivation.ts";
-import {
-  raiseOperatorAlertLogged,
-  type OperatorAlertInput,
-} from "../../notifications/OperatorAlerts.ts";
+import { raiseOperatorAlert, type OperatorAlertInput } from "../../notifications/OperatorAlerts.ts";
 
 /**
  * Cost caps bound a request or a project, not one turn. This catches a single factory turn that
- * loops: the same tool call over and over, or tool calls or tokens far past any normal turn.
+ * loops: the same tool call with the same result, over and over in a row, or tool calls or tokens
+ * far past any normal turn.
  * `report` records and alerts and lets the turn run; `enforce` also interrupts its run.
  */
 
@@ -47,7 +47,8 @@ export const DEFAULT_TURN_RUNAWAY_LIMITS: TurnRunawayLimits = {
   mode: "report",
   maxTokens: 5_000_000,
   maxToolCalls: 400,
-  maxRepeatedToolCalls: 25,
+  // In a row with the same result: a test loop whose output changes resets the count.
+  maxRepeatedToolCalls: 10,
 };
 
 // Cache reads cost about a tenth of fresh input, so a long cached turn is not mistaken for a loop.
@@ -92,21 +93,31 @@ interface TurnState {
   runAttemptId: string | null;
   tokens: number;
   readonly toolItems: Set<string>;
-  readonly repeats: Map<string, number>;
+  readonly finishedItems: Set<string>;
+  lastCall: string | null;
+  streak: number;
   maxRepeats: number;
-  tripped: boolean;
+  handled: boolean;
 }
 
+const FINISHED = new Set(["completed", "failed", "cancelled", "interrupted"]);
+
 const MAX_TRACKED_TURNS = 1_000;
+
+// Numbers in output are mostly timings and counts; a loop repeats the rest.
+const resultOf = (output: unknown, omitted: boolean | undefined) =>
+  output === undefined || omitted === true
+    ? ""
+    : (typeof output === "string" ? output : JSON.stringify(output)).replace(/\d+/g, "#");
 
 const signatureOf = (
   item: Extract<OrchestrationV2StoredEvent["event"], { type: "turn-item.updated" }>["payload"],
 ) => {
   switch (item.type) {
     case "command_execution":
-      return `command\0${item.input.trim()}`;
+      return `command\0${item.input.trim()}\0${item.exitCode ?? ""}\0${resultOf(item.output, item.outputOmitted)}`;
     case "dynamic_tool":
-      return `tool\0${item.toolName ?? ""}\0${JSON.stringify(item.input ?? null)}`;
+      return `tool\0${item.toolName ?? ""}\0${JSON.stringify(item.input ?? null)}\0${resultOf(item.output, item.outputOmitted)}`;
     case "web_search":
       return `web\0${(item.patterns ?? []).join("\0")}`;
     case "file_search":
@@ -117,34 +128,40 @@ const signatureOf = (
 };
 
 /**
- * Counts each live turn from upstream events: distinct tool calls, identical calls (by a hash of
- * their input), and weighted tokens. Returns a trip the first time a turn crosses a limit.
+ * Counts each live turn from upstream events: distinct tool calls, the longest run of finished
+ * calls identical in input and result (by hash), and weighted tokens. A turn past a limit returns
+ * a trip on each event until `markHandled`, so a trip that could not be handled is tried again.
  */
 export const makeTurnRunawayTracker = (limits: TurnRunawayLimits) => {
   const turns = new Map<string, TurnState>();
+  // Map order is last activity: a busy turn, which a runaway is, is never the one evicted.
   const stateFor = (providerTurnId: string, threadId: ThreadId) => {
     let state = turns.get(providerTurnId);
     if (state === undefined) {
       if (turns.size >= MAX_TRACKED_TURNS) {
-        const oldest = turns.keys().next();
-        if (!oldest.done) turns.delete(oldest.value);
+        const idlest = turns.keys().next();
+        if (!idlest.done) turns.delete(idlest.value);
       }
       state = {
         threadId,
         runAttemptId: null,
         tokens: 0,
         toolItems: new Set(),
-        repeats: new Map(),
+        finishedItems: new Set(),
+        lastCall: null,
+        streak: 0,
         maxRepeats: 0,
-        tripped: false,
+        handled: false,
       };
-      turns.set(providerTurnId, state);
+    } else {
+      turns.delete(providerTurnId);
     }
+    turns.set(providerTurnId, state);
     return state;
   };
 
   const check = (providerTurnId: string, state: TurnState): TurnRunawayTrip | undefined => {
-    if (state.tripped) return undefined;
+    if (state.handled) return undefined;
     const observed = {
       tokens: state.tokens,
       toolCalls: state.toolItems.size,
@@ -152,7 +169,6 @@ export const makeTurnRunawayTracker = (limits: TurnRunawayLimits) => {
     };
     const reason = exceedsTurnRunawayLimit(observed, limits);
     if (reason === null) return undefined;
-    state.tripped = true;
     return {
       providerTurnId,
       threadId: state.threadId,
@@ -185,19 +201,26 @@ export const makeTurnRunawayTracker = (limits: TurnRunawayLimits) => {
       const signature = signatureOf(item);
       if (signature === undefined) return undefined;
       const state = stateFor(providerTurnId, item.threadId);
-      // An item is updated many times as it runs; it is one call.
-      if (state.toolItems.has(item.id)) return undefined;
+      // An item is updated many times as it runs; it is one call, compared once it finishes.
       state.toolItems.add(item.id);
-      const key = NodeCrypto.createHash("sha256").update(signature).digest("hex");
-      const count = (state.repeats.get(key) ?? 0) + 1;
-      state.repeats.set(key, count);
-      state.maxRepeats = Math.max(state.maxRepeats, count);
+      if (FINISHED.has(item.status) && !state.finishedItems.has(item.id)) {
+        state.finishedItems.add(item.id);
+        const call = NodeCrypto.createHash("sha256").update(signature).digest("hex");
+        state.streak = call === state.lastCall ? state.streak + 1 : 1;
+        state.lastCall = call;
+        state.maxRepeats = Math.max(state.maxRepeats, state.streak);
+      }
       return check(providerTurnId, state);
     }
     return undefined;
   };
 
-  return { observe, trackedTurns: () => turns.size };
+  const markHandled = (providerTurnId: string) => {
+    const state = turns.get(providerTurnId);
+    if (state !== undefined) state.handled = true;
+  };
+
+  return { observe, markHandled, trackedTurns: () => turns.size };
 };
 
 const tripSummary = (trip: TurnRunawayTrip, limits: TurnRunawayLimits) => {
@@ -205,7 +228,7 @@ const tripSummary = (trip: TurnRunawayTrip, limits: TurnRunawayLimits) => {
     case "tokens":
       return `One turn spent about ${Math.round(trip.tokens).toLocaleString("en-US")} tokens (limit ${limits.maxTokens.toLocaleString("en-US")})`;
     case "repeated_tool_call":
-      return `One turn made the same tool call ${trip.maxRepeats} times (limit ${limits.maxRepeatedToolCalls})`;
+      return `One turn made the same tool call with the same result ${trip.maxRepeats} times in a row (limit ${limits.maxRepeatedToolCalls})`;
     case "tool_calls":
       return `One turn made ${trip.toolCalls} tool calls (limit ${limits.maxToolCalls})`;
   }
@@ -217,10 +240,18 @@ export interface FactoryTurnOwner {
   readonly runId: string;
 }
 
+/** Looking up the turn's owner or recording its alert failed; the trip is tried again. */
+export class TurnRunawayHandlingError extends Schema.TaggedError<TurnRunawayHandlingError>()(
+  "TurnRunawayHandlingError",
+  { operation: Schema.Literals(["resolve_owner", "alert"]), cause: Schema.Defect() },
+) {}
+
 export interface TurnRunawayDeps {
   /** The factory request and run behind a run attempt; undefined for a turn outside the factory. */
-  readonly resolveOwner: (runAttemptId: string) => Effect.Effect<FactoryTurnOwner | undefined>;
-  readonly alert: (input: OperatorAlertInput) => Effect.Effect<unknown>;
+  readonly resolveOwner: (
+    runAttemptId: string,
+  ) => Effect.Effect<FactoryTurnOwner | undefined, TurnRunawayHandlingError>;
+  readonly alert: (input: OperatorAlertInput) => Effect.Effect<unknown, TurnRunawayHandlingError>;
   /** Present only when something can stop a run. */
   readonly interruptRun?: (input: {
     readonly commandId: CommandId;
@@ -230,7 +261,7 @@ export interface TurnRunawayDeps {
   }) => Effect.Effect<unknown, OrchestratorV2Error>;
 }
 
-/** Alerts on a trip and, in enforce mode, interrupts the turn's run. Never fails its caller. */
+/** Alerts on a trip and, in enforce mode, interrupts the turn's run. Fails when it could not tell. */
 export const handleTurnRunawayTrip = Effect.fn("TurnRunawayLimit.handleTrip")(function* (
   trip: TurnRunawayTrip,
   limits: TurnRunawayLimits,
@@ -267,7 +298,11 @@ export const handleTurnRunawayTrip = Effect.fn("TurnRunawayLimit.handleTrip")(fu
   yield* deps.alert({
     projectId: owner.projectId,
     kind: "turn_runaway",
-    subject: `turn ${trip.providerTurnId}`,
+    // A failed stop needs someone now: its own subject keeps earlier alerts from suppressing it.
+    subject:
+      limits.mode === "enforce" && !stopped
+        ? `run ${owner.runId} (not stopped)`
+        : `run ${owner.runId}`,
     reason: `${summary}. ${outcome}`,
     requestId: owner.requestId,
     runId: owner.runId,
@@ -312,12 +347,33 @@ const resolveOwnerFromStore = (sql: SqlClient.SqlClient) => (runAttemptId: strin
         ? undefined
         : { projectId: row.project_id, requestId: row.request_id, runId: row.run_id },
     ),
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Factory turn limit could not read the turn's request", { cause }).pipe(
-        Effect.as(undefined),
-      ),
-    ),
+    Effect.mapError((cause) => new TurnRunawayHandlingError({ operation: "resolve_owner", cause })),
   );
+
+/** Feeds one event to the tracker and handles a trip; an unhandled trip waits for the next event. */
+export const makeTurnRunawayFollower = (limits: TurnRunawayLimits, deps: TurnRunawayDeps) => {
+  const tracker = makeTurnRunawayTracker(limits);
+  const onEvent = (stored: OrchestrationV2StoredEvent) => {
+    const trip = tracker.observe(stored);
+    if (trip === undefined) return Effect.void;
+    return handleTurnRunawayTrip(trip, limits, deps).pipe(
+      Effect.tap(() => Effect.sync(() => tracker.markHandled(trip.providerTurnId))),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Factory turn limit will retry a runaway turn on its next event", {
+          providerTurnId: trip.providerTurnId,
+          cause,
+        }),
+      ),
+    );
+  };
+  return { onEvent, trackedTurns: tracker.trackedTurns };
+};
+
+const followBackoff = Schedule.exponential("5 seconds").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.minutes(1))),
+  ),
+);
 
 /** Follows live events only: a restart does not re-alert on turns that already ended. */
 export const layer = Layer.effectDiscard(
@@ -334,7 +390,10 @@ export const layer = Layer.effectDiscard(
     const deps: TurnRunawayDeps = {
       resolveOwner: resolveOwnerFromStore(sql),
       alert: (input) =>
-        raiseOperatorAlertLogged(input).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+        raiseOperatorAlert(input).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.mapError((cause) => new TurnRunawayHandlingError({ operation: "alert", cause })),
+        ),
       ...(Option.isSome(orchestrator)
         ? {
             interruptRun: (input) =>
@@ -342,21 +401,16 @@ export const layer = Layer.effectDiscard(
           }
         : {}),
     };
-    const tracker = makeTurnRunawayTracker(limits);
+    const follower = makeTurnRunawayFollower(limits, deps);
     const follow = Effect.gen(function* () {
       const from = yield* eventSink.latestSequence();
-      yield* Stream.runForEach(eventSink.stream({ afterSequence: from }), (stored) => {
-        const trip = tracker.observe(stored);
-        return trip === undefined ? Effect.void : handleTurnRunawayTrip(trip, limits, deps);
-      });
+      yield* Stream.runForEach(eventSink.stream({ afterSequence: from }), follower.onEvent);
     }).pipe(
       Effect.tapCause((cause) =>
         Effect.logWarning("Factory turn limit lost the event stream; following again", { cause }),
       ),
-      Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 20 }),
-      Effect.catchCause((cause) =>
-        Effect.logError("Factory turn limit stopped following turns", { cause }),
-      ),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- background follower: the event stream must come back; the capped backoff runs until the server's fiber is interrupted
+      Effect.retry(followBackoff),
     );
     yield* forkParked(follow);
   }),
