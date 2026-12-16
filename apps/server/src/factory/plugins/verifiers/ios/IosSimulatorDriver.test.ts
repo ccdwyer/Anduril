@@ -938,6 +938,61 @@ it("proves no absence under a real React Native modal or transparent overlay", (
   assert.include(alert.unreadSurface, "alert");
 });
 
+// In WebDriverAgent's shape: an app that renders a full-screen "new version" view in place of its
+// navigator, followed by two empty full-screen hosts (a portal and a toast host) (#51).
+const updatePromptTree = (closeLabel = "close") => {
+  const view = (type: string, label: string, y: number, height: number, x = 16, width = 370) => ({
+    type: `XCUIElementType${type}`,
+    label,
+    name: label,
+    isVisible: "1",
+    frame: `{{${x}, ${y}}, {${width}, ${height}}}`,
+  });
+  const whole = (children: ReadonlyArray<unknown> = []) => ({
+    ...view("Other", "", 0, 874, 0, 402),
+    children,
+  });
+  return JSON.stringify({
+    value: {
+      ...view("Application", "Live Fixture", 0, 874, 0, 402),
+      children: [
+        {
+          ...view("Window", "", 0, 874, 0, 402),
+          children: [
+            whole([
+              whole([
+                view("Button", closeLabel, 60, 44, 342, 44),
+                view("StaticText", "A new version is available", 300, 40),
+                view("StaticText", "Update to keep using every feature.", 350, 40),
+                view("Button", "Update Now", 780, 50),
+              ]),
+              whole(),
+              whole(),
+            ]),
+          ],
+        },
+      ],
+    },
+  });
+};
+
+it("reads the top-most full-screen layer past the empty hosts drawn after it (#51)", () => {
+  const prompt = parseWdaSourceTree(updatePromptTree());
+  for (const label of ["close", "A new version is available", "Update Now"]) {
+    const [node] = nodeLabelled(prompt, label);
+    assert.isTrue(node?.visible, label);
+    assert.isUndefined(node?.underLayer, label);
+    assert.include(prompt.visibleTexts, label);
+  }
+  assert.deepStrictEqual(
+    prompt.screenText?.boxes.map((box) => box.text),
+    ["close", "A new version is available", "Update to keep using every feature.", "Update Now"],
+  );
+  // A layer with content still covers what lies under it.
+  const overlay = realTree("overlay");
+  assert.notInclude(overlay.visibleTexts, "Under the overlay");
+});
+
 // A scripted simulator: real WebDriverAgent trees (fixtures/) and `simctl launch` output.
 const fixture = (name: string) =>
   NodeFS.readFileSync(NodePath.join(import.meta.dirname, "fixtures", name), "utf8");
@@ -1433,10 +1488,45 @@ it.effect("taps a preset's setup step while its element shows, within its tries 
       'The setup step that taps "Close modal" still found it after 2 tries.',
     );
 
-    // Not on screen: nothing is tapped.
+    // Not on screen: nothing is tapped, and the read says what the screen showed instead.
     const absent = scriptedDevice({ front: () => APP(home) });
-    yield* absent.session(null, { setupSteps: [{ tap: { text: "Close modal" } }] });
+    const missed = yield* absent.session(null, {
+      setupSteps: [{ tap: { text: "Close modal" }, waitMs: 20 }],
+    });
     assert.strictEqual(absent.taps.length, 0);
+    assert.match(
+      missed.unsettled ?? "",
+      /The setup step that taps "Close modal" never saw it within 0\.02 s; the app showed: "[^"]+"/,
+    );
+  }),
+);
+
+it.effect("waits for a setup step's element that appears after launch (#51, #53)", () =>
+  Effect.gen(function* () {
+    // The update prompt appears a moment after the launch screen has settled.
+    const late = () =>
+      scriptedDevice({
+        front: ({ reads, tapped }) =>
+          APP(tapped || reads < 12 ? updatePromptTree("Later") : updatePromptTree()),
+      });
+    const waited = late();
+    const after = yield* waited.session(null, {
+      setupSteps: [{ tap: { text: "close" }, waitMs: 200 }],
+    });
+    assert.strictEqual(waited.taps.length, 1);
+    assert.deepStrictEqual(waited.taps[0], { x: 364, y: 82 });
+    assert.notInclude(after.unsettled ?? "", "never saw it");
+
+    // Without the wait, the same screen is read once and the step misses it, saying so.
+    const hurried = late();
+    const missed = yield* hurried.session(null, {
+      setupSteps: [{ tap: { text: "close" }, waitMs: 0 }],
+    });
+    assert.strictEqual(hurried.taps.length, 0);
+    assert.include(
+      missed.unsettled,
+      'The setup step that taps "close" never saw it within 0 s; the app showed: "Later", "A new version is available", "Update to keep using every feature.", "Update Now".',
+    );
   }),
 );
 

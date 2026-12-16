@@ -23,7 +23,13 @@ import {
   type SignInDevice,
   type SignInScreen,
 } from "../MobileSignIn.ts";
-import { showsMarker, topTexts, type ScreenFrame, type ScreenText } from "../VerifierAssertions.ts";
+import {
+  SETUP_STEP_WAIT_MS,
+  showsMarker,
+  topTexts,
+  type ScreenFrame,
+  type ScreenText,
+} from "../VerifierAssertions.ts";
 import { pngSize } from "../web/InkCheck.ts";
 import { MINIMAL_PNG_BYTES } from "../web/WebBrowserDriver.ts";
 import { parseUiAutomatorDump } from "./AndroidUiDump.ts";
@@ -463,6 +469,17 @@ const centre = (frame: ScreenFrame) => ({
   y: Math.round(frame.y + frame.height / 2),
 });
 
+/**
+ * The app's texts a screenshot of this dump shows, covered or not, so a reason names what a person
+ * sees. A secure field's text shows how long the password is.
+ */
+const screenshotTexts = (xml: string, packageName: string) =>
+  parseUiAutomatorDump(xml, undefined, packageName).nodes.flatMap((node) =>
+    node.visible && !node.foreign
+      ? [node.password && node.text ? REDACTED_FIELD_VALUE : node.text, node.contentDesc ?? ""]
+      : [],
+  );
+
 /** The app's shown, uncovered elements of a dump, as sign-in reads them. */
 const androidSignInScreen = (xml: string, packageName: string): SignInScreen => {
   const nodes = shownAppNodes(xml, packageName).filter(
@@ -477,11 +494,7 @@ const androidSignInScreen = (xml: string, packageName: string): SignInScreen => 
       value: node.text,
       point: centre(node.frame!),
     })),
-    // A secure field's text shows how long the password is.
-    texts: nodes.flatMap((node) => [
-      node.password && node.text ? REDACTED_FIELD_VALUE : node.text,
-      node.contentDesc ?? "",
-    ]),
+    texts: screenshotTexts(xml, packageName),
   };
 };
 
@@ -717,7 +730,8 @@ export const makeAdbAndroidEmulatorDriver = (
     });
 
     // Taps what each setup step names while it is on screen, up to its tries, settling after
-    // each tap. Returns a note when an element was still there after its last try.
+    // each tap; waits up to the step's waitMs for it to appear first. Returns a note when an
+    // element never appeared, or was still there after its last try.
     const runSetupSteps = Effect.fn("AndroidEmulatorDriver.adb.runSetupSteps")(function* (
       packageName: string,
       steps: ReadonlyArray<MobileSetupStep>,
@@ -728,10 +742,28 @@ export const makeAdbAndroidEmulatorDriver = (
       for (const step of steps) {
         const tries = step.maxTries ?? 1;
         const name = step.tap.text !== undefined ? `"${step.tap.text}"` : `id ${step.tap.id ?? ""}`;
+        const waitMs = step.waitMs ?? SETUP_STEP_WAIT_MS;
+        const intervalMs = options?.settleIntervalMs ?? 500;
+        const polls = Math.max(1, Math.ceil(waitMs / Math.max(1, intervalMs)));
         for (let attempt = 0; attempt <= tries; attempt++) {
-          const read = yield* dumpOnce();
-          const target = "failure" in read ? null : setupTapTarget(read.xml, packageName, step.tap);
-          if (target === null) break;
+          // Prompts often appear after a network call, once the launch has settled.
+          let target: ReturnType<typeof setupTapTarget> = null;
+          let shown: ReadonlyArray<string> | null = null;
+          for (let poll = 0; poll < (attempt === 0 ? polls : 1); poll++) {
+            if (poll > 0 && intervalMs > 0) yield* Effect.sleep(intervalMs);
+            const read = yield* dumpOnce();
+            if ("failure" in read) continue;
+            target = setupTapTarget(read.xml, packageName, step.tap);
+            if (target !== null) break;
+            shown = screenshotTexts(read.xml, packageName);
+          }
+          if (target === null) {
+            if (attempt === 0)
+              notes.push(
+                `The setup step that taps ${name} never saw it within ${waitMs / 1000} s; the app showed: ${shown === null ? "nothing readable (the screen could not be read)" : topTexts(shown)}.`,
+              );
+            break;
+          }
           if (attempt === tries) {
             notes.push(
               `The setup step that taps ${name} still found it after ${tries} ${tries === 1 ? "try" : "tries"}.`,

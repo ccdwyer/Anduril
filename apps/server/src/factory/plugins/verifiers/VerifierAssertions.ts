@@ -180,6 +180,10 @@ const selectorSchema = {
   },
 } as const;
 
+/** How long a setup step waits for its element to appear, unless the step says. */
+export const SETUP_STEP_WAIT_MS = 5_000;
+const SETUP_STEP_MAX_WAIT_MS = 60_000;
+
 /** The mobile manifests' config schema for `MobileScreenMarker` and setup step preset fields. */
 export const MOBILE_SCREEN_CONFIG_PROPERTIES = {
   readyMarker: markerSchema,
@@ -193,6 +197,7 @@ export const MOBILE_SCREEN_CONFIG_PROPERTIES = {
       properties: {
         tap: selectorSchema,
         maxTries: { type: "integer", minimum: 1, maximum: 5 },
+        waitMs: { type: "integer", minimum: 0, maximum: SETUP_STEP_MAX_WAIT_MS },
       },
     },
   },
@@ -487,6 +492,15 @@ const overlapArea = (a: ScreenFrame, b: ScreenFrame) => {
 const drawnOver = (over: ScreenFrame, under: ScreenFrame) =>
   overlapSides(over, under).every((side) => side > 1);
 
+// A smaller view lying wholly inside a text's frame, such as a field's show-password icon,
+// hides part of it at most.
+const insideOf = (over: ScreenFrame, under: ScreenFrame) =>
+  over.x >= under.x - 1 &&
+  over.y >= under.y - 1 &&
+  over.x + over.width <= under.x + under.width + 1 &&
+  over.y + over.height <= under.y + under.height + 1 &&
+  over.width * over.height < under.width * under.height;
+
 /**
  * Visible text nodes that a later subtree, drawn on top of them, may cover: its frame overlaps
  * theirs, and it shows content of its own or spans the screen (an empty curtain still hides).
@@ -505,18 +519,27 @@ export function underLaterLayers(
     end[parent] = Math.max(end[parent]!, end[index]!);
     shows[parent] = shows[parent]! || shows[index]!;
   }
+  const spans = (frame: ScreenFrame | undefined) =>
+    screen !== undefined &&
+    frame !== undefined &&
+    overlapArea(frame, screen) >= 0.9 * screen.width * screen.height;
+  // The top-most full-screen layer with content is above the empty full-screen views after it:
+  // React Native apps leave empty hosts (portals, toasts) there. Inside it, they still cover.
+  const top = nodes.findLastIndex(
+    (node, index) => node.visible && shows[index] && spans(node.frame),
+  );
   const covered = new Set<number>();
   nodes.forEach((node, index) => {
     if (!node.visible || !node.text.trim() || !node.frame) return;
+    const onTop = top >= 0 && index >= top && index <= end[top]!;
     for (let later = end[index]! + 1; later < nodes.length; later++) {
       const over = nodes[later]!;
       if (
         over.visible &&
         over.frame &&
         drawnOver(over.frame, node.frame) &&
-        (shows[later] ||
-          (screen !== undefined &&
-            overlapArea(over.frame, screen) >= 0.9 * screen.width * screen.height))
+        !insideOf(over.frame, node.frame) &&
+        (shows[later] || ((!onTop || later <= end[top]!) && spans(over.frame)))
       ) {
         covered.add(index);
         return;
