@@ -26,6 +26,8 @@ import {
   type MobileScreenMarker,
   type MobileSetupStep,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -823,6 +825,27 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       const calls = () => NodeFS.readFileSync(NodePath.join(dir, "calls"), "utf8");
       return { session, calls };
     });
+  // Time moves only when a wait between reads ends, so the settle deadline allows the same reads
+  // however slowly the fake adb processes run on a loaded machine.
+  const withWaitedClock = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(Clock.Clock, (live) => {
+      const start = live.currentTimeMillisUnsafe();
+      let waited = 0;
+      const now = () => start + waited;
+      const clock: Clock.Clock = {
+        currentTimeMillisUnsafe: now,
+        currentTimeMillis: Effect.sync(now),
+        currentTimeNanosUnsafe: () => BigInt(now()) * 1_000_000n,
+        currentTimeNanos: Effect.sync(() => BigInt(now()) * 1_000_000n),
+        monotonicTimeNanosUnsafe: () => BigInt(waited) * 1_000_000n,
+        monotonicTimeNanos: Effect.sync(() => BigInt(waited) * 1_000_000n),
+        sleep: (duration) =>
+          live
+            .sleep(duration)
+            .pipe(Effect.andThen(Effect.sync(() => void (waited += Duration.toMillis(duration))))),
+      };
+      return effect.pipe(Effect.provideService(Clock.Clock, clock));
+    });
   const homeLabel = makeCriterion("crit:android:home", "android", "Home", 'Displays "Home Feed"');
   const inspectFor = (criterion: CriterionSpec, requiresBackNavigationCheck = false) => ({
     criterion,
@@ -1240,7 +1263,12 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
   it.live("waits for the app's focus and a still screen before the first read (E6)", () =>
     Effect.gen(function* () {
       const blank = homeFeedDump.replace('text="Home Feed"', 'text=""');
-      const loading = yield* fakeAdb({ uiautomator: [blank, homeFeedDump, homeFeedDump] });
+      const fiveReads = { settleIntervalMs: 10, settleTimeoutMs: 50 };
+      const loading = yield* fakeAdb(
+        { uiautomator: [blank, homeFeedDump, homeFeedDump] },
+        {},
+        fiveReads,
+      );
       yield* loading.session.launch({ packageName: ANDROID_PRESET.packageName, launchUrl: null });
       const ready = yield* loading.session.inspect(inspectFor(homeLabel));
       assert.deepStrictEqual(ready.visibleTexts, ["Home Feed"]);
@@ -1248,11 +1276,15 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       assert.strictEqual(loading.calls().match(/uiautomator dump/g)?.length, 4);
 
       // A spinner never stops: the last read is judged, and the evidence says so.
-      const spinning = yield* fakeAdb({
-        uiautomator: Array.from({ length: 200 }, (_, at) =>
-          homeFeedDump.replace('bounds="[0,0][1,1]"', `bounds="[0,0][1,${at + 1}]"`),
-        ),
-      });
+      const spinning = yield* fakeAdb(
+        {
+          uiautomator: Array.from({ length: 200 }, (_, at) =>
+            homeFeedDump.replace('bounds="[0,0][1,1]"', `bounds="[0,0][1,${at + 1}]"`),
+          ),
+        },
+        {},
+        fiveReads,
+      );
       yield* spinning.session.launch({ packageName: ANDROID_PRESET.packageName, launchUrl: null });
       const moving = yield* spinning.session.inspect(inspectFor(homeLabel));
       assert.include(
@@ -1263,7 +1295,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       assert.include(judged.observedSummary, "The screen did not settle");
 
       // Two identical trees with no text are an app that has not drawn yet, not a settled screen.
-      const empty = yield* fakeAdb({ uiautomator: blank });
+      const empty = yield* fakeAdb({ uiautomator: blank }, {}, fiveReads);
       yield* empty.session.launch({ packageName: ANDROID_PRESET.packageName, launchUrl: null });
       assert.include(
         (yield* empty.session.inspect(inspectFor(homeLabel))).unsettled ?? "",
@@ -1281,7 +1313,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
       const elsewhere = yield* fakeAdb(
         { "'window'": launcher, uiautomator: homeFeedDump },
         {},
-        undefined,
+        fiveReads,
         wallpaper,
       );
       yield* elsewhere.session.launch({ packageName: ANDROID_PRESET.packageName, launchUrl: null });
@@ -1296,7 +1328,7 @@ describe("AndroidVerifierPlugin (E-4 Android Emulator Verifier Plugin)", () => {
         blocked.observedSummary,
         "NexusLauncherActivity had focus instead of com.example.mobileapp",
       );
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped, withWaitedClock),
   );
 
   it.live(
