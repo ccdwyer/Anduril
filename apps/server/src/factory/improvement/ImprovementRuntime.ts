@@ -14,6 +14,7 @@ import * as CanaryController from "./canary/CanaryController.ts";
 import * as OfflineEvaluator from "./evaluation/OfflineEvaluator.ts";
 import * as FailureSignatureClusterer from "./mining/FailureSignatureClusterer.ts";
 import * as ImprovementRpc from "./outcomes/ImprovementRpc.ts";
+import * as BuilderLessons from "./lessons/LessonService.ts";
 import * as OutcomeReporter from "./outcomes/OutcomeReporter.ts";
 import * as ProposalService from "./proposals/ProposalService.ts";
 import * as DataSplitRegistry from "./splits/DataSplitRegistry.ts";
@@ -259,6 +260,18 @@ export const layerWith = (options: FRuntimeOptions = {}) => {
     ),
   );
 
+  const layerBuilderLessons = BuilderLessons.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerFailureMining,
+        layerProposalStore,
+        layerOfflineEval,
+        forwardAmbientOrgRolePolicy,
+        forwardAmbientAuditLog,
+      ),
+    ),
+  );
+
   // Live WS RPC handlers + combined 13-method FRpcGateway
   const layerMemoryRpc = (
     options.memoryRpc === undefined ? MemoryRpc.layer : MemoryRpc.layerWith(options.memoryRpc)
@@ -308,6 +321,7 @@ export const layerWith = (options: FRuntimeOptions = {}) => {
     layerOfflineEval,
     layerCanaryController,
     layerOutcomeReporter,
+    layerBuilderLessons,
     layerMemoryRpc,
     layerImprovementRpc,
   );

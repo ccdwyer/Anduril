@@ -59,6 +59,7 @@ import {
 import type { PromptTemplateResolverPort } from "../steering/templates/promptTemplates.ts";
 import { resolveServerProjectWorkspaceBinding } from "./ProjectWorkspaceBinding.ts";
 import { renderWorkflowStepPrompt } from "./WorkflowStepPrompt.ts";
+import { readApprovedLessons } from "../improvement/lessons/LessonPrompt.ts";
 import { WorktreeSessionCoordinator } from "./WorktreeSessionCoordinator.ts";
 import {
   LOCAL_COORDINATOR_PAUSED,
@@ -1507,11 +1508,19 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         const correlationId = corr.correlationId;
         const projectId = ProjectId.make(corr.projectId);
         const requestId = FactoryRequestId.make(corr.requestId);
+        // Lessons are optional guidance: if they cannot be read, the step runs without them.
+        const approvedLessons = Option.isSome(ambientSql)
+          ? yield* readApprovedLessons(ambientSql.value, projectId).pipe(
+              Effect.tapError((cause) => Effect.logWarning("Failed to read lessons", { cause })),
+              Effect.orElseSucceed((): ReadonlyArray<string> => []),
+            )
+          : [];
         const prompt = yield* renderWorkflowStepPrompt(
           context,
           requestId,
           corr.intentRevision,
           hookOptions.templateResolver,
+          approvedLessons,
         );
         const worktreeCoordinator =
           hookOptions.worktreeCoordinator ?? Option.getOrUndefined(ambientWorktreeOpt);
