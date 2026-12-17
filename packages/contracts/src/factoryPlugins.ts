@@ -389,6 +389,7 @@ export const FACTORY_PLUGIN_WS_METHODS = {
   list: "factory.plugins.list",
   bindProject: "factory.plugins.bindProject",
   setEnabled: "factory.plugins.setEnabled",
+  setBuilds: "factory.plugins.setBuilds",
 } as const;
 
 export const FactoryPluginsListInput = Schema.Struct({
@@ -415,8 +416,6 @@ export const FactoryBuilderModelConfig = Schema.Struct({
   model: TrimmedNonEmptyString,
 });
 export type FactoryBuilderModelConfig = typeof FactoryBuilderModelConfig.Type;
-// A project owner's switch for builds. Saved with an empty config; enabled is the choice.
-export const FACTORY_BUILDS_PLUGIN = TrimmedNonEmptyString.make("factory.builds");
 export const FACTORY_REPOSITORY_PLUGIN = TrimmedNonEmptyString.make("factory.workspace.repository");
 export const FactoryRepositoryConfig = Schema.Struct({
   repoPath: TrimmedNonEmptyString,
@@ -524,6 +523,34 @@ export const FactoryPluginsSetEnabledResult = Schema.Struct({
   binding: PluginProjectBinding,
 });
 export type FactoryPluginsSetEnabledResult = typeof FactoryPluginsSetEnabledResult.Type;
+
+/**
+ * Builds need a server administrator's permission and the project owner's switch. `allowServer` lets
+ * someone who is both grant the permission in the same click.
+ */
+export const FactoryPluginsSetBuildsInput = Schema.Union([
+  Schema.Struct({
+    scope: Schema.Literal("project"),
+    projectId: ProjectId,
+    enabled: Schema.Boolean,
+    expectedUpdatedAtMs: Schema.NullOr(NonNegativeInt),
+    allowServer: Schema.optionalKey(Schema.Literal(true)),
+    expectedServerUpdatedAtMs: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  }),
+  Schema.Struct({
+    scope: Schema.Literal("server"),
+    projectId: ProjectId,
+    allowed: Schema.Boolean,
+    expectedUpdatedAtMs: Schema.NullOr(NonNegativeInt),
+  }),
+]);
+export type FactoryPluginsSetBuildsInput = typeof FactoryPluginsSetBuildsInput.Type;
+
+export const FactoryPluginsSetBuildsResult = Schema.Struct({
+  serverAllowed: Schema.Boolean,
+  enabled: Schema.Boolean,
+});
+export type FactoryPluginsSetBuildsResult = typeof FactoryPluginsSetBuildsResult.Type;
 
 export class FactoryPluginError extends Schema.TaggedError<FactoryPluginError>()(
   "FactoryPluginError",

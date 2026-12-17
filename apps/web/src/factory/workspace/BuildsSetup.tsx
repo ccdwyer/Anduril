@@ -1,18 +1,22 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
-  FACTORY_BUILDS_PLUGIN,
   type EnvironmentId,
+  type FactoryPluginsSetBuildsInput,
   type FactoryRolesListProjectMembersResult,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { useContext, useId, useState } from "react";
+import { Button } from "../../components/ui/button";
 import { Switch } from "../../components/ui/switch";
-import { saveConnection } from "./connectionRpc";
+import { saveBuilds } from "./connectionRpc";
 
 type Setup = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;
 
-/** The project owner's switch for builds. A server setting, when present, decides instead. */
+/**
+ * Builds need a server administrator's permission and the project owner's switch. Someone who is both
+ * does it in one click. A server setting, when present, decides instead.
+ */
 export function BuildsSetup({
   environmentId,
   setup,
@@ -31,32 +35,43 @@ export function BuildsSetup({
   const [status, setStatus] = useState<"idle" | "saving" | "failed">("idle");
   const switchId = useId();
   const on = setup.execution;
+  const serverAllowed = setup.executionServerAllowed === true;
 
-  const toggle = async (enabled: boolean) => {
+  const save = async (input: FactoryPluginsSetBuildsInput) => {
     if (status === "saving") return;
     setStatus("saving");
     let saved = false;
     try {
-      const result = await saveConnection(registry, environmentId, {
-        projectId: setup.projectId,
-        pluginName: FACTORY_BUILDS_PLUGIN,
-        enabled,
-        expectedUpdatedAtMs: setup.executionUpdatedAtMs ?? null,
-        secretBindings: {},
-        config: {},
-      });
-      const binding = AsyncResult.isSuccess(result) && result.value.binding;
-      saved =
-        !!binding &&
-        binding.projectId === setup.projectId &&
-        binding.pluginName === FACTORY_BUILDS_PLUGIN &&
-        binding.enabled === enabled;
+      saved = AsyncResult.isSuccess(await saveBuilds(registry, environmentId, input));
     } catch {
       // Reported below; the refresh shows whatever was saved.
     }
     setStatus(saved ? "idle" : "failed");
     refresh();
   };
+  const toggle = (enabled: boolean) =>
+    save({
+      scope: "project",
+      projectId: setup.projectId,
+      enabled,
+      expectedUpdatedAtMs: setup.executionUpdatedAtMs ?? null,
+      ...(enabled && !serverAllowed
+        ? {
+            allowServer: true as const,
+            expectedServerUpdatedAtMs: setup.executionServerUpdatedAtMs ?? null,
+          }
+        : {}),
+    });
+  const allowServer = (allowed: boolean) =>
+    save({
+      scope: "server",
+      projectId: setup.projectId,
+      allowed,
+      expectedUpdatedAtMs: setup.executionServerUpdatedAtMs ?? null,
+    });
+  const failed = status === "failed" && (
+    <span role="alert">{gt`Couldn't change the switch. Someone may have just changed it. Check it above and try again.`}</span>
+  );
 
   if (setup.executionPinned)
     return (
@@ -65,10 +80,51 @@ export function BuildsSetup({
           ? gt`Switched on for every project by the server setting`
           : gt`Switched off for every project by the server setting`}{" "}
         <code>ANDURIL_FACTORY_EXECUTION_ENABLED</code>
-        {serverAdmin ? gt`. Remove it to let each project owner decide.` : "."}
+        {serverAdmin
+          ? gt`. Remove it to let each project owner decide; the switches they saved apply again.`
+          : "."}
       </span>
     );
-  if (!owner) return <span>{on ? gt`On` : gt`Ask a project owner to switch builds on.`}</span>;
+
+  const stopAllowing = serverAdmin && serverAllowed && (
+    <Button
+      size="compact"
+      variant="ghost"
+      className="self-start"
+      disabled={status === "saving"}
+      onClick={() => void allowServer(false)}
+    >{gt`Stop allowing builds on this server`}</Button>
+  );
+
+  if (!owner)
+    return (
+      <div className="flex min-w-0 flex-col gap-1">
+        {serverAdmin && !serverAllowed ? (
+          <>
+            <span>{gt`A project owner switches builds on once this server allows them.`}</span>
+            <Button
+              size="compact"
+              variant="outline"
+              className="self-start"
+              disabled={status === "saving"}
+              onClick={() => void allowServer(true)}
+            >{gt`Allow builds on this server`}</Button>
+          </>
+        ) : (
+          <span>
+            {on
+              ? gt`On`
+              : serverAllowed
+                ? gt`Ask a project owner to switch builds on.`
+                : gt`Ask a server administrator to allow builds on this server.`}
+          </span>
+        )}
+        {stopAllowing}
+        {failed}
+      </div>
+    );
+  if (!serverAllowed && !serverAdmin)
+    return <span>{gt`Ask a server administrator to allow builds on this server.`}</span>;
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <div className="flex items-center gap-2">
@@ -81,9 +137,9 @@ export function BuildsSetup({
         />
         <label htmlFor={switchId}>{on ? gt`On` : gt`Off`}</label>
       </div>
-      {status === "failed" && (
-        <span role="alert">{gt`Couldn't change the switch. Someone may have just changed it. Check it above and try again.`}</span>
-      )}
+      {!serverAllowed && <span>{gt`Switching on also allows builds on this server.`}</span>}
+      {stopAllowing}
+      {failed}
     </div>
   );
 }

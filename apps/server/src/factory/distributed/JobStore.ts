@@ -374,6 +374,20 @@ export const cancelQueuedForAction = Effect.fn("JobStore.cancelQueuedForAction")
   atomic,
   sanitize,
 );
+// Builds were switched off for the project: work no worker has started yet does not start.
+export const cancelQueuedForProject = Effect.fn("JobStore.cancelQueuedForProject")(
+  function* (projectId: string) {
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* expire();
+    const cancelled = yield* sql<{ readonly job_id: string }>`UPDATE factory_distributed_jobs
+ SET state='cancelled',lease_digest=NULL,updated_at_ms=${now}
+ WHERE state='queued' AND project_id=${projectId}
+ RETURNING job_id`;
+    return cancelled.length;
+  },
+  atomic,
+  sanitize,
+);
 // A removed worker can no longer renew or report, so end its leases now rather than at expiry.
 // Agent jobs pinned to it can never start elsewhere, so cancel those too.
 export const endForRemovedWorker = Effect.fn("JobStore.endForRemovedWorker")(

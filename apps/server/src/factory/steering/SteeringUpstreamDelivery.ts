@@ -10,6 +10,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ProjectId,
 } from "@t3tools/contracts";
+import { buildsDecision } from "../execution/BuildsSwitch.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -433,6 +434,8 @@ export const makePort = Effect.gen(function* () {
         const run = records.runs.find((candidate) => candidate.id === target.runId);
         if (run === undefined) return "refused" as const;
         if (!(yield* canSend(target, commandIds))) return "refused" as const;
+        // A continuation starts a new builder turn, so it waits for builds like any other.
+        if (yield* buildsDecision(sql, records.thread.projectId)) return "refused" as const;
         // Change B: what waits or runs on the thread as it is queued, read before it is.
         const waiting = records.runs
           .filter((other) => other.id !== target.runId && UNENDED_RUN.has(other.status))

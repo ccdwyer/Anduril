@@ -10,6 +10,7 @@ import { extractBearerToken } from "../fleet/registry/WorkerAuthMiddleware.ts";
 import { getWorkerRegistryAdmin } from "../fleet/registry/WorkerRegistry.ts";
 import { queueClient } from "./QueueClient.ts";
 import * as JobStore from "./JobStore.ts";
+import { buildsDecision } from "../execution/BuildsSwitch.ts";
 import { ActionPin, Claim, IndeterminateReason, JobSpec, Receipt } from "./Protocol.ts";
 import { offeredScript, suggestedChecks } from "./RemoteCheck.ts";
 
@@ -172,10 +173,18 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
           // polling during maintenance without letting them claim new jobs.
           if (worker.status === "draining" || worker.blockedPools?.includes("headless"))
             return idle();
+          // A project whose builds are off gets no new work, and its queued jobs are cancelled.
+          const switchedOff = new Set<string>();
+          for (const projectId of new Set(input.body.actions.map((action) => action.projectId))) {
+            if (!allowed.has(projectId) || !(yield* buildsDecision(sql, projectId))) continue;
+            switchedOff.add(projectId);
+            yield* JobStore.cancelQueuedForProject(projectId).pipe(stored);
+          }
           const actions = input.body.actions
             .filter(
               (action) =>
                 allowed.has(action.projectId) &&
+                !switchedOff.has(action.projectId) &&
                 ((action.actionId !== "review.codex" && action.actionId !== "build.codex") ||
                   projects.length === 1),
             )

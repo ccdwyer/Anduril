@@ -81,7 +81,7 @@ import {
 import * as ProviderMeteredDispatcher from "./ProviderMeteredDispatcher.ts";
 
 import { BUILDER_THREAD_DELETED } from "./FactoryThreadGuards.ts";
-import { buildsEnabled, buildsOffMessage, readBuildsOverride } from "./BuildsSwitch.ts";
+import { readBuildsPin } from "./BuildsSwitch.ts";
 
 const CARRIED_SEND_WAIT_MS = 10 * 60_000;
 const CARRIED_SEND_POLL = Duration.seconds(1);
@@ -120,7 +120,7 @@ const isCommandRefusal = Schema.is(
 
 /**
  * Production `AgentTurnTransportPort` across `claude | codex | grok | gemini`;
- * fails closed (`unimplemented`) unless `T3CODE_FACTORY_EXECUTION_ENABLED === "1"` or `forceEnabled`.
+ * fails closed (`unimplemented`) when the server setting turns builds off.
  */
 const isOrchestratorProjectionError = Schema.is(OrchestratorProjectionError);
 const isProjectionThreadNotFound = Schema.is(ProjectionStoreThreadNotFoundError);
@@ -139,49 +139,18 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
   Layer.effect(
     ProviderMeteredDispatcher.AgentTurnTransportPort,
     Effect.gen(function* () {
-      const pinned = options?.forceEnabled ?? (yield* readBuildsOverride);
+      const pin = options?.forceEnabled ? "on" : yield* readBuildsPin;
       const sql = Option.getOrUndefined(yield* Effect.serviceOption(SqlClient.SqlClient));
       const queue = Option.getOrUndefined(yield* Effect.serviceOption(QueueClient)) ?? sql;
-      // Without a server setting each launch reads its project's switch, so a change needs no restart.
-      const switched = (
-        routed: ProviderMeteredDispatcher.AgentTurnTransportPort["Service"],
-      ): ProviderMeteredDispatcher.AgentTurnTransportPort["Service"] => {
-        const gate =
-          <A>(
-            launch: (
-              request: ProviderMeteredDispatcher.AgentTurnDispatchRequest,
-            ) => Effect.Effect<A, ProviderMeteredDispatcher.AgentTurnTransportError>,
-          ) =>
-          (request: ProviderMeteredDispatcher.AgentTurnDispatchRequest) =>
-            buildsEnabled(sql, request.projectId).pipe(
-              Effect.flatMap((on) =>
-                on
-                  ? launch(request)
-                  : Effect.fail(
-                      new ProviderMeteredDispatcher.AgentTurnTransportError({
-                        reason: "provider_error",
-                        message: buildsOffMessage(false),
-                      }),
-                    ),
-              ),
-            );
-        return {
-          ...routed,
-          verifiesLaunch: true,
-          preflight: gate((request) => routed.preflight?.(request) ?? Effect.void),
-          dispatchTurn: gate(routed.dispatchTurn),
-        };
-      };
-      // Disable new launches after routing so neither local nor remote work can
-      // start, while both transports retain readback for outstanding receipts.
+      // A server setting that is off (or unreadable) disables new launches after routing, while both
+      // transports keep readback for outstanding receipts. Otherwise every route awaits the ledger's
+      // launch check, which refuses a project whose builds are off.
       const route = (transport: ProviderMeteredDispatcher.AgentTurnTransportPort["Service"]) =>
         routeReviews(transport, queue, sql).pipe(
           Effect.map((routed) =>
-            pinned === true
-              ? { ...routed, verifiesLaunch: true }
-              : pinned === false
-                ? { ...routed, ...makeFailClosedAgentTurnTransport() }
-                : switched(routed),
+            pin === "off" || pin === "unreadable"
+              ? { ...routed, ...makeFailClosedAgentTurnTransport() }
+              : { ...routed, verifiesLaunch: true },
           ),
         );
       const threadsOpt = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);

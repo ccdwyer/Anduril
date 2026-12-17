@@ -15,6 +15,7 @@ import { listRoutes } from "../fleet/checks/CheckRoutes.ts";
 import { registeredCheckRefusal } from "../fleet/checks/TrustedChecks.ts";
 import { StepFailed, type TrustedActionHandler } from "../interpreter/ControlFlowExecutor.ts";
 import * as JobStore from "./JobStore.ts";
+import { buildsDecision, buildsOffMessage } from "../execution/BuildsSwitch.ts";
 import { MAX_SERVED_FILE_BYTES, readRegularFile } from "./RegularFile.ts";
 import { packRevision } from "./Snapshot.ts";
 import { JobSpec } from "./Protocol.ts";
@@ -438,8 +439,19 @@ export const makeRemoteCheckHandler =
         )
           return yield* refuse("Remote check requires a leased workspace.");
       });
+      // A replayed job already ran; a new one waits for builds, checked again after staging.
+      const verifyBuilds = buildsDecision(options.stateSql, definition.projectId).pipe(
+        Effect.flatMap((off) =>
+          off
+            ? Effect.fail(new StepFailed({ reason: "store", message: buildsOffMessage(off) }))
+            : Effect.void,
+        ),
+      );
       yield* verifyWorkspace;
-      let view = replayed ?? (yield* JobStore.enqueue(spec, snapshot, verifyWorkspace));
+      if (!replayed) yield* verifyBuilds;
+      let view =
+        replayed ??
+        (yield* JobStore.enqueue(spec, snapshot, Effect.andThen(verifyWorkspace, verifyBuilds)));
       // Interruption detaches the waiter. A checkpoint restart resumes this same job and deadline.
       const deadline = view.createdAtMs + timeoutMs;
       while (view.state === "queued" || view.state === "running") {
@@ -458,7 +470,12 @@ export const makeRemoteCheckHandler =
         const workerId = view.workerId;
         const explained =
           view.state === "cancelled" && workerId === null
-            ? yield* unclaimedReason(options.stateSql, definition.projectId, pin.capability).pipe(
+            ? yield* buildsDecision(options.stateSql, definition.projectId).pipe(
+                Effect.flatMap((off) =>
+                  off
+                    ? Effect.succeed(buildsOffMessage(off))
+                    : unclaimedReason(options.stateSql, definition.projectId, pin.capability),
+                ),
                 Effect.map((why) => `Remote check ${jobId} was not picked up in time: ${why}`),
                 Effect.option,
               )

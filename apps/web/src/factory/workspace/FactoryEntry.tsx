@@ -851,9 +851,10 @@ function ProjectSetup({
     {
       id: "factory-execution",
       label: gt`Builds switched on`,
-      why: gt`When builds are on, AI agents run and edit code in this project's working copies. While they are off, Factory starts no AI turns and runs no checks.`,
+      why: gt`When builds are on, AI agents run and edit code in this project's working copies. Turning them off starts no new AI turns or checks; work that already started may finish.`,
       ready: setup.execution,
-      responsible: setup.executionPinned ? administrator : undefined,
+      responsible:
+        setup.executionPinned || !setup.executionServerAllowed ? administrator : undefined,
       detail:
         !owner && !setup.execution && !setup.executionPinned && assignOwner ? (
           assignOwner

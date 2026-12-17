@@ -25,7 +25,7 @@ import type { WorkflowExecutionDelegate } from "../workflows/WorkflowStarterPort
 import { BlobStorageBackendPort } from "../ops/storage/BlobStorageBackendPort.ts";
 import { LOCAL_COORDINATOR_WORKER_ID } from "../execution/LocalCoordinatorWorker.ts";
 import { builderDefaults, readSavedBuilderModel } from "../execution/BuilderModel.ts";
-import { readBuildsOverride, readBuildsSwitch } from "../execution/BuildsSwitch.ts";
+import { buildsEnabled, readBuildsPin, readBuildsState } from "../execution/BuildsSwitch.ts";
 import {
   awaitsFirstCheck,
   builderModelChoices,
@@ -261,17 +261,21 @@ export const writableDirectory = Effect.fn("ProjectReadiness.writableDirectory")
   Effect.orElseSucceed(() => false),
 );
 
-// The server setting pins builds for every project; otherwise the owner's switch decides.
+// The server setting decides for every project; otherwise the server permission and the owner's switch.
 const executionReadiness = Effect.fn("ProjectReadiness.execution")(function* (
   projectId: ProjectId,
   sql: SqlClient.SqlClient,
 ) {
-  const pinned = yield* readBuildsOverride;
-  const saved = yield* readBuildsSwitch(sql, projectId).pipe(Effect.orElseSucceed(() => null));
+  const pin = yield* readBuildsPin;
+  const saved = yield* readBuildsState(sql, projectId).pipe(
+    Effect.orElseSucceed(() => ({ server: null, project: null })),
+  );
   return {
-    execution: pinned ?? saved?.enabled === true,
-    ...(pinned !== null ? { executionPinned: true } : {}),
-    ...(saved ? { executionUpdatedAtMs: saved.updatedAtMs } : {}),
+    execution: yield* buildsEnabled(sql, projectId),
+    ...(pin !== "unset" ? { executionPinned: true } : {}),
+    ...(saved.project ? { executionUpdatedAtMs: saved.project.updatedAtMs } : {}),
+    executionServerAllowed: saved.server?.enabled === true,
+    ...(saved.server ? { executionServerUpdatedAtMs: saved.server.updatedAtMs } : {}),
   };
 });
 
