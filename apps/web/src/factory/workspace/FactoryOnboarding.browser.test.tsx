@@ -247,7 +247,10 @@ it("leads a first-time owner from an empty app to Factory through the selected p
     factoryProject: projectId,
     section: "board",
   });
-  await click(page.getByRole("button", { name: "Sign in with SSO" }));
+  const signIn = page.getByRole("button", { name: "Sign in with SSO" });
+  // The workspace is a lazy chunk; its first transform on a cold CI runner can outlast the 3 s click wait.
+  await expect.element(signIn, { timeout: 15_000 }).toBeVisible();
+  await click(signIn);
   await vi.waitFor(() => expect(authorize).toHaveBeenCalledOnce());
   // The mock issuer supplies one approval outside the app.
   const reply = new BroadcastChannel("factory-oidc-" + state);
