@@ -12,6 +12,7 @@ const files = {
   "builder.mjs": "text/javascript; charset=utf-8",
   "codex-review.mjs": "text/javascript; charset=utf-8",
 } as const;
+const maxFileBytes = 16 * 1024 * 1024;
 type WorkerInstallFile = keyof typeof files;
 export const isWorkerInstallFile = (name: string): name is WorkerInstallFile =>
   Object.hasOwn(files, name);
@@ -39,9 +40,15 @@ export const handleWorkerInstallFile = Effect.fn("WorkerInstall.handleWorkerInst
     const path = yield* Effect.serviceOption(Path.Path);
     if (!directory || Option.isNone(fs) || Option.isNone(path))
       return HttpServerResponse.text("Not Found", { status: 404, headers });
-    const bytes = yield* fs.value
-      .readFile(path.value.join(directory, name))
-      .pipe(Effect.orElseSucceed(() => null));
+    const root = yield* fs.value.realPath(directory).pipe(Effect.orElseSucceed(() => directory));
+    const file = path.value.join(root, name);
+    const info = yield* fs.value.stat(file).pipe(Effect.orElseSucceed(() => null));
+    const real = yield* fs.value.realPath(file).pipe(Effect.orElseSucceed(() => null));
+    // Only the checkout's own regular file is served, never a link or a device put in its place.
+    const bytes =
+      info?.type === "File" && Number(info.size) <= maxFileBytes && real === file
+        ? yield* fs.value.readFile(file).pipe(Effect.orElseSucceed(() => null))
+        : null;
     if (!bytes) return HttpServerResponse.text("Not Found", { status: 404, headers });
     return HttpServerResponse.uint8Array(bytes, { contentType: files[name], headers });
   },

@@ -224,18 +224,29 @@ const jobKey = (runId: string, nodeId: string) => JSON.stringify([runId, nodeId]
 const sha256 = (value: string | Buffer) =>
   NodeCrypto.createHash("sha256").update(value).digest("hex");
 
+// The project checkout's own Git config is not trusted: no lazy fetch from a partial clone and no transports.
 const gitEnvironment = () => ({
   PATH: process.env.PATH,
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_NO_LAZY_FETCH: "1",
+  GIT_PROTOCOL_FROM_USER: "0",
 });
+const maxScriptBytes = 16 * 1024 * 1024;
+const regularFileBytes = async (root: string, file: string) => {
+  const info = await NodeFSP.lstat(file).catch(() => null);
+  if (!info?.isFile() || info.size > maxScriptBytes) return null;
+  if ((await NodeFSP.realpath(file).catch(() => null)) !== file) return null;
+  if (!file.startsWith(root + NodePath.sep)) return null;
+  return NodeFSP.readFile(file).catch(() => null);
+};
 const registeredBytes = (workspaceDir: string, scriptRelPath: string, digest: string) =>
   Effect.promise(async () => {
     const root = await NodeFSP.realpath(workspaceDir).catch(() => null);
     if (!root) return null;
     const file = NodePath.resolve(root, scriptRelPath);
     if (!file.startsWith(root + NodePath.sep)) return null;
-    const onDisk = await NodeFSP.readFile(file).catch(() => null);
+    const onDisk = await regularFileBytes(root, file);
     if (onDisk && sha256(onDisk) === digest) return onDisk;
     const committed = await exec(
       "git",
@@ -243,6 +254,8 @@ const registeredBytes = (workspaceDir: string, scriptRelPath: string, digest: st
         "--no-replace-objects",
         "-c",
         "core.fsmonitor=false",
+        "-c",
+        "protocol.allow=never",
         "cat-file",
         "blob",
         `HEAD:${scriptRelPath}`,
@@ -250,7 +263,7 @@ const registeredBytes = (workspaceDir: string, scriptRelPath: string, digest: st
       {
         cwd: root,
         encoding: "buffer",
-        maxBuffer: 16 * 1024 * 1024,
+        maxBuffer: maxScriptBytes,
         timeout: 10_000,
         env: gitEnvironment(),
       },
