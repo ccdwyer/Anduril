@@ -11,7 +11,7 @@ import { getWorkerRegistryAdmin } from "../fleet/registry/WorkerRegistry.ts";
 import { queueClient } from "./QueueClient.ts";
 import * as JobStore from "./JobStore.ts";
 import { ActionPin, Claim, IndeterminateReason, JobSpec, Receipt } from "./Protocol.ts";
-import { suggestedChecks } from "./RemoteCheck.ts";
+import { offeredScript, suggestedChecks } from "./RemoteCheck.ts";
 
 const { projectId, actionId, version, contentSha256 } = ActionPin.fields;
 const pin = Schema.Struct({
@@ -25,6 +25,10 @@ const lease = { jobId: JobSpec.fields.jobId, leaseToken: Claim.fields.leaseToken
 const decodeSetup = Schema.decodeUnknownOption(Schema.Struct({ projectId: ProjectId }), {
   onExcessProperty: "error",
 });
+const decodeScript = Schema.decodeUnknownOption(
+  Schema.Struct({ projectId, actionId, version, contentSha256 }),
+  { onExcessProperty: "error" },
+);
 const decode = Schema.decodeUnknownOption(
   Schema.Union([
     Schema.Struct({
@@ -67,11 +71,21 @@ const removalResponse = Effect.fn("WorkerHttp.removalResponse")(function* (
   );
 });
 
+export type WorkerJobOperation =
+  | "setup"
+  | "manifest"
+  | "script"
+  | "pull"
+  | "renew"
+  | "finish"
+  | "snapshot"
+  | "abandon";
+
 export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
   function* (
     request: HttpServerRequest.HttpServerRequest,
     workerId: WorkerId,
-    operation: "setup" | "manifest" | "pull" | "renew" | "finish" | "snapshot" | "abandon",
+    operation: WorkerJobOperation,
   ) {
     if (request.method !== "POST") return response(405, { error: "post_required" });
     const bearerToken = extractBearerToken(request.headers.authorization ?? null);
@@ -107,8 +121,10 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
         hostName: exchanged.worker.hostName,
       });
     }
-    if (operation === "manifest") {
-      const setup = decodeSetup(body);
+    if (operation === "manifest" || operation === "script") {
+      const pin = operation === "script" ? decodeScript(body) : Option.none();
+      const setup: Option.Option<{ readonly projectId: string }> =
+        operation === "script" ? pin : decodeSetup(body);
       if (Option.isNone(setup)) return response(400, { error: "invalid_request" });
       const worker = yield* registry.authenticateWorkerToken(workerId, bearerToken, {
         requiredKind: "enrollment",
@@ -119,7 +135,12 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
         worker.allowedProjectIds[0] !== setup.value.projectId
       )
         return denied();
-      return response(200, yield* suggestedChecks(setup.value.projectId, worker.capabilities));
+      if (operation === "manifest")
+        return response(200, yield* suggestedChecks(setup.value.projectId, worker.capabilities));
+      if (Option.isNone(pin)) return response(400, { error: "invalid_request" });
+      const script = yield* offeredScript(pin.value.projectId, worker.capabilities, pin.value);
+      if (!script) return response(404, { error: "script_unavailable" });
+      return response(200, { script: script.toString("base64") });
     }
     const parsed = decode({ operation, body });
     if (Option.isNone(parsed)) return response(400, { error: "invalid_request" });

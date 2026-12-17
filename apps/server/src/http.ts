@@ -88,7 +88,11 @@ import * as DGateways from "./factory/authoring/AuthoringGateways.ts";
 import * as EGateways from "./factory/ops/OpsGateways.ts";
 import { handleProjectInvitations } from "./factory/roles/ProjectInvitations.ts";
 import { handleMemberSettings } from "./factory/execution/MemberSettings.ts";
-import { handleWorkerJob } from "./factory/distributed/WorkerHttp.ts";
+import { handleWorkerJob, type WorkerJobOperation } from "./factory/distributed/WorkerHttp.ts";
+import {
+  handleWorkerInstallFile,
+  isWorkerInstallFile,
+} from "./factory/distributed/WorkerInstall.ts";
 import { presenceLayer } from "./factory/collaboration/Presence.ts";
 import { handleRemoteChecks } from "./factory/distributed/OperatorHttp.ts";
 import { handleMemberIdentity } from "./factory/identity/IdentityHttp.ts";
@@ -1929,9 +1933,7 @@ const LIVE_VIEWING_HTTP_HEADERS = {
   "X-Content-Type-Options": "nosniff",
 } as const;
 
-const distributedWorkerRoute = (
-  operation: "setup" | "manifest" | "pull" | "renew" | "finish" | "snapshot" | "abandon",
-) => {
+const distributedWorkerRoute = (operation: WorkerJobOperation) => {
   // A 16k review can occupy 96k after JSON escaping.
   const maxBytes = operation === "finish" ? 2 * 1024 * 1024 : FACTORY_JSON_MAX_BODY_BYTES;
   const prefix = "/api/factory/workers/";
@@ -1949,9 +1951,22 @@ const distributedWorkerRoute = (
     }).pipe(withFactoryMaxBodySize(maxBytes)),
   );
 };
+const workerInstallPrefix = "/api/factory/worker/";
+const layerWorkerInstallRoute = HttpRouter.add(
+  "GET",
+  `${workerInstallPrefix}:file`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const name = (request.url.split("?", 1)[0] ?? "").slice(workerInstallPrefix.length);
+    if (!isWorkerInstallFile(name)) return HttpServerResponse.empty({ status: 404 });
+    return yield* handleWorkerInstallFile(name);
+  }),
+);
 export const layerFactoryDistributedWorkerRoutes = Layer.mergeAll(
+  layerWorkerInstallRoute,
   distributedWorkerRoute("setup"),
   distributedWorkerRoute("manifest"),
+  distributedWorkerRoute("script"),
   distributedWorkerRoute("pull"),
   distributedWorkerRoute("renew"),
   distributedWorkerRoute("finish"),

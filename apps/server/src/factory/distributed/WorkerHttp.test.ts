@@ -10,6 +10,7 @@ import {
   SlotId,
   WorkerId,
 } from "@t3tools/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -32,6 +33,7 @@ import { distributedMigration } from "./Migration.ts";
 import { distributedReasonMigration } from "./ReasonMigration.ts";
 import { Claim } from "./Protocol.ts";
 import { handleWorkerJob } from "./WorkerHttp.ts";
+import { handleWorkerInstallFile, isWorkerInstallFile } from "./WorkerInstall.ts";
 
 const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
 const services = Layer.mergeAll(
@@ -559,4 +561,19 @@ it.effect("withholds review prompts from a worker with multiple project grants",
       403,
     );
   }).pipe(Effect.provide(services)),
+);
+
+it.effect(
+  "serves the worker installer and its files to a computer with no checkout, and nothing else",
+  () =>
+    Effect.gen(function* () {
+      const text = (response: HttpServerResponse.HttpServerResponse) =>
+        Effect.promise(() => HttpServerResponse.toWeb(response).text());
+      const installer = yield* handleWorkerInstallFile("install.sh");
+      assert.strictEqual(installer.status, 200);
+      assert.match(yield* text(installer), /^#!\/bin\/sh\n/);
+      assert.include(yield* text(yield* handleWorkerInstallFile("worker.mjs")), "--setup");
+      for (const name of ["worker.test.mjs", "../worker.mjs", "install.sh/"])
+        assert.isFalse(isWorkerInstallFile(name));
+    }).pipe(Effect.provide(NodeServices.layer)),
 );

@@ -42,7 +42,7 @@ import {
   type RouteCheckOutcome,
 } from "./RegisterChecks";
 import { focusManualCopy } from "./WorkerCopy";
-import { isLocalCoordinator, localWorkerLauncher } from "./workerCommand";
+import { isLocalCoordinator, localWorkerLauncher, workerInstallCommand } from "./workerCommand";
 
 export interface WorkerAdminDrawerProps {
   readonly environmentId?: EnvironmentId;
@@ -272,6 +272,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     | (Omit<FactoryFleetEnrollWorkerResult, "enrollmentToken"> & {
         listed: boolean;
         command: string;
+        runsOn: "this-server" | "installer" | "checkout";
         copied?: boolean;
       })
     | null
@@ -408,14 +409,25 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     );
     const script = enrolled.localWorkerScript ?? "";
     const local = loopback ? localWorkerLauncher(target.os, script) : undefined;
-    const launcher = local ?? "scripts/factory/distributed/worker.mjs";
-    const command = "node " + launcher + " --setup " + payload;
+    // A server that ships the worker installs it on another computer with one pasted line.
+    const installer =
+      !loopback && target.distributed && !!localWorkerLauncher(target.os, script)
+        ? workerInstallCommand(setupOrigin, payload)
+        : undefined;
+    const command =
+      installer ??
+      "node " +
+        (local ?? "scripts/factory/distributed/worker.mjs") +
+        " --setup " +
+        payload +
+        (local && target.distributed ? " --on-coordinator" : "");
     setIssuedEnrollment({
       worker,
       credentialId,
       setupExpiresAtMs,
       listed: target.listed,
       command,
+      runsOn: local ? "this-server" : installer ? "installer" : "checkout",
       ...(local ? { localWorkerScript: script } : {}),
     });
     await copyCommand(command, credentialId);
@@ -442,7 +454,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     try {
       const enrolled = await onEnrollWorker({
         oneTimeSetup: true,
-        ...(loopback && os !== "windows" ? { useCoordinatorCheckout: true } : {}),
+        ...(os !== "windows" ? { useCoordinatorCheckout: true } : {}),
         allowedProjectIds: [projectId],
         hostName: TrimmedNonEmptyString.make(trimmedHost),
         os,
@@ -489,7 +501,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     try {
       const reissued = await onReissueSetup({
         workerId: worker.workerId,
-        ...(loopback && worker.os !== "windows" ? { useCoordinatorCheckout: true } : {}),
+        ...(worker.os !== "windows" ? { useCoordinatorCheckout: true } : {}),
       });
       if (reissued.worker.workerId === worker.workerId)
         await showSetupCommand(reissued, {
@@ -951,9 +963,11 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                       >{gt`Select the command and copy it manually.`}</p>
                     )}
                     <p>
-                      {issuedEnrollment.localWorkerScript
-                        ? gt`Run this command from any directory on this machine.`
-                        : gt`Run this command in the Factory checkout on the worker.`}
+                      {issuedEnrollment.runsOn === "installer"
+                        ? gt`Paste this command into a terminal on the worker computer. It sets up the worker and keeps it running in the background, also after a restart.`
+                        : issuedEnrollment.runsOn === "this-server"
+                          ? gt`This page is open on the server's own computer, so this command runs the worker here, next to the server. To add a separate computer, open this page at the server's network address and add the worker there.`
+                          : gt`Run this command in the Factory checkout on the worker.`}
                     </p>
                     {issuedEnrollment.copied === false ? (
                       <Textarea

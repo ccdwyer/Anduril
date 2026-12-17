@@ -12,3 +12,14 @@ export function localWorkerLauncher(os: WorkerOs, script?: string) {
     ? "'" + script.replaceAll("'", "'\\''") + "'"
     : undefined;
 }
+
+export function workerInstallCommand(origin: string, payload: string) {
+  return (
+    "curl -fsSL '" +
+    origin +
+    "/api/factory/worker/install.sh' | sh -s -- '" +
+    origin +
+    "' " +
+    payload
+  );
+}

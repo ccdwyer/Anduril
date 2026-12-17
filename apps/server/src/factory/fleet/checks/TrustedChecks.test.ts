@@ -91,6 +91,7 @@ it.effect(
       version: 1,
       contentSha256: repo.contentSha256,
       capability: "node.build",
+      syncFromCoordinator: true,
     };
     return Effect.gen(function* () {
       yield* runFleetMigrations();
@@ -186,7 +187,7 @@ it.effect(
         interactiveSlotsTotal: 0,
         headlessSlotsTotal: 1,
       });
-      const call = (operation: "manifest" | "pull", body: unknown) =>
+      const call = (operation: "manifest" | "script" | "pull", body: unknown) =>
         handleWorkerJob(
           HttpServerRequest.fromWeb(
             new Request("http://localhost/jobs/" + operation, {
@@ -229,8 +230,20 @@ it.effect(
         });
 
       assert.deepStrictEqual((yield* call("manifest", { projectId })).body, {
-        checks: [{ ...pin, scriptRelPath: "checks/verify", syncFromCoordinator: false }],
+        checks: [{ ...pin, scriptRelPath: "checks/verify", syncFromCoordinator: true }],
       });
+      // A worker with no checkout installs the registered bytes, even after the file changes on disk.
+      NodeFS.appendFileSync(NodePath.join(repo.root, "checks", "verify"), "echo later\n");
+      assert.deepStrictEqual((yield* call("script", pin)).body, {
+        script: Buffer.from("#!/bin/sh\necho ok\n").toString("base64"),
+      });
+      NodeFS.writeFileSync(NodePath.join(repo.root, "checks", "verify"), "#!/bin/sh\necho ok\n");
+      for (const other of [{ version: 2 }, { contentSha256: "d".repeat(64) }])
+        assert.strictEqual((yield* call("script", { ...pin, ...other })).status, 404);
+      assert.strictEqual(
+        (yield* call("script", { ...pin, projectId: ProjectId.make("beta") })).status,
+        403,
+      );
       yield* job("first");
       const claimed = yield* call("pull", { actions: [pin] });
       assert.strictEqual(claimed.status, 200);
