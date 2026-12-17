@@ -201,6 +201,21 @@ export const make = Effect.gen(function* () {
     return (yield* sql`SELECT 1 FROM factory_project_principals LIMIT 1`).length > 0;
   });
 
+  // Only a first-owner link depends on Factory's owners. If they can't be read, that link is refused.
+  const firstOwnerClaimed = (credential: string) =>
+    sql`
+      SELECT 1 FROM auth_pairing_links
+      WHERE credential = ${credential}
+        AND subject = ${ADMINISTRATIVE_BOOTSTRAP_SUBJECT}
+        AND label IS ${FIRST_OWNER_PAIRING_LABEL}
+    `.pipe(
+      Effect.flatMap((rows) =>
+        rows.length === 0
+          ? Effect.succeed(false)
+          : factoryHasPrincipal.pipe(Effect.orElseSucceed(() => true)),
+      ),
+    );
+
   const createPairingLinkRow = SqlSchema.void({
     Request: CreateAuthPairingLinkInput,
     execute: (input) =>
@@ -249,7 +264,7 @@ export const make = Effect.gen(function* () {
       now,
     }) =>
       Effect.flatMap(
-        factoryHasPrincipal,
+        firstOwnerClaimed(credential),
         (claimed) => sql`
         UPDATE auth_pairing_links
         SET consumed_at = ${consumedAt}
@@ -543,16 +558,30 @@ export const make = Effect.gen(function* () {
       Effect.map((rows) => rows.map((row) => row.id)),
     );
 
+  // The redeem guard keys on this pair, so no other administrative link may carry the label.
   const create: AuthPairingLinkRepository["Service"]["create"] = (input) =>
-    createPairingLinkRow(input).pipe(
-      Effect.mapError(
-        toPersistenceSqlOrDecodeError(
-          "AuthPairingLinkRepository.create:query",
-          "AuthPairingLinkRepository.create:encodeRequest",
-          { pairingLinkId: input.id },
-        ),
-      ),
-    );
+    (
+      input.subject === ADMINISTRATIVE_BOOTSTRAP_SUBJECT
+        ? input.label !== null && input.label !== FIRST_OWNER_PAIRING_LABEL
+        : input.label === FIRST_OWNER_PAIRING_LABEL
+    )
+      ? Effect.fail(
+          new PersistenceDecodeError({
+            operation: "AuthPairingLinkRepository.create:encodeRequest",
+            issue:
+              "An administrative link has no label or the first-owner label, and only it may use that label.",
+            correlation: { pairingLinkId: input.id },
+          }),
+        )
+      : createPairingLinkRow(input).pipe(
+          Effect.mapError(
+            toPersistenceSqlOrDecodeError(
+              "AuthPairingLinkRepository.create:query",
+              "AuthPairingLinkRepository.create:encodeRequest",
+              { pairingLinkId: input.id },
+            ),
+          ),
+        );
 
   // Read in the same IMMEDIATE transaction as the spend, so no claim can commit between them.
   const consumeAvailable: AuthPairingLinkRepository["Service"]["consumeAvailable"] = (input) =>
