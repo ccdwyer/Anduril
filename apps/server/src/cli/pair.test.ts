@@ -3,10 +3,15 @@ import * as NodeHttp from "node:http";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthStandardClientScopes, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import {
+  AuthAdministrativeClientScopes,
+  AuthStandardClientScopes,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, expect, it } from "@effect/vitest";
@@ -111,6 +116,33 @@ const withDescriptorServer = <A, E, R>(
     },
     (server) => Effect.sync(() => server.close()),
   );
+
+const stateDbPath = (baseDir: string) => NodePath.join(baseDir, "userdata", "statev2.sqlite");
+
+const seedFactoryOwner = (baseDir: string) => {
+  const db = new NodeSqlite.DatabaseSync(stateDbPath(baseDir));
+  try {
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS factory_project_principals (actor_id TEXT PRIMARY KEY, subject TEXT, display_name TEXT, global_operator INTEGER, updated_at_ms INTEGER)",
+    );
+    db.exec(
+      "INSERT INTO factory_project_principals VALUES ('owner', 'session:owner', 'Owner', 1, 0)",
+    );
+  } finally {
+    db.close();
+  }
+};
+
+const latestPairingLink = (baseDir: string) => {
+  const db = new NodeSqlite.DatabaseSync(stateDbPath(baseDir), { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT subject, scopes FROM auth_pairing_links ORDER BY created_at DESC LIMIT 1")
+      .get() as { readonly subject: string; readonly scopes: string } | undefined;
+  } finally {
+    db.close();
+  }
+};
 
 describe("t3 pair", () => {
   it.effect("publishes an IPv6-only server through Tailscale Serve when pairing", () =>
@@ -286,8 +318,13 @@ describe("t3 pair", () => {
           }),
         });
 
+        // With an owner already claimed, `pair` mints an ordinary device link.
+        yield* captureStdout(runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]));
+        seedFactoryOwner(baseDir);
+
         const output = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
 
+        assert.notInclude(output, "first owner");
         assert.include(output, `Pairing with pair-test (${origin})`);
         assert.include(output, `Pairing URL: ${origin}/pair#token=`);
         assert.isTrue(output.includes("█") || output.includes("▀") || output.includes("▄"));
@@ -324,6 +361,46 @@ describe("t3 pair", () => {
         off: () => undefined,
       }),
     ),
+  );
+
+  it.effect(
+    "mints a first-owner link while Factory has no owner, so an expired startup link never strands setup",
+    () =>
+      withDescriptorServer((origin) =>
+        Effect.gen(function* () {
+          const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-test-"));
+          yield* persistServerRuntimeState({
+            path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+            state: yield* makePersistedServerRuntimeState({
+              config: { host: "127.0.0.1", devUrl: undefined },
+              port: Number(new URL(origin).port),
+            }),
+          });
+
+          const output = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
+
+          assert.include(output, `Pairing URL: ${origin}/pair#token=`);
+          assert.include(output, "become the first owner");
+          const link = latestPairingLink(baseDir);
+          assert.equal(link?.subject, "administrative-bootstrap");
+          assert.deepEqual(JSON.parse(link?.scopes ?? "[]"), [...AuthAdministrativeClientScopes]);
+        }),
+      ).pipe(
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Effect.provideService(HostProcess.Environment, {
+          ...process.env,
+          [SERVICE_LAUNCHER_CONTEXT_ENV]: JSON.stringify({
+            protocol: SERVICE_LAUNCHER_PROTOCOL,
+            childVersion: packageJson.version,
+          }),
+        }),
+        Effect.provideService(ServiceLauncherClient.ServiceLauncherHostProcess, {
+          connected: false,
+          send: () => false,
+          on: () => undefined,
+          off: () => undefined,
+        }),
+      ),
   );
 
   it.effect("refuses --tailscale before turning on Serve when the policy keeps clients local", () =>

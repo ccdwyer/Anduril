@@ -146,3 +146,16 @@ export const runRolesMigrations = Effect.fn("RolesMigrations.runRolesMigrations"
   if (!(yield* hasPendingRolesMigrations())) return [];
   return yield* run({ loader, table: MIGRATIONS_TABLE });
 });
+
+/** Read-only: true until the first owner is claimed, including before the roles tables exist. */
+export const factoryNeedsInitialOwner = Effect.fn("RolesMigrations.factoryNeedsInitialOwner")(
+  function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const table = yield* sql`
+      SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'factory_project_principals'
+    `;
+    if (table.length === 0) return true;
+    const rows = yield* sql`SELECT 1 FROM factory_project_principals LIMIT 1`;
+    return rows.length === 0;
+  },
+);

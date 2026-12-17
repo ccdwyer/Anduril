@@ -4913,12 +4913,16 @@
   "77074a4df60371f3": "Algumas solicitações podem exigir aprovação adicional. O acesso ao GitHub não foi testado.",
   "0f145b39af636992": "Não é possível colocar trabalho na fila até que a configuração seja concluída.",
   "f995564c6491f313": "O Factory ainda não tem proprietário. Você abriu o Anduril no app para desktop que executa este servidor, então pode assumir a propriedade. Você se tornará proprietário deste projeto e administrador deste servidor, podendo gerenciar todos os projetos nele.",
-  "f1572d13e105e406": "O Factory ainda não tem proprietário. Este navegador abriu o Anduril pelo link de inicialização do servidor, então você pode assumir a propriedade. Você se tornará proprietário deste projeto e administrador deste servidor, podendo gerenciar todos os projetos nele.",
+  "2e1a5ddb46fcca37": "O Factory ainda não tem proprietário. Este navegador entrou com um link criado no computador que executa este servidor, então você pode se tornar o proprietário. Você se torna proprietário deste projeto e administrador deste servidor, podendo gerenciar todos os projetos nele.",
   "fc8eccdbea0b8248": "Tornar-se o primeiro proprietário deste projeto",
   "3b74ae83f0a5f7b1": "O servidor recusou ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT porque ele indica um login compartilhado, não uma pessoa. Defina-o com o subject do primeiro proprietário no provedor de identidade, ou remova-o, reinicie o app para desktop e abra este projeto nele.",
   "6dcec6eb1e36ff93": "O servidor recusou ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT porque ele indica um login compartilhado, não uma pessoa. Peça ao administrador do servidor para defini-lo com o subject do primeiro proprietário no provedor de identidade, ou removê-lo e abrir o Factory pelo link de inicialização do servidor, e depois reiniciar o servidor.",
   "a125332d52d5e4b4": "O Factory ainda não tem proprietário. Para assumir a propriedade, abra este projeto no app para desktop do Anduril no computador que executa este servidor.",
-  "1dadd0b90e358454": "O Factory ainda não tem proprietário. Para assumir a propriedade, abra o Anduril pelo link que o servidor exibe ao iniciar: o link de inicialização, neste navegador. Reiniciar o servidor exibe um novo link. Se o servidor roda como serviço em segundo plano, peça ao administrador do servidor para definir ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT e reiniciá-lo.",
+  "a5f5e397f122464b": [
+    "O Factory ainda não tem proprietário. Para se tornar o proprietário, execute ",
+    ["command"],
+    " no computador que executa este servidor e abra neste navegador o link que ele mostrar."
+  ],
   "9895feef1dcc6b98": "Peça um convite a um proprietário do projeto. Encontre seu ID de convite em Configurações → Acesso.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Detalhes da execução",
@@ -10763,6 +10767,7 @@
   "d3d17822e1244e3f": "Adicionar este backend?",
   "a27785e04cae4305": "Pareando o backend",
   "8049e9ba2e8b4867": "Token de pareamento",
+  "dd2d2c4a3689d85d": "Para obter um novo link, execute este comando no computador em que o Anduril está rodando e abra o link que ele mostrar. Se o Factory ainda não tiver proprietário, esse link também permite que você se torne o primeiro.",
   "4f7aa9206a014532": [
     "Host:",
     " ",
@@ -24981,7 +24986,7 @@
     ["status"],
     ")."
   ],
-  "080ef65b235039f8": "Token de pareamento inválido. Verifique o token e tente novamente.",
+  "c1c2dc8f7f944507": "Este link ou token não foi aceito. Os links funcionam uma única vez e expiram depois de alguns minutos, então ele pode ter expirado ou já ter sido usado.",
   "eeb1387135b7fac1": "Tempo esgotado aguardando a sessão autenticada após a inicialização.",
   "aee0d3fc14ca731a": "Informe um token de pareamento para continuar.",
   "819c3ca502415a0b": "O ambiente local está desativado.",

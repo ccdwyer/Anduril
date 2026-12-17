@@ -4757,12 +4757,16 @@
   "77074a4df60371f3": "Individual requests can require further approval. GitHub access was not tested.",
   "0f145b39af636992": "Work can't be queued until setup is finished.",
   "f995564c6491f313": "Factory has no owner yet. You opened Anduril in the desktop app that runs this server, so you can take ownership. You become the owner of this project and an administrator of this server who can manage every project on it.",
-  "f1572d13e105e406": "Factory has no owner yet. This browser opened Anduril from the server’s startup link, so you can take ownership. You become the owner of this project and an administrator of this server who can manage every project on it.",
+  "2e1a5ddb46fcca37": "Factory has no owner yet. This browser signed in with a link made on the computer running this server, so you can take ownership. You become the owner of this project and an administrator of this server who can manage every project on it.",
   "fc8eccdbea0b8248": "Become the first owner of this project",
   "3b74ae83f0a5f7b1": "The server refused ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT because it names a shared sign-in, not a person. Set it to the first owner’s identity provider subject, or remove it, restart the desktop app and open this project there.",
   "6dcec6eb1e36ff93": "The server refused ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT because it names a shared sign-in, not a person. Ask the server administrator to set it to the first owner’s identity provider subject, or to remove it and open Factory from the server’s startup link, then restart the server.",
   "a125332d52d5e4b4": "Factory has no owner yet. To take ownership, open this project in the Anduril desktop app on the computer running this server.",
-  "1dadd0b90e358454": "Factory has no owner yet. To take ownership, open Anduril from the link the server prints when it starts: the startup link, in this browser. Restarting the server prints a new link. If the server runs as a background service, ask the server administrator to set ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT and restart it.",
+  "a5f5e397f122464b": [
+    "Factory has no owner yet. To take ownership, run ",
+    ["command"],
+    " on the computer running this server, then open the link it prints in this browser."
+  ],
   "9895feef1dcc6b98": "Ask a project owner for an invitation. Find your invitation ID in Settings → Access.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Run detail",
@@ -10511,6 +10515,7 @@
   "d3d17822e1244e3f": "Add this backend?",
   "a27785e04cae4305": "Pairing backend",
   "8049e9ba2e8b4867": "Pairing token",
+  "dd2d2c4a3689d85d": "To get a new link, run this command on the computer where Anduril is running, then open the link it prints. If nobody owns Factory yet, that link also lets you become its first owner.",
   "4f7aa9206a014532": [
     "Host:",
     " ",
@@ -24597,7 +24602,7 @@
     ["status"],
     ")."
   ],
-  "080ef65b235039f8": "Invalid pairing token. Check the token and try again.",
+  "c1c2dc8f7f944507": "This link or token was not accepted. Links work once and expire after a few minutes, so it may have expired or been used already.",
   "eeb1387135b7fac1": "Timed out waiting for authenticated session after bootstrap.",
   "aee0d3fc14ca731a": "Enter a pairing token to continue.",
   "819c3ca502415a0b": "The local environment is disabled.",

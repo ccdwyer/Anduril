@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   connect: vi.fn(),
   urlCredential: null as string | null,
   submit: vi.fn((_credential: string) => Promise.resolve()),
+  Rejected: class PairingCredentialRejected extends Error {},
 }));
 
 vi.mock("../../connection/onboarding", () => ({ connectPairing: {} }));
@@ -15,6 +16,8 @@ vi.mock("../../environments/primary", () => ({
   peekPairingTokenFromUrl: () => state.urlCredential,
   stripPairingTokenFromUrl: () => undefined,
   submitServerAuthCredential: (credential: string) => state.submit(credential),
+  isPrimaryEnvironmentPairingCredentialRejectedError: (error: unknown) =>
+    error instanceof state.Rejected,
 }));
 vi.mock("../../hostedPairing", () => ({
   readHostedPairingRequest: () => ({ host: "backend.example.com", token: "one-time", label: "" }),
@@ -44,6 +47,25 @@ it("pairs with a new link opened in the same tab without a reload", async () => 
   await vi.waitFor(() => expect(state.submit).toHaveBeenLastCalledWith("second-link"));
   await expect.element(screen.getByLabelText("Pairing token")).toHaveValue("second-link");
   await vi.waitFor(() => expect(authenticated).toHaveBeenCalledOnce());
+  state.urlCredential = null;
+});
+
+it("tells someone with an expired link the one command that prints a new one", async () => {
+  state.urlCredential = "expired-link";
+  state.submit.mockReset().mockRejectedValueOnce(new state.Rejected("not accepted"));
+  await using screen = await render(
+    <PairingRouteSurface
+      auth={{
+        policy: "remote-reachable",
+        bootstrapMethods: ["one-time-token"],
+        sessionMethods: ["browser-session-cookie"],
+        sessionCookieName: "session",
+      }}
+      onAuthenticated={() => undefined}
+    />,
+  );
+  await expect.element(screen.getByText("anduril pair", { exact: false })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Copy command" })).toBeVisible();
   state.urlCredential = null;
 });
 

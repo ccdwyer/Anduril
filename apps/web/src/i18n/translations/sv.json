@@ -4822,12 +4822,16 @@
   "77074a4df60371f3": "Enskilda förfrågningar kan kräva ytterligare godkännande. Åtkomst till GitHub har inte testats.",
   "0f145b39af636992": "Arbete kan inte läggas i kö förrän konfigurationen är klar.",
   "f995564c6491f313": "Factory har ingen ägare ännu. Du öppnade Anduril i skrivbordsappen som kör den här servern, så du kan ta över ägarskapet. Du blir ägare av det här projektet och administratör för den här servern, med möjlighet att hantera alla dess projekt.",
-  "f1572d13e105e406": "Factory har ingen ägare ännu. Den här webbläsaren öppnade Anduril från serverns startlänk, så du kan ta över ägarskapet. Du blir ägare av det här projektet och administratör för den här servern, med möjlighet att hantera alla dess projekt.",
+  "2e1a5ddb46fcca37": "Factory har ingen ägare än. Den här webbläsaren loggade in med en länk som skapades på datorn där servern körs, så du kan bli ägare. Du blir ägare till det här projektet och administratör för servern, med rätt att hantera alla projekt på den.",
   "fc8eccdbea0b8248": "Bli den första ägaren av det här projektet",
   "3b74ae83f0a5f7b1": "Servern avvisade ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT eftersom det anger en delad inloggning, inte en person. Ange den första ägarens subject hos identitetsleverantören, eller ta bort variabeln, starta om skrivbordsappen och öppna projektet där.",
   "6dcec6eb1e36ff93": "Servern avvisade ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT eftersom det anger en delad inloggning, inte en person. Be serveradministratören att ange den första ägarens subject hos identitetsleverantören, eller ta bort variabeln och öppna Factory från serverns startlänk, och sedan starta om servern.",
   "a125332d52d5e4b4": "Factory har ingen ägare ännu. Öppna det här projektet i Anduril-skrivbordsappen på datorn som kör den här servern för att ta över ägarskapet.",
-  "1dadd0b90e358454": "Factory har ingen ägare ännu. Ta över ägarskapet genom att öppna Anduril från länken som servern skriver ut när den startar, startlänken, i den här webbläsaren. När servern startas om skrivs en ny länk ut. Om servern körs som bakgrundstjänst ber du serveradministratören att ange ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT och starta om den.",
+  "a5f5e397f122464b": [
+    "Factory har ingen ägare än. För att bli ägare kör du ",
+    ["command"],
+    " på datorn där servern körs och öppnar sedan länken som skrivs ut i den här webbläsaren."
+  ],
   "9895feef1dcc6b98": "Be en projektägare om en inbjudan. Ditt inbjudnings-ID finns under Inställningar → Åtkomst.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Körningsdetaljer",
@@ -10615,6 +10619,7 @@
   "d3d17822e1244e3f": "Lägga till den här backenden?",
   "a27785e04cae4305": "Parkopplar backend",
   "8049e9ba2e8b4867": "Parkopplingstoken",
+  "dd2d2c4a3689d85d": "För att få en ny länk kör du det här kommandot på datorn där Anduril körs och öppnar sedan länken som skrivs ut. Om Factory inte har någon ägare än kan du också bli den första ägaren med den länken.",
   "4f7aa9206a014532": [
     "Värd:",
     " ",
@@ -24750,7 +24755,7 @@
     ["status"],
     ")."
   ],
-  "080ef65b235039f8": "Ogiltig parkopplingstoken. Kontrollera token och försök igen.",
+  "c1c2dc8f7f944507": "Länken eller token godtogs inte. Länkar fungerar en gång och går ut efter några minuter, så den kan ha gått ut eller redan använts.",
   "eeb1387135b7fac1": "Tidsgränsen överskreds i väntan på en autentiserad session efter uppstart.",
   "aee0d3fc14ca731a": "Ange en parkopplingstoken för att fortsätta.",
   "819c3ca502415a0b": "Den lokala miljön är inaktiverad.",

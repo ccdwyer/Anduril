@@ -4914,12 +4914,16 @@
   "77074a4df60371f3": "Einzelne Anfragen können weitere Genehmigungen erfordern. Der GitHub-Zugriff wurde nicht geprüft.",
   "0f145b39af636992": "Arbeit kann erst eingereiht werden, wenn die Einrichtung abgeschlossen ist.",
   "f995564c6491f313": "Factory hat noch keinen Inhaber. Du hast Anduril in der Desktop-App geöffnet, die diesen Server ausführt, daher kannst du Inhaber werden. Du wirst Inhaber dieses Projekts und Administrator dieses Servers und kannst jedes Projekt darauf verwalten.",
-  "f1572d13e105e406": "Factory hat noch keinen Inhaber. Dieser Browser hat Anduril über den Startlink des Servers geöffnet, daher kannst du Inhaber werden. Du wirst Inhaber dieses Projekts und Administrator dieses Servers und kannst jedes Projekt darauf verwalten.",
+  "2e1a5ddb46fcca37": "Factory hat noch keinen Inhaber. Dieser Browser hat sich mit einem Link angemeldet, der auf dem Computer erstellt wurde, auf dem dieser Server läuft, daher kannst du Inhaber werden. Du wirst Inhaber dieses Projekts und Administrator dieses Servers und kannst jedes Projekt darauf verwalten.",
   "fc8eccdbea0b8248": "Erster Inhaber dieses Projekts werden",
   "3b74ae83f0a5f7b1": "Der Server hat ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT abgelehnt, weil es eine gemeinsam genutzte Anmeldung und keine Person bezeichnet. Setze es auf das Subject des ersten Inhabers beim Identitätsanbieter oder entferne es, starte die Desktop-App neu und öffne dieses Projekt dort.",
   "6dcec6eb1e36ff93": "Der Server hat ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT abgelehnt, weil es eine gemeinsam genutzte Anmeldung und keine Person bezeichnet. Bitte die Serveradministration, es auf das Subject des ersten Inhabers beim Identitätsanbieter zu setzen oder es zu entfernen und Factory über den Startlink des Servers zu öffnen, und den Server dann neu zu starten.",
   "a125332d52d5e4b4": "Factory hat noch keinen Inhaber. Um Inhaber zu werden, öffne dieses Projekt in der Anduril-Desktop-App auf dem Computer, auf dem dieser Server läuft.",
-  "1dadd0b90e358454": "Factory hat noch keinen Inhaber. Um Inhaber zu werden, öffne Anduril über den Link, den der Server beim Start ausgibt: den Startlink, in diesem Browser. Ein Neustart des Servers gibt einen neuen Link aus. Läuft der Server als Hintergrunddienst, bitte die Serveradministration, ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT zu setzen und ihn neu zu starten.",
+  "a5f5e397f122464b": [
+    "Factory hat noch keinen Inhaber. Um Inhaber zu werden, führe ",
+    ["command"],
+    " auf dem Computer aus, auf dem dieser Server läuft, und öffne dann den ausgegebenen Link in diesem Browser."
+  ],
   "9895feef1dcc6b98": "Bitte einen Projekteigentümer um eine Einladung. Deine Einladungs-ID findest du unter Einstellungen → Zugriff.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Laufdetails",
@@ -10775,6 +10779,7 @@
   "d3d17822e1244e3f": "Dieses Backend hinzufügen?",
   "a27785e04cae4305": "Backend wird gekoppelt",
   "8049e9ba2e8b4867": "Kopplungstoken",
+  "dd2d2c4a3689d85d": "Für einen neuen Link führe diesen Befehl auf dem Computer aus, auf dem Anduril läuft, und öffne dann den ausgegebenen Link. Hat Factory noch keinen Inhaber, kannst du mit diesem Link auch der erste Inhaber werden.",
   "4f7aa9206a014532": [
     "Host:",
     " ",
@@ -25015,7 +25020,7 @@
     ["status"],
     ")."
   ],
-  "080ef65b235039f8": "Ungültiges Kopplungstoken. Prüfe das Token und versuch es erneut.",
+  "c1c2dc8f7f944507": "Dieser Link oder dieses Token wurde nicht akzeptiert. Links funktionieren nur einmal und laufen nach wenigen Minuten ab, er ist also vielleicht abgelaufen oder wurde schon benutzt.",
   "eeb1387135b7fac1": "Zeitüberschreitung beim Warten auf eine authentifizierte Sitzung nach dem Bootstrap.",
   "aee0d3fc14ca731a": "Gib ein Kopplungstoken ein, um fortzufahren.",
   "819c3ca502415a0b": "Die lokale Umgebung ist deaktiviert.",
