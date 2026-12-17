@@ -2,6 +2,8 @@
 import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { FactoryAuthoringError } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -124,6 +126,7 @@ const registeredChecks = Effect.fn("RemoteCheck.registeredChecks")(function* (
             scriptRelPath: match.script_rel_path,
             syncFromCoordinator: route.syncFromCoordinator === true,
             rooted: match.workspace_dir !== null,
+            workspaceDir: match.workspace_dir,
           },
         ]
       : [];
@@ -142,7 +145,9 @@ export const suggestedChecks = Effect.fn("RemoteCheck.suggestedChecks")(function
   const result = yield* registeredChecks(project, capabilities);
   if (result.reason) return { checks: [], reason: result.reason };
   return {
-    checks: result.checks.map(({ capability: _capability, rooted: _rooted, ...check }) => check),
+    checks: result.checks.map(
+      ({ capability: _capability, rooted: _rooted, workspaceDir: _dir, ...check }) => check,
+    ),
   };
 });
 
@@ -218,6 +223,64 @@ const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 const jobKey = (runId: string, nodeId: string) => JSON.stringify([runId, nodeId]);
 const sha256 = (value: string | Buffer) =>
   NodeCrypto.createHash("sha256").update(value).digest("hex");
+
+const gitEnvironment = () => ({
+  PATH: process.env.PATH,
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+});
+const registeredBytes = (workspaceDir: string, scriptRelPath: string, digest: string) =>
+  Effect.promise(async () => {
+    const root = await NodeFSP.realpath(workspaceDir).catch(() => null);
+    if (!root) return null;
+    const file = NodePath.resolve(root, scriptRelPath);
+    if (!file.startsWith(root + NodePath.sep)) return null;
+    const onDisk = await NodeFSP.readFile(file).catch(() => null);
+    if (onDisk && sha256(onDisk) === digest) return onDisk;
+    const committed = await exec(
+      "git",
+      [
+        "--no-replace-objects",
+        "-c",
+        "core.fsmonitor=false",
+        "cat-file",
+        "blob",
+        `HEAD:${scriptRelPath}`,
+      ],
+      {
+        cwd: root,
+        encoding: "buffer",
+        maxBuffer: 16 * 1024 * 1024,
+        timeout: 10_000,
+        env: gitEnvironment(),
+      },
+    ).then(
+      ({ stdout }) => stdout,
+      () => null,
+    );
+    return committed && sha256(committed) === digest ? committed : null;
+  });
+
+/**
+ * The registered bytes of a check this worker is offered and that runs on the server's snapshot,
+ * so a worker with no checkout of its own can install it. The digest is the one the owner registered.
+ */
+export const offeredScript = Effect.fn("RemoteCheck.offeredScript")(function* (
+  project: string,
+  capabilities: readonly string[],
+  pin: { readonly actionId: string; readonly version: number; readonly contentSha256: string },
+) {
+  const result = yield* registeredChecks(project, capabilities);
+  const check = result.checks.find(
+    (candidate) =>
+      candidate.actionId === pin.actionId &&
+      candidate.version === pin.version &&
+      candidate.contentSha256 === pin.contentSha256 &&
+      candidate.syncFromCoordinator,
+  );
+  if (!check?.workspaceDir) return null;
+  return yield* registeredBytes(check.workspaceDir, check.scriptRelPath, check.contentSha256);
+});
 
 const committedRevision = (workspace: Workspace, script: string, digest: string) =>
   Effect.tryPromise({

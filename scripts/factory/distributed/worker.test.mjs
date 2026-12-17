@@ -14,6 +14,7 @@ import {
   requireGit,
   requireNode,
   runCheck,
+  serviceDefinition,
 } from "./worker.mjs";
 
 const hash = (data) => NodeCrypto.createHash("sha256").update(data).digest("hex");
@@ -208,7 +209,7 @@ it("runs the pasted setup command once and restarts from a private local profile
     new Promise((resolve) => {
       NodeChildProcess.execFile(
         process.execPath,
-        ["scripts/factory/distributed/worker.mjs", ...args, "--once"],
+        ["scripts/factory/distributed/worker.mjs", ...args, "--on-coordinator", "--once"],
         {
           cwd: NodePath.resolve(import.meta.dirname, "../../.."),
           env: {
@@ -223,6 +224,21 @@ it("runs the pasted setup command once and restarts from a private local profile
         (error, stdout, stderr) => resolve({ status: error?.code ?? 0, output: stdout + stderr }),
       );
     });
+  const sameMachine = await new Promise((resolve) => {
+    NodeChildProcess.execFile(
+      process.execPath,
+      ["scripts/factory/distributed/worker.mjs", "--setup", setup, "--once"],
+      {
+        cwd: NodePath.resolve(import.meta.dirname, "../../.."),
+        env: { HOME: home, USERPROFILE: home, TMPDIR: root, FACTORY_WORKER_MANIFEST: manifest },
+      },
+      (error, stdout, stderr) => resolve({ status: error?.code ?? 0, output: stdout + stderr }),
+    );
+  });
+  expect(sameMachine.status).toBe(1);
+  expect(sameMachine.output).toContain("belongs on a separate computer");
+  expect(sameMachine.output).toContain("--on-coordinator");
+  expect(calls).toEqual([]);
   const original = await NodeFSP.readFile(manifest, "utf8");
   await NodeFSP.writeFile(manifest, '{"actions":[private-fixture');
   const malformed = await run("--setup", setup);
@@ -260,9 +276,13 @@ it("runs the pasted setup command once and restarts from a private local profile
     expect((await NodeFSP.stat(file)).mode & 0o077).toBe(0);
   }
   expect(await NodeFSP.readFile(file, "utf8")).not.toContain(code);
-  expect((await run("--setup", setup)).status).toBe(1);
+  // The same command again restarts the saved worker without spending another code.
+  const again = await run("--setup", setup);
+  expect(again.status).toBe(0);
+  expect(again.output).toContain("Check-in confirmed for " + workerId);
+  expect(calls.splice(3)).toEqual(calls.slice(1, 3));
   if (NodePath.sep === "/") {
-    const restart = started.output.match(/Restart with (node .+ --start [a-f0-9]+)/)?.[1];
+    const restart = started.output.match(/Restart with (.+ --start [a-f0-9]+)/)?.[1];
     expect(restart).toBeTruthy();
     const restarted = await new Promise((resolve) => {
       NodeChildProcess.execFile(
@@ -273,7 +293,8 @@ it("runs the pasted setup command once and restarts from a private local profile
           env: {
             HOME: home,
             TMPDIR: root,
-            PATH: NodePath.dirname(process.execPath) + ":/usr/bin:/bin",
+            // The restart command names this Node.js itself, so it works without node on PATH.
+            PATH: "/usr/bin:/bin",
           },
         },
         (error, stdout) => resolve({ status: error?.code ?? 0, stdout }),
@@ -305,9 +326,7 @@ it("runs the pasted setup command once and restarts from a private local profile
   expect(listed.status).toBe(0);
   expect(listed.output).toContain("build-mac-02");
   expect(listed.output).toContain(workerId);
-  expect(listed.output).toContain(
-    started.output.match(/Restart with (node .+ --start [a-f0-9]+)/)?.[1],
-  );
+  expect(listed.output).toContain(started.output.match(/Restart with (.+ --start [a-f0-9]+)/)?.[1]);
   expect(listed.output).not.toContain("worker:desktop");
   expect(listed.output).not.toContain(token);
   expect(listed.output).not.toContain(code);
@@ -347,22 +366,18 @@ it("runs the pasted setup command once and restarts from a private local profile
   expect(await NodeFSP.readFile(manifest, "utf8")).toContain(repository);
 });
 
-it("previews a detected manifest and requires approval before installing a check or polling", async (t) => {
+it("installs the owner's registered checks with no questions and needs no checkout for a snapshot check", async (t) => {
   const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "worker-defaults-"));
   t.onTestFinished(() => NodeFSP.rm(home, { recursive: true, force: true }));
-  const repository = NodePath.join(home, "my project");
-  await NodeFSP.mkdir(repository);
-  const executable = NodePath.join(repository, "verify");
   const script = "#!/bin/sh\nexit 0\n";
-  await NodeFSP.writeFile(executable, script, { mode: 0o700 });
   const projectId = "demo";
   const workerId = "worker:mac";
   const pin = { projectId, actionId: "verify", version: 2, contentSha256: hash(script) };
-  const checks = [{ ...pin, scriptRelPath: "verify", syncFromCoordinator: false }];
-  const calls = [];
-  let routeReady = false;
-  let suppliedManifest;
+  const lint = { ...pin, actionId: "lint" };
+  const checks = [{ ...pin, scriptRelPath: "verify", syncFromCoordinator: true }];
+  let served = "tampered";
   let removal;
+  const calls = [];
   const acknowledgments = [];
   const api = NodeHttp.createServer(async (req, res) => {
     let body = "";
@@ -370,20 +385,17 @@ it("previews a detected manifest and requires approval before installing a check
     const operation = req.url.split("/").at(-1);
     calls.push({ operation, body: JSON.parse(body) });
     if (operation === "wipe-confirm") {
-      acknowledgments.push({
-        url: req.url,
-        auth: req.headers.authorization,
-        files: await NodeFSP.readdir(NodePath.join(home, ".anduril-workers")),
-      });
+      acknowledgments.push(await NodeFSP.readdir(NodePath.join(home, ".anduril-workers")));
       res.end(JSON.stringify({ wipe: { workerId, verifiedClean: true } }));
-    } else if (removal) {
+    } else if (removal)
       res
         .writeHead(401, removal === "requested" ? { "x-factory-worker-wipe": "requested" } : {})
         .end();
-    } else if (operation === "setup")
+    else if (operation === "setup")
       res.end(JSON.stringify({ token: "fwt1.test.private", hostName: "studio-mac" }));
-    else if (operation === "manifest")
-      res.end(JSON.stringify(routeReady ? { checks } : { checks: [], reason: "no_routes" }));
+    else if (operation === "manifest") res.end(JSON.stringify({ checks }));
+    else if (operation === "script")
+      res.end(JSON.stringify({ script: Buffer.from(served).toString("base64") }));
     else res.writeHead(204).end();
   });
   await new Promise((resolve) => api.listen(0, "127.0.0.1", resolve));
@@ -395,184 +407,128 @@ it("previews a detected manifest and requires approval before installing a check
       }),
   );
   const origin = "http://127.0.0.1:" + api.address().port;
-  const payload = (code) =>
-    Buffer.from(JSON.stringify({ origin, projectId, workerId, repository, code })).toString(
-      "base64url",
-    );
-  const run = (answer, ...args) =>
+  const setup = Buffer.from(
+    JSON.stringify({ origin, projectId, workerId, code: "fws1_" + "x".repeat(43) }),
+  ).toString("base64url");
+  const run = (...args) =>
     new Promise((resolve) => {
-      const child = NodeChildProcess.execFile(
+      NodeChildProcess.execFile(
         process.execPath,
         ["scripts/factory/distributed/worker.mjs", ...args, "--once"],
         {
           cwd: NodePath.resolve(import.meta.dirname, "../../.."),
-          env: { HOME: home, USERPROFILE: home, FACTORY_WORKER_MANIFEST: suppliedManifest },
-          timeout: answer === null ? 6000 : 0,
+          env: { HOME: home, USERPROFILE: home },
         },
         (error, stdout, stderr) => resolve({ status: error?.code ?? 0, output: stdout + stderr }),
       );
-      if (answer !== null) {
-        child.stdin.end(answer + "\n");
-        return;
-      }
-      let prompt = "";
-      child.stdout.on("data", (chunk) => {
-        prompt += chunk;
-        if (prompt.includes("Approve this executable?")) removal = "requested";
-      });
     });
-  const missing = await run("", "--setup", payload("fws1_" + "x".repeat(43)));
-  expect(missing.status).toBe(1);
-  expect(missing.output).not.toContain("Check-in confirmed");
-  expect(missing.output).toContain("ANDURIL_FACTORY_REMOTE_CHECKS");
-  expect(calls.map((call) => call.operation)).toEqual(["setup", "manifest"]);
-  const profile = missing.output.match(/--start ([a-f0-9]+)/)?.[1];
-  const approvedTool = NodePath.join(home, "approved");
-  await NodeFSP.writeFile(approvedTool, script, { mode: 0o700 });
-  suppliedManifest = NodePath.join(home, "approved.json");
-  await NodeFSP.writeFile(
-    suppliedManifest,
-    JSON.stringify({
-      actions: [{ ...pin, repository, executable: approvedTool }],
-    }),
+  const operations = () => calls.splice(0).map((call) => call.operation);
+  const directory = NodePath.join(await NodeFSP.realpath(home), ".anduril-workers");
+
+  // Bytes that do not match the registered digest are never installed. The same command retries.
+  const refused = await run("--setup", setup, "--on-coordinator");
+  expect(refused.status).toBe(1);
+  expect(refused.output).toContain("could not send the registered script");
+  expect(operations()).toEqual(["setup", "manifest", "script"]);
+  const [profileFile] = await NodeFSP.readdir(directory);
+  const profile = NodePath.basename(profileFile, ".json");
+  served = script;
+  const installed = await run("--setup", setup, "--on-coordinator");
+  expect(installed.status).toBe(0);
+  expect(installed.output).toContain("Installed 1 check: verify");
+  expect(installed.output).toContain('Check-in confirmed for worker:mac ("studio-mac")');
+  expect(installed.output).not.toContain("fwt1.test.private");
+  expect(operations()).toEqual(["manifest", "script", "manifest", "pull"]);
+  const target = NodePath.join(directory, profile + ".json.actions");
+  expect(JSON.parse(await NodeFSP.readFile(NodePath.join(target, "actions.json"), "utf8"))).toEqual(
+    {
+      actions: [
+        {
+          ...pin,
+          repository: NodePath.join(target, "checkout"),
+          executable: NodePath.join(target, "check"),
+          syncFrom: "coordinator",
+        },
+      ],
+    },
   );
-  const recovered = await run("", "--start", profile);
-  expect(recovered.status).toBe(0);
-  expect(calls.map((call) => call.operation)).toEqual(["setup", "manifest", "manifest", "pull"]);
-  suppliedManifest = undefined;
-  routeReady = true;
-  const moved = NodePath.join(home, "local checkout");
-  await NodeFSP.rename(repository, moved);
-  const alternate = await run("relative\n" + moved + "\nn", "--start", profile);
-  expect(alternate.output).toContain("Local project checkout on this worker");
-  expect(alternate.output).toContain(NodePath.join(moved, "verify"));
-  expect(alternate.output).toContain("No executable approved");
-  expect(alternate.status).toBe(1);
-  expect(calls.at(-1).operation).toBe("manifest");
-  await NodeFSP.mkdir(repository);
-  const incomplete = await run("", "--start", profile);
-  expect(incomplete.status).toBe(1);
-  expect(incomplete.output).toContain(executable);
-  expect(incomplete.output).not.toContain("Approve this executable?");
-  expect(incomplete.output).toContain("No checkout selected");
-  const corrected = await run(moved + "\nn", "--start", profile);
-  expect(corrected.output).toContain(NodePath.join(moved, "verify"));
-  expect(corrected.output).toContain("No executable approved");
-  expect(calls.at(-1).operation).toBe("manifest");
-  await NodeFSP.writeFile(executable, "different", { mode: 0o700 });
-  const stale = await run(moved + "\nn", "--start", profile);
-  expect(stale.output).toContain("registered SHA-256");
-  expect(stale.output).toContain(NodePath.join(moved, "verify"));
-  expect(stale.output).toContain("No executable approved");
-  if (NodePath.sep === "/") {
-    await NodeFSP.writeFile(executable, script);
-    await NodeFSP.chmod(executable, 0o600);
-    const notExecutable = await run("", "--start", profile);
-    expect(notExecutable.output).toContain("executable bit");
-    expect(notExecutable.output).not.toContain("Approve this executable?");
-    expect(calls.at(-1).operation).toBe("manifest");
-  }
-  await NodeFSP.unlink(executable);
-  await NodeFSP.rmdir(repository);
-  await NodeFSP.rename(moved, repository);
-  const declined = await run("n", "--start", profile);
-  expect(declined.output.split("Approve this executable?")[0]).toContain(
-    'worker:mac ("studio-mac")',
-  );
-  expect(declined.output).toContain(pin.contentSha256);
-  expect(declined.output).toContain(executable);
-  expect(declined.output).not.toContain("fwt1.test.private");
-  expect(declined.status).toBe(1);
-  expect(declined.output).not.toContain("Check-in confirmed");
-  expect(calls.at(-1).operation).toBe("manifest");
-  const directory = NodePath.join(home, ".anduril-workers");
-  expect(await NodeFSP.readdir(directory)).toEqual([profile + ".json"]);
-  await NodeFSP.writeFile(executable, "different");
-  expect((await run("y", "--start", profile)).status).toBe(1);
-  expect(await NodeFSP.readdir(directory)).toEqual([profile + ".json"]);
-  await NodeFSP.writeFile(executable, script);
-  const approved = await run("y", "--start", profile);
-  expect(approved.status).toBe(0);
-  expect(approved.output).toContain("Check-in confirmed for " + workerId);
-  expect(calls.at(-1)).toEqual({ operation: "pull", body: { actions: [pin] } });
-  expect(calls.filter((call) => call.operation === "setup")).toHaveLength(1);
-  expect((await run("", "--start", profile)).status).toBe(0);
-  expect(calls.slice(-3).map((call) => call.operation)).toEqual(["pull", "manifest", "pull"]);
-  const installed = NodePath.join(directory, profile + ".json.actions", "check");
-  const before = calls.length;
-  await NodeFSP.chmod(installed, 0o700);
-  await NodeFSP.writeFile(installed, "different");
-  const changed = await run("", "--start", profile);
+  expect(await NodeFSP.readFile(NodePath.join(target, "check"), "utf8")).toBe(script);
+
+  // A changed installed check stops the worker before it asks for work.
+  await NodeFSP.chmod(NodePath.join(target, "check"), 0o700);
+  await NodeFSP.writeFile(NodePath.join(target, "check"), "different");
+  const changed = await run("--start", profile);
   expect(changed.status).toBe(1);
   expect(changed.output).toContain("SHA-256");
-  expect(calls).toHaveLength(before);
-  await NodeFSP.writeFile(installed, script);
+  expect(operations()).toEqual([]);
+  await NodeFSP.writeFile(NodePath.join(target, "check"), script);
 
-  await NodeFSP.rename(repository, moved);
-  const missingCheckout = await run("", "--start", profile);
-  expect(missingCheckout.status).toBe(1);
-  expect(missingCheckout.output).toContain(repository);
-  expect(calls.slice(before).map((call) => call.operation)).toEqual(["manifest"]);
-  expect(await NodeFSP.readdir(directory)).toHaveLength(2);
   removal = "denied";
-  const rejected = await run("", "--start", profile);
+  const rejected = await run("--start", profile);
   expect(rejected.status).toBe(1);
   expect(rejected.output).toContain("no longer accepts this worker's credential");
-  expect(rejected.output).toContain("Connections → Workers");
-  expect(await NodeFSP.readdir(directory)).toHaveLength(2);
-  expect(acknowledgments).toEqual([]);
-
   removal = "requested";
-  const removed = await run("", "--start", profile);
-  await NodeFSP.rename(moved, repository);
-  expect(calls.slice(-2).map((call) => call.operation)).toEqual(["manifest", "wipe-confirm"]);
-  expect(removed.output).toContain("Worker removed");
+  const removed = await run("--start", profile);
   expect(removed.output).toContain("Cleanup confirmed");
-  expect(removed.output).not.toContain("fwt1.test.private");
   expect(removed.status).toBe(0);
-  expect(acknowledgments).toEqual([
-    {
-      url: "/api/factory/fleet/workers/worker%3Amac/wipe-confirm",
-      auth: "Bearer fwt1.test.private",
-      files: [],
-    },
-  ]);
-  expect(calls.at(-1)).toEqual({ operation: "wipe-confirm", body: { verifiedClean: true } });
-  expect(await NodeFSP.readFile(executable, "utf8")).toBe(script);
+  expect(acknowledgments).toEqual([[]]);
   removal = undefined;
-  const beforeSetup = calls.length;
-  const pending = await run(null, "--setup", payload("fws1_" + "y".repeat(43)));
-  expect(pending.output).toContain("Approve this executable?");
-  expect(pending.output).toContain("Cleanup confirmed");
-  expect(pending.status).toBe(0);
-  expect(calls.slice(beforeSetup).map((call) => call.operation)).toEqual([
-    "setup",
-    "manifest",
-    "manifest",
-    "wipe-confirm",
-  ]);
-  expect(acknowledgments).toHaveLength(2);
-  expect(await NodeFSP.readdir(directory)).toEqual([]);
+  operations();
 
-  removal = undefined;
-  const second = { ...pin, actionId: "lint" };
+  // A check that runs on the worker's own copy needs that copy, and says how to give it.
+  checks.splice(0, 1, { ...lint, scriptRelPath: "lint", syncFromCoordinator: false });
+  const fresh = Buffer.from(
+    JSON.stringify({ origin, projectId, workerId, code: "fws1_" + "y".repeat(43) }),
+  ).toString("base64url");
+  const unplaced = await run("--setup", fresh, "--on-coordinator");
+  expect(unplaced.status).toBe(1);
+  expect(unplaced.output).toContain("Send this server’s snapshot of each revision");
+  expect(unplaced.output).toContain("--checkout");
+  const repository = NodePath.join(home, "my project");
+  await NodeFSP.mkdir(repository);
   await NodeFSP.writeFile(NodePath.join(repository, "lint"), script, { mode: 0o700 });
-  checks.push({ ...second, scriptRelPath: "lint" });
-  const beforeChoice = calls.length;
-  const cancelled = await run("y\n", "--setup", payload("fws1_" + "z".repeat(43)));
-  expect(cancelled.status).toBe(1);
-  expect(cancelled.output).toContain("No executable approved");
-  expect(await NodeFSP.readdir(directory)).toEqual([profile + ".json"]);
-  const correctedChoice = await run("3\n2", "--start", profile);
-  expect(correctedChoice.status).toBe(0);
-  expect(calls.slice(beforeChoice).map((call) => call.operation)).toEqual([
-    "setup",
-    "manifest",
-    "manifest",
-    "manifest",
-    "pull",
-  ]);
-  expect(calls.at(-1).body).toEqual({ actions: [second] });
+  const placed = await run("--setup", fresh, "--checkout", repository, "--on-coordinator");
+  expect(placed.status).toBe(0);
+  expect(placed.output).toContain("Installed 1 check: lint");
+  expect(operations()).toEqual(["setup", "manifest", "manifest", "manifest", "pull"]);
+  expect(calls).toEqual([]);
+
+  const uninstalled = await run("--uninstall", profile);
+  expect(uninstalled.status).toBe(0);
+  expect(uninstalled.output).toContain("Also remove it in Connections → Workers");
+  expect(await NodeFSP.readdir(directory)).toEqual([]);
+  expect(await NodeFSP.readFile(NodePath.join(repository, "lint"), "utf8")).toBe(script);
+});
+
+it("defines a background service that runs this Node.js and worker for one profile", () => {
+  const profile = "a".repeat(24);
+  const paths = {
+    home: "/Users/dev",
+    node: "/opt/node/bin/node",
+    script: "/Users/dev/w & co/worker.mjs",
+    uid: 501,
+  };
+  const mac = serviceDefinition(profile, { os: "darwin", ...paths });
+  expect(mac.file).toBe("/Users/dev/Library/LaunchAgents/dev.anduril.worker." + profile + ".plist");
+  expect(mac.contents).toContain("<string>/opt/node/bin/node</string>");
+  expect(mac.contents).toContain("<key>HOME</key>\n    <string>/Users/dev</string>");
+  expect(mac.contents).toContain("<string>/Users/dev/w &amp; co/worker.mjs</string>");
+  expect(mac.contents).toContain("<string>--start</string>\n    <string>" + profile + "</string>");
+  expect(mac.start).toEqual([["launchctl", ["bootstrap", "gui/501", mac.file]]]);
+  expect(mac.stop).toEqual([["launchctl", ["bootout", "gui/501/dev.anduril.worker." + profile]]]);
+  const linux = serviceDefinition(profile, {
+    os: "linux",
+    ...paths,
+    script: '/home/dev/50% "w"/worker.mjs',
+  });
+  expect(linux.file).toBe("/Users/dev/.config/systemd/user/anduril-worker-" + profile + ".service");
+  expect(linux.contents).toContain(
+    'ExecStart="/opt/node/bin/node" "/home/dev/50%% \\"w\\"/worker.mjs" "--start" "' +
+      profile +
+      '"',
+  );
+  expect(linux.contents).toContain("Restart=on-failure");
+  expect(serviceDefinition(profile, { os: "win32", ...paths })).toBeNull();
 });
 
 it("keeps the setup code and says what is missing when the server has no check for it yet", async (t) => {
@@ -614,7 +570,7 @@ it("keeps the setup code and says what is missing when the server has no check f
     new Promise((resolve) => {
       const child = NodeChildProcess.execFile(
         process.execPath,
-        ["scripts/factory/distributed/worker.mjs", "--setup", setup, "--once"],
+        ["scripts/factory/distributed/worker.mjs", "--setup", setup, "--on-coordinator", "--once"],
         { cwd: NodePath.resolve(import.meta.dirname, "../../.."), env: { HOME: home } },
         (error, stdout, stderr) => resolve({ status: error?.code ?? 0, output: stdout + stderr }),
       );
@@ -634,7 +590,9 @@ it("keeps the setup code and says what is missing when the server has no check f
 
   reason = undefined;
   const ready = await run("n");
-  expect(ready.output).toContain("Approve this executable?");
+  expect(ready.output).toContain("Installed 1 check: verify");
+  expect(ready.output).toContain("Check-in confirmed for " + workerId);
+  expect(ready.output).not.toContain("Approve");
   expect(setups).toEqual(["checks", "checks", "checks"]);
 });
 
