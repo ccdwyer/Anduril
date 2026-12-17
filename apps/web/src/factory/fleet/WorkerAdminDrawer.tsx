@@ -278,7 +278,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     | (Omit<FactoryFleetEnrollWorkerResult, "enrollmentToken"> & {
         listed: boolean;
         command: string;
-        runsOn: "this-server" | "refused-here" | "installer" | "checkout";
+        runsOn: "this-server" | "refused-here" | "installer" | "checkout" | "powershell";
         copied?: boolean;
       })
     | null
@@ -440,7 +440,9 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
             ? "this-server"
             : installer
               ? "installer"
-              : "checkout",
+              : target.os === "windows"
+                ? "powershell"
+                : "checkout",
       ...(local ? { localWorkerScript: script } : {}),
     });
     await copyCommand(command, credentialId);
@@ -1000,7 +1002,9 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                           ? gt`This page is open on the server's own computer, so this command runs the worker here, next to the server. To add a separate computer, open this page at the server's network address and add the worker there.`
                           : issuedEnrollment.runsOn === "refused-here"
                             ? gt`This page is open on the server's own computer, so this command only works here, and it stops before running a worker next to the server. To add a separate computer, open this page at the server's network address. To run the worker here anyway, tick Run this worker on the server's own computer and add it again.`
-                            : gt`Run this command in the Factory checkout on the worker.`}
+                            : issuedEnrollment.runsOn === "powershell"
+                              ? gt`Run this command in PowerShell, in the Factory checkout on the worker.`
+                              : gt`Run this command in the Factory checkout on the worker.`}
                     </p>
                     {issuedEnrollment.copied === false ? (
                       <Textarea

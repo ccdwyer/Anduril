@@ -22461,6 +22461,7 @@
   "6cd12e70bd03d128": "Paste this command into a terminal on the worker computer. It sets up the worker and keeps it running in the background, also after a restart.",
   "f90a6f7c0636c5b1": "This page is open on the server's own computer, so this command runs the worker here, next to the server. To add a separate computer, open this page at the server's network address and add the worker there.",
   "da5591bbdc0f6d92": "This page is open on the server's own computer, so this command only works here, and it stops before running a worker next to the server. To add a separate computer, open this page at the server's network address. To run the worker here anyway, tick Run this worker on the server's own computer and add it again.",
+  "cd30deed777285a9": "Run this command in PowerShell, in the Factory checkout on the worker.",
   "a29dc6cf14d0f05c": "Run this command in the Factory checkout on the worker.",
   "201d23b39a70d0df": "Resume",
   "434e56cd74e98446": "Pause",

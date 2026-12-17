@@ -611,6 +611,13 @@ it("installs the owner's registered checks with no questions and needs no checko
   expect((await run("--start", profile)).status).toBe(1);
   expect((await run("--start", profile, "--on-coordinator")).status).toBe(0);
   operations();
+  // Only true counts: a hand-edited "false" is not a choice to run here.
+  const edited = JSON.parse(await NodeFSP.readFile(profilePath, "utf8"));
+  await NodeFSP.writeFile(profilePath, JSON.stringify({ ...edited, onCoordinator: "false" }));
+  expect((await run("--start", profile)).status).toBe(1);
+  expect((await run("--start", profile, "--on-coordinator")).status).toBe(0);
+  expect(JSON.parse(await NodeFSP.readFile(profilePath, "utf8")).onCoordinator).toBe(true);
+  operations();
 
   // Uninstall deletes only folders it made, and says so when a path in the profile was changed.
   const victim = NodePath.join(home, "keep");
@@ -639,7 +646,8 @@ it("installs the owner's registered checks with no questions and needs no checko
 
   const service = serviceDefinition(profile, { home });
   const stopper = NodePath.join(home, "service-tools");
-  const tools = async (stop, status = "exit 0") => {
+  const stopped = 'case "$0" in *launchctl) exit 113;; *) echo inactive; exit 3;; esac';
+  const tools = async (stop, status = stopped) => {
     await NodeFSP.mkdir(stopper, { recursive: true });
     for (const tool of ["launchctl", "systemctl"])
       await NodeFSP.writeFile(
@@ -652,13 +660,19 @@ it("installs the owner's registered checks with no questions and needs no checko
     // A service that will not stop keeps everything, and the message says so.
     await NodeFSP.mkdir(NodePath.dirname(service.file), { recursive: true });
     await NodeFSP.writeFile(service.file, "service");
-    await tools('echo "stop refused" >&2; exit 1');
+    await tools('echo "stop refused" >&2; exit 1', "exit 0");
     const stuck = await runWith({ PATH: stopper + ":/usr/bin:/bin" }, "--uninstall", profile);
     expect(stuck.status).toBe(1);
     expect(stuck.output).toContain("Could not stop the background worker (stop refused)");
     expect(stuck.output).toContain("nothing was removed");
     expect(NodeFS.existsSync(service.file)).toBe(true);
     expect(NodeFS.existsSync(profilePath)).toBe(true);
+    // A stop that returns while the service still reads as running removes nothing either.
+    await tools("exit 0", "echo deactivating; exit 3");
+    const lingering = await runWith({ PATH: stopper + ":/usr/bin:/bin" }, "--uninstall", profile);
+    expect(lingering.status).toBe(1);
+    expect(lingering.output).toContain("still reads as running");
+    expect(NodeFS.existsSync(service.file)).toBe(true);
     // Not knowing whether it stopped counts as still running.
     await tools('echo "stop refused" >&2; exit 1', 'echo "status unknown" >&2; exit 1');
     const unknown = await runWith({ PATH: stopper + ":/usr/bin:/bin" }, "--uninstall", profile);
@@ -714,6 +728,11 @@ it("treats an empty lookup as a failure and a mapped loopback address as this co
   );
   expect(await runsOnCoordinator("https://factory.test", answer("::ffff:127.0.0.1"))).toBe(true);
   expect(await runsOnCoordinator("https://factory.test", answer("::FFFF:127.0.0.2"))).toBe(true);
+  expect(await runsOnCoordinator("https://factory.test", answer("::ffff:7f00:1"))).toBe(true);
+  expect(await runsOnCoordinator("https://factory.test", answer("0:0:0:0:0:ffff:7f00:1"))).toBe(
+    true,
+  );
+  expect(await runsOnCoordinator("https://factory.test", answer("::ffff:c000:20a"))).toBe(false);
   expect(await runsOnCoordinator("https://factory.test", answer("192.0.2.10"))).toBe(false);
 });
 
@@ -753,6 +772,8 @@ describe.skipIf(NodePath.sep !== "/")("installer", () => {
       "https://example.test#x",
       "http://127.0.0.1:",
       "http://127.0.0.1",
+      "https://:443",
+      "https://example.test:",
     ]) {
       const refused = await install(home, [address]);
       expect(refused.status, address).toBe(1);
@@ -886,6 +907,15 @@ it("defines a background service that runs this Node.js and worker for one profi
       '"',
   );
   expect(linux.contents).toContain("Restart=on-failure");
+  // is-active exits 3 while a unit is still starting or stopping, so only its words say stopped.
+  for (const stdout of ["activating\n", "deactivating\n", "active\n"])
+    expect(linux.stopped({ code: 3, stdout })).toBe(false);
+  for (const stdout of ["inactive\n", "failed\n"])
+    expect(linux.stopped({ code: 3, stdout })).toBe(true);
+  expect(linux.stopped({ code: 4, stdout: "" })).toBe(true);
+  expect(linux.stopped({ code: "ENOENT", stdout: "" })).toBe(false);
+  expect(mac.stopped({ code: 113, stdout: "" })).toBe(true);
+  expect(mac.stopped({ code: 0, stdout: "" })).toBe(false);
   expect(serviceDefinition(profile, { os: "win32", ...paths })).toBeNull();
 });
 

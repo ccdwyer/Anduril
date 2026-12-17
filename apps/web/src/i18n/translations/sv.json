@@ -22610,6 +22610,7 @@
   "6cd12e70bd03d128": "Klistra in kommandot i en terminal på workerdatorn. Det konfigurerar workern och håller den igång i bakgrunden, även efter en omstart.",
   "f90a6f7c0636c5b1": "Den här sidan är öppen på serverns egen dator, så kommandot kör workern här, bredvid servern. Om du vill lägga till en annan dator öppnar du sidan på serverns nätverksadress och lägger till workern där.",
   "da5591bbdc0f6d92": "Den här sidan är öppen på serverns egen dator, så kommandot fungerar bara här, och det stannar innan en worker körs bredvid servern. Öppna sidan på serverns nätverksadress för att lägga till en annan dator. Kryssa i ”Kör den här workern på serverns egen dator” och lägg till den igen om du ändå vill köra workern här.",
+  "cd30deed777285a9": "Kör det här kommandot i PowerShell, i Factory-checkouten på workern.",
   "a29dc6cf14d0f05c": "Kör kommandot i den lokala kopian av Factory på arbetsnoden.",
   "201d23b39a70d0df": "Återuppta",
   "434e56cd74e98446": "Pausa",

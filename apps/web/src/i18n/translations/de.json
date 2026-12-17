@@ -22820,6 +22820,7 @@
   "6cd12e70bd03d128": "Füge diesen Befehl in ein Terminal auf dem Worker-Computer ein. Er richtet den Worker ein und lässt ihn im Hintergrund laufen, auch nach einem Neustart.",
   "f90a6f7c0636c5b1": "Diese Seite ist auf dem Computer des Servers geöffnet, daher startet dieser Befehl den Worker hier, neben dem Server. Um einen anderen Computer hinzuzufügen, öffne diese Seite über die Netzwerkadresse des Servers und füge den Worker dort hinzu.",
   "da5591bbdc0f6d92": "Diese Seite ist auf dem Computer des Servers geöffnet. Der Befehl funktioniert daher nur hier und hält an, bevor ein Worker neben dem Server läuft. Um einen anderen Computer hinzuzufügen, öffne diese Seite über die Netzwerkadresse des Servers. Um den Worker trotzdem hier auszuführen, aktiviere „Diesen Worker auf dem Computer des Servers ausführen“ und füge ihn erneut hinzu.",
+  "cd30deed777285a9": "Führe diesen Befehl in PowerShell im Factory-Checkout auf dem Worker aus.",
   "a29dc6cf14d0f05c": "Führe diesen Befehl im Factory-Verzeichnis auf dem Worker aus.",
   "201d23b39a70d0df": "Fortsetzen",
   "434e56cd74e98446": "Pausieren",

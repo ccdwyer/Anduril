@@ -28,7 +28,7 @@ main() {
     *) address= protocol= ;;
   esac
   case $address in
-    '' | *[!A-Za-z0-9.:\[\]-]*) protocol= ;;
+    '' | :* | *: | *[!A-Za-z0-9.:\[\]-]*) protocol= ;;
   esac
   if [ "$protocol" = '=http' ]; then
     case $address in

@@ -35,9 +35,9 @@ export function workerInstallCommand(origin: string, payload: string) {
   );
 }
 
-// The same for a worker run from this checkout. Windows has no such prefix, so it keeps the argument.
+// The same for a worker run from this checkout. On Windows the command is for PowerShell.
 export function workerCheckoutCommand(os: WorkerOs, launcher: string, payload: string) {
   return os === "windows"
-    ? "node " + launcher + " --setup " + payload
+    ? "$env:FACTORY_WORKER_SETUP=" + shellQuote(payload) + "; node " + launcher + " --setup"
     : "FACTORY_WORKER_SETUP=" + shellQuote(payload) + " node " + launcher + " --setup";
 }
