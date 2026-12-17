@@ -490,17 +490,24 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
   return yield* Effect.gen(function* () {
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     // Running this command needs this machine's T3 home, the same local access the startup
-    // link proves, so until someone claims Factory it mints that link again.
-    const firstOwner = yield* factoryNeedsInitialOwner();
+    // link proves, so until someone claims Factory it mints that link again, with the startup
+    // link's short life. Asking for specific scopes means a device, not an owner.
+    const defaultScopes =
+      input.scopes.length === AuthStandardClientScopes.length &&
+      AuthStandardClientScopes.every((scope) => input.scopes.includes(scope));
+    const firstOwner = defaultScopes && (yield* factoryNeedsInitialOwner());
     const issued = yield* environmentAuth.createPairingLink({
       ...(firstOwner
         ? {
             scopes: AuthAdministrativeClientScopes,
             subject: EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
           }
-        : { scopes: input.scopes, subject: "one-time-token" }),
+        : {
+            scopes: input.scopes,
+            subject: "one-time-token",
+            ...(Option.isSome(input.ttl) ? { ttl: input.ttl.value } : {}),
+          }),
       label: Option.getOrElse(input.label, () => "t3 pair"),
-      ...(Option.isSome(input.ttl) ? { ttl: input.ttl.value } : {}),
     });
     return { ...issued, firstOwner };
   }).pipe(

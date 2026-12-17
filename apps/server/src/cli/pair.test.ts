@@ -137,8 +137,17 @@ const latestPairingLink = (baseDir: string) => {
   const db = new NodeSqlite.DatabaseSync(stateDbPath(baseDir), { readOnly: true });
   try {
     return db
-      .prepare("SELECT subject, scopes FROM auth_pairing_links ORDER BY created_at DESC LIMIT 1")
-      .get() as { readonly subject: string; readonly scopes: string } | undefined;
+      .prepare(
+        "SELECT subject, scopes, created_at, expires_at FROM auth_pairing_links ORDER BY rowid DESC LIMIT 1",
+      )
+      .get() as
+      | {
+          readonly subject: string;
+          readonly scopes: string;
+          readonly created_at: string;
+          readonly expires_at: string;
+        }
+      | undefined;
   } finally {
     db.close();
   }
@@ -384,6 +393,22 @@ describe("t3 pair", () => {
           const link = latestPairingLink(baseDir);
           assert.equal(link?.subject, "administrative-bootstrap");
           assert.deepEqual(JSON.parse(link?.scopes ?? "[]"), [...AuthAdministrativeClientScopes]);
+
+          // An owner-capable link keeps the startup link's short life whatever --ttl asks for.
+          yield* captureStdout(runCli(["pair", "--base-dir", baseDir, "--ttl", "30d"]));
+          const longAsked = latestPairingLink(baseDir);
+          assert.equal(longAsked?.subject, "administrative-bootstrap");
+          assert.isAtMost(
+            Date.parse(longAsked?.expires_at ?? "") - Date.parse(longAsked?.created_at ?? ""),
+            5 * 60_000,
+          );
+
+          // Asking for specific scopes is a device pairing, never an ownership claim.
+          const scoped = yield* captureStdout(
+            runCli(["pair", "--base-dir", baseDir, "--scope", "orchestration:read"]),
+          );
+          assert.notInclude(scoped, "first owner");
+          assert.equal(latestPairingLink(baseDir)?.subject, "one-time-token");
         }),
       ).pipe(
         Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
