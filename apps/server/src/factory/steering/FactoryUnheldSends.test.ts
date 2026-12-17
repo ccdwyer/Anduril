@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -17,6 +17,10 @@ import * as FactoryUnheldSends from "./FactoryUnheldSends.ts";
 import { backfillUnheldGapPeriods, runFactorySteeringMigrations } from "./SteeringMigrations.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
 
+// These tests are about other gates; builds are on for every project here.
+beforeEach(() => void vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1"));
+afterEach(() => void vi.unstubAllEnvs());
+
 const layerWith = (factory = true) =>
   Layer.mergeAll(FactoryUnheldSends.layer, FactoryStockSendGate.layer).pipe(
     Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
@@ -26,7 +30,11 @@ const layerWith = (factory = true) =>
     Layer.provide(
       Layer.succeed(
         ConfigProvider.ConfigProvider,
-        ConfigProvider.fromUnknown(factory ? { T3CODE_FACTORY: true } : {}),
+        ConfigProvider.fromUnknown(
+          factory
+            ? { T3CODE_FACTORY: true, T3CODE_FACTORY_EXECUTION_ENABLED: "1" }
+            : { T3CODE_FACTORY_EXECUTION_ENABLED: "1" },
+        ),
       ),
     ),
   );
