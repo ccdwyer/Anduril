@@ -30,6 +30,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type { B2RpcSession } from "../../verification/VerificationGateways.ts";
+import { cancelQueuedBuilds } from "../../distributed/JobStore.ts";
+import { QueueClient } from "../../distributed/QueueClient.ts";
 import { readBuildsPin, readBuildsState, writeBuildsSwitch } from "../../execution/BuildsSwitch.ts";
 import { PluginHostPort, type PluginHostError } from "./PluginHostPort.ts";
 import * as FactoryOwnerCaller from "../../roles/FactoryOwnerCaller.ts";
@@ -199,6 +201,7 @@ const make = Effect.gen(function* () {
   const identity = yield* SteeringIdentity.SteeringIdentity;
   const constructedProjectRoles = yield* Effect.serviceOption(ProjectRolePort);
   const constructedAuditLog = yield* Effect.serviceOption(AuditLogPort);
+  const constructedQueue = yield* Effect.serviceOption(QueueClient);
 
   const resolveProjectRoles = () =>
     Effect.serviceOption(ProjectRolePort).pipe(
@@ -756,7 +759,7 @@ const make = Effect.gen(function* () {
 
   const auditBuilds = Effect.fn("PluginRpc.auditBuilds")(function* (input: {
     readonly actorId: string;
-    readonly projectId: ProjectId;
+    readonly projectId: ProjectId | null;
     readonly entityId: string;
     readonly summary: string;
     readonly before: boolean | null;
@@ -834,6 +837,29 @@ const make = Effect.gen(function* () {
         reason: "invalid_config",
         message: "Someone changed this switch first. Refresh project setup and try again.",
       });
+      // Queued remote work nobody has claimed yet is cancelled with the switch, so switching back on
+      // never revives it. Jobs already running are left to finish.
+      const cancelQueued = Effect.fn("PluginRpc.cancelQueuedBuilds")(function* (
+        projectId: ProjectId | null,
+      ) {
+        const queue = Option.getOrElse(
+          Option.orElse(yield* Effect.serviceOption(QueueClient), () => constructedQueue),
+          () => sql,
+        );
+        yield* cancelQueuedBuilds(projectId).pipe(
+          Effect.provideService(SqlClient.SqlClient, queue),
+          Effect.tapError((cause) =>
+            Effect.logWarning("Failed to cancel waiting builds", { cause }),
+          ),
+          Effect.mapError(
+            () =>
+              new FactoryPluginError({
+                reason: "store",
+                message: "Cannot cancel this project's waiting builds.",
+              }),
+          ),
+        );
+      });
       const write = Effect.gen(function* () {
         const before = yield* readBuildsState(sql, input.projectId);
         const nowMs = yield* Clock.currentTimeMillis;
@@ -851,10 +877,11 @@ const make = Effect.gen(function* () {
             nowMs,
           });
           if (!saved) return yield* stale;
+          if (!allowed) yield* cancelQueued(null);
           if (before.server?.enabled !== allowed)
             yield* auditBuilds({
               actorId,
-              projectId: input.projectId,
+              projectId: null,
               entityId: "server:builds",
               summary: allowed
                 ? "Builds allowed on this server"
@@ -873,6 +900,7 @@ const make = Effect.gen(function* () {
             nowMs,
           });
           if (!saved) return yield* stale;
+          if (!input.enabled) yield* cancelQueued(input.projectId);
           if (before.project?.enabled !== input.enabled)
             yield* auditBuilds({
               actorId,

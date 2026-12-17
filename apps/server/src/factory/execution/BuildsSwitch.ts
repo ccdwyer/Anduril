@@ -65,7 +65,10 @@ export const readBuildsState = Effect.fn("BuildsSwitch.readState")(function* (
   return { server: row(SERVER_SCOPE), project: row(projectScope(projectId)) } satisfies BuildsState;
 });
 
-/** Writes one switch if it still has the version the caller read; false when someone changed it first. */
+/**
+ * Writes one switch only if it still has the version the caller read, in a single statement so two
+ * overlapping saves can't both pass. Null when someone changed it first.
+ */
 export const writeBuildsSwitch = Effect.fn("BuildsSwitch.write")(function* (
   sql: SqlClient.SqlClient,
   input: {
@@ -78,17 +81,22 @@ export const writeBuildsSwitch = Effect.fn("BuildsSwitch.write")(function* (
 ) {
   const scope = "server" in input.scope ? SERVER_SCOPE : projectScope(input.scope.projectId);
   const enabled = input.enabled ? 1 : 0;
-  const [current] = yield* sql<{ readonly updated_at_ms: number }>`
-    SELECT updated_at_ms FROM factory_builds_switches WHERE scope = ${scope}`;
-  if ((current ? Number(current.updated_at_ms) : null) !== input.expectedUpdatedAtMs) return null;
-  const updatedAtMs = Math.max(input.nowMs, (current ? Number(current.updated_at_ms) : 0) + 1);
-  yield* sql`INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
-    VALUES (${scope}, ${enabled}, ${input.actorId}, ${updatedAtMs})
-    ON CONFLICT (scope) DO UPDATE SET
-      enabled = excluded.enabled,
-      updated_by = excluded.updated_by,
-      updated_at_ms = excluded.updated_at_ms`;
-  return { enabled: input.enabled, updatedAtMs };
+  const written =
+    input.expectedUpdatedAtMs === null
+      ? yield* sql<{ readonly updated_at_ms: number }>`
+          INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
+          VALUES (${scope}, ${enabled}, ${input.actorId}, ${input.nowMs})
+          ON CONFLICT (scope) DO NOTHING
+          RETURNING updated_at_ms`
+      : yield* sql<{ readonly updated_at_ms: number }>`
+          UPDATE factory_builds_switches
+          SET enabled = ${enabled},
+            updated_by = ${input.actorId},
+            updated_at_ms = MAX(${input.nowMs}, updated_at_ms + 1)
+          WHERE scope = ${scope} AND updated_at_ms = ${input.expectedUpdatedAtMs}
+          RETURNING updated_at_ms`;
+  const [row] = written;
+  return row ? { enabled: input.enabled, updatedAtMs: Number(row.updated_at_ms) } : null;
 });
 
 export type BuildsOffReason =

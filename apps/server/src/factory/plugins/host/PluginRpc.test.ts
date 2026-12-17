@@ -24,7 +24,12 @@ import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import { formatProjectIntakeSecretEnvPrefix } from "../../intake/core/IntakePollerScheduler.ts";
 import { WEB_VERIFIER_MANIFEST } from "../verifiers/web/manifest.ts";
 import { builderModelManifest } from "../../execution/BuilderModel.ts";
-import { buildsDecision, readBuildsState } from "../../execution/BuildsSwitch.ts";
+import { distributedMigration } from "../../distributed/Migration.ts";
+import {
+  buildsDecision,
+  readBuildsState,
+  writeBuildsSwitch,
+} from "../../execution/BuildsSwitch.ts";
 import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { runFactoryPluginMigrations } from "./PluginMigrations.ts";
@@ -615,7 +620,9 @@ it.effect(
       ),
       Layer.provideMerge(PluginRegistry.layer),
       Layer.provideMerge(SteeringIdentity.layer),
-      Layer.provideMerge(Layer.effectDiscard(runFactoryExecutionMigrations())),
+      Layer.provideMerge(
+        Layer.effectDiscard(Effect.andThen(runFactoryExecutionMigrations(), distributedMigration)),
+      ),
       Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
     );
     const server = (settings: Record<string, string>) =>
@@ -689,9 +696,50 @@ it.effect(
       assert.isNull(yield* why());
       assert.strictEqual(yield* buildsDecision(sql, "proj:other"), "project_off");
       assert.deepStrictEqual(
-        audited.slice(-2).map((event) => event.summary),
-        ["Builds allowed on this server", "Builds for proj:builds: turned on"],
+        audited.slice(-2).map((event) => [event.summary, event.projectId]),
+        [
+          // The server permission is audited under the server, not the project the caller named.
+          ["Builds allowed on this server", null],
+          ["Builds for proj:builds: turned on", projectId],
+        ],
       );
+
+      // Two saves made from the same version: only the first lands.
+      const current = (yield* state()).project!.updatedAtMs;
+      const race = (enabled: boolean) =>
+        writeBuildsSwitch(sql, {
+          scope: { projectId },
+          enabled,
+          expectedUpdatedAtMs: current,
+          actorId: owner,
+          nowMs: current,
+        });
+      assert.isNotNull(yield* race(true));
+      assert.isNull(yield* race(false));
+      assert.isTrue((yield* state()).project?.enabled);
+
+      // Switching off cancels this project's waiting remote work at once, so switching back on
+      // before a worker reconnects revives none of it. Other projects and running work are untouched.
+      const job = (jobId: string, project: string, running = false) =>
+        sql`INSERT INTO factory_distributed_jobs (job_id, project_id, request_id, run_id, step_id,
+          action_id, content_sha256, revision, capability, version, timeout_ms, state, worker_id,
+          lease_digest, lease_until_ms, deadline_ms, created_at_ms, updated_at_ms)
+          VALUES (${jobId}, ${project}, ${jobId}, 'run', 'step', 'check', 'sha', 'rev', 'check', 1,
+          1000, ${running ? "running" : "queued"}, ${running ? "worker" : null},
+          ${running ? "lease" : null}, ${running ? 9e15 : null}, 9e15, 1, 1)`;
+      yield* job("waiting", projectId);
+      yield* job("elsewhere", "proj:other");
+      yield* job("running", projectId, true);
+      const jobs = () =>
+        sql<{ job_id: string; state: string }>`SELECT job_id, state FROM factory_distributed_jobs
+          ORDER BY job_id`;
+      yield* flip("user:alice", false);
+      yield* flip("user:alice", true);
+      assert.deepStrictEqual(yield* jobs(), [
+        { job_id: "elsewhere", state: "queued" },
+        { job_id: "running", state: "running" },
+        { job_id: "waiting", state: "cancelled" },
+      ]);
 
       // A stale page can't undo someone else's change.
       const stale = yield* Effect.flip(
@@ -702,9 +750,15 @@ it.effect(
       );
       assert.strictEqual(stale.reason, "invalid_config");
 
-      // Withdrawing the server's permission stops builds; allowing it again restores the saved switch.
+      // Withdrawing the server's permission stops builds and cancels every project's waiting work;
+      // allowing it again restores the saved switch.
       yield* allow(false);
       assert.strictEqual(yield* why(), "server_not_allowed");
+      assert.deepStrictEqual(yield* jobs(), [
+        { job_id: "elsewhere", state: "cancelled" },
+        { job_id: "running", state: "running" },
+        { job_id: "waiting", state: "cancelled" },
+      ]);
       yield* allow(true);
       assert.isNull(yield* why());
 

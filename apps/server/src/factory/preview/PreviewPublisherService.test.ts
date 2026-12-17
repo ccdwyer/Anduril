@@ -141,7 +141,9 @@ function makeHarness(options?: {
   const previewStoreLayer = PreviewStore.layer.pipe(Layer.provideMerge(migrations));
   const verdictLayer = Layer.succeed(VerdictPort, verdicts);
 
-  const ledgerLayer = ExecutionLedgerStore.layer.pipe(Layer.provideMerge(sqlite));
+  const ledgerLayer = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+    Layer.provideMerge(sqlite),
+  );
   const registerSenders = Layer.effectDiscard(
     Effect.all([registerWebPreviewSender(web.transport), registerEasPreviewSenders(eas.transport)]),
   ).pipe(Layer.provideMerge(registryLayer), Layer.provideMerge(ledgerLayer));

@@ -48,7 +48,8 @@ export type SteeringContinuationAck =
       readonly runId: RunId;
       readonly queuedAheadRunIds: ReadonlyArray<RunId>;
     }
-  | { readonly _tag: "Refused" };
+  // builds_disabled: nothing was sent because builds are off for the project. Final, never retried.
+  | { readonly _tag: "Refused"; readonly reason?: "builds_disabled" };
 
 /**
  * Fable 23:13 and 23:40 UTC (R2-3 option B, R3-1): what upstream holds of a continuation. Held

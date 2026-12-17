@@ -355,6 +355,28 @@ it.live("reads the registry from the state database when the queue is another da
   }).pipe(Effect.scoped, Effect.provide(database)),
 );
 
+it.live("queues no check while the server setting switches builds off, and says so", () =>
+  Effect.gen(function* () {
+    const { handler, workspacePath } = yield* fixture;
+    const refused = yield* Effect.flip(
+      handler(context()).pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({
+            T3CODE_FACTORY_EXECUTION_ENABLED: "0",
+            T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify([pin]),
+            T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ project: workspacePath }),
+          }),
+        ),
+      ),
+    );
+    assert.instanceOf(refused, StepFailed);
+    assert.strictEqual(refused.reason, "builds_disabled");
+    assert.include(refused.message, "for every project by the server setting");
+    assert.isEmpty(yield* JobStore.list("project"));
+  }).pipe(Effect.scoped, Effect.provide(database)),
+);
+
 it.live("refuses to queue a check removed after the run verified it", () =>
   Effect.gen(function* () {
     const { configured, handler } = yield* fixture;

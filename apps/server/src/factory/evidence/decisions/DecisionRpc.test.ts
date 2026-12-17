@@ -171,7 +171,11 @@ it.effect(
 
       const fetched = yield* rpc.getDecision({ decisionId }, ownerSession);
       assert.deepStrictEqual(fetched.decision, settled.decision);
-    }).pipe(Effect.provide(ExecutionLedgerStore.layer.pipe(Layer.provideMerge(testLayer)))),
+    }).pipe(
+      Effect.provide(
+        ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provideMerge(testLayer)),
+      ),
+    ),
 );
 
 it.effect(
@@ -366,7 +370,7 @@ it.effect(
       yield* runFactoryExecutionMigrations();
       const accepted = yield* rpc
         .decide({ ...command, action: "approve" }, approver2Session)
-        .pipe(Effect.provide(ExecutionLedgerStore.layer));
+        .pipe(Effect.provide(ExecutionLedgerStore.layerWith({ checkBuilds: false })));
       assert.strictEqual(accepted.decision.action, "approve");
       yield* roleStore.service.revokeRole({
         projectId: projectA,
@@ -553,7 +557,11 @@ it.effect.each(["approve", "reject"] as const)(
       assert.deepStrictEqual(yield* sql`SELECT decision_id FROM factory_approval_wakeups`, [
         { decision_id: "gate:run:new:a:ship" },
       ]);
-    }).pipe(Effect.provide(ExecutionLedgerStore.layer.pipe(Layer.provideMerge(testLayer)))),
+    }).pipe(
+      Effect.provide(
+        ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provideMerge(testLayer)),
+      ),
+    ),
 );
 
 it.effect("keeps a PM release open until the latest exact build passes verification", () =>
@@ -668,9 +676,10 @@ it.effect("keeps a PM release open until the latest exact build passes verificat
     yield* blocked;
   }).pipe(
     Effect.provide(
-      Layer.merge(ExecutionLedgerStore.layer, FactoryCoordinator.layer).pipe(
-        Layer.provideMerge(testLayer),
-      ),
+      Layer.merge(
+        ExecutionLedgerStore.layerWith({ checkBuilds: false }),
+        FactoryCoordinator.layer,
+      ).pipe(Layer.provideMerge(testLayer)),
     ),
   ),
 );
@@ -680,7 +689,10 @@ const PROOF_SHA256 = "387af42d4ada67b9a8e8c3640b206ed90d828b57ef021ba12045a031fb
 const RECAPTURED_TEXT = "checkout proof, recaptured";
 const RECAPTURED_SHA256 = "c261bd2a4a2deeea7b0947d8a8cc6c48494ae68cdcee25dc880b45b6ae9bd02d";
 
-const proofLayer = Layer.merge(ExecutionLedgerStore.layer, FactoryCoordinator.layer).pipe(
+const proofLayer = Layer.merge(
+  ExecutionLedgerStore.layerWith({ checkBuilds: false }),
+  FactoryCoordinator.layer,
+).pipe(
   Layer.provideMerge(
     DecisionRpc.layer.pipe(
       Layer.provideMerge(DecisionRpc.decisionReadPortLayer),

@@ -1664,7 +1664,9 @@ it.effect(
       const disk = NodeSqliteClient.layer({ filename: file });
       const outcomes = RunOutcomeLedger.layer.pipe(Layer.provide(disk));
       const budget = BudgetTracker.layer.pipe(Layer.provide(Layer.mergeAll(disk, outcomes)));
-      const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(disk));
+      const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+        Layer.provide(disk),
+      );
       const transport = Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
         dispatchTurn: (req) =>
           Effect.succeed({

@@ -26,7 +26,7 @@ const outcomes = RunOutcomeLedger.layer.pipe(Layer.provide(sqlite));
 const services = Layer.mergeAll(
   sqlite,
   Roles.layer.pipe(Layer.provide(sqlite)),
-  Ledger.layer.pipe(Layer.provide(sqlite)),
+  Ledger.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite)),
   BudgetTracker.layer.pipe(Layer.provide(Layer.mergeAll(sqlite, outcomes))),
 );
 const projectId = ProjectId.make("p");

@@ -74,7 +74,7 @@ const noLeases = Layer.succeed(
 // A file database so a second build of the layers sees what the first one left.
 const serverStack = (filename: string) => {
   const sqlite = NodeSqliteClient.layer({ filename });
-  const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+  const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
   const modes = YoloYeetModeService.layer.pipe(Layer.provide(sqlite));
   const coordinator = CoordinatorLayer.pipe(Layer.provide(Layer.mergeAll(ledger, noLeases, modes)));
   return Layer.mergeAll(sqlite, coordinator, IdeationEngineLayer.pipe(Layer.provide(sqlite)));

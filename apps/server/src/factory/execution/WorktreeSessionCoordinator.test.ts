@@ -140,7 +140,7 @@ const makeMockLeaseLayer = (validFence: number) =>
 
 const makeTestLayer = (validFence = 7) => {
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-  const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+  const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
   const lease = makeMockLeaseLayer(validFence);
   const modes = YoloYeetModeService.layer.pipe(Layer.provide(sqlite));
   const coord = WorktreeSessionCoordinator.layer.pipe(

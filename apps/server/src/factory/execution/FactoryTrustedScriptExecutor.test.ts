@@ -115,6 +115,7 @@ describe("FactoryTrustedScriptExecutor", () => {
     "worker sleeps during claim",
     "paused on this server",
     "freeze during claim",
+    "frozen with builds off during claim",
     "budget changed during claim",
     "revoked before launch",
     "revoked after launch",
@@ -171,7 +172,10 @@ describe("FactoryTrustedScriptExecutor", () => {
         ],
       });
       const runId = FactoryRunId.make("check-run");
-      const ledger = yield* Ledger.ExecutionLedgerStore.pipe(Effect.provide(Ledger.layer));
+      const buildsOff = scenario === "frozen with builds off during claim";
+      const ledger = yield* Ledger.ExecutionLedgerStore.pipe(
+        Effect.provide(Ledger.layerWith({ checkBuilds: buildsOff })),
+      );
       yield* runFactoryExecutionMigrations();
       const sql = yield* SqlClient.SqlClient;
       const roles = makeFakeProjectRoleStore().service;
@@ -283,7 +287,7 @@ describe("FactoryTrustedScriptExecutor", () => {
       yield* runInterpreterMigrations();
       const lostCheckpoint =
         scenario === "lost checkpoint" || scenario === "lost approval checkpoint";
-      if (scenario === "freeze during claim" || lostCheckpoint)
+      if (scenario === "freeze during claim" || buildsOff || lostCheckpoint)
         yield* runFactorySteeringMigrations();
       if (scenario === "before launch")
         yield* sql`CREATE TRIGGER fail_checkpoint BEFORE INSERT ON factory_interpreter_local_actions
@@ -291,7 +295,7 @@ describe("FactoryTrustedScriptExecutor", () => {
       else if (asleep)
         yield* sql`CREATE TRIGGER fail_checkpoint AFTER INSERT ON factory_interpreter_local_actions
             BEGIN UPDATE factory_fleet_workers SET health_note='health:sleep'; END`;
-      else if (scenario === "freeze during claim")
+      else if (scenario === "freeze during claim" || buildsOff)
         yield* sql`CREATE TRIGGER fail_checkpoint AFTER INSERT ON factory_interpreter_local_actions
             BEGIN INSERT INTO factory_steering_control_changes (mode,previous_mode,set_by,role,set_at,reason)
             VALUES ('freeze','open','pm','owner','now','drill'); END`;
@@ -372,6 +376,21 @@ describe("FactoryTrustedScriptExecutor", () => {
           maxAttempts: 1,
         });
         assert.strictEqual(claim?.attemptCount, 1);
+      }
+      // Builds off wins over the freeze: the run fails for good instead of waiting to resume.
+      if (buildsOff) {
+        const failed = yield* first.startInterpretedRun({
+          projectId,
+          requestId: FactoryRequestId.make("request"),
+          workflowId,
+          runId,
+          input: chat ?? {},
+          idempotencyKey: "check",
+        });
+        assert.strictEqual(failed.status, "failed");
+        assert.include(failed.failureReason ?? "", "not allowed on this server yet");
+        assert.isFalse(NodeFS.existsSync(NodePath.join(root, "calls")));
+        return;
       }
       const error = yield* Effect.flip(
         first.startInterpretedRun({
@@ -540,7 +559,9 @@ describe("FactoryTrustedScriptExecutor", () => {
         ],
       });
       const runId = FactoryRunId.make("check-run");
-      const ledger = yield* Ledger.ExecutionLedgerStore.pipe(Effect.provide(Ledger.layer));
+      const ledger = yield* Ledger.ExecutionLedgerStore.pipe(
+        Effect.provide(Ledger.layerWith({ checkBuilds: false })),
+      );
       yield* runFactoryExecutionMigrations();
       yield* runFleetMigrations();
       const sql = yield* SqlClient.SqlClient;

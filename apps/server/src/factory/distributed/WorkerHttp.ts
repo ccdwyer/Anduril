@@ -173,12 +173,16 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
           // polling during maintenance without letting them claim new jobs.
           if (worker.status === "draining" || worker.blockedPools?.includes("headless"))
             return idle();
-          // A project whose builds are off gets no new work, and its queued jobs are cancelled.
+          // A project whose builds are off gets no new work. Only a confirmed off cancels its queued
+          // jobs; a setting or switch that couldn't be read just refuses this claim.
           const switchedOff = new Set<string>();
           for (const projectId of new Set(input.body.actions.map((action) => action.projectId))) {
-            if (!allowed.has(projectId) || !(yield* buildsDecision(sql, projectId))) continue;
+            if (!allowed.has(projectId)) continue;
+            const off = yield* buildsDecision(sql, projectId);
+            if (!off) continue;
             switchedOff.add(projectId);
-            yield* JobStore.cancelQueuedForProject(projectId).pipe(stored);
+            if (off !== "unchecked" && off !== "unreadable")
+              yield* JobStore.cancelQueuedForProject(projectId).pipe(stored);
           }
           const actions = input.body.actions
             .filter(

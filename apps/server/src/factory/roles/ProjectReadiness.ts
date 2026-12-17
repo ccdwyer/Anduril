@@ -25,7 +25,7 @@ import type { WorkflowExecutionDelegate } from "../workflows/WorkflowStarterPort
 import { BlobStorageBackendPort } from "../ops/storage/BlobStorageBackendPort.ts";
 import { LOCAL_COORDINATOR_WORKER_ID } from "../execution/LocalCoordinatorWorker.ts";
 import { builderDefaults, readSavedBuilderModel } from "../execution/BuilderModel.ts";
-import { buildsEnabled, readBuildsPin, readBuildsState } from "../execution/BuildsSwitch.ts";
+import { readBuildsPin, readBuildsState } from "../execution/BuildsSwitch.ts";
 import {
   awaitsFirstCheck,
   builderModelChoices,
@@ -267,12 +267,19 @@ const executionReadiness = Effect.fn("ProjectReadiness.execution")(function* (
   sql: SqlClient.SqlClient,
 ) {
   const pin = yield* readBuildsPin;
-  const saved = yield* readBuildsState(sql, projectId).pipe(
-    Effect.orElseSucceed(() => ({ server: null, project: null })),
-  );
+  // One read decides everything shown, so the row can't disagree with itself.
+  const read = yield* readBuildsState(sql, projectId).pipe(Effect.option);
+  const saved = Option.getOrElse(read, () => ({ server: null, project: null }));
+  const execution =
+    pin === "on" ||
+    (pin === "unset" &&
+      Option.isSome(read) &&
+      saved.server?.enabled === true &&
+      saved.project?.enabled === true);
   return {
-    execution: yield* buildsEnabled(sql, projectId),
+    execution,
     ...(pin !== "unset" ? { executionPinned: true } : {}),
+    ...(pin === "unreadable" ? { executionUnreadable: true } : {}),
     ...(saved.project ? { executionUpdatedAtMs: saved.project.updatedAtMs } : {}),
     executionServerAllowed: saved.server?.enabled === true,
     ...(saved.server ? { executionServerUpdatedAtMs: saved.server.updatedAtMs } : {}),

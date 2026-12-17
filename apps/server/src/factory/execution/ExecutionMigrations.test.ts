@@ -161,7 +161,11 @@ describe("ExecutionMigrations", () => {
           });
           assert.strictEqual(done.status, "completed");
           assert.isNull(done.lastError);
-        }).pipe(Effect.provide(Ledger.layer.pipe(Layer.provideMerge(connection()))));
+        }).pipe(
+          Effect.provide(
+            Ledger.layerWith({ checkBuilds: false }).pipe(Layer.provideMerge(connection())),
+          ),
+        );
       }),
   );
 

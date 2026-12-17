@@ -249,9 +249,10 @@ it.effect(
     const interpreter = makeFakeWorkflowInterpreter({
       definitionStore: definitions.service,
     }).service;
-    const disk = Layer.mergeAll(makeWorkflowExecutionBridgeLayer(), ExecutionLedger.layer).pipe(
-      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-    );
+    const disk = Layer.mergeAll(
+      makeWorkflowExecutionBridgeLayer(),
+      ExecutionLedger.layerWith({ checkBuilds: false }),
+    ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
     const starter = makeInProcessWorkflowStarterLayer().pipe(Layer.provideMerge(disk));
     const stand_ins = Layer.mergeAll(
       Layer.succeed(

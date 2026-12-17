@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -761,6 +762,15 @@ it.effect("continues as a queued system run on the run's own selection, naming r
         ],
       });
       assert.deepEqual(group, { _tag: "Refused" });
+      assert.isEmpty(sent);
+      // Builds switched off: nothing is sent, and the refusal says why so it is never retried.
+      const buildsOff = yield* send.pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" }),
+        ),
+      );
+      assert.deepEqual(buildsOff, { _tag: "Refused", reason: "builds_disabled" });
       assert.isEmpty(sent);
       const queued = yield* send;
       replayedText = continuationText(["Previous correction."]);

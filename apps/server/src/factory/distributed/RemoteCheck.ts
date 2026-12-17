@@ -443,7 +443,9 @@ export const makeRemoteCheckHandler =
       const verifyBuilds = buildsDecision(options.stateSql, definition.projectId).pipe(
         Effect.flatMap((off) =>
           off
-            ? Effect.fail(new StepFailed({ reason: "store", message: buildsOffMessage(off) }))
+            ? Effect.fail(
+                new StepFailed({ reason: "builds_disabled", message: buildsOffMessage(off) }),
+              )
             : Effect.void,
         ),
       );

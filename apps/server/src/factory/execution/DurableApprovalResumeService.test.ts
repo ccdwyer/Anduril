@@ -73,7 +73,9 @@ describe("DurableApprovalResumeService", () => {
         const syncedOuterRuns: Array<DurableApprovalResumeService.OuterRunSyncPayload> = [];
 
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provide(sqlite),
+        );
         const interpreter = Layer.succeed(
           WorkflowInterpreterPort,
           WorkflowInterpreterPort.of({
@@ -217,7 +219,9 @@ describe("DurableApprovalResumeService", () => {
 
   it.effect("refuses stale revisions and rebound runs before invoking the interpreter", () => {
     const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-    const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+    const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+      Layer.provide(sqlite),
+    );
     let calls = 0;
     const interpreter = Layer.succeed(
       WorkflowInterpreterPort,
@@ -296,7 +300,9 @@ describe("DurableApprovalResumeService", () => {
   it.effect("marks wakeup failed when interpreter resume fails", () =>
     Effect.gen(function* () {
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-      const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+      const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+        Layer.provide(sqlite),
+      );
       const interpreter = Layer.succeed(
         WorkflowInterpreterPort,
         WorkflowInterpreterPort.of({
@@ -356,7 +362,9 @@ describe("DurableApprovalResumeService", () => {
         let attemptsForA = 0;
         let disabled = false;
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provide(sqlite),
+        );
         const interpreter = Layer.succeed(
           WorkflowInterpreterPort,
           WorkflowInterpreterPort.of({
@@ -545,9 +553,10 @@ describe("DurableApprovalResumeService", () => {
         const releaseResume = yield* Deferred.make<void>();
 
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layerWith({ now: () => nowMs }).pipe(
-          Layer.provide(sqlite),
-        );
+        const ledger = ExecutionLedgerStore.layerWith({
+          checkBuilds: false,
+          now: () => nowMs,
+        }).pipe(Layer.provide(sqlite));
         const interpreter = Layer.succeed(
           WorkflowInterpreterPort,
           WorkflowInterpreterPort.of({

@@ -102,7 +102,7 @@ const provider = (id: string): ServerProvider => ({
 });
 const providers = [provider(other.instanceId), provider(pin.instanceId)];
 const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-const db = Ledger.layer.pipe(
+const db = Ledger.layerWith({ checkBuilds: false }).pipe(
   Layer.provideMerge(sqlite),
   Layer.provideMerge(
     Layer.mock(BudgetEnforcementPort, {
@@ -943,7 +943,7 @@ describe("member provider routing", () => {
     "failed queued",
   ] as const)("only waives a local turn that never reached the provider (%s)", (state) => {
     const metering = Layer.mergeAll(
-      Ledger.layer,
+      Ledger.layerWith({ checkBuilds: false }),
       BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
     ).pipe(Layer.provideMerge(sqlite));
     const transport = makeLiveAgentTurnTransportLayer({ forceEnabled: false }).pipe(
@@ -1091,7 +1091,7 @@ describe("member provider routing", () => {
     "records in plain words why a started turn ended ($name)",
     ({ status, continued, failure, message }) => {
       const metering = Layer.mergeAll(
-        Ledger.layer,
+        Ledger.layerWith({ checkBuilds: false }),
         BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
       ).pipe(Layer.provideMerge(sqlite));
       const base = {

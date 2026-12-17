@@ -111,7 +111,7 @@ const withBuilderTurns = <A, E>(
 ) => {
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
   const shared = Layer.mergeAll(
-    ExecutionLedgerStore.layer,
+    ExecutionLedgerStore.layerWith({ checkBuilds: false }),
     BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
     memoryStoreLayer,
   ).pipe(Layer.provideMerge(sqlite));
@@ -438,7 +438,7 @@ describe("repair round limit", () => {
   ) => {
     const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
     const shared = Layer.mergeAll(
-      ExecutionLedgerStore.layer,
+      ExecutionLedgerStore.layerWith({ checkBuilds: false }),
       BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
     ).pipe(Layer.provideMerge(sqlite));
     const transport = Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {

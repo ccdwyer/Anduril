@@ -35,7 +35,7 @@ import { runFactoryExecutionMigrations } from "./ExecutionMigrations.ts";
 
 const makeTestLayer = () => {
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-  const store = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+  const store = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
   return Layer.mergeAll(sqlite, store);
 };
 
@@ -91,7 +91,7 @@ describe("ExecutionLedgerStore", () => {
             Layer.mock(ProjectRolePort, {
               getProjectForRequest: () => Effect.succeedSome(projectId),
             }),
-            ExecutionLedgerStore.layer,
+            ExecutionLedgerStore.layerWith({ checkBuilds: false }),
             BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
           ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: dir + "/test.db" })));
         yield* Effect.gen(function* () {

@@ -336,7 +336,7 @@ it.effect(
         assert.isFalse((yield* read).acceptance.accepted);
         yield* ledger.recordCandidateManifest(candidate);
         assert.isFalse((yield* read).acceptance.accepted);
-      }).pipe(Effect.provide(Ledger.layer));
+      }).pipe(Effect.provide(Ledger.layerWith({ checkBuilds: false })));
       const race = yield* Effect.gen(function* () {
         const reader = yield* EvidenceRpc.EvidenceRpc;
         return yield* Effect.result(
@@ -513,7 +513,7 @@ it.effect(
       // Production always has the build record; a build-bound approval reads as stale without it.
       const decisionList = yield* decisions
         .listForRequest(REQUEST_ID)
-        .pipe(Effect.provide(Ledger.layer));
+        .pipe(Effect.provide(Ledger.layerWith({ checkBuilds: false })));
       assert.strictEqual(decisionList.length, 1);
       assert.strictEqual(decisionList[0]?.decisionId, waived.waiver.decisionId);
       assert.isTrue(decisionList[0]?.approvalValid);
@@ -702,7 +702,7 @@ it.effect(
       scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
     });
     const fullLayer = Layer.mergeAll(EvidenceRpc.layer, DecisionRpc.layer).pipe(
-      Layer.provideMerge(Ledger.layer),
+      Layer.provideMerge(Ledger.layerWith({ checkBuilds: false })),
       Layer.provideMerge(DecisionRpc.decisionReadPortLayer),
       Layer.provideMerge(VerdictStore.layer),
       Layer.provideMerge(ArtifactStore.layer),
@@ -936,7 +936,7 @@ it.effect(
 
     const roleLayer = Layer.succeed(ProjectRolePort, roleStore.service);
     const fullLayer = Layer.mergeAll(EvidenceRpc.layer, DecisionRpc.layer).pipe(
-      Layer.provideMerge(Ledger.layer),
+      Layer.provideMerge(Ledger.layerWith({ checkBuilds: false })),
       Layer.provideMerge(DecisionRpc.decisionReadPortLayer),
       Layer.provideMerge(VerdictStore.layer),
       Layer.provideMerge(ArtifactStore.layer),
@@ -1359,6 +1359,6 @@ it.effect("a mobile verdict from another head, or with no head, never reads acce
         (yield* read).acceptance.accepted,
         "A verdict with no head read accepted for head B",
       );
-    }).pipe(Effect.provide(Ledger.layer));
+    }).pipe(Effect.provide(Ledger.layerWith({ checkBuilds: false })));
   }).pipe(Effect.provide(testLayer)),
 );

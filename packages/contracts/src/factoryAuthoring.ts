@@ -593,6 +593,7 @@ export class FactoryAuthoringError extends Schema.TaggedError<FactoryAuthoringEr
       "store",
       "unimplemented",
       "repair_limit",
+      "builds_disabled",
     ]),
     message: Schema.String,
     conflict: Schema.optional(WorkflowDraftConflict),
