@@ -1,5 +1,6 @@
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import {
+  AuthAdministrativeClientScopes,
   type AuthEnvironmentScope,
   AuthStandardClientScopes,
   ExecutionEnvironmentDescriptor,
@@ -32,6 +33,7 @@ import { Command, Flag, GlobalFlag } from "effect/cli";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { factoryNeedsInitialOwner } from "../factory/roles/RolesMigrations.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -487,12 +489,20 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
 }) {
   return yield* Effect.gen(function* () {
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    return yield* environmentAuth.createPairingLink({
-      scopes: input.scopes,
-      subject: "one-time-token",
+    // Running this command needs this machine's T3 home, the same local access the startup
+    // link proves, so until someone claims Factory it mints that link again.
+    const firstOwner = yield* factoryNeedsInitialOwner();
+    const issued = yield* environmentAuth.createPairingLink({
+      ...(firstOwner
+        ? {
+            scopes: AuthAdministrativeClientScopes,
+            subject: EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+          }
+        : { scopes: input.scopes, subject: "one-time-token" }),
       label: Option.getOrElse(input.label, () => "t3 pair"),
       ...(Option.isSome(input.ttl) ? { ttl: input.ttl.value } : {}),
     });
+    return { ...issued, firstOwner };
   }).pipe(
     Effect.provide(
       EnvironmentAuth.layerRuntime.pipe(
@@ -615,7 +625,12 @@ export const pairCommand = Command.make("pair", {
           pairingUrl,
           token: issued.credential,
           expiresAt: issued.expiresAt,
-          notes,
+          notes: issued.firstOwner
+            ? [
+                "Factory has no owner yet. Open this link in your browser to become the first owner.",
+                ...notes,
+              ]
+            : notes,
         }),
       );
     }),

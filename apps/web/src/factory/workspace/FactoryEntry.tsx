@@ -25,6 +25,7 @@ import {
 
 import { useContext, useEffect, useRef, useState } from "react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { Button } from "../../components/ui/button";
 import { useQuietThreadShell } from "../../state/entities";
 import { type EnvironmentQueryView, useEnvironmentQuery } from "../../state/query";
@@ -1177,7 +1178,7 @@ function ClaimFirstOwner({
     <>
       {desktopHost
         ? gt`Factory has no owner yet. You opened Anduril in the desktop app that runs this server, so you can take ownership. You become the owner of this project and an administrator of this server who can manage every project on it.`
-        : gt`Factory has no owner yet. This browser opened Anduril from the server’s startup link, so you can take ownership. You become the owner of this project and an administrator of this server who can manage every project on it.`}
+        : gt`Factory has no owner yet. This browser signed in with a link made on the computer running this server, so you can take ownership. You become the owner of this project and an administrator of this server who can manage every project on it.`}
       <span className="mt-3 flex flex-wrap items-center gap-2">
         <Button size="compact" disabled={status === "saving"} onClick={claim}>
           {gt`Become the first owner of this project`}
@@ -1242,7 +1243,7 @@ export function FactoryAccessIssue({
     ) : desktopHost ? (
       gt`Factory has no owner yet. To take ownership, open this project in the Anduril desktop app on the computer running this server.`
     ) : (
-      gt`Factory has no owner yet. To take ownership, open Anduril from the link the server prints when it starts: the startup link, in this browser. Restarting the server prints a new link. If the server runs as a background service, ask the server administrator to set ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT and restart it.`
+      gt`Factory has no owner yet. To take ownership, run ${{ command: `${APP_CLI_NAME} pair` }} on the computer running this server, then open the link it prints in this browser.`
     )
   ) : (
     <>

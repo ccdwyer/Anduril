@@ -612,8 +612,9 @@ it("distinguishes an unconfigured Factory from a missing invitation without expo
   await using screen = await render(workspace());
   const join = screen.getByRole("link", { name: "Join a Factory project" });
   expect(join.query()).toBeNull();
-  expect(screen.container.textContent).toContain("ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT");
-  expect(screen.container.textContent).toContain("server administrator");
+  expect(screen.container.textContent).toContain(
+    "run anduril pair on the computer running this server",
+  );
   state.failure = new FactoryRolesError({
     reason: "not_found",
     message: "unregistered",
@@ -2456,7 +2457,7 @@ it("orders setup so Next never offers a step before the step it depends on", asy
   expect(summary.textContent).toContain("Next: Default workflow");
 });
 
-it("lets the browser opened from the server's startup link become the first owner in one action", async () => {
+it("lets a browser signed in with a link made on the server's computer become the first owner in one action", async () => {
   setup("");
   state.failure = new FactoryRolesError({
     reason: "not_found",
@@ -2471,7 +2472,7 @@ it("lets the browser opened from the server's startup link become the first owne
   await using screen = await render(workspace());
   const claim = screen.getByRole("button", { name: "Become the first owner of this project" });
   await expect.element(claim).toBeVisible();
-  expect(screen.container.textContent).toContain("startup link");
+  expect(screen.container.textContent).toContain("link made on the computer running this server");
   expect(screen.container.textContent).toContain("administrator of this server");
   expect(screen.container.textContent).not.toContain("refused");
   await userEvent.click(claim);
@@ -2667,7 +2668,7 @@ it("shows a PM the configured web verifier read-only with who can change it", as
   );
 });
 
-it("points someone with no owner path to the startup link or, on a desktop host, the desktop app", async () => {
+it("points someone with no owner path to `anduril pair` or, on a desktop host, the desktop app", async () => {
   setup("");
   const noOwner = (extra: Partial<ConstructorParameters<typeof FactoryRolesError>[0]> = {}) =>
     new FactoryRolesError({
@@ -2678,26 +2679,28 @@ it("points someone with no owner path to the startup link or, on a desktop host,
     });
   state.failure = noOwner();
   await using screen = await render(workspace());
-  expect(screen.container.textContent).toContain("startup link, in this browser");
-  expect(screen.container.textContent).toContain("Restarting the server prints a new link.");
-  expect(screen.container.textContent).toContain("ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT");
+  expect(screen.container.textContent).toContain(
+    "run anduril pair on the computer running this server, then open the link it prints in this browser",
+  );
+  expect(screen.container.textContent).not.toContain("ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT");
+  expect(screen.container.textContent).not.toContain("Restarting the server");
   state.failure = noOwner({ initialOwnerOnDesktopHost: true });
   await screen.rerender(workspace());
   expect(screen.container.textContent).toContain(
     "open this project in the Anduril desktop app on the computer running this server",
   );
-  expect(screen.container.textContent).not.toContain("startup link");
+  expect(screen.container.textContent).not.toContain("anduril pair");
   state.failure = noOwner({ initialOwnerOnDesktopHost: true, initialOwnerRefused: true });
   await screen.rerender(workspace());
   expect(screen.container.textContent).toContain("The server refused");
-  expect(screen.container.textContent).not.toContain("startup link");
+  expect(screen.container.textContent).not.toContain("anduril pair");
   state.failure = noOwner({ initialOwnerOnDesktopHost: true, initialOwnerClaim: true });
   await screen.rerender(workspace());
   await expect
     .element(screen.getByRole("button", { name: "Become the first owner of this project" }))
     .toBeVisible();
   expect(screen.container.textContent).toContain("You opened Anduril in the desktop app");
-  expect(screen.container.textContent).not.toContain("startup link");
+  expect(screen.container.textContent).not.toContain("anduril pair");
 });
 
 it("lets a chat session that may claim become the first owner without leaving the chat", async () => {

@@ -4907,12 +4907,16 @@
   "77074a4df60371f3": "Certaines demandes peuvent nécessiter une approbation supplémentaire. L’accès à GitHub n’a pas été vérifié.",
   "0f145b39af636992": "Le travail ne peut pas être mis en file d’attente tant que la configuration n’est pas terminée.",
   "f995564c6491f313": "Factory n’a pas encore de propriétaire. Vous avez ouvert Anduril dans l’app de bureau qui exécute ce serveur, vous pouvez donc en prendre la propriété. Vous devenez propriétaire de ce projet et administrateur de ce serveur, capable de gérer tous ses projets.",
-  "f1572d13e105e406": "Factory n’a pas encore de propriétaire. Ce navigateur a ouvert Anduril depuis le lien de démarrage du serveur, vous pouvez donc en prendre la propriété. Vous devenez propriétaire de ce projet et administrateur de ce serveur, capable de gérer tous ses projets.",
+  "2e1a5ddb46fcca37": "Factory n’a pas encore de propriétaire. Ce navigateur s’est connecté avec un lien créé sur l’ordinateur qui exécute ce serveur, vous pouvez donc en devenir propriétaire. Vous devenez propriétaire de ce projet et administrateur de ce serveur, et pouvez gérer tous ses projets.",
   "fc8eccdbea0b8248": "Devenir le premier propriétaire de ce projet",
   "3b74ae83f0a5f7b1": "Le serveur a refusé ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT, car il désigne une connexion partagée et non une personne. Définissez-le sur le subject du premier propriétaire auprès du fournisseur d’identité, ou supprimez-le, redémarrez l’app de bureau et ouvrez-y ce projet.",
   "6dcec6eb1e36ff93": "Le serveur a refusé ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT, car il désigne une connexion partagée et non une personne. Demandez à l’administrateur du serveur de le définir sur le subject du premier propriétaire auprès du fournisseur d’identité, ou de le supprimer et d’ouvrir Factory depuis le lien de démarrage du serveur, puis de redémarrer le serveur.",
   "a125332d52d5e4b4": "Factory n’a pas encore de propriétaire. Pour en prendre la propriété, ouvrez ce projet dans l’app de bureau Anduril sur l’ordinateur qui exécute ce serveur.",
-  "1dadd0b90e358454": "Factory n’a pas encore de propriétaire. Pour en prendre la propriété, ouvrez Anduril depuis le lien que le serveur affiche au démarrage : le lien de démarrage, dans ce navigateur. Redémarrer le serveur affiche un nouveau lien. Si le serveur tourne en service d’arrière-plan, demandez à l’administrateur du serveur de définir ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT et de le redémarrer.",
+  "a5f5e397f122464b": [
+    "Factory n’a pas encore de propriétaire. Pour en devenir propriétaire, exécutez ",
+    ["command"],
+    " sur l’ordinateur qui exécute ce serveur, puis ouvrez dans ce navigateur le lien qu’il affiche."
+  ],
   "9895feef1dcc6b98": "Demandez une invitation à un propriétaire du projet. Votre identifiant d’invitation se trouve dans Paramètres → Accès.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Détails de l’exécution",
@@ -10756,6 +10760,7 @@
   "d3d17822e1244e3f": "Ajouter ce backend ?",
   "a27785e04cae4305": "Backend d’appairage",
   "8049e9ba2e8b4867": "Jeton d’appairage",
+  "dd2d2c4a3689d85d": "Pour obtenir un nouveau lien, exécutez cette commande sur l’ordinateur où Anduril tourne, puis ouvrez le lien qu’elle affiche. Si Factory n’a pas encore de propriétaire, ce lien vous permet aussi d’en devenir le premier.",
   "4f7aa9206a014532": [
     "Hôte :",
     " ",
@@ -25047,7 +25052,7 @@
     ["status"],
     ")."
   ],
-  "080ef65b235039f8": "Jeton d’appairage non valide. Vérifiez le jeton et réessayez.",
+  "c1c2dc8f7f944507": "Ce lien ou ce jeton n’a pas été accepté. Les liens ne fonctionnent qu’une fois et expirent après quelques minutes : il a peut-être expiré ou déjà servi.",
   "eeb1387135b7fac1": "Délai dépassé en attendant la session authentifiée après l’amorçage.",
   "aee0d3fc14ca731a": "Saisissez un jeton d’appairage pour continuer.",
   "819c3ca502415a0b": "L’environnement local est désactivé.",

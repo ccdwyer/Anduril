@@ -5571,12 +5571,16 @@
   "77074a4df60371f3": "Poszczególne zgłoszenia mogą wymagać dodatkowej zgody. Nie sprawdzono dostępu do GitHub.",
   "0f145b39af636992": "Nie można dodawać pracy do kolejki, dopóki konfiguracja nie zostanie ukończona.",
   "f995564c6491f313": "Factory nie ma jeszcze właściciela. Otworzyłeś Anduril w aplikacji desktopowej, która uruchamia ten serwer, więc możesz przejąć własność. Zostaniesz właścicielem tego projektu i administratorem tego serwera, który może zarządzać każdym jego projektem.",
-  "f1572d13e105e406": "Factory nie ma jeszcze właściciela. Ta przeglądarka otworzyła Anduril z linku startowego serwera, więc możesz przejąć własność. Zostaniesz właścicielem tego projektu i administratorem tego serwera, który może zarządzać każdym jego projektem.",
+  "2e1a5ddb46fcca37": "Factory nie ma jeszcze właściciela. Ta przeglądarka zalogowała się linkiem utworzonym na komputerze, na którym działa ten serwer, więc możesz zostać właścicielem. Zostaniesz właścicielem tego projektu i administratorem tego serwera, który może zarządzać wszystkimi projektami na nim.",
   "fc8eccdbea0b8248": "Zostań pierwszym właścicielem tego projektu",
   "3b74ae83f0a5f7b1": "Serwer odrzucił ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT, ponieważ wskazuje wspólne logowanie, a nie osobę. Ustaw w nim subject pierwszego właściciela u dostawcy tożsamości albo usuń tę zmienną, uruchom ponownie aplikację desktopową i otwórz tam ten projekt.",
   "6dcec6eb1e36ff93": "Serwer odrzucił ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT, ponieważ wskazuje wspólne logowanie, a nie osobę. Poproś administratora serwera, aby ustawił w nim subject pierwszego właściciela u dostawcy tożsamości albo usunął tę zmienną i otworzył Factory z linku startowego serwera, a następnie uruchomił serwer ponownie.",
   "a125332d52d5e4b4": "Factory nie ma jeszcze właściciela. Aby przejąć własność, otwórz ten projekt w aplikacji desktopowej Anduril na komputerze, na którym działa ten serwer.",
-  "1dadd0b90e358454": "Factory nie ma jeszcze właściciela. Aby przejąć własność, otwórz Anduril z linku, który serwer wyświetla przy starcie: linku startowego, w tej przeglądarce. Ponowne uruchomienie serwera wyświetla nowy link. Jeśli serwer działa jako usługa w tle, poproś administratora serwera o ustawienie ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT i ponowne uruchomienie serwera.",
+  "a5f5e397f122464b": [
+    "Factory nie ma jeszcze właściciela. Aby zostać właścicielem, uruchom ",
+    ["command"],
+    " na komputerze, na którym działa ten serwer, a następnie otwórz w tej przeglądarce wyświetlony link."
+  ],
   "9895feef1dcc6b98": "Poproś właściciela projektu o zaproszenie. Identyfikator zaproszenia znajdziesz w Ustawienia → Dostęp.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Szczegóły uruchomienia",
@@ -11693,6 +11697,7 @@
   "d3d17822e1244e3f": "Dodać ten backend?",
   "a27785e04cae4305": "Parowanie backendu",
   "8049e9ba2e8b4867": "Token parowania",
+  "dd2d2c4a3689d85d": "Aby uzyskać nowy link, uruchom to polecenie na komputerze, na którym działa Anduril, a następnie otwórz wyświetlony link. Jeśli Factory nie ma jeszcze właściciela, ten link pozwoli ci też zostać jego pierwszym właścicielem.",
   "4f7aa9206a014532": [
     "Host:",
     " ",
@@ -26611,7 +26616,7 @@
     ["status"],
     ")."
   ],
-  "080ef65b235039f8": "Nieprawidłowy token parowania. Sprawdź token i spróbuj ponownie.",
+  "c1c2dc8f7f944507": "Ten link lub token nie został zaakceptowany. Linki działają tylko raz i wygasają po kilku minutach, więc mógł wygasnąć lub zostać już użyty.",
   "eeb1387135b7fac1": "Przekroczono limit czasu oczekiwania na uwierzytelnioną sesję po bootstrapie.",
   "aee0d3fc14ca731a": "Podaj token parowania, aby kontynuować.",
   "819c3ca502415a0b": "Lokalne środowisko jest wyłączone.",

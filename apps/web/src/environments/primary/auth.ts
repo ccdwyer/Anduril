@@ -91,9 +91,17 @@ export class PrimaryEnvironmentPairingCredentialRejectedError extends Schema.Tag
   }
 
   get i18nMessage(): MarkedText {
-    return [msg("Invalid pairing token. Check the token and try again.")];
+    return [
+      msg(
+        "This link or token was not accepted. Links work once and expire after a few minutes, so it may have expired or been used already.",
+      ),
+    ];
   }
 }
+
+export const isPrimaryEnvironmentPairingCredentialRejectedError = Schema.is(
+  PrimaryEnvironmentPairingCredentialRejectedError,
+);
 
 export class PrimaryEnvironmentAuthSessionTimeoutError extends Schema.TaggedError<PrimaryEnvironmentAuthSessionTimeoutError>()(
   "PrimaryEnvironmentAuthSessionTimeoutError",

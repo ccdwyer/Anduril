@@ -5,14 +5,18 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import React, { startTransition, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
+
 import { connectPairing } from "../../connection/onboarding";
 import {
+  isPrimaryEnvironmentPairingCredentialRejectedError,
   peekPairingTokenFromUrl,
   stripPairingTokenFromUrl,
   submitServerAuthCredential,
 } from "../../environments/primary";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
+import { CommandBlock } from "../CommandBlock";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
@@ -45,6 +49,7 @@ export function PairingRouteSurface({
   const [autoPairToken, setAutoPairToken] = useState(peekPairingTokenFromUrl);
   const [credential, setCredential] = useState(autoPairToken ?? "");
   const [errorMessage, setErrorMessage] = useState(initialErrorMessage ?? "");
+  const [credentialRejected, setCredentialRejected] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const autoSubmitAttemptedRef = useRef(false);
 
@@ -52,12 +57,17 @@ export function PairingRouteSurface({
     setIsSubmitting(true);
     setErrorMessage("");
 
+    let rejected = false;
     const submitError = await submitServerAuthCredential(nextCredential).then(
       () => null,
-      (error) => errorMessageFromUnknown(error, messages),
+      (error) => {
+        rejected = isPrimaryEnvironmentPairingCredentialRejectedError(error);
+        return errorMessageFromUnknown(error, messages);
+      },
     );
 
     setIsSubmitting(false);
+    setCredentialRejected(rejected);
 
     if (submitError) {
       setErrorMessage(submitError);
@@ -132,6 +142,19 @@ export function PairingRouteSurface({
           <Alert variant="error">
             <AlertDescription>{errorMessage}</AlertDescription>
           </Alert>
+        ) : null}
+
+        {credentialRejected ? (
+          <div className="space-y-2 text-sm">
+            <p>
+              <T>
+                To get a new link, run this command on the computer where Anduril is running, then
+                open the link it prints. If nobody owns Factory yet, that link also lets you become
+                its first owner.
+              </T>
+            </p>
+            <CommandBlock command={`${APP_CLI_NAME} pair`} />
+          </div>
         ) : null}
 
         <div className="flex flex-wrap gap-2">
