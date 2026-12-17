@@ -57,6 +57,7 @@ import * as B2Runtime from "./verification/VerificationRuntime.ts";
 import { ArtifactStorePort } from "./evidence/artifacts/ArtifactStorePort.ts";
 import { VerdictPort } from "./evidence/verdicts/VerdictPort.ts";
 import { MINIMAL_PNG_BYTES } from "./plugins/verifiers/web/WebBrowserDriver.ts";
+import { layerEnvironmentAuthTest } from "../auth/EnvironmentAuth.testkit.ts";
 import * as C1Runtime from "./fleet/FleetRuntime.ts";
 import { LeasePort } from "./fleet/leases/LeasePort.ts";
 import { ProjectRolePort } from "./roles/ProjectRolePort.ts";
@@ -1047,7 +1048,10 @@ describe("Fable 5.2 Wave B — Production Seam & Cross-Slice Wiring Regressions"
             Effect.provide(
               (() => {
                 const baseInfra = makeMigratedBaseInfra("t3-r2-bootstrap-");
-                return C1Runtime.layer.pipe(Layer.provideMerge(baseInfra));
+                return C1Runtime.layer.pipe(
+                  Layer.provide(layerEnvironmentAuthTest),
+                  Layer.provideMerge(baseInfra),
+                );
               })(),
             ),
           ),

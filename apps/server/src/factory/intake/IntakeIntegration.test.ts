@@ -32,6 +32,7 @@ import { hasPendingMigrations, runMigrations } from "../../persistence/Migration
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import * as B2Runtime from "../verification/VerificationRuntime.ts";
 import { PluginHostPort } from "../plugins/host/PluginHostPort.ts";
+import { layerEnvironmentAuthTest } from "../../auth/EnvironmentAuth.testkit.ts";
 import * as C1Runtime from "../fleet/FleetRuntime.ts";
 import { LeasePort } from "../fleet/leases/LeasePort.ts";
 import { SchedulerPort } from "../fleet/scheduler/SchedulerPort.ts";
@@ -118,7 +119,7 @@ const makeFullStackLayer = (input: {
     leaseStore: { now: input.now },
     leaseFenceVerifier: { now: input.now },
     projectRoleStore: { now: input.now },
-  }).pipe(Layer.provideMerge(b2Layer));
+  }).pipe(Layer.provide(layerEnvironmentAuthTest), Layer.provideMerge(b2Layer));
 
   const steeringCoordinatorLayer = SteeringCoordinatorAdapter.layer.pipe(
     Layer.provide(Layer.mergeAll(FactoryCoordinator.layer, SteeringIdentity.layer)),

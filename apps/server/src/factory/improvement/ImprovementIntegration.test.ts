@@ -43,6 +43,7 @@ import { hasPendingMigrations, runMigrations } from "../../persistence/Migration
 import { PublishController } from "../authoring/registry/PublishController.ts";
 import * as B2Runtime from "../verification/VerificationRuntime.ts";
 import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
+import { layerEnvironmentAuthTest } from "../../auth/EnvironmentAuth.testkit.ts";
 import * as C1Runtime from "../fleet/FleetRuntime.ts";
 import { LeasePort } from "../fleet/leases/LeasePort.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
@@ -198,7 +199,10 @@ const makeFullLiveStack = (options?: { readonly fRuntime?: FRuntime.FRuntimeOpti
     ),
   );
   const b2Layer = B2Runtime.layer.pipe(Layer.provide(baseInfra));
-  const c1Layer = C1Runtime.layer.pipe(Layer.provide(baseInfra));
+  const c1Layer = C1Runtime.layer.pipe(
+    Layer.provide(layerEnvironmentAuthTest),
+    Layer.provide(baseInfra),
+  );
   const c2Layer = C2Runtime.layerWith({ backgroundWorkers: { enabled: false } }).pipe(
     Layer.provide(baseInfra),
   );

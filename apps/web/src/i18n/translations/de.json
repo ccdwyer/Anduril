@@ -4925,6 +4925,16 @@
     " auf dem Computer aus, auf dem dieser Server läuft, und öffne dann den ausgegebenen Link in diesem Browser."
   ],
   "8556a529a6bbe66f": "Factory hat noch keinen Eigentümer. Dieser Server meldet Personen über einen Identitätsanbieter an. Bitte die Serveradministration daher, den ersten Eigentümer in ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT einzutragen und den Server neu zu starten.",
+  "883704e3f6790547": [
+    "Factory hat noch keinen Eigentümer, obwohl die Einstellung ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT dieses Servers einen nennt. Bitte die Serveradministration, den Server neu zu starten, damit die Einstellung wirkt, oder sie zu entfernen und stattdessen ",
+    ["command"],
+    " auszuführen."
+  ],
+  "f9e7a8f78df52874": [
+    "Factory hat noch keinen Eigentümer. Bitte die Serveradministration, ",
+    ["command"],
+    " auf dem Rechner auszuführen, auf dem dieser Server läuft. Kann dieser Server den Link nicht verwenden, erklärt der Befehl, was stattdessen zu tun ist."
+  ],
   "9895feef1dcc6b98": "Bitte einen Projekteigentümer um eine Einladung. Deine Einladungs-ID findest du unter Einstellungen → Zugriff.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Laufdetails",
@@ -10781,7 +10791,7 @@
   "a27785e04cae4305": "Backend wird gekoppelt",
   "8049e9ba2e8b4867": "Kopplungstoken",
   "d4b0ca60ae3b2b8c": "Für einen neuen Link führe diesen Befehl auf dem Rechner aus, auf dem Anduril läuft, und öffne dann den ausgegebenen Link.",
-  "2c736f286e3b4449": "Richtest du einen neuen Server ein, der noch niemandem gehört? Führe stattdessen diesen Befehl aus, um sein erster Eigentümer zu werden:",
+  "b2c460036801d7cd": "Gehört Factory auf diesem Server noch niemandem? Führe stattdessen diesen Befehl aus, um der erste Eigentümer zu werden:",
   "4f7aa9206a014532": [
     "Host:",
     " ",

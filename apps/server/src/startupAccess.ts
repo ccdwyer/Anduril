@@ -23,6 +23,7 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import { readFirstOwnerSetup, readOwnerTable } from "./factory/roles/FirstOwner.ts";
 
 export interface HeadlessServeAccessInfo {
   readonly connectionString: string;
@@ -264,14 +265,19 @@ export const renderTerminalQrCode = (value: string, margin = 2): string => {
   return rows.join("\n");
 };
 
-const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string =>
+const formatHeadlessServeOutput = (
+  accessInfo: HeadlessServeAccessInfo,
+  firstOwnerPairable: boolean,
+): string =>
   [
     "Anduril server is ready.",
     `Connection string: ${accessInfo.connectionString}`,
     `Token: ${accessInfo.token}`,
     `Pairing URL: ${accessInfo.pairingUrl}`,
     `App link: ${buildPairingAppLink(accessInfo.pairingUrl)}`,
-    `This link works once and expires in a few minutes. For a new one, run \`${APP_CLI_NAME} pair --first-owner\` on this machine to set up Factory, or \`${APP_CLI_NAME} pair\` to connect a device.`,
+    firstOwnerPairable
+      ? `This link works once and expires in a few minutes. For a new one, run \`${APP_CLI_NAME} pair --first-owner\` on this machine to set up Factory, or \`${APP_CLI_NAME} pair\` to connect a device.`
+      : `This link works once and expires in a few minutes. For a new one, run \`${APP_CLI_NAME} pair\` on this machine.`,
     ...(accessInfo.connectionString.startsWith("https://") ||
     isLoopbackHost(new URL(accessInfo.connectionString).hostname)
       ? []
@@ -351,17 +357,24 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
   /** Ends with whether Tailscale Serve setup published this server. */
   readonly awaitTailscaleServePublished?: Effect.Effect<boolean>;
 }) {
+  // Same check `pair --first-owner` makes, so the output never suggests a refused command.
+  const firstOwnerPairable =
+    (yield* readFirstOwnerSetup) === "eligible" &&
+    (yield* readOwnerTable().pipe(Effect.orElseSucceed(() => "owned" as const))) !== "owned";
   if (!options.serviceManaged) {
     return formatHeadlessServeOutput(
       yield* issueHeadlessServeAccessInfo(
         options.awaitTailscaleServePublished ?? Effect.succeed(true),
       ),
+      firstOwnerPairable,
     );
   }
   return [
     "Anduril server is ready.",
     `Connection string: ${yield* resolveServeConnectionString}`,
-    `Run \`${APP_CLI_NAME} pair\` on this machine to connect a device, or \`${APP_CLI_NAME} pair --first-owner\` to set up Factory.`,
+    firstOwnerPairable
+      ? `Run \`${APP_CLI_NAME} pair\` on this machine to connect a device, or \`${APP_CLI_NAME} pair --first-owner\` to set up Factory.`
+      : `Run \`${APP_CLI_NAME} pair\` on this machine to connect a device.`,
     "",
   ].join("\n");
 });

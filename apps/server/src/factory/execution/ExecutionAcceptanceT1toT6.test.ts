@@ -59,6 +59,7 @@ import * as B2Runtime from "../verification/VerificationRuntime.ts";
 import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
 import { PluginHostPort } from "../plugins/host/PluginHostPort.ts";
 import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
+import { layerEnvironmentAuthTest } from "../../auth/EnvironmentAuth.testkit.ts";
 import * as C1Runtime from "../fleet/FleetRuntime.ts";
 import { LeasePort } from "../fleet/leases/LeasePort.ts";
 import { MAX_LEASE_TTL_MS } from "../fleet/leases/LeaseStore.ts";
@@ -393,6 +394,7 @@ const buildAcceptanceLayer = (
     Layer.provide(Layer.mergeAll(layerC1Guards, layerE)),
   );
   const layerC1 = C1Runtime.layer.pipe(
+    Layer.provide(layerEnvironmentAuthTest),
     Layer.provide(Layer.mergeAll(layerCoordinator, layerC1Guards, layerE)),
   );
   const layerExecutionLedger = ExecutionLedgerStore.layer;
@@ -1830,6 +1832,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
               Layer.provide(Layer.mergeAll(layerC1Guards2, layerE2)),
             );
             const layerC12 = C1Runtime.layer.pipe(
+              Layer.provide(layerEnvironmentAuthTest),
               Layer.provide(Layer.mergeAll(layerCoordinator2, layerC1Guards2, layerE2)),
             );
             const layerLedger2 = ExecutionLedgerStore.layer;

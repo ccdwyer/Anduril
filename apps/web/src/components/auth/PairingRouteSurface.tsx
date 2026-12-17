@@ -157,7 +157,7 @@ export function PairingRouteSurface({
             <CommandBlock command={`${APP_CLI_NAME} pair`} />
             <p>
               <T>
-                Setting up a new server that nobody owns yet? Run this instead to become its first
+                If nobody owns Factory on this server yet, run this instead to become its first
                 owner:
               </T>
             </p>

@@ -5582,6 +5582,16 @@
     " na komputerze, na którym działa ten serwer, a następnie otwórz w tej przeglądarce wyświetlony link."
   ],
   "8556a529a6bbe66f": "Factory nie ma jeszcze właściciela. Ten serwer loguje osoby przez dostawcę tożsamości, więc poproś administratora serwera, aby wskazał pierwszego właściciela w ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT i uruchomił serwer ponownie.",
+  "883704e3f6790547": [
+    "Factory nie ma jeszcze właściciela, choć ustawienie ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT tego serwera go wskazuje. Poproś administratora serwera o ponowne uruchomienie serwera, aby ustawienie zadziałało, albo o usunięcie go i uruchomienie zamiast tego ",
+    ["command"],
+    "."
+  ],
+  "f9e7a8f78df52874": [
+    "Factory nie ma jeszcze właściciela. Poproś administratora serwera o uruchomienie ",
+    ["command"],
+    " na komputerze, na którym działa ten serwer. Jeśli ten serwer nie może użyć tego linku, polecenie wyjaśni, co zrobić zamiast tego."
+  ],
   "9895feef1dcc6b98": "Poproś właściciela projektu o zaproszenie. Identyfikator zaproszenia znajdziesz w Ustawienia → Dostęp.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Szczegóły uruchomienia",
@@ -11699,7 +11709,7 @@
   "a27785e04cae4305": "Parowanie backendu",
   "8049e9ba2e8b4867": "Token parowania",
   "d4b0ca60ae3b2b8c": "Aby dostać nowy link, uruchom to polecenie na komputerze, na którym działa Anduril, a potem otwórz wypisany link.",
-  "2c736f286e3b4449": "Konfigurujesz nowy serwer, który nie ma jeszcze właściciela? Uruchom zamiast tego to polecenie, aby zostać jego pierwszym właścicielem:",
+  "b2c460036801d7cd": "Jeśli nikt jeszcze nie jest właścicielem Factory na tym serwerze, uruchom zamiast tego to polecenie, aby zostać pierwszym właścicielem:",
   "4f7aa9206a014532": [
     "Host:",
     " ",

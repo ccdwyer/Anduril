@@ -22,6 +22,7 @@ import {
   INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
   MCP_CLIENT_SUBJECT,
 } from "../../auth/EnvironmentAuth.ts";
+import { readFirstOwnerSetup } from "./FirstOwner.ts";
 import { ServerConfig } from "../../config.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import {
@@ -80,15 +81,14 @@ const make = Effect.gen(function* () {
     (config) => config.mode === "desktop",
   );
 
-  const environmentAuth = yield* Effect.serviceOption(EnvironmentAuth);
-  // Once Factory has an owner, unopened startup and `pair --first-owner` links only hand out
-  // administrator sign-ins, so withdraw them.
+  const environmentAuth = yield* EnvironmentAuth;
+  // Cleanup only: once Factory has an owner, redeeming a `pair --first-owner` link is refused,
+  // so a link this misses (or one minted after the claim) still cannot be used.
   const revokeFirstOwnerLinks = Effect.gen(function* () {
-    if (Option.isNone(environmentAuth)) return;
-    const links = yield* environmentAuth.value.listPairingLinks({ excludeSubjects: [] });
+    const links = yield* environmentAuth.listPairingLinks({ excludeSubjects: [] });
     yield* Effect.forEach(
       links.filter((link) => link.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT),
-      (link) => environmentAuth.value.revokePairingLink(link.id),
+      (link) => environmentAuth.revokePairingLink(link.id),
       { discard: true },
     );
   }).pipe(
@@ -112,14 +112,17 @@ const make = Effect.gen(function* () {
           needsOwner &&
           (yield* roles.canClaimInitialOwner(session).pipe(Effect.mapError(mapRoleError)));
         const refusal = needsOwner ? roles.initialOwnerRefusal() : undefined;
+        // The same check `pair --first-owner` makes, so the page never offers a refused command.
+        const setup = needsOwner ? yield* readFirstOwnerSetup : undefined;
         return yield* new FactoryRolesError({
           reason: "not_found",
           ...(needsOwner
             ? {
                 initialOwnerRequired: true,
                 ...(claim ? { initialOwnerClaim: true } : {}),
-                ...(!refusal && !roles.memberIdentity.enabled
-                  ? { initialOwnerPairable: true }
+                ...(!refusal && setup === "eligible" ? { initialOwnerPairable: true } : {}),
+                ...(setup === "identity_provider" || setup === "initial_owner"
+                  ? { initialOwnerSetup: setup }
                   : {}),
                 ...(refusal ? { initialOwnerRefused: true } : {}),
                 ...(desktopHost ? { initialOwnerOnDesktopHost: true } : {}),

@@ -59,6 +59,7 @@ import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { layerEnvironmentAuthTest } from "../auth/EnvironmentAuth.testkit.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DesktopBrowserChannel from "../preview/DesktopBrowserChannel.ts";
 import * as PreviewManager from "../preview/Manager.ts";
@@ -306,6 +307,7 @@ const layerPeersAndHandoff = Layer.mergeAll(
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(layerPeersAndHandoff),
+  Layer.provide(layerEnvironmentAuthTest.pipe(Layer.provide(layerBase))),
 );
 
 const utf8Bytes = (text: string) => Buffer.byteLength(text, "utf8");

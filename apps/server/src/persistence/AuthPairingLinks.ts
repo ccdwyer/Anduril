@@ -21,6 +21,9 @@ import {
  * Keep peer-link subjects under the same prefix so older servers refuse them too.
  */
 export const MCP_APPROVAL_SUBJECT_PREFIX = "mcp-approval:";
+export const ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
+/** Marks the administrator links `pair --first-owner` mints, which stop working once Factory has a principal. */
+export const FIRST_OWNER_PAIRING_LABEL = "first owner";
 export const PEER_LINK_PAIRING_SUBJECT_PREFIX = `${MCP_APPROVAL_SUBJECT_PREFIX}peer-link:`;
 
 const SqliteFlag = Schema.Literals([0, 1]);
@@ -189,6 +192,15 @@ function toPersistenceSqlOrDecodeError(
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
+  // Factory's principals live in this database; the table exists only once Factory has run.
+  const factoryHasPrincipal = Effect.gen(function* () {
+    const table = yield* sql`
+      SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'factory_project_principals'
+    `;
+    if (table.length === 0) return false;
+    return (yield* sql`SELECT 1 FROM factory_project_principals LIMIT 1`).length > 0;
+  });
+
   const createPairingLinkRow = SqlSchema.void({
     Request: CreateAuthPairingLinkInput,
     execute: (input) =>
@@ -236,13 +248,20 @@ export const make = Effect.gen(function* () {
       consumedAt,
       now,
     }) =>
-      sql`
+      Effect.flatMap(
+        factoryHasPrincipal,
+        (claimed) => sql`
         UPDATE auth_pairing_links
         SET consumed_at = ${consumedAt}
         WHERE credential = ${credential}
           AND revoked_at IS NULL
           AND consumed_at IS NULL
           AND expires_at > ${now}
+          AND NOT (
+            ${claimed ? 1 : 0}
+            AND subject = ${ADMINISTRATIVE_BOOTSTRAP_SUBJECT}
+            AND label IS ${FIRST_OWNER_PAIRING_LABEL}
+          )
           AND (
             subject NOT LIKE ${`${MCP_APPROVAL_SUBJECT_PREFIX}%`}
             OR subject = ${allowedSubject ?? null}
@@ -288,6 +307,7 @@ export const make = Effect.gen(function* () {
           ) AS "connectApproved",
           requested_client_json AS "requestedClient"
       `,
+      ),
   });
 
   const listActivePairingLinkRows = SqlSchema.findAll({
@@ -534,8 +554,9 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  // Read in the same IMMEDIATE transaction as the spend, so no claim can commit between them.
   const consumeAvailable: AuthPairingLinkRepository["Service"]["consumeAvailable"] = (input) =>
-    consumeAvailablePairingLinkRow(input).pipe(
+    sql.withTransaction(consumeAvailablePairingLinkRow(input)).pipe(
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
           "AuthPairingLinkRepository.consumeAvailable:query",

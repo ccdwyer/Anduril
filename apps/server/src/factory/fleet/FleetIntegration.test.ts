@@ -51,6 +51,7 @@ import * as OutboundEffectSender from "../steering/OutboundEffectSender.ts";
 import * as SteeringCoordinatorAdapter from "../steering/SteeringCoordinatorAdapter.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import { hasPendingC1Migrations, runC1Migrations } from "./FleetMigrations.ts";
+import { layerEnvironmentAuthTest } from "../../auth/EnvironmentAuth.testkit.ts";
 import * as C1Runtime from "./FleetRuntime.ts";
 import { C1RpcGateway, C1WorkerHttpGateway, type C1RpcSession } from "./FleetGateways.ts";
 import { CheckpointPort } from "./checkpoints/CheckpointPort.ts";
@@ -146,7 +147,10 @@ const makeC1IntegrationLayer = (input: {
   }).pipe(Layer.provide(Layer.mergeAll(sender, drainControl, steeringCoordinator, c1)));
   const artifacts = ArtifactStore.layer.pipe(Layer.provide(c1));
 
-  return Layer.mergeAll(c1, coordinator, outbound, artifacts).pipe(Layer.provideMerge(baseLayer));
+  return Layer.mergeAll(c1, coordinator, outbound, artifacts).pipe(
+    Layer.provide(layerEnvironmentAuthTest),
+    Layer.provideMerge(baseLayer),
+  );
 };
 
 describe("Milestone C1 Wave 2 end-to-end integration on real SQLite", () => {

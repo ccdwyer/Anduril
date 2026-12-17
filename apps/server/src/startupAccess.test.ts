@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type { ServerDirectEndpoint } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { HttpServer } from "effect/http";
@@ -245,7 +246,7 @@ describe("headlessServeOutput", () => {
       Layer.provide(EnvironmentAuth.layer),
       Layer.provide(ManagedPolicy.layerTest()),
       Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(Sqlite.layerMemory),
+      Layer.provideMerge(Sqlite.layerMemory),
       Layer.provide(ServerSecretStore.layer),
       Layer.provide(ServerEnvironment.layerIdentity),
       Layer.provideMerge(layerConfig),
@@ -297,12 +298,17 @@ describe("headlessServeOutput", () => {
     );
   };
 
+  // Only a server that can take a first owner suggests `pair --first-owner`.
+  const factoryOn = ConfigProvider.layer(ConfigProvider.fromUnknown({ T3CODE_FACTORY: "true" }));
+
   it.effect("prints pairing details for a server run in a terminal", () =>
     Effect.gen(function* () {
       const { text, issued, issuedCredentials } = yield* output(false);
       expect(issued).toBe(1);
       expectIssuedCredentialInOutput(text, "http://127.0.0.1:3773", issuedCredentials);
-      expect(text).toContain(
+      expect(text).toContain("For a new one, run `anduril pair` on this machine.");
+      const factory = yield* output(false).pipe(Effect.provide(factoryOn));
+      expect(factory.text).toContain(
         "For a new one, run `anduril pair --first-owner` on this machine to set up Factory, or `anduril pair` to connect a device.",
       );
     }),
@@ -390,9 +396,13 @@ describe("headlessServeOutput", () => {
         [
           "Anduril server is ready.",
           "Connection string: http://127.0.0.1:3773",
-          "Run `anduril pair` on this machine to connect a device, or `anduril pair --first-owner` to set up Factory.",
+          "Run `anduril pair` on this machine to connect a device.",
           "",
         ].join("\n"),
+      );
+      const factory = yield* output(true).pipe(Effect.provide(factoryOn));
+      expect(factory.text).toContain(
+        "Run `anduril pair` on this machine to connect a device, or `anduril pair --first-owner` to set up Factory.",
       );
     }),
   );
