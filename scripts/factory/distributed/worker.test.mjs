@@ -11,6 +11,7 @@ import {
   checkRouteSettings,
   configuration,
   once,
+  refuseRoot,
   requireGit,
   requireNode,
   runCheck,
@@ -377,13 +378,14 @@ it("installs the owner's registered checks with no questions and needs no checko
   const checks = [{ ...pin, scriptRelPath: "verify", syncFromCoordinator: true }];
   let served = "tampered";
   let removal;
+  let nextToken = "fwt1.test.private";
   const calls = [];
   const acknowledgments = [];
   const api = NodeHttp.createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     const operation = req.url.split("/").at(-1);
-    calls.push({ operation, body: JSON.parse(body) });
+    calls.push({ operation, body: JSON.parse(body), auth: req.headers.authorization });
     if (operation === "wipe-confirm") {
       acknowledgments.push(await NodeFSP.readdir(NodePath.join(home, ".anduril-workers")));
       res.end(JSON.stringify({ wipe: { workerId, verifiedClean: true } }));
@@ -392,7 +394,7 @@ it("installs the owner's registered checks with no questions and needs no checko
         .writeHead(401, removal === "requested" ? { "x-factory-worker-wipe": "requested" } : {})
         .end();
     else if (operation === "setup")
-      res.end(JSON.stringify({ token: "fwt1.test.private", hostName: "studio-mac" }));
+      res.end(JSON.stringify({ token: nextToken, hostName: "studio-mac" }));
     else if (operation === "manifest") res.end(JSON.stringify({ checks }));
     else if (operation === "script")
       res.end(JSON.stringify({ script: Buffer.from(served).toString("base64") }));
@@ -410,18 +412,19 @@ it("installs the owner's registered checks with no questions and needs no checko
   const setup = Buffer.from(
     JSON.stringify({ origin, projectId, workerId, code: "fws1_" + "x".repeat(43) }),
   ).toString("base64url");
-  const run = (...args) =>
+  const runWith = (env, ...args) =>
     new Promise((resolve) => {
       NodeChildProcess.execFile(
         process.execPath,
         ["scripts/factory/distributed/worker.mjs", ...args, "--once"],
         {
           cwd: NodePath.resolve(import.meta.dirname, "../../.."),
-          env: { HOME: home, USERPROFILE: home },
+          env: { HOME: home, USERPROFILE: home, ...env },
         },
         (error, stdout, stderr) => resolve({ status: error?.code ?? 0, output: stdout + stderr }),
       );
     });
+  const run = (...args) => runWith({}, ...args);
   const operations = () => calls.splice(0).map((call) => call.operation);
   const directory = NodePath.join(await NodeFSP.realpath(home), ".anduril-workers");
 
@@ -435,7 +438,9 @@ it("installs the owner's registered checks with no questions and needs no checko
   served = script;
   const installed = await run("--setup", setup, "--on-coordinator");
   expect(installed.status).toBe(0);
-  expect(installed.output).toContain("Installed 1 check: verify");
+  expect(installed.output).toContain(
+    "Installed 1 check:\n  verify v2 · sha256 " + pin.contentSha256.slice(0, 12),
+  );
   expect(installed.output).toContain('Check-in confirmed for worker:mac ("studio-mac")');
   expect(installed.output).not.toContain("fwt1.test.private");
   expect(operations()).toEqual(["manifest", "script", "manifest", "pull"]);
@@ -463,6 +468,20 @@ it("installs the owner's registered checks with no questions and needs no checko
   expect(operations()).toEqual([]);
   await NodeFSP.writeFile(NodePath.join(target, "check"), script);
 
+  // The service checks again that it is not on the server's own computer before it asks for work.
+  const profilePath = NodePath.join(directory, profile + ".json");
+  const savedProfile = JSON.parse(await NodeFSP.readFile(profilePath, "utf8"));
+  expect(savedProfile.onCoordinator).toBe(true);
+  await NodeFSP.writeFile(profilePath, JSON.stringify({ ...savedProfile, onCoordinator: false }));
+  const guarded = await run("--start", profile);
+  expect(guarded.status).toBe(1);
+  expect(guarded.output).toContain("belongs on a separate computer");
+  expect(guarded.output).toContain("--start " + profile + " --on-coordinator");
+  expect(operations()).toEqual([]);
+  expect((await run("--start", profile, "--on-coordinator")).status).toBe(0);
+  expect((await run("--start", profile)).status).toBe(0);
+  operations();
+
   removal = "denied";
   const rejected = await run("--start", profile);
   expect(rejected.status).toBe(1);
@@ -486,18 +505,257 @@ it("installs the owner's registered checks with no questions and needs no checko
   expect(unplaced.output).toContain("--checkout");
   const repository = NodePath.join(home, "my project");
   await NodeFSP.mkdir(repository);
-  await NodeFSP.writeFile(NodePath.join(repository, "lint"), script, { mode: 0o700 });
+  await NodeFSP.writeFile(NodePath.join(repository, "lint"), script, { mode: 0o600 });
+  // The registered version must be an executable file in the checkout.
+  const notExecutable = await run("--setup", fresh, "--checkout", repository, "--on-coordinator");
+  expect(notExecutable.status).toBe(1);
+  expect(notExecutable.output).toContain("does not have the registered version");
+  await NodeFSP.chmod(NodePath.join(repository, "lint"), 0o700);
+  await NodeFSP.writeFile(NodePath.join(repository, "lint"), "different");
+  const stale = await run("--setup", fresh, "--checkout", repository, "--on-coordinator");
+  expect(stale.status).toBe(1);
+  expect(stale.output).toContain("does not have the registered version");
+  await NodeFSP.writeFile(NodePath.join(repository, "lint"), script);
   const placed = await run("--setup", fresh, "--checkout", repository, "--on-coordinator");
   expect(placed.status).toBe(0);
-  expect(placed.output).toContain("Installed 1 check: lint");
-  expect(operations()).toEqual(["setup", "manifest", "manifest", "manifest", "pull"]);
-  expect(calls).toEqual([]);
+  expect(placed.output).toContain("Installed 1 check:\n  lint v2");
+  expect(operations()).toEqual([
+    "setup",
+    "manifest",
+    "manifest",
+    "manifest",
+    "manifest",
+    "manifest",
+    "pull",
+  ]);
 
-  const uninstalled = await run("--uninstall", profile);
+  // With a snapshot check and a checkout check, the first is installed and the same command adds the second.
+  checks.push({ ...pin, scriptRelPath: "verify", syncFromCoordinator: true });
+  const lintOnly = NodePath.join(directory, profile + ".json.actions");
+  await NodeFSP.rm(lintOnly, { recursive: true, force: true });
+  const { repository: _saved, ...withoutCheckout } = JSON.parse(
+    await NodeFSP.readFile(profilePath, "utf8"),
+  );
+  await NodeFSP.writeFile(profilePath, JSON.stringify(withoutCheckout));
+  const partial = await run("--setup", fresh, "--on-coordinator");
+  expect(partial.status).toBe(0);
+  expect(partial.output).toContain("Installed 1 check:\n  verify v2");
+  expect(partial.output).toContain("run the same setup command again to add them");
+  const completed = await run("--setup", fresh, "--checkout", repository, "--on-coordinator");
+  expect(completed.status).toBe(0);
+  expect(completed.output).toContain("Installed 2 checks:\n  lint v2");
+  expect(operations()).toEqual([
+    "manifest",
+    "script",
+    "manifest",
+    "pull",
+    "manifest",
+    "script",
+    "manifest",
+    "pull",
+  ]);
+  const unchanged = await run("--setup", fresh, "--checkout", repository, "--on-coordinator");
+  expect(unchanged.output).not.toContain("Installed");
+  expect(operations()).toEqual(["manifest", "pull"]);
+
+  // A new command for the same worker spends its own code and replaces the saved credential.
+  nextToken = "fwt1.test.second";
+  const reissued = Buffer.from(
+    JSON.stringify({ origin, projectId, workerId, code: "fws1_" + "z".repeat(43) }),
+  ).toString("base64url");
+  const renewed = await run("--setup", reissued, "--checkout", repository, "--on-coordinator");
+  expect(renewed.status).toBe(0);
+  expect(renewed.output).toContain("enrolled again");
+  expect(renewed.output).not.toContain("fwt1.test.second");
+  expect(calls.map((call) => [call.operation, call.auth])).toEqual([
+    ["setup", "Bearer fws1_" + "z".repeat(43)],
+    ["manifest", "Bearer fwt1.test.second"],
+    ["pull", "Bearer fwt1.test.second"],
+  ]);
+  operations();
+
+  // Uninstall deletes only folders it made, and says so when a path in the profile was changed.
+  const victim = NodePath.join(home, "keep");
+  await NodeFSP.mkdir(victim, { mode: 0o700 });
+  await NodeFSP.writeFile(NodePath.join(victim, "file"), "kept");
+  const current = JSON.parse(await NodeFSP.readFile(profilePath, "utf8"));
+  await NodeFSP.writeFile(profilePath, JSON.stringify({ ...current, scratchDirectory: victim }));
+  const contained = await run("--uninstall", profile);
+  expect(contained.status).toBe(1);
+  expect(contained.output).toContain("nothing was removed");
+  expect(await NodeFSP.readFile(NodePath.join(victim, "file"), "utf8")).toBe("kept");
+  expect(NodeFS.existsSync(profilePath)).toBe(true);
+  await NodeFSP.writeFile(profilePath, JSON.stringify(current));
+  await NodeFSP.mkdir(current.scratchDirectory, { recursive: true, mode: 0o700 });
+  await NodeFSP.mkdir(NodePath.join(current.scratchDirectory, "left"), { mode: 0o700 });
+  await NodeFSP.writeFile(NodePath.join(current.scratchDirectory, "left", "file"), "x");
+
+  const service = serviceDefinition(profile, { home });
+  const stopper = NodePath.join(home, "service-tools");
+  const tools = async (stop) => {
+    await NodeFSP.mkdir(stopper, { recursive: true });
+    for (const tool of ["launchctl", "systemctl"])
+      await NodeFSP.writeFile(
+        NodePath.join(stopper, tool),
+        `#!/bin/sh\ncase "$*" in *bootout*|*disable*) ${stop};; esac\nexit 0\n`,
+        { mode: 0o755 },
+      );
+  };
+  if (service) {
+    // A service that will not stop keeps everything, and the message says so.
+    await NodeFSP.mkdir(NodePath.dirname(service.file), { recursive: true });
+    await NodeFSP.writeFile(service.file, "service");
+    await tools('echo "stop refused" >&2; exit 1');
+    const stuck = await runWith({ PATH: stopper + ":/usr/bin:/bin" }, "--uninstall", profile);
+    expect(stuck.status).toBe(1);
+    expect(stuck.output).toContain("Could not stop the background worker (stop refused)");
+    expect(stuck.output).toContain("nothing was removed");
+    expect(NodeFS.existsSync(service.file)).toBe(true);
+    expect(NodeFS.existsSync(profilePath)).toBe(true);
+    await tools("exit 0");
+  }
+  await NodeFSP.mkdir(NodePath.join(directory, "bin"), { mode: 0o700 });
+  await NodeFSP.writeFile(NodePath.join(directory, "bin", "worker.mjs"), "old");
+  const uninstalled = await runWith({ PATH: stopper + ":/usr/bin:/bin" }, "--uninstall", profile);
   expect(uninstalled.status).toBe(0);
   expect(uninstalled.output).toContain("Also remove it in Connections → Workers");
   expect(await NodeFSP.readdir(directory)).toEqual([]);
+  expect(NodeFS.existsSync(current.scratchDirectory)).toBe(false);
+  if (service) expect(NodeFS.existsSync(service.file)).toBe(false);
   expect(await NodeFSP.readFile(NodePath.join(repository, "lint"), "utf8")).toBe(script);
+});
+
+it("stops when it can't tell whether it runs on the server's computer, and never as root", async (t) => {
+  expect(() => refuseRoot(0)).toThrow("not as root or with sudo");
+  expect(() => refuseRoot(501)).not.toThrow();
+  const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "worker-guard-"));
+  t.onTestFinished(() => NodeFSP.rm(home, { recursive: true, force: true }));
+  const setup = Buffer.from(
+    JSON.stringify({
+      origin: "https://worker-guard.invalid",
+      projectId: "demo",
+      workerId: "worker:mac",
+      code: "fws1_" + "x".repeat(43),
+    }),
+  ).toString("base64url");
+  const result = await new Promise((resolve) => {
+    NodeChildProcess.execFile(
+      process.execPath,
+      ["scripts/factory/distributed/worker.mjs", "--setup", setup, "--once"],
+      { cwd: NodePath.resolve(import.meta.dirname, "../../.."), env: { HOME: home } },
+      (error, stdout, stderr) => resolve({ status: error?.code ?? 0, output: stdout + stderr }),
+    );
+  });
+  expect(result.status).toBe(1);
+  expect(result.output).toContain('Could not look up the server address "worker-guard.invalid"');
+  expect(result.output).toContain("add --on-coordinator");
+  expect(await NodeFSP.readdir(NodePath.join(home, ".anduril-workers"))).toEqual([]);
+});
+
+describe.skipIf(NodePath.sep !== "/")("installer", () => {
+  const installer = NodePath.resolve(import.meta.dirname, "install.sh");
+  const install = (
+    home,
+    args,
+    path = NodePath.dirname(process.execPath) + ":" + process.env.PATH,
+  ) =>
+    new Promise((resolve) => {
+      NodeChildProcess.execFile(
+        "/bin/sh",
+        [installer, ...args],
+        { env: { HOME: home, PATH: path } },
+        (error, stdout, stderr) => resolve({ status: error?.code ?? 0, output: stdout + stderr }),
+      );
+    });
+
+  it("refuses root, plain HTTP and redirects, and replaces no running worker's files until setup succeeds", async (t) => {
+    const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "worker-installer-"));
+    t.onTestFinished(() => NodeFSP.rm(home, { recursive: true, force: true }));
+    const fake = NodePath.join(home, "fake");
+    await NodeFSP.mkdir(fake);
+    await NodeFSP.writeFile(NodePath.join(fake, "id"), "#!/bin/sh\necho 0\n", { mode: 0o755 });
+    const asRoot = await install(home, ["https://example.test", "x"], fake + ":/usr/bin:/bin");
+    expect(asRoot.status).toBe(1);
+    expect(asRoot.output).toContain("not as root or with sudo");
+    const plain = await install(home, ["http://example.test", "x"]);
+    expect(plain.status).toBe(1);
+    expect(plain.output).toContain("must start with https://");
+
+    const script = "#!/bin/sh\nexit 0\n";
+    const pin = { projectId: "demo", actionId: "verify", version: 1, contentSha256: hash(script) };
+    let redirect = true;
+    let accept = false;
+    const setups = [];
+    const api = NodeHttp.createServer(async (req, res) => {
+      for await (const _chunk of req);
+      const name = req.url.split("/").at(-1);
+      if (req.url.startsWith("/api/factory/worker/")) {
+        if (redirect && name === "builder.mjs")
+          return res.writeHead(302, { location: "http://127.0.0.2:9/builder.mjs" }).end();
+        return res.end(await NodeFSP.readFile(NodePath.join(import.meta.dirname, name)));
+      }
+      if (name === "setup") {
+        setups.push(req.headers.authorization);
+        if (!accept) return res.writeHead(401).end();
+        return res.end(JSON.stringify({ token: "fwt1.test.private", hostName: "studio-mac" }));
+      }
+      if (name === "manifest")
+        return res.end(
+          JSON.stringify({
+            checks: [{ ...pin, scriptRelPath: "verify", syncFromCoordinator: true }],
+          }),
+        );
+      if (name === "script")
+        return res.end(JSON.stringify({ script: Buffer.from(script).toString("base64") }));
+      res.writeHead(204).end();
+    });
+    await new Promise((resolve) => api.listen(0, "127.0.0.1", resolve));
+    t.onTestFinished(
+      () =>
+        new Promise((resolve) => {
+          api.close(resolve);
+          api.closeAllConnections();
+        }),
+    );
+    const origin = "http://127.0.0.1:" + api.address().port;
+    const setup = Buffer.from(
+      JSON.stringify({
+        origin,
+        projectId: "demo",
+        workerId: "worker:mac",
+        code: "fws1_" + "x".repeat(43),
+      }),
+    ).toString("base64url");
+    const directory = NodePath.join(await NodeFSP.realpath(home), ".anduril-workers");
+    await NodeFSP.mkdir(NodePath.join(directory, "bin"), { recursive: true, mode: 0o700 });
+    await NodeFSP.writeFile(NodePath.join(directory, "bin", "worker.mjs"), "running worker");
+    const args = [origin, setup, "--on-coordinator", "--once"];
+
+    const redirected = await install(home, args);
+    expect(redirected.status).toBe(1);
+    expect(redirected.output).toContain("Could not download the worker");
+    expect(setups).toEqual([]);
+    redirect = false;
+    const refused = await install(home, args);
+    expect(refused.status).toBe(1);
+    expect(refused.output).toContain("Setup was not confirmed");
+    expect(setups).toEqual(["Bearer fws1_" + "x".repeat(43)]);
+    expect(await NodeFSP.readdir(directory)).toEqual(["bin"]);
+
+    accept = true;
+    const installed = await install(home, args);
+    expect(installed.status).toBe(0);
+    expect(installed.output).toContain("Installed 1 check:\n  verify v1");
+    expect(installed.output).toContain("Check-in confirmed");
+    const [version] = await NodeFSP.readdir(NodePath.join(directory, "versions"));
+    expect(installed.output).toContain(NodePath.join(directory, "versions", version, "worker.mjs"));
+    expect(
+      (await NodeFSP.readdir(directory)).filter((name) => name.startsWith("download.")),
+    ).toEqual([]);
+    expect(await NodeFSP.readFile(NodePath.join(directory, "bin", "worker.mjs"), "utf8")).toBe(
+      "running worker",
+    );
+  });
 });
 
 it("defines a background service that runs this Node.js and worker for one profile", () => {
@@ -590,7 +848,9 @@ it("keeps the setup code and says what is missing when the server has no check f
 
   reason = undefined;
   const ready = await run("n");
-  expect(ready.output).toContain("Installed 1 check: verify");
+  expect(ready.output).toContain(
+    "Installed 1 check:\n  verify v1 · sha256 " + pin.contentSha256.slice(0, 12),
+  );
   expect(ready.output).toContain("Check-in confirmed for " + workerId);
   expect(ready.output).not.toContain("Approve");
   expect(setups).toEqual(["checks", "checks", "checks"]);
