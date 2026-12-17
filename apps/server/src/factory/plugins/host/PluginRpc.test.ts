@@ -15,7 +15,7 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Schema from "effect/Schema";
 import type { AppendAuditEventInput } from "../../ops/audit/AuditLogPort.ts";
-import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
+import { AuditLogPort, AuditLogPortError } from "../../ops/audit/AuditLogPort.ts";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { PluginHostPort } from "./PluginHostPort.ts";
@@ -25,6 +25,7 @@ import { formatProjectIntakeSecretEnvPrefix } from "../../intake/core/IntakePoll
 import { WEB_VERIFIER_MANIFEST } from "../verifiers/web/manifest.ts";
 import { builderModelManifest } from "../../execution/BuilderModel.ts";
 import { distributedMigration } from "../../distributed/Migration.ts";
+import { QueueClient } from "../../distributed/QueueClient.ts";
 import {
   buildsDecision,
   readBuildsState,
@@ -605,6 +606,7 @@ it.effect(
     const owner = SteeringAuthorId.make("owner:alice");
     const operator = SteeringAuthorId.make("op:oscar");
     const audited: Array<AppendAuditEventInput> = [];
+    let auditFails = false;
     const operate = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
     const session = (subject: string, admin = false) => ({
       subject,
@@ -615,13 +617,19 @@ it.effect(
       Layer.provideMerge(
         Layer.mock(AuditLogPort, {
           append: (event) =>
-            Effect.sync(() => void audited.push(event)).pipe(Effect.as({} as never)),
+            auditFails
+              ? Effect.fail(new AuditLogPortError({ reason: "store", message: "audit down" }))
+              : Effect.sync(() => void audited.push(event)).pipe(Effect.as({} as never)),
         }),
       ),
       Layer.provideMerge(PluginRegistry.layer),
       Layer.provideMerge(SteeringIdentity.layer),
+      Layer.provideMerge(Layer.effectDiscard(runFactoryExecutionMigrations())),
+      // Remote jobs live in their own database here, as with a Postgres queue.
       Layer.provideMerge(
-        Layer.effectDiscard(Effect.andThen(runFactoryExecutionMigrations(), distributedMigration)),
+        Layer.effect(QueueClient, Effect.andThen(distributedMigration, SqlClient.SqlClient)).pipe(
+          Layer.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
+        ),
       ),
       Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
     );
@@ -720,8 +728,9 @@ it.effect(
 
       // Switching off cancels this project's waiting remote work at once, so switching back on
       // before a worker reconnects revives none of it. Other projects and running work are untouched.
+      const queue = yield* QueueClient;
       const job = (jobId: string, project: string, running = false) =>
-        sql`INSERT INTO factory_distributed_jobs (job_id, project_id, request_id, run_id, step_id,
+        queue`INSERT INTO factory_distributed_jobs (job_id, project_id, request_id, run_id, step_id,
           action_id, content_sha256, revision, capability, version, timeout_ms, state, worker_id,
           lease_digest, lease_until_ms, deadline_ms, created_at_ms, updated_at_ms)
           VALUES (${jobId}, ${project}, ${jobId}, 'run', 'step', 'check', 'sha', 'rev', 'check', 1,
@@ -731,14 +740,27 @@ it.effect(
       yield* job("elsewhere", "proj:other");
       yield* job("running", projectId, true);
       const jobs = () =>
-        sql<{ job_id: string; state: string }>`SELECT job_id, state FROM factory_distributed_jobs
+        queue<{ job_id: string; state: string }>`SELECT job_id, state FROM factory_distributed_jobs
           ORDER BY job_id`;
+      // A save that fails, here at its audit record, rolls back and cancels nothing.
+      auditFails = true;
+      assert.strictEqual((yield* Effect.flip(flip("user:alice", false))).reason, "store");
+      auditFails = false;
+      assert.isTrue((yield* state()).project?.enabled);
+      assert.deepStrictEqual(
+        (yield* jobs()).map((row) => row.state),
+        ["queued", "running", "queued"],
+      );
       yield* flip("user:alice", false);
       yield* flip("user:alice", true);
       assert.deepStrictEqual(yield* jobs(), [
         { job_id: "elsewhere", state: "queued" },
         { job_id: "running", state: "running" },
         { job_id: "waiting", state: "cancelled" },
+      ]);
+      // The waiting check remembers why it was cancelled.
+      assert.deepStrictEqual(yield* sql`SELECT job_id, reason FROM factory_builds_cancelled_jobs`, [
+        { job_id: "waiting", reason: "project_off" },
       ]);
 
       // A stale page can't undo someone else's change.

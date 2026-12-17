@@ -599,6 +599,14 @@ const migration0030BuildsSwitches = Effect.gen(function* () {
       updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms >= 0)
     ) WITHOUT ROWID
   `;
+  // Remote jobs cancelled because builds went off, and why. The queue may live in another database.
+  yield* sql`
+    CREATE TABLE factory_builds_cancelled_jobs (
+      job_id TEXT PRIMARY KEY NOT NULL,
+      reason TEXT NOT NULL CHECK (reason IN ('pinned_off', 'server_not_allowed', 'project_off')),
+      cancelled_at_ms INTEGER NOT NULL
+    ) WITHOUT ROWID
+  `;
 });
 
 const FACTORY_EXECUTION_MIGRATIONS = {

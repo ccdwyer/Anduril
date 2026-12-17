@@ -32,7 +32,12 @@ import * as Schema from "effect/Schema";
 import type { B2RpcSession } from "../../verification/VerificationGateways.ts";
 import { cancelQueuedBuilds } from "../../distributed/JobStore.ts";
 import { QueueClient } from "../../distributed/QueueClient.ts";
-import { readBuildsPin, readBuildsState, writeBuildsSwitch } from "../../execution/BuildsSwitch.ts";
+import {
+  readBuildsPin,
+  readBuildsState,
+  recordBuildsCancellations,
+  writeBuildsSwitch,
+} from "../../execution/BuildsSwitch.ts";
 import { PluginHostPort, type PluginHostError } from "./PluginHostPort.ts";
 import * as FactoryOwnerCaller from "../../roles/FactoryOwnerCaller.ts";
 import { ProviderRegistry } from "../../../provider/ProviderRegistry.ts";
@@ -837,29 +842,33 @@ const make = Effect.gen(function* () {
         reason: "invalid_config",
         message: "Someone changed this switch first. Refresh project setup and try again.",
       });
-      // Queued remote work nobody has claimed yet is cancelled with the switch, so switching back on
-      // never revives it. Jobs already running are left to finish.
-      const cancelQueued = Effect.fn("PluginRpc.cancelQueuedBuilds")(function* (
-        projectId: ProjectId | null,
-      ) {
-        const queue = Option.getOrElse(
-          Option.orElse(yield* Effect.serviceOption(QueueClient), () => constructedQueue),
-          () => sql,
-        );
-        yield* cancelQueuedBuilds(projectId).pipe(
-          Effect.provideService(SqlClient.SqlClient, queue),
-          Effect.tapError((cause) =>
-            Effect.logWarning("Failed to cancel waiting builds", { cause }),
-          ),
-          Effect.mapError(
-            () =>
-              new FactoryPluginError({
-                reason: "store",
-                message: "Cannot cancel this project's waiting builds.",
-              }),
-          ),
-        );
-      });
+      // Queued remote work nobody has claimed yet is cancelled once the switch has committed, so
+      // switching back on never revives it. Best effort: the queue may be another database, and a
+      // worker's pull refuses anything left. Jobs already running are left to finish.
+      const cancelQueued = Effect.fn("PluginRpc.cancelQueuedBuilds")(
+        function* (cancel: {
+          readonly projectId: ProjectId | null;
+          readonly reason: "server_not_allowed" | "project_off";
+        }) {
+          const queue = Option.getOrElse(
+            Option.orElse(yield* Effect.serviceOption(QueueClient), () => constructedQueue),
+            () => sql,
+          );
+          const jobIds = yield* cancelQueuedBuilds(cancel.projectId).pipe(
+            Effect.provideService(SqlClient.SqlClient, queue),
+          );
+          yield* recordBuildsCancellations(
+            sql,
+            jobIds,
+            cancel.reason,
+            yield* Clock.currentTimeMillis,
+          );
+        },
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to cancel waiting builds; workers will refuse them", { cause }),
+        ),
+      );
+      let cancel: Parameters<typeof cancelQueued>[0] | null = null;
       const write = Effect.gen(function* () {
         const before = yield* readBuildsState(sql, input.projectId);
         const nowMs = yield* Clock.currentTimeMillis;
@@ -877,7 +886,7 @@ const make = Effect.gen(function* () {
             nowMs,
           });
           if (!saved) return yield* stale;
-          if (!allowed) yield* cancelQueued(null);
+          if (!allowed) cancel = { projectId: null, reason: "server_not_allowed" };
           if (before.server?.enabled !== allowed)
             yield* auditBuilds({
               actorId,
@@ -900,7 +909,8 @@ const make = Effect.gen(function* () {
             nowMs,
           });
           if (!saved) return yield* stale;
-          if (!input.enabled) yield* cancelQueued(input.projectId);
+          if (!input.enabled && !cancel)
+            cancel = { projectId: input.projectId, reason: "project_off" };
           if (before.project?.enabled !== input.enabled)
             yield* auditBuilds({
               actorId,
@@ -918,7 +928,7 @@ const make = Effect.gen(function* () {
           enabled: after.project?.enabled === true,
         };
       });
-      return yield* sql.withTransaction(write).pipe(
+      const result = yield* sql.withTransaction(write).pipe(
         Effect.catchTags({
           SqlError: () =>
             Effect.fail(
@@ -929,6 +939,8 @@ const make = Effect.gen(function* () {
             ),
         }),
       );
+      if (cancel) yield* cancelQueued(cancel);
+      return result;
     },
   );
 

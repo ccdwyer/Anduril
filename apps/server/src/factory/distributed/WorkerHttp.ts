@@ -1,4 +1,5 @@
 import { ProjectId, type WorkerId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -10,7 +11,7 @@ import { extractBearerToken } from "../fleet/registry/WorkerAuthMiddleware.ts";
 import { getWorkerRegistryAdmin } from "../fleet/registry/WorkerRegistry.ts";
 import { queueClient } from "./QueueClient.ts";
 import * as JobStore from "./JobStore.ts";
-import { buildsDecision } from "../execution/BuildsSwitch.ts";
+import { buildsDecision, recordBuildsCancellations } from "../execution/BuildsSwitch.ts";
 import { ActionPin, Claim, IndeterminateReason, JobSpec, Receipt } from "./Protocol.ts";
 import { offeredScript, suggestedChecks } from "./RemoteCheck.ts";
 
@@ -182,7 +183,12 @@ export const handleWorkerJob = Effect.fn("WorkerHttp.handleWorkerJob")(
             if (!off) continue;
             switchedOff.add(projectId);
             if (off !== "unchecked" && off !== "unreadable")
-              yield* JobStore.cancelQueuedForProject(projectId).pipe(stored);
+              yield* recordBuildsCancellations(
+                sql,
+                yield* JobStore.cancelQueuedForProject(projectId).pipe(stored),
+                off,
+                yield* Clock.currentTimeMillis,
+              );
           }
           const actions = input.body.actions
             .filter(
