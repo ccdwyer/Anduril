@@ -218,6 +218,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
   const [hostName, setHostName] = useState("");
   const url = props.coordinatorUrl ? URL.parse(props.coordinatorUrl) : null;
   const loopback = isLocalCoordinator(url);
+  const [onServer, setOnServer] = useState(false);
   const localOs = loopback && props.coordinatorOs;
   const [selectedOs, setOs] = useState<WorkerOs | null>(null);
   const os = selectedOs ?? (localOs === "linux" || localOs === "windows" ? localOs : "macos");
@@ -272,7 +273,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     | (Omit<FactoryFleetEnrollWorkerResult, "enrollmentToken"> & {
         listed: boolean;
         command: string;
-        runsOn: "this-server" | "installer" | "checkout";
+        runsOn: "this-server" | "refused-here" | "installer" | "checkout";
         copied?: boolean;
       })
     | null
@@ -371,6 +372,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     error && typeof error !== "string" ? validateSettings(error.chosen).message : error;
   if (errorMessage === undefined) setError(null);
 
+  const httpsAdvice = gt`Workers can be added only while this page is open at an https:// address or on the server's own computer, because the command carries a one-time secret. Open this page at the server's HTTPS address, for example its Tailscale Serve address, and add the worker there.`;
   const setupOrigin =
     !url ||
     url.username ||
@@ -409,6 +411,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     );
     const script = enrolled.localWorkerScript ?? "";
     const local = loopback ? localWorkerLauncher(target.os, script) : undefined;
+    const besideServer = !!local && target.distributed && onServer;
     // A server that ships the worker installs it on another computer with one pasted line.
     const installer =
       !loopback && target.distributed && !!localWorkerLauncher(target.os, script)
@@ -420,14 +423,22 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
         (local ?? "scripts/factory/distributed/worker.mjs") +
         " --setup " +
         payload +
-        (local && target.distributed ? " --on-coordinator" : "");
+        (besideServer ? " --on-coordinator" : "");
     setIssuedEnrollment({
       worker,
       credentialId,
       setupExpiresAtMs,
       listed: target.listed,
       command,
-      runsOn: local ? "this-server" : installer ? "installer" : "checkout",
+      runsOn: besideServer
+        ? "this-server"
+        : local && target.distributed
+          ? "refused-here"
+          : local
+            ? "this-server"
+            : installer
+              ? "installer"
+              : "checkout",
       ...(local ? { localWorkerScript: script } : {}),
     });
     await copyCommand(command, credentialId);
@@ -439,7 +450,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     setNotice(null);
     const projectId = props.projectId;
     if (!projectId || !setupOrigin) {
-      setError(gt`Connect to the coordinator over HTTPS or a loopback IP before adding a worker.`);
+      setError(httpsAdvice);
       return;
     }
     const { capabilities } = validateSettings(chosen);
@@ -492,7 +503,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
     setNotice(null);
     const projectId = worker.allowedProjectIds?.length === 1 ? worker.allowedProjectIds[0] : null;
     if (!projectId || !setupOrigin) {
-      setError(gt`Connect to the coordinator over HTTPS or a loopback IP before adding a worker.`);
+      setError(httpsAdvice);
       return;
     }
     setError(null);
@@ -830,6 +841,24 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                   <p className="text-muted-foreground">
                     {gt`This command only works on the coordinator machine. To add another machine, open Factory over HTTPS.`}
                   </p>
+                ) : url && !setupOrigin ? (
+                  <p data-testid="worker-https-advice" className="text-muted-foreground">
+                    {httpsAdvice}
+                  </p>
+                ) : null}
+                {loopback && distributed ? (
+                  <div className="space-y-1">
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        data-testid="enroll-on-server-checkbox"
+                        checked={onServer}
+                        onChange={(event) => setOnServer(event.target.checked)}
+                      />
+                      {gt`Run this worker on the server's own computer`}
+                    </label>
+                    <p className="text-2xs text-muted-foreground">{gt`A worker runs project code from every revision it checks, so here it could read this server's files and secrets. Use a separate computer when you can.`}</p>
+                  </div>
                 ) : null}
                 {setup && "reason" in setup ? (
                   <p data-testid="worker-check-setup" className="text-muted-foreground">
@@ -967,7 +996,9 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                         ? gt`Paste this command into a terminal on the worker computer. It sets up the worker and keeps it running in the background, also after a restart.`
                         : issuedEnrollment.runsOn === "this-server"
                           ? gt`This page is open on the server's own computer, so this command runs the worker here, next to the server. To add a separate computer, open this page at the server's network address and add the worker there.`
-                          : gt`Run this command in the Factory checkout on the worker.`}
+                          : issuedEnrollment.runsOn === "refused-here"
+                            ? gt`This page is open on the server's own computer, so this command only works here, and it stops before running a worker next to the server. To add a separate computer, open this page at the server's network address. To run the worker here anyway, tick Run this worker on the server's own computer and add it again.`
+                            : gt`Run this command in the Factory checkout on the worker.`}
                     </p>
                     {issuedEnrollment.copied === false ? (
                       <Textarea
