@@ -1201,6 +1201,11 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
     },
     previewHost: "local",
     defaultProvider: enabled ? "configured" : "unsupported",
+    defaultModel: { providerFamily: "codex", model: "gpt-5.4", source: "server" },
+    // A builder that is turned off offers no model to choose.
+    modelChoices: enabled
+      ? [{ providerFamily: "codex", model: "gpt-5.4", label: "gpt-5.4", priced: true }]
+      : [],
     defaultPricing: { inputUsdPer1M: 1.5, outputUsdPer1M: 10, cachedInputUsdPer1M: 0.25 },
     execution: true,
     repository: true,
