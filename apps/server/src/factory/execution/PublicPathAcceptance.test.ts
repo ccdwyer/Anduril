@@ -1208,6 +1208,7 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
       : [],
     defaultPricing: { inputUsdPer1M: 1.5, outputUsdPer1M: 10, cachedInputUsdPer1M: 0.25 },
     execution: true,
+    executionPinned: true,
     repository: true,
     ...(starter ? {} : { repositoryManaged: true }),
     worktree: true,

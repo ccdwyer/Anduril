@@ -415,6 +415,8 @@ export const FactoryBuilderModelConfig = Schema.Struct({
   model: TrimmedNonEmptyString,
 });
 export type FactoryBuilderModelConfig = typeof FactoryBuilderModelConfig.Type;
+// A project owner's switch for builds. Saved with an empty config; enabled is the choice.
+export const FACTORY_BUILDS_PLUGIN = TrimmedNonEmptyString.make("factory.builds");
 export const FACTORY_REPOSITORY_PLUGIN = TrimmedNonEmptyString.make("factory.workspace.repository");
 export const FactoryRepositoryConfig = Schema.Struct({
   repoPath: TrimmedNonEmptyString,

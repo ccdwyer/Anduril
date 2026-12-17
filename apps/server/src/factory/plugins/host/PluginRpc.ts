@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   AuthOrchestrationReadScope,
   FACTORY_BUILDER_MODEL_PLUGIN,
+  FACTORY_BUILDS_PLUGIN,
   FactoryBuilderModelConfig,
   FACTORY_NOTIFICATIONS_PLUGIN,
   FACTORY_REPOSITORY_PLUGIN,
@@ -27,6 +28,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type { B2RpcSession } from "../../verification/VerificationGateways.ts";
+import { readBuildsOverride } from "../../execution/BuildsSwitch.ts";
 import { PluginHostPort, type PluginHostError } from "./PluginHostPort.ts";
 import * as FactoryOwnerCaller from "../../roles/FactoryOwnerCaller.ts";
 import { ProviderRegistry } from "../../../provider/ProviderRegistry.ts";
@@ -541,6 +543,29 @@ const make = Effect.gen(function* () {
         reason: "not_permitted",
         message: "A project owner chooses the default model. Refresh project setup and try again.",
       });
+    if (input.pluginName === FACTORY_BUILDS_PLUGIN) {
+      if (
+        !auth.projectOwner ||
+        input.expectedUpdatedAtMs === undefined ||
+        input.enabled === undefined
+      )
+        return yield* new FactoryPluginError({
+          reason: "not_permitted",
+          message:
+            "A project owner switches builds on or off. Refresh project setup and try again.",
+        });
+      if (Object.keys(input.config).length || Object.keys(input.secretBindings ?? {}).length)
+        return yield* new FactoryPluginError({
+          reason: "invalid_config",
+          message: "Use the switch in project setup.",
+        });
+      // A server setting decides for every project, so a saved switch would do nothing.
+      if ((yield* readBuildsOverride) !== null)
+        return yield* new FactoryPluginError({
+          reason: "not_permitted",
+          message: "The server administrator decides builds for every project on this server.",
+        });
+    }
     if (input.pluginName === FACTORY_BUILDER_MODEL_PLUGIN) {
       const config = isBuilderModelConfig(input.config) ? input.config : null;
       const registry = Option.getOrUndefined(yield* Effect.serviceOption(ProviderRegistry));
@@ -655,7 +680,8 @@ const make = Effect.gen(function* () {
       if (
         isVerifier ||
         input.pluginName === FACTORY_REPOSITORY_PLUGIN ||
-        input.pluginName === FACTORY_BUILDER_MODEL_PLUGIN
+        input.pluginName === FACTORY_BUILDER_MODEL_PLUGIN ||
+        input.pluginName === FACTORY_BUILDS_PLUGIN
       )
         yield* auditVerifierChange(auth.actorId, current, binding);
       if (isNotification && Option.isSome(sqlOpt))
@@ -705,6 +731,11 @@ const make = Effect.gen(function* () {
       return yield* new FactoryPluginError({
         reason: "invalid_config",
         message: "Choose a default model instead.",
+      });
+    if (input.pluginName === FACTORY_BUILDS_PLUGIN)
+      return yield* new FactoryPluginError({
+        reason: "invalid_config",
+        message: "Use the switch in project setup.",
       });
     if (input.pluginName === FACTORY_NOTIFICATIONS_PLUGIN)
       return yield* new FactoryPluginError({

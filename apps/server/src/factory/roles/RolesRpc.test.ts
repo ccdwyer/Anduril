@@ -480,6 +480,7 @@ it.effect("reports independent setup gaps for the current member without startin
     assert.deepStrictEqual((yield* inspect(config)).readiness, {
       ...fresh.readiness,
       execution: true,
+      executionPinned: true,
       webVerifierDisabledBy: "web",
       pullRequests: true,
     });
@@ -509,6 +510,7 @@ it.effect("reports independent setup gaps for the current member without startin
       actorId,
       projectId,
       execution: true,
+      executionPinned: true,
       repository: true,
       repositoryManaged: true,
       worktree: true,
