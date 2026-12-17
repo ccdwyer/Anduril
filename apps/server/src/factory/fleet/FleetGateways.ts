@@ -51,6 +51,8 @@ import * as Layer from "effect/Layer";
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 
 export type C1RpcSession = Pick<AuthenticatedSession, "scopes" | "subject">;
+/** A claim keeps the caller's own session signed in, so it needs to know which one that is. */
+export type C1ClaimSession = C1RpcSession & Partial<Pick<AuthenticatedSession, "sessionId">>;
 
 /** Single gateway for all C1 WS RPC methods, routed from `apps/server/src/ws.ts`. */
 export class C1RpcGateway extends Context.Service<
@@ -123,7 +125,7 @@ export class C1RpcGateway extends Context.Service<
     ) => Effect.Effect<FactoryRolesListProjectMembersResult, FactoryRolesError>;
     readonly setProjectRole: (
       input: FactoryRolesSetProjectRoleInput,
-      session: C1RpcSession,
+      session: C1ClaimSession,
     ) => Effect.Effect<FactoryRolesSetProjectRoleResult, FactoryRolesError>;
     readonly revokeProjectRole: (
       input: FactoryRolesRevokeProjectRoleInput,

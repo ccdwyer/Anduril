@@ -30,7 +30,7 @@ import {
   readMobileVerifierBindings,
 } from "../intake/manual/MobileVerifierReadiness.ts";
 import { makeProofStorageCheck, readProjectSetup } from "./ProjectReadiness.ts";
-import type { C1RpcSession } from "../fleet/FleetGateways.ts";
+import type { C1ClaimSession, C1RpcSession } from "../fleet/FleetGateways.ts";
 import { ProjectRoleError } from "./ProjectRolePort.ts";
 import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
 import { WorkflowExecutionBridge } from "../workflows/WorkflowStarterPort.ts";
@@ -52,7 +52,7 @@ export class RolesRpc extends Context.Service<
     ) => Effect.Effect<FactoryRolesListProjectMembersResult, FactoryRolesError>;
     readonly setProjectRole: (
       input: FactoryRolesSetProjectRoleInput,
-      session: C1RpcSession,
+      session: C1ClaimSession,
     ) => Effect.Effect<FactoryRolesSetProjectRoleResult, FactoryRolesError>;
     readonly revokeProjectRole: (
       input: FactoryRolesRevokeProjectRoleInput,
@@ -100,8 +100,14 @@ const make = Effect.gen(function* () {
   // Other browsers signed in from the startup link or a first-owner link lose administrator access
   // once someone owns Factory. Only sessions of that subject go, so the desktop app and CLI stay.
   const revokeOtherBootstrapSessions = Effect.fn("RolesRpc.revokeOtherBootstrapSessions")(
-    function* (session: C1RpcSession) {
-      const claimer = (session as { readonly sessionId?: unknown }).sessionId;
+    function* (session: C1ClaimSession) {
+      const claimer = session.sessionId;
+      if (typeof claimer !== "string" || !claimer) {
+        yield* Effect.logWarning(
+          "Kept other startup-link sessions signed in: the claim did not say which session made it",
+        );
+        return;
+      }
       const sessions = yield* environmentAuth.listSessions();
       yield* Effect.forEach(
         sessions.filter(
