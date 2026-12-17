@@ -1241,7 +1241,10 @@ describe("member provider routing", () => {
             Layer.provideMerge(db),
           ),
         ),
-        config(),
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown(forceEnabled ? {} : { T3CODE_FACTORY_EXECUTION_ENABLED: "0" }),
+        ),
       ),
   );
 

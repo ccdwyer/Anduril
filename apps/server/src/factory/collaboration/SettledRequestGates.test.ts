@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { assert, it } from "@effect/vitest";
+import { afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -75,8 +75,12 @@ import { isRequestSettled, requestPause } from "./RequestSettled.ts";
 
 const factoryOn = Layer.succeed(
   ConfigProvider.ConfigProvider,
-  ConfigProvider.fromUnknown({ T3CODE_FACTORY: true }),
+  ConfigProvider.fromUnknown({ T3CODE_FACTORY: true, T3CODE_FACTORY_EXECUTION_ENABLED: "1" }),
 );
+
+// These tests are about other gates; builds are on for every project here.
+beforeEach(() => void vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1"));
+afterEach(() => void vi.unstubAllEnvs());
 const gates = Layer.mergeAll(FactoryAgentSendGate.layer, FactoryStockSendGate.layer).pipe(
   Layer.provideMerge(Layer.effectDiscard(runFactorySteeringMigrations())),
   Layer.provideMerge(FactoryCoordinator.layer),

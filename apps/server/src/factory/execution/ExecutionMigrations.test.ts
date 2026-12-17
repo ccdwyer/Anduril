@@ -65,6 +65,7 @@ describe("ExecutionMigrations", () => {
           yield* sql`DROP TABLE factory_member_cap_history`;
           yield* sql`DROP INDEX factory_dispatch_by_member`;
           yield* sql`ALTER TABLE factory_dispatch_outbox DROP COLUMN billing_actor_id`;
+          yield* sql`DROP TABLE factory_builds_switches`;
           yield* sql`DELETE FROM factory_execution_sql_migrations WHERE migration_id>=9`;
           yield* sql`INSERT INTO factory_execution_correlations
           (correlation_id,project_id,request_id,interpreted_run_id,created_at_ms,updated_at_ms)
@@ -96,6 +97,7 @@ describe("ExecutionMigrations", () => {
             [27, "VerifyHeadRuns"],
             [28, "RepairFindings"],
             [29, "BaselineFindings"],
+            [30, "BuildsSwitches"],
           ]);
           // Migration 26 rebuilds the wakeups table to allow 'cancelled': every column survives.
           const sql = yield* SqlClient.SqlClient;
@@ -201,6 +203,7 @@ describe("ExecutionMigrations", () => {
           [27, "VerifyHeadRuns"],
           [28, "RepairFindings"],
           [29, "BaselineFindings"],
+          [30, "BuildsSwitches"],
         ]);
         assert.isFalse(yield* hasPendingFactoryExecutionMigrations());
 
@@ -218,6 +221,7 @@ describe("ExecutionMigrations", () => {
           tables.map((t) => t.name),
           [
             "factory_approval_wakeups",
+            "factory_builds_switches",
             "factory_candidate_job_history",
             "factory_candidate_jobs",
             "factory_candidate_manifests",

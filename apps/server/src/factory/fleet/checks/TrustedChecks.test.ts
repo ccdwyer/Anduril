@@ -5,7 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { assert, it } from "@effect/vitest";
+import { afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   ProjectId,
@@ -42,6 +42,10 @@ import * as WorkerRegistry from "../registry/WorkerRegistry.ts";
 import { runSchedulerMigrations } from "../scheduler/SchedulerMigrations.ts";
 import * as ProjectRoleStore from "../../roles/ProjectRoleStore.ts";
 import { runRolesMigrations } from "../../roles/RolesMigrations.ts";
+
+// These tests are about other gates; builds are on for every project here.
+beforeEach(() => void vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1"));
+afterEach(() => void vi.unstubAllEnvs());
 
 const makeLayer = () => {
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
@@ -323,6 +327,7 @@ it.effect(
       Effect.provideService(
         ConfigProvider.ConfigProvider,
         ConfigProvider.fromUnknown({
+          T3CODE_FACTORY_EXECUTION_ENABLED: "1",
           T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: repo.root }),
           T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify([route]),
         }),
@@ -372,6 +377,7 @@ it.effect("still offers an unregistered routed check once another one is registe
     Effect.provideService(
       ConfigProvider.ConfigProvider,
       ConfigProvider.fromUnknown({
+        T3CODE_FACTORY_EXECUTION_ENABLED: "1",
         T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: repo.root }),
         T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify([route("verify"), route("lint")]),
       }),
@@ -479,6 +485,7 @@ it.effect(
         Effect.provideService(
           ConfigProvider.ConfigProvider,
           ConfigProvider.fromUnknown({
+            T3CODE_FACTORY_EXECUTION_ENABLED: "1",
             T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: repo.root }),
             T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify([
               {
@@ -522,6 +529,7 @@ it.effect(
       Effect.provideService(
         ConfigProvider.ConfigProvider,
         ConfigProvider.fromUnknown({
+          T3CODE_FACTORY_EXECUTION_ENABLED: "1",
           T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ alpha: repo.root }),
         }),
       ),
