@@ -5,6 +5,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeStreamPromises from "node:stream/promises";
@@ -1205,9 +1206,10 @@ ${strings}
       ],
       stop: [["launchctl", ["bootout", domain + "/" + label]]],
       running: ["launchctl", ["print", domain + "/" + label]],
-      // launchctl print exits 113 for a job it does not know.
-      stoppedCodes: [113],
+      // launchctl print exits 113 once the job is gone.
+      stopped: ({ code }) => code === 113,
       retire: { before: [], after: [["launchctl", ["bootout", domain + "/" + label]]] },
+      stopCommand: "launchctl bootout " + domain + "/" + label,
       log,
     };
   }
@@ -1238,9 +1240,10 @@ WantedBy=default.target
         ["systemctl", ["--user", "enable", "--now", unit]],
       ],
       stop: [["systemctl", ["--user", "disable", "--now", unit]]],
-      running: ["systemctl", ["--user", "is-active", "--quiet", unit]],
-      // systemctl is-active exits 3 for an inactive unit and 4 for one it does not know.
-      stoppedCodes: [3, 4],
+      running: ["systemctl", ["--user", "is-active", unit]],
+      // is-active also exits 3 while the unit is activating or deactivating, so its words decide.
+      // Exit 4 means systemd does not know the unit.
+      stopped: ({ code, stdout }) => ["inactive", "failed"].includes(stdout.trim()) || code === 4,
       retire: {
         before: [["systemctl", ["--user", "disable", unit]]],
         after: [
@@ -1248,6 +1251,7 @@ WantedBy=default.target
           ["systemctl", ["--user", "stop", "--no-block", unit]],
         ],
       },
+      stopCommand: "systemctl --user stop " + unit,
       log: "journalctl --user -u " + unit,
     };
   }
@@ -1262,6 +1266,23 @@ const runService = (file, args) =>
       resolve(error ? { message: stderr.trim() || error.message, code: error.code } : null),
     );
   });
+
+// The status command's exit code and output; a missing tool or a timeout gives a non-numeric code.
+const serviceStatus = ([file, args]) =>
+  new Promise((resolve) => {
+    NodeChildProcess.execFile(file, args, { timeout: 15_000 }, (error, stdout) =>
+      resolve({ code: error ? error.code : 0, stdout: String(stdout ?? "") }),
+    );
+  });
+
+// Stopping can return before the process has ended, so the status is read until it says stopped.
+async function confirmStopped(service) {
+  for (let tries = 0; tries < 40; tries++) {
+    if (service.stopped(await serviceStatus(service.running))) return true;
+    await NodeTimersPromises.setTimeout(250);
+  }
+  return false;
+}
 
 async function installService(profile) {
   const service = serviceDefinition(profile);
@@ -1317,26 +1338,39 @@ async function removeService(profile, { fromService = false } = {}) {
     await NodeFSP.rm(service.file, { force: true });
     for (const [file, args] of service.retire.after) {
       const failure = await runService(file, args);
-      if (failure) throw stopRefusal(failure);
+      if (failure)
+        throw new SetupFailure(
+          "The background service was removed, but the worker may still be running (" +
+            failure.message +
+            "). To stop it, run:\n" +
+            service.stopCommand,
+        );
     }
     return true;
   }
   for (const [file, args] of service.stop) {
     const failure = await runService(file, args);
-    if (!failure) continue;
-    const status = await runService(...service.running);
-    if (!status || !service.stoppedCodes.includes(status.code)) throw stopRefusal(failure);
+    // A failed stop is fine only if the service already reads as stopped.
+    if (failure && !service.stopped(await serviceStatus(service.running)))
+      throw stopRefusal(failure);
   }
+  if (!(await confirmStopped(service))) throw stopRefusal({ message: "it still reads as running" });
   await NodeFSP.rm(service.file, { force: true });
   return true;
 }
 
 // A worker runs code from every revision it checks, so it does not belong next to the server's secrets.
+// IPv6 is written one way through URL, so an IPv4-mapped address in any spelling becomes a.b.c.d.
 const normalAddress = (address) => {
   const plain = String(address ?? "")
     .toLowerCase()
     .replace(/%.*$/, "");
-  return plain.replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/, "$1");
+  if (!NodeNet.isIPv6(plain)) return plain;
+  const canonical = new URL("http://[" + plain + "]").hostname.slice(1, -1);
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(canonical);
+  if (!mapped) return canonical;
+  const [high, low] = [parseInt(mapped[1], 16), parseInt(mapped[2], 16)];
+  return [high >> 8, high & 255, low >> 8, low & 255].join(".");
 };
 export async function runsOnCoordinator(origin, lookup = NodeDnsPromises.lookup) {
   const host = new URL(origin).hostname.replace(/^\[|\]$/g, "");
@@ -1537,7 +1571,10 @@ async function workerProfile(args, env, signal, options = {}) {
     const settings = JSON.parse(await NodeFSP.readFile(file, "utf8"));
     // The service starts here too, so a worker moved onto the server's computer stops as well.
     // Only an explicit flag changes the saved choice.
-    if (options.onCoordinator !== undefined && !!settings.onCoordinator !== options.onCoordinator) {
+    if (
+      options.onCoordinator !== undefined &&
+      (settings.onCoordinator === true) !== options.onCoordinator
+    ) {
       if (options.onCoordinator) settings.onCoordinator = true;
       else delete settings.onCoordinator;
       await savePrivate(file, settings);
@@ -1545,7 +1582,7 @@ async function workerProfile(args, env, signal, options = {}) {
     // Agent profiles hold only credentials and were never checked at setup.
     if (
       settings.scratchDirectory &&
-      !settings.onCoordinator &&
+      settings.onCoordinator !== true &&
       (await runsOnCoordinator(settings.FACTORY_COORDINATOR_URL))
     )
       throw new SetupFailure(
@@ -1663,7 +1700,7 @@ async function workerProfile(args, env, signal, options = {}) {
       .catch(() => null);
     const saved = stored ?? { ...settings };
     if (settings.repository) saved.repository = settings.repository;
-    if (settings.onCoordinator) saved.onCoordinator = true;
+    if (settings.onCoordinator === true) saved.onCoordinator = true;
     else delete saved.onCoordinator;
     if (!stored || (saved.setupCodeSha256 && saved.setupCodeSha256 !== setupCodeSha256)) {
       const { token, hostName } = await exchange().catch((error) => {

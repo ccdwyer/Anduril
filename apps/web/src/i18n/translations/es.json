@@ -22777,6 +22777,7 @@
   "6cd12e70bd03d128": "Pega este comando en una terminal del equipo del worker. Configura el worker y lo mantiene en segundo plano, también después de reiniciar.",
   "f90a6f7c0636c5b1": "Esta página está abierta en el propio equipo del servidor, así que este comando ejecuta el worker aquí, junto al servidor. Para añadir otro equipo, abre esta página en la dirección de red del servidor y añade el worker allí.",
   "da5591bbdc0f6d92": "Esta página está abierta en el propio ordenador del servidor, así que este comando solo funciona aquí y se detiene antes de ejecutar un worker junto al servidor. Para añadir otro ordenador, abre esta página en la dirección de red del servidor. Para ejecutar el worker aquí de todos modos, marca «Ejecutar este worker en el propio ordenador del servidor» y vuelve a añadirlo.",
+  "cd30deed777285a9": "Ejecuta este comando en PowerShell, en el checkout de Factory del worker.",
   "a29dc6cf14d0f05c": "Ejecuta este comando en la copia local de Factory del trabajador.",
   "201d23b39a70d0df": "Reanudar",
   "434e56cd74e98446": "Pausar",

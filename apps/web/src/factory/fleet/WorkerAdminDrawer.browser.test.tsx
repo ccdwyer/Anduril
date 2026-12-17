@@ -14,6 +14,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { WorkerAdminDrawer } from "./WorkerAdminDrawer";
+import { workerCheckoutCommand } from "./workerCommand";
 
 const sampleWorker: WorkerDescriptor = {
   workerId: WorkerId.make("mac-01"),
@@ -33,6 +34,17 @@ const sampleWorker: WorkerDescriptor = {
 };
 
 describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", () => {
+  it("puts the setup code in the environment on every OS, never in node's arguments", () => {
+    for (const [os, prefix] of [
+      ["windows", "$env:FACTORY_WORKER_SETUP='abc_-1'; "],
+      ["macos", "FACTORY_WORKER_SETUP='abc_-1' "],
+    ] as const) {
+      const command = workerCheckoutCommand(os, "worker.mjs", "abc_-1");
+      expect(command).toBe(prefix + "node worker.mjs --setup");
+      expect(command.slice(prefix.length)).not.toContain("abc_-1");
+    }
+  });
+
   it.each(["http://127.0.0.1:3773", "https://factory.example.org"])(
     "adds the first and second worker with one action each at %s",
     async (origin) => {

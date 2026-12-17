@@ -22864,6 +22864,7 @@
   "6cd12e70bd03d128": "Colle cette commande dans un terminal sur l’ordinateur du worker. Elle configure le worker et le laisse tourner en arrière-plan, même après un redémarrage.",
   "f90a6f7c0636c5b1": "Cette page est ouverte sur l’ordinateur du serveur, donc cette commande lance le worker ici, à côté du serveur. Pour ajouter un autre ordinateur, ouvre cette page à l’adresse réseau du serveur et ajoute le worker depuis là.",
   "da5591bbdc0f6d92": "Cette page est ouverte sur l’ordinateur du serveur : cette commande ne fonctionne donc qu’ici, et elle s’arrête avant de lancer un worker à côté du serveur. Pour ajouter un autre ordinateur, ouvre cette page à l’adresse réseau du serveur. Pour lancer quand même le worker ici, coche « Exécuter ce worker sur l’ordinateur du serveur » et ajoute-le à nouveau.",
+  "cd30deed777285a9": "Exécute cette commande dans PowerShell, dans le checkout Factory du worker.",
   "a29dc6cf14d0f05c": "Exécutez cette commande dans la copie locale de Factory sur le worker.",
   "201d23b39a70d0df": "Reprendre",
   "434e56cd74e98446": "Mettre en pause",

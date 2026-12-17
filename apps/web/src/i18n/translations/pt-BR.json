@@ -22799,6 +22799,7 @@
   "6cd12e70bd03d128": "Cole este comando em um terminal no computador do worker. Ele configura o worker e o mantém rodando em segundo plano, inclusive depois de reiniciar.",
   "f90a6f7c0636c5b1": "Esta página está aberta no próprio computador do servidor, então este comando executa o worker aqui, ao lado do servidor. Para adicionar outro computador, abra esta página no endereço de rede do servidor e adicione o worker lá.",
   "da5591bbdc0f6d92": "Esta página está aberta no próprio computador do servidor, então este comando só funciona aqui e para antes de executar um worker ao lado do servidor. Para adicionar outro computador, abra esta página no endereço de rede do servidor. Para executar o worker aqui mesmo assim, marque “Executar este worker no próprio computador do servidor” e adicione-o de novo.",
+  "cd30deed777285a9": "Execute este comando no PowerShell, no checkout do Factory no worker.",
   "a29dc6cf14d0f05c": "Execute este comando na cópia local do Factory no worker.",
   "201d23b39a70d0df": "Retomar",
   "434e56cd74e98446": "Pausar",
