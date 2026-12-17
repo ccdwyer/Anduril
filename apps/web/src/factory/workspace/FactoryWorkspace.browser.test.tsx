@@ -608,12 +608,13 @@ it("distinguishes an unconfigured Factory from a missing invitation without expo
     reason: "not_found",
     message: "unregistered",
     initialOwnerRequired: true,
+    initialOwnerPairable: true,
   });
   await using screen = await render(workspace());
   const join = screen.getByRole("link", { name: "Join a Factory project" });
   expect(join.query()).toBeNull();
   expect(screen.container.textContent).toContain(
-    "run anduril pair on the computer running this server",
+    "run anduril pair --first-owner on the computer running this server",
   );
   state.failure = new FactoryRolesError({
     reason: "not_found",
@@ -2677,13 +2678,18 @@ it("points someone with no owner path to `anduril pair` or, on a desktop host, t
       initialOwnerRequired: true,
       ...extra,
     });
-  state.failure = noOwner();
+  state.failure = noOwner({ initialOwnerPairable: true });
   await using screen = await render(workspace());
   expect(screen.container.textContent).toContain(
-    "run anduril pair on the computer running this server, then open the link it prints in this browser",
+    "run anduril pair --first-owner on the computer running this server, then open the link it prints in this browser",
   );
   expect(screen.container.textContent).not.toContain("ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT");
   expect(screen.container.textContent).not.toContain("Restarting the server");
+  // With an identity provider no link can claim ownership, so no command is offered.
+  state.failure = noOwner();
+  await screen.rerender(workspace());
+  expect(screen.container.textContent).toContain("signs people in with an identity provider");
+  expect(screen.container.textContent).not.toContain("anduril pair");
   state.failure = noOwner({ initialOwnerOnDesktopHost: true });
   await screen.rerender(workspace());
   expect(screen.container.textContent).toContain(

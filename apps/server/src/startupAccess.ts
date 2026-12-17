@@ -271,7 +271,7 @@ const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string 
     `Token: ${accessInfo.token}`,
     `Pairing URL: ${accessInfo.pairingUrl}`,
     `App link: ${buildPairingAppLink(accessInfo.pairingUrl)}`,
-    `This link works once and expires in a few minutes. For a new one, run \`${APP_CLI_NAME} pair\` on this machine.`,
+    `This link works once and expires in a few minutes. For a new one, run \`${APP_CLI_NAME} pair --first-owner\` on this machine to set up Factory, or \`${APP_CLI_NAME} pair\` to connect a device.`,
     ...(accessInfo.connectionString.startsWith("https://") ||
     isLoopbackHost(new URL(accessInfo.connectionString).hostname)
       ? []
@@ -361,7 +361,7 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
   return [
     "Anduril server is ready.",
     `Connection string: ${yield* resolveServeConnectionString}`,
-    `Run \`${APP_CLI_NAME} pair\` on this machine to sign in or to connect a device.`,
+    `Run \`${APP_CLI_NAME} pair\` on this machine to connect a device, or \`${APP_CLI_NAME} pair --first-owner\` to set up Factory.`,
     "",
   ].join("\n");
 });

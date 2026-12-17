@@ -5581,6 +5581,7 @@
     ["command"],
     " na komputerze, na którym działa ten serwer, a następnie otwórz w tej przeglądarce wyświetlony link."
   ],
+  "8556a529a6bbe66f": "Factory nie ma jeszcze właściciela. Ten serwer loguje osoby przez dostawcę tożsamości, więc poproś administratora serwera, aby wskazał pierwszego właściciela w ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT i uruchomił serwer ponownie.",
   "9895feef1dcc6b98": "Poproś właściciela projektu o zaproszenie. Identyfikator zaproszenia znajdziesz w Ustawienia → Dostęp.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Szczegóły uruchomienia",
@@ -11697,7 +11698,8 @@
   "d3d17822e1244e3f": "Dodać ten backend?",
   "a27785e04cae4305": "Parowanie backendu",
   "8049e9ba2e8b4867": "Token parowania",
-  "dd2d2c4a3689d85d": "Aby uzyskać nowy link, uruchom to polecenie na komputerze, na którym działa Anduril, a następnie otwórz wyświetlony link. Jeśli Factory nie ma jeszcze właściciela, ten link pozwoli ci też zostać jego pierwszym właścicielem.",
+  "d4b0ca60ae3b2b8c": "Aby dostać nowy link, uruchom to polecenie na komputerze, na którym działa Anduril, a potem otwórz wypisany link.",
+  "2c736f286e3b4449": "Konfigurujesz nowy serwer, który nie ma jeszcze właściciela? Uruchom zamiast tego to polecenie, aby zostać jego pierwszym właścicielem:",
   "4f7aa9206a014532": [
     "Host:",
     " ",
@@ -26616,7 +26618,7 @@
     ["status"],
     ")."
   ],
-  "c1c2dc8f7f944507": "Ten link lub token nie został zaakceptowany. Linki działają tylko raz i wygasają po kilku minutach, więc mógł wygasnąć lub zostać już użyty.",
+  "82ed983ba56fddfc": "Ten link lub token nie został przyjęty. Każdy link działa tylko raz i tylko do czasu wygaśnięcia, więc mógł już zostać użyty albo wygasnąć.",
   "eeb1387135b7fac1": "Przekroczono limit czasu oczekiwania na uwierzytelnioną sesję po bootstrapie.",
   "aee0d3fc14ca731a": "Podaj token parowania, aby kontynuować.",
   "819c3ca502415a0b": "Lokalne środowisko jest wyłączone.",

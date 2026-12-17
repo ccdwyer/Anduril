@@ -1242,8 +1242,10 @@ export function FactoryAccessIssue({
       )
     ) : desktopHost ? (
       gt`Factory has no owner yet. To take ownership, open this project in the Anduril desktop app on the computer running this server.`
+    ) : failure.initialOwnerPairable ? (
+      gt`Factory has no owner yet. To take ownership, run ${{ command: `${APP_CLI_NAME} pair --first-owner` }} on the computer running this server, then open the link it prints in this browser.`
     ) : (
-      gt`Factory has no owner yet. To take ownership, run ${{ command: `${APP_CLI_NAME} pair` }} on the computer running this server, then open the link it prints in this browser.`
+      gt`Factory has no owner yet. This server signs people in with an identity provider, so ask the server administrator to name the first owner in ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT and restart the server.`
     )
   ) : (
     <>

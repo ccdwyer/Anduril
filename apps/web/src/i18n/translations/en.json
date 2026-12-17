@@ -4767,6 +4767,7 @@
     ["command"],
     " on the computer running this server, then open the link it prints in this browser."
   ],
+  "8556a529a6bbe66f": "Factory has no owner yet. This server signs people in with an identity provider, so ask the server administrator to name the first owner in ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT and restart the server.",
   "9895feef1dcc6b98": "Ask a project owner for an invitation. Find your invitation ID in Settings → Access.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Run detail",
@@ -10515,7 +10516,8 @@
   "d3d17822e1244e3f": "Add this backend?",
   "a27785e04cae4305": "Pairing backend",
   "8049e9ba2e8b4867": "Pairing token",
-  "dd2d2c4a3689d85d": "To get a new link, run this command on the computer where Anduril is running, then open the link it prints. If nobody owns Factory yet, that link also lets you become its first owner.",
+  "d4b0ca60ae3b2b8c": "To get a new link, run this command on the computer where Anduril is running, then open the link it prints.",
+  "2c736f286e3b4449": "Setting up a new server that nobody owns yet? Run this instead to become its first owner:",
   "4f7aa9206a014532": [
     "Host:",
     " ",
@@ -24602,7 +24604,7 @@
     ["status"],
     ")."
   ],
-  "c1c2dc8f7f944507": "This link or token was not accepted. Links work once and expire after a few minutes, so it may have expired or been used already.",
+  "82ed983ba56fddfc": "This link or token was not accepted. Each link works once and only until it expires, so it may have been used already or expired.",
   "eeb1387135b7fac1": "Timed out waiting for authenticated session after bootstrap.",
   "aee0d3fc14ca731a": "Enter a pairing token to continue.",
   "819c3ca502415a0b": "The local environment is disabled.",

@@ -15,6 +15,14 @@ export const RuntimeConnectTunnel = Schema.Struct({
   unreachable: Schema.Boolean,
 });
 
+export const FirstOwnerSetup = Schema.Literals([
+  "eligible",
+  "factory_off",
+  "identity_provider",
+  "initial_owner",
+]);
+export type FirstOwnerSetup = typeof FirstOwnerSetup.Type;
+
 export const PersistedServerRuntimeState = Schema.Struct({
   version: Schema.Literal(1),
   pid: Schema.Int,
@@ -29,6 +37,8 @@ export const PersistedServerRuntimeState = Schema.Struct({
   startedAt: Schema.String,
   serviceManaged: Schema.optional(Schema.Boolean),
   serverVersion: Schema.optional(Schema.String),
+  // Whether `pair --first-owner` may mint a link that claims Factory; absent from older servers.
+  firstOwner: Schema.optional(FirstOwnerSetup),
   // The managed policy this server loaded at startup, null for none; absent from older servers.
   managedPolicy: Schema.optional(
     Schema.NullOr(
@@ -76,6 +86,7 @@ export const makePersistedServerRuntimeState = (input: {
   readonly port: number;
   readonly serviceManaged?: boolean;
   readonly managedPolicy?: PersistedServerRuntimeState["managedPolicy"];
+  readonly firstOwner?: FirstOwnerSetup;
 }): Effect.Effect<PersistedServerRuntimeState> =>
   Effect.map(DateTime.now, (now) => ({
     version: 1,
@@ -88,6 +99,7 @@ export const makePersistedServerRuntimeState = (input: {
     startedAt: DateTime.formatIso(now),
     ...(input.serviceManaged ? { serviceManaged: true } : {}),
     serverVersion: packageJson.version,
+    ...(input.firstOwner ? { firstOwner: input.firstOwner } : {}),
     ...(input.managedPolicy === undefined ? {} : { managedPolicy: input.managedPolicy }),
   }));
 

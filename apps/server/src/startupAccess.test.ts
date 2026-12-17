@@ -302,7 +302,9 @@ describe("headlessServeOutput", () => {
       const { text, issued, issuedCredentials } = yield* output(false);
       expect(issued).toBe(1);
       expectIssuedCredentialInOutput(text, "http://127.0.0.1:3773", issuedCredentials);
-      expect(text).toContain("For a new one, run `anduril pair` on this machine.");
+      expect(text).toContain(
+        "For a new one, run `anduril pair --first-owner` on this machine to set up Factory, or `anduril pair` to connect a device.",
+      );
     }),
   );
 
@@ -388,7 +390,7 @@ describe("headlessServeOutput", () => {
         [
           "Anduril server is ready.",
           "Connection string: http://127.0.0.1:3773",
-          "Run `anduril pair` on this machine to sign in or to connect a device.",
+          "Run `anduril pair` on this machine to connect a device, or `anduril pair --first-owner` to set up Factory.",
           "",
         ].join("\n"),
       );

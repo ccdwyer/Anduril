@@ -2,6 +2,7 @@ import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import {
   AuthAdministrativeClientScopes,
   type AuthEnvironmentScope,
+  AuthGrantScope,
   AuthStandardClientScopes,
   ExecutionEnvironmentDescriptor,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -33,12 +34,13 @@ import { Command, Flag, GlobalFlag } from "effect/cli";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import { factoryNeedsInitialOwner } from "../factory/roles/RolesMigrations.ts";
+import { readOwnerTable } from "../factory/roles/FirstOwner.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveBaseDir } from "../os-jank.ts";
 import {
+  type FirstOwnerSetup,
   type PersistedServerRuntimeState,
   isProcessAlive,
   readPersistedServerRuntimeState,
@@ -49,7 +51,6 @@ import {
   renderTerminalQrCode,
   resolveHeadlessConnectionString,
 } from "../startupAccess.ts";
-import { authScopesFlag } from "./authScopes.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { hostShellWord, resolveHostCliCommand } from "./invocation.ts";
 
@@ -172,6 +173,43 @@ export class ServePortOccupiedError extends Schema.TaggedError<ServePortOccupied
     return `HTTPS port ${String(this.servePort)} on the tailnet already serves something that is not an Anduril server. Pass --tailscale-serve-port to publish this one on another port.`;
   }
 }
+
+export class FirstOwnerFlagsError extends Schema.TaggedError<FirstOwnerFlagsError>()(
+  "FirstOwnerFlagsError",
+  { flag: Schema.Literals(["--scope", "--ttl"]) },
+) {
+  override get message(): string {
+    return `--first-owner cannot be combined with ${this.flag}. A first-owner link always has full access and lasts 5 minutes.`;
+  }
+}
+
+const FIRST_OWNER_REFUSALS = {
+  factory_off: "Factory is off on this server, so there is no owner to become.",
+  identity_provider:
+    "This server signs people in with an identity provider, so the first owner is named in ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT instead.",
+  initial_owner:
+    "This server already names its first owner in ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT, so a link cannot claim ownership.",
+  unknown:
+    "This server did not say whether it can take a first owner. Restart it with this version of Anduril, then run this command again.",
+  missing:
+    "Factory has not finished starting on this server. Wait a moment, then run this command again.",
+  owned: `Factory already has an owner. Ask them to invite you, or run \`${APP_CLI_NAME} pair\` to connect a device.`,
+} as const;
+
+export class FirstOwnerUnavailableError extends Schema.TaggedError<FirstOwnerUnavailableError>()(
+  "FirstOwnerUnavailableError",
+  {
+    reason: Schema.Literals(
+      Object.keys(FIRST_OWNER_REFUSALS) as Array<keyof typeof FIRST_OWNER_REFUSALS>,
+    ),
+  },
+) {
+  override get message(): string {
+    return FIRST_OWNER_REFUSALS[this.reason];
+  }
+}
+
+const FIRST_OWNER_LINK_TTL = Duration.minutes(5);
 
 const resolveDirectPairingBaseUrl = (
   state: PersistedServerRuntimeState,
@@ -483,33 +521,38 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
 
 const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
   readonly config: ServerConfig.ServerConfig["Service"];
+  readonly firstOwner: FirstOwnerSetup | undefined | false;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly ttl: Option.Option<Duration.Duration>;
   readonly label: Option.Option<string>;
 }) {
   return yield* Effect.gen(function* () {
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    // Running this command needs this machine's T3 home, the same local access the startup
-    // link proves, so until someone claims Factory it mints that link again, with the startup
-    // link's short life. Asking for specific scopes means a device, not an owner.
-    const defaultScopes =
-      input.scopes.length === AuthStandardClientScopes.length &&
-      AuthStandardClientScopes.every((scope) => input.scopes.includes(scope));
-    const firstOwner = defaultScopes && (yield* factoryNeedsInitialOwner());
+    if (input.firstOwner === false) {
+      const issued = yield* environmentAuth.createPairingLink({
+        scopes: input.scopes,
+        subject: "one-time-token",
+        ...(Option.isSome(input.ttl) ? { ttl: input.ttl.value } : {}),
+        label: Option.getOrElse(input.label, () => "t3 pair"),
+      });
+      // Only a hint: the claim itself checks the server again.
+      const offer =
+        (yield* readOwnerTable().pipe(Effect.orElseSucceed(() => "owned" as const))) === "empty";
+      return { ...issued, offerFirstOwner: offer };
+    }
+    // Running this command needs this machine's server home, the same local access the startup
+    // link proves, so it mints that link again: administrator scopes and the same short life.
+    if (input.firstOwner !== "eligible")
+      return yield* new FirstOwnerUnavailableError({ reason: input.firstOwner ?? "unknown" });
+    const owners = yield* readOwnerTable();
+    if (owners !== "empty") return yield* new FirstOwnerUnavailableError({ reason: owners });
     const issued = yield* environmentAuth.createPairingLink({
-      ...(firstOwner
-        ? {
-            scopes: AuthAdministrativeClientScopes,
-            subject: EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
-          }
-        : {
-            scopes: input.scopes,
-            subject: "one-time-token",
-            ...(Option.isSome(input.ttl) ? { ttl: input.ttl.value } : {}),
-          }),
-      label: Option.getOrElse(input.label, () => "t3 pair"),
+      scopes: AuthAdministrativeClientScopes,
+      subject: EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+      ttl: FIRST_OWNER_LINK_TTL,
+      label: Option.getOrElse(input.label, () => "first owner"),
     });
-    return { ...issued, firstOwner };
+    return { ...issued, offerFirstOwner: false };
   }).pipe(
     Effect.provide(
       EnvironmentAuth.layerRuntime.pipe(
@@ -546,9 +589,25 @@ const tailscaleServePortFlag = Flag.Int("tailscale-serve-port").pipe(
   Flag.withDefault(DEFAULT_TAILSCALE_SERVE_PORT),
 );
 
+// Kept raw so "no --scope" comes from the parser, never from comparing scope lists.
+const scopesFlag = Flag.Literals("scope", AuthGrantScope.literals).pipe(
+  Flag.withDescription(
+    `Authorization scope to grant. Repeat for multiple scopes; replaces the default set: ${AuthStandardClientScopes.join(", ")}.`,
+  ),
+  Flag.atLeast(0),
+);
+
+const firstOwnerFlag = Flag.Boolean("first-owner").pipe(
+  Flag.withDescription(
+    "Mint a 5-minute link that lets the browser that opens it become Factory's first owner. Works only while Factory has no owner.",
+  ),
+  Flag.withDefault(false),
+);
+
 export const pairCommand = Command.make("pair", {
   baseDir: baseDirFlag,
-  scopes: authScopesFlag(AuthStandardClientScopes),
+  firstOwner: firstOwnerFlag,
+  scopes: scopesFlag,
   ttl: ttlFlag,
   label: labelFlag,
   tailscale: tailscaleFlag,
@@ -561,6 +620,11 @@ export const pairCommand = Command.make("pair", {
     Effect.gen(function* () {
       const cliLogLevel = yield* GlobalFlag.LogLevel;
       const logLevel = Option.getOrElse(cliLogLevel, () => "Warn" as const);
+
+      if (flags.firstOwner && flags.scopes.length > 0)
+        return yield* new FirstOwnerFlagsError({ flag: "--scope" });
+      if (flags.firstOwner && Option.isSome(flags.ttl))
+        return yield* new FirstOwnerFlagsError({ flag: "--ttl" });
 
       const explicitBaseDir = Option.getOrUndefined(flags.baseDir);
       const target = yield* discoverPairTarget(explicitBaseDir);
@@ -619,7 +683,8 @@ export const pairCommand = Command.make("pair", {
       const config = yield* makePairServerConfig({ target, logLevel });
       const issued = yield* mintPairingLink({
         config,
-        scopes: flags.scopes,
+        firstOwner: flags.firstOwner && target.state.firstOwner,
+        scopes: flags.scopes.length > 0 ? [...new Set(flags.scopes)] : AuthStandardClientScopes,
         ttl: flags.ttl,
         label: flags.label,
       });
@@ -632,12 +697,17 @@ export const pairCommand = Command.make("pair", {
           pairingUrl,
           token: issued.credential,
           expiresAt: issued.expiresAt,
-          notes: issued.firstOwner
+          notes: flags.firstOwner
             ? [
-                "Factory has no owner yet. Open this link in your browser to become the first owner.",
+                "Open this link in your browser to become Factory's first owner. It works once, for 5 minutes.",
                 ...notes,
               ]
-            : notes,
+            : issued.offerFirstOwner && target.state.firstOwner === "eligible"
+              ? [
+                  `Factory has no owner yet. To become its first owner, run \`${APP_CLI_NAME} pair --first-owner\` instead.`,
+                  ...notes,
+                ]
+              : notes,
         }),
       );
     }),

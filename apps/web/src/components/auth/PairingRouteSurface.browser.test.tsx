@@ -64,9 +64,35 @@ it("tells someone with an expired link the one command that prints a new one", a
       onAuthenticated={() => undefined}
     />,
   );
-  await expect.element(screen.getByText("anduril pair", { exact: false })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Copy command" })).toBeVisible();
+  await expect
+    .element(screen.getByText("anduril pair --first-owner", { exact: false }))
+    .toBeVisible();
+  const commands = [...screen.container.querySelectorAll(".font-mono")].map((el) => el.textContent);
+  expect(commands).toEqual(["$anduril pair", "$anduril pair --first-owner"]);
   state.urlCredential = null;
+});
+
+it("shows the same commands when the link was already refused while signing in", async () => {
+  state.submit.mockReset();
+  await using screen = await render(
+    <PairingRouteSurface
+      auth={{
+        policy: "remote-reachable",
+        bootstrapMethods: ["one-time-token"],
+        sessionMethods: ["browser-session-cookie"],
+        sessionCookieName: "session",
+      }}
+      onAuthenticated={() => undefined}
+      initialErrorMessage="This link or token was not accepted."
+      initialCredentialRejected
+    />,
+  );
+  await expect
+    .element(screen.getByText("anduril pair --first-owner", { exact: false }))
+    .toBeVisible();
+  const commands = [...screen.container.querySelectorAll(".font-mono")].map((el) => el.textContent);
+  expect(commands).toEqual(["$anduril pair", "$anduril pair --first-owner"]);
+  expect(state.submit).not.toHaveBeenCalled();
 });
 
 it("sends a link's pairing token only after the user confirms the backend", async () => {

@@ -93,7 +93,7 @@ export class PrimaryEnvironmentPairingCredentialRejectedError extends Schema.Tag
   get i18nMessage(): MarkedText {
     return [
       msg(
-        "This link or token was not accepted. Links work once and expire after a few minutes, so it may have expired or been used already.",
+        "This link or token was not accepted. Each link works once and only until it expires, so it may have been used already or expired.",
       ),
     ];
   }
@@ -165,6 +165,7 @@ type ServerAuthGateState =
       status: "requires-auth";
       auth: AuthSessionState["auth"];
       errorMessage?: string;
+      credentialRejected?: true;
     };
 
 let bootstrapPromise: Promise<ServerAuthGateState> | null = null;
@@ -364,6 +365,9 @@ async function bootstrapServerAuth(urlCredential: string | null): Promise<Server
       status: "requires-auth",
       auth: currentSession.auth,
       errorMessage: thrownErrorMessage(error, m) ?? m(msg("Authentication failed.")),
+      ...(isPrimaryEnvironmentPairingCredentialRejectedError(error)
+        ? { credentialRejected: true as const }
+        : {}),
     };
   }
 }
