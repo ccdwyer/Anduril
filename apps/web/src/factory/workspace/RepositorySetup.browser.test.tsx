@@ -6,7 +6,8 @@ import {
   FactoryPluginError,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import { RegistryContext } from "@effect/atom-react";
+import { type Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -20,6 +21,7 @@ const state = vi.hoisted(() => ({
   init: vi.fn(),
   canInit: true,
   canSave: true,
+  canSaveAtom: undefined as Atom.Writable<boolean> | undefined,
   query: vi.fn(),
   refresh: vi.fn(),
 }));
@@ -27,10 +29,14 @@ vi.mock(import("./connectionRpc"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const yes = Atom.make(true);
   const no = Atom.make(false);
+  state.canSaveAtom = Atom.make(true);
+  const canSave = state.canSaveAtom;
   return {
     ...(await original()),
     createConnectionsQuery: () => state.query as never,
-    connectionQueries: { save: { permissionAtom: () => (state.canSave ? yes : no) } } as never,
+    connectionQueries: {
+      save: { permissionAtom: () => (state.canSave ? (canSave ?? yes) : no) },
+    } as never,
     saveConnection: state.save,
   };
 });
@@ -166,7 +172,7 @@ it("preserves an edited binding after the effective push target is refused", asy
   await using screen = await render(<RepositorySetup {...props} />);
   await userEvent.fill(screen.getByLabelText("Repository"), "other/app");
   await userEvent.fill(screen.getByLabelText("Base branch"), "release");
-  await userEvent.fill(screen.getByLabelText("Worktree directory"), "/dev/staging");
+  await userEvent.fill(screen.getByLabelText("Folder for build copies"), "/dev/staging");
   await userEvent.click(screen.getByRole("button", { name: "Use this repository" }));
   expect(state.save.mock.calls[0]?.[2]).toMatchObject({
     expectedUpdatedAtMs: 17,
@@ -219,13 +225,19 @@ it.each(["trunk", " release "])(
 
 it("explains a read-only connection before the owner can confirm settings", async () => {
   prepare();
-  state.canSave = false;
-  await using screen = await render(<RepositorySetup {...props} />);
+  // The real permission atom updates in place when the connection's scopes change.
+  const registry = AtomRegistry.make();
+  const allowed = state.canSaveAtom!;
+  registry.set(allowed, false);
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <RepositorySetup {...props} />
+    </RegistryContext>,
+  );
   const save = screen.getByRole("button", { name: "Use this repository" });
   await expect.element(save).toBeDisabled();
   expect(screen.container.textContent).toContain("Ask the administrator for permission to operate");
-  state.canSave = true;
-  await screen.rerender(<RepositorySetup {...props} />);
+  registry.set(allowed, true);
   await expect.element(save).toBeEnabled();
   expect(screen.container.textContent).not.toContain("read-only connection");
   expect(state.save).not.toHaveBeenCalled();
@@ -424,7 +436,7 @@ it("keeps choosing the repository without web verification", async () => {
     <RepositorySetup {...props} webBuildCommand="node build.mjs" />,
   );
   await userEvent.click(
-    screen.getByRole("button", { name: "Use this repository without web verification" }),
+    screen.getByRole("button", { name: "Use this repository without the browser check" }),
   );
   expect(state.save.mock.calls.map((call) => call[2].pluginName)).toEqual([
     FACTORY_REPOSITORY_PLUGIN,
@@ -451,6 +463,6 @@ it("says when the repository saved but web verification did not", async () => {
   await expect
     .element(screen.getByRole("alert"))
     .toHaveTextContent(
-      "Repository saved. Web verification is not enabled yet. Enable it under Web verification.",
+      "Repository saved. The browser check is not on yet. Turn it on under Browser check.",
     );
 });

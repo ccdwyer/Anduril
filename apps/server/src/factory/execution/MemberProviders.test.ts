@@ -437,7 +437,7 @@ describe("member provider routing", () => {
         { ...req, projectId: pin.projectId as never, model: "" },
         [provider("codex_a")] as never,
       ),
-      "No default model is set for Factory builds, so no turn was sent. Ask the server administrator to set ANDURIL_FACTORY_DEFAULT_MODEL to a model the codex provider offers, then start again.",
+      "No default model is chosen for Factory builds, so no turn was sent. A project owner can choose one under Board → Project setup → Default model (a codex model), then start again. A server administrator can also set ANDURIL_FACTORY_DEFAULT_MODEL.",
     );
   });
 

@@ -1,0 +1,149 @@
+import { RegistryContext } from "@effect/atom-react";
+import {
+  FACTORY_BUILDER_MODEL_PLUGIN,
+  type EnvironmentId,
+  type FactoryRolesListProjectMembersResult,
+} from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import { useGT } from "gt-react";
+import { useContext, useId, useState } from "react";
+import { Button } from "../../components/ui/button";
+import { saveConnection } from "./connectionRpc";
+
+type Setup = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;
+type Choice = NonNullable<Setup["modelChoices"]>[number];
+
+const PROVIDER_NAMES: Record<Choice["providerFamily"], string> = {
+  claude: "Claude",
+  codex: "Codex",
+  grok: "Grok",
+  gemini: "Gemini",
+};
+
+const keyOf = (choice: Pick<Choice, "providerFamily" | "model">) =>
+  `${choice.providerFamily}:${choice.model}`;
+
+/** The project's default builder model, picked from the models its connected providers offer. */
+export function DefaultModelSetup({
+  environmentId,
+  setup,
+  owner,
+  refresh,
+}: {
+  environmentId: EnvironmentId;
+  setup: Setup;
+  owner: boolean;
+  refresh: () => void;
+}) {
+  const gt = useGT();
+  const registry = useContext(RegistryContext);
+  const current = setup.defaultModel;
+  const choices = setup.modelChoices ?? [];
+  const [picked, setPicked] = useState<string | null>(null);
+  const [status, setStatus] = useState<"idle" | "saving" | "failed">("idle");
+  const selectId = useId();
+  const currentChoice = current && choices.find((choice) => keyOf(choice) === keyOf(current));
+  const currentName = current && (currentChoice?.label ?? current.model);
+  const pricing = setup.defaultPricing;
+  const selected = picked ?? (current && currentChoice?.priced ? keyOf(current) : "");
+  const target = choices.find((choice) => keyOf(choice) === selected && choice.priced);
+  const changed = !!target && (!current || keyOf(target) !== keyOf(current));
+
+  const save = async () => {
+    if (!target || status === "saving") return;
+    setStatus("saving");
+    let saved = false;
+    try {
+      const result = await saveConnection(registry, environmentId, {
+        projectId: setup.projectId,
+        pluginName: FACTORY_BUILDER_MODEL_PLUGIN,
+        enabled: true,
+        expectedUpdatedAtMs: current?.source === "project" ? (current.updatedAtMs ?? null) : null,
+        secretBindings: {},
+        config: { providerFamily: target.providerFamily, model: target.model },
+      });
+      const binding = AsyncResult.isSuccess(result) && result.value.binding;
+      saved =
+        !!binding &&
+        binding.projectId === setup.projectId &&
+        binding.pluginName === FACTORY_BUILDER_MODEL_PLUGIN &&
+        binding.enabled;
+    } catch {
+      // Reported below; the refresh shows whatever was saved.
+    }
+    setStatus(saved ? "idle" : "failed");
+    if (saved) setPicked(null);
+    refresh();
+  };
+
+  const families = [...new Set(choices.map((choice) => choice.providerFamily))];
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      {!owner ? null : current ? (
+        <span>
+          {gt`Now: ${{ model: currentName ?? current.model }} (${{ provider: PROVIDER_NAMES[current.providerFamily] }})`}
+          {current.source === "server" && <> · {gt`set by the server`}</>}
+        </span>
+      ) : (
+        <span>{gt`No model chosen yet.`}</span>
+      )}
+      {pricing && (
+        <span className="text-muted-foreground">
+          {gt`Price per million tokens in USD, used to track build costs: input ${{ input: pricing.inputUsdPer1M }}, cached input ${{ cached: pricing.cachedInputUsdPer1M }}, output ${{ output: pricing.outputUsdPer1M }}.`}
+        </span>
+      )}
+      {owner && current && pricing === null && (
+        <span>
+          {gt`Factory doesn't know the price of ${{ model: current.model }} yet, so it can't keep track of build costs. Choose a model that has a price.`}
+        </span>
+      )}
+      {!owner ? (
+        !pricing && <span>{gt`Ask a project owner to choose a default model.`}</span>
+      ) : setup.modelChoices === undefined ? (
+        <span>{gt`Couldn't load the models. Refresh to try again.`}</span>
+      ) : choices.length === 0 ? (
+        <span>{gt`Connect an AI provider in Settings → Providers, then refresh to choose a model.`}</span>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor={selectId}>{gt`Model`}</label>
+          <select
+            id={selectId}
+            className="rounded-md border bg-background px-2 py-1"
+            value={selected}
+            disabled={status === "saving"}
+            onChange={(event) => {
+              setPicked(event.target.value);
+              setStatus("idle");
+            }}
+          >
+            <option value="" disabled>
+              {gt`Choose a model`}
+            </option>
+            {families.map((family) => (
+              <optgroup key={family} label={PROVIDER_NAMES[family]}>
+                {choices
+                  .filter((choice) => choice.providerFamily === family)
+                  .map((choice) => (
+                    <option key={keyOf(choice)} value={keyOf(choice)} disabled={!choice.priced}>
+                      {choice.priced ? choice.label : gt`${{ model: choice.label }} (no price yet)`}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </select>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!changed || status === "saving"}
+            onClick={save}
+          >
+            {status === "failed" ? gt`Try again` : gt`Use this model`}
+          </Button>
+          {status === "failed" && (
+            <span role="alert">{gt`Couldn't save the model. Someone may have just changed it. Check the choice above and try again.`}</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

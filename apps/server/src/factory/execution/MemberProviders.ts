@@ -86,7 +86,7 @@ export const executionDefaults = (provider: string | undefined, model: string | 
 };
 
 export const defaultModelUnsetMessage = (family: string) =>
-  `No default model is set for Factory builds, so no turn was sent. Ask the server administrator to set ${APP_ENV_PREFIX}FACTORY_DEFAULT_MODEL to a model the ${family} provider offers, then start again.`;
+  `No default model is chosen for Factory builds, so no turn was sent. A project owner can choose one under Board → Project setup → Default model (a ${family} model), then start again. A server administrator can also set ${APP_ENV_PREFIX}FACTORY_DEFAULT_MODEL.`;
 
 // Catalog selection and receipt readback must agree before spending a turn.
 export const matchesMeteredModel = (requested: string, reported: string) => {
@@ -101,7 +101,7 @@ export const supportsMeteredModel = (provider: ServerProvider, requested: string
   return matches.length === 1 && matchesMeteredModel(requested, matches[0]!.slug);
 };
 
-const supportsRequest = (provider: ServerProvider, request: ProviderRequest) =>
+const canBuild = (provider: ServerProvider, family: SupportedExecutionProvider) =>
   provider.enabled &&
   provider.installed &&
   isProviderAvailable(provider) &&
@@ -110,10 +110,40 @@ const supportsRequest = (provider: ServerProvider, request: ProviderRequest) =>
   provider.auth.status !== "unauthenticated" &&
   provider.supportedRuntimeModes?.includes("full-access") !== false &&
   BUILDER_DRIVERS.has(provider.driver) &&
-  PROVIDER_DRIVER_ALIASES[request.providerFamily].includes(provider.driver.toLowerCase()) &&
+  PROVIDER_DRIVER_ALIASES[family].includes(provider.driver.toLowerCase());
+
+const supportsRequest = (provider: ServerProvider, request: ProviderRequest) =>
+  canBuild(provider, request.providerFamily) &&
   provider.models.some(
     (model) => model.slug === request.model || model.aliases?.includes(request.model),
   );
+
+const FAMILIES = Object.keys(PROVIDER_DRIVER_ALIASES) as SupportedExecutionProvider[];
+
+/** Models a connected provider can build with, for the Board's default model choice. */
+export const builderModelChoices = (providers: readonly ServerProvider[]) => {
+  const seen = new Set<string>();
+  return providers.flatMap((provider) =>
+    provider.models.flatMap((model) => {
+      // OpenCode serves several families; its model names say which.
+      const family = FAMILIES.find(
+        (candidate) =>
+          canBuild(provider, candidate) &&
+          (provider.driver.toLowerCase() !== "opencode" || model.slug.startsWith(candidate)),
+      );
+      const key = family && JSON.stringify([family, model.slug]);
+      if (!family || !key || seen.has(key)) return [];
+      seen.add(key);
+      return [
+        {
+          providerFamily: family,
+          model: model.slug,
+          label: model.name,
+        },
+      ];
+    }),
+  );
+};
 
 export const matchLocalProvider = (
   pins: readonly Pin[] | undefined,

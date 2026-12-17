@@ -61,6 +61,7 @@ import { ANDROID_VERIFIER_MANIFEST } from "../plugins/verifiers/android/manifest
 import { IOS_VERIFIER_MANIFEST } from "../plugins/verifiers/ios/manifest.ts";
 import { WEB_VERIFIER_MANIFEST } from "../plugins/verifiers/web/manifest.ts";
 import { repositoryManifest } from "../intake/core/RepositorySetup.ts";
+import { builderModelManifest } from "../execution/BuilderModel.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
 import {
   makeLoopbackEasTransport,
@@ -515,6 +516,7 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
   const BUILTIN_VERIFIER_MANIFESTS: ReadonlyArray<PluginManifest> = [
     WEB_VERIFIER_MANIFEST,
     repositoryManifest,
+    builderModelManifest,
     IOS_VERIFIER_MANIFEST,
     ANDROID_VERIFIER_MANIFEST,
   ];

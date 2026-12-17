@@ -263,7 +263,7 @@ it("leads a first-time owner from an empty app to Factory through the selected p
   expect(actions).toBe(8);
   expect(bindings).toEqual([]);
   await expect
-    .element(page.getByRole("button", { name: "Use this repository without web verification" }))
+    .element(page.getByRole("button", { name: "Use this repository without the browser check" }))
     .toBeVisible();
   await click(
     page.getByRole("button", {

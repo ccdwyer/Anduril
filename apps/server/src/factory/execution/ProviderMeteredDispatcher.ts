@@ -40,6 +40,7 @@ import {
 } from "../intake/manual/ManualPmPushPlugin.ts";
 import { type StepHandler, StepFailed } from "../interpreter/ControlFlowExecutor.ts";
 import { checkDetachedBudget, detachedBudgetRefusal } from "../workflows/DetachedTaskBudget.ts";
+import { readSavedBuilderModel } from "./BuilderModel.ts";
 import { defaultModelUnsetMessage } from "./MemberProviders.ts";
 import { BUILDER_THREAD_DELETED } from "./FactoryThreadGuards.ts";
 import {
@@ -1531,11 +1532,25 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             });
         }
 
+        const saved = Option.isSome(ambientSql)
+          ? yield* readSavedBuilderModel(ambientSql.value, corr.projectId).pipe(
+              Effect.tapError((cause) =>
+                Effect.logWarning("Failed to read the project's default model", { cause }),
+              ),
+              Effect.mapError(
+                () =>
+                  new FactoryAuthoringError({
+                    reason: "store",
+                    message:
+                      "Could not read this project's default model, so no turn was started. Try again.",
+                  }),
+              ),
+            )
+          : null;
+        const defaultProviderFamily = saved?.providerFamily ?? hookOptions.defaultProviderFamily;
         const ext = (context.node.extensions ?? {}) as Record<string, unknown>;
         const rawProvider =
-          typeof ext.providerFamily === "string"
-            ? ext.providerFamily
-            : hookOptions.defaultProviderFamily;
+          typeof ext.providerFamily === "string" ? ext.providerFamily : defaultProviderFamily;
         if (rawProvider === null || !isSupportedProvider(rawProvider)) {
           return yield* new FactoryAuthoringError({
             reason: "invalid_input",
@@ -1543,13 +1558,13 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
           });
         }
         const modelOverride = typeof ext.model === "string" ? ext.model.trim() : "";
-        if (rawProvider !== hookOptions.defaultProviderFamily && !modelOverride) {
+        if (rawProvider !== defaultProviderFamily && !modelOverride) {
           return yield* new FactoryAuthoringError({
             reason: "invalid_input",
             message: `Step "${context.node.nodeId}" must specify a model for ${rawProvider}.`,
           });
         }
-        const model = modelOverride || hookOptions.defaultModel;
+        const model = modelOverride || (saved ? saved.model : hookOptions.defaultModel);
         if (!model) {
           return yield* new FactoryAuthoringError({
             reason: "invalid_input",

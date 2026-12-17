@@ -487,7 +487,7 @@ export function admissionGuidance(
         {approvalGuidance(operation, gt) ??
           (operation.run === "waiting_approval" && operation.reviewedAtMs == null
             ? gt`No decision is listed for you. Ask a project owner to check who can review this run.`
-            : gt`This build will resume automatically when web verification is available.`)}
+            : gt`This build will resume automatically when the browser check is available.`)}
       </>
     );
   }
@@ -782,9 +782,8 @@ function Connector({
       await onTriggerPollNow({ projectId: cursor.projectId, pluginName: cursor.pluginName });
     } catch {
       setUnconfirmedSince(lastPoll);
-    } finally {
-      setPolling(false);
     }
+    setPolling(false);
   };
   return (
     <div

@@ -625,7 +625,7 @@ it.each(starterPublicationCases)("publishes the PM default with one action (%s)"
     }
     const settings = status.getByRole("link", { name: "Enable a provider in Settings" });
     if (resumed) {
-      expect(status.element().textContent).toContain("Your default provider");
+      expect(status.element().textContent).toContain("Your AI provider account");
       expect(status.element().textContent).toContain(
         "Ask the server administrator to connect a provider",
       );
@@ -634,7 +634,7 @@ it.each(starterPublicationCases)("publishes the PM default with one action (%s)"
       );
       rpc.override = { workflowVersion: PositiveInt.make(1), defaultPricing: null };
       await screen.rerender(panels());
-      expect(status.element().textContent).toContain("choose a default model with a known price");
+      expect(status.element().textContent).toContain("choose a default model that has a price");
       expect(settings.query()).toBeNull();
       rpc.override = { workflowVersion: PositiveInt.make(1) };
       rpc.refresh.mockClear();
@@ -643,7 +643,7 @@ it.each(starterPublicationCases)("publishes the PM default with one action (%s)"
       await screen.rerender(panels());
     }
     expect(settings.query()).toBeNull();
-    expect(status.element().textContent).not.toContain("Your default provider");
+    expect(status.element().textContent).not.toContain("Your AI provider account");
     for (const workflowVersion of [null, "unavailable", PositiveInt.make(2)] as const) {
       rpc.override = { workflowVersion };
       await screen.rerender(panels());
@@ -658,7 +658,9 @@ it.each(starterPublicationCases)("publishes the PM default with one action (%s)"
     rpc.override = { workflowVersion: PositiveInt.make(1), webBuild: "disabled" };
     await screen.rerender(panels());
     const repair = status.getByRole("link", { name: "Open project setup" });
-    expect(status.element().textContent).toContain("A project owner must enable web verification");
+    expect(status.element().textContent).toContain(
+      "A project owner must turn on the browser check",
+    );
     expect(status.element().textContent).not.toContain("can queue approved work");
     expect(repair.element().getAttribute("href")).toMatch(/#factory-web-verifier$/);
     await userEvent.click(status.getByRole("button", { name: "Customize workflow" }));
@@ -674,11 +676,11 @@ it.each(starterPublicationCases)("publishes the PM default with one action (%s)"
     expect(repair.element().getAttribute("href")).toMatch(/#factory-repository$/);
     if (mode === "fresh") {
       for (const [setup, label, hash] of [
-        [{ execution: false }, "Live execution", "factory-execution"],
-        [{ proofStorage: "permissions" }, "Local proof storage", "factory-proof-storage"],
-        [{ webPreview: false }, "Web preview directory", "factory-web-preview"],
-        [{ previewHost: "invalid" }, "Preview host", "factory-preview-host"],
-        [{ localWorker: "restricted" }, "Local build capacity", "factory-capacity"],
+        [{ execution: false }, "Builds switched on", "factory-execution"],
+        [{ proofStorage: "permissions" }, "Storage for build results", "factory-proof-storage"],
+        [{ webPreview: false }, "Folder for app previews", "factory-web-preview"],
+        [{ previewHost: "invalid" }, "Preview web address", "factory-preview-host"],
+        [{ localWorker: "restricted" }, "Machine to run builds", "factory-capacity"],
       ] as const) {
         rpc.override = { workflowVersion: PositiveInt.make(1), ...setup };
         await screen.rerender(panels());
@@ -728,13 +730,13 @@ it("identifies who can unblock a starter before sending any mutations", async ()
     const prepare = card.getByRole("button", { name: "Publish recommended workflow" });
     expect(prepare.query()).toBeNull();
     expect(card.element().textContent).toContain(
-      "Ask the server administrator to enable web verification",
+      "Ask the server administrator to turn on the browser check",
     );
     for (const [webBuild, reason] of [
       ["invalid", "Repair the web preset"],
-      ["review", "Review the updated web verification settings"],
+      ["review", "Review the updated browser check settings"],
       ["unavailable", "Could not check the web preset"],
-      ["disabled", "enable web verification in project setup"],
+      ["disabled", "turn on the browser check in project setup"],
     ] as const) {
       rpc.override = { webBuild };
       await screen.rerender(panels());
@@ -772,7 +774,7 @@ it("identifies who can unblock a starter before sending any mutations", async ()
     }
     rpc.override = { webBuild: "missing" };
     await screen.rerender(panels());
-    expect(card.element().textContent).toContain("A project owner must enable web verification");
+    expect(card.element().textContent).toContain("A project owner must turn on the browser check");
     rpc.override = { projectId: ProjectId.make("different") };
     await screen.rerender(panels());
     expect(prepare.query()).toBeNull();

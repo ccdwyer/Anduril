@@ -24,10 +24,11 @@ import { DEFAULT_WORKFLOW_NAME } from "../intake/core/IntakeStorePort.ts";
 import type { WorkflowExecutionDelegate } from "../workflows/WorkflowStarterPort.ts";
 import { BlobStorageBackendPort } from "../ops/storage/BlobStorageBackendPort.ts";
 import { LOCAL_COORDINATOR_WORKER_ID } from "../execution/LocalCoordinatorWorker.ts";
+import { builderDefaults, readSavedBuilderModel } from "../execution/BuilderModel.ts";
 import {
   awaitsFirstCheck,
+  builderModelChoices,
   defaultModelProblem,
-  executionDefaults,
   matchLocalProvider,
   memberProviderPins,
   supportsMeteredModel,
@@ -291,7 +292,9 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
         )
       : undefined;
   const preview = (yield* setting("T3CODE_FACTORY_WEB_PREVIEW_DIR")).trim();
-  const { providerFamily, model } = executionDefaults(
+  const saved = yield* readSavedBuilderModel(sql, projectId).pipe(Effect.orElseSucceed(() => null));
+  const { providerFamily, model, source } = builderDefaults(
+    saved,
     yield* setting("T3CODE_FACTORY_DEFAULT_PROVIDER"),
     yield* setting("T3CODE_FACTORY_DEFAULT_MODEL"),
   );
@@ -329,6 +332,24 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
     projectId,
     localWorker: yield* readLocalWorker(projectId, sql, workers),
     defaultProvider: typeof provider === "string" ? provider : ("configured" as const),
+    ...(providerFamily && model
+      ? {
+          defaultModel: {
+            providerFamily,
+            model,
+            source,
+            ...(saved ? { updatedAtMs: saved.updatedAtMs } : {}),
+          },
+        }
+      : {}),
+    ...(providers
+      ? {
+          modelChoices: builderModelChoices(providers).map((choice) => ({
+            ...choice,
+            priced: lookupModelTariff(choice.providerFamily, choice.model) !== null,
+          })),
+        }
+      : {}),
     ...(modelProblem ? { defaultModelProblem: modelProblem } : {}),
     defaultPricing: tariff && {
       inputUsdPer1M: tariff.inputUsdPer1M,

@@ -1018,6 +1018,99 @@ it.effect(
 );
 
 it.effect(
+  "shows owners the models they can choose, and the project's choice wins over the server's",
+  () => {
+    const codex: ServerProvider = {
+      instanceId: ProviderInstanceId.make("codex_private"),
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "1970-01-01T00:00:00.000Z",
+      version: "1.0.0",
+      models: [
+        { slug: "gpt-5-codex", name: "Codex", isCustom: false, capabilities: null },
+        { slug: "unpriced-model", name: "Unpriced", isCustom: false, capabilities: null },
+      ],
+      slashCommands: [],
+      skills: [],
+    };
+    return Effect.gen(function* () {
+      yield* runRolesMigrations();
+      yield* runFactoryPluginMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* ProjectRoleStore.ProjectRoleStore;
+      const rpc = yield* RolesRpc.RolesRpc;
+      const projectId = ProjectId.make("alpha");
+      const member = (name: string, role: "owner" | "pm") =>
+        Effect.gen(function* () {
+          const actorId = SteeringAuthorId.make(name);
+          yield* store.registerPrincipal({ actorId, subject: name, displayName: name });
+          yield* store.setRole({ actorId, projectId, role });
+          return actorId;
+        });
+      const owner = yield* member("owner", "owner");
+      const pm = yield* member("pm", "pm");
+      const inspect = (actorId: SteeringAuthorId) =>
+        rpc
+          .listProjectMembers(
+            { projectId, readinessFor: actorId },
+            { subject: actorId, scopes: [AuthOrchestrationOperateScope] },
+          )
+          .pipe(
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromUnknown({
+                T3CODE_FACTORY_DEFAULT_PROVIDER: "codex",
+                T3CODE_FACTORY_DEFAULT_MODEL: "gpt-5-codex",
+              }),
+            ),
+            Effect.map((result) => result.readiness),
+          );
+
+      const server = yield* inspect(owner);
+      assert.deepStrictEqual(server?.defaultModel, {
+        providerFamily: "codex",
+        model: "gpt-5-codex",
+        source: "server",
+      });
+      assert.deepStrictEqual(server?.modelChoices, [
+        { providerFamily: "codex", model: "gpt-5-codex", label: "Codex", priced: true },
+        { providerFamily: "codex", model: "unpriced-model", label: "Unpriced", priced: false },
+      ]);
+      const forPm = yield* inspect(pm);
+      assert.isUndefined(forPm?.defaultModel);
+      assert.isUndefined(forPm?.modelChoices);
+      assert.isNotNull(forPm?.defaultPricing);
+
+      yield* sql`INSERT INTO factory_plugins VALUES ('factory.builder.model','1','harness','[]','[]','{}',1)`;
+      const choose = (enabled: number, requiresReview = 0) =>
+        sql`INSERT OR REPLACE INTO factory_plugin_project_bindings
+          (project_id,plugin_name,enabled,config_json,secret_bindings_json,updated_at_ms,requires_review)
+          VALUES ('alpha','factory.builder.model',${enabled},
+            ${JSON.stringify({ providerFamily: "codex", model: "unpriced-model" })},'{}',7,${requiresReview})`;
+      yield* choose(1);
+      const project = yield* inspect(owner);
+      assert.deepStrictEqual(project?.defaultModel, {
+        providerFamily: "codex",
+        model: "unpriced-model",
+        source: "project",
+        updatedAtMs: 7,
+      });
+      assert.isNull(project?.defaultPricing);
+      for (const [enabled, review] of [
+        [0, 0],
+        [1, 1],
+      ] as const) {
+        yield* choose(enabled, review);
+        assert.strictEqual((yield* inspect(owner))?.defaultModel?.source, "server");
+      }
+    }).pipe(Effect.provide(makeTestLayer(() => [codex])));
+  },
+);
+
+it.effect(
   "suggests only a fixed web build recipe for an unbound project without running scripts",
   () =>
     Effect.gen(function* () {

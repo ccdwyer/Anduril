@@ -6,7 +6,7 @@ These pages were written across the factory milestones. When a version pin or an
 
 ## Start here
 
-- [Set up a Factory team](team-setup.md) — first owner, invitations, repository binding, web verification, provider pins.
+- [Set up a Factory team](team-setup.md) — first owner, invitations, repository binding, browser check, provider pins.
 - [Set up Factory from a terminal](setup-from-terminal.md) — `anduril factory` commands for setting up a new machine from a terminal: repository, verifier presets, workflow.
 - [Factory visual workflows](visual-workflows.md) — Board, Designer, the recommended web workflow, and queueing a request.
 - [Operating the distributed Factory](distributed-architecture.md) — one coordinator, optional PostgreSQL, NATS, Redis, snapshots, OIDC, and cleanup.
