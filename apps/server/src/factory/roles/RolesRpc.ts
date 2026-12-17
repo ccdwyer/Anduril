@@ -189,7 +189,7 @@ const make = Effect.gen(function* () {
         .findSubmitter(input.projectId, members)
         .pipe(Effect.orElseSucceed(() => undefined));
       // The configured model stays on the host except for the owners who choose it.
-      const { defaultModel, modelChoices, ...shared } = readiness;
+      const { defaultModel, modelChoices, defaultModelProblem, ...shared } = readiness;
       const choosesModel = principal.rolesByProject[input.projectId]?.includes("owner");
       return {
         members,
@@ -205,6 +205,7 @@ const make = Effect.gen(function* () {
           ...shared,
           ...(choosesModel && defaultModel ? { defaultModel } : {}),
           ...(choosesModel && modelChoices ? { modelChoices } : {}),
+          ...(choosesModel && defaultModelProblem ? { defaultModelProblem } : {}),
           ...(mobileVerifierBindings.length ? { mobileVerifierBindings } : {}),
           proofStorage,
           actions: {

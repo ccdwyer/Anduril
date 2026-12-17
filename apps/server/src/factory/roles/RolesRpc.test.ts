@@ -1000,13 +1000,12 @@ it.effect(
       assert.isNull(redirected?.defaultPricing);
       const notOffered = yield* inspect(pins, "claude-sonnet-4-5");
       assert.strictEqual(notOffered?.defaultProvider, "unsupported");
-      assert.deepStrictEqual(notOffered?.defaultModelProblem, {
-        reason: "not_offered",
-        model: "claude-sonnet-4-5",
-      });
+      // Which model is configured stays with the project's owners.
+      assert.isUndefined(notOffered?.defaultModelProblem);
+      assert.notInclude(JSON.stringify(notOffered), "claude-sonnet-4-5");
       const unset = yield* inspect(pins, " ");
       assert.strictEqual(unset?.defaultProvider, "unsupported");
-      assert.deepStrictEqual(unset?.defaultModelProblem, { reason: "unset" });
+      assert.isUndefined(unset?.defaultModelProblem);
       assert.isUndefined(ready?.defaultModelProblem);
       providers = [{ ...first, enabled: false }, second];
       assert.strictEqual((yield* inspect(pins))?.defaultProvider, "unsupported");
