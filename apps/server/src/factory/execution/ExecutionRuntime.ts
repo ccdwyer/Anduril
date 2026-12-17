@@ -73,6 +73,7 @@ import * as GitHubPrDeliveryService from "./GitHubPrDeliveryService.ts";
 import { resolveServerProjectWorkspaceBinding } from "./ProjectWorkspaceBinding.ts";
 
 import * as ProviderMeteredDispatcher from "./ProviderMeteredDispatcher.ts";
+import { readBuildsOverride } from "./BuildsSwitch.ts";
 
 import * as WorkspaceCleanup from "./WorkspaceCleanup.ts";
 
@@ -572,9 +573,9 @@ export const layerWith = (
       if (shouldScan) {
         const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
         const bootTime = yield* Clock.currentTimeMillis;
-        const resumeRemote = (yield* readEnvFlag("T3CODE_FACTORY_EXECUTION_ENABLED"))
-          ? yield* makeRemoteResume(bootTime)
-          : Effect.void;
+        // Remote work already launched resumes unless the server switched builds off.
+        const resumeRemote =
+          (yield* readBuildsOverride) !== false ? yield* makeRemoteResume(bootTime) : Effect.void;
         const reconcile = dispatcher.reconcileDispatches().pipe(
           Effect.andThen(resumeRemote),
           Effect.catchCause(() =>

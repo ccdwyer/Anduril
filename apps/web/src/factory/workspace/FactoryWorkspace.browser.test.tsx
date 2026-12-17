@@ -120,6 +120,7 @@ const state = vi.hoisted(() => ({
   proofStorage: "permissions" as string,
   deliveryAccess: "role_required" as string,
   execution: false,
+  executionPinned: false,
   bound: false,
   managed: false,
   repositoryIssue: "",
@@ -185,6 +186,7 @@ function setup(role = "owner") {
   state.proofStorage = "permissions";
   state.deliveryAccess = "role_required";
   state.execution = false;
+  state.executionPinned = false;
   state.bound = false;
   state.managed = false;
   state.repositoryIssue = "";
@@ -363,6 +365,8 @@ vi.mock(import("../../state/query"), async (original) => ({
                         ...(state.defaultModel ? { defaultModel: state.defaultModel } : {}),
                         ...(state.modelChoices ? { modelChoices: state.modelChoices } : {}),
                         execution: state.execution,
+                        ...(state.executionPinned ? { executionPinned: true } : {}),
+                        ...(state.execution ? { executionUpdatedAtMs: 5 } : {}),
                         repository: state.bound,
                         repositoryManaged: state.managed,
                         repositoryIssue: state.repositoryIssue || undefined,
@@ -1385,6 +1389,48 @@ it("lets an owner pick a priced default model, and retry when the save fails", a
   await expect.element(failed).not.toBeInTheDocument();
 });
 
+it("lets an owner switch builds on and off at once, unless the server setting decides", async () => {
+  setup();
+  state.save.mockImplementation(async (_registry, _environment, input) => {
+    state.execution = input.enabled;
+    return AsyncResult.success({
+      binding: { projectId: "alpha", pluginName: "factory.builds", enabled: input.enabled },
+    });
+  });
+  await using screen = await render(setupBoard(), { router: "/#factory-execution" });
+  const row = () => screen.container.querySelector("#factory-execution")!;
+  await expect.element(screen.getByRole("switch")).toBeVisible();
+  expect(row().textContent).toContain(
+    "When builds are on, AI agents run and edit code in this project's working copies.",
+  );
+  expect(row().textContent).not.toContain("ANDURIL_FACTORY_EXECUTION_ENABLED");
+  await userEvent.click(screen.getByRole("switch"));
+  expect(state.save).toHaveBeenLastCalledWith(expect.anything(), "env", {
+    projectId: "alpha",
+    pluginName: "factory.builds",
+    enabled: true,
+    expectedUpdatedAtMs: null,
+    secretBindings: {},
+    config: {},
+  });
+  await expect.element(screen.getByRole("switch")).toBeChecked();
+  await userEvent.click(screen.getByRole("switch"));
+  expect(state.save).toHaveBeenLastCalledWith(
+    expect.anything(),
+    "env",
+    expect.objectContaining({ enabled: false, expectedUpdatedAtMs: 5 }),
+  );
+  await expect.element(screen.getByRole("switch")).not.toBeChecked();
+
+  state.executionPinned = true;
+  state.execution = true;
+  await act(state.change);
+  await expect.element(screen.getByRole("switch")).not.toBeInTheDocument();
+  expect(row().textContent).toContain(
+    "Switched on for every project by the server setting ANDURIL_FACTORY_EXECUTION_ENABLED",
+  );
+});
+
 it.each([false, true])(
   "only resets a structurally broken web preset (malformed %s)",
   async (malformed) => {
@@ -2138,7 +2184,7 @@ it("shows separate server setup fixes on the board and drops stale member checks
   await using screen = await render(board());
   expect(screen.container.textContent).toContain("Project setup");
   await userEvent.click(screen.getByText("Project setup"));
-  await expect.element(screen.getByText("ANDURIL_FACTORY_EXECUTION_ENABLED=1")).toBeVisible();
+  await expect.element(screen.getByText("Ask a project owner to switch builds on.")).toBeVisible();
   const panel = screen.getByText("Project setup").element().closest("details")!;
   expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth + 1);
   expect(screen.container.textContent).toContain("server administrator");
@@ -2185,7 +2231,7 @@ it("shows separate server setup fixes on the board and drops stale member checks
   state.proofStorage = "protected";
   state.deliveryAccess = "read_only";
   await userEvent.click(screen.getByRole("button", { name: "Refresh members" }));
-  expect(screen.container.textContent).not.toContain("ANDURIL_FACTORY_EXECUTION_ENABLED");
+  expect(screen.container.textContent).not.toContain("switch builds on");
   expect(screen.container.textContent).toContain("factory.intake.triage v4");
   expect(screen.container.textContent).not.toContain("configure factory.verifier.web");
   expect(screen.container.textContent).not.toContain("ANDURIL_FACTORY_MEMBER_PROVIDERS");
@@ -2436,7 +2482,8 @@ it("tells an owner how to publish the default workflow and names their next setu
   state.workflowVersion = 1;
   await act(state.change);
   expect(summary.textContent).toContain("12/13");
-  expect(summary.textContent).not.toContain("Next:");
+  // Builds are the owner's own switch now, so they come next.
+  expect(summary.textContent).toContain("Next: Builds switched on");
 });
 
 it("orders setup so Next never offers a step before the step it depends on", async () => {
@@ -2519,6 +2566,7 @@ it("leads a PM with starting a request once setup is finished, and says who fini
   expect(summary()?.textContent?.startsWith("Ready to start a request")).toBe(true);
   expect(summary()?.textContent).toContain("13/13");
   state.execution = false;
+  state.executionPinned = true;
   state.workflowVersion = null;
   await act(state.change);
   expect(summary()?.textContent).not.toContain("Ready to start a request");

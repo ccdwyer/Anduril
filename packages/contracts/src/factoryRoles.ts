@@ -182,6 +182,8 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
         ]),
       ),
       execution: Schema.Boolean,
+      executionPinned: Schema.optionalKey(Schema.Boolean),
+      executionUpdatedAtMs: Schema.optionalKey(NonNegativeInt),
       repository: Schema.Boolean,
       repositoryManaged: Schema.optionalKey(Schema.Boolean),
       repositoryIssue: Schema.optionalKey(Schema.Literals(["branch", "origin"])),

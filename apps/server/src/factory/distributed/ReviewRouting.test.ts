@@ -130,3 +130,25 @@ it.effect(
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
+
+it.effect("reads the project's builds switch on each launch when the server does not decide", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE factory_plugin_project_bindings (project_id TEXT, plugin_name TEXT,
+      enabled INTEGER, requires_review INTEGER, updated_at_ms INTEGER)`;
+    const service = yield* AgentTurnTransportPort;
+    const reason = () =>
+      Effect.flip(service.preflight!(request)).pipe(Effect.map((failure) => failure.message));
+    assert.include(yield* reason(), "switched off for this project");
+    yield* sql`INSERT INTO factory_plugin_project_bindings
+      VALUES (${request.projectId}, 'factory.builds', 1, 0, 1)`;
+    // Past the switch, the route's own check answers instead.
+    assert.notInclude(yield* reason(), "switched off");
+    yield* sql`UPDATE factory_plugin_project_bindings SET enabled = 0`;
+    assert.include(yield* reason(), "switched off for this project");
+  }).pipe(
+    Effect.provide(makeLiveAgentTurnTransportLayer()),
+    config("invalid"),
+    Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
+  ),
+);

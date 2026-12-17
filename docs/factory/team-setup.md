@@ -27,6 +27,8 @@ Open **Board → Project setup**. The count includes the required checks for a v
 
 A project owner chooses the AI model new builds use under **Default model**, then selects **Use this model**. Factory can budget only models it has a price for, so the others show **(no price yet)** and can't be chosen. The project's choice wins over any default set on the server.
 
+Builds start switched off. When a project owner turns on **Builds switched on**, AI agents run and edit code in this project's working copies, and checks run on them. The change takes effect at once and is recorded in the project's audit log. Turning it off starts no new AI turns or checks: a turn already running finishes, and its build then stops and says builds are off. If the server administrator set `ANDURIL_FACTORY_EXECUTION_ENABLED`, that setting decides for every project and the switch is not shown.
+
 Use **Designer** for the default workflow. If the workflow needs a web preset, turn on the browser check on the Board first. Ask the server administrator to resolve any disabled server settings.
 
 On one machine, local build capacity counts as ready before the first build: the local worker registers itself with free build slots when a build first needs it. You don’t need to add a worker. **Waiting for a build slot** means all slots are busy. Refresh after a build finishes. When you can submit and the required settings are in place, select **New request** at the end of the required checks. It opens a new request chat in one action without sending a provider message. If submission access is missing, **Someone can submit work** names the owner to ask and links to **Team → Role Policies**. To add a separate worker for remote checks, follow **Workers for remote checks** to Connections.

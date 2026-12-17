@@ -43,6 +43,7 @@ import { WebReviewLink, WebVerifierRepair, webPreset } from "./WebVerifierRepair
 import { WebVerifierSettings } from "./WebVerifierSettings";
 import { MobileVerifierSettings } from "./MobileVerifierSettings";
 import { connectionQueries, saveConnection } from "./connectionRpc";
+import { BuildsSetup } from "./BuildsSetup";
 import { DefaultModelSetup } from "./DefaultModelSetup";
 import { factoryLocation, isFactoryRoot } from "./factoryLocation";
 
@@ -850,19 +851,21 @@ function ProjectSetup({
     {
       id: "factory-execution",
       label: gt`Builds switched on`,
-      why: gt`The server's safety switch for spending. While it is off, Factory starts no AI turns and runs no checks.`,
+      why: gt`When builds are on, AI agents run and edit code in this project's working copies. While they are off, Factory starts no AI turns and runs no checks.`,
       ready: setup.execution,
-      responsible: administrator,
-      detail: setup.execution ? (
-        configured
-      ) : (
-        <>
-          {serverAdmin
-            ? gt`To switch builds on, add this setting to the server, then restart it:`
-            : gt`Ask the server administrator to switch builds on with this setting:`}{" "}
-          <code>ANDURIL_FACTORY_EXECUTION_ENABLED=1</code>
-        </>
-      ),
+      responsible: setup.executionPinned ? administrator : undefined,
+      detail:
+        !owner && !setup.execution && !setup.executionPinned && assignOwner ? (
+          assignOwner
+        ) : (
+          <BuildsSetup
+            environmentId={environmentId}
+            setup={setup}
+            owner={owner}
+            serverAdmin={serverAdmin}
+            refresh={refresh}
+          />
+        ),
     },
     {
       id: "factory-proof-storage",

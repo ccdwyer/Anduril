@@ -7,9 +7,11 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import type * as Schema from "effect/Schema";
 import type { AppendAuditEventInput } from "../../ops/audit/AuditLogPort.ts";
 import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
@@ -21,6 +23,7 @@ import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import { formatProjectIntakeSecretEnvPrefix } from "../../intake/core/IntakePollerScheduler.ts";
 import { WEB_VERIFIER_MANIFEST } from "../verifiers/web/manifest.ts";
 import { builderModelManifest } from "../../execution/BuilderModel.ts";
+import { buildsEnabled, buildsManifest } from "../../execution/BuildsSwitch.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { runFactoryPluginMigrations } from "./PluginMigrations.ts";
 import * as PluginRegistry from "./PluginRegistry.ts";
@@ -586,3 +589,108 @@ it.effect("only a project owner chooses the default model, and only by saving a 
     );
   }).pipe(Effect.provide(layer));
 });
+
+it.effect(
+  "only a project owner switches builds, the change applies at once, and a server setting wins",
+  () => {
+    const roleStore = makeFakeProjectRoleStore();
+    const projectId = ProjectId.make("proj:builds");
+    const owner = SteeringAuthorId.make("owner:alice");
+    const operator = SteeringAuthorId.make("op:oscar");
+    const audited: Array<AppendAuditEventInput> = [];
+    const session = (subject: string) => ({
+      subject,
+      scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    });
+    const layer = PluginRpc.layer.pipe(
+      Layer.provideMerge(Layer.succeed(ProjectRolePort, roleStore.service)),
+      Layer.provideMerge(
+        Layer.mock(AuditLogPort, {
+          append: (event) =>
+            Effect.sync(() => void audited.push(event)).pipe(Effect.as({} as never)),
+        }),
+      ),
+      Layer.provideMerge(PluginRegistry.layer),
+      Layer.provideMerge(SteeringIdentity.layer),
+      Layer.provideMerge(Layer.effectDiscard(runFactoryPluginMigrations())),
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    );
+    const server = (settings: Record<string, string>) =>
+      Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(settings));
+    return Effect.gen(function* () {
+      roleStore.registerPrincipal({ subject: "user:alice", actorId: owner, displayName: "Alice" });
+      roleStore.registerPrincipal({
+        subject: "user:oscar",
+        actorId: operator,
+        displayName: "Oscar",
+      });
+      yield* roleStore.service.setRole({ projectId, actorId: owner, role: "owner" });
+      yield* roleStore.service.setRole({ projectId, actorId: operator, role: "operator" });
+      const host = yield* PluginHostPort;
+      const rpc = yield* PluginRpc.PluginRpc;
+      const sql = yield* SqlClient.SqlClient;
+      const pluginName = buildsManifest.name;
+      yield* host.registerPlugin(buildsManifest);
+      const flip = (
+        subject: string,
+        enabled: boolean,
+        {
+          expected = null as number | null | "omit",
+          config = {} as Record<string, Schema.Json>,
+        } = {},
+      ) =>
+        rpc.bindPluginProject(
+          {
+            projectId,
+            pluginName,
+            enabled,
+            ...(expected === "omit" ? {} : { expectedUpdatedAtMs: expected }),
+            config,
+          },
+          session(subject),
+        );
+      const on = () => buildsEnabled(sql, projectId);
+
+      for (const refused of [
+        flip("user:oscar", true),
+        flip("user:alice", true, { expected: "omit" }),
+      ])
+        assert.strictEqual((yield* Effect.flip(refused)).reason, "not_permitted");
+      assert.strictEqual(
+        (yield* Effect.flip(flip("user:alice", true, { config: { anything: true } }))).reason,
+        "invalid_config",
+      );
+      assert.isFalse(yield* on());
+
+      const saved = yield* flip("user:alice", true);
+      assert.isTrue(saved.binding.enabled);
+      assert.isTrue(yield* on());
+      assert.isFalse(yield* buildsEnabled(sql, "proj:other"));
+      assert.include(audited.at(-1)?.summary, "turned on");
+
+      // A stale page can't undo someone else's change.
+      assert.strictEqual((yield* Effect.flip(flip("user:alice", false))).reason, "invalid_config");
+      yield* flip("user:alice", false, { expected: saved.binding.updatedAtMs });
+      assert.isFalse(yield* on());
+      const off = yield* Effect.flip(
+        rpc.setPluginEnabled({ projectId, pluginName, enabled: true }, session("user:alice")),
+      );
+      assert.strictEqual(off.reason, "invalid_config");
+      assert.isFalse(yield* on());
+
+      // The server setting decides for every project, and the switch can't be saved under it.
+      assert.isTrue(yield* on().pipe(server({ T3CODE_FACTORY_EXECUTION_ENABLED: "1" })));
+      assert.isFalse(yield* buildsEnabled(undefined, projectId).pipe(server({})));
+      const current = (yield* host.getBinding(projectId, pluginName)).pipe(Option.getOrThrow);
+      yield* flip("user:alice", true, { expected: current.updatedAtMs });
+      assert.isFalse(yield* on().pipe(server({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" })));
+      const pinned = yield* Effect.flip(
+        flip("user:alice", false, {
+          expected: (yield* host.getBinding(projectId, pluginName)).pipe(Option.getOrThrow)
+            .updatedAtMs,
+        }).pipe(server({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" })),
+      );
+      assert.strictEqual(pinned.reason, "not_permitted");
+    }).pipe(Effect.provide(layer), server({}));
+  },
+);

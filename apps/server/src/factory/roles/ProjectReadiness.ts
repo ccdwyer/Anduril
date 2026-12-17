@@ -25,6 +25,7 @@ import type { WorkflowExecutionDelegate } from "../workflows/WorkflowStarterPort
 import { BlobStorageBackendPort } from "../ops/storage/BlobStorageBackendPort.ts";
 import { LOCAL_COORDINATOR_WORKER_ID } from "../execution/LocalCoordinatorWorker.ts";
 import { builderDefaults, readSavedBuilderModel } from "../execution/BuilderModel.ts";
+import { readBuildsOverride, readBuildsSwitch } from "../execution/BuildsSwitch.ts";
 import {
   awaitsFirstCheck,
   builderModelChoices,
@@ -260,6 +261,20 @@ export const writableDirectory = Effect.fn("ProjectReadiness.writableDirectory")
   Effect.orElseSucceed(() => false),
 );
 
+// The server setting pins builds for every project; otherwise the owner's switch decides.
+const executionReadiness = Effect.fn("ProjectReadiness.execution")(function* (
+  projectId: ProjectId,
+  sql: SqlClient.SqlClient,
+) {
+  const pinned = yield* readBuildsOverride;
+  const saved = yield* readBuildsSwitch(sql, projectId).pipe(Effect.orElseSucceed(() => null));
+  return {
+    execution: pinned ?? saved?.enabled === true,
+    ...(pinned !== null ? { executionPinned: true } : {}),
+    ...(saved ? { executionUpdatedAtMs: saved.updatedAtMs } : {}),
+  };
+});
+
 // Report only the switches and bindings the runtime can resolve without launching
 // a worker. Paths, provider identities and configuration values stay on the host.
 export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(function* (
@@ -359,7 +374,7 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
     workflowVersion: yield* readDefaultWorkflowVersion(projectId, delegate),
     ...web,
     ...(webBuildCommand ? { webBuildCommand } : {}),
-    execution: (yield* setting("T3CODE_FACTORY_EXECUTION_ENABLED")) === "1",
+    ...(yield* executionReadiness(projectId, sql)),
     ...((yield* readAdminProjectRepository(projectId)) ? { repositoryManaged: true } : {}),
     repository:
       !binding?.requiresConfirmation &&

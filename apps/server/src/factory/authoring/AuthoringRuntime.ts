@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
+import { buildsEnabled, buildsOffMessage, readBuildsOverride } from "../execution/BuildsSwitch.ts";
 import * as AuthoringAccessGuard from "./acl/AuthoringAccessGuard.ts";
 import * as AuthoringRpc from "./acl/AuthoringRpc.ts";
 import * as DraftStore from "./drafts/DraftStore.ts";
@@ -300,8 +301,7 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
           Effect.map(Option.getOrUndefined),
           Effect.orElseSucceed(() => undefined),
         );
-      const executionEnabled = (yield* readEnvString("T3CODE_FACTORY_EXECUTION_ENABLED")) === "1";
-      if (!executionEnabled) {
+      if ((yield* readBuildsOverride) === false) {
         return {
           stepHandler: failClosedStepHandler,
           trustedActionHandler: failClosedTrustedActionHandler,
@@ -379,7 +379,25 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
           })
         : failClosedTrustedActionHandler;
 
-      return {
+      // Each step reads its project's switch, so an owner's change applies without a restart.
+      const switched =
+        <C extends { readonly definition: { readonly projectId: string } }, A>(
+          handler: (context: C) => Effect.Effect<A, FactoryAuthoringError>,
+        ) =>
+        (context: C) =>
+          buildsEnabled(Option.getOrUndefined(sql), context.definition.projectId).pipe(
+            Effect.flatMap((on) =>
+              on
+                ? handler(context)
+                : Effect.fail(
+                    new FactoryAuthoringError({
+                      reason: "unimplemented",
+                      message: buildsOffMessage(false),
+                    }),
+                  ),
+            ),
+          );
+      const hooks = {
         stepHandler: Option.isSome(dispatcherOpt)
           ? dispatcherOpt.value.makeInterpreterStepHook({
               templateResolver,
@@ -406,6 +424,10 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
               resolveLeasedWorkspace,
             )
           : failClosedTrustedActionHandler,
+      };
+      return {
+        stepHandler: switched(hooks.stepHandler),
+        trustedActionHandler: switched(hooks.trustedActionHandler),
       };
     }),
   );
