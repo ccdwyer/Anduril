@@ -229,7 +229,7 @@ export function ChatIntake(props: ChatIntakeProps) {
       {...factoryLocation(environmentId, projectId, "board")}
       hash={verifier ? "factory-web-verifier" : "factory-repository"}
     >
-      {verifier ? gt`Web verification` : gt`Repository and base branch`}
+      {verifier ? gt`Browser check` : gt`Repository and base branch`}
     </Link>
   );
   const controls = queue.data?.controls;
@@ -376,7 +376,7 @@ export function ChatIntake(props: ChatIntakeProps) {
         return (
           <>
             {verifier === "server"
-              ? gt`Web verification is disabled. Ask the server administrator to enable the web verifier and restart the server, then retry.`
+              ? gt`The browser check is turned off on this server. Ask the server administrator to turn it on and restart the server, then retry.`
               : verifier
                 ? verifierFix(verifier, gt)
                 : gt`Ask a project owner to check the repository before queuing.`}{" "}

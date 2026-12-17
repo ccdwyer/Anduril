@@ -28,6 +28,7 @@ import {
   ExecutionLedgerStore,
   type ExecutionProviderFamily,
 } from "../execution/ExecutionLedgerStore.ts";
+import { readSavedBuilderModel } from "../execution/BuilderModel.ts";
 import { executionDefaults } from "../execution/MemberProviders.ts";
 import {
   ProviderMeteredDispatcher,
@@ -658,7 +659,12 @@ const make = Effect.fn("IdeationRoundRunner.make")(function* (options: IdeationR
     prompt: string,
     correlationId: string,
   ) {
-    if (options.providerFamily === null) {
+    const read = yield* readSavedBuilderModel(sql, session.projectId).pipe(Effect.result);
+    const unreadable = read._tag === "Failure";
+    const saved = unreadable ? null : read.success;
+    const providerFamily = unreadable ? null : (saved?.providerFamily ?? options.providerFamily);
+    const model = saved?.model ?? options.model;
+    if (providerFamily === null) {
       yield* finish(session.sessionId, input.roundKey, {
         status: "failed",
         dispatchId: null,
@@ -666,12 +672,18 @@ const make = Effect.fn("IdeationRoundRunner.make")(function* (options: IdeationR
         versionNumber: null,
         turnsUsed: 0,
         costUsd: 0,
-        errors: ["No supported provider is configured."],
+        errors: [
+          unreadable
+            ? "Could not read this project's default model."
+            : "No supported provider is configured.",
+        ],
       });
       return yield* new FactoryIdeationRoundError({
         reason: "spend_refused",
         dispatchReason: "unsupported_provider",
-        message: "Factory has no supported provider configured for refinement rounds.",
+        message: unreadable
+          ? "Could not read this project's default model, so no round was started. Try again."
+          : "Factory has no supported provider configured for refinement rounds.",
       });
     }
 
@@ -686,8 +698,8 @@ const make = Effect.fn("IdeationRoundRunner.make")(function* (options: IdeationR
         nodeId: node.nodeId,
         stepId,
         attemptId,
-        providerFamily: options.providerFamily,
-        model: options.model,
+        providerFamily,
+        model,
         prompt,
         role: node.kind === "step" ? (node.role ?? null) : null,
         outputSchema: step.schema,

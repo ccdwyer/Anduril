@@ -125,9 +125,8 @@ export function WebVerifierRepair({ environmentId, setup, refresh }: Props) {
       );
     } catch {
       setStatus("failed");
-    } finally {
-      reload();
     }
+    reload();
   };
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -189,7 +188,7 @@ export function WebVerifierRepair({ environmentId, setup, refresh }: Props) {
               ? gt`Approve and enable`
               : issue
                 ? gt`Save and enable`
-                : gt`Enable web verification`}
+                : gt`Turn on the browser check`}
           </Button>
           {issue && (
             <Button

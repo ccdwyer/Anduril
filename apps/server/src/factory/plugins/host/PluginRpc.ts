@@ -2,6 +2,8 @@
 import * as NodeCrypto from "node:crypto";
 import {
   AuthOrchestrationReadScope,
+  FACTORY_BUILDER_MODEL_PLUGIN,
+  FactoryBuilderModelConfig,
   FACTORY_NOTIFICATIONS_PLUGIN,
   FACTORY_REPOSITORY_PLUGIN,
   FactoryPluginError,
@@ -22,7 +24,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Schema from "effect/Schema";
+import * as Schema from "effect/Schema";
 
 import type { B2RpcSession } from "../../verification/VerificationGateways.ts";
 import { PluginHostPort, type PluginHostError } from "./PluginHostPort.ts";
@@ -177,6 +179,8 @@ const mapPluginError = (error: PluginHostError): FactoryPluginError =>
     reason: error.reason,
     message: error.message,
   });
+
+const isBuilderModelConfig = Schema.is(FactoryBuilderModelConfig);
 
 const make = Effect.gen(function* () {
   const host = yield* PluginHostPort;
@@ -444,7 +448,14 @@ const make = Effect.gen(function* () {
             }
           : {}),
         plugins: [...plugins],
-        bindings: bindings.filter((item) => item.pluginName !== FACTORY_REPOSITORY_PLUGIN),
+        bindings: bindings.filter(
+          (item) =>
+            item.pluginName !== FACTORY_REPOSITORY_PLUGIN &&
+            // Which model and provider account a project pays for is the owner's business.
+            (item.pluginName !== FACTORY_BUILDER_MODEL_PLUGIN ||
+              principal === null ||
+              principal.rolesByProject[item.projectId]?.includes("owner") === true),
+        ),
       };
     },
   );
@@ -519,6 +530,19 @@ const make = Effect.gen(function* () {
       yield* checkRepositoryScope(sqlOpt.value, input.projectId, input.config);
       yield* validateRepository(input.config);
     }
+    if (
+      input.pluginName === FACTORY_BUILDER_MODEL_PLUGIN &&
+      (!auth.projectOwner || input.expectedUpdatedAtMs === undefined || input.enabled === false)
+    )
+      return yield* new FactoryPluginError({
+        reason: "not_permitted",
+        message: "A project owner chooses the default model. Refresh project setup and try again.",
+      });
+    if (input.pluginName === FACTORY_BUILDER_MODEL_PLUGIN && !isBuilderModelConfig(input.config))
+      return yield* new FactoryPluginError({
+        reason: "invalid_config",
+        message: "Choose one of the models offered in project setup.",
+      });
     const sanitizedConfig: Record<string, Schema.Json> = { ...input.config };
     delete sanitizedConfig[GLOBAL_SECRET_REF_APPROVED_CONFIG_KEY];
 
@@ -611,7 +635,11 @@ const make = Effect.gen(function* () {
           ...(input.secretBindings === undefined ? {} : { secretBindings: input.secretBindings }),
         })
         .pipe(Effect.mapError(mapPluginError));
-      if (isVerifier || input.pluginName === FACTORY_REPOSITORY_PLUGIN)
+      if (
+        isVerifier ||
+        input.pluginName === FACTORY_REPOSITORY_PLUGIN ||
+        input.pluginName === FACTORY_BUILDER_MODEL_PLUGIN
+      )
         yield* auditVerifierChange(auth.actorId, current, binding);
       if (isNotification && Option.isSome(sqlOpt))
         yield* recordPolicy(sqlOpt.value, binding, auth.actorId).pipe(
@@ -655,6 +683,11 @@ const make = Effect.gen(function* () {
       return yield* new FactoryPluginError({
         reason: "invalid_config",
         message: "Confirm the complete repository configuration.",
+      });
+    if (input.pluginName === FACTORY_BUILDER_MODEL_PLUGIN)
+      return yield* new FactoryPluginError({
+        reason: "invalid_config",
+        message: "Choose a default model instead.",
       });
     if (input.pluginName === FACTORY_NOTIFICATIONS_PLUGIN)
       return yield* new FactoryPluginError({

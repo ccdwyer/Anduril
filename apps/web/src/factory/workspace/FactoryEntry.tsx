@@ -42,6 +42,7 @@ import { WebReviewLink, WebVerifierRepair, webPreset } from "./WebVerifierRepair
 import { WebVerifierSettings } from "./WebVerifierSettings";
 import { MobileVerifierSettings } from "./MobileVerifierSettings";
 import { connectionQueries, saveConnection } from "./connectionRpc";
+import { DefaultModelSetup } from "./DefaultModelSetup";
 import { factoryLocation, isFactoryRoot } from "./factoryLocation";
 
 const isRolesError = Schema.is(FactoryRolesError);
@@ -121,10 +122,9 @@ function BecomeOwner({ environmentId, setup, refresh, title }: SetupProps & { ti
       );
     } catch {
       setStatus("failed");
-    } finally {
-      identity.refresh();
-      refresh();
     }
+    identity.refresh();
+    refresh();
   };
   return (
     <div className="flex w-full flex-wrap items-center gap-2 border-b py-2">
@@ -227,7 +227,13 @@ export function ProjectOwnerCheck({
     (access !== "allowed" || permissions || unavailable);
   if (!roster.error && !missingOwner && !showSetup && !warn) return null;
   return (
-    <div className="flex max-h-[40vh] max-w-full shrink-0 flex-wrap items-start gap-2 overflow-auto border-b px-3 py-1.5 text-xs has-[>details]:block has-[>details]:space-y-2">
+    <div
+      className={
+        showSetup
+          ? "mb-3 border-b pb-2 text-xs max-sm:-mx-1.5 [&>*+*]:mt-2"
+          : "flex max-h-[40vh] max-w-full shrink-0 flex-wrap items-start gap-2 overflow-auto border-b px-3 py-1.5 text-xs has-[>details]:block has-[>details]:space-y-2"
+      }
+    >
       {offer && (
         <BecomeOwner
           key={JSON.stringify(["claim", environmentId, projectId, readinessFor])}
@@ -354,7 +360,7 @@ function WebVerifierSetup({
         {(reason === "all" || reason === "both") && gt`Set ANDURIL_FACTORY_VERIFIERS_ENABLED=1.`}{" "}
         {serverAdmin
           ? gt`Then restart the server.`
-          : gt`Ask the server administrator to enable web verification and restart the server.`}
+          : gt`Ask the server administrator to turn on the browser check and restart the server.`}
       </>
     );
   }
@@ -382,7 +388,7 @@ function WebVerifierSetup({
         />
       ) : (
         <>
-          {gt`Configured`} {gt`Only a project owner can change web verification settings.`}
+          {gt`Configured`} {gt`Only a project owner can change the browser check settings.`}
         </>
       );
     const status = {
@@ -431,9 +437,8 @@ function WebVerifierSetup({
       );
     } catch {
       setStatus("failed");
-    } finally {
-      refresh();
     }
+    refresh();
   };
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -444,7 +449,7 @@ function WebVerifierSetup({
         variant="outline"
         disabled={busy}
         onClick={enable}
-      >{gt`Enable web verification`}</Button>
+      >{gt`Turn on the browser check`}</Button>
       {status === "saved" && <span role="status">{gt`Refreshing…`}</span>}
       {status === "failed" && (
         <span role="alert">{gt`Save unconfirmed. Refresh and check the connection before retrying.`}</span>
@@ -504,11 +509,12 @@ function ProjectSetup({
       "factory-web-preview",
       "factory-preview-host",
       "factory-capacity",
+      "factory-default-model",
       "factory-repository",
       "factory-submit-access",
     ].includes(hash);
     if (linked || pendingOwnership) panel.current.open = true;
-    if (pendingOwnership) panel.current.parentElement?.scrollTo({ top: 0 });
+    if (pendingOwnership) panel.current.scrollIntoView({ block: "nearest" });
     else if (linked) panel.current.querySelector("#" + hash)?.scrollIntoView({ block: "start" });
   }, [hash, pendingOwnership]);
   const permissions = [
@@ -610,6 +616,7 @@ function ProjectSetup({
     {
       id: "factory-repository",
       label: gt`Repository and base branch`,
+      why: gt`The code Factory changes, and the branch each change starts from.`,
       blocksQueue: true,
       ready: setup.repository,
       responsible: setup.repositoryManaged ? administrator : undefined,
@@ -644,7 +651,8 @@ function ProjectSetup({
       ),
     },
     {
-      label: gt`Worktree directory`,
+      label: gt`Folder for build copies`,
+      why: gt`Each build works on its own copy of the code in this folder, so your own checkout is never touched.`,
       blocksQueue: true,
       ready: setup.worktree,
       needs: setup.repository,
@@ -666,7 +674,8 @@ function ProjectSetup({
     },
     {
       id: "factory-web-verifier",
-      label: gt`Web verification`,
+      label: gt`Browser check`,
+      why: gt`Factory builds the app and opens it in a browser to check each change before you see it.`,
       blocksQueue: true,
       needs: !needsBuildRepository,
       ready: webReady,
@@ -697,6 +706,7 @@ function ProjectSetup({
     },
     {
       label: gt`Default workflow`,
+      why: gt`The steps every request follows, from plan to build to review.`,
       blocksQueue: true,
       ready: typeof setup.workflowVersion === "number",
       // The recommended workflow takes its web preset from the verifier.
@@ -738,7 +748,8 @@ function ProjectSetup({
     },
     {
       id: "factory-capacity",
-      label: gt`Local build capacity`,
+      label: gt`Machine to run builds`,
+      why: gt`A computer with a free slot that runs the builds.`,
       // On one machine the coordinator enrolls itself with free headless slots at the first build.
       ready: setup.localWorker === "available" || setup.localWorker === "on_demand",
       waiting: setup.localWorker === "busy" ? gt`Waiting for a build slot` : undefined,
@@ -759,32 +770,32 @@ function ProjectSetup({
       ),
     },
     {
-      label: gt`Your default provider`,
+      label: gt`Your AI provider account`,
+      why: gt`The AI account your builds run on and charge.`,
       ready: setup.defaultProvider === "configured",
       responsible: setup.defaultProvider === "checking" ? gt`Waiting` : administrator,
       detail: providerStatus[setup.defaultProvider ?? "unavailable"],
     },
     {
-      label: gt`Default model rates (USD per million tokens)`,
+      id: "factory-default-model",
+      label: gt`Default model`,
+      why: gt`The AI model that writes the code for each build.`,
       ready: !!pricing,
-      responsible: administrator,
-      detail: pricing ? (
-        <span>
-          {gt`Uncached input`} {pricing.inputUsdPer1M} · {gt`Cached input`}{" "}
-          {pricing.cachedInputUsdPer1M} · {gt`Output`} {pricing.outputUsdPer1M}
-        </span>
-      ) : pricing === null ? (
-        serverAdmin ? (
-          gt`Set ANDURIL_FACTORY_DEFAULT_MODEL to a model with a known price, then restart the server.`
+      detail:
+        !owner && !pricing && assignOwner ? (
+          assignOwner
         ) : (
-          gt`Ask the server administrator to choose a default model with a known price.`
-        )
-      ) : (
-        gt`Project setup unavailable. Refresh or check the server version.`
-      ),
+          <DefaultModelSetup
+            environmentId={environmentId}
+            setup={setup}
+            owner={owner}
+            refresh={refresh}
+          />
+        ),
     },
     {
       label: gt`Project owner`,
+      why: gt`The person who sets up this project and decides who can do what.`,
       blocksQueue: true,
       ready: !!projectOwner,
       responsible: roster.canBecomeOwner ? setup.actorId : operator,
@@ -793,6 +804,7 @@ function ProjectSetup({
     {
       id: "factory-submit-access",
       label: gt`Someone can submit work`,
+      why: gt`At least one person must be allowed to send requests to Factory.`,
       blocksQueue: true,
       ready: !!submitter,
       detail: (
@@ -836,21 +848,33 @@ function ProjectSetup({
     },
     {
       id: "factory-execution",
-      label: gt`Live execution`,
+      label: gt`Builds switched on`,
+      why: gt`The server's safety switch for spending. While it is off, Factory starts no AI turns and runs no checks.`,
       ready: setup.execution,
       responsible: administrator,
-      detail: setup.execution ? configured : <code>ANDURIL_FACTORY_EXECUTION_ENABLED=1</code>,
+      detail: setup.execution ? (
+        configured
+      ) : (
+        <>
+          {serverAdmin
+            ? gt`To switch builds on, add this setting to the server, then restart it:`
+            : gt`Ask the server administrator to switch builds on with this setting:`}{" "}
+          <code>ANDURIL_FACTORY_EXECUTION_ENABLED=1</code>
+        </>
+      ),
     },
     {
       id: "factory-proof-storage",
-      label: gt`Local proof storage`,
+      label: gt`Storage for build results`,
+      why: gt`Where Factory keeps the screenshots and logs that show each build worked.`,
       ready: setup.proofStorage === "protected",
       responsible: administrator,
       detail: storageStatus[setup.proofStorage ?? "unavailable"],
     },
     {
       id: "factory-web-preview",
-      label: gt`Web preview directory`,
+      label: gt`Folder for app previews`,
+      why: gt`Where Factory puts each build's app so you can try it.`,
       ready: setup.webPreview,
       responsible: administrator,
       detail: setup.webPreview ? (
@@ -866,7 +890,8 @@ function ProjectSetup({
     },
     {
       id: "factory-preview-host",
-      label: gt`Preview host`,
+      label: gt`Preview web address`,
+      why: gt`The address you open to try a build's app.`,
       ready: setup.previewHost === "local" || setup.previewHost === "external",
       responsible: administrator,
       detail: setup.previewHost
@@ -940,7 +965,7 @@ function ProjectSetup({
       </p>
       <h3 className="mt-2 font-medium">{gt`Required`}</h3>
       <dl className="divide-y">
-        {required.map(({ id, label, ready, detail, responsible, waiting }) => (
+        {required.map(({ id, label, why, ready, detail, responsible, waiting }) => (
           <div
             key={label}
             id={id}
@@ -960,6 +985,7 @@ function ProjectSetup({
               {label}
             </dt>
             <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="basis-full text-muted-foreground">{why}</span>
               {!ready && (
                 <strong className="text-muted-foreground">{responsible ?? ownerName}</strong>
               )}
@@ -1144,9 +1170,8 @@ function ClaimFirstOwner({
       );
     } catch {
       setStatus("failed");
-    } finally {
-      identity.refresh();
     }
+    identity.refresh();
   };
   return (
     <>

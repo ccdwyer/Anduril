@@ -207,6 +207,25 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
     { id: "lessons", label: gt`Lessons`, icon: GraduationCapIcon, show: ready && owner },
   ] as const;
   const back = factoryLocation(environmentId, projectId, "board", requestId);
+  // On the Board, setup scrolls with the page instead of sitting in its own fixed-height pane.
+  const ownerCheck = ready && current && section !== "team" && (
+    <ProjectOwnerCheck
+      environmentId={environmentId}
+      projectId={projectId}
+      projectTitle={current.title}
+      boardRoster={startRequestId ? boardRoster : undefined}
+      showSetup={section === "board"}
+      readinessFor={
+        section === "board" ||
+        (section === "designer" &&
+          access.data?.principal.globalOperator &&
+          !chatRoles?.includes("owner"))
+          ? actorId
+          : undefined
+      }
+      startRequestId={startRequestId}
+    />
+  );
   const workspace = (
     <SidebarInset {...workspaceAreaProps("workflows", 1)} className="h-dvh min-h-0 overflow-hidden">
       <div
@@ -343,24 +362,7 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
             </div>
           )}
         </nav>
-        {ready && section !== "team" && (
-          <ProjectOwnerCheck
-            environmentId={environmentId}
-            projectId={projectId}
-            projectTitle={current.title}
-            boardRoster={startRequestId ? boardRoster : undefined}
-            showSetup={section === "board"}
-            readinessFor={
-              section === "board" ||
-              (section === "designer" &&
-                access.data?.principal.globalOperator &&
-                !chatRoles?.includes("owner"))
-                ? actorId
-                : undefined
-            }
-            startRequestId={startRequestId}
-          />
-        )}
+        {section !== "board" && ownerCheck}
         {dirty && (
           <span
             role="status"
@@ -483,6 +485,7 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
               <LessonsPanel environmentId={environmentId} projectId={projectId} />
             ) : section === "board" ? (
               <>
+                {ownerCheck}
                 {actorId && (
                   <NeedsYouInbox
                     environmentId={environmentId}

@@ -126,6 +126,8 @@ const state = vi.hoisted(() => ({
   prs: false,
   failure: null as FactoryRolesError | null,
   rosterFailure: null as FactoryRolesError | null,
+  defaultModel: undefined as object | undefined,
+  modelChoices: undefined as object[] | undefined,
 }));
 const savedPreset = {
   schemaVersion: 1,
@@ -189,6 +191,8 @@ function setup(role = "owner") {
   state.prs = false;
   state.failure = null;
   state.rosterFailure = null;
+  state.defaultModel = undefined;
+  state.modelChoices = undefined;
 }
 vi.mock(import("./connectionRpc"), async (original) => {
   const rpc = await original();
@@ -356,6 +360,8 @@ vi.mock(import("../../state/query"), async (original) => ({
                             ? { inputUsdPer1M: 1.5, outputUsdPer1M: 6, cachedInputUsdPer1M: 0.375 }
                             : null,
                         projectId: "alpha",
+                        ...(state.defaultModel ? { defaultModel: state.defaultModel } : {}),
+                        ...(state.modelChoices ? { modelChoices: state.modelChoices } : {}),
                         execution: state.execution,
                         repository: state.bound,
                         repositoryManaged: state.managed,
@@ -902,7 +908,7 @@ it("keeps the first-owner action in view before scrolling to a linked verifier",
     state.offer = false;
     state.ownerProject = "alpha";
     await screen.rerender(setupBoard());
-    inView("Enable web verification");
+    inView("Turn on the browser check");
   } finally {
     await page.viewport(innerWidth, innerHeight);
   }
@@ -952,7 +958,7 @@ it("confirms first ownership on the Board in one action and keeps setup open", a
   expect(button.query()).not.toBeNull();
   const request = screen.getByRole("button", { name: "New request" });
   expect(request.query()).toBeNull();
-  const enable = screen.getByRole("button", { name: "Enable web verification" });
+  const enable = screen.getByRole("button", { name: "Turn on the browser check" });
   expect(screen.container.textContent).not.toContain("Repository controls for");
   expect(enable.query()).toBeNull();
   expect(screen.container.textContent).not.toContain("Ask a project owner");
@@ -1189,7 +1195,7 @@ it("tells a PM in the chat, before the brief, that unfinished setup blocks queue
   );
   expect(checklist.textContent).not.toContain("factory.intake.triage");
   for (const control of [
-    "Enable web verification",
+    "Turn on the browser check",
     "Customize workflow",
     "Repository controls",
     "Confirm ownership",
@@ -1208,7 +1214,7 @@ it("tells a PM in the chat, before the brief, that unfinished setup blocks queue
       }),
     )
     .toBeVisible();
-  expect(screen.container.textContent).toContain("Your default provider");
+  expect(screen.container.textContent).toContain("Your AI provider account");
   state.execution = true;
   state.provider = "configured";
   state.localWorker = "available";
@@ -1285,7 +1291,7 @@ it("opens repository setup for the current owner from the intake link", async ()
 });
 
 it.each([
-  ["disabled", "Enable web verification"],
+  ["disabled", "Turn on the browser check"],
   ["review", "Approve and enable"],
   ["invalid", "Save and enable"],
 ])(
@@ -1332,6 +1338,50 @@ it.each([
     expect(row?.textContent).toContain("Configured");
   },
 );
+
+it("lets an owner pick a priced default model, and retry when the save fails", async () => {
+  setup();
+  state.defaultModel = { providerFamily: "codex", model: "gpt-6.3-astra", source: "server" };
+  state.modelChoices = [
+    { providerFamily: "codex", model: "gpt-5-codex", label: "GPT-5 Codex", priced: true },
+    { providerFamily: "codex", model: "gpt-6.3-astra", label: "GPT-6.3 Astra", priced: false },
+    { providerFamily: "claude", model: "claude-opus-5-5", label: "Claude Opus 5.5", priced: true },
+  ];
+  state.save.mockRejectedValueOnce(new Error("connection lost"));
+  state.save.mockResolvedValueOnce(
+    AsyncResult.success({
+      binding: { projectId: "alpha", pluginName: "factory.builder.model", enabled: true },
+    }),
+  );
+  await using screen = await render(setupBoard(), { router: "/#factory-default-model" });
+  const model = screen.getByLabelText("Model");
+  await expect.element(model).toBeVisible();
+  const row = screen.container.querySelector("#factory-default-model")!;
+  expect(row.textContent).toContain("Now: GPT-6.3 Astra (Codex) · set by the server");
+  expect(row.textContent).toContain(
+    "Factory doesn't know the price of gpt-6.3-astra yet, so it can't keep track of build costs.",
+  );
+  const unpriced = screen.getByRole("option", { name: "GPT-6.3 Astra (no price yet)" });
+  expect((unpriced.element() as HTMLOptionElement).disabled).toBe(true);
+  const use = screen.getByRole("button", { name: "Use this model" });
+  await expect.element(use).toBeDisabled();
+
+  await userEvent.selectOptions(model, "claude:claude-opus-5-5");
+  await userEvent.click(use);
+  const failed = screen.getByText(/Couldn't save the model/);
+  await expect.element(failed).toHaveAttribute("role", "alert");
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(state.save).toHaveBeenCalledTimes(2);
+  expect(state.save).toHaveBeenLastCalledWith(expect.anything(), "env", {
+    projectId: "alpha",
+    pluginName: "factory.builder.model",
+    enabled: true,
+    expectedUpdatedAtMs: null,
+    secretBindings: {},
+    config: { providerFamily: "claude", model: "claude-opus-5-5" },
+  });
+  await expect.element(failed).not.toBeInTheDocument();
+});
 
 it.each([false, true])(
   "only resets a structurally broken web preset (malformed %s)",
@@ -1488,7 +1538,7 @@ it("opens the verifier from workflow setup and confirms the detected preset in o
   expect(row?.textContent).toContain("node build.mjs");
   expect(row?.textContent).not.toContain("Configured");
   expect(state.save).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole("button", { name: "Enable web verification" }));
+  await userEvent.click(screen.getByRole("button", { name: "Turn on the browser check" }));
   expect(state.save).toHaveBeenCalledTimes(1);
   expect(state.save).toHaveBeenCalledWith(expect.anything(), "env", {
     projectId: "alpha",
@@ -1504,7 +1554,7 @@ it("opens the verifier from workflow setup and confirms the detected preset in o
       accountProvider: { mode: "none" },
     }),
   });
-  const enable = screen.getByRole("button", { name: "Enable web verification" });
+  const enable = screen.getByRole("button", { name: "Turn on the browser check" });
   expect(enable.element().hasAttribute("disabled")).toBe(true);
   state.webBuild = "configured";
   await act(state.change);
@@ -1596,11 +1646,11 @@ it("tells the server administrator what to set instead of asking them to ask the
   );
   expect(ios?.textContent).toContain("ANDURIL_FACTORY_IOS_VERIFIER=1");
   expect(ios?.textContent).not.toContain("Ask the server administrator");
-  const preview = screen.getByText("Web preview directory").element().nextElementSibling;
+  const preview = screen.getByText("Folder for app previews").element().nextElementSibling;
   expect(preview?.textContent).toContain(
     "Set it to a directory the server can write to, then restart the server.",
   );
-  const provider = screen.getByText("Your default provider").element().nextElementSibling;
+  const provider = screen.getByText("Your AI provider account").element().nextElementSibling;
   expect(provider?.textContent).toContain(
     "Assign your project account in ANDURIL_FACTORY_MEMBER_PROVIDERS, then restart the server.",
   );
@@ -1914,12 +1964,12 @@ it("orders project setup and links owners to the selected workflow and worker co
   const rows = [...(required?.querySelectorAll("dt") ?? [])];
   expect(rows.slice(0, 9).map((row) => row.textContent)).toEqual([
     "Repository and base branch",
-    "Worktree directory",
-    "Web verification",
+    "Folder for build copies",
+    "Browser check",
     "Default workflow",
-    "Local build capacity",
-    "Your default provider",
-    "Default model rates (USD per million tokens)",
+    "Machine to run builds",
+    "Your AI provider account",
+    "Default model",
     "Project owner",
     "Someone can submit work",
   ]);
@@ -2024,7 +2074,7 @@ it("points to the missing repository before asking for a build script", async ()
   expect(verifier?.querySelector("button")?.textContent).toBe("Refresh");
   state.command = "npm run build";
   await userEvent.click(verifier!.querySelector("button")!);
-  expect(verifier?.textContent).toContain("Enable web verification");
+  expect(verifier?.textContent).toContain("Turn on the browser check");
   expect(state.save).not.toHaveBeenCalled();
 });
 
@@ -2032,7 +2082,7 @@ it("sends a PM to the right person for repository and worktree setup", async () 
   setup("pm");
   await using screen = await render(setupBoard(), { router: "/#factory-repository" });
   const repository = screen.container.querySelector("#factory-repository");
-  const worktree = screen.getByText("Worktree directory").element().nextElementSibling;
+  const worktree = screen.getByText("Folder for build copies").element().nextElementSibling;
   for (const row of [repository, worktree]) {
     expect(row?.textContent).toContain("Olivia");
     expect(row?.textContent).not.toContain("(olivia)");
@@ -2062,11 +2112,11 @@ it("sends a PM to the right person for repository and worktree setup", async () 
 });
 
 it.each([
-  ["factory-execution", "Live execution"],
-  ["factory-proof-storage", "Local proof storage"],
-  ["factory-web-preview", "Web preview directory"],
-  ["factory-preview-host", "Preview host"],
-  ["factory-capacity", "Local build capacity"],
+  ["factory-execution", "Builds switched on"],
+  ["factory-proof-storage", "Storage for build results"],
+  ["factory-web-preview", "Folder for app previews"],
+  ["factory-preview-host", "Preview web address"],
+  ["factory-capacity", "Machine to run builds"],
 ])("opens the specific project setup item linked from Designer at %s", async (hash, label) => {
   setup("owner");
   await using screen = await render(setupBoard(), { router: "/#" + hash });
@@ -2093,7 +2143,7 @@ it("shows separate server setup fixes on the board and drops stale member checks
   expect(screen.container.textContent).toContain("ANDURIL_FACTORY_WORKTREE_ROOT");
   expect(screen.container.textContent).toContain("absolute path to the repository root");
   expect(screen.container.textContent).toContain("dedicated directory outside the repository");
-  const worktree = screen.getByText("Worktree directory").element().nextElementSibling;
+  const worktree = screen.getByText("Folder for build copies").element().nextElementSibling;
   expect(worktree?.textContent).toContain("worktreeRoot");
   expect(worktree?.textContent).toContain("takes precedence");
   expect(screen.container.textContent).toContain(
@@ -2105,10 +2155,10 @@ it("shows separate server setup fixes on the board and drops stale member checks
   );
   expect(screen.container.textContent).toContain("ANDURIL_FACTORY_PROJECT_REPOS_JSON");
   expect(screen.container.textContent).toContain("ANDURIL_FACTORY_MEMBER_PROVIDERS");
-  expect(screen.container.textContent).toContain("model with a known price");
+  expect(screen.container.textContent).toContain("Ask a project owner to choose a default model.");
   expect(screen.container.textContent).toContain("registers on the first build");
   expect(screen.container.textContent).toContain("ANDURIL_FACTORY_WEB_PREVIEW_DIR");
-  const preview = screen.getByText("Web preview directory").element().nextElementSibling;
+  const preview = screen.getByText("Folder for app previews").element().nextElementSibling;
   expect(preview?.textContent).toContain(
     "Ask the server administrator to choose a directory the server can write to.",
   );
@@ -2137,12 +2187,12 @@ it("shows separate server setup fixes on the board and drops stale member checks
   expect(screen.container.textContent).toContain("factory.intake.triage v4");
   expect(screen.container.textContent).not.toContain("configure factory.verifier.web");
   expect(screen.container.textContent).not.toContain("ANDURIL_FACTORY_MEMBER_PROVIDERS");
-  expect(screen.container.textContent).toContain("USD per million tokens");
+  expect(screen.container.textContent).toContain("Price per million tokens in USD");
   expect(screen.container.textContent).toContain("0.375");
   expect(screen.container.textContent).toContain("All local build slots are busy");
   expect(screen.container.textContent).toContain("ANDURIL_FACTORY_WEB_PREVIEW_BASE_URL");
   expect(screen.container.textContent).toContain("without a query or fragment");
-  expect(screen.container.textContent).toContain("Local proof storage");
+  expect(screen.container.textContent).toContain("Storage for build results");
   expect(screen.container.textContent).toContain("read-only connection");
   expect(screen.container.textContent).not.toContain("owner/repository");
   expect(screen.container.textContent).not.toContain("grant this permission");
@@ -2397,10 +2447,10 @@ it("orders setup so Next never offers a step before the step it depends on", asy
   expect(summary.textContent).toContain("Next: Repository and base branch");
   await userEvent.click(screen.getByText("Project setup"));
   const rows = summary.closest("details")!.textContent!;
-  expect(rows.indexOf("Web verification")).toBeLessThan(rows.indexOf("Default workflow"));
+  expect(rows.indexOf("Browser check")).toBeLessThan(rows.indexOf("Default workflow"));
   state.bound = true;
   await act(state.change);
-  expect(summary.textContent).toContain("Next: Web verification");
+  expect(summary.textContent).toContain("Next: Browser check");
   state.webBuild = "configured";
   await act(state.change);
   expect(summary.textContent).toContain("Next: Default workflow");
@@ -2511,7 +2561,7 @@ it("lets the owner change the web build command and output directory once the co
   const row = screen.container.querySelector("#factory-web-verifier");
   expect(row?.textContent).toContain("npm run build");
   expect(row?.textContent).not.toContain(consequence);
-  await userEvent.click(screen.getByRole("button", { name: "Change web verification settings" }));
+  await userEvent.click(screen.getByRole("button", { name: "Change browser check settings" }));
   expect(row?.textContent).toContain(consequence);
   await userEvent.selectOptions(
     screen.getByRole("combobox", { name: "Web build command" }),
@@ -2552,7 +2602,7 @@ it("keeps the build command editable when this server's web verifier definition 
   );
   await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
   const row = screen.container.querySelector("#factory-web-verifier");
-  await userEvent.click(screen.getByRole("button", { name: "Change web verification settings" }));
+  await userEvent.click(screen.getByRole("button", { name: "Change browser check settings" }));
   expect(row?.textContent).toContain(
     "This server’s web verifier definition is older than the build output setting, so builds use the dist folder.",
   );
@@ -2587,12 +2637,12 @@ it("turns web verification off only after saying what happens to verified builds
   );
   await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
   const row = screen.container.querySelector("#factory-web-verifier");
-  await userEvent.click(screen.getByRole("button", { name: "Turn off web verification" }));
+  await userEvent.click(screen.getByRole("button", { name: "Turn off the browser check" }));
   expect(row?.textContent).toContain("New builds will not be verified until it is turned back on.");
   expect(row?.textContent).toContain(consequence);
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(row?.textContent).not.toContain(consequence);
-  await userEvent.click(screen.getByRole("button", { name: "Turn off web verification" }));
+  await userEvent.click(screen.getByRole("button", { name: "Turn off the browser check" }));
   expect(state.save).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "Turn off" }));
   expect(state.save).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env", {
@@ -2610,7 +2660,7 @@ it("shows a PM the configured web verifier read-only with who can change it", as
   state.webBuild = "configured";
   await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
   const row = screen.container.querySelector("#factory-web-verifier");
-  expect(row?.textContent).toContain("Only a project owner can change web verification settings.");
+  expect(row?.textContent).toContain("Only a project owner can change the browser check settings.");
   expect(row?.querySelectorAll("button")).toHaveLength(0);
   expect(state.listVerifier).not.toHaveBeenCalledWith(
     expect.objectContaining({ input: expect.objectContaining({ kind: "verifier" }) }),

@@ -952,7 +952,7 @@ describe("FactoryC2Panels (Wave 2 drop-in composite)", () => {
       });
       await userEvent.click(submit);
       expect(screen.getByTestId("manual-push-error").element().textContent).toMatch(
-        /web verification.*server administrator.*retry/i,
+        /browser check.*server administrator.*retry/i,
       );
       const verifier = screen.getByTestId("manual-push-error").element().querySelector("a");
       expect(verifier?.hash).toBe("#factory-web-verifier");

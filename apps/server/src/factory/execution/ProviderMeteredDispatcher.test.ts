@@ -1160,6 +1160,70 @@ describe("ProviderMeteredDispatcher", () => {
       }),
   );
 
+  it.effect("uses the model the project owner chose on the Board before the server's", () =>
+    Effect.gen(function* () {
+      const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+      const shared = Layer.mergeAll(
+        ExecutionLedgerStore.layer,
+        BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
+      ).pipe(Layer.provideMerge(sqlite));
+      const transport = Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
+        dispatchTurn: () => Effect.die("No turn should start without a workspace."),
+        readAcceptedTurn: () => Effect.die("No turn was accepted."),
+      });
+      const projectId = ProjectId.make("project");
+      const runId = "run";
+      yield* Effect.gen(function* () {
+        yield* runExecutionLedgerMigrations();
+        yield* runFactoryPluginMigrations();
+        const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO factory_execution_correlations
+          (correlation_id, project_id, request_id, interpreted_run_id, created_at_ms, updated_at_ms)
+          VALUES ('corr', ${projectId}, ${runId}, ${runId}, 0, 0)`;
+        // The server names a provider but no model.
+        const hook = dispatcher.makeInterpreterStepHook({
+          defaultProviderFamily: "claude",
+          defaultModel: "",
+          resolveWorkspacePath: () => Effect.succeed(null),
+        });
+        const refusal = (extensions: Record<string, unknown> = {}) =>
+          Effect.flip(
+            hook({
+              runId: runId as never,
+              definition: { workflowId: "wf" as never, projectId } as never,
+              node: { nodeId: "a" as never, kind: "step", label: "a", extensions } as never,
+              pinnedTemplateVersion: null,
+              input: {},
+              outputs: {},
+            }),
+          ).pipe(Effect.map((error) => error.message));
+        assert.include(yield* refusal(), "No default model is chosen");
+
+        yield* sql`INSERT INTO factory_plugins VALUES ('factory.builder.model','1','harness','[]','[]','{}',1)`;
+        yield* sql`INSERT INTO factory_plugin_project_bindings
+          (project_id,plugin_name,enabled,config_json,secret_bindings_json,updated_at_ms,requires_review)
+          VALUES (${projectId},'factory.builder.model',1,
+            ${JSON.stringify({ providerFamily: "codex", model: "gpt-5-codex" })},'{}',1,0)`;
+        // The chosen model gets the step as far as its workspace.
+        assert.include(yield* refusal(), "workspace_not_leased");
+        assert.include(
+          yield* refusal({ providerFamily: "claude" }),
+          'Step "a" must specify a model for claude.',
+        );
+
+        yield* sql`UPDATE factory_plugin_project_bindings SET requires_review = 1`;
+        assert.include(yield* refusal(), "No default model is chosen");
+      }).pipe(
+        Effect.provide(
+          ProviderMeteredDispatcher.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(shared, transport)),
+          ),
+        ),
+      );
+    }),
+  );
+
   it.effect("lets a project owner settle a turn no receipt can settle, once", () =>
     Effect.gen(function* () {
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });

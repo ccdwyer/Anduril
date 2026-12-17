@@ -86,7 +86,7 @@ function webSetupProblem(setup: Readiness, gt: ReturnType<typeof useGT>) {
     return issue ?? gt`Confirm the repository and base branch to detect the build command.`;
   }
   if (!setup.webVerifier)
-    return gt`Ask the server administrator to enable web verification and restart the server.`;
+    return gt`Ask the server administrator to turn on the browser check and restart the server.`;
   switch (setup.webBuild) {
     case "configured":
       return null;
@@ -94,9 +94,9 @@ function webSetupProblem(setup: Readiness, gt: ReturnType<typeof useGT>) {
     case "disabled":
       return setup.webBuild === "missing" && !setup.webBuildCommand
         ? gt`Add a build script to package.json or a build.mjs file at the project root, then refresh.`
-        : gt`A project owner must enable web verification in project setup.`;
+        : gt`A project owner must turn on the browser check in project setup.`;
     case "review":
-      return gt`Review the updated web verification settings in project setup before approving them.`;
+      return gt`Review the updated browser check settings in project setup before approving them.`;
     case "invalid":
       return gt`Repair the web preset in project setup. Check the build command and preview URL.`;
     default:
@@ -105,14 +105,15 @@ function webSetupProblem(setup: Readiness, gt: ReturnType<typeof useGT>) {
 }
 
 function buildSetupProblem(setup: Readiness, gt: ReturnType<typeof useGT>) {
-  if (!setup.execution) return { anchor: "factory-execution", label: gt`Live execution` };
+  if (!setup.execution) return { anchor: "factory-execution", label: gt`Builds switched on` };
   if (setup.proofStorage !== "protected")
-    return { anchor: "factory-proof-storage", label: gt`Local proof storage` };
-  if (!setup.webPreview) return { anchor: "factory-web-preview", label: gt`Web preview directory` };
+    return { anchor: "factory-proof-storage", label: gt`Storage for build results` };
+  if (!setup.webPreview)
+    return { anchor: "factory-web-preview", label: gt`Folder for app previews` };
   if (setup.previewHost !== "local" && setup.previewHost !== "external")
-    return { anchor: "factory-preview-host", label: gt`Preview host` };
+    return { anchor: "factory-preview-host", label: gt`Preview web address` };
   if (setup.localWorker !== "available" && setup.localWorker !== "on_demand")
-    return { anchor: "factory-capacity", label: gt`Local build capacity` };
+    return { anchor: "factory-capacity", label: gt`Machine to run builds` };
   return null;
 }
 
@@ -244,7 +245,7 @@ export function PublishRecommendedWorkflow({
     if (busy || drafts.isPending) return;
     setBusy(true);
     setError(undefined);
-    try {
+    await (async () => {
       const starter = createIntakeWorkflow(projectId);
       const digest = workflowDefinitionDigest(starter);
       const existing = (drafts.data?.drafts ?? []).filter(
@@ -301,13 +302,12 @@ export function PublishRecommendedWorkflow({
           gt`Could not confirm the version change. Check the active version before retrying.`,
         );
       else unwrapAuthoring(outcome.result, false, gt, m);
-    } catch (cause) {
+    })().catch((cause: unknown) => {
       if (isAuthoringError(cause) && cause.reason === "draft_conflict")
         setError(gt`The workflow changed. Your request was blocked.`);
       else setError(cause instanceof Error ? cause.message : gt`Action failed`);
-    } finally {
-      setBusy(false);
-    }
+    });
+    setBusy(false);
   };
   return (
     <span ref={mounted} className="inline-flex flex-wrap items-center gap-2">
@@ -373,7 +373,7 @@ export function PublishedStarterStatus({
     {
       configured:
         current.defaultPricing === null
-          ? gt`Ask the server administrator to choose a default model with a known price.`
+          ? gt`Ask a project owner to choose a default model that has a price, under Board → Project setup → Default model.`
           : gt`Project setup unavailable. Refresh or check the server version.`,
       unassigned: gt`Ask the server administrator to assign your project account in ANDURIL_FACTORY_MEMBER_PROVIDERS.`,
       ambiguous: gt`Several providers match. Ask the server administrator to select one in ANDURIL_FACTORY_MEMBER_PROVIDERS.`,
@@ -385,7 +385,7 @@ export function PublishedStarterStatus({
     <>
       {children}
       <div role="status" className="space-y-1 rounded-md bg-muted p-3 wrap-anywhere">
-        {!problem && <div className="font-medium">{gt`Your default provider`}</div>}
+        {!problem && <div className="font-medium">{gt`Your AI provider account`}</div>}
         <p className={build ? "font-medium" : undefined}>{reason}</p>
         {build && (
           <p>
@@ -489,7 +489,7 @@ export function IntakeStarter({
     if (busy || problem || access.isPending) return;
     onBusy(true);
     setError(undefined);
-    try {
+    await (async () => {
       // Roles and the web preset can change in another session between setup actions.
       registry.refresh(members);
       const fresh = await Effect.runPromise(
@@ -545,12 +545,11 @@ export function IntakeStarter({
           await publish(prepared);
           break;
       }
-    } catch (cause) {
+    })().catch((cause: unknown) => {
       if (isAuthoringError(cause) && cause.reason === "draft_conflict") setReview("conflict");
       else setError(cause instanceof Error ? cause.message : gt`Action failed`);
-    } finally {
-      onBusy(false);
-    }
+    });
+    onBusy(false);
   };
   return (
     <>

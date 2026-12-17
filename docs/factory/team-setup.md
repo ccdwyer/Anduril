@@ -23,7 +23,9 @@ If you’re a global operator assigning the first owner to someone else, follow 
 
 Open **Board → Project setup**. The count includes the required checks for a verified web preview. Pull request settings are optional. You can review what’s missing without running a build. The checklist updates as you work. It checks your own provider assignment and shows the published workflow version, project owner and who can submit work.
 
-Use **Designer** for the default workflow. If the workflow needs a web preset, enable web verification on the Board first. Ask the server administrator to resolve any disabled server settings.
+A project owner chooses the AI model new builds use under **Default model**, then selects **Use this model**. Factory can budget only models it has a price for, so the others show **(no price yet)** and can't be chosen. The project's choice wins over any default set on the server.
+
+Use **Designer** for the default workflow. If the workflow needs a web preset, turn on the browser check on the Board first. Ask the server administrator to resolve any disabled server settings.
 
 On one machine, local build capacity counts as ready before the first build: the local worker registers itself with free build slots when a build first needs it. You don’t need to add a worker. **Waiting for a build slot** means all slots are busy. Refresh after a build finishes. When you can submit and the required settings are in place, select **New request** at the end of the required checks. It opens a new request chat in one action without sending a provider message. If submission access is missing, **Someone can submit work** names the owner to ask and links to **Team → Role Policies**. To add a separate worker for remote checks, follow **Workers for remote checks** to Connections.
 
@@ -39,15 +41,15 @@ A PM needs **Read requests**, **Steer work** and **Approve decisions** to start 
 
 To change an existing PM’s submission access, select **Review**, change the checkbox and select **Save submission access**. If another owner changes the role or grant while you’re editing, select **Review** to check the new permissions before continuing. Check their other roles as well. Anyone with **Manage intake** can already submit work. Removing the PM role removes the individual submission grant.
 
-## Enable web verification
+## Turn on the browser check
 
-On the project’s **Board**, open **Project setup → Web verification**. A project owner can review the detected web preset and build command and select **Enable web verification**. This saves the configuration without starting a build. Other connected Boards update automatically.
+The browser check builds each change and opens it in a browser before anyone reviews it. On the project’s **Board**, open **Project setup → Browser check**. A project owner can review the detected web preset and build command and select **Turn on the browser check**. This saves the configuration without starting a build. Other connected Boards update automatically.
 
-For a disabled preset, select **Enable web verification** to reuse the saved settings. If the preset needs review, check its version, permissions and saved build command, then select **Approve and enable**. Custom commands are labeled without displaying their arguments. A teammate can send the owner the review link on the same row.
+For a disabled preset, select **Turn on the browser check** to reuse the saved settings. If the preset needs review, check its version, permissions and saved build command, then select **Approve and enable**. Custom commands are labeled without displaying their arguments. A teammate can send the owner the review link on the same row.
 
 For an invalid preset, select **Repair web preset**, check the suggested build command, preview URL or both, then select **Save and enable**. Repairing these fields keeps your other settings. If the entire preset needs replacement, the Board warns you before resetting it to the standard web preset without login.
 
-If no build command appears, follow **Review repository settings** to confirm the repository first. Factory looks for a build script in the project’s root `package.json` or a root `build.mjs` file. After adding one, select **Refresh** under **Web verification**. With a build script and a `package-lock.json`, the suggested command installs locked dependencies before building. If the server has verification turned off, its administrator must set `ANDURIL_FACTORY_VERIFIERS_ENABLED=1` and remove `ANDURIL_FACTORY_WEB_VERIFIER=0`, then restart the server. Enabling the server feature alone does not configure a project.
+If no build command appears, follow **Review repository settings** to confirm the repository first. Factory looks for a build script in the project’s root `package.json` or a root `build.mjs` file. After adding one, select **Refresh** under **Browser check**. With a build script and a `package-lock.json`, the suggested command installs locked dependencies before building. If the server has the browser check turned off, its administrator must set `ANDURIL_FACTORY_VERIFIERS_ENABLED=1` and remove `ANDURIL_FACTORY_WEB_VERIFIER=0`, then restart the server. Enabling the server feature alone does not configure a project.
 
 ## Coordinate work
 

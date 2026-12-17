@@ -125,12 +125,12 @@ export function WebVerifierSettings({
             size="xs"
             variant="outline"
             onClick={() => setMode("edit")}
-          >{gt`Change web verification settings`}</Button>
+          >{gt`Change browser check settings`}</Button>
           <Button
             size="xs"
             variant="ghost"
             onClick={() => setMode("off")}
-          >{gt`Turn off web verification`}</Button>
+          >{gt`Turn off the browser check`}</Button>
         </>
       )}
       {mode === "edit" && (

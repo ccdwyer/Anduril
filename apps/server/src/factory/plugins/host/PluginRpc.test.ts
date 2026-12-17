@@ -9,6 +9,7 @@ import {
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
 import type { AppendAuditEventInput } from "../../ops/audit/AuditLogPort.ts";
 import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
@@ -19,6 +20,7 @@ import { makeFakeProjectRoleStore } from "../../fleet/fakes/FakeFleetPorts.ts";
 import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import { formatProjectIntakeSecretEnvPrefix } from "../../intake/core/IntakePollerScheduler.ts";
 import { WEB_VERIFIER_MANIFEST } from "../verifiers/web/manifest.ts";
+import { builderModelManifest } from "../../execution/BuilderModel.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { runFactoryPluginMigrations } from "./PluginMigrations.ts";
 import * as PluginRegistry from "./PluginRegistry.ts";
@@ -504,5 +506,81 @@ it.effect("only a project owner sets up a verifier; operators still bind other p
     assert.strictEqual(other.binding.pluginName, intake);
 
     assert.isTrue((yield* create("user:alice")).binding.enabled);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("only a project owner chooses the default model, and only by saving a new choice", () => {
+  const roleStore = makeFakeProjectRoleStore();
+  const projectId = ProjectId.make("proj:model");
+  const owner = SteeringAuthorId.make("owner:alice");
+  const operator = SteeringAuthorId.make("op:oscar");
+  const session = (subject: string) => ({
+    subject,
+    scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+  });
+  const layer = PluginRpc.layer.pipe(
+    Layer.provideMerge(Layer.succeed(ProjectRolePort, roleStore.service)),
+    Layer.provideMerge(Layer.mock(AuditLogPort, { append: () => Effect.succeed({} as never) })),
+    Layer.provideMerge(PluginRegistry.layer),
+    Layer.provideMerge(SteeringIdentity.layer),
+    Layer.provideMerge(Layer.effectDiscard(runFactoryPluginMigrations())),
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  );
+  return Effect.gen(function* () {
+    roleStore.registerPrincipal({ subject: "user:alice", actorId: owner, displayName: "Alice" });
+    roleStore.registerPrincipal({ subject: "user:oscar", actorId: operator, displayName: "Oscar" });
+    yield* roleStore.service.setRole({ projectId, actorId: owner, role: "owner" });
+    yield* roleStore.service.setRole({ projectId, actorId: operator, role: "operator" });
+    const host = yield* PluginHostPort;
+    const rpc = yield* PluginRpc.PluginRpc;
+    const pluginName = builderModelManifest.name;
+    yield* host.registerPlugin(builderModelManifest);
+    const choose = (
+      subject: string,
+      { enabled = true, model = "gpt-5-codex", unversioned = false } = {},
+    ) =>
+      rpc.bindPluginProject(
+        {
+          projectId,
+          pluginName,
+          enabled,
+          ...(unversioned ? {} : { expectedUpdatedAtMs: null }),
+          config: { providerFamily: "codex", model },
+        },
+        session(subject),
+      );
+
+    for (const refused of [
+      choose("user:oscar"),
+      choose("user:alice", { unversioned: true }),
+      choose("user:alice", { enabled: false }),
+    ])
+      assert.strictEqual((yield* Effect.flip(refused)).reason, "not_permitted");
+    assert.strictEqual((yield* host.getBinding(projectId, pluginName))._tag, "None");
+    assert.strictEqual(
+      (yield* Effect.flip(choose("user:alice", { model: " " }))).reason,
+      "invalid_config",
+    );
+
+    const saved = yield* choose("user:alice");
+    assert.deepStrictEqual(saved.binding.config, { providerFamily: "codex", model: "gpt-5-codex" });
+    const off = yield* Effect.flip(
+      rpc.setPluginEnabled({ projectId, pluginName, enabled: false }, session("user:alice")),
+    );
+    assert.strictEqual(off.reason, "invalid_config");
+    assert.isTrue((yield* host.getBinding(projectId, pluginName)).pipe(Option.getOrThrow).enabled);
+
+    const listed = (subject: string) =>
+      rpc
+        .listPlugins({ projectId }, session(subject))
+        .pipe(Effect.map(({ bindings }) => bindings.map((binding) => binding.pluginName)));
+    assert.include(yield* listed("user:alice"), pluginName);
+    assert.notInclude(yield* listed("user:oscar"), pluginName);
+    assert.notInclude(
+      yield* rpc
+        .listPlugins({}, session("user:oscar"))
+        .pipe(Effect.map(({ bindings }) => bindings.map((binding) => binding.pluginName))),
+      pluginName,
+    );
   }).pipe(Effect.provide(layer));
 });

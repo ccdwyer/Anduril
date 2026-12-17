@@ -204,7 +204,7 @@ function RepositoryForm({
   const fields = [
     ["repo", gt`Repository`],
     ["baseBranch", gt`Base branch`],
-    ["worktreeRoot", gt`Worktree directory`],
+    ["worktreeRoot", gt`Folder for build copies`],
   ] as const;
   const updated = edit && edit.expectedUpdatedAtMs !== current.expectedUpdatedAtMs;
   const configured =
@@ -232,10 +232,10 @@ function RepositoryForm({
       });
       if (AsyncResult.isSuccess(result) && result.value.binding.enabled) return;
     } catch {
-      // Reported below; the Web verification row can enable it on its own.
+      // Reported below; the Browser check row can enable it on its own.
     }
     setMessage(
-      gt`Repository saved. Web verification is not enabled yet. Enable it under Web verification.`,
+      gt`Repository saved. The browser check is not on yet. Turn it on under Browser check.`,
     );
   };
   const save = async (verify: boolean) => {
@@ -249,7 +249,7 @@ function RepositoryForm({
     };
     setBusy(true);
     setMessage(null);
-    try {
+    const handled = await (async () => {
       const result = await saveConnection(registry, environmentId, {
         projectId,
         pluginName: FACTORY_REPOSITORY_PLUGIN,
@@ -277,7 +277,7 @@ function RepositoryForm({
           setEdit(null);
           if (verify && webBuildCommand) await enableWeb(webBuildCommand);
           reload();
-          return;
+          return true;
         }
       }
       const error = AsyncResult.isFailure(result)
@@ -286,20 +286,20 @@ function RepositoryForm({
       if (isPluginError(error)) {
         if (error.repositoryIssue) {
           setMessage(repositoryFix(error.repositoryIssue, gt));
-          return;
+          return true;
         }
         if (error.reason === "invalid_config") {
           setEdit(draft);
           setMessage(changed);
           reload();
-          return;
+          return true;
         }
       }
-    } catch {
+    })().catch(() => {
       // The write may have succeeded before the connection closed.
-    } finally {
-      setBusy(false);
-    }
+    });
+    setBusy(false);
+    if (handled) return;
     setEdit(draft);
     setMessage(gt`Could not confirm the repository. Check project access and refresh.`);
     reload();
@@ -365,7 +365,7 @@ function RepositoryForm({
             variant="outline"
             disabled={saveDisabled}
             onClick={() => save(false)}
-          >{gt`Use this repository without web verification`}</Button>
+          >{gt`Use this repository without the browser check`}</Button>
         )}
         <Button
           type="button"

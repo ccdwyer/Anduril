@@ -408,6 +408,13 @@ export const NotificationRule = Schema.Struct({
   enabled: Schema.Boolean,
 });
 export type NotificationRule = typeof NotificationRule.Type;
+export const FACTORY_BUILDER_MODEL_PLUGIN = TrimmedNonEmptyString.make("factory.builder.model");
+export const FactoryBuilderProvider = Schema.Literals(["claude", "codex", "grok", "gemini"]);
+export const FactoryBuilderModelConfig = Schema.Struct({
+  providerFamily: FactoryBuilderProvider,
+  model: TrimmedNonEmptyString,
+});
+export type FactoryBuilderModelConfig = typeof FactoryBuilderModelConfig.Type;
 export const FACTORY_REPOSITORY_PLUGIN = TrimmedNonEmptyString.make("factory.workspace.repository");
 export const FactoryRepositoryConfig = Schema.Struct({
   repoPath: TrimmedNonEmptyString,
