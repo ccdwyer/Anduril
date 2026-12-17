@@ -70,6 +70,9 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
         />,
       );
       for (const n of [1, 2]) {
+        // Next to the server, a worker runs only after the explicit choice, and the command says so.
+        const beside = local && n === 2;
+        if (beside) await userEvent.click(screen.getByTestId("enroll-on-server-checkbox"));
         const add = screen.getByTestId("enroll-submit-button");
         await userEvent.click(add);
         expect(onEnrollWorker).toHaveBeenCalledTimes(n);
@@ -91,19 +94,24 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
         expect(onEnrollWorker.mock.calls[n - 1]?.[0].useCoordinatorCheckout).toBe(true);
         const encoded = local
           ? (command.split(" --setup ")[1]?.split(" ")[0] ?? "")
-          : (command.split(" ").at(-1) ?? "");
+          : (command.split(" ").at(-1) ?? "").slice(1, -1);
         expect(encoded).toMatch(/^[A-Za-z0-9_-]+$/);
         // Another computer needs no checkout and no Node.js on PATH: one pasted line installs it.
         expect(command).toBe(
           local
             ? "node '/Users/worker/Mac'\\''s Factory/scripts/factory/distributed/worker.mjs' --setup " +
                 encoded +
-                " --on-coordinator"
-            : "curl -fsSL 'https://factory.example.org/api/factory/worker/install.sh' | sh -s -- 'https://factory.example.org' " +
-                encoded,
+                (beside ? " --on-coordinator" : "")
+            : "curl --proto '=https' --proto-redir '=https' --max-redirs 0 -fsSL 'https://factory.example.org/api/factory/worker/install.sh' | sh -s -- 'https://factory.example.org' '" +
+                encoded +
+                "'",
         );
         expect(screen.getByTestId("enroll-token-banner").element().textContent).toContain(
-          local ? "server's own computer" : "terminal on the worker computer",
+          beside
+            ? "runs the worker here, next to the server"
+            : local
+              ? "stops before running a worker next to the server"
+              : "terminal on the worker computer",
         );
         expect(JSON.parse(atob(encoded.replaceAll("-", "+").replaceAll("_", "/")))).toEqual({
           origin,
@@ -118,6 +126,26 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
       expect(screen.getByTestId("worker-setup-command").query()).toBeNull();
     },
   );
+
+  it("says why a page opened over plain HTTP from another computer can't add a worker", async () => {
+    const onEnrollWorker = vi.fn();
+    await using screen = await render(
+      <WorkerAdminDrawer
+        workers={[]}
+        projectId={ProjectId.make("demo")}
+        coordinatorUrl="http://192.168.1.20:3773/"
+        canManageFleet
+        defaultOpen
+        onEnrollWorker={onEnrollWorker}
+      />,
+    );
+    expect(screen.getByTestId("worker-https-advice").element().textContent).toContain(
+      "Tailscale Serve address",
+    );
+    await userEvent.click(screen.getByTestId("enroll-submit-button"));
+    expect(onEnrollWorker).not.toHaveBeenCalled();
+    expect(screen.getByTestId("enroll-on-server-checkbox").query()).toBeNull();
+  });
 
   it.each(["en", "de", "pl"])(
     "keeps both Add choices in the narrow %s enrollment form",

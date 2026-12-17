@@ -13,13 +13,24 @@ export function localWorkerLauncher(os: WorkerOs, script?: string) {
     : undefined;
 }
 
+const shellQuote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+
+// curl follows no redirect, and over HTTPS refuses any other protocol. Only this computer's own
+// address may use plain HTTP.
 export function workerInstallCommand(origin: string, payload: string) {
+  const url = URL.parse(origin);
+  const transport =
+    url?.protocol === "http:" && isLocalCoordinator(url)
+      ? ""
+      : "--proto '=https' --proto-redir '=https' ";
   return (
-    "curl -fsSL '" +
-    origin +
-    "/api/factory/worker/install.sh' | sh -s -- '" +
-    origin +
-    "' " +
-    payload
+    "curl " +
+    transport +
+    "--max-redirs 0 -fsSL " +
+    shellQuote(origin + "/api/factory/worker/install.sh") +
+    " | sh -s -- " +
+    shellQuote(origin) +
+    " " +
+    shellQuote(payload)
   );
 }
