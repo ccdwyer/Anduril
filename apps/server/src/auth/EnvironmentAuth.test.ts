@@ -4,6 +4,7 @@ import { AuthAdministrativeClientScopes, connectDeviceVerificationCode } from "@
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -786,6 +787,48 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             requestMetadata,
           );
           expect(startup.sessionToken).toBeTruthy();
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("reserves the first-owner label for the administrative first-owner link", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const administrative = {
+          scopes: AuthAdministrativeClientScopes,
+          subject: EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+          purpose: "startup",
+        } as const;
+        for (const link of [
+          { ...administrative, label: "another label" },
+          { scopes: AuthAdministrativeClientScopes, label: FIRST_OWNER_PAIRING_LABEL },
+        ])
+          expect(Exit.isFailure(yield* Effect.exit(serverAuth.createPairingLink(link)))).toBe(true);
+        for (const label of [FIRST_OWNER_PAIRING_LABEL, undefined])
+          yield* serverAuth.createPairingLink({ ...administrative, ...(label ? { label } : {}) });
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect(
+      "refuses only a first-owner link when Factory's owners can't be read, and still redeems a device link",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const sql = yield* SqlClient.SqlClient;
+          const firstOwner = yield* serverAuth.createPairingLink({
+            scopes: AuthAdministrativeClientScopes,
+            subject: EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+            label: FIRST_OWNER_PAIRING_LABEL,
+            purpose: "startup",
+          });
+          const device = yield* serverAuth.issuePairingCredential({ label: "Phone" });
+          // A temporary view hides the real table, so reading Factory's owners fails.
+          yield* sql`CREATE TEMP VIEW factory_project_principals AS SELECT * FROM missing_table`;
+          const refused = yield* serverAuth
+            .createBrowserSession(firstOwner.credential, requestMetadata)
+            .pipe(Effect.flip);
+          expect(refused._tag).toBe("ServerAuthInvalidCredentialError");
+          const paired = yield* serverAuth.createBrowserSession(device.credential, requestMetadata);
+          expect(paired.sessionToken).toBeTruthy();
         }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
