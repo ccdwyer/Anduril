@@ -52,7 +52,6 @@
         // anduril/test-skips.ts hands this reporter to Vitest by path in CI.
         "anduril/ci-progress-reporter.ts",
       ],
-      "ignoreDependencies": ["esbuild"],
       // The `t3` npm package's files: copied into the package, never imported.
       "ignore": ["npm-launcher/**"],
     },
@@ -200,6 +199,9 @@
         "src/preload.mjs",
       ],
     },
+    "infra/state-key": {
+      "entry": ["alchemy.run.ts!"],
+    },
     "infra/relay": {
       // Alchemy loads src/worker.ts as the Worker entry and reads its default export.
       "entry": ["alchemy.run.ts!", "src/persistence/schema.ts!", "src/worker.ts!"],
@@ -214,6 +216,8 @@
     },
     "packages/shared": {
       "includeEntryExports": true,
+      // The HTML render generator bundles these entries by path.
+      "entry": ["src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!"],
     },
     "packages/effect-acp": {
       "includeEntryExports": true,

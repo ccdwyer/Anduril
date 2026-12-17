@@ -2,6 +2,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { CommandId, ThreadId, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -179,7 +180,7 @@ export function useSetupChat(
                       }
                     : matches && (shell.hasPendingApprovals || shell.hasPendingUserInput)
                       ? gt`Open the conversation in chat to answer the pending request.`
-                      : syncError;
+                      : syncError && threadErrorText(syncError, m);
   const unavailable = typeof issue === "string" ? issue : issue?.message;
   const busy =
     sending.has(scope) ||
