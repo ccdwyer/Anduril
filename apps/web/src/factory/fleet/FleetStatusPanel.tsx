@@ -84,7 +84,6 @@ function SavedWorkerCommands({
         : gt`To find saved restart commands, run this in the Factory checkout on the worker.`}{" "}
       <WorkerCopy
         key={command}
-        kind="command"
         text={command}
         subject={worker.hostName + " · " + worker.workerId}
       />

@@ -9,19 +9,11 @@ export function focusManualCopy(field: HTMLTextAreaElement | null) {
   field?.focus({ preventScroll: true });
 }
 
-export function WorkerCopy({
-  text,
-  kind,
-  subject,
-}: {
-  text: string;
-  kind: "route" | "command";
-  subject?: string;
-}) {
+export function WorkerCopy({ text, subject }: { text: string; subject?: string }) {
   const gt = useGT();
-  const label = kind === "route" ? gt`Copy check entry` : gt`Copy command`;
+  const label = gt`Copy command`;
   const suffix = subject ? " · " + subject : "";
-  const testId = kind === "route" ? "worker-route-json" : "worker-list-command";
+  const testId = "worker-list-command";
   const [failed, setFailed] = useState(false);
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     onCopy: () => setFailed(false),
@@ -41,14 +33,7 @@ export function WorkerCopy({
           value={text}
         />
       ) : (
-        <code
-          className={
-            kind === "route"
-              ? "block select-all break-all rounded border border-border bg-background p-2"
-              : "select-all break-all"
-          }
-          data-testid={testId}
-        >
+        <code className="select-all break-all" data-testid={testId}>
           {text}
         </code>
       )}{" "}
@@ -61,13 +46,7 @@ export function WorkerCopy({
       >
         {buttonLabel}
       </Button>
-      {failed && (
-        <span role="alert">
-          {kind === "route"
-            ? gt`Select the check entry and copy it manually.`
-            : gt`Select the command and copy it manually.`}
-        </span>
-      )}
+      {failed && <span role="alert">{gt`Select the command and copy it manually.`}</span>}
     </>
   );
 }

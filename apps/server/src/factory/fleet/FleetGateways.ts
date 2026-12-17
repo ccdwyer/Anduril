@@ -25,6 +25,8 @@ import {
   type FactoryFleetRemoveCheckResult,
   type FactoryFleetSetCheckRouteInput,
   type FactoryFleetSetCheckRouteResult,
+  type FactoryFleetListCheckScriptsInput,
+  type FactoryFleetListCheckScriptsResult,
   type FactoryFleetListWorkersInput,
   type FactoryFleetListWorkersResult,
   type FactoryFleetRevokeWorkerInput,
@@ -98,6 +100,10 @@ export class C1RpcGateway extends Context.Service<
       input: FactoryFleetSetCheckRouteInput,
       session: C1RpcSession,
     ) => Effect.Effect<FactoryFleetSetCheckRouteResult, FactoryFleetError>;
+    readonly listCheckScripts: (
+      input: FactoryFleetListCheckScriptsInput,
+      session: C1RpcSession,
+    ) => Effect.Effect<FactoryFleetListCheckScriptsResult, FactoryFleetError>;
     readonly getSchedulerState: (
       input: FactoryFleetGetSchedulerStateInput,
       session: C1RpcSession,

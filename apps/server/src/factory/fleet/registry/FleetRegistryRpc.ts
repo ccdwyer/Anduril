@@ -5,6 +5,8 @@ import {
   type FactoryFleetRemoveCheckResult,
   type FactoryFleetSetCheckRouteInput,
   type FactoryFleetSetCheckRouteResult,
+  type FactoryFleetListCheckScriptsInput,
+  type FactoryFleetListCheckScriptsResult,
   AuthOrchestrationOperateScope,
   FLEET_CHECK_IN_TIMEOUT_MS,
   KnownWorkerCapability,
@@ -49,7 +51,12 @@ import { checkSetup, settingRoutes } from "../../distributed/RemoteCheck.ts";
 import { readTestQuarantine } from "../checks/TestQuarantine.ts";
 import * as JobStore from "../../distributed/JobStore.ts";
 import { QueueClient } from "../../distributed/QueueClient.ts";
-import { registerTrustedCheck, removeTrustedCheck, routeCheck } from "../checks/TrustedChecks.ts";
+import {
+  listCheckScripts,
+  registerTrustedCheck,
+  removeTrustedCheck,
+  routeCheck,
+} from "../checks/TrustedChecks.ts";
 import { removeRoutesForCheck } from "../checks/CheckRoutes.ts";
 import { sha256Hex } from "../../authoring/registry/CanonicalSerializer.ts";
 import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
@@ -108,6 +115,10 @@ export class FleetRegistryRpc extends Context.Service<
       input: FactoryFleetSetCheckRouteInput,
       session: C1RpcSession,
     ) => Effect.Effect<FactoryFleetSetCheckRouteResult, FactoryFleetError>;
+    readonly listCheckScripts: (
+      input: FactoryFleetListCheckScriptsInput,
+      session: C1RpcSession,
+    ) => Effect.Effect<FactoryFleetListCheckScriptsResult, FactoryFleetError>;
     readonly reissueWorkerSetup: (
       input: FactoryFleetReissueWorkerSetupInput,
       session: C1RpcSession,
@@ -932,6 +943,10 @@ const make = Effect.gen(function* () {
     registerCheck: mutation(registerCheck),
     removeCheck: mutation(removeCheck),
     setCheckRoute: mutation(setCheckRoute),
+    listCheckScripts: Effect.fn("FleetRegistryRpc.listCheckScripts")(function* (input, session) {
+      yield* requireServerOwner(session);
+      return { scripts: yield* listCheckScripts(input.projectId) };
+    }),
     reissueWorkerSetup: mutation(reissueWorkerSetup),
   });
 });

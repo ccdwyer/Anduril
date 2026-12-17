@@ -275,6 +275,7 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
     scriptRelPath,
     capability,
     syncFromCoordinator,
+    afterBuild,
   }: RouteCheckInput): Promise<RouteCheckOutcome> => {
     const id = TrimmedNonEmptyString.make(actionId);
     const route =
@@ -289,14 +290,17 @@ export function FactoryC1Panels(props: FactoryC1PanelsProps) {
         thrownErrorMessage(squashAtomCommandFailure(result)) ??
         gt`Could not change the remote check.`,
     });
-    if (scriptRelPath !== undefined && route) {
+    if (scriptRelPath !== undefined) {
       const registered = await registerFleetCheck(registry, environmentId, {
         projectId,
         actionId: id,
         scriptRelPath: TrimmedNonEmptyString.make(scriptRelPath),
-        route,
+        ...(route ? { route } : {}),
+        ...(afterBuild ? { afterBuild } : {}),
       }).finally(refreshFleet);
-      return registered._tag === "Success" ? { overriddenBySetting: false } : failure(registered);
+      return registered._tag === "Success"
+        ? { overriddenBySetting: false, afterBuild: registered.value.afterBuild }
+        : failure(registered);
     }
     const routed = await setFleetCheckRoute(registry, environmentId, {
       projectId,

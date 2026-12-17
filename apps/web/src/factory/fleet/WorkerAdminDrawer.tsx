@@ -31,8 +31,6 @@ import { Textarea } from "../../components/ui/textarea";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { randomUUID } from "../../lib/utils";
-import { useEnvironmentQuery } from "../../state/query";
-import { factoryAuthoringEnvironment } from "../authoring/authoringRpc";
 import { ProjectLeaseCount, WorkerHealth, projectChecksByWorker } from "./FleetStatusPanel";
 import {
   type PendingCheck,
@@ -43,7 +41,7 @@ import {
   type RouteCheckInput,
   type RouteCheckOutcome,
 } from "./RegisterChecks";
-import { WorkerCopy, focusManualCopy } from "./WorkerCopy";
+import { focusManualCopy } from "./WorkerCopy";
 import { isLocalCoordinator, localWorkerLauncher } from "./workerCommand";
 
 export interface WorkerAdminDrawerProps {
@@ -156,91 +154,6 @@ function parseCapabilities(raw: string): Array<WorkerCapability> {
     .map((cap) => cap.trim())
     .filter((cap) => cap.length > 0)
     .map((cap) => TrimmedNonEmptyString.make(cap));
-}
-
-function CoordinatorSettings({
-  environmentId,
-  projectId,
-}: {
-  environmentId: EnvironmentId;
-  projectId: ProjectId;
-}) {
-  const gt = useGT();
-  const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState("");
-  const checks = useEnvironmentQuery(
-    open
-      ? factoryAuthoringEnvironment.listTrustedActions({
-          environmentId,
-          input: { projectId },
-        })
-      : null,
-  );
-  const routes =
-    checks.error || checks.isPending
-      ? []
-      : (checks.data?.actions ?? [])
-          .filter(
-            ({ actionId }) =>
-              actionId !== "review.codex" &&
-              actionId !== "build.codex" &&
-              /^[^\p{Cc}\s]{1,512}$/u.test(actionId),
-          )
-          .map(({ actionId, version, contentSha256, displayLabel, scriptRelPath }) => ({
-            label: displayLabel + " · " + scriptRelPath + " · v" + version,
-            json: JSON.stringify({
-              projectId,
-              actionId,
-              version,
-              contentSha256,
-              capability: "node.build",
-            }),
-          }));
-  const route = routes.find(({ json }) => json === selected);
-  return (
-    <details onToggle={(event) => setOpen(event.currentTarget.open)} className="space-y-2">
-      <summary className="cursor-pointer font-medium">{gt`Prepare coordinator settings`}</summary>
-      {open &&
-        (checks.isPending ? (
-          <p>{gt`Loading…`}</p>
-        ) : checks.error ? (
-          <div role="alert" className="space-y-1">
-            <p>{gt`Could not load registered checks. Check the connection and your access to this project, then retry.`}</p>
-            <Button type="button" size="compact" variant="outline" onClick={checks.refresh}>
-              {gt`Retry`}
-            </Button>
-          </div>
-        ) : routes.length ? (
-          <>
-            <select
-              data-testid="worker-route-check"
-              aria-label={gt`Choose a registered check`}
-              value={route?.json ?? ""}
-              onChange={(event) => setSelected(event.currentTarget.value)}
-              className="w-full rounded border border-border bg-background p-1"
-            >
-              <option value="">{gt`Choose a registered check`}</option>
-              {routes.map(({ json, label }) => (
-                <option key={json} value={json}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            {route && (
-              <>
-                <p>{gt`For a trusted, read-only check, add this entry to the ANDURIL_FACTORY_REMOTE_CHECKS array on the server and restart the server. Change node.build if the check needs another capability.`}</p>
-                <WorkerCopy key={route.json} kind="route" text={route.json} />
-              </>
-            )}
-          </>
-        ) : (
-          <p>
-            {gt`No check is registered yet. Commit the check script to the project, add its route to ANDURIL_FACTORY_REMOTE_CHECKS on the server and restart it, then register it here.`}{" "}
-            <code className="select-all break-all">{projectId}</code>
-          </p>
-        ))}
-    </details>
-  );
 }
 
 /**
@@ -544,7 +457,10 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
         isolationMode,
       });
       if (enrolled) {
-        if (!trigger.isConnected) return;
+        if (!trigger.isConnected) {
+          setBusyKey(null);
+          return;
+        }
         await showSetupCommand(enrolled, { projectId, os, distributed, listed: false });
         if (chosen) setCapabilitiesRaw(capabilities.join(", "));
       }
@@ -553,11 +469,11 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
       setError(
         gt`Enrollment was not confirmed. Refresh the fleet and remove any incomplete enrollment for this worker before retrying.`,
       );
-    } finally {
-      setBusyKey(null);
     }
+    setBusyKey(null);
   };
 
+  const notReissued = gt`No new command was issued. Refresh the fleet. If the worker already used its setup command, remove it and add it again.`;
   const handleReissueSetup = async (worker: WorkerDescriptor) => {
     if (!canManageFleet || !onReissueSetup || mutationsDisabled) return;
     setFeedbackTarget(worker);
@@ -575,20 +491,18 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
         workerId: worker.workerId,
         ...(loopback && worker.os !== "windows" ? { useCoordinatorCheckout: true } : {}),
       });
-      if (reissued.worker.workerId !== worker.workerId) throw new Error("Wrong worker.");
-      await showSetupCommand(reissued, {
-        projectId,
-        os: worker.os,
-        distributed: worker.labels.dispatch === "distributed",
-        listed: true,
-      });
+      if (reissued.worker.workerId === worker.workerId)
+        await showSetupCommand(reissued, {
+          projectId,
+          os: worker.os,
+          distributed: worker.labels.dispatch === "distributed",
+          listed: true,
+        });
+      else setError(notReissued);
     } catch {
-      setError(
-        gt`No new command was issued. Refresh the fleet. If the worker already used its setup command, remove it and add it again.`,
-      );
-    } finally {
-      setBusyKey(null);
+      setError(notReissued);
     }
+    setBusyKey(null);
   };
 
   const handleUpdateLabels = async (worker: WorkerDescriptor) => {
@@ -623,9 +537,8 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
       setError(
         gt`Change not confirmed. Refresh and verify the worker status and your permissions before retrying.`,
       );
-    } finally {
-      setBusyKey(null);
     }
+    setBusyKey(null);
   };
 
   const handleAvailability = async (worker: WorkerDescriptor) => {
@@ -654,9 +567,8 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
       setError(
         gt`Change not confirmed. Refresh and verify the worker status and your permissions before retrying.`,
       );
-    } finally {
-      setBusyKey(null);
     }
+    setBusyKey(null);
   };
 
   const handleRevoke = async (worker: WorkerDescriptor) => {
@@ -683,9 +595,8 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
       setError(
         gt`Change not confirmed. Refresh and verify the worker status and your permissions before retrying.`,
       );
-    } finally {
-      setBusyKey(null);
     }
+    setBusyKey(null);
   };
 
   const feedbackWorker =
@@ -979,17 +890,6 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                     disabled={mutationsDisabled}
                     reregister={setup && "capabilities" in setup ? setup.reregister : undefined}
                     onRemove={props.onRemoveCheck}
-                  />
-                ) : null}
-                {setup &&
-                "reason" in setup &&
-                setup.reason === "no_routes" &&
-                props.environmentId &&
-                props.projectId &&
-                !props.expired ? (
-                  <CoordinatorSettings
-                    environmentId={props.environmentId}
-                    projectId={props.projectId}
                   />
                 ) : null}
                 <Button
