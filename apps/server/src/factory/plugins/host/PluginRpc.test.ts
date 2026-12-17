@@ -557,10 +557,12 @@ it.effect("only a project owner chooses the default model, and only by saving a 
     ])
       assert.strictEqual((yield* Effect.flip(refused)).reason, "not_permitted");
     assert.strictEqual((yield* host.getBinding(projectId, pluginName))._tag, "None");
-    assert.strictEqual(
-      (yield* Effect.flip(choose("user:alice", { model: " " }))).reason,
-      "invalid_config",
-    );
+    // A model with no price would be refused by every build, so it can't be saved.
+    for (const model of [" ", "unpriced-model"])
+      assert.strictEqual(
+        (yield* Effect.flip(choose("user:alice", { model }))).reason,
+        "invalid_config",
+      );
 
     const saved = yield* choose("user:alice");
     assert.deepStrictEqual(saved.binding.config, { providerFamily: "codex", model: "gpt-5-codex" });
