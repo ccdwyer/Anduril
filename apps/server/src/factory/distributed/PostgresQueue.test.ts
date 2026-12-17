@@ -195,6 +195,14 @@ it.skipIf(!url)(
           [2, "second"],
         ],
       );
+
+      // Builds switched off: one project's waiting jobs, then every project's.
+      yield* Store.enqueue({ ...job, jobId: "beta", stepId: "beta", projectId: "beta" });
+      assert.deepStrictEqual((yield* Store.cancelQueuedBuilds("ordered")).toSorted(), [
+        "first",
+        "second",
+      ]);
+      assert.deepStrictEqual(yield* Store.cancelQueuedBuilds(null), ["beta"]);
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise);
   },
 );

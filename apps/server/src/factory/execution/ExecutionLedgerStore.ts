@@ -1594,9 +1594,11 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
   ) {
     if (options.checkBuilds === false) return;
     const off = yield* buildsDecision(sql, projectId);
+    // A switch that couldn't be read refuses as a storage failure, which retries; only a
+    // confirmed off is final.
     if (off)
       return yield* new ExecutionLedgerError({
-        reason: "builds_disabled",
+        reason: off === "unchecked" ? "store" : "builds_disabled",
         message: buildsOffMessage(off),
       });
   });

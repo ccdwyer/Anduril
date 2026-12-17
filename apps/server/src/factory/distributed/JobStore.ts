@@ -380,11 +380,16 @@ export const cancelQueuedForProject = Effect.fn("JobStore.cancelQueuedForProject
   function* (projectId: string | null) {
     const sql = yield* SqlClient.SqlClient;
     const now = yield* expire();
-    const cancelled = yield* sql<{ readonly job_id: string }>`UPDATE factory_distributed_jobs
+    const cancelled = yield* projectId === null
+      ? sql<{ readonly job_id: string }>`UPDATE factory_distributed_jobs
  SET state='cancelled',lease_digest=NULL,updated_at_ms=${now}
- WHERE state='queued' AND (${projectId} IS NULL OR project_id=${projectId})
+ WHERE state='queued'
+ RETURNING job_id`
+      : sql<{ readonly job_id: string }>`UPDATE factory_distributed_jobs
+ SET state='cancelled',lease_digest=NULL,updated_at_ms=${now}
+ WHERE state='queued' AND project_id=${projectId}
  RETURNING job_id`;
-    return cancelled.length;
+    return cancelled.map((row) => row.job_id);
   },
   atomic,
   sanitize,
@@ -398,7 +403,7 @@ export const cancelQueuedBuilds = Effect.fn("JobStore.cancelQueuedBuilds")(funct
   if (!isPg(sql)) {
     const [present] = yield* sql`SELECT 1 AS present FROM sqlite_master
       WHERE type = 'table' AND name = 'factory_distributed_jobs'`;
-    if (!present) return 0;
+    if (!present) return [];
   }
   return yield* cancelQueuedForProject(projectId);
 });

@@ -65,6 +65,7 @@ describe("ExecutionMigrations", () => {
           yield* sql`DROP TABLE factory_member_cap_history`;
           yield* sql`DROP INDEX factory_dispatch_by_member`;
           yield* sql`ALTER TABLE factory_dispatch_outbox DROP COLUMN billing_actor_id`;
+          yield* sql`DROP TABLE factory_builds_cancelled_jobs`;
           yield* sql`DROP TABLE factory_builds_switches`;
           yield* sql`DELETE FROM factory_execution_sql_migrations WHERE migration_id>=9`;
           yield* sql`INSERT INTO factory_execution_correlations
@@ -225,6 +226,7 @@ describe("ExecutionMigrations", () => {
           tables.map((t) => t.name),
           [
             "factory_approval_wakeups",
+            "factory_builds_cancelled_jobs",
             "factory_builds_switches",
             "factory_candidate_job_history",
             "factory_candidate_jobs",

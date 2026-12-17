@@ -437,8 +437,11 @@ export const makePort = Effect.gen(function* () {
         const run = records.runs.find((candidate) => candidate.id === target.runId);
         if (run === undefined) return "refused" as const;
         if (!(yield* canSend(target, commandIds))) return "refused" as const;
-        // A continuation starts a new builder turn, so it waits for builds like any other.
-        if (yield* buildsDecision(sql, records.thread.projectId)) return "builds_disabled" as const;
+        // A continuation starts a new builder turn, so it waits for builds like any other. A
+        // switch that couldn't be read is an error, which is asked again, not a final refusal.
+        const off = yield* buildsDecision(sql, records.thread.projectId);
+        if (off === "unchecked") return yield* Effect.fail("builds switch could not be read");
+        if (off) return "builds_disabled" as const;
         // Change B: what waits or runs on the thread as it is queued, read before it is.
         const waiting = records.runs
           .filter((other) => other.id !== target.runId && UNENDED_RUN.has(other.status))

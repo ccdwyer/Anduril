@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
 import {
+  FactoryAuthoringError,
   FactoryAttemptId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
@@ -4636,6 +4637,12 @@ it.effect(
       assert.instanceOf(pinned, StepFailed);
       assert.strictEqual(pinned.reason, "builds_disabled");
       assert.include(pinned.message, "for every project by the server setting");
+      // A switch that can't be read is a passing failure: the step may run again, not fail for good.
+      yield* sql`ALTER TABLE factory_builds_switches RENAME COLUMN enabled TO unreadable`;
+      const blip = yield* step("e");
+      assert.instanceOf(blip, FactoryAuthoringError);
+      assert.strictEqual(blip.reason, "store");
+      assert.include(blip.message, "could not be checked");
       assert.strictEqual(launches, 0);
     }).pipe(
       Effect.provide(

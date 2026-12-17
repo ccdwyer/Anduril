@@ -99,6 +99,39 @@ export const writeBuildsSwitch = Effect.fn("BuildsSwitch.write")(function* (
   return row ? { enabled: input.enabled, updatedAtMs: Number(row.updated_at_ms) } : null;
 });
 
+/** Builds are confirmed off. A read that failed ("unchecked") is not a confirmed no. */
+export const buildsConfirmedOff = (
+  reason: BuildsOffReason | null,
+): reason is "pinned_off" | "unreadable" | "server_not_allowed" | "project_off" =>
+  reason !== null && reason !== "unchecked";
+
+type CancelReason = "pinned_off" | "server_not_allowed" | "project_off";
+
+/** Remembers why these queued remote jobs were cancelled, so their waiters fail with the reason. */
+export const recordBuildsCancellations = Effect.fn("BuildsSwitch.recordCancellations")(function* (
+  sql: SqlClient.SqlClient,
+  jobIds: ReadonlyArray<string>,
+  reason: CancelReason,
+  nowMs: number,
+) {
+  for (const jobId of jobIds)
+    yield* sql`INSERT INTO factory_builds_cancelled_jobs (job_id, reason, cancelled_at_ms)
+      VALUES (${jobId}, ${reason}, ${nowMs}) ON CONFLICT (job_id) DO NOTHING`;
+});
+
+/** Why builds cancelled this job, or null if they did not. */
+export const buildsCancellation = Effect.fn("BuildsSwitch.cancellation")(function* (
+  sql: SqlClient.SqlClient,
+  jobId: string,
+) {
+  const [table] = yield* sql`SELECT 1 AS present FROM sqlite_master
+    WHERE type = 'table' AND name = 'factory_builds_cancelled_jobs'`;
+  if (!table) return null;
+  const [row] = yield* sql<{ readonly reason: CancelReason }>`
+    SELECT reason FROM factory_builds_cancelled_jobs WHERE job_id = ${jobId}`;
+  return row?.reason ?? null;
+});
+
 export type BuildsOffReason =
   | "pinned_off"
   | "unreadable"

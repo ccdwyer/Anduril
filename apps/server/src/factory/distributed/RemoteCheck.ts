@@ -15,7 +15,12 @@ import { listRoutes } from "../fleet/checks/CheckRoutes.ts";
 import { registeredCheckRefusal } from "../fleet/checks/TrustedChecks.ts";
 import { StepFailed, type TrustedActionHandler } from "../interpreter/ControlFlowExecutor.ts";
 import * as JobStore from "./JobStore.ts";
-import { buildsDecision, buildsOffMessage } from "../execution/BuildsSwitch.ts";
+import {
+  buildsCancellation,
+  buildsConfirmedOff,
+  buildsDecision,
+  buildsOffMessage,
+} from "../execution/BuildsSwitch.ts";
 import { MAX_SERVED_FILE_BYTES, readRegularFile } from "./RegularFile.ts";
 import { packRevision } from "./Snapshot.ts";
 import { JobSpec } from "./Protocol.ts";
@@ -440,13 +445,16 @@ export const makeRemoteCheckHandler =
           return yield* refuse("Remote check requires a leased workspace.");
       });
       // A replayed job already ran; a new one waits for builds, checked again after staging.
+      // Only a confirmed off is final; a switch that couldn't be read refuses for now.
       const verifyBuilds = buildsDecision(options.stateSql, definition.projectId).pipe(
         Effect.flatMap((off) =>
-          off
+          buildsConfirmedOff(off)
             ? Effect.fail(
                 new StepFailed({ reason: "builds_disabled", message: buildsOffMessage(off) }),
               )
-            : Effect.void,
+            : off
+              ? Effect.fail(refuse(buildsOffMessage(off)))
+              : Effect.void,
         ),
       );
       yield* verifyWorkspace;
@@ -462,6 +470,17 @@ export const makeRemoteCheckHandler =
         const next = yield* JobStore.status(jobId);
         if (!next) return yield* refuse("Remote check disappeared.");
         view = next;
+      }
+      // Cancelled because builds went off: final with the reason, even if they are back on now.
+      if (view.state === "cancelled") {
+        const cancelled = yield* buildsCancellation(options.stateSql, jobId).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (cancelled)
+          return yield* new StepFailed({
+            reason: "builds_disabled",
+            message: buildsOffMessage(cancelled),
+          });
       }
       if (
         view.state !== "passed" ||

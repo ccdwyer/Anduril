@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { StepFailed, type TrustedActionHandler } from "../interpreter/ControlFlowExecutor.ts";
 import * as JobStore from "./JobStore.ts";
+import type { JobSpec } from "./Protocol.ts";
 import * as Snapshot from "./Snapshot.ts";
 import * as SnapshotObjects from "./SnapshotObjects.ts";
 import { distributedEventsMigration } from "./EventsMigration.ts";
@@ -32,6 +33,8 @@ import * as CheckRoutes from "../fleet/checks/CheckRoutes.ts";
 import { runAuthoringMigrations } from "../authoring/registry/AuthoringMigrations.ts";
 import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
 import { registeredCheckRefusal } from "../fleet/checks/TrustedChecks.ts";
+import { recordBuildsCancellations } from "../execution/BuildsSwitch.ts";
+import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 
 // These tests are about other gates; builds are on for every project here.
 beforeEach(() => void vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1"));
@@ -543,6 +546,51 @@ it.effect("does not cancel a live check when the coordinator clock is ahead of t
       spy.mockRestore();
     }
   }).pipe(Effect.scoped, Effect.provide(database)),
+);
+
+it.live(
+  "a check cancelled because builds went off fails for good, even once they are back on",
+  () =>
+    Effect.gen(function* () {
+      const { handler, workspacePath } = yield* fixture;
+      yield* runFactoryExecutionMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
+      VALUES ('server', 1, 'admin', 1), ('project:project', 1, 'owner', 1)`;
+      const enqueue = JobStore.enqueue;
+      // Right after the job is queued, the owner switches builds off and on again, as setBuilds does,
+      // before the waiter looks at the job.
+      const flipOffAndOn = Effect.gen(function* () {
+        yield* sql`UPDATE factory_builds_switches SET enabled = 0 WHERE scope <> 'server'`;
+        const cancelled = yield* JobStore.cancelQueuedForProject("project");
+        yield* recordBuildsCancellations(sql, cancelled, "project_off", 2);
+        yield* sql`UPDATE factory_builds_switches SET enabled = 1`;
+      }).pipe(Effect.orDie);
+      const enqueueThenFlip = <E>(
+        job: JobSpec,
+        snapshot?: Uint8Array,
+        verifyAfterStaging?: Effect.Effect<void, E>,
+      ) => enqueue(job, snapshot, verifyAfterStaging).pipe(Effect.tap(() => flipOffAndOn));
+      const spy = vi.spyOn(JobStore, "enqueue").mockImplementationOnce(enqueueThenFlip);
+      try {
+        const failure = yield* Effect.flip(
+          handler(context()).pipe(
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromUnknown({
+                T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify([pin]),
+                T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ project: workspacePath }),
+              }),
+            ),
+          ),
+        );
+        assert.instanceOf(failure, StepFailed);
+        assert.strictEqual(failure.reason, "builds_disabled");
+        assert.include(failure.message, "switched off for this project");
+      } finally {
+        spy.mockRestore();
+      }
+    }).pipe(Effect.scoped, Effect.provide(database)),
 );
 
 it.live("cancels an unclaimed job at its original deadline and refuses replay", () =>

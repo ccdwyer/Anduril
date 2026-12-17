@@ -27,7 +27,7 @@ Open **Board → Project setup**. The count includes the required checks for a v
 
 A project owner chooses the AI model new builds use under **Default model**, then selects **Use this model**. Factory can budget only models it has a price for, so the others show **(no price yet)** and can't be chosen. The project's choice wins over any default set on the server.
 
-Builds start switched off. When they are on, AI agents run and edit code in this project's working copies, and checks run on them. Two people decide: a server administrator allows builds on the server, and a project owner switches them on for the project under **Builds switched on**. If you are both, one click does both. Until the server allows builds, a project owner sees **Ask a server administrator to allow builds on this server.** Each change takes effect at once and is recorded in the project's audit log.
+Builds start switched off. When they are on, AI agents run and edit code in this project's working copies, and checks run on them. Two people decide: a server administrator allows builds on the server, and a project owner switches them on for the project under **Builds switched on**. If you are both, one click does both. Until the server allows builds, a project owner sees **Ask a server administrator to allow builds on this server.** Each change takes effect at once and is audited: a project's switch in that project's audit log, and the server's permission in the server-wide audit log.
 
 Turning builds off starts no new AI turns or checks, and work still waiting to start is cancelled. Work that already started may finish, and its build then stops and says builds are off.
 
