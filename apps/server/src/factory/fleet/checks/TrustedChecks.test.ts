@@ -77,7 +77,7 @@ const checkout = () => {
   git("add", ".");
   git("-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "init");
   const contentSha256 = NodeCrypto.createHash("sha256").update(script).digest("hex");
-  return { root, contentSha256 };
+  return { root, contentSha256, git };
 };
 
 it.effect(
@@ -244,6 +244,50 @@ it.effect(
         (yield* call("script", { ...pin, projectId: ProjectId.make("beta") })).status,
         403,
       );
+      const { token: shortLived } = yield* (yield* WorkerRegistryPort).issueShortLivedCredential({
+        workerId,
+        projectId,
+      });
+      for (const authorization of [undefined, "Bearer " + shortLived]) {
+        const refused = yield* handleWorkerJob(
+          HttpServerRequest.fromWeb(
+            new Request("http://localhost/jobs/script", {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                ...(authorization ? { authorization } : {}),
+              },
+              body: JSON.stringify(pin),
+            }),
+          ),
+          workerId,
+          "script",
+        );
+        assert.oneOf(refused.status, [401, 403]);
+      }
+      // Once the commit moves on, only a regular file in the checkout can supply the registered bytes.
+      const verify = NodePath.join(repo.root, "checks", "verify");
+      NodeFS.writeFileSync(verify, "#!/bin/sh\necho newer\n");
+      repo.git(
+        "-c",
+        "user.name=T",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-qam",
+        "newer",
+      );
+      const outside = NodePath.join(NodeFS.mkdtempSync(repo.root + "-outside-"), "verify");
+      NodeFS.writeFileSync(outside, "#!/bin/sh\necho ok\n");
+      NodeFS.rmSync(verify);
+      NodeFS.symlinkSync(outside, verify);
+      assert.strictEqual((yield* call("script", pin)).status, 404);
+      NodeFS.rmSync(verify);
+      NodeChildProcess.execFileSync("mkfifo", [verify]);
+      assert.strictEqual((yield* call("script", pin)).status, 404);
+      NodeFS.rmSync(NodePath.dirname(outside), { recursive: true, force: true });
+      NodeFS.rmSync(verify);
+      repo.git("reset", "-q", "--hard", "HEAD~1");
       yield* job("first");
       const claimed = yield* call("pull", { actions: [pin] });
       assert.strictEqual(claimed.status, 200);
