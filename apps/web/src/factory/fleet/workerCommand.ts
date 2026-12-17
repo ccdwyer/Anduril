@@ -15,22 +15,29 @@ export function localWorkerLauncher(os: WorkerOs, script?: string) {
 
 const shellQuote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
-// curl follows no redirect, and over HTTPS refuses any other protocol. Only this computer's own
-// address may use plain HTTP.
+// curl reads no config file, follows no redirect and fetches only the server's own protocol. Only
+// this computer's own address may use plain HTTP. The setup code goes in sh's environment, which
+// other accounts can't read, rather than its arguments.
 export function workerInstallCommand(origin: string, payload: string) {
   const url = URL.parse(origin);
-  const transport =
-    url?.protocol === "http:" && isLocalCoordinator(url)
-      ? ""
-      : "--proto '=https' --proto-redir '=https' ";
+  const protocol = url?.protocol === "http:" && isLocalCoordinator(url) ? "'=http'" : "'=https'";
   return (
-    "curl " +
-    transport +
-    "--max-redirs 0 -fsSL " +
+    "curl -q --globoff --proto " +
+    protocol +
+    " --proto-redir " +
+    protocol +
+    " --max-redirs 0 -fsSL " +
     shellQuote(origin + "/api/factory/worker/install.sh") +
-    " | sh -s -- " +
-    shellQuote(origin) +
-    " " +
-    shellQuote(payload)
+    " | FACTORY_WORKER_SETUP=" +
+    shellQuote(payload) +
+    " sh -s -- " +
+    shellQuote(origin)
   );
+}
+
+// The same for a worker run from this checkout. Windows has no such prefix, so it keeps the argument.
+export function workerCheckoutCommand(os: WorkerOs, launcher: string, payload: string) {
+  return os === "windows"
+    ? "node " + launcher + " --setup " + payload
+    : "FACTORY_WORKER_SETUP=" + shellQuote(payload) + " node " + launcher + " --setup";
 }

@@ -958,7 +958,8 @@ async function installChecks(settings, target, signal) {
       JSON.stringify({ actions, ...incomplete }),
       { mode: 0o600 },
     );
-    const previous = NodeFS.existsSync(target) ? staging + "-previous" : null;
+    const previous = NodeFS.existsSync(target) ? target + ".previous" : null;
+    if (previous) await removeOwnedTree(previous);
     if (previous) await NodeFSP.rename(target, previous);
     await NodeFSP.rename(staging, target);
     if (previous) await removeOwnedTree(previous);
@@ -1053,7 +1054,10 @@ async function retireWorker(config) {
   const result = await confirm(verifiedClean);
   // Stopping the service can end this process, so the result is printed first.
   const stopService = () =>
-    removeService(NodePath.basename(file, ".json"), { fromService: true }).catch(() => {});
+    removeService(NodePath.basename(file, ".json"), { fromService: true }).catch((error) => {
+      console.error(error instanceof SetupFailure ? error.message : "Could not stop the worker.");
+      process.exitCode = 1;
+    });
   if (
     !verifiedClean ||
     result?.wipe?.workerId !== config.workerId ||
@@ -1075,6 +1079,9 @@ async function startProfile(settings, file, signal, { retry = false } = {}) {
   const { scratchDirectory } = settings;
   const target = file + ".actions";
   const manifest = settings.FACTORY_WORKER_MANIFEST ?? NodePath.join(target, "actions.json");
+  // A replacement of the installed checks cut short between its two renames keeps the previous set.
+  if (generated && !NodeFS.existsSync(target) && NodeFS.existsSync(target + ".previous"))
+    await NodeFSP.rename(target + ".previous", target);
   try {
     const partial =
       retry &&
@@ -1198,6 +1205,9 @@ ${strings}
       ],
       stop: [["launchctl", ["bootout", domain + "/" + label]]],
       running: ["launchctl", ["print", domain + "/" + label]],
+      // launchctl print exits 113 for a job it does not know.
+      stoppedCodes: [113],
+      retire: { before: [], after: [["launchctl", ["bootout", domain + "/" + label]]] },
       log,
     };
   }
@@ -1229,16 +1239,27 @@ WantedBy=default.target
       ],
       stop: [["systemctl", ["--user", "disable", "--now", unit]]],
       running: ["systemctl", ["--user", "is-active", "--quiet", unit]],
+      // systemctl is-active exits 3 for an inactive unit and 4 for one it does not know.
+      stoppedCodes: [3, 4],
+      retire: {
+        before: [["systemctl", ["--user", "disable", unit]]],
+        after: [
+          ["systemctl", ["--user", "daemon-reload"]],
+          ["systemctl", ["--user", "stop", "--no-block", unit]],
+        ],
+      },
       log: "journalctl --user -u " + unit,
     };
   }
   return null;
 }
 
+// Null when the command succeeded; otherwise its message and exit code (a string such as ENOENT
+// when the tool is missing).
 const runService = (file, args) =>
   new Promise((resolve) => {
     NodeChildProcess.execFile(file, args, { timeout: 15_000 }, (error, _stdout, stderr) =>
-      resolve(error ? stderr.trim() || error.message : null),
+      resolve(error ? { message: stderr.trim() || error.message, code: error.code } : null),
     );
   });
 
@@ -1255,7 +1276,7 @@ async function installService(profile) {
       await NodeFSP.rm(service.file, { force: true });
       throw new SetupFailure(
         "The worker is set up, but it could not start in the background (" +
-          failure +
+          failure.message +
           "). Start it in this terminal instead with:\n" +
           localWorkerCommand(profile),
       );
@@ -1275,48 +1296,73 @@ async function installService(profile) {
   return true;
 }
 
+const stopRefusal = (failure) =>
+  new SetupFailure(
+    "Could not stop the background worker (" +
+      failure.message +
+      "), so nothing was removed. Run the same command again. If it still fails, restart this computer and try once more.",
+  );
+
+// Removes the background service only once it is known to be stopped. A status that can't be read
+// counts as still running.
 async function removeService(profile, { fromService = false } = {}) {
   const service = serviceDefinition(profile);
-  if (!service || !NodeFS.existsSync(service.file)) return;
+  if (!service || !NodeFS.existsSync(service.file)) return false;
   if (fromService) {
+    // Stopping the service ends this process, so it is disabled and removed first, then stopped last.
+    for (const [file, args] of service.retire.before) {
+      const failure = await runService(file, args);
+      if (failure) throw stopRefusal(failure);
+    }
     await NodeFSP.rm(service.file, { force: true });
-    // Stopping the service ends this process when the service is what runs it, so it comes last.
-    for (const [file, args] of service.stop) await runService(file, args);
-    return;
+    for (const [file, args] of service.retire.after) {
+      const failure = await runService(file, args);
+      if (failure) throw stopRefusal(failure);
+    }
+    return true;
   }
   for (const [file, args] of service.stop) {
     const failure = await runService(file, args);
-    if (failure && !(await runService(...service.running)))
-      throw new SetupFailure(
-        "Could not stop the background worker (" +
-          failure +
-          "), so nothing was removed. Run the same command again. If it still fails, restart this computer and try once more.",
-      );
+    if (!failure) continue;
+    const status = await runService(...service.running);
+    if (!status || !service.stoppedCodes.includes(status.code)) throw stopRefusal(failure);
   }
   await NodeFSP.rm(service.file, { force: true });
+  return true;
 }
 
 // A worker runs code from every revision it checks, so it does not belong next to the server's secrets.
-async function runsOnCoordinator(origin) {
+const normalAddress = (address) => {
+  const plain = String(address ?? "")
+    .toLowerCase()
+    .replace(/%.*$/, "");
+  return plain.replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/, "$1");
+};
+export async function runsOnCoordinator(origin, lookup = NodeDnsPromises.lookup) {
   const host = new URL(origin).hostname.replace(/^\[|\]$/g, "");
-  const addresses = NodeOS.networkInterfaces();
   const local = new Set(
-    Object.values(addresses)
+    Object.values(NodeOS.networkInterfaces())
       .flat()
-      .map((entry) => entry?.address),
+      .map((entry) => normalAddress(entry?.address)),
   );
-  const resolved = await NodeDnsPromises.lookup(host, { all: true }).catch((error) => {
-    throw new SetupFailure(
-      "Could not look up the server address " +
-        JSON.stringify(host) +
-        " (" +
-        (error.code ?? "no answer") +
-        "), so the worker can't tell whether this is the server's own computer, and it stops to be safe. Check this computer's network connection and run the same command again. If this computer is not the server and its address can't be looked up from here, add --on-coordinator to the end of the command to skip this check.",
-    );
+  const resolved = await lookup(host, { all: true })
+    .then(
+      (answers) => (answers.length ? answers : Promise.reject(new Error("no answer"))),
+      (error) => Promise.reject(error),
+    )
+    .catch((error) => {
+      throw new SetupFailure(
+        "Could not look up the server address " +
+          JSON.stringify(host) +
+          " (" +
+          (error.code ?? "no answer") +
+          "), so the worker can't tell whether this is the server's own computer, and it stops to be safe. Check that this computer's network works and that the server address in the command is right, then run the same command again.",
+      );
+    });
+  return resolved.some(({ address }) => {
+    const normal = normalAddress(address);
+    return local.has(normal) || normal === "::1" || normal.startsWith("127.");
   });
-  return resolved.some(
-    ({ address }) => local.has(address) || address === "::1" || address.startsWith("127."),
-  );
 }
 const onCoordinatorRefusal =
   "This is the computer that runs the Anduril server. A worker runs project code from every revision it checks, so it belongs on a separate computer: run this same command there. Your setup code was not used. To run a worker on this computer anyway, add --on-coordinator to the end of the command.";
@@ -1326,14 +1372,19 @@ export function refuseRoot(uid = process.getuid?.()) {
   if (uid === 0) throw new SetupFailure(rootRefusal);
 }
 
+// The only temporary folder a profile may use, so uninstall can tell it from an edited path.
+const scratchFor = async (profile) =>
+  NodePath.join(await NodeFSP.realpath(NodeOS.tmpdir()), "factory-worker-" + profile);
+
 // Saves a private profile in one step, so an interrupted write never leaves half a file.
 async function savePrivate(file, settings) {
   const temporary = file + "." + NodeCrypto.randomBytes(6).toString("hex") + ".tmp";
-  await NodeFSP.writeFile(temporary, JSON.stringify(settings), { mode: 0o600, flag: "wx" });
-  await NodeFSP.rename(temporary, file).catch(async (error) => {
-    await NodeFSP.rm(temporary, { force: true });
-    throw error;
-  });
+  await NodeFSP.writeFile(temporary, JSON.stringify(settings), { mode: 0o600, flag: "wx" })
+    .then(() => NodeFSP.rename(temporary, file))
+    .catch(async (error) => {
+      await NodeFSP.rm(temporary, { force: true });
+      throw error;
+    });
 }
 
 // Deletes a folder this worker made, only after checking it is a private folder of this account.
@@ -1351,24 +1402,44 @@ async function removeOwnedTree(path) {
 const releaseFiles = ["worker.mjs", "builder.mjs", "codex-review.mjs"];
 // The installer downloads into a fresh folder. Only after setup succeeds does it become the
 // versioned copy that the service runs, so workers already running keep their own files.
-async function adoptRelease(directory) {
-  const given = process.env.FACTORY_WORKER_RELEASE;
-  const release = given && (await NodeFSP.realpath(given).catch(() => null));
-  if (!release || NodePath.dirname(workerScript) !== release) return;
-  requireValid(
-    NodePath.dirname(release) === directory &&
-      /^download\.[A-Za-z0-9]+$/.test(NodePath.basename(release)),
-  );
-  await privatePath(release, true);
+async function releaseFilesIn(folder) {
   const contents = [];
   for (const name of releaseFiles)
-    contents.push(await NodeFSP.readFile(NodePath.join(release, name)));
+    contents.push(await NodeFSP.readFile(NodePath.join(folder, name)).catch(() => null));
+  return contents;
+}
+async function adoptRelease(directory) {
+  const given = process.env.FACTORY_WORKER_RELEASE;
+  if (!given) return;
+  // Paths are compared after resolving links, since HOME or the temp folder may be one (/var on macOS).
+  const release = await NodeFSP.realpath(given).catch(() => null);
+  const running = await NodeFSP.realpath(NodePath.dirname(workerScript)).catch(() => null);
+  if (
+    !release ||
+    release !== running ||
+    NodePath.dirname(release) !== (await NodeFSP.realpath(directory).catch(() => null)) ||
+    !/^download\.[A-Za-z0-9]+$/.test(NodePath.basename(release))
+  )
+    throw new SetupFailure(
+      "The worker could not move its downloaded files into place. Run the same command again.",
+    );
+  await privatePath(release, true);
+  const contents = await releaseFilesIn(release);
+  requireValid(contents.every(Boolean));
+  const digest = NodeCrypto.createHash("sha256");
+  for (const bytes of contents) digest.update(String(bytes.length) + ":").update(bytes);
   const versions = NodePath.join(directory, "versions");
   await NodeFSP.mkdir(versions, { recursive: true, mode: 0o700 });
   await privatePath(versions, true);
-  const target = NodePath.join(versions, hash(Buffer.concat(contents)).slice(0, 16));
-  if (NodeFS.existsSync(target)) await removeOwnedTree(release);
-  else await NodeFSP.rename(release, target);
+  const target = NodePath.join(versions, digest.digest("hex"));
+  const existing = NodeFS.existsSync(target) ? await releaseFilesIn(target) : null;
+  if (existing?.every((bytes, index) => bytes?.equals(contents[index]))) {
+    await removeOwnedTree(release);
+  } else {
+    // A copy that differs from its name is replaced rather than trusted.
+    if (existing) await removeOwnedTree(target);
+    await NodeFSP.rename(release, target);
+  }
   workerScript = NodePath.join(target, "worker.mjs");
 }
 
@@ -1422,14 +1493,7 @@ async function workerProfile(args, env, signal, options = {}) {
     const settings = await NodeFSP.readFile(file, "utf8").then(JSON.parse, () => null);
     const scratch = settings?.scratchDirectory;
     // Only the temporary folder setup made for this profile is deleted, never a path edited in.
-    if (
-      scratch !== undefined &&
-      !(
-        typeof scratch === "string" &&
-        NodePath.isAbsolute(scratch) &&
-        NodePath.basename(scratch) === "factory-worker-" + value
-      )
-    )
+    if (scratch !== undefined && scratch !== (await scratchFor(value)))
       throw new SetupFailure(
         "The saved worker settings name an unexpected temporary folder, " +
           JSON.stringify(String(scratch)) +
@@ -1439,6 +1503,7 @@ async function workerProfile(args, env, signal, options = {}) {
       );
     await removeService(value);
     await removeOwnedTree(file + ".actions");
+    await removeOwnedTree(file + ".actions.previous");
     if (scratch) await removeOwnedTree(scratch);
     await NodeFSP.rm(file, { force: true });
     await NodeFSP.rm(NodePath.join(directory, value + ".log"), { force: true });
@@ -1452,21 +1517,37 @@ async function workerProfile(args, env, signal, options = {}) {
     requireValid(/^[a-f0-9]{24}$/.test(value));
     await requireGit();
     const file = NodePath.join(directory, value + ".json");
-    await privatePath(file, false).catch(async (error) => {
-      if (error.code !== "ENOENT") throw error;
-      await removeService(value, { fromService: true });
-      throw new SetupFailure(
+    const missing = await privatePath(file, false).then(
+      () => false,
+      (error) => {
+        if (error.code !== "ENOENT") throw error;
+        return true;
+      },
+    );
+    if (missing) {
+      const message =
         "No saved worker profile for this account matches the restart command. If the worker was removed, add it again in Connections → Workers. To find saved workers, run this under the original account:\n" +
-          localWorkerCommand(),
-      );
-    });
+        localWorkerCommand();
+      // A service left behind by a removed worker removes itself and ends without an error, so it
+      // is not started again.
+      if (!(await removeService(value, { fromService: true }))) throw new SetupFailure(message);
+      console.error(message);
+      return null;
+    }
     const settings = JSON.parse(await NodeFSP.readFile(file, "utf8"));
     // The service starts here too, so a worker moved onto the server's computer stops as well.
-    if (options.onCoordinator && !settings.onCoordinator) {
-      settings.onCoordinator = true;
+    // Only an explicit flag changes the saved choice.
+    if (options.onCoordinator !== undefined && !!settings.onCoordinator !== options.onCoordinator) {
+      if (options.onCoordinator) settings.onCoordinator = true;
+      else delete settings.onCoordinator;
       await savePrivate(file, settings);
     }
-    if (!settings.onCoordinator && (await runsOnCoordinator(settings.FACTORY_COORDINATOR_URL)))
+    // Agent profiles hold only credentials and were never checked at setup.
+    if (
+      settings.scratchDirectory &&
+      !settings.onCoordinator &&
+      (await runsOnCoordinator(settings.FACTORY_COORDINATOR_URL))
+    )
       throw new SetupFailure(
         onCoordinatorRefusal.replace(
           "run this same command there. Your setup code was not used. To run a worker on this computer anyway, add --on-coordinator to the end of the command.",
@@ -1499,7 +1580,7 @@ async function workerProfile(args, env, signal, options = {}) {
       typeof code === "string" &&
       /^fws1_[A-Za-z0-9_-]{43}$/.test(code),
   );
-  if (!agent && !options.onCoordinator && (await runsOnCoordinator(origin)))
+  if (!agent && options.onCoordinator !== true && (await runsOnCoordinator(origin)))
     throw new SetupFailure(onCoordinatorRefusal);
   const setupCodeSha256 = hash(code);
   if (!agent) await requireGit();
@@ -1515,10 +1596,7 @@ async function workerProfile(args, env, signal, options = {}) {
     projectId,
     ...(!agent
       ? {
-          scratchDirectory: NodePath.join(
-            await NodeFSP.realpath(NodeOS.tmpdir()),
-            "factory-worker-" + profile,
-          ),
+          scratchDirectory: await scratchFor(profile),
         }
       : {}),
     ...(!agent && manifest ? { FACTORY_WORKER_MANIFEST: manifest } : {}),
@@ -1526,7 +1604,7 @@ async function workerProfile(args, env, signal, options = {}) {
       ? { repository }
       : {}),
     ...(!agent && options.checkout ? { repository: NodePath.resolve(options.checkout) } : {}),
-    ...(!agent && options.onCoordinator ? { onCoordinator: true } : {}),
+    ...(!agent && options.onCoordinator === true ? { onCoordinator: true } : {}),
     ...(!agent ? { setupCodeSha256 } : {}),
   };
   const setup = { ...settings, FACTORY_WORKER_TOKEN: code };
@@ -1571,16 +1649,38 @@ async function workerProfile(args, env, signal, options = {}) {
   // A new command for the same worker replaces the saved credential with the one its code buys.
   if (!handle) {
     await privatePath(file, false);
-    const saved = JSON.parse(await NodeFSP.readFile(file, "utf8"));
+    // An empty or damaged profile, such as one cut short by a crash, is replaced by a new command.
+    const stored = await NodeFSP.readFile(file, "utf8")
+      .then(
+        (text) => {
+          const parsed = JSON.parse(text);
+          return parsed && typeof parsed === "object" && parsed.FACTORY_WORKER_TOKEN
+            ? parsed
+            : null;
+        },
+        () => null,
+      )
+      .catch(() => null);
+    const saved = stored ?? { ...settings };
     if (settings.repository) saved.repository = settings.repository;
     if (settings.onCoordinator) saved.onCoordinator = true;
-    if (saved.setupCodeSha256 !== setupCodeSha256) {
-      const { token, hostName } = await exchange();
+    else delete saved.onCoordinator;
+    if (!stored || (saved.setupCodeSha256 && saved.setupCodeSha256 !== setupCodeSha256)) {
+      const { token, hostName } = await exchange().catch((error) => {
+        if (stored || error instanceof NotReady) throw error;
+        throw new SetupFailure(
+          "The saved settings for this worker are damaged, and this setup command was already used. Get a new command in Connections → Workers and run it; it replaces them.",
+        );
+      });
       saved.FACTORY_WORKER_TOKEN = token;
       saved.setupCodeSha256 = setupCodeSha256;
       if (validText(hostName)) saved.hostName = hostName;
-      console.log("Worker enrolled again with the new command.");
-    }
+      if (stored) console.log("Worker enrolled again with the new command.");
+    } else if (!saved.setupCodeSha256)
+      // Set up before commands could replace the credential: its code may be spent, so it is not sent.
+      console.log(
+        "This worker was set up by an older version, so it keeps its saved credential. To give it a new one, remove it with --uninstall, then run a new command from Connections → Workers.",
+      );
     await savePrivate(file, saved);
     return finishSetup(await startProfile(saved, file, signal, { retry: true }), options);
   }
@@ -1588,8 +1688,8 @@ async function workerProfile(args, env, signal, options = {}) {
     const { token, hostName } = await exchange();
     settings.FACTORY_WORKER_TOKEN = token;
     if (!agent && validText(hostName)) settings.hostName = hostName;
-    await handle.writeFile(JSON.stringify(settings));
-    await handle.sync();
+    // The reserved file stays empty until the whole profile replaces it in one step.
+    await savePrivate(file, settings);
     if (agent) {
       console.log("Start your interactive agent with the private settings in " + file);
       return null;
@@ -1655,10 +1755,11 @@ async function main() {
   const args = process.argv.slice(2);
   const single = args.at(-1) === "--once";
   if (single) args.pop();
-  const options = { foreground: single, onCoordinator: false };
+  const options = { foreground: single, onCoordinator: undefined };
   for (let i = args.length - 1; i >= 0; i--) {
     if (args[i] === "--foreground") options.foreground = true;
     else if (args[i] === "--on-coordinator") options.onCoordinator = true;
+    else if (args[i] === "--not-on-coordinator") options.onCoordinator = false;
     else if (args[i] === "--checkout" && validText(args[i + 1] ?? "")) {
       options.checkout = args[i + 1];
       args.splice(i + 1, 1);

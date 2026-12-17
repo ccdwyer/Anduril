@@ -42,7 +42,12 @@ import {
   type RouteCheckOutcome,
 } from "./RegisterChecks";
 import { focusManualCopy } from "./WorkerCopy";
-import { isLocalCoordinator, localWorkerLauncher, workerInstallCommand } from "./workerCommand";
+import {
+  isLocalCoordinator,
+  localWorkerLauncher,
+  workerCheckoutCommand,
+  workerInstallCommand,
+} from "./workerCommand";
 
 export interface WorkerAdminDrawerProps {
   readonly environmentId?: EnvironmentId;
@@ -419,10 +424,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
         : undefined;
     const command =
       installer ??
-      "node " +
-        (local ?? "scripts/factory/distributed/worker.mjs") +
-        " --setup " +
-        payload +
+      workerCheckoutCommand(target.os, local ?? "scripts/factory/distributed/worker.mjs", payload) +
         (besideServer ? " --on-coordinator" : "");
     setIssuedEnrollment({
       worker,
