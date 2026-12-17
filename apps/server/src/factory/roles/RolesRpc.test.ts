@@ -57,7 +57,7 @@ const makeTestLayer = (
   catalog?: () => readonly ServerProvider[],
   initialOwner?: ProjectRoleStore.BootstrapInitialOwnerInput,
   awaiting?: () => readonly ProviderInstanceId[],
-  auth: Layer.Layer<EnvironmentAuth> | Layer.Layer<never> = Layer.empty,
+  auth: Layer.Layer<EnvironmentAuth> = Layer.mock(EnvironmentAuth, {}),
 ) => {
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
   const sqlite = initialOwner
@@ -1495,6 +1495,18 @@ it.effect(
       assert.isTrue(guest.initialOwnerRequired);
       assert.isUndefined(guest.initialOwnerClaim);
       assert.isTrue(guest.initialOwnerPairable);
+      assert.isUndefined(guest.initialOwnerSetup);
+      const named = yield* Effect.flip(rpc.whoami({}, paired)).pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({
+            T3CODE_FACTORY: "true",
+            T3CODE_FACTORY_INITIAL_OWNER_SUBJECT: "owner@example.test",
+          }),
+        ),
+      );
+      assert.isUndefined(named.initialOwnerPairable);
+      assert.strictEqual(named.initialOwnerSetup, "initial_owner");
       const offered = yield* Effect.flip(rpc.whoami({}, admin));
       assert.isTrue(offered.initialOwnerRequired);
       assert.isTrue(offered.initialOwnerClaim);
@@ -1532,7 +1544,13 @@ it.effect(
       yield* Effect.flip(rpc.setProjectRole(later, otherAdmin));
       assert.deepStrictEqual((yield* rpc.setProjectRole(later, admin)).member.roles, ["owner"]);
       assert.notOk((yield* offer).canBecomeOwner);
-    }).pipe(Effect.provide(makeTestLayer(undefined, undefined, undefined, auth)));
+    }).pipe(
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({ T3CODE_FACTORY: "true" }),
+      ),
+      Effect.provide(makeTestLayer(undefined, undefined, undefined, auth)),
+    );
   },
 );
 

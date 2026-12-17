@@ -35,6 +35,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { readOwnerTable } from "../factory/roles/FirstOwner.ts";
+import { FIRST_OWNER_PAIRING_LABEL } from "../persistence/AuthPairingLinks.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -176,10 +177,10 @@ export class ServePortOccupiedError extends Schema.TaggedError<ServePortOccupied
 
 export class FirstOwnerFlagsError extends Schema.TaggedError<FirstOwnerFlagsError>()(
   "FirstOwnerFlagsError",
-  { flag: Schema.Literals(["--scope", "--ttl"]) },
+  { flag: Schema.Literals(["--scope", "--ttl", "--label"]) },
 ) {
   override get message(): string {
-    return `--first-owner cannot be combined with ${this.flag}. A first-owner link always has full access and lasts 5 minutes.`;
+    return `--first-owner cannot be combined with ${this.flag}. A first-owner link always has full access, lasts 5 minutes and is labelled "${FIRST_OWNER_PAIRING_LABEL}".`;
   }
 }
 
@@ -541,7 +542,9 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
       return { ...issued, offerFirstOwner: offer };
     }
     // Running this command needs this machine's server home, the same local access the startup
-    // link proves, so it mints that link again: administrator scopes and the same short life.
+    // link proves, so it mints that link again: administrator scopes, the same short life, and the
+    // same exemption from a policy that keeps clients local. The label makes redeeming it fail
+    // once Factory has a principal, whatever the timing.
     if (input.firstOwner !== "eligible")
       return yield* new FirstOwnerUnavailableError({ reason: input.firstOwner ?? "unknown" });
     const owners = yield* readOwnerTable();
@@ -550,7 +553,8 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
       scopes: AuthAdministrativeClientScopes,
       subject: EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
       ttl: FIRST_OWNER_LINK_TTL,
-      label: Option.getOrElse(input.label, () => "first owner"),
+      label: FIRST_OWNER_PAIRING_LABEL,
+      purpose: "startup",
     });
     return { ...issued, offerFirstOwner: false };
   }).pipe(
@@ -625,6 +629,8 @@ export const pairCommand = Command.make("pair", {
         return yield* new FirstOwnerFlagsError({ flag: "--scope" });
       if (flags.firstOwner && Option.isSome(flags.ttl))
         return yield* new FirstOwnerFlagsError({ flag: "--ttl" });
+      if (flags.firstOwner && Option.isSome(flags.label))
+        return yield* new FirstOwnerFlagsError({ flag: "--label" });
 
       const explicitBaseDir = Option.getOrUndefined(flags.baseDir);
       const target = yield* discoverPairTarget(explicitBaseDir);

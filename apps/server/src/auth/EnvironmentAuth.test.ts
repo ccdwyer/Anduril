@@ -6,11 +6,13 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { FIRST_OWNER_PAIRING_LABEL } from "../persistence/AuthPairingLinks.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
@@ -746,6 +748,45 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         expect(verified.scopes).toEqual(AuthAdministrativeClientScopes);
         expect(verified.subject).toBe("administrative-bootstrap");
       }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect(
+      "refuses a first-owner link once Factory has an owner, even one minted later or never withdrawn",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const sql = yield* SqlClient.SqlClient;
+          const firstOwnerLink = serverAuth.createPairingLink({
+            scopes: AuthAdministrativeClientScopes,
+            subject: EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+            label: FIRST_OWNER_PAIRING_LABEL,
+            purpose: "startup",
+          });
+          const beforeClaim = yield* firstOwnerLink;
+          const unwithdrawn = yield* firstOwnerLink;
+          yield* serverAuth.createBrowserSession(beforeClaim.credential, requestMetadata);
+
+          yield* sql`
+            INSERT INTO factory_project_principals (
+              actor_id, subject, display_name, global_operator, updated_at_ms
+            ) VALUES ('owner', 'session:owner', 'Owner', 1, 0)
+          `;
+          const afterClaim = yield* firstOwnerLink;
+
+          for (const link of [unwithdrawn, afterClaim]) {
+            const refused = yield* serverAuth
+              .createBrowserSession(link.credential, requestMetadata)
+              .pipe(Effect.flip);
+            expect(refused._tag).toBe("ServerAuthInvalidCredentialError");
+          }
+          const startupUrl = yield* serverAuth.issueStartupPairingUrl("http://127.0.0.1:3773");
+          const startupToken = new URLSearchParams(new URL(startupUrl).hash.slice(1)).get("token");
+          const startup = yield* serverAuth.createBrowserSession(
+            startupToken ?? "",
+            requestMetadata,
+          );
+          expect(startup.sessionToken).toBeTruthy();
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
     it.effect(

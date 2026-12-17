@@ -39,6 +39,7 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerHttp from "../../http.ts";
 import { hasPendingMigrations, runMigrations } from "../../persistence/Migrations.ts";
 import * as B2Runtime from "../verification/VerificationRuntime.ts";
+import { layerEnvironmentAuthTest } from "../../auth/EnvironmentAuth.testkit.ts";
 import * as C1Runtime from "../fleet/FleetRuntime.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import * as C2Runtime from "../intake/IntakeRuntime.ts";
@@ -161,6 +162,7 @@ const makeFullLiveStack = (options?: {
   );
   const b2Layer = B2Runtime.layer.pipe(Layer.provide(baseInfra));
   const c1Layer = C1Runtime.layerWith({ leaseReaper: { enabled: false } }).pipe(
+    Layer.provide(layerEnvironmentAuthTest),
     Layer.provide(baseInfra),
   );
   const c2Layer = C2Runtime.layerWith({ backgroundWorkers: { enabled: false } }).pipe(

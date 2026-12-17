@@ -33,6 +33,7 @@ import {
   parseCanonicalWorkflow,
 } from "./registry/CanonicalSerializer.ts";
 import * as B2Runtime from "../verification/VerificationRuntime.ts";
+import { layerEnvironmentAuthTest } from "../../auth/EnvironmentAuth.testkit.ts";
 import * as C1Runtime from "../fleet/FleetRuntime.ts";
 import * as C2Runtime from "../intake/IntakeRuntime.ts";
 import { WorkflowCompositionPort } from "../workflows/WorkflowCompositionPort.ts";
@@ -256,7 +257,7 @@ const makeRealDRuntimeLayer = (input: {
     leaseStore: { now: input.now },
     leaseFenceVerifier: { now: input.now },
     projectRoleStore: { now: input.now },
-  }).pipe(Layer.provideMerge(b2Layer));
+  }).pipe(Layer.provide(layerEnvironmentAuthTest), Layer.provideMerge(b2Layer));
 
   const steeringCoordinatorLayer = SteeringCoordinatorAdapter.layer.pipe(
     Layer.provide(Layer.mergeAll(FactoryCoordinator.layer, SteeringIdentity.layer)),

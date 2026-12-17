@@ -271,6 +271,8 @@ export class FactoryRolesError extends Schema.TaggedError<FactoryRolesError>()(
     initialOwnerRefused: Schema.optionalKey(Schema.Literal(true)),
     /** Running `pair --first-owner` on the server's computer can make a link that claims ownership. */
     initialOwnerPairable: Schema.optionalKey(Schema.Literal(true)),
+    /** Why `pair --first-owner` is refused: sign-ins come from an identity provider, or a setting names the first owner. */
+    initialOwnerSetup: Schema.optionalKey(Schema.Literals(["identity_provider", "initial_owner"])),
     /** The server runs inside the desktop app, which claims first ownership; it prints no startup link. */
     initialOwnerOnDesktopHost: Schema.optionalKey(Schema.Literal(true)),
     signInRequired: Schema.optionalKey(Schema.Literal(true)),

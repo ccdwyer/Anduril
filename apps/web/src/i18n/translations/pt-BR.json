@@ -4924,6 +4924,16 @@
     " no computador que executa este servidor e abra neste navegador o link que ele mostrar."
   ],
   "8556a529a6bbe66f": "O Factory ainda não tem proprietário. Este servidor faz login com um provedor de identidade, então peça à administração do servidor para indicar o primeiro proprietário em ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT e reiniciar o servidor.",
+  "883704e3f6790547": [
+    "O Factory ainda não tem dono, embora a configuração ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT deste servidor indique um. Peça à administração do servidor para reiniciá-lo para que a configuração tenha efeito, ou para removê-la e executar ",
+    ["command"],
+    " em vez disso."
+  ],
+  "f9e7a8f78df52874": [
+    "O Factory ainda não tem dono. Peça à administração do servidor para executar ",
+    ["command"],
+    " no computador em que este servidor roda. Se este servidor não puder usar esse link, o comando explica o que fazer em vez disso."
+  ],
   "9895feef1dcc6b98": "Peça um convite a um proprietário do projeto. Encontre seu ID de convite em Configurações → Acesso.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Detalhes da execução",
@@ -10769,7 +10779,7 @@
   "a27785e04cae4305": "Pareando o backend",
   "8049e9ba2e8b4867": "Token de pareamento",
   "d4b0ca60ae3b2b8c": "Para obter um novo link, execute este comando no computador onde o Anduril está rodando e abra o link que ele mostra.",
-  "2c736f286e3b4449": "Configurando um servidor novo que ainda não tem dono? Execute isto para se tornar o primeiro proprietário:",
+  "b2c460036801d7cd": "Se ninguém for dono do Factory neste servidor ainda, execute isto em vez disso para se tornar o primeiro dono:",
   "4f7aa9206a014532": [
     "Host:",
     " ",

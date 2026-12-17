@@ -4833,6 +4833,16 @@
     " på datorn där servern körs och öppnar sedan länken som skrivs ut i den här webbläsaren."
   ],
   "8556a529a6bbe66f": "Factory har ingen ägare än. Den här servern loggar in personer via en identitetsleverantör, så be serveradministratören att ange den första ägaren i ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT och starta om servern.",
+  "883704e3f6790547": [
+    "Factory har ingen ägare än, fast serverns inställning ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT anger en. Be serveradministratören starta om servern så att inställningen gäller, eller ta bort den och köra ",
+    ["command"],
+    " i stället."
+  ],
+  "f9e7a8f78df52874": [
+    "Factory har ingen ägare än. Be serveradministratören köra ",
+    ["command"],
+    " på datorn där servern körs. Om servern inte kan använda den länken talar kommandot om vad du ska göra i stället."
+  ],
   "9895feef1dcc6b98": "Be en projektägare om en inbjudan. Ditt inbjudnings-ID finns under Inställningar → Åtkomst.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Körningsdetaljer",
@@ -10621,7 +10631,7 @@
   "a27785e04cae4305": "Parkopplar backend",
   "8049e9ba2e8b4867": "Parkopplingstoken",
   "d4b0ca60ae3b2b8c": "För att få en ny länk kör du det här kommandot på datorn där Anduril körs och öppnar sedan länken det skriver ut.",
-  "2c736f286e3b4449": "Sätter du upp en ny server som ingen äger än? Kör det här i stället för att bli dess första ägare:",
+  "b2c460036801d7cd": "Om ingen äger Factory på den här servern än kör du det här i stället för att bli dess första ägare:",
   "4f7aa9206a014532": [
     "Värd:",
     " ",

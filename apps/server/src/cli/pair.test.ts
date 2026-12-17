@@ -12,6 +12,7 @@ import {
   AuthStandardClientScopes,
   ORCHESTRATION_PROTOCOL_VERSION,
 } from "@t3tools/contracts";
+import { adoptAppEnvironment } from "@t3tools/contracts/appIdentity";
 import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, expect, it } from "@effect/vitest";
@@ -43,6 +44,7 @@ import {
   persistServerRuntimeState,
   type PersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
+import { readFirstOwnerSetup } from "../factory/roles/FirstOwner.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import { ServePortOccupiedError } from "./pair.ts";
 
@@ -143,11 +145,12 @@ const latestPairingLink = (baseDir: string) => {
   try {
     return db
       .prepare(
-        "SELECT subject, scopes, created_at, expires_at FROM auth_pairing_links ORDER BY rowid DESC LIMIT 1",
+        "SELECT subject, label, scopes, created_at, expires_at FROM auth_pairing_links ORDER BY rowid DESC LIMIT 1",
       )
       .get() as
       | {
           readonly subject: string;
+          readonly label: string | null;
           readonly scopes: string;
           readonly created_at: string;
           readonly expires_at: string;
@@ -428,9 +431,11 @@ describe("t3 pair", () => {
             5 * 60_000,
           );
 
+          assert.equal(link?.label, "first owner");
           for (const flags of [
             ["--scope", "orchestration:read"],
             ["--ttl", "30d"],
+            ["--label", "Laptop"],
           ])
             assert.include(
               yield* refusal(["--first-owner", ...flags]),
@@ -469,6 +474,58 @@ describe("t3 pair", () => {
           off: () => undefined,
         }),
       ),
+  );
+
+  it.effect("mints a first-owner link under a policy that keeps clients local", () =>
+    withDescriptorServer((origin) =>
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-policy-test-"));
+        const policyPath = NodePath.join(baseDir, "policy.json");
+        NodeFS.writeFileSync(
+          policyPath,
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            limits: { clients: ["desktop", "local-browser"] },
+          }),
+        );
+        yield* persistServerRuntimeState({
+          path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+          state: yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port: Number(new URL(origin).port),
+            firstOwner: "eligible",
+          }),
+        });
+        const policy = ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { T3CODE_DEV_MANAGED_POLICY_PATH: policyPath } }),
+        );
+        yield* captureStdout(
+          runCli(["auth", "pairing", "list", "--base-dir", baseDir]).pipe(Effect.provide(policy)),
+        );
+        seedFactoryPrincipals(baseDir, false);
+
+        const output = yield* captureStdout(
+          runCli(["pair", "--base-dir", baseDir, "--first-owner"]).pipe(Effect.provide(policy)),
+        );
+        assert.include(output, "become Factory's first owner");
+        assert.equal(latestPairingLink(baseDir)?.subject, "administrative-bootstrap");
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("reads the ANDURIL_ first-owner setting people set as the server's setting", () =>
+    Effect.gen(function* () {
+      const env: Record<string, string> = {
+        ANDURIL_FACTORY: "true",
+        ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT: "owner@example.test",
+      };
+      adoptAppEnvironment(env);
+      const setup = yield* readFirstOwnerSetup.pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env })),
+      );
+      assert.equal(setup, "initial_owner");
+    }),
   );
 
   it.effect("refuses --tailscale before turning on Serve when the policy keeps clients local", () =>

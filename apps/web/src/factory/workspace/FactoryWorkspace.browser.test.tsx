@@ -2686,10 +2686,19 @@ it("points someone with no owner path to `anduril pair` or, on a desktop host, t
   expect(screen.container.textContent).not.toContain("ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT");
   expect(screen.container.textContent).not.toContain("Restarting the server");
   // With an identity provider no link can claim ownership, so no command is offered.
-  state.failure = noOwner();
+  state.failure = noOwner({ initialOwnerSetup: "identity_provider" });
   await screen.rerender(workspace());
   expect(screen.container.textContent).toContain("signs people in with an identity provider");
   expect(screen.container.textContent).not.toContain("anduril pair");
+  state.failure = noOwner({ initialOwnerSetup: "initial_owner" });
+  await screen.rerender(workspace());
+  expect(screen.container.textContent).toContain("restart the server so the setting takes effect");
+  expect(screen.container.textContent).not.toContain("identity provider");
+  // An older server says nothing about why, so the page claims no reason.
+  state.failure = noOwner();
+  await screen.rerender(workspace());
+  expect(screen.container.textContent).toContain("If this server can't use that link");
+  expect(screen.container.textContent).not.toContain("identity provider");
   state.failure = noOwner({ initialOwnerOnDesktopHost: true });
   await screen.rerender(workspace());
   expect(screen.container.textContent).toContain(
