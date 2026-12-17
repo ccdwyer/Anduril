@@ -29,6 +29,9 @@ import * as Schema from "effect/Schema";
 import type { B2RpcSession } from "../../verification/VerificationGateways.ts";
 import { PluginHostPort, type PluginHostError } from "./PluginHostPort.ts";
 import * as FactoryOwnerCaller from "../../roles/FactoryOwnerCaller.ts";
+import { ProviderRegistry } from "../../../provider/ProviderRegistry.ts";
+import { builderModelChoices } from "../../execution/MemberProviders.ts";
+import { lookupModelTariff } from "../../execution/ProviderMeteredDispatcher.ts";
 import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
 import {
@@ -538,11 +541,25 @@ const make = Effect.gen(function* () {
         reason: "not_permitted",
         message: "A project owner chooses the default model. Refresh project setup and try again.",
       });
-    if (input.pluginName === FACTORY_BUILDER_MODEL_PLUGIN && !isBuilderModelConfig(input.config))
-      return yield* new FactoryPluginError({
-        reason: "invalid_config",
-        message: "Choose one of the models offered in project setup.",
-      });
+    if (input.pluginName === FACTORY_BUILDER_MODEL_PLUGIN) {
+      const config = isBuilderModelConfig(input.config) ? input.config : null;
+      const registry = Option.getOrUndefined(yield* Effect.serviceOption(ProviderRegistry));
+      const choices = registry ? builderModelChoices(yield* registry.getProviders) : null;
+      // Every build refuses a model with no price, so a stale or hand-made choice is not saved.
+      if (
+        !config ||
+        !lookupModelTariff(config.providerFamily, config.model) ||
+        (choices &&
+          !choices.some(
+            (choice) =>
+              choice.providerFamily === config.providerFamily && choice.model === config.model,
+          ))
+      )
+        return yield* new FactoryPluginError({
+          reason: "invalid_config",
+          message: "Choose one of the models offered in project setup.",
+        });
+    }
     const sanitizedConfig: Record<string, Schema.Json> = { ...input.config };
     delete sanitizedConfig[GLOBAL_SECRET_REF_APPROVED_CONFIG_KEY];
 
