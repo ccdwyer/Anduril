@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
+  type AuthClientSession,
   type AuthPairingLink,
   AuthOrchestrationReadScope,
   createIntakeWorkflow,
@@ -1469,12 +1470,23 @@ it.effect(
     // B is another unopened first-owner link; C is an ordinary device link.
     const active = [link("B", "administrative-bootstrap"), link("C", "one-time-token")];
     const revoked: string[] = [];
+    // Two browsers used the startup link; the desktop app, the CLI and a paired phone did not.
+    const sessions = [
+      ["sess-admin", "administrative-bootstrap"],
+      ["sess-two", "administrative-bootstrap"],
+      ["sess-desktop", "desktop-bootstrap"],
+      ["sess-cli", "cli"],
+      ["sess-paired", "one-time-token"],
+    ].map(([sessionId, subject]) => ({ sessionId, subject }) as unknown as AuthClientSession);
+    const signedOut: string[] = [];
     const auth = Layer.mock(EnvironmentAuth, {
       listPairingLinks: (input) =>
         Effect.succeed(
           active.filter((entry) => !(input?.excludeSubjects ?? []).includes(entry.subject)),
         ),
       revokePairingLink: (id) => Effect.sync(() => revoked.push(id) > 0),
+      listSessions: () => Effect.succeed(sessions),
+      revokeSession: (id) => Effect.sync(() => signedOut.push(id) > 0),
     });
     return Effect.gen(function* () {
       yield* runRolesMigrations();
@@ -1516,9 +1528,12 @@ it.effect(
         rpc.setProjectRole(claim, { ...admin, scopes: [AuthOrchestrationReadScope] }),
       );
       assert.deepStrictEqual(revoked, []);
+      assert.deepStrictEqual(signedOut, []);
       const { member } = yield* rpc.setProjectRole(claim, admin);
       assert.deepStrictEqual(member.roles, ["owner"]);
       assert.deepStrictEqual(revoked, ["B"]);
+      // Only the other startup-link browser is signed out: the claimer, desktop app and CLI stay.
+      assert.deepStrictEqual(signedOut, ["sess-two"]);
 
       const { principal } = yield* rpc.whoami({}, admin);
       assert.isTrue(principal.globalOperator);

@@ -97,6 +97,30 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  // Other browsers signed in from the startup link or a first-owner link lose administrator access
+  // once someone owns Factory. Only sessions of that subject go, so the desktop app and CLI stay.
+  const revokeOtherBootstrapSessions = Effect.fn("RolesRpc.revokeOtherBootstrapSessions")(
+    function* (session: C1RpcSession) {
+      const claimer = (session as { readonly sessionId?: unknown }).sessionId;
+      const sessions = yield* environmentAuth.listSessions();
+      yield* Effect.forEach(
+        sessions.filter(
+          (candidate) =>
+            candidate.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT &&
+            candidate.sessionId !== claimer,
+        ),
+        // One session at a time: a browser's device key may also hold the claimer's session.
+        (candidate) => environmentAuth.revokeSession(candidate.sessionId),
+        { discard: true },
+      );
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not sign out other startup-link sessions after the claim", {
+        cause,
+      }),
+    ),
+  );
+
   const whoami: RolesRpc["Service"]["whoami"] = Effect.fn("RolesRpc.whoami")(
     function* (_input, session) {
       if (session.subject === MCP_CLIENT_SUBJECT) {
@@ -282,6 +306,7 @@ const make = Effect.gen(function* () {
         ...(input.displayName === undefined ? {} : { displayName: input.displayName }),
       });
       yield* revokeFirstOwnerLinks;
+      yield* revokeOtherBootstrapSessions(session);
       const claimed = (yield* roles.listProjectMembers(input.projectId)).find(
         (entry) => entry.actorId === input.actorId,
       );
