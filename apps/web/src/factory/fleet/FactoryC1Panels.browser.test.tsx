@@ -644,10 +644,13 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
     );
     await userEvent.click(screen.getByTestId("enroll-submit-button"));
     await expect.element(screen.getByTestId("enroll-token-banner")).toBeVisible();
-    expect(fixture.enroll.mock.lastCall?.[2]).not.toHaveProperty("useCoordinatorCheckout");
+    expect(fixture.enroll.mock.lastCall?.[2]).toHaveProperty("useCoordinatorCheckout", true);
     const command = screen.getByTestId("worker-setup-command").element().textContent ?? "";
     const encoded = command.split(" ").at(-1) ?? "";
-    expect(command).toBe("node scripts/factory/distributed/worker.mjs --setup " + encoded);
+    expect(command).toBe(
+      "curl -fsSL 'https://factory.example.org/api/factory/worker/install.sh' | sh -s -- 'https://factory.example.org' " +
+        encoded,
+    );
     expect(JSON.parse(atob(encoded.replaceAll("-", "+").replaceAll("_", "/")))).toEqual({
       origin: "https://factory.example.org",
       projectId: "project-alpha",
