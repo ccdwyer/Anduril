@@ -15,6 +15,7 @@ import { listRoutes } from "../fleet/checks/CheckRoutes.ts";
 import { registeredCheckRefusal } from "../fleet/checks/TrustedChecks.ts";
 import { StepFailed, type TrustedActionHandler } from "../interpreter/ControlFlowExecutor.ts";
 import * as JobStore from "./JobStore.ts";
+import { MAX_SERVED_FILE_BYTES, readRegularFile } from "./RegularFile.ts";
 import { packRevision } from "./Snapshot.ts";
 import { JobSpec } from "./Protocol.ts";
 
@@ -224,21 +225,28 @@ const jobKey = (runId: string, nodeId: string) => JSON.stringify([runId, nodeId]
 const sha256 = (value: string | Buffer) =>
   NodeCrypto.createHash("sha256").update(value).digest("hex");
 
-// The project checkout's own Git config is not trusted: no lazy fetch from a partial clone and no transports.
+// The project checkout's own Git config is not trusted: no lazy fetch from a partial clone, no
+// transport (per-protocol keys outrank protocol.allow, so each is set), no credential helper or ssh.
 const gitEnvironment = () => ({
   PATH: process.env.PATH,
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_NO_LAZY_FETCH: "1",
   GIT_PROTOCOL_FROM_USER: "0",
+  GIT_ALLOW_PROTOCOL: "",
 });
-const maxScriptBytes = 16 * 1024 * 1024;
+const gitLockdown = [
+  "protocol.allow=never",
+  ...["file", "ext", "ssh", "git", "http", "https"].map(
+    (protocol) => `protocol.${protocol}.allow=never`,
+  ),
+  "credential.helper=",
+  "core.sshCommand=",
+].flatMap((setting) => ["-c", setting]);
 const regularFileBytes = async (root: string, file: string) => {
-  const info = await NodeFSP.lstat(file).catch(() => null);
-  if (!info?.isFile() || info.size > maxScriptBytes) return null;
   if ((await NodeFSP.realpath(file).catch(() => null)) !== file) return null;
   if (!file.startsWith(root + NodePath.sep)) return null;
-  return NodeFSP.readFile(file).catch(() => null);
+  return readRegularFile(file);
 };
 const registeredBytes = (workspaceDir: string, scriptRelPath: string, digest: string) =>
   Effect.promise(async () => {
@@ -254,8 +262,7 @@ const registeredBytes = (workspaceDir: string, scriptRelPath: string, digest: st
         "--no-replace-objects",
         "-c",
         "core.fsmonitor=false",
-        "-c",
-        "protocol.allow=never",
+        ...gitLockdown,
         "cat-file",
         "blob",
         `HEAD:${scriptRelPath}`,
@@ -263,7 +270,7 @@ const registeredBytes = (workspaceDir: string, scriptRelPath: string, digest: st
       {
         cwd: root,
         encoding: "buffer",
-        maxBuffer: maxScriptBytes,
+        maxBuffer: MAX_SERVED_FILE_BYTES,
         timeout: 10_000,
         env: gitEnvironment(),
       },

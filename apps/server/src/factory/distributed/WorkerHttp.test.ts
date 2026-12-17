@@ -1,3 +1,9 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Disposable folder with a FIFO and a link in place of worker files.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import { assert, it } from "@effect/vitest";
 import {
   FactoryAttemptId,
@@ -575,5 +581,15 @@ it.effect(
       assert.include(yield* text(yield* handleWorkerInstallFile("worker.mjs")), "--setup");
       for (const name of ["worker.test.mjs", "../worker.mjs", "install.sh/"])
         assert.isFalse(isWorkerInstallFile(name));
+      // A FIFO, link or folder put where a worker file belongs is never read or served.
+      const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "worker-install-"));
+      NodeFS.writeFileSync(NodePath.join(folder, "install.sh"), "#!/bin/sh\n");
+      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(folder, "worker.mjs")]);
+      NodeFS.symlinkSync(NodePath.join(folder, "install.sh"), NodePath.join(folder, "builder.mjs"));
+      NodeFS.mkdirSync(NodePath.join(folder, "codex-review.mjs"));
+      assert.strictEqual((yield* handleWorkerInstallFile("install.sh", folder)).status, 200);
+      for (const name of ["worker.mjs", "builder.mjs", "codex-review.mjs"] as const)
+        assert.strictEqual((yield* handleWorkerInstallFile(name, folder)).status, 404);
+      NodeFS.rmSync(folder, { recursive: true, force: true });
     }).pipe(Effect.provide(NodeServices.layer)),
 );
