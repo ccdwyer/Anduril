@@ -4,12 +4,17 @@ import * as NodePath from "node:path";
 
 import { BaseSequencer, type TestSpecification } from "vite-plus/test/node";
 
+import andurilShardWeights from "./andurilShardWeights.json" with { type: "json" };
 import shardWeights from "./shardWeights.json" with { type: "json" };
 
 // Use the recorded median for new files.
 const UNRECORDED_FILE_SECONDS = 0.6;
 
-const recordedSeconds: Readonly<Record<string, number>> = shardWeights;
+// Anduril: CI-measured seconds (scripts/anduril/shard-weights.ts) win over upstream's laptop timings.
+const recordedSeconds: Readonly<Record<string, number>> = {
+  ...shardWeights,
+  ...andurilShardWeights,
+};
 
 // Include import time (~1/3 of CI shards) in weights; derive identical splits so each file runs once.
 export class WeightedShardSequencer extends BaseSequencer {
