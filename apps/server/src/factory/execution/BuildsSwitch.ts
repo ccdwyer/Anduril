@@ -130,9 +130,6 @@ export const buildsDecision = Effect.fn("BuildsSwitch.decision")(function* (
   return null;
 });
 
-export const buildsEnabled = (sql: SqlClient.SqlClient | undefined, projectId: string) =>
-  buildsDecision(sql, projectId).pipe(Effect.map((reason) => reason === null));
-
 const SETTING = `${APP_ENV_PREFIX}FACTORY_EXECUTION_ENABLED`;
 
 export const buildsOffMessage = (reason: BuildsOffReason): string => {
