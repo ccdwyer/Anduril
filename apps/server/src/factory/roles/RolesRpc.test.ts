@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
+  AuthSessionId,
   type AuthClientSession,
   type AuthPairingLink,
   AuthOrchestrationReadScope,
@@ -1493,9 +1494,21 @@ it.effect(
       const rpc = yield* RolesRpc.RolesRpc;
       const projectId = ProjectId.make("first-project");
       const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
-      const admin = { subject: "administrative-bootstrap", sessionId: "sess-admin", scopes };
-      const otherAdmin = { subject: "administrative-bootstrap", sessionId: "sess-two", scopes };
-      const paired = { subject: "one-time-token", sessionId: "sess-paired", scopes };
+      const admin = {
+        subject: "administrative-bootstrap",
+        sessionId: AuthSessionId.make("sess-admin"),
+        scopes,
+      };
+      const otherAdmin = {
+        subject: "administrative-bootstrap",
+        sessionId: AuthSessionId.make("sess-two"),
+        scopes,
+      };
+      const paired = {
+        subject: "one-time-token",
+        sessionId: AuthSessionId.make("sess-paired"),
+        scopes,
+      };
       const claim = {
         projectId,
         actorId: SteeringAuthorId.make("owner"),
@@ -1528,6 +1541,10 @@ it.effect(
         rpc.setProjectRole(claim, { ...admin, scopes: [AuthOrchestrationReadScope] }),
       );
       assert.deepStrictEqual(revoked, []);
+      assert.deepStrictEqual(signedOut, []);
+      // Without a known claimer, nobody is signed out: it could be the new owner's own session.
+      const { sessionId: _, ...anonymous } = admin;
+      yield* Effect.flip(rpc.setProjectRole(claim, anonymous));
       assert.deepStrictEqual(signedOut, []);
       const { member } = yield* rpc.setProjectRole(claim, admin);
       assert.deepStrictEqual(member.roles, ["owner"]);
@@ -1575,7 +1592,11 @@ it.effect(
     Effect.gen(function* () {
       const rpc = yield* RolesRpc.RolesRpc;
       const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
-      const admin = { subject: "administrative-bootstrap", sessionId: "sess-admin", scopes };
+      const admin = {
+        subject: "administrative-bootstrap",
+        sessionId: AuthSessionId.make("sess-admin"),
+        scopes,
+      };
       const refused = yield* Effect.flip(rpc.whoami({}, admin));
       assert.isTrue(refused.initialOwnerRequired);
       assert.isTrue(refused.initialOwnerClaim);
