@@ -49,6 +49,10 @@ export const factoryFleetEnvironment = {
     refreshTrigger: ({ environmentId, input }) =>
       factoryActivityEnvironment.activity({ environmentId, input: { requestId: input.requestId } }),
   }),
+  listCheckScripts: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: fleetLabel("list-check-scripts"),
+    tag: FACTORY_FLEET_WS_METHODS.listCheckScripts,
+  }),
   enrollWorker: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: fleetLabel("enroll-worker"),
     tag: FACTORY_FLEET_WS_METHODS.enrollWorker,

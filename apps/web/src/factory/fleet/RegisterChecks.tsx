@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, FactoryFleetCheckAfterBuild, ProjectId } from "@t3tools/contracts";
 import { useId, useState } from "react";
 import { useGT } from "gt-react";
 
@@ -6,6 +6,7 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { useEnvironmentQuery } from "../../state/query";
 import { factoryAuthoringEnvironment } from "../authoring/authoringRpc";
+import { factoryFleetEnvironment } from "./fleetRpc";
 
 export type PendingCheck = {
   readonly actionId: string;
@@ -98,15 +99,28 @@ export type RouteCheckInput = {
   readonly actionId: string;
   /** Present for a new check: registered from the project checkout in the same change. */
   readonly scriptRelPath?: string;
+  /** Null runs the check on this server. */
   readonly capability: string | null;
   readonly syncFromCoordinator?: boolean;
+  readonly afterBuild?: boolean;
 };
 
 export type RouteCheckOutcome =
   | { readonly failure: string }
-  | { readonly overriddenBySetting: boolean };
+  | {
+      readonly overriddenBySetting: boolean;
+      readonly afterBuild?: FactoryFleetCheckAfterBuild | undefined;
+    };
 
-/** Sends a registered check, or a new one from the project checkout, to added workers. No restart. */
+const OTHER = "\u0000other";
+/** A check's name from its script, such as `checks/verify.sh` → `checks-verify`. */
+const nameFromScript = (path: string) =>
+  path
+    .replace(/\.[A-Za-z0-9]+$/, "")
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^[-.]+|-+$/g, "");
+
+/** Adds a check from the project's scripts, or changes where a registered one runs. No restart. */
 export function RouteCheck(props: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
@@ -122,159 +136,220 @@ export function RouteCheck(props: {
       input: { projectId: props.projectId },
     }),
   );
+  const scripts = useEnvironmentQuery(
+    factoryFleetEnvironment.listCheckScripts({
+      environmentId: props.environmentId,
+      input: { projectId: props.projectId },
+    }),
+  );
   const latest = new Map<string, { label: string; version: number }>();
   for (const action of checks.data?.actions ?? []) {
     if (action.actionId === "review.codex" || action.actionId === "build.codex") continue;
     if ((latest.get(action.actionId)?.version ?? 0) >= action.version) continue;
-    latest.set(action.actionId, {
-      label: `${action.displayLabel} · ${action.scriptRelPath} · v${action.version}`,
-      version: action.version,
-    });
+    latest.set(action.actionId, { label: action.scriptRelPath, version: action.version });
   }
+  const found = scripts.data?.scripts ?? [];
   const draft = (field: string) => `${props.projectId}:new-check:${field}`;
   const [open, setOpen] = useState(!props.collapsed);
   const [selected, setSelected] = useState("");
-  const [name, setName] = useState(() => draftPaths.get(draft("name")) ?? "");
-  const [path, setPath] = useState(() => draftPaths.get(draft("path")) ?? "");
+  const [picked, setPicked] = useState(() => draftPaths.get(draft("path")) ?? "");
+  const [typed, setTyped] = useState(() => draftPaths.get(draft("typed")) ?? "");
+  const [onWorker, setOnWorker] = useState(true);
+  const [afterBuild, setAfterBuild] = useState(true);
   const [capability, setCapability] = useState("node.build");
-  const [snapshot, setSnapshot] = useState(false);
+  const [snapshot, setSnapshot] = useState(true);
   const snapshotHelp = useId();
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<{
     failed: boolean;
     text: string;
     overridden?: boolean;
+    afterBuild?: FactoryFleetCheckAfterBuild | undefined;
   } | null>(null);
   const isNew = selected === "";
-  const ready = !!capability.trim() && (!isNew || (!!name.trim() && !!path.trim()));
+  const typing = picked === OTHER || !found.length;
+  const script = (typing ? typed : picked || (found[0] ?? "")).trim();
+  const routed = capability.trim();
+  const ready = (!onWorker || !!routed) && (!isNew || !!nameFromScript(script));
   const run = async (input: RouteCheckInput, done: string) => {
     setBusy(true);
     setOutcome(null);
     const result = await props.onRoute(input);
     setBusy(false);
     if ("failure" in result) return setOutcome({ failed: true, text: result.failure });
-    setOutcome({ failed: false, text: done, overridden: result.overriddenBySetting });
+    setOutcome({
+      failed: false,
+      text: done,
+      overridden: result.overriddenBySetting,
+      afterBuild: result.afterBuild,
+    });
     if (input.scriptRelPath === undefined) return;
-    draftPaths.delete(draft("name"));
     draftPaths.delete(draft("path"));
+    draftPaths.delete(draft("typed"));
     checks.refresh();
   };
-  const routed = capability.trim();
-  const sync = snapshot ? { syncFromCoordinator: true } : {};
+  const route = onWorker
+    ? { capability: routed, ...(snapshot ? { syncFromCoordinator: true } : {}) }
+    : { capability: null };
+  const where = onWorker
+    ? gt`Connected workers now run this check on each change.`
+    : gt`This machine now runs this check on each change.`;
   return (
     <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer font-medium">{gt`Send a check to added workers`}</summary>
+      <summary className="cursor-pointer font-medium">{gt`Add a check`}</summary>
       <form
-        className="mt-2 space-y-2"
+        className="mt-2 space-y-3"
         onSubmit={(event) => {
           event.preventDefault();
           if (!ready || props.disabled || busy) return;
           void run(
             isNew
-              ? { actionId: name.trim(), scriptRelPath: path.trim(), capability: routed, ...sync }
-              : { actionId: selected, capability: routed, ...sync },
-            gt`Added workers with ${routed} now run this check.`,
+              ? { actionId: nameFromScript(script), scriptRelPath: script, ...route, afterBuild }
+              : { actionId: selected, ...route },
+            where,
           );
         }}
       >
-        <label className="block space-y-1">
-          <span className="block text-2xs text-muted-foreground">{gt`Check`}</span>
-          <select
-            data-testid="route-check-select"
-            value={selected}
-            onChange={(event) => {
-              setSelected(event.currentTarget.value);
-              setOutcome(null);
-            }}
-            className="w-full rounded border border-border bg-background p-1"
-          >
-            <option value="">{gt`New check from the project checkout`}</option>
-            {[...latest].map(([actionId, { label }]) => (
-              <option key={actionId} value={actionId}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <p className="text-muted-foreground">
+          {gt`A check is a script in your project that tests each change, such as one that runs its tests. A change passes when the script finishes without an error.`}
+        </p>
+        {latest.size ? (
+          <label className="block space-y-1">
+            <span className="block text-2xs text-muted-foreground">{gt`Check`}</span>
+            <select
+              data-testid="route-check-select"
+              value={selected}
+              onChange={(event) => {
+                setSelected(event.currentTarget.value);
+                setOutcome(null);
+              }}
+              className="w-full rounded border border-border bg-background p-1"
+            >
+              <option value="">{gt`A new check`}</option>
+              {[...latest].map(([actionId, { label }]) => (
+                <option key={actionId} value={actionId}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         {isNew ? (
           <>
             {props.repositoryConfirmed === false ? (
               <p className="text-warning-foreground">
-                {gt`First confirm the repository and base branch on the Board with Use this repository. Registering reads the committed script from that checkout.`}
+                {gt`First confirm the repository on the Board with Use this repository. Factory reads the check from there.`}
               </p>
             ) : null}
-            <label className="block space-y-1">
-              <span className="block text-2xs text-muted-foreground">{gt`Check name`}</span>
-              <Input
-                value={name}
-                onChange={(event) => {
-                  draftPaths.set(draft("name"), event.target.value);
-                  setName(event.target.value);
-                }}
-                placeholder="lint"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="block text-2xs text-muted-foreground">
-                {gt`Script path in the project checkout`}
-              </span>
-              <Input
-                value={path}
-                onChange={(event) => {
-                  draftPaths.set(draft("path"), event.target.value);
-                  setPath(event.target.value);
-                }}
-                placeholder="scripts/check"
-              />
-            </label>
-            <p className="text-muted-foreground">{gt`Commit the script and make it executable. Workers only run the committed bytes.`}</p>
+            {found.length ? (
+              <label className="block space-y-1">
+                <span className="block text-2xs text-muted-foreground">
+                  {gt`Which script checks a change?`}
+                </span>
+                <select
+                  data-testid="check-script-select"
+                  value={picked || found[0]}
+                  onChange={(event) => {
+                    draftPaths.set(draft("path"), event.currentTarget.value);
+                    setPicked(event.currentTarget.value);
+                  }}
+                  className="w-full rounded border border-border bg-background p-1"
+                >
+                  {found.map((path) => (
+                    <option key={path} value={path}>
+                      {path}
+                    </option>
+                  ))}
+                  <option value={OTHER}>{gt`Another file…`}</option>
+                </select>
+              </label>
+            ) : scripts.isPending ? (
+              <p className="text-muted-foreground">{gt`Looking for scripts in the project…`}</p>
+            ) : scripts.error || props.repositoryConfirmed === false ? null : (
+              <p className="text-muted-foreground">
+                {gt`No runnable scripts were found in the project. Commit one and make it executable, then reopen this, or type its location below.`}
+              </p>
+            )}
+            {typing && !scripts.isPending ? (
+              <label className="block space-y-1">
+                <span className="block text-2xs text-muted-foreground">
+                  {gt`File in the project`}
+                </span>
+                <Input
+                  value={typed}
+                  onChange={(event) => {
+                    draftPaths.set(draft("typed"), event.target.value);
+                    setTyped(event.target.value);
+                  }}
+                  placeholder="scripts/check"
+                />
+              </label>
+            ) : null}
           </>
         ) : null}
-        <label className="block space-y-1">
-          <span className="block text-2xs text-muted-foreground">
-            {gt`Capability the worker needs`}
-          </span>
-          <Input value={capability} onChange={(event) => setCapability(event.target.value)} />
-        </label>
-        <div className="space-y-0.5">
+        <fieldset className="space-y-1">
+          <legend className="text-2xs text-muted-foreground">{gt`Run on`}</legend>
+          <label className="flex items-center gap-2">
+            <input
+              type="radio"
+              name={`${props.projectId}:run-on`}
+              checked={onWorker}
+              onChange={() => setOnWorker(true)}
+            />
+            {gt`Any connected worker`}
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="radio"
+              name={`${props.projectId}:run-on`}
+              checked={!onWorker}
+              onChange={() => setOnWorker(false)}
+            />
+            {gt`This machine`}
+          </label>
+        </fieldset>
+        {isNew ? (
           <label className="flex items-center gap-2">
             <input
               type="checkbox"
-              aria-describedby={snapshotHelp}
-              checked={snapshot}
-              onChange={(event) => setSnapshot(event.currentTarget.checked)}
+              checked={afterBuild}
+              onChange={(event) => setAfterBuild(event.currentTarget.checked)}
             />
-            {gt`Send this server’s snapshot of each revision`}
+            {gt`Run this after every build`}
           </label>
-          <p id={snapshotHelp} className="text-2xs text-muted-foreground">
-            {gt`This server sends its copy of the revision to the worker, which runs the check on that copy instead of its own checkout. Only for workers whose manifest syncs from the coordinator, and only if you trust them with the project’s code.`}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" type="submit" disabled={!ready || props.disabled || busy}>
-            {busy
-              ? gt`Saving…`
-              : isNew
-                ? gt`Register and send to added workers`
-                : gt`Send to added workers`}
-          </Button>
-          {isNew ? null : (
-            <Button
-              size="sm"
-              variant="outline"
-              type="button"
-              disabled={props.disabled || busy}
-              onClick={() =>
-                void run(
-                  { actionId: selected, capability: null },
-                  gt`Added workers no longer run this check.`,
-                )
-              }
-            >
-              {gt`Stop sending to added workers`}
-            </Button>
-          )}
-        </div>
+        ) : null}
+        {onWorker ? (
+          <details>
+            <summary className="cursor-pointer text-2xs text-muted-foreground">
+              {gt`More options`}
+            </summary>
+            <div className="mt-2 space-y-2">
+              <label className="block space-y-1">
+                <span className="block text-2xs text-muted-foreground">
+                  {gt`Only workers with this capability`}
+                </span>
+                <Input value={capability} onChange={(event) => setCapability(event.target.value)} />
+              </label>
+              <div className="space-y-0.5">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    aria-describedby={snapshotHelp}
+                    checked={snapshot}
+                    onChange={(event) => setSnapshot(event.currentTarget.checked)}
+                  />
+                  {gt`Send this server’s snapshot of each revision`}
+                </label>
+                <p id={snapshotHelp} className="text-2xs text-muted-foreground">
+                  {gt`This server sends its copy of the change to the worker, so the worker needs no copy of the project. Turn this off only for workers set up with their own checkout.`}
+                </p>
+              </div>
+            </div>
+          </details>
+        ) : null}
+        <Button size="sm" type="submit" disabled={!ready || props.disabled || busy}>
+          {busy ? gt`Saving…` : isNew ? gt`Add check` : gt`Save`}
+        </Button>
         {outcome?.failed ? (
           <p role="alert" className="text-destructive">
             {gt`Not changed.`} {outcome.text}
@@ -282,6 +357,14 @@ export function RouteCheck(props: {
         ) : outcome ? (
           <div role="status" className="space-y-1">
             <p className="text-muted-foreground">{outcome.text}</p>
+            {outcome.afterBuild?.published.length ? (
+              <p className="text-muted-foreground">
+                {gt`It now runs after every build in: ${outcome.afterBuild.published.join(", ")}.`}
+              </p>
+            ) : null}
+            {outcome.afterBuild?.skipped ? (
+              <p className="text-warning-foreground">{outcome.afterBuild.skipped}</p>
+            ) : null}
             {outcome.overridden ? (
               <p className="text-warning-foreground">
                 {gt`The server’s ANDURIL_FACTORY_REMOTE_CHECKS setting also routes this check, and its route stays in effect until it is removed from the setting and the server restarts.`}

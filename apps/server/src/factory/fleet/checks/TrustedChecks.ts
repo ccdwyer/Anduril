@@ -127,6 +127,37 @@ export const registerTrustedCheck = Effect.fn("TrustedChecks.register")(function
     .pipe(Effect.mapError((error) => refuse(error.message)));
 });
 
+const likely = /(^|[/._-])(check|checks|verify|test|tests|lint|ci|validate|build)([/._-]|$)/i;
+/** Committed executable files in the project checkout, likeliest checks first, so nobody types a path. */
+export const listCheckScripts = Effect.fn("TrustedChecks.listScripts")(function* (
+  projectId: FactoryFleetRegisterCheckInput["projectId"],
+) {
+  const binding = yield* resolveServerProjectWorkspaceBinding(
+    projectId,
+    yield* Effect.serviceOption(SqlClient.SqlClient),
+  );
+  if (!binding?.repoPath || binding.requiresConfirmation) return [];
+  const listed = yield* Effect.tryPromise({
+    try: () =>
+      exec("git", ["--no-replace-objects", "ls-files", "-s", "-z"], {
+        cwd: binding.repoPath,
+        maxBuffer: 32 * 1024 * 1024,
+        timeout: 10_000,
+        env: gitEnvironment(),
+      }),
+    catch: () => refuse("The project checkout could not be read."),
+  });
+  const scripts = listed.stdout
+    .split("\0")
+    .flatMap((entry) => (entry.startsWith("100755 ") ? [entry.slice(entry.indexOf("\t") + 1)] : []))
+    .filter((path) => !/(^|\/)(node_modules|vendor|\.git)\//.test(path));
+  return scripts
+    .map((path, index) => ({ path, rank: (likely.test(path) ? 0 : 1) * scripts.length + index }))
+    .toSorted((a, b) => a.rank - b.rank)
+    .slice(0, 40)
+    .map(({ path }) => path);
+});
+
 // The same bytes keep their version; new bytes take the next one.
 const registeredVersion = Effect.fn("TrustedChecks.registeredVersion")(function* (
   actionId: string,

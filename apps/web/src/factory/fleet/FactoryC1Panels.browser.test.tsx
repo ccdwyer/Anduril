@@ -66,6 +66,7 @@ vi.mock("./fleetRpc", async (original) => ({
     getRequestPlacement: () => "placement",
     getSchedulerState: () => "scheduler",
     listLeases: () => "leases",
+    listCheckScripts: () => "scripts",
   },
   factoryRolesEnvironment: { whoami: () => "principal" },
   enrollFleetWorker: fixture.enroll,
@@ -150,26 +151,28 @@ vi.mock(import("../../state/query"), async (original) => ({
                         clockOffsetMs: null,
                       })),
                   }
-                : query === "checks"
-                  ? {
-                      actions: [
-                        {
-                          actionId: "verify",
-                          displayLabel: "Verify project",
-                          version: 2,
-                          contentSha256: "a".repeat(64),
-                          scriptRelPath: "ci/verify",
-                        },
-                        {
-                          actionId: "review.codex",
-                          displayLabel: "Review",
-                          version: 1,
-                          contentSha256: "b".repeat(64),
-                          scriptRelPath: "review",
-                        },
-                      ],
-                    }
-                  : null,
+                : query === "scripts"
+                  ? { scripts: ["checks/verify", "ci/lint"] }
+                  : query === "checks"
+                    ? {
+                        actions: [
+                          {
+                            actionId: "verify",
+                            displayLabel: "Verify project",
+                            version: 2,
+                            contentSha256: "a".repeat(64),
+                            scriptRelPath: "ci/verify",
+                          },
+                          {
+                            actionId: "review.codex",
+                            displayLabel: "Review",
+                            version: 1,
+                            contentSha256: "b".repeat(64),
+                            scriptRelPath: "review",
+                          },
+                        ],
+                      }
+                    : null,
     failure: null,
     error: fixture.failure && query === fixture.failure ? "Not permitted" : null,
     refresh: () => fixture.refresh(query),
@@ -382,7 +385,7 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
     }
   });
 
-  it("sets up the first remote check from the drawer and lets the server owner change or stop it", async () => {
+  it("adds a check from the project's scripts in plain steps and lets the server owner change where it runs", async () => {
     using _snapshot = setupSnapshot(0);
     fixture.checkSetup = { reason: "no_routes" };
     fixture.registerCheck.mockClear();
@@ -398,30 +401,62 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
       expect(screen.getByTestId("worker-check-setup").element().textContent).toContain(
         "The server owner sets one up in Connections → Workers.",
       );
-      expect(screen.getByText("Send a check to added workers").query()).toBeNull();
+      expect(screen.getByText("Add a check").query()).toBeNull();
       fixture.globalOperator = true;
       await screen.rerender(panel());
       expect(screen.getByTestId("worker-check-setup").element().textContent).toContain(
         "Set one up below. Workers pick it up without a server restart.",
       );
-      const submit = screen.getByRole("button", { name: "Register and send to added workers" });
-      await expect.element(submit).toBeDisabled();
-      await userEvent.fill(screen.getByLabelText("Check name"), "lint");
-      await userEvent.fill(screen.getByLabelText("Script path in the project checkout"), "ci/lint");
-      await expect
-        .element(screen.getByLabelText("Capability the worker needs"))
-        .toHaveValue("node.build");
+      expect(screen.container.textContent).toContain(
+        "A check is a script in your project that tests each change",
+      );
+      expect(screen.container.textContent).not.toContain("ANDURIL_FACTORY_REMOTE_CHECKS");
+      await expect.element(screen.getByTestId("check-script-select")).toHaveValue("checks/verify");
+      await userEvent.selectOptions(screen.getByTestId("check-script-select"), "ci/lint");
+      await expect.element(screen.getByLabelText("Any connected worker")).toBeChecked();
+      await expect.element(screen.getByLabelText("Run this after every build")).toBeChecked();
+      fixture.registerCheck.mockResolvedValueOnce({
+        _tag: "Success",
+        value: { afterBuild: { published: ["Build and review version 2"] } },
+      } as never);
       fixture.refresh.mockClear();
-      await userEvent.click(submit);
+      await userEvent.click(screen.getByRole("button", { name: "Add check" }));
       expect(fixture.registerCheck).toHaveBeenCalledExactlyOnceWith(expect.anything(), "env:1", {
         projectId: "project-alpha",
-        actionId: "lint",
+        actionId: "ci-lint",
         scriptRelPath: "ci/lint",
-        route: { capability: "node.build" },
+        route: { capability: "node.build", syncFromCoordinator: true },
+        afterBuild: true,
       });
       expect(fixture.refresh).toHaveBeenCalledWith("workers");
       await expect
-        .element(screen.getByText("Added workers with node.build now run this check."))
+        .element(screen.getByText("Connected workers now run this check on each change."))
+        .toBeVisible();
+      await expect
+        .element(screen.getByText("It now runs after every build in: Build and review version 2."))
+        .toBeVisible();
+
+      await userEvent.selectOptions(screen.getByTestId("check-script-select"), "Another file…");
+      await userEvent.fill(screen.getByLabelText("File in the project"), "scripts/check.sh");
+      await userEvent.click(screen.getByLabelText("This machine"));
+      await userEvent.click(screen.getByLabelText("Run this after every build"));
+      expect(screen.getByText("More options").query()).toBeNull();
+      fixture.registerCheck.mockResolvedValueOnce({
+        _tag: "Failure",
+        cause: Cause.fail(new Error("scripts/check.sh is not committed.")),
+      } as never);
+      await userEvent.click(screen.getByRole("button", { name: "Add check" }));
+      await expect
+        .element(screen.getByText("Not changed. scripts/check.sh is not committed."))
+        .toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Add check" }));
+      expect(fixture.registerCheck).toHaveBeenLastCalledWith(expect.anything(), "env:1", {
+        projectId: "project-alpha",
+        actionId: "scripts-check",
+        scriptRelPath: "scripts/check.sh",
+      });
+      await expect
+        .element(screen.getByText("This machine now runs this check on each change."))
         .toBeVisible();
 
       // Once routed, the next step is adding the worker; the form stays where the owner left it.
@@ -433,133 +468,48 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
       );
       await userEvent.selectOptions(
         screen.getByTestId("route-check-select"),
-        screen.getByRole("option", { name: "Verify project · ci/verify · v2" }),
+        screen.getByRole("option", { name: "ci/verify" }),
       );
-      expect(screen.getByLabelText("Check name").query()).toBeNull();
-      await userEvent.fill(screen.getByLabelText("Capability the worker needs"), "os.linux");
+      expect(screen.getByTestId("check-script-select").query()).toBeNull();
+      expect(screen.getByLabelText("Run this after every build").query()).toBeNull();
+      await userEvent.click(screen.getByLabelText("Any connected worker"));
+      await userEvent.click(screen.getByText("More options"));
+      await userEvent.fill(screen.getByLabelText("Only workers with this capability"), "os.linux");
       fixture.setRoute.mockResolvedValueOnce({
         _tag: "Success",
         value: { route: null, overriddenBySetting: true },
       });
-      await userEvent.click(screen.getByRole("button", { name: "Send to added workers" }));
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
       const overridden = screen.getByText(
         "The server’s ANDURIL_FACTORY_REMOTE_CHECKS setting also routes this check, and its route stays in effect until it is removed from the setting and the server restarts.",
       );
       await expect.element(overridden).toBeVisible();
-      await userEvent.click(screen.getByRole("button", { name: "Send to added workers" }));
+      expect(fixture.setRoute).toHaveBeenLastCalledWith(expect.anything(), "env:1", {
+        projectId: "project-alpha",
+        actionId: "verify",
+        route: { capability: "os.linux", syncFromCoordinator: true },
+      });
+      await userEvent.click(screen.getByLabelText("Send this server’s snapshot of each revision"));
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
       expect(overridden.query()).toBeNull();
       expect(fixture.setRoute).toHaveBeenLastCalledWith(expect.anything(), "env:1", {
         projectId: "project-alpha",
         actionId: "verify",
         route: { capability: "os.linux" },
       });
-      await userEvent.click(screen.getByLabelText("Send this server’s snapshot of each revision"));
-      await userEvent.click(screen.getByRole("button", { name: "Send to added workers" }));
-      expect(fixture.setRoute).toHaveBeenLastCalledWith(expect.anything(), "env:1", {
-        projectId: "project-alpha",
-        actionId: "verify",
-        route: { capability: "os.linux", syncFromCoordinator: true },
-      });
-      fixture.setRoute.mockResolvedValueOnce({
-        _tag: "Failure",
-        cause: Cause.fail(new Error("The check is not registered.")),
-      });
-      await userEvent.click(screen.getByRole("button", { name: "Stop sending to added workers" }));
+      await userEvent.click(screen.getByLabelText("This machine"));
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
       expect(fixture.setRoute).toHaveBeenLastCalledWith(expect.anything(), "env:1", {
         projectId: "project-alpha",
         actionId: "verify",
         route: null,
       });
       await expect
-        .element(screen.getByText("Not changed. The check is not registered."))
-        .toBeVisible();
-      await userEvent.click(screen.getByRole("button", { name: "Stop sending to added workers" }));
-      await expect
-        .element(screen.getByText("Added workers no longer run this check."))
+        .element(screen.getByText("This machine now runs this check on each change."))
         .toBeVisible();
     } finally {
       fixture.globalOperator = false;
       fixture.checkSetup = undefined;
-    }
-  });
-
-  it("prepares a coordinator route only for an explicitly chosen registered check", async () => {
-    using _snapshot = setupSnapshot(0);
-    using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
-    fixture.checkSetup = { reason: "no_routes" };
-    fixture.listChecks.mockClear();
-    fixture.enroll.mockClear();
-    const panel = () => (
-      <FactoryC1Panels
-        environmentId={EnvironmentId.make("env:1")}
-        projectId={ProjectId.make("project-alpha")}
-      />
-    );
-    try {
-      await using screen = await render(panel());
-      expect(fixture.listChecks).not.toHaveBeenCalled();
-      await userEvent.click(screen.getByText("Prepare coordinator settings"));
-      expect(fixture.listChecks).toHaveBeenCalledWith({
-        environmentId: "env:1",
-        input: { projectId: "project-alpha" },
-      });
-      const check = screen.getByTestId("worker-route-check");
-      expect(check.element().textContent).toContain("ci/verify");
-      expect(check.element().textContent).not.toContain("Review");
-      const output = screen.getByTestId("worker-route-json");
-      const copy = screen.getByRole("button", { name: "Copy check entry" });
-      expect(output.query()).toBeNull();
-      expect(copy.query()).toBeNull();
-      await userEvent.selectOptions(
-        check,
-        screen.getByRole("option", { name: "Verify project · ci/verify · v2" }),
-      );
-      expect(JSON.parse(output.element().textContent ?? "")).toEqual({
-        projectId: "project-alpha",
-        actionId: "verify",
-        version: 2,
-        contentSha256: "a".repeat(64),
-        capability: "node.build",
-      });
-      expect(write).not.toHaveBeenCalled();
-      expect(copy.query()).not.toBeNull();
-      using _copyError = vi.spyOn(console, "error").mockImplementationOnce(() => {});
-      write.mockRejectedValueOnce(new Error("Clipboard unavailable"));
-      await userEvent.click(copy);
-      const entry = output.element();
-      expect(document.activeElement === entry).toBe(true);
-      expect(
-        entry instanceof HTMLTextAreaElement &&
-          entry.readOnly &&
-          entry.selectionStart === 0 &&
-          entry.selectionEnd === entry.value.length &&
-          entry.value === write.mock.calls[0]?.[0],
-      ).toBe(true);
-      await userEvent.click(copy);
-      expect(write).toHaveBeenCalledTimes(2);
-      expect(write).toHaveBeenLastCalledWith(output.element().textContent);
-      expect(screen.getByRole("button", { name: "Copied" }).query()).not.toBeNull();
-      expect(fixture.enroll).not.toHaveBeenCalled();
-      fixture.failure = "checks";
-      await screen.rerender(panel());
-      expect(output.query()).toBeNull();
-      expect(check.query()).toBeNull();
-      expect(screen.container.textContent).toContain("Could not load registered checks");
-      expect(screen.container.textContent).not.toContain("No checks are visible");
-      fixture.refresh.mockClear();
-      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-      expect(fixture.refresh).toHaveBeenCalledExactlyOnceWith("checks");
-      fixture.failure = null;
-      await screen.rerender(panel());
-      expect(check.query()).not.toBeNull();
-      expect(fixture.enroll).not.toHaveBeenCalled();
-      fixture.restricted = true;
-      await screen.rerender(panel());
-      expect(screen.getByText("Prepare coordinator settings").query()).toBeNull();
-    } finally {
-      fixture.checkSetup = undefined;
-      fixture.failure = null;
-      fixture.restricted = false;
     }
   });
 

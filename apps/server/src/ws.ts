@@ -205,6 +205,7 @@ import * as C1Gateways from "./factory/fleet/FleetGateways.ts";
 import { ProjectRolePort } from "./factory/roles/ProjectRolePort.ts";
 import * as C2Gateways from "./factory/intake/IntakeGateways.ts";
 import * as DGateways from "./factory/authoring/AuthoringGateways.ts";
+import { addCheckAfterBuild } from "./factory/authoring/CheckAfterBuild.ts";
 import * as EGateways from "./factory/ops/OpsGateways.ts";
 import * as ErrorWatchRpc from "./factory/errorwatch/ErrorWatchRpc.ts";
 import * as ExecutionRuntime from "./factory/execution/ExecutionRuntime.ts";
@@ -3603,12 +3604,22 @@ const layerFactoryWsRpc = (currentSession: EnvironmentAuth.AuthenticatedSession)
         [FACTORY_FLEET_WS_METHODS.revokeWorker]: (input) =>
           c1Rpc.revokeWorker(input, currentSession),
         [FACTORY_FLEET_WS_METHODS.registerCheck]: (input) =>
-          c1Rpc.registerCheck(input, currentSession),
+          input.afterBuild
+            ? c1Rpc
+                .registerCheck(input, currentSession)
+                .pipe(
+                  Effect.flatMap((registered) =>
+                    addCheckAfterBuild(dRpc, currentSession, input.projectId, registered),
+                  ),
+                )
+            : c1Rpc.registerCheck(input, currentSession),
         [FACTORY_FLEET_WS_METHODS.reissueWorkerSetup]: (input) =>
           c1Rpc.reissueWorkerSetup(input, currentSession),
         [FACTORY_FLEET_WS_METHODS.removeCheck]: (input) => c1Rpc.removeCheck(input, currentSession),
         [FACTORY_FLEET_WS_METHODS.setCheckRoute]: (input) =>
           c1Rpc.setCheckRoute(input, currentSession),
+        [FACTORY_FLEET_WS_METHODS.listCheckScripts]: (input) =>
+          c1Rpc.listCheckScripts(input, currentSession),
         [FACTORY_FLEET_WS_METHODS.listLeases]: (input) => c1Rpc.listLeases(input, currentSession),
         [FACTORY_FLEET_WS_METHODS.getSchedulerState]: (input) =>
           c1Rpc.getSchedulerState(input, currentSession),

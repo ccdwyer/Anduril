@@ -67,6 +67,7 @@ const layerRpcGateway = Layer.effect(
       reissueWorkerSetup: fleetRegistry.reissueWorkerSetup,
       removeCheck: fleetRegistry.removeCheck,
       setCheckRoute: fleetRegistry.setCheckRoute,
+      listCheckScripts: fleetRegistry.listCheckScripts,
       getSchedulerState: scheduler.getSchedulerState,
       getRequestPlacement: scheduler.getRequestPlacement,
       whoami: roles.whoami,

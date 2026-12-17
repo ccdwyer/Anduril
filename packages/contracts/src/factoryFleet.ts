@@ -192,6 +192,7 @@ export const FACTORY_FLEET_WS_METHODS = {
   registerCheck: "factory.fleet.registerCheck",
   removeCheck: "factory.fleet.removeCheck",
   setCheckRoute: "factory.fleet.setCheckRoute",
+  listCheckScripts: "factory.fleet.listCheckScripts",
   reissueWorkerSetup: "factory.fleet.reissueWorkerSetup",
 } as const;
 
@@ -387,14 +388,24 @@ export const FactoryFleetRegisterCheckInput = Schema.Struct({
   displayLabel: Schema.optional(TrimmedNonEmptyString),
   /** The digest the operator reviewed. Registration is refused if the bytes differ. */
   contentSha256: Schema.optional(CheckDigest),
+  /** Also publish each project workflow with this check right after its build step. */
+  afterBuild: Schema.optionalKey(Schema.Boolean),
 });
 export type FactoryFleetRegisterCheckInput = typeof FactoryFleetRegisterCheckInput.Type;
+
+/** What adding the check after each build step changed: published versions, and why any were not. */
+export const FactoryFleetCheckAfterBuild = Schema.Struct({
+  published: Schema.Array(Schema.String),
+  skipped: Schema.optionalKey(Schema.String),
+});
+export type FactoryFleetCheckAfterBuild = typeof FactoryFleetCheckAfterBuild.Type;
 
 export const FactoryFleetRegisterCheckResult = Schema.Struct({
   actionId: Schema.String,
   version: Schema.Number,
   contentSha256: Schema.String,
   scriptRelPath: Schema.String,
+  afterBuild: Schema.optionalKey(FactoryFleetCheckAfterBuild),
 });
 export type FactoryFleetRegisterCheckResult = typeof FactoryFleetRegisterCheckResult.Type;
 
@@ -410,6 +421,15 @@ export const FactoryFleetRemoveCheckResult = Schema.Struct({
   cancelledJobs: NonNegativeInt,
 });
 export type FactoryFleetRemoveCheckResult = typeof FactoryFleetRemoveCheckResult.Type;
+
+export const FactoryFleetListCheckScriptsInput = Schema.Struct({ projectId: ProjectId });
+export type FactoryFleetListCheckScriptsInput = typeof FactoryFleetListCheckScriptsInput.Type;
+
+/** Committed, executable files in the project checkout that could be checks, likeliest first. */
+export const FactoryFleetListCheckScriptsResult = Schema.Struct({
+  scripts: Schema.Array(Schema.String),
+});
+export type FactoryFleetListCheckScriptsResult = typeof FactoryFleetListCheckScriptsResult.Type;
 
 /** Adds, changes or (with `route: null`) removes the project's route for its latest registered version. */
 export const FactoryFleetSetCheckRouteInput = Schema.Struct({

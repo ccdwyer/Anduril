@@ -310,6 +310,7 @@ export const RPC_REQUIRED_SCOPES = {
   [FACTORY_DECISION_WS_METHODS.getDecision]: AuthOrchestrationReadScope,
   // C1 shared machine fleet, project roles, and checkpoints
   [FACTORY_FLEET_WS_METHODS.listWorkers]: AuthOrchestrationReadScope,
+  [FACTORY_FLEET_WS_METHODS.listCheckScripts]: AuthOrchestrationReadScope,
   [FACTORY_FLEET_WS_METHODS.listLeases]: AuthOrchestrationReadScope,
   [FACTORY_FLEET_WS_METHODS.getSchedulerState]: AuthOrchestrationReadScope,
   [FACTORY_FLEET_WS_METHODS.getRequestPlacement]: AuthOrchestrationReadScope,

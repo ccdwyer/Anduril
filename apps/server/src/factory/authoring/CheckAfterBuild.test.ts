@@ -1,0 +1,169 @@
+import {
+  AuthOrchestrationReadScope,
+  createIntakeWorkflow,
+  ProjectId,
+  type Sha256Hex,
+  SteeringAuthorId,
+  TrustedActionId,
+  type TrustedActionRef,
+  type WorkflowDefinitionV1,
+  WorkflowDraftId,
+  WorkflowNodeId,
+} from "@t3tools/contracts";
+import { assert, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { DRpcGateway } from "./AuthoringGateways.ts";
+import { runCheckAfterBuild, withCheckAfterBuild } from "./CheckAfterBuild.ts";
+import { layerWith as draftStoreLayerWith } from "./drafts/DraftStore.ts";
+import {
+  makeFakeAuthoringAcl,
+  makeFakeDryRunSandbox,
+  makeFakeWorkflowValidator,
+} from "./fakes/FakeAuthoringPorts.ts";
+import { runAuthoringMigrations } from "./registry/AuthoringMigrations.ts";
+import { canonicalDefinitionSha256 } from "./registry/CanonicalSerializer.ts";
+import { layer as publishControllerLayer } from "./registry/PublishController.ts";
+import { layerWith as trustedActionRegistryLayerWith } from "./registry/TrustedActionRegistry.ts";
+import { TrustedActionRegistryPort } from "./registry/TrustedActionRegistryPort.ts";
+import { layerWith as definitionStoreLayerWith } from "./registry/WorkflowDefinitionStore.ts";
+import { layerWith as promptTemplateStoreLayerWith } from "./templates/PromptTemplateStore.ts";
+import { layer as authoringRpcLayer } from "./acl/AuthoringRpc.ts";
+
+const PROJECT = ProjectId.make("project-shop");
+const ADMIN = { subject: "sub-admin", scopes: [AuthOrchestrationReadScope] };
+const check = (version: number, sha: string): TrustedActionRef => ({
+  actionId: TrustedActionId.make("checks-verify"),
+  version,
+  contentSha256: sha.repeat(64) as Sha256Hex,
+  displayLabel: "checks/verify",
+  editable: false,
+});
+
+const testLayer = () => {
+  let clock = 1_700_000_000_000;
+  const now = () => (clock += 1_000);
+  const acl = makeFakeAuthoringAcl();
+  acl.registerActor({
+    subject: ADMIN.subject,
+    actorId: SteeringAuthorId.make("admin-1"),
+    rolesByProject: { [PROJECT]: ["workflow_admin"] },
+  });
+  const stores = promptTemplateStoreLayerWith({ now }).pipe(
+    Layer.provideMerge(trustedActionRegistryLayerWith({ now })),
+    Layer.provideMerge(definitionStoreLayerWith({ now })),
+    Layer.provideMerge(draftStoreLayerWith({ now })),
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  );
+  return authoringRpcLayer.pipe(
+    Layer.provideMerge(publishControllerLayer),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        stores,
+        acl.layer,
+        makeFakeWorkflowValidator().layer,
+        makeFakeDryRunSandbox({ now }).layer,
+      ),
+    ),
+  );
+};
+
+const publish = Effect.fn(function* (definition: WorkflowDefinitionV1) {
+  const rpc = yield* DRpcGateway;
+  const { draft } = yield* rpc.saveDraft(
+    {
+      projectId: PROJECT,
+      draftId: WorkflowDraftId.make("starter"),
+      expectedBaseVersion: definition.version - 1,
+      expectedDraftRevision: 0,
+      definition,
+    },
+    ADMIN,
+  );
+  const { report } = yield* rpc.runDryRun(
+    {
+      projectId: PROJECT,
+      workflowId: definition.workflowId,
+      draftId: draft.draftId,
+      expectedDraftRevision: draft.draftRevision,
+    },
+    ADMIN,
+  );
+  yield* rpc.publishDraft(
+    {
+      projectId: PROJECT,
+      draftId: draft.draftId,
+      expectedBaseVersion: definition.version - 1,
+      expectedDraftRevision: draft.draftRevision,
+      expectedCanonicalSha256: canonicalDefinitionSha256(draft.definition),
+      reviewedDryRunId: report.dryRunId,
+    },
+    ADMIN,
+  );
+});
+
+it("puts the check between the build step and whatever followed it", () => {
+  const starter = createIntakeWorkflow(PROJECT);
+  const next = withCheckAfterBuild(starter, check(1, "a"));
+  assert.isNotNull(next);
+  const node = next.nodes.find((n) => n.kind === "trusted_action");
+  assert.strictEqual(node?.nodeId, "check-checks-verify");
+  assert.deepStrictEqual(
+    next.edges.map((edge) => [edge.fromNodeId, edge.toNodeId]),
+    [
+      ["check-checks-verify", "review"],
+      ["build", "check-checks-verify"],
+    ],
+  );
+  assert.isNull(withCheckAfterBuild(next, check(1, "a")));
+  const moved = withCheckAfterBuild(next, check(2, "b"));
+  assert.strictEqual(moved?.nodes.length, next.nodes.length);
+  assert.deepStrictEqual(
+    moved?.nodes.find((n) => n.nodeId === "check-checks-verify"),
+    {
+      nodeId: WorkflowNodeId.make("check-checks-verify"),
+      kind: "trusted_action",
+      label: "checks/verify",
+      trustedAction: check(2, "b"),
+    },
+  );
+  assert.isNull(withCheckAfterBuild({ ...starter, nodes: starter.nodes.slice(1) }, check(1, "a")));
+});
+
+it.effect(
+  "publishes a new version with the check after the build, and says why when it cannot",
+  () =>
+    Effect.gen(function* () {
+      yield* runAuthoringMigrations();
+      const rpc = yield* DRpcGateway;
+      const none = yield* runCheckAfterBuild(rpc, ADMIN, PROJECT, check(1, "a"));
+      assert.deepStrictEqual(none.published, []);
+      assert.match(none.skipped ?? "", /no published workflow/);
+
+      yield* publish(createIntakeWorkflow(PROJECT));
+      yield* (yield* TrustedActionRegistryPort).register({
+        ...check(1, "a"),
+        scriptRelPath: "checks/verify",
+      });
+      const added = yield* runCheckAfterBuild(rpc, ADMIN, PROJECT, check(1, "a"));
+      assert.deepStrictEqual(added, {
+        published: ["Build and review an approved change version 2"],
+      });
+      const { record } = yield* rpc.getDefinition(
+        { projectId: PROJECT, workflowId: createIntakeWorkflow(PROJECT).workflowId },
+        ADMIN,
+      );
+      assert.strictEqual(record.definition.version, 2);
+      assert.isTrue(record.definition.nodes.some((node) => node.kind === "trusted_action"));
+
+      const again = yield* runCheckAfterBuild(rpc, ADMIN, PROJECT, check(1, "a"));
+      assert.deepStrictEqual(again, { published: [] });
+
+      const unregistered = yield* Effect.flip(
+        runCheckAfterBuild(rpc, ADMIN, PROJECT, check(2, "b")),
+      );
+      assert.match(unregistered.message, /checks-verify/);
+    }).pipe(Effect.provide(testLayer())),
+);

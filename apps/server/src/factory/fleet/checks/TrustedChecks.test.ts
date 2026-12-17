@@ -147,6 +147,11 @@ it.effect(
       assert.include((yield* Effect.flip(register(admin))).message, "Commit");
       NodeFS.writeFileSync(NodePath.join(repo.root, "checks", "verify"), "#!/bin/sh\necho ok\n");
 
+      // The owner picks from committed executables instead of typing a path.
+      assert.deepStrictEqual(yield* rpc.listCheckScripts({ projectId }, admin), {
+        scripts: ["checks/verify"],
+      });
+      assert.isTrue(yield* Effect.isFailure(rpc.listCheckScripts({ projectId }, owner)));
       const registered = yield* register(admin, { contentSha256: repo.contentSha256 });
       assert.deepStrictEqual(registered, {
         actionId: "verify",
