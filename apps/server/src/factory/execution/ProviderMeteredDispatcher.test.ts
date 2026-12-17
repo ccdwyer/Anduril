@@ -4480,3 +4480,147 @@ it.effect("passes a transport's plain reason for an unknown outcome to the owner
     assert.isEmpty(state.recorded);
   }).pipe(Effect.provide(Layer.mergeAll(sqlite, layer)));
 });
+
+it.effect(
+  "sends nothing for a project whose builds are off, next to one whose builds are on",
+  () => {
+    const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+    const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: true }).pipe(
+      Layer.provide(sqlite),
+    );
+    const state: MockBudgetState = { allowed: true, maxTurns: 10, recorded: [] };
+    const sent: string[] = [];
+    const transport = Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
+      dispatchTurn: (request) =>
+        Effect.sync(() => sent.push(request.projectId)).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new ProviderMeteredDispatcher.AgentTurnTransportError({
+                reason: "invalid_input",
+                rejectedBeforeLaunch: "provider_failed",
+                message: "Provider unavailable.",
+              }),
+            ),
+          ),
+        ),
+    });
+    const layer = ProviderMeteredDispatcher.layer.pipe(
+      Layer.provide(Layer.mergeAll(ledger, makeMockBudgetLayer(state), transport)),
+    );
+    const dispatch = (projectId: string, attemptId = "one") =>
+      Effect.flip(
+        Effect.flatMap(ProviderMeteredDispatcher.ProviderMeteredDispatcher, (dispatcher) =>
+          dispatcher.dispatchStep({
+            correlationId: `corr-${projectId}`,
+            projectId: ProjectId.make(projectId),
+            requestId: FactoryRequestId.make(`req-${projectId}`),
+            nodeId: "build",
+            stepId: "build",
+            attemptId,
+            providerFamily: "codex",
+            model: "gpt-5.3-codex",
+            role: "builder",
+            prompt: "Build",
+            outputSchema: OutputSchema,
+          }),
+        ),
+      );
+    return Effect.gen(function* () {
+      yield* runExecutionLedgerMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
+      VALUES ('server', 1, 'admin', 1), ('project:on', 1, 'owner', 1), ('project:off', 0, 'owner', 1)`;
+      const off = yield* dispatch("off");
+      assert.strictEqual(off.reason, "builds_disabled");
+      assert.include(off.message, "switched off for this project");
+      assert.strictEqual(ProviderMeteredDispatcher.stepRefusalOutcome(off.reason), "fail");
+      assert.notStrictEqual((yield* dispatch("on")).reason, "builds_disabled");
+      assert.deepStrictEqual(sent, ["on"]);
+      // Withdrawing the server's permission stops every project.
+      yield* sql`UPDATE factory_builds_switches SET enabled = 0 WHERE scope = 'server'`;
+      assert.strictEqual((yield* dispatch("on", "two")).reason, "builds_disabled");
+      assert.deepStrictEqual(sent, ["on"]);
+    }).pipe(
+      Effect.provide(Layer.mergeAll(sqlite, layer)),
+      Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({})),
+    );
+  },
+);
+
+it.effect(
+  "an authoring step stops for builds that are off, passes once on, and stops again",
+  () => {
+    const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
+    const shared = Layer.mergeAll(
+      ExecutionLedgerStore.layerWith({ checkBuilds: true }),
+      BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
+    ).pipe(Layer.provideMerge(sqlite));
+    let launches = 0;
+    const transport = Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
+      dispatchTurn: () =>
+        Effect.sync(() => launches++).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new ProviderMeteredDispatcher.AgentTurnTransportError({
+                reason: "invalid_input",
+                rejectedBeforeLaunch: "provider_failed",
+                message: "Provider unavailable.",
+              }),
+            ),
+          ),
+        ),
+    });
+    const projectId = ProjectId.make("project");
+    const runId = "run";
+    return Effect.gen(function* () {
+      yield* runExecutionLedgerMigrations();
+      const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO factory_execution_correlations
+      (correlation_id, project_id, request_id, interpreted_run_id, created_at_ms, updated_at_ms)
+      VALUES ('corr', ${projectId}, ${runId}, ${runId}, 0, 0)`;
+      const hook = dispatcher.makeInterpreterStepHook({
+        defaultProviderFamily: "claude",
+        defaultModel: "claude-opus-5-5",
+        resolveWorkspacePath: () => Effect.succeed(null),
+      });
+      const step = (nodeId: string) =>
+        Effect.flip(
+          hook({
+            runId: runId as never,
+            definition: { workflowId: "wf" as never, projectId } as never,
+            node: { nodeId: nodeId as never, kind: "step", label: nodeId, extensions: {} } as never,
+            pinnedTemplateVersion: null,
+            input: {},
+            outputs: {},
+          }),
+        );
+      const off = yield* step("a");
+      assert.instanceOf(off, StepFailed);
+      assert.include(off.message, "not allowed on this server yet");
+      yield* sql`INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
+      VALUES ('server', 1, 'admin', 1), (${"project:" + projectId}, 1, 'owner', 1)`;
+      // Past the switch, the step goes on to its workspace, which this test does not lease.
+      assert.include((yield* step("b")).message, "workspace_not_leased");
+      yield* sql`UPDATE factory_builds_switches SET enabled = 0 WHERE scope <> 'server'`;
+      const again = yield* step("c");
+      assert.instanceOf(again, StepFailed);
+      assert.include(again.message, "switched off for this project");
+      yield* sql`UPDATE factory_builds_switches SET enabled = 1`;
+      const pinned = yield* step("d").pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" }),
+        ),
+      );
+      assert.instanceOf(pinned, StepFailed);
+      assert.include(pinned.message, "for every project by the server setting");
+      assert.strictEqual(launches, 0);
+    }).pipe(
+      Effect.provide(
+        ProviderMeteredDispatcher.layer.pipe(Layer.provideMerge(Layer.mergeAll(shared, transport))),
+      ),
+      Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({})),
+    );
+  },
+);

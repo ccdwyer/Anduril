@@ -31,6 +31,7 @@ import type { BaselineFinding } from "./BaselineTightening.ts";
 import { allowsMemberProviderReservation } from "./MemberProviders.ts";
 import { pinCandidatePresets } from "../plugins/host/CandidateVerifierPresets.ts";
 import { readBugfixProof } from "../verification/BugfixProof.ts";
+import { buildsDecision, buildsOffMessage } from "./BuildsSwitch.ts";
 import type { BudgetEnforcementPort } from "../org/budgets/BudgetEnforcementPort.ts";
 
 /** Starts the error of a turn a project owner settled at its estimate. */
@@ -96,6 +97,7 @@ export class ExecutionLedgerError extends Schema.TaggedError<ExecutionLedgerErro
       "step_stopped",
       "workspace_not_leased",
       "task_limit_reached",
+      "builds_disabled",
     ]),
     message: Schema.String,
   },
@@ -514,6 +516,8 @@ export interface UpdateRevertOperationPatch {
 
 export interface ExecutionLedgerStoreOptions {
   readonly now?: () => number;
+  /** Refuse new work for a project whose builds are off. The server runtime always sets it. */
+  readonly checkBuilds?: boolean;
 }
 
 export class ExecutionLedgerStore extends Context.Service<
@@ -570,6 +574,7 @@ export class ExecutionLedgerStore extends Context.Service<
       input: ReserveDispatchInput,
     ) => Effect.Effect<DispatchOutboxRecord, ExecutionLedgerError>;
     readonly verifyNewWork: Effect.Effect<void, ExecutionLedgerError>;
+    readonly verifyBuilds: (projectId: string) => Effect.Effect<void, ExecutionLedgerError>;
     readonly verifyDispatchStart: (
       reservation: Pick<DispatchOutboxRecord, "dispatchId" | "inputDigest" | "createdAtMs">,
       budget: BudgetEnforcementPort["Service"],
@@ -1584,6 +1589,17 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
       return yield* new ExecutionLedgerError({ reason: "frozen", message: FACTORY_FROZEN });
     }
   }).pipe(Effect.mapError(mapStoreError("verifyNewWork")));
+  const verifyBuilds = Effect.fn("ExecutionLedgerStore.verifyBuilds")(function* (
+    projectId: string,
+  ) {
+    if (!options.checkBuilds) return;
+    const off = yield* buildsDecision(sql, projectId);
+    if (off)
+      return yield* new ExecutionLedgerError({
+        reason: "builds_disabled",
+        message: buildsOffMessage(off),
+      });
+  });
 
   const verifyDispatchStart: ExecutionLedgerStore["Service"]["verifyDispatchStart"] = Effect.fn(
     "ExecutionLedgerStore.verifyDispatchStart",
@@ -1605,6 +1621,8 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
           message: "Reconcile the request bindings before resuming.",
         });
       }
+      // Builds switched off refuse before anything else is checked or held.
+      yield* verifyBuilds(reservation.project_id);
       const projectId = ProjectId.make(reservation.project_id);
       const requestId = FactoryRequestId.make(reservation.request_id);
       const memberHold = yield* readMemberBudgetHold(
@@ -2601,6 +2619,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     getCandidateManifestById,
     reserveDispatch,
     verifyNewWork,
+    verifyBuilds,
     verifyDispatchStart,
     releaseUnlaunched,
     restoreReleased,

@@ -121,6 +121,7 @@ const state = vi.hoisted(() => ({
   deliveryAccess: "role_required" as string,
   execution: false,
   executionPinned: false,
+  serverAllowed: true,
   bound: false,
   managed: false,
   repositoryIssue: "",
@@ -187,6 +188,7 @@ function setup(role = "owner") {
   state.deliveryAccess = "role_required";
   state.execution = false;
   state.executionPinned = false;
+  state.serverAllowed = true;
   state.bound = false;
   state.managed = false;
   state.repositoryIssue = "";
@@ -208,6 +210,7 @@ vi.mock(import("./connectionRpc"), async (original) => {
     } as never,
     createConnectionsQuery: (() => state.listVerifier) as never,
     saveConnection: state.save,
+    saveBuilds: state.save,
   };
 });
 vi.mock(import("../../state/shell"), async (original) => ({
@@ -367,6 +370,8 @@ vi.mock(import("../../state/query"), async (original) => ({
                         execution: state.execution,
                         ...(state.executionPinned ? { executionPinned: true } : {}),
                         ...(state.execution ? { executionUpdatedAtMs: 5 } : {}),
+                        executionServerAllowed: state.serverAllowed,
+                        ...(state.serverAllowed ? { executionServerUpdatedAtMs: 7 } : {}),
                         repository: state.bound,
                         repositoryManaged: state.managed,
                         repositoryIssue: state.repositoryIssue || undefined,
@@ -1389,29 +1394,29 @@ it("lets an owner pick a priced default model, and retry when the save fails", a
   await expect.element(failed).not.toBeInTheDocument();
 });
 
-it("lets an owner switch builds on and off at once, unless the server setting decides", async () => {
+it("lets an owner switch builds once the server allows them, and does both for an administrator", async () => {
   setup();
   state.save.mockImplementation(async (_registry, _environment, input) => {
-    state.execution = input.enabled;
-    return AsyncResult.success({
-      binding: { projectId: "alpha", pluginName: "factory.builds", enabled: input.enabled },
-    });
+    if (input.scope === "server") state.serverAllowed = input.allowed;
+    else {
+      if (input.allowServer) state.serverAllowed = true;
+      state.execution = input.enabled && state.serverAllowed;
+    }
+    return AsyncResult.success({ serverAllowed: state.serverAllowed, enabled: state.execution });
   });
   await using screen = await render(setupBoard(), { router: "/#factory-execution" });
   const row = () => screen.container.querySelector("#factory-execution")!;
   await expect.element(screen.getByRole("switch")).toBeVisible();
   expect(row().textContent).toContain(
-    "When builds are on, AI agents run and edit code in this project's working copies.",
+    "When builds are on, AI agents run and edit code in this project's working copies. Turning them off starts no new AI turns or checks; work that already started may finish.",
   );
   expect(row().textContent).not.toContain("ANDURIL_FACTORY_EXECUTION_ENABLED");
   await userEvent.click(screen.getByRole("switch"));
   expect(state.save).toHaveBeenLastCalledWith(expect.anything(), "env", {
+    scope: "project",
     projectId: "alpha",
-    pluginName: "factory.builds",
     enabled: true,
     expectedUpdatedAtMs: null,
-    secretBindings: {},
-    config: {},
   });
   await expect.element(screen.getByRole("switch")).toBeChecked();
   await userEvent.click(screen.getByRole("switch"));
@@ -1422,12 +1427,46 @@ it("lets an owner switch builds on and off at once, unless the server setting de
   );
   await expect.element(screen.getByRole("switch")).not.toBeChecked();
 
+  // Until a server administrator allows builds, an owner can only ask.
+  state.serverAllowed = false;
+  await act(state.change);
+  await expect
+    .element(screen.getByText("Ask a server administrator to allow builds on this server."))
+    .toBeVisible();
+  expect(screen.container.querySelector('#factory-execution [role="switch"]')).toBeNull();
+
+  // An owner who administers the server allows builds and switches them on in one click.
+  state.maintain = true;
+  await act(state.change);
+  await expect
+    .element(screen.getByText("Switching on also allows builds on this server."))
+    .toBeVisible();
+  await userEvent.click(screen.getByRole("switch"));
+  expect(state.save).toHaveBeenLastCalledWith(expect.anything(), "env", {
+    scope: "project",
+    projectId: "alpha",
+    enabled: true,
+    expectedUpdatedAtMs: null,
+    allowServer: true,
+    expectedServerUpdatedAtMs: null,
+  });
+  await expect.element(screen.getByRole("switch")).toBeChecked();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Stop allowing builds on this server" }),
+  );
+  expect(state.save).toHaveBeenLastCalledWith(expect.anything(), "env", {
+    scope: "server",
+    projectId: "alpha",
+    allowed: false,
+    expectedUpdatedAtMs: 7,
+  });
+
   state.executionPinned = true;
   state.execution = true;
   await act(state.change);
-  await expect.element(screen.getByRole("switch")).not.toBeInTheDocument();
+  expect(screen.container.querySelector('#factory-execution [role="switch"]')).toBeNull();
   expect(row().textContent).toContain(
-    "Switched on for every project by the server setting ANDURIL_FACTORY_EXECUTION_ENABLED",
+    "Switched on for every project by the server setting ANDURIL_FACTORY_EXECUTION_ENABLED. Remove it to let each project owner decide; the switches they saved apply again.",
   );
 });
 

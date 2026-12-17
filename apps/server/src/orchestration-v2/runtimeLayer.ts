@@ -597,7 +597,8 @@ const layerFactoryOutboundDispatcher = Layer.effect(
 // S1-01 / S4-06 / R2-S4-03 / Execution Plane: Mount shared ExecutionLedgerStore and
 // ApprovalWakeupBridge BEFORE B2Runtime/C2Runtime/DRuntime so verification, C2->D correlation,
 // and DecisionRpc approval wakeups share one live instance with zero circularity.
-const layerFactoryExecutionLedger = ExecutionLedgerStore.layer;
+// Every turn, check and remote job reserves or launches through this ledger, so builds are refused here.
+const layerFactoryExecutionLedger = ExecutionLedgerStore.layerWith({ checkBuilds: true });
 const layerFactoryApprovalWakeupBridge = ExecutionRuntime.makeApprovalWakeupBridgeLayer();
 const layerFactoryTrustedActions = TrustedActionRegistry.layerWith({ workspaceDir: process.cwd() });
 

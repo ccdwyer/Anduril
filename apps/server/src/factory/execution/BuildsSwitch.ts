@@ -1,59 +1,143 @@
-import { FACTORY_BUILDS_PLUGIN, type PluginManifest } from "@t3tools/contracts";
 import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as SqlClient from "effect/sql/SqlClient";
 
-export const buildsManifest: PluginManifest = {
-  name: FACTORY_BUILDS_PLUGIN,
-  version: "1.0.0",
-  kind: "harness",
-  capabilities: [],
-  secretNames: [],
-  configSchema: { type: "object", additionalProperties: false, properties: {} },
-};
+/**
+ * The server setting decides for every project: "1" on, any other value off. "unset" leaves it to the
+ * server permission and each project's switch. A setting that cannot be read counts as off.
+ */
+export type BuildsPin = "on" | "off" | "unset" | "unreadable";
 
-/** The server setting pins builds for every project: "1" on, any other value off. Unset leaves it to each project. */
-export const readBuildsOverride = Config.option(
-  Config.String("T3CODE_FACTORY_EXECUTION_ENABLED"),
+const BUILDS_SETTING = "T3CODE_FACTORY_EXECUTION_ENABLED";
+
+export const readBuildsPin: Effect.Effect<BuildsPin> = Config.option(
+  Config.String(BUILDS_SETTING),
 ).pipe(
-  Effect.map(Option.getOrUndefined),
-  Effect.orElseSucceed(() => undefined),
-  Effect.map((value) => (value === undefined || value === "" ? null : value === "1")),
+  Effect.map(
+    Option.match({
+      // Config reads an empty value as missing, but a setting left empty is still set, so it is off.
+      onNone: (): BuildsPin => (process.env[BUILDS_SETTING] === "" ? "off" : "unset"),
+      onSome: (value) => (value === "1" ? "on" : "off"),
+    }),
+  ),
+  Effect.catchCause((cause) =>
+    Effect.logWarning("Could not read the server's builds setting, so builds stay off", {
+      cause,
+    }).pipe(Effect.as("unreadable" as BuildsPin)),
+  ),
 );
 
-/** The owner's saved switch, or null when none was saved. */
-export const readBuildsSwitch = Effect.fn("BuildsSwitch.read")(function* (
+const SERVER_SCOPE = "server";
+const projectScope = (projectId: string) => `project:${projectId}`;
+
+export interface BuildsSwitchRow {
+  readonly enabled: boolean;
+  readonly updatedAtMs: number;
+}
+
+export interface BuildsState {
+  readonly server: BuildsSwitchRow | null;
+  readonly project: BuildsSwitchRow | null;
+}
+
+/** The server permission and this project's switch, as saved. Missing rows read as null. */
+export const readBuildsState = Effect.fn("BuildsSwitch.readState")(function* (
   sql: SqlClient.SqlClient,
   projectId: string,
 ) {
   const [table] = yield* sql`SELECT 1 AS present FROM sqlite_master
-    WHERE type = 'table' AND name = 'factory_plugin_project_bindings'`;
-  if (!table) return null;
-  const [row] = yield* sql<{
+    WHERE type = 'table' AND name = 'factory_builds_switches'`;
+  if (!table) return { server: null, project: null } satisfies BuildsState;
+  const rows = yield* sql<{
+    readonly scope: string;
     readonly enabled: number;
-    readonly requires_review: number;
     readonly updated_at_ms: number;
-  }>`SELECT enabled, requires_review, updated_at_ms FROM factory_plugin_project_bindings
-    WHERE project_id = ${projectId} AND plugin_name = ${FACTORY_BUILDS_PLUGIN}`;
-  if (!row) return null;
-  return { enabled: !!row.enabled && !row.requires_review, updatedAtMs: Number(row.updated_at_ms) };
+  }>`SELECT scope, enabled, updated_at_ms FROM factory_builds_switches
+    WHERE scope IN (${SERVER_SCOPE}, ${projectScope(projectId)})`;
+  const row = (scope: string): BuildsSwitchRow | null => {
+    const found = rows.find((entry) => entry.scope === scope);
+    return found
+      ? { enabled: found.enabled === 1, updatedAtMs: Number(found.updated_at_ms) }
+      : null;
+  };
+  return { server: row(SERVER_SCOPE), project: row(projectScope(projectId)) } satisfies BuildsState;
 });
 
-/** Whether this project may run builds now. A failed read counts as off. */
-export const buildsEnabled = Effect.fn("BuildsSwitch.enabled")(function* (
+/** Writes one switch if it still has the version the caller read; false when someone changed it first. */
+export const writeBuildsSwitch = Effect.fn("BuildsSwitch.write")(function* (
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly scope: { readonly server: true } | { readonly projectId: string };
+    readonly enabled: boolean;
+    readonly expectedUpdatedAtMs: number | null;
+    readonly actorId: string;
+    readonly nowMs: number;
+  },
+) {
+  const scope = "server" in input.scope ? SERVER_SCOPE : projectScope(input.scope.projectId);
+  const enabled = input.enabled ? 1 : 0;
+  const [current] = yield* sql<{ readonly updated_at_ms: number }>`
+    SELECT updated_at_ms FROM factory_builds_switches WHERE scope = ${scope}`;
+  if ((current ? Number(current.updated_at_ms) : null) !== input.expectedUpdatedAtMs) return null;
+  const updatedAtMs = Math.max(input.nowMs, (current ? Number(current.updated_at_ms) : 0) + 1);
+  yield* sql`INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
+    VALUES (${scope}, ${enabled}, ${input.actorId}, ${updatedAtMs})
+    ON CONFLICT (scope) DO UPDATE SET
+      enabled = excluded.enabled,
+      updated_by = excluded.updated_by,
+      updated_at_ms = excluded.updated_at_ms`;
+  return { enabled: input.enabled, updatedAtMs };
+});
+
+export type BuildsOffReason =
+  | "pinned_off"
+  | "unreadable"
+  | "server_not_allowed"
+  | "project_off"
+  | "unchecked";
+
+/** Whether this project may run builds now, and if not, why. Anything that cannot be read is off. */
+export const buildsDecision = Effect.fn("BuildsSwitch.decision")(function* (
   sql: SqlClient.SqlClient | undefined,
   projectId: string,
 ) {
-  const override = yield* readBuildsOverride;
-  if (override !== null) return override;
-  if (!sql) return false;
-  const saved = yield* readBuildsSwitch(sql, projectId).pipe(Effect.orElseSucceed(() => null));
-  return saved?.enabled === true;
+  const pin = yield* readBuildsPin;
+  if (pin === "on") return null;
+  if (pin === "off") return "pinned_off" satisfies BuildsOffReason;
+  if (pin === "unreadable") return "unreadable" satisfies BuildsOffReason;
+  if (!sql) return "unchecked" satisfies BuildsOffReason;
+  const state = yield* readBuildsState(sql, projectId).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not read the builds switch, so builds stay off", {
+        cause,
+        projectId,
+      }).pipe(Effect.as(null)),
+    ),
+  );
+  if (!state) return "unchecked" satisfies BuildsOffReason;
+  if (state.server?.enabled !== true) return "server_not_allowed" satisfies BuildsOffReason;
+  if (state.project?.enabled !== true) return "project_off" satisfies BuildsOffReason;
+  return null;
 });
 
-export const buildsOffMessage = (pinned: boolean) =>
-  pinned
-    ? `Builds are switched off for this server (${APP_ENV_PREFIX}FACTORY_EXECUTION_ENABLED), so nothing was run.`
-    : "Builds are switched off for this project, so nothing was run. A project owner can switch them on under Board → Project setup → Builds switched on.";
+export const buildsEnabled = (sql: SqlClient.SqlClient | undefined, projectId: string) =>
+  buildsDecision(sql, projectId).pipe(Effect.map((reason) => reason === null));
+
+const SETTING = `${APP_ENV_PREFIX}FACTORY_EXECUTION_ENABLED`;
+
+export const buildsOffMessage = (reason: BuildsOffReason): string => {
+  switch (reason) {
+    case "pinned_off":
+      return `Builds are switched off for every project by the server setting ${SETTING}, so nothing was run.`;
+    case "unreadable":
+      return `Builds are off because the server setting ${SETTING} could not be read, so nothing was run.`;
+    case "server_not_allowed":
+      return "Builds are not allowed on this server yet, so nothing was run. A server administrator can allow them under Board → Project setup → Builds switched on.";
+    case "project_off":
+      return "Builds are switched off for this project, so nothing was run. A project owner can switch them on under Board → Project setup → Builds switched on.";
+    case "unchecked":
+      return "Builds are off because this project's builds switch could not be checked, so nothing was run.";
+  }
+};

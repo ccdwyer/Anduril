@@ -73,7 +73,7 @@ import * as GitHubPrDeliveryService from "./GitHubPrDeliveryService.ts";
 import { resolveServerProjectWorkspaceBinding } from "./ProjectWorkspaceBinding.ts";
 
 import * as ProviderMeteredDispatcher from "./ProviderMeteredDispatcher.ts";
-import { readBuildsOverride } from "./BuildsSwitch.ts";
+import { readBuildsPin } from "./BuildsSwitch.ts";
 
 import * as WorkspaceCleanup from "./WorkspaceCleanup.ts";
 
@@ -574,8 +574,9 @@ export const layerWith = (
         const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
         const bootTime = yield* Clock.currentTimeMillis;
         // Remote work already launched resumes unless the server switched builds off.
+        const pin = yield* readBuildsPin;
         const resumeRemote =
-          (yield* readBuildsOverride) !== false ? yield* makeRemoteResume(bootTime) : Effect.void;
+          pin === "on" || pin === "unset" ? yield* makeRemoteResume(bootTime) : Effect.void;
         const reconcile = dispatcher.reconcileDispatches().pipe(
           Effect.andThen(resumeRemote),
           Effect.catchCause(() =>

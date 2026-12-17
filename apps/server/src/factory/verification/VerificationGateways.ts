@@ -23,6 +23,8 @@ import {
   type FactoryPluginsBindProjectResult,
   type FactoryPluginsListInput,
   type FactoryPluginsListResult,
+  type FactoryPluginsSetBuildsInput,
+  type FactoryPluginsSetBuildsResult,
   type FactoryPluginsSetEnabledInput,
   type FactoryPluginsSetEnabledResult,
   FactoryPreviewError,
@@ -88,6 +90,10 @@ export class B2RpcGateway extends Context.Service<
       input: FactoryPluginsBindProjectInput,
       session: B2RpcSession,
     ) => Effect.Effect<FactoryPluginsBindProjectResult, FactoryPluginError>;
+    readonly setBuilds: (
+      input: FactoryPluginsSetBuildsInput,
+      session: B2RpcSession,
+    ) => Effect.Effect<FactoryPluginsSetBuildsResult, FactoryPluginError>;
     readonly setPluginEnabled: (
       input: FactoryPluginsSetEnabledInput,
       session: B2RpcSession,

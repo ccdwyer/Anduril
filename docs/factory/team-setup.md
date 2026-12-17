@@ -27,7 +27,11 @@ Open **Board → Project setup**. The count includes the required checks for a v
 
 A project owner chooses the AI model new builds use under **Default model**, then selects **Use this model**. Factory can budget only models it has a price for, so the others show **(no price yet)** and can't be chosen. The project's choice wins over any default set on the server.
 
-Builds start switched off. When a project owner turns on **Builds switched on**, AI agents run and edit code in this project's working copies, and checks run on them. The change takes effect at once and is recorded in the project's audit log. Turning it off starts no new AI turns or checks: a turn already running finishes, and its build then stops and says builds are off. If the server administrator set `ANDURIL_FACTORY_EXECUTION_ENABLED`, that setting decides for every project and the switch is not shown.
+Builds start switched off. When they are on, AI agents run and edit code in this project's working copies, and checks run on them. Two people decide: a server administrator allows builds on the server, and a project owner switches them on for the project under **Builds switched on**. If you are both, one click does both. Until the server allows builds, a project owner sees **Ask a server administrator to allow builds on this server.** Each change takes effect at once and is recorded in the project's audit log.
+
+Turning builds off starts no new AI turns or checks, and work still waiting to start is cancelled. Work that already started may finish, and its build then stops and says builds are off.
+
+A server administrator can instead set `ANDURIL_FACTORY_EXECUTION_ENABLED`. `1` turns builds on for every project and any other value turns them off; nobody can change that from the Board. Remove the setting to go back to the switches: the ones already saved apply again.
 
 Use **Designer** for the default workflow. If the workflow needs a web preset, turn on the browser check on the Board first. Ask the server administrator to resolve any disabled server settings.
 

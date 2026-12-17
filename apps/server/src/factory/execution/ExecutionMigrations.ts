@@ -588,6 +588,19 @@ const migration0029BaselineFindings = Effect.gen(function* () {
   `;
 });
 
+// Builds are allowed per server and switched per project. Only the owner and administrator RPC writes here.
+const migration0030BuildsSwitches = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE factory_builds_switches (
+      scope TEXT PRIMARY KEY NOT NULL CHECK (scope = 'server' OR scope LIKE 'project:_%'),
+      enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+      updated_by TEXT NOT NULL CHECK (length(trim(updated_by)) > 0),
+      updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms >= 0)
+    ) WITHOUT ROWID
+  `;
+});
+
 const FACTORY_EXECUTION_MIGRATIONS = {
   "1_ExecutionCorrelations": migration0001ExecutionCorrelations,
   "2_CandidateManifests": migration0002CandidateManifests,
@@ -618,6 +631,7 @@ const FACTORY_EXECUTION_MIGRATIONS = {
   "27_VerifyHeadRuns": migration0027VerifyHeadRuns,
   "28_RepairFindings": migration0028RepairFindings,
   "29_BaselineFindings": migration0029BaselineFindings,
+  "30_BuildsSwitches": migration0030BuildsSwitches,
 };
 
 const loader = Migrator.fromRecord(FACTORY_EXECUTION_MIGRATIONS);

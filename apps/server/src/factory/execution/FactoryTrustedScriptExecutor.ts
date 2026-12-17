@@ -38,6 +38,7 @@ import {
   ensureLocalCoordinator,
 } from "./LocalCoordinatorWorker.ts";
 import { DispatchHold } from "./ProviderMeteredDispatcher.ts";
+import { StepFailed } from "../interpreter/ControlFlowExecutor.ts";
 
 /** Hard output cap per stream (64 KiB). */
 export const MAX_TRUSTED_SCRIPT_OUTPUT_BYTES = 65_536;
@@ -586,10 +587,13 @@ const make = Effect.fn("FactoryTrustedScriptExecutor.make")(function* (
           }),
         );
         const verifyLaunch = ledger.verifyNewWork.pipe(
+          Effect.andThen(ledger.verifyBuilds(context.definition.projectId)),
           Effect.mapError(({ reason, message }) =>
             reason === "frozen"
               ? new DispatchHold({ reason: "store", message, dispatchHold: reason })
-              : new FactoryAuthoringError({ reason: "store", message }),
+              : reason === "builds_disabled"
+                ? new StepFailed({ reason: "store", message })
+                : new FactoryAuthoringError({ reason: "store", message }),
           ),
           Effect.andThen(verifyAuthority),
         );

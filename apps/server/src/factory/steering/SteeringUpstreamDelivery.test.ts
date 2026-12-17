@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { afterEach, assert, it, vi, beforeEach } from "@effect/vitest";
 import {
   CommandId,
   FactoryAttemptId,
@@ -57,6 +57,10 @@ import * as SteeringSignals from "./SteeringSignals.ts";
 import * as SteeringUpstreamDelivery from "./SteeringUpstreamDelivery.ts";
 import * as SteeringUpstreamTurnControl from "./SteeringUpstreamTurnControl.ts";
 import { SteeringTurnControl } from "./SteeringTurnControl.ts";
+
+// These tests are about other gates; builds are on for every project here.
+beforeEach(() => void vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1"));
+afterEach(() => void vi.unstubAllEnvs());
 
 const target = { threadId: ThreadId.make("thread:child"), runId: RunId.make("run:1") };
 const base = {

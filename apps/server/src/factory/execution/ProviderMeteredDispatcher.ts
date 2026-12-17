@@ -424,6 +424,7 @@ export class AgentTurnTransportError extends Schema.TaggedError<AgentTurnTranspo
         "step_stopped",
         "task_limit_reached",
         "budget_error",
+        "builds_disabled",
       ]),
     ),
     threadId: Schema.optional(Schema.String),
@@ -544,6 +545,7 @@ export class ProviderDispatchError extends Schema.TaggedError<ProviderDispatchEr
       "ledger_error",
       "budget_error",
       "task_limit_reached",
+      "builds_disabled",
     ]),
     message: Schema.String,
     dispatchId: Schema.optional(Schema.String),
@@ -575,6 +577,8 @@ export const stepRefusalOutcome = (
     case "provider_failed":
     case "output_contract_failed":
     case "task_limit_reached":
+    // Builds were switched off: nothing retries or waits, and the step says so.
+    case "builds_disabled":
       return "fail";
     case "outcome_unknown":
     case "budget_cap_reached":
@@ -791,7 +795,8 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         err.reason === "frozen" ||
         err.reason === "step_stopped" ||
         err.reason === "workspace_not_leased" ||
-        err.reason === "task_limit_reached"
+        err.reason === "task_limit_reached" ||
+        err.reason === "builds_disabled"
           ? err.reason
           : "ledger_error",
       message: err.message,
@@ -1233,7 +1238,8 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                       reason === "frozen" ||
                       reason === "step_stopped" ||
                       reason === "workspace_not_leased" ||
-                      reason === "task_limit_reached"
+                      reason === "task_limit_reached" ||
+                      reason === "builds_disabled"
                         ? reason
                         : "budget_error",
                     message,
@@ -1500,13 +1506,15 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         let repairRounds = 0;
         if (Option.isSome(ambientSql)) {
           const db = ambientSql.value;
+          let replay = false;
           const exceeded = yield* Effect.gen(function* () {
             const dispatched = yield* db`
               SELECT 1 FROM factory_dispatch_outbox
               WHERE correlation_id = ${corr.correlationId}
                 AND attempt_id = ${`${context.runId}:${context.node.nodeId}`}
             `;
-            if (dispatched.length > 0) return null;
+            replay = dispatched.length > 0;
+            if (replay) return null;
             if (isBuilderStep)
               repairRounds = yield* countRepairRounds(db, corr.correlationId, corr.intentRevision);
             return yield* checkDetachedBudget(db, corr.requestId);
@@ -1520,6 +1528,17 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                 }),
             ),
           );
+          // A new step waits for builds before any lease or worktree; a replay only reads its receipt.
+          if (!replay)
+            yield* ledger
+              .verifyBuilds(corr.projectId)
+              .pipe(
+                Effect.mapError(({ reason, message }) =>
+                  reason === "builds_disabled"
+                    ? new StepFailed({ reason: "store", message })
+                    : new FactoryAuthoringError({ reason: "store", message }),
+                ),
+              );
           if (exceeded !== null)
             return yield* new StepFailed({
               reason: "store",

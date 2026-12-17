@@ -1,5 +1,6 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
+  AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   ProjectId,
@@ -23,7 +24,8 @@ import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import { formatProjectIntakeSecretEnvPrefix } from "../../intake/core/IntakePollerScheduler.ts";
 import { WEB_VERIFIER_MANIFEST } from "../verifiers/web/manifest.ts";
 import { builderModelManifest } from "../../execution/BuilderModel.ts";
-import { buildsEnabled, buildsManifest } from "../../execution/BuildsSwitch.ts";
+import { buildsDecision, readBuildsState } from "../../execution/BuildsSwitch.ts";
+import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { runFactoryPluginMigrations } from "./PluginMigrations.ts";
 import * as PluginRegistry from "./PluginRegistry.ts";
@@ -591,16 +593,17 @@ it.effect("only a project owner chooses the default model, and only by saving a 
 });
 
 it.effect(
-  "only a project owner switches builds, the change applies at once, and a server setting wins",
+  "builds need a server administrator's permission and the owner's switch, and a server setting wins",
   () => {
     const roleStore = makeFakeProjectRoleStore();
     const projectId = ProjectId.make("proj:builds");
     const owner = SteeringAuthorId.make("owner:alice");
     const operator = SteeringAuthorId.make("op:oscar");
     const audited: Array<AppendAuditEventInput> = [];
-    const session = (subject: string) => ({
+    const operate = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const session = (subject: string, admin = false) => ({
       subject,
-      scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      scopes: admin ? [...operate, AuthEnvironmentMaintainScope] : operate,
     });
     const layer = PluginRpc.layer.pipe(
       Layer.provideMerge(Layer.succeed(ProjectRolePort, roleStore.service)),
@@ -612,11 +615,15 @@ it.effect(
       ),
       Layer.provideMerge(PluginRegistry.layer),
       Layer.provideMerge(SteeringIdentity.layer),
-      Layer.provideMerge(Layer.effectDiscard(runFactoryPluginMigrations())),
+      Layer.provideMerge(Layer.effectDiscard(runFactoryExecutionMigrations())),
       Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
     );
     const server = (settings: Record<string, string>) =>
       Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(settings));
+    const unreadable = Effect.provideService(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.make(() => Effect.fail(new ConfigProvider.SourceError({ message: "broken" }))),
+    );
     return Effect.gen(function* () {
       roleStore.registerPrincipal({ subject: "user:alice", actorId: owner, displayName: "Alice" });
       roleStore.registerPrincipal({
@@ -626,71 +633,112 @@ it.effect(
       });
       yield* roleStore.service.setRole({ projectId, actorId: owner, role: "owner" });
       yield* roleStore.service.setRole({ projectId, actorId: operator, role: "operator" });
-      const host = yield* PluginHostPort;
       const rpc = yield* PluginRpc.PluginRpc;
       const sql = yield* SqlClient.SqlClient;
-      const pluginName = buildsManifest.name;
-      yield* host.registerPlugin(buildsManifest);
-      const flip = (
-        subject: string,
-        enabled: boolean,
-        {
-          expected = null as number | null | "omit",
-          config = {} as Record<string, Schema.Json>,
-        } = {},
-      ) =>
-        rpc.bindPluginProject(
-          {
-            projectId,
-            pluginName,
-            enabled,
-            ...(expected === "omit" ? {} : { expectedUpdatedAtMs: expected }),
-            config,
-          },
-          session(subject),
-        );
-      const on = () => buildsEnabled(sql, projectId);
+      const state = () => readBuildsState(sql, projectId);
+      const flip = (subject: string, enabled: boolean, admin = false, allowServer = false) =>
+        Effect.gen(function* () {
+          const saved = yield* state();
+          return yield* rpc.setBuilds(
+            {
+              scope: "project",
+              projectId,
+              enabled,
+              expectedUpdatedAtMs: saved.project?.updatedAtMs ?? null,
+              ...(allowServer
+                ? {
+                    allowServer: true as const,
+                    expectedServerUpdatedAtMs: saved.server?.updatedAtMs ?? null,
+                  }
+                : {}),
+            },
+            session(subject, admin),
+          );
+        });
+      const allow = (allowed: boolean, admin = true) =>
+        Effect.gen(function* () {
+          const saved = yield* state();
+          return yield* rpc.setBuilds(
+            {
+              scope: "server",
+              projectId,
+              allowed,
+              expectedUpdatedAtMs: saved.server?.updatedAtMs ?? null,
+            },
+            session("user:alice", admin),
+          );
+        });
+      const why = () => buildsDecision(sql, projectId);
 
+      // Builds start off, and only an owner may switch them; only an administrator may allow them.
+      assert.strictEqual(yield* why(), "server_not_allowed");
       for (const refused of [
         flip("user:oscar", true),
-        flip("user:alice", true, { expected: "omit" }),
+        flip("user:alice", true, false, true),
+        allow(true, false),
       ])
         assert.strictEqual((yield* Effect.flip(refused)).reason, "not_permitted");
-      assert.strictEqual(
-        (yield* Effect.flip(flip("user:alice", true, { config: { anything: true } }))).reason,
-        "invalid_config",
-      );
-      assert.isFalse(yield* on());
+      // An owner's saved switch does nothing until the server allows builds.
+      yield* flip("user:alice", true);
+      assert.strictEqual(yield* why(), "server_not_allowed");
+      yield* flip("user:alice", false);
 
-      const saved = yield* flip("user:alice", true);
-      assert.isTrue(saved.binding.enabled);
-      assert.isTrue(yield* on());
-      assert.isFalse(yield* buildsEnabled(sql, "proj:other"));
-      assert.include(audited.at(-1)?.summary, "turned on");
+      // Someone who is both does it in one click, for this project only, and both are audited.
+      const both = yield* flip("user:alice", true, true, true);
+      assert.deepStrictEqual(both, { serverAllowed: true, enabled: true });
+      assert.isNull(yield* why());
+      assert.strictEqual(yield* buildsDecision(sql, "proj:other"), "project_off");
+      assert.deepStrictEqual(
+        audited.slice(-2).map((event) => event.summary),
+        ["Builds allowed on this server", "Builds for proj:builds: turned on"],
+      );
 
       // A stale page can't undo someone else's change.
-      assert.strictEqual((yield* Effect.flip(flip("user:alice", false))).reason, "invalid_config");
-      yield* flip("user:alice", false, { expected: saved.binding.updatedAtMs });
-      assert.isFalse(yield* on());
-      const off = yield* Effect.flip(
-        rpc.setPluginEnabled({ projectId, pluginName, enabled: true }, session("user:alice")),
+      const stale = yield* Effect.flip(
+        rpc.setBuilds(
+          { scope: "project", projectId, enabled: false, expectedUpdatedAtMs: null },
+          session("user:alice"),
+        ),
       );
-      assert.strictEqual(off.reason, "invalid_config");
-      assert.isFalse(yield* on());
+      assert.strictEqual(stale.reason, "invalid_config");
 
-      // The server setting decides for every project, and the switch can't be saved under it.
-      assert.isTrue(yield* on().pipe(server({ T3CODE_FACTORY_EXECUTION_ENABLED: "1" })));
-      assert.isFalse(yield* buildsEnabled(undefined, projectId).pipe(server({})));
-      const current = (yield* host.getBinding(projectId, pluginName)).pipe(Option.getOrThrow);
-      yield* flip("user:alice", true, { expected: current.updatedAtMs });
-      assert.isFalse(yield* on().pipe(server({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" })));
+      // Withdrawing the server's permission stops builds; allowing it again restores the saved switch.
+      yield* allow(false);
+      assert.strictEqual(yield* why(), "server_not_allowed");
+      yield* allow(true);
+      assert.isNull(yield* why());
+
+      // The server setting decides for every project and the switches can't be saved under it.
+      assert.isNull(
+        yield* buildsDecision(sql, "proj:other").pipe(
+          server({ T3CODE_FACTORY_EXECUTION_ENABLED: "1" }),
+        ),
+      );
+      for (const value of ["0", "true"])
+        assert.strictEqual(
+          yield* why().pipe(server({ T3CODE_FACTORY_EXECUTION_ENABLED: value })),
+          "pinned_off",
+        );
+      // Config reads an empty value as missing, so the setting left empty is checked in the environment.
+      const empty = yield* Effect.acquireUseRelease(
+        Effect.sync(() => vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "")),
+        () => why(),
+        () => Effect.sync(() => vi.unstubAllEnvs()),
+      );
+      assert.strictEqual(empty, "pinned_off");
       const pinned = yield* Effect.flip(
-        flip("user:alice", false, {
-          expected: (yield* host.getBinding(projectId, pluginName)).pipe(Option.getOrThrow)
-            .updatedAtMs,
-        }).pipe(server({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" })),
+        flip("user:alice", false).pipe(server({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" })),
       );
       assert.strictEqual(pinned.reason, "not_permitted");
+      assert.isNull(yield* why());
+
+      // A setting that can't be read is off, and refuses saves.
+      assert.strictEqual(yield* why().pipe(unreadable), "unreadable");
+      assert.strictEqual(
+        (yield* Effect.flip(flip("user:alice", false).pipe(unreadable))).reason,
+        "not_permitted",
+      );
+      assert.isTrue((yield* state()).project?.enabled);
     }).pipe(Effect.provide(layer), server({}));
   },
 );

@@ -78,6 +78,7 @@ export class VerifierLauncherError extends Schema.TaggedError<VerifierLauncherEr
       "store",
       "stale_fence",
       "frozen",
+      "builds_disabled",
     ]),
     message: Schema.String,
     cause: Schema.optional(Schema.Defect()),

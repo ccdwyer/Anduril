@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { vi } from "vite-plus/test";
 import * as Deferred from "effect/Deferred";
-import { assert, it } from "@effect/vitest";
+import { afterEach, assert, it, beforeEach } from "@effect/vitest";
 import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -33,6 +33,10 @@ import { runAuthoringMigrations } from "../authoring/registry/AuthoringMigration
 import { runFleetMigrations } from "../fleet/registry/FleetMigrations.ts";
 import { registeredCheckRefusal } from "../fleet/checks/TrustedChecks.ts";
 
+// These tests are about other gates; builds are on for every project here.
+beforeEach(() => void vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1"));
+afterEach(() => void vi.unstubAllEnvs());
+
 const script = "#!/bin/sh\nexit 0\n";
 const action = {
   actionId: "test",
@@ -49,6 +53,7 @@ const config = (value?: string, repo?: string) =>
   Effect.provideService(
     ConfigProvider.ConfigProvider,
     ConfigProvider.fromUnknown({
+      T3CODE_FACTORY_EXECUTION_ENABLED: "1",
       ...(value === undefined ? {} : { T3CODE_FACTORY_REMOTE_CHECKS: value }),
       ...(repo === undefined
         ? {}
@@ -214,6 +219,7 @@ it.live(
       const nested = Effect.provideService(
         ConfigProvider.ConfigProvider,
         ConfigProvider.fromUnknown({
+          T3CODE_FACTORY_EXECUTION_ENABLED: "1",
           T3CODE_FACTORY_REMOTE_CHECKS: { pin },
           T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ project: workspacePath }),
         }),
@@ -294,6 +300,7 @@ it.live("refuses a check registered from a checkout the project no longer points
     const repointed = Effect.provideService(
       ConfigProvider.ConfigProvider,
       ConfigProvider.fromUnknown({
+        T3CODE_FACTORY_EXECUTION_ENABLED: "1",
         T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify([pin]),
         T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ project: workspacePath }),
       }),

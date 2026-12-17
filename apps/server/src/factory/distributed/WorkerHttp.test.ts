@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { assert, it } from "@effect/vitest";
+import { afterEach, assert, it, vi, beforeEach } from "@effect/vitest";
 import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
@@ -40,6 +40,10 @@ import { distributedReasonMigration } from "./ReasonMigration.ts";
 import { Claim } from "./Protocol.ts";
 import { handleWorkerJob } from "./WorkerHttp.ts";
 import { handleWorkerInstallFile, isWorkerInstallFile } from "./WorkerInstall.ts";
+
+// These tests are about other gates; builds are on for every project here.
+beforeEach(() => void vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1"));
+afterEach(() => void vi.unstubAllEnvs());
 
 const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
 const services = Layer.mergeAll(
@@ -142,7 +146,10 @@ it.effect(
         call(token, "manifest", { projectId: project }).pipe(
           Effect.provideService(
             ConfigProvider.ConfigProvider,
-            ConfigProvider.fromUnknown({ T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify(routes) }),
+            ConfigProvider.fromUnknown({
+              T3CODE_FACTORY_EXECUTION_ENABLED: "1",
+              T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify(routes),
+            }),
           ),
         );
       const route = { ...pin, capability: "node.build" };
@@ -234,7 +241,10 @@ it.effect("keeps the setup code of a worker that needs a check the server cannot
       call(token, "setup", { projectId }, workerId, needsChecks).pipe(
         Effect.provideService(
           ConfigProvider.ConfigProvider,
-          ConfigProvider.fromUnknown({ T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify(routes) }),
+          ConfigProvider.fromUnknown({
+            T3CODE_FACTORY_EXECUTION_ENABLED: "1",
+            T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify(routes),
+          }),
         ),
       );
     const route = { ...pin, capability: "node.build" };

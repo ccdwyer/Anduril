@@ -10,7 +10,7 @@ import * as NodeUtil from "node:util";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Redacted from "effect/Redacted";
 import { NodeHttpServer } from "@effect/platform-node";
-import { expect, it } from "@effect/vitest";
+import { afterEach, expect, it, vi, beforeEach } from "@effect/vitest";
 import {
   SteeringAuthorId,
   FactoryRequestId,
@@ -65,6 +65,10 @@ import { runWorkflowCompositionMigrations } from "../workflows/WorkflowCompositi
 import { makeRemoteResume } from "../execution/RemoteResume.ts";
 import { LeasePort } from "../fleet/leases/LeasePort.ts";
 import * as Worktrees from "../execution/WorktreeSessionCoordinator.ts";
+
+// These tests are about other gates; builds are on for every project here.
+beforeEach(() => void vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1"));
+afterEach(() => void vi.unstubAllEnvs());
 
 const platform = HostProcess.Platform.defaultValue();
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);

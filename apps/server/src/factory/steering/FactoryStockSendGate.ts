@@ -12,6 +12,7 @@ import { requestPause } from "../collaboration/RequestSettled.ts";
 import { FACTORY_FROZEN, readControlMode } from "./FactoryDrainControl.ts";
 import { makeRequestOf } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
+import { buildsDecision, buildsOffMessage } from "../execution/BuildsSwitch.ts";
 import * as SteeringIdentity from "./SteeringIdentity.ts";
 import { makeHeldThreadOf } from "./SteeringStopHolds.ts";
 
@@ -109,6 +110,16 @@ export const layer = Layer.effect(
     });
 
     const answers = yield* Semaphore.make(1);
+    // A send to a Factory request's thread starts an agent turn, so it waits for builds too.
+    const buildsRefusal = Effect.fn("FactoryStockSendGate.buildsRefusal")(function* (
+      threadId: string,
+    ) {
+      const [thread] = yield* sql<{ readonly project_id: string | null }>`
+        SELECT json_extract(payload_json, '$.projectId') AS project_id
+        FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
+      const off = yield* buildsDecision(sql, thread?.project_id ?? "");
+      return off ? buildsOffMessage(off) : null;
+    });
 
     const admit = Effect.fn("FactoryStockSendGate.admit")(function* (
       command: ClientCommand,
@@ -203,7 +214,9 @@ export const layer = Layer.effect(
                 ? STOCK_SEND_REFUSED
                 : request !== null && (yield* readControlMode(sql)) === "freeze"
                   ? FACTORY_FROZEN
-                  : null;
+                  : request !== null
+                    ? yield* buildsRefusal(target)
+                    : null;
         if (reason === null || LAUNCH_ON_REPLAY.has(command.type)) return reason;
         const replay = yield* sql`
           SELECT 1 FROM orchestration_v2_command_receipts

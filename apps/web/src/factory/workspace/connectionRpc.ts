@@ -7,6 +7,7 @@ import {
   FACTORY_PLUGIN_WS_METHODS,
   type EnvironmentId,
   type FactoryPluginsBindProjectInput,
+  type FactoryPluginsSetBuildsInput,
 } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
 import { connectionAtomRuntime } from "../../connection/runtime";
@@ -23,6 +24,10 @@ export const connectionQueries = {
     label: "environment-data:factory:connections-bind",
     tag: FACTORY_PLUGIN_WS_METHODS.bindProject,
   }),
+  setBuilds: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:factory:builds-set",
+    tag: FACTORY_PLUGIN_WS_METHODS.setBuilds,
+  }),
 };
 
 export const saveConnection = (
@@ -33,6 +38,18 @@ export const saveConnection = (
   runAtomCommand(
     registry,
     connectionQueries.save,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+
+export const saveBuilds = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryPluginsSetBuildsInput,
+) =>
+  runAtomCommand(
+    registry,
+    connectionQueries.setBuilds,
     { environmentId, input },
     { reportFailure: false },
   );

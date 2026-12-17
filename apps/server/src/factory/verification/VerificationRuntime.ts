@@ -62,7 +62,6 @@ import { IOS_VERIFIER_MANIFEST } from "../plugins/verifiers/ios/manifest.ts";
 import { WEB_VERIFIER_MANIFEST } from "../plugins/verifiers/web/manifest.ts";
 import { repositoryManifest } from "../intake/core/RepositorySetup.ts";
 import { builderModelManifest } from "../execution/BuilderModel.ts";
-import { buildsManifest } from "../execution/BuildsSwitch.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
 import {
   makeLoopbackEasTransport,
@@ -170,6 +169,7 @@ const layerRpcGateway = Layer.effect(
       listPlugins: plugins.listPlugins,
       bindPluginProject: plugins.bindPluginProject,
       setPluginEnabled: plugins.setPluginEnabled,
+      setBuilds: plugins.setBuilds,
       listPreviewsByRequest: previews.listByRequest,
       publishPreview: previews.publish,
       reconcilePreview: previews.reconcile,
@@ -518,7 +518,6 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
     WEB_VERIFIER_MANIFEST,
     repositoryManifest,
     builderModelManifest,
-    buildsManifest,
     IOS_VERIFIER_MANIFEST,
     ANDROID_VERIFIER_MANIFEST,
   ];
@@ -914,6 +913,22 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
                         )
                       : Effect.void,
                   ),
+                  Effect.andThen(
+                    Option.match(executionLedgerOpt, {
+                      onNone: () => Effect.void,
+                      onSome: (ledger) =>
+                        ledger.verifyBuilds(input.projectId).pipe(
+                          Effect.mapError(
+                            (error) =>
+                              new VerifierLauncher.VerifierLauncherError({
+                                reason:
+                                  error.reason === "builds_disabled" ? "builds_disabled" : "store",
+                                message: error.message,
+                              }),
+                          ),
+                        ),
+                    }),
+                  ),
                 ),
                 ...authority,
                 ...(verifyAuthority && { verifyAuthority }),
@@ -928,7 +943,10 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
                 ),
                 Effect.asVoid,
                 Effect.catchIf(
-                  (error) => error.reason === "stale_fence" || error.reason === "frozen",
+                  (error) =>
+                    error.reason === "stale_fence" ||
+                    error.reason === "frozen" ||
+                    error.reason === "builds_disabled",
                   (error) => Effect.succeed(error),
                 ),
                 Effect.catchCause((cause) =>

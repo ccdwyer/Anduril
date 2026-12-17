@@ -1,9 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import -- SHA-256 of a settings change for the audit log.
 import * as NodeCrypto from "node:crypto";
 import {
+  AuthEnvironmentMaintainScope,
   AuthOrchestrationReadScope,
   FACTORY_BUILDER_MODEL_PLUGIN,
-  FACTORY_BUILDS_PLUGIN,
   FactoryBuilderModelConfig,
   FACTORY_NOTIFICATIONS_PLUGIN,
   FACTORY_REPOSITORY_PLUGIN,
@@ -12,6 +12,8 @@ import {
   type FactoryPluginsBindProjectResult,
   type FactoryPluginsListInput,
   type FactoryPluginsListResult,
+  type FactoryPluginsSetBuildsInput,
+  type FactoryPluginsSetBuildsResult,
   type FactoryPluginsSetEnabledInput,
   type FactoryPluginsSetEnabledResult,
   type PluginProjectBinding,
@@ -28,7 +30,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type { B2RpcSession } from "../../verification/VerificationGateways.ts";
-import { readBuildsOverride } from "../../execution/BuildsSwitch.ts";
+import { readBuildsPin, readBuildsState, writeBuildsSwitch } from "../../execution/BuildsSwitch.ts";
 import { PluginHostPort, type PluginHostError } from "./PluginHostPort.ts";
 import * as FactoryOwnerCaller from "../../roles/FactoryOwnerCaller.ts";
 import { ProviderRegistry } from "../../../provider/ProviderRegistry.ts";
@@ -172,6 +174,10 @@ export class PluginRpc extends Context.Service<
       input: FactoryPluginsBindProjectInput,
       session: B2RpcSession,
     ) => Effect.Effect<FactoryPluginsBindProjectResult, FactoryPluginError>;
+    readonly setBuilds: (
+      input: FactoryPluginsSetBuildsInput,
+      session: B2RpcSession,
+    ) => Effect.Effect<FactoryPluginsSetBuildsResult, FactoryPluginError>;
     readonly setPluginEnabled: (
       input: FactoryPluginsSetEnabledInput,
       session: B2RpcSession,
@@ -543,29 +549,6 @@ const make = Effect.gen(function* () {
         reason: "not_permitted",
         message: "A project owner chooses the default model. Refresh project setup and try again.",
       });
-    if (input.pluginName === FACTORY_BUILDS_PLUGIN) {
-      if (
-        !auth.projectOwner ||
-        input.expectedUpdatedAtMs === undefined ||
-        input.enabled === undefined
-      )
-        return yield* new FactoryPluginError({
-          reason: "not_permitted",
-          message:
-            "A project owner switches builds on or off. Refresh project setup and try again.",
-        });
-      if (Object.keys(input.config).length || Object.keys(input.secretBindings ?? {}).length)
-        return yield* new FactoryPluginError({
-          reason: "invalid_config",
-          message: "Use the switch in project setup.",
-        });
-      // A server setting decides for every project, so a saved switch would do nothing.
-      if ((yield* readBuildsOverride) !== null)
-        return yield* new FactoryPluginError({
-          reason: "not_permitted",
-          message: "The server administrator decides builds for every project on this server.",
-        });
-    }
     if (input.pluginName === FACTORY_BUILDER_MODEL_PLUGIN) {
       const config = isBuilderModelConfig(input.config) ? input.config : null;
       const registry = Option.getOrUndefined(yield* Effect.serviceOption(ProviderRegistry));
@@ -680,8 +663,7 @@ const make = Effect.gen(function* () {
       if (
         isVerifier ||
         input.pluginName === FACTORY_REPOSITORY_PLUGIN ||
-        input.pluginName === FACTORY_BUILDER_MODEL_PLUGIN ||
-        input.pluginName === FACTORY_BUILDS_PLUGIN
+        input.pluginName === FACTORY_BUILDER_MODEL_PLUGIN
       )
         yield* auditVerifierChange(auth.actorId, current, binding);
       if (isNotification && Option.isSome(sqlOpt))
@@ -732,11 +714,6 @@ const make = Effect.gen(function* () {
         reason: "invalid_config",
         message: "Choose a default model instead.",
       });
-    if (input.pluginName === FACTORY_BUILDS_PLUGIN)
-      return yield* new FactoryPluginError({
-        reason: "invalid_config",
-        message: "Use the switch in project setup.",
-      });
     if (input.pluginName === FACTORY_NOTIFICATIONS_PLUGIN)
       return yield* new FactoryPluginError({
         reason: "invalid_config",
@@ -777,10 +754,161 @@ const make = Effect.gen(function* () {
       : write;
   });
 
+  const auditBuilds = Effect.fn("PluginRpc.auditBuilds")(function* (input: {
+    readonly actorId: string;
+    readonly projectId: ProjectId;
+    readonly entityId: string;
+    readonly summary: string;
+    readonly before: boolean | null;
+    readonly after: boolean;
+    readonly atMs: number;
+  }) {
+    const auditLog = Option.orElse(
+      yield* Effect.serviceOption(AuditLogPort),
+      () => constructedAuditLog,
+    );
+    if (Option.isNone(auditLog)) return;
+    yield* auditLog.value
+      .append({
+        actorId: SteeringAuthorId.make(input.actorId),
+        projectId: input.projectId,
+        category: "command",
+        entityId: input.entityId,
+        summary: input.summary,
+        payloadSha256: Sha256Hex.make(
+          NodeCrypto.createHash("sha256")
+            .update(`builds ${input.entityId}: ${input.before} -> ${input.after}`)
+            .digest("hex"),
+        ),
+        createdAtMs: input.atMs,
+      })
+      .pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Failed to record the builds change", { cause }),
+        ),
+        Effect.mapError(
+          () => new FactoryPluginError({ reason: "store", message: "Cannot record the change." }),
+        ),
+      );
+  });
+
+  // Builds need the server administrator's permission and the project owner's switch. Neither lives
+  // in the plugin bindings, so no generic plugin write can turn builds on.
+  const setBuilds: PluginRpc["Service"]["setBuilds"] = Effect.fn("PluginRpc.setBuilds")(
+    function* (input, session) {
+      if ((yield* FactoryOwnerCaller.current) || Option.isNone(sqlOpt))
+        return yield* new FactoryPluginError({
+          reason: "not_permitted",
+          message: "Builds are switched in project setup.",
+        });
+      const sql = sqlOpt.value;
+      const pin = yield* readBuildsPin;
+      if (pin !== "unset")
+        return yield* new FactoryPluginError({
+          reason: "not_permitted",
+          message:
+            pin === "unreadable"
+              ? "The server's builds setting could not be read, so builds stay off. Check the server's configuration."
+              : "The server setting ANDURIL_FACTORY_EXECUTION_ENABLED decides builds for every project on this server.",
+        });
+      const admin = session.scopes.includes(AuthEnvironmentMaintainScope);
+      const wantsServer = input.scope === "server" || input.allowServer === true;
+      if (wantsServer && !admin)
+        return yield* new FactoryPluginError({
+          reason: "not_permitted",
+          message: "Only a server administrator can allow builds on this server.",
+        });
+      let actorId: string;
+      if (input.scope === "project") {
+        const auth = yield* requireOperator(session, input.projectId);
+        if (!auth.projectOwner)
+          return yield* new FactoryPluginError({
+            reason: "not_permitted",
+            message: "Only a project owner switches builds for this project.",
+          });
+        actorId = auth.actorId;
+      } else {
+        actorId = identity.actorOf(session) ?? session.subject;
+      }
+      const stale = new FactoryPluginError({
+        reason: "invalid_config",
+        message: "Someone changed this switch first. Refresh project setup and try again.",
+      });
+      const write = Effect.gen(function* () {
+        const before = yield* readBuildsState(sql, input.projectId);
+        const nowMs = yield* Clock.currentTimeMillis;
+        if (wantsServer) {
+          const allowed = input.scope === "server" ? input.allowed : true;
+          const expected =
+            input.scope === "server"
+              ? input.expectedUpdatedAtMs
+              : (input.expectedServerUpdatedAtMs ?? null);
+          const saved = yield* writeBuildsSwitch(sql, {
+            scope: { server: true },
+            enabled: allowed,
+            expectedUpdatedAtMs: expected,
+            actorId,
+            nowMs,
+          });
+          if (!saved) return yield* stale;
+          if (before.server?.enabled !== allowed)
+            yield* auditBuilds({
+              actorId,
+              projectId: input.projectId,
+              entityId: "server:builds",
+              summary: allowed
+                ? "Builds allowed on this server"
+                : "Builds no longer allowed on this server",
+              before: before.server?.enabled ?? null,
+              after: allowed,
+              atMs: saved.updatedAtMs,
+            });
+        }
+        if (input.scope === "project") {
+          const saved = yield* writeBuildsSwitch(sql, {
+            scope: { projectId: input.projectId },
+            enabled: input.enabled,
+            expectedUpdatedAtMs: input.expectedUpdatedAtMs,
+            actorId,
+            nowMs,
+          });
+          if (!saved) return yield* stale;
+          if (before.project?.enabled !== input.enabled)
+            yield* auditBuilds({
+              actorId,
+              projectId: input.projectId,
+              entityId: `${input.projectId}:builds`,
+              summary: `Builds for ${input.projectId}: ${input.enabled ? "turned on" : "turned off"}`,
+              before: before.project?.enabled ?? null,
+              after: input.enabled,
+              atMs: saved.updatedAtMs,
+            });
+        }
+        const after = yield* readBuildsState(sql, input.projectId);
+        return {
+          serverAllowed: after.server?.enabled === true,
+          enabled: after.project?.enabled === true,
+        };
+      });
+      return yield* sql.withTransaction(write).pipe(
+        Effect.catchTags({
+          SqlError: () =>
+            Effect.fail(
+              new FactoryPluginError({
+                reason: "store",
+                message: "Cannot save the builds switch.",
+              }),
+            ),
+        }),
+      );
+    },
+  );
+
   return PluginRpc.of({
     listPlugins,
     bindPluginProject,
     setPluginEnabled,
+    setBuilds,
   });
 });
 

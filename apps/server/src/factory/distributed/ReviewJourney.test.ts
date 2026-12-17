@@ -8,7 +8,7 @@ import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
 import { NodeHttpServer } from "@effect/platform-node";
-import { expect, it } from "@effect/vitest";
+import { afterEach, expect, it, vi, beforeEach } from "@effect/vitest";
 import { FactoryRequestId, ProjectId, WorkerId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -38,6 +38,10 @@ import { distributedEventsMigration } from "./EventsMigration.ts";
 import { reviewMigration } from "./ReviewMigration.ts";
 import { makeLiveAgentTurnTransportLayer } from "../execution/ExecutionRuntime.ts";
 import { type ReviewRoute } from "./ReviewTransport.ts";
+
+// These tests are about other gates; builds are on for every project here.
+beforeEach(() => void vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1"));
+afterEach(() => void vi.unstubAllEnvs());
 
 const platform = HostProcess.Platform.defaultValue();
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
