@@ -143,6 +143,12 @@ type Binding = { actorId: SteeringAuthorId; expiresAtMs: number };
 
 // One instance per role store. No token persists, and a process restart requires fresh proof.
 // The same clock and binding apply to synchronous steering and asynchronous permissions.
+/** True when an identity provider is configured, even an invalid one, which also refuses sign-in. */
+export const memberIdentityConfigured = config.pipe(
+  Effect.map((settings) => settings !== undefined),
+  Effect.orElseSucceed(() => true),
+);
+
 export const makeMemberIdentity = Effect.fn("Factory.makeMemberIdentity")(function* (
   now: () => number,
 ) {

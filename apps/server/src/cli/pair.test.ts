@@ -38,6 +38,7 @@ import * as ServiceLauncherClient from "../cloud/serviceLauncherClient.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import {
+  type FirstOwnerSetup,
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
   type PersistedServerRuntimeState,
@@ -119,19 +120,23 @@ const withDescriptorServer = <A, E, R>(
 
 const stateDbPath = (baseDir: string) => NodePath.join(baseDir, "userdata", "statev2.sqlite");
 
-const seedFactoryOwner = (baseDir: string) => {
+const seedFactoryPrincipals = (baseDir: string, owner: boolean) => {
   const db = new NodeSqlite.DatabaseSync(stateDbPath(baseDir));
   try {
     db.exec(
       "CREATE TABLE IF NOT EXISTS factory_project_principals (actor_id TEXT PRIMARY KEY, subject TEXT, display_name TEXT, global_operator INTEGER, updated_at_ms INTEGER)",
     );
-    db.exec(
-      "INSERT INTO factory_project_principals VALUES ('owner', 'session:owner', 'Owner', 1, 0)",
-    );
+    if (owner)
+      db.exec(
+        "INSERT INTO factory_project_principals VALUES ('owner', 'session:owner', 'Owner', 1, 0)",
+      );
   } finally {
     db.close();
   }
 };
+
+const renderError = (error: unknown) =>
+  String(typeof error === "object" && error !== null && "cause" in error ? error.cause : error);
 
 const latestPairingLink = (baseDir: string) => {
   const db = new NodeSqlite.DatabaseSync(stateDbPath(baseDir), { readOnly: true });
@@ -327,10 +332,6 @@ describe("t3 pair", () => {
           }),
         });
 
-        // With an owner already claimed, `pair` mints an ordinary device link.
-        yield* captureStdout(runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]));
-        seedFactoryOwner(baseDir);
-
         const output = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
 
         assert.notInclude(output, "first owner");
@@ -373,41 +374,83 @@ describe("t3 pair", () => {
   );
 
   it.effect(
-    "mints a first-owner link while Factory has no owner, so an expired startup link never strands setup",
+    "mints a first-owner link only when asked, and only while this server can take a first owner",
     () =>
       withDescriptorServer((origin) =>
         Effect.gen(function* () {
           const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-test-"));
-          yield* persistServerRuntimeState({
-            path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
-            state: yield* makePersistedServerRuntimeState({
-              config: { host: "127.0.0.1", devUrl: undefined },
-              port: Number(new URL(origin).port),
-            }),
-          });
+          const writeState = (firstOwner?: FirstOwnerSetup) =>
+            Effect.gen(function* () {
+              yield* persistServerRuntimeState({
+                path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+                state: yield* makePersistedServerRuntimeState({
+                  config: { host: "127.0.0.1", devUrl: undefined },
+                  port: Number(new URL(origin).port),
+                  ...(firstOwner ? { firstOwner } : {}),
+                }),
+              });
+            });
+          const refusal = (args: ReadonlyArray<string>) =>
+            provideCliTestLayers(runCli(["pair", "--base-dir", baseDir, ...args])).pipe(
+              Effect.flip,
+              Effect.map(renderError),
+            );
+          yield* writeState("eligible");
+          yield* captureStdout(runCli(["auth", "pairing", "list", "--base-dir", baseDir]));
+          seedFactoryPrincipals(baseDir, false);
 
-          const output = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
+          // A plain pair is a device link, even when it names every standard scope itself.
+          const plain = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
+          assert.equal(latestPairingLink(baseDir)?.subject, "one-time-token");
+          assert.include(plain, "pair --first-owner");
+          yield* captureStdout(
+            runCli([
+              "pair",
+              "--base-dir",
+              baseDir,
+              ...AuthStandardClientScopes.flatMap((scope) => ["--scope", scope]),
+            ]),
+          );
+          const explicit = latestPairingLink(baseDir);
+          assert.equal(explicit?.subject, "one-time-token");
+          assert.deepEqual(JSON.parse(explicit?.scopes ?? "[]"), [...AuthStandardClientScopes]);
 
+          const output = yield* captureStdout(
+            runCli(["pair", "--base-dir", baseDir, "--first-owner"]),
+          );
           assert.include(output, `Pairing URL: ${origin}/pair#token=`);
-          assert.include(output, "become the first owner");
+          assert.include(output, "become Factory's first owner");
           const link = latestPairingLink(baseDir);
           assert.equal(link?.subject, "administrative-bootstrap");
           assert.deepEqual(JSON.parse(link?.scopes ?? "[]"), [...AuthAdministrativeClientScopes]);
-
-          // An owner-capable link keeps the startup link's short life whatever --ttl asks for.
-          yield* captureStdout(runCli(["pair", "--base-dir", baseDir, "--ttl", "30d"]));
-          const longAsked = latestPairingLink(baseDir);
-          assert.equal(longAsked?.subject, "administrative-bootstrap");
-          assert.isAtMost(
-            Date.parse(longAsked?.expires_at ?? "") - Date.parse(longAsked?.created_at ?? ""),
+          assert.equal(
+            Date.parse(link?.expires_at ?? "") - Date.parse(link?.created_at ?? ""),
             5 * 60_000,
           );
 
-          // Asking for specific scopes is a device pairing, never an ownership claim.
-          const scoped = yield* captureStdout(
-            runCli(["pair", "--base-dir", baseDir, "--scope", "orchestration:read"]),
-          );
-          assert.notInclude(scoped, "first owner");
+          for (const flags of [
+            ["--scope", "orchestration:read"],
+            ["--ttl", "30d"],
+          ])
+            assert.include(
+              yield* refusal(["--first-owner", ...flags]),
+              `--first-owner cannot be combined with ${flags[0]}`,
+            );
+          for (const [setup, reason] of [
+            ["factory_off", "Factory is off on this server"],
+            ["identity_provider", "signs people in with an identity provider"],
+            ["initial_owner", "already names its first owner"],
+            [undefined, "did not say whether it can take a first owner"],
+          ] as const) {
+            yield* writeState(setup);
+            assert.include(yield* refusal(["--first-owner"]), reason);
+          }
+
+          yield* writeState("eligible");
+          seedFactoryPrincipals(baseDir, true);
+          assert.include(yield* refusal(["--first-owner"]), "Factory already has an owner");
+          const owned = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
+          assert.notInclude(owned, "first owner");
           assert.equal(latestPairingLink(baseDir)?.subject, "one-time-token");
         }),
       ).pipe(

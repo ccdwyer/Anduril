@@ -269,6 +269,8 @@ export class FactoryRolesError extends Schema.TaggedError<FactoryRolesError>()(
     initialOwnerClaim: Schema.optionalKey(Schema.Literal(true)),
     /** T3CODE_FACTORY_INITIAL_OWNER_SUBJECT was set but refused at startup. */
     initialOwnerRefused: Schema.optionalKey(Schema.Literal(true)),
+    /** Running `pair --first-owner` on the server's computer can make a link that claims ownership. */
+    initialOwnerPairable: Schema.optionalKey(Schema.Literal(true)),
     /** The server runs inside the desktop app, which claims first ownership; it prints no startup link. */
     initialOwnerOnDesktopHost: Schema.optionalKey(Schema.Literal(true)),
     signInRequired: Schema.optionalKey(Schema.Literal(true)),

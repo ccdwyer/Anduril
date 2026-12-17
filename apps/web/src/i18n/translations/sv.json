@@ -4832,6 +4832,7 @@
     ["command"],
     " på datorn där servern körs och öppnar sedan länken som skrivs ut i den här webbläsaren."
   ],
+  "8556a529a6bbe66f": "Factory har ingen ägare än. Den här servern loggar in personer via en identitetsleverantör, så be serveradministratören att ange den första ägaren i ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT och starta om servern.",
   "9895feef1dcc6b98": "Be en projektägare om en inbjudan. Ditt inbjudnings-ID finns under Inställningar → Åtkomst.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Körningsdetaljer",
@@ -10619,7 +10620,8 @@
   "d3d17822e1244e3f": "Lägga till den här backenden?",
   "a27785e04cae4305": "Parkopplar backend",
   "8049e9ba2e8b4867": "Parkopplingstoken",
-  "dd2d2c4a3689d85d": "För att få en ny länk kör du det här kommandot på datorn där Anduril körs och öppnar sedan länken som skrivs ut. Om Factory inte har någon ägare än kan du också bli den första ägaren med den länken.",
+  "d4b0ca60ae3b2b8c": "För att få en ny länk kör du det här kommandot på datorn där Anduril körs och öppnar sedan länken det skriver ut.",
+  "2c736f286e3b4449": "Sätter du upp en ny server som ingen äger än? Kör det här i stället för att bli dess första ägare:",
   "4f7aa9206a014532": [
     "Värd:",
     " ",
@@ -24755,7 +24757,7 @@
     ["status"],
     ")."
   ],
-  "c1c2dc8f7f944507": "Länken eller token godtogs inte. Länkar fungerar en gång och går ut efter några minuter, så den kan ha gått ut eller redan använts.",
+  "82ed983ba56fddfc": "Den här länken eller token godtogs inte. Varje länk fungerar en gång och bara tills den går ut, så den kan redan ha använts eller ha gått ut.",
   "eeb1387135b7fac1": "Tidsgränsen överskreds i väntan på en autentiserad session efter uppstart.",
   "aee0d3fc14ca731a": "Ange en parkopplingstoken för att fortsätta.",
   "819c3ca502415a0b": "Den lokala miljön är inaktiverad.",

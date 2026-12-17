@@ -4923,6 +4923,7 @@
     ["command"],
     " no computador que executa este servidor e abra neste navegador o link que ele mostrar."
   ],
+  "8556a529a6bbe66f": "O Factory ainda não tem proprietário. Este servidor faz login com um provedor de identidade, então peça à administração do servidor para indicar o primeiro proprietário em ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT e reiniciar o servidor.",
   "9895feef1dcc6b98": "Peça um convite a um proprietário do projeto. Encontre seu ID de convite em Configurações → Acesso.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Detalhes da execução",
@@ -10767,7 +10768,8 @@
   "d3d17822e1244e3f": "Adicionar este backend?",
   "a27785e04cae4305": "Pareando o backend",
   "8049e9ba2e8b4867": "Token de pareamento",
-  "dd2d2c4a3689d85d": "Para obter um novo link, execute este comando no computador em que o Anduril está rodando e abra o link que ele mostrar. Se o Factory ainda não tiver proprietário, esse link também permite que você se torne o primeiro.",
+  "d4b0ca60ae3b2b8c": "Para obter um novo link, execute este comando no computador onde o Anduril está rodando e abra o link que ele mostra.",
+  "2c736f286e3b4449": "Configurando um servidor novo que ainda não tem dono? Execute isto para se tornar o primeiro proprietário:",
   "4f7aa9206a014532": [
     "Host:",
     " ",
@@ -24986,7 +24988,7 @@
     ["status"],
     ")."
   ],
-  "c1c2dc8f7f944507": "Este link ou token não foi aceito. Os links funcionam uma única vez e expiram depois de alguns minutos, então ele pode ter expirado ou já ter sido usado.",
+  "82ed983ba56fddfc": "Este link ou token não foi aceito. Cada link funciona uma vez e só até expirar, então talvez já tenha sido usado ou tenha expirado.",
   "eeb1387135b7fac1": "Tempo esgotado aguardando a sessão autenticada após a inicialização.",
   "aee0d3fc14ca731a": "Informe um token de pareamento para continuar.",
   "819c3ca502415a0b": "O ambiente local está desativado.",

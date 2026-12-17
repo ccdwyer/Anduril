@@ -4925,6 +4925,7 @@
     ["command"],
     " en el ordenador donde se ejecuta este servidor y abre en este navegador el enlace que muestra."
   ],
+  "8556a529a6bbe66f": "Factory aún no tiene propietario. Este servidor inicia sesión con un proveedor de identidad, así que pide a la administración del servidor que indique el primer propietario en ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT y reinicie el servidor.",
   "9895feef1dcc6b98": "Pide una invitación a un propietario del proyecto. Encontrarás tu ID de invitación en Ajustes → Acceso.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Detalles de ejecución",
@@ -10735,7 +10736,8 @@
   "d3d17822e1244e3f": "¿Añadir este backend?",
   "a27785e04cae4305": "Backend de emparejamiento",
   "8049e9ba2e8b4867": "Token de emparejamiento",
-  "dd2d2c4a3689d85d": "Para obtener un enlace nuevo, ejecuta este comando en el ordenador donde se ejecuta Anduril y abre el enlace que muestra. Si Factory todavía no tiene propietario, ese enlace también te permite convertirte en su primer propietario.",
+  "d4b0ca60ae3b2b8c": "Para obtener un enlace nuevo, ejecuta este comando en el equipo donde se ejecuta Anduril y abre el enlace que muestra.",
+  "2c736f286e3b4449": "¿Estás configurando un servidor nuevo que aún no es de nadie? Ejecuta esto en su lugar para convertirte en su primer propietario:",
   "4f7aa9206a014532": [
     "Host:",
     " ",
@@ -24971,7 +24973,7 @@
     ["status"],
     ")."
   ],
-  "c1c2dc8f7f944507": "No se aceptó este enlace o token. Los enlaces solo funcionan una vez y caducan a los pocos minutos, así que puede que haya caducado o ya se haya usado.",
+  "82ed983ba56fddfc": "No se aceptó este enlace o token. Cada enlace funciona una sola vez y solo hasta que caduca, así que puede que ya se haya usado o haya caducado.",
   "eeb1387135b7fac1": "Se agotó el tiempo de espera de la sesión autenticada tras el arranque.",
   "aee0d3fc14ca731a": "Introduce un token de emparejamiento para continuar.",
   "819c3ca502415a0b": "El entorno local está desactivado.",

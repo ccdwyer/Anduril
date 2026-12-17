@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
+  type AuthPairingLink,
   AuthOrchestrationReadScope,
   createIntakeWorkflow,
   FactoryAuthoringError,
@@ -26,7 +27,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
+import { EnvironmentAuth, MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
 import { ServerConfig } from "../../config.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import {
@@ -56,6 +57,7 @@ const makeTestLayer = (
   catalog?: () => readonly ServerProvider[],
   initialOwner?: ProjectRoleStore.BootstrapInitialOwnerInput,
   awaiting?: () => readonly ProviderInstanceId[],
+  auth: Layer.Layer<EnvironmentAuth> | Layer.Layer<never> = Layer.empty,
 ) => {
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
   const sqlite = initialOwner
@@ -74,7 +76,7 @@ const makeTestLayer = (
       })
     : Layer.empty;
   const rpc = RolesRpc.layer.pipe(
-    Layer.provide(Layer.mergeAll(roles, guard, bridge, sqlite, registry, workers)),
+    Layer.provide(Layer.mergeAll(roles, guard, bridge, sqlite, registry, workers, auth)),
   );
   return Layer.mergeAll(sqlite, roles, guard, bridge, rpc);
 };
@@ -1462,8 +1464,19 @@ it.effect(
 
 it.effect(
   "lets the session opened from the server's own startup link claim first ownership once, bound to that session",
-  () =>
-    Effect.gen(function* () {
+  () => {
+    const link = (id: string, subject: string) => ({ id, subject }) as unknown as AuthPairingLink;
+    // B is another unopened first-owner link; C is an ordinary device link.
+    const active = [link("B", "administrative-bootstrap"), link("C", "one-time-token")];
+    const revoked: string[] = [];
+    const auth = Layer.mock(EnvironmentAuth, {
+      listPairingLinks: (input) =>
+        Effect.succeed(
+          active.filter((entry) => !(input?.excludeSubjects ?? []).includes(entry.subject)),
+        ),
+      revokePairingLink: (id) => Effect.sync(() => revoked.push(id) > 0),
+    });
+    return Effect.gen(function* () {
       yield* runRolesMigrations();
       const rpc = yield* RolesRpc.RolesRpc;
       const projectId = ProjectId.make("first-project");
@@ -1481,6 +1494,7 @@ it.effect(
       const guest = yield* Effect.flip(rpc.whoami({}, paired));
       assert.isTrue(guest.initialOwnerRequired);
       assert.isUndefined(guest.initialOwnerClaim);
+      assert.isTrue(guest.initialOwnerPairable);
       const offered = yield* Effect.flip(rpc.whoami({}, admin));
       assert.isTrue(offered.initialOwnerRequired);
       assert.isTrue(offered.initialOwnerClaim);
@@ -1489,8 +1503,10 @@ it.effect(
       yield* Effect.flip(
         rpc.setProjectRole(claim, { ...admin, scopes: [AuthOrchestrationReadScope] }),
       );
+      assert.deepStrictEqual(revoked, []);
       const { member } = yield* rpc.setProjectRole(claim, admin);
       assert.deepStrictEqual(member.roles, ["owner"]);
+      assert.deepStrictEqual(revoked, ["B"]);
 
       const { principal } = yield* rpc.whoami({}, admin);
       assert.isTrue(principal.globalOperator);
@@ -1516,7 +1532,8 @@ it.effect(
       yield* Effect.flip(rpc.setProjectRole(later, otherAdmin));
       assert.deepStrictEqual((yield* rpc.setProjectRole(later, admin)).member.roles, ["owner"]);
       assert.notOk((yield* offer).canBecomeOwner);
-    }).pipe(Effect.provide(makeTestLayer())),
+    }).pipe(Effect.provide(makeTestLayer(undefined, undefined, undefined, auth)));
+  },
 );
 
 it.effect(

@@ -17,7 +17,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
+import {
+  EnvironmentAuth,
+  INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+  MCP_CLIENT_SUBJECT,
+} from "../../auth/EnvironmentAuth.ts";
 import { ServerConfig } from "../../config.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import {
@@ -76,6 +80,23 @@ const make = Effect.gen(function* () {
     (config) => config.mode === "desktop",
   );
 
+  const environmentAuth = yield* Effect.serviceOption(EnvironmentAuth);
+  // Once Factory has an owner, unopened startup and `pair --first-owner` links only hand out
+  // administrator sign-ins, so withdraw them.
+  const revokeFirstOwnerLinks = Effect.gen(function* () {
+    if (Option.isNone(environmentAuth)) return;
+    const links = yield* environmentAuth.value.listPairingLinks({ excludeSubjects: [] });
+    yield* Effect.forEach(
+      links.filter((link) => link.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT),
+      (link) => environmentAuth.value.revokePairingLink(link.id),
+      { discard: true },
+    );
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not withdraw first-owner links after the claim", { cause }),
+    ),
+  );
+
   const whoami: RolesRpc["Service"]["whoami"] = Effect.fn("RolesRpc.whoami")(
     function* (_input, session) {
       if (session.subject === MCP_CLIENT_SUBJECT) {
@@ -97,6 +118,9 @@ const make = Effect.gen(function* () {
             ? {
                 initialOwnerRequired: true,
                 ...(claim ? { initialOwnerClaim: true } : {}),
+                ...(!refusal && !roles.memberIdentity.enabled
+                  ? { initialOwnerPairable: true }
+                  : {}),
                 ...(refusal ? { initialOwnerRefused: true } : {}),
                 ...(desktopHost ? { initialOwnerOnDesktopHost: true } : {}),
               }
@@ -254,6 +278,7 @@ const make = Effect.gen(function* () {
         actorId: input.actorId,
         ...(input.displayName === undefined ? {} : { displayName: input.displayName }),
       });
+      yield* revokeFirstOwnerLinks;
       const claimed = (yield* roles.listProjectMembers(input.projectId)).find(
         (entry) => entry.actorId === input.actorId,
       );

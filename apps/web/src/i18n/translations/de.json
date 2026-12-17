@@ -4924,6 +4924,7 @@
     ["command"],
     " auf dem Computer aus, auf dem dieser Server läuft, und öffne dann den ausgegebenen Link in diesem Browser."
   ],
+  "8556a529a6bbe66f": "Factory hat noch keinen Eigentümer. Dieser Server meldet Personen über einen Identitätsanbieter an. Bitte die Serveradministration daher, den ersten Eigentümer in ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT einzutragen und den Server neu zu starten.",
   "9895feef1dcc6b98": "Bitte einen Projekteigentümer um eine Einladung. Deine Einladungs-ID findest du unter Einstellungen → Zugriff.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Laufdetails",
@@ -10779,7 +10780,8 @@
   "d3d17822e1244e3f": "Dieses Backend hinzufügen?",
   "a27785e04cae4305": "Backend wird gekoppelt",
   "8049e9ba2e8b4867": "Kopplungstoken",
-  "dd2d2c4a3689d85d": "Für einen neuen Link führe diesen Befehl auf dem Computer aus, auf dem Anduril läuft, und öffne dann den ausgegebenen Link. Hat Factory noch keinen Inhaber, kannst du mit diesem Link auch der erste Inhaber werden.",
+  "d4b0ca60ae3b2b8c": "Für einen neuen Link führe diesen Befehl auf dem Rechner aus, auf dem Anduril läuft, und öffne dann den ausgegebenen Link.",
+  "2c736f286e3b4449": "Richtest du einen neuen Server ein, der noch niemandem gehört? Führe stattdessen diesen Befehl aus, um sein erster Eigentümer zu werden:",
   "4f7aa9206a014532": [
     "Host:",
     " ",
@@ -25020,7 +25022,7 @@
     ["status"],
     ")."
   ],
-  "c1c2dc8f7f944507": "Dieser Link oder dieses Token wurde nicht akzeptiert. Links funktionieren nur einmal und laufen nach wenigen Minuten ab, er ist also vielleicht abgelaufen oder wurde schon benutzt.",
+  "82ed983ba56fddfc": "Dieser Link oder Token wurde nicht akzeptiert. Jeder Link funktioniert nur einmal und nur bis zu seinem Ablauf. Er wurde also vielleicht schon verwendet oder ist abgelaufen.",
   "eeb1387135b7fac1": "Zeitüberschreitung beim Warten auf eine authentifizierte Sitzung nach dem Bootstrap.",
   "aee0d3fc14ca731a": "Gib ein Kopplungstoken ein, um fortzufahren.",
   "819c3ca502415a0b": "Die lokale Umgebung ist deaktiviert.",

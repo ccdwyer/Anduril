@@ -332,7 +332,7 @@ describe("resolveInitialServerAuthGateState", () => {
       const rejected = expect(submitServerAuthCredential(token!)).rejects.toMatchObject({
         _tag: "PrimaryEnvironmentPairingCredentialRejectedError",
         message:
-          "This link or token was not accepted. Links work once and expire after a few minutes, so it may have expired or been used already.",
+          "This link or token was not accepted. Each link works once and only until it expires, so it may have been used already or expired.",
       });
       await exchangeStarted.promise;
       await expect(resolveInitialServerAuthGateState()).resolves.toEqual(requiresAuth);
@@ -374,7 +374,8 @@ describe("resolveInitialServerAuthGateState", () => {
       status: "requires-auth",
       auth: LOOPBACK_AUTH,
       errorMessage:
-        "This link or token was not accepted. Links work once and expire after a few minutes, so it may have expired or been used already.",
+        "This link or token was not accepted. Each link works once and only until it expires, so it may have been used already or expired.",
+      credentialRejected: true,
     });
     await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
       status: "requires-auth",

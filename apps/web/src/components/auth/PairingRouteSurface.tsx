@@ -38,10 +38,12 @@ export function PairingPendingSurface() {
 export function PairingRouteSurface({
   auth,
   initialErrorMessage,
+  initialCredentialRejected = false,
   onAuthenticated,
 }: {
   auth: AuthSessionState["auth"];
   initialErrorMessage?: string;
+  initialCredentialRejected?: boolean;
   onAuthenticated: () => void;
 }) {
   const gt = useGT();
@@ -49,7 +51,7 @@ export function PairingRouteSurface({
   const [autoPairToken, setAutoPairToken] = useState(peekPairingTokenFromUrl);
   const [credential, setCredential] = useState(autoPairToken ?? "");
   const [errorMessage, setErrorMessage] = useState(initialErrorMessage ?? "");
-  const [credentialRejected, setCredentialRejected] = useState(false);
+  const [credentialRejected, setCredentialRejected] = useState(initialCredentialRejected);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const autoSubmitAttemptedRef = useRef(false);
 
@@ -149,11 +151,17 @@ export function PairingRouteSurface({
             <p>
               <T>
                 To get a new link, run this command on the computer where Anduril is running, then
-                open the link it prints. If nobody owns Factory yet, that link also lets you become
-                its first owner.
+                open the link it prints.
               </T>
             </p>
             <CommandBlock command={`${APP_CLI_NAME} pair`} />
+            <p>
+              <T>
+                Setting up a new server that nobody owns yet? Run this instead to become its first
+                owner:
+              </T>
+            </p>
+            <CommandBlock command={`${APP_CLI_NAME} pair --first-owner`} />
           </div>
         ) : null}
 

@@ -4917,6 +4917,7 @@
     ["command"],
     " sur l’ordinateur qui exécute ce serveur, puis ouvrez dans ce navigateur le lien qu’il affiche."
   ],
+  "8556a529a6bbe66f": "Factory n’a pas encore de propriétaire. Ce serveur connecte les personnes via un fournisseur d’identité : demande à l’administration du serveur d’indiquer le premier propriétaire dans ANDURIL_FACTORY_INITIAL_OWNER_SUBJECT puis de redémarrer le serveur.",
   "9895feef1dcc6b98": "Demandez une invitation à un propriétaire du projet. Votre identifiant d’invitation se trouve dans Paramètres → Accès.",
   "3859db6da9308af9": "Factory",
   "1625caf5f2e24556": "Détails de l’exécution",
@@ -10760,7 +10761,8 @@
   "d3d17822e1244e3f": "Ajouter ce backend ?",
   "a27785e04cae4305": "Backend d’appairage",
   "8049e9ba2e8b4867": "Jeton d’appairage",
-  "dd2d2c4a3689d85d": "Pour obtenir un nouveau lien, exécutez cette commande sur l’ordinateur où Anduril tourne, puis ouvrez le lien qu’elle affiche. Si Factory n’a pas encore de propriétaire, ce lien vous permet aussi d’en devenir le premier.",
+  "d4b0ca60ae3b2b8c": "Pour obtenir un nouveau lien, exécute cette commande sur l’ordinateur où tourne Anduril, puis ouvre le lien qu’elle affiche.",
+  "2c736f286e3b4449": "Tu installes un nouveau serveur qui n’appartient encore à personne ? Exécute plutôt ceci pour en devenir le premier propriétaire :",
   "4f7aa9206a014532": [
     "Hôte :",
     " ",
@@ -25052,7 +25054,7 @@
     ["status"],
     ")."
   ],
-  "c1c2dc8f7f944507": "Ce lien ou ce jeton n’a pas été accepté. Les liens ne fonctionnent qu’une fois et expirent après quelques minutes : il a peut-être expiré ou déjà servi.",
+  "82ed983ba56fddfc": "Ce lien ou ce jeton n’a pas été accepté. Chaque lien ne fonctionne qu’une fois et seulement jusqu’à son expiration : il a peut-être déjà été utilisé ou a expiré.",
   "eeb1387135b7fac1": "Délai dépassé en attendant la session authentifiée après l’amorçage.",
   "aee0d3fc14ca731a": "Saisissez un jeton d’appairage pour continuer.",
   "819c3ca502415a0b": "L’environnement local est désactivé.",
