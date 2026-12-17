@@ -3,8 +3,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as ClaudeAdapter from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
-import * as CodexAdapter from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import * as ClaudeAdapterSupport from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
+import * as CodexAdapterSupport from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as ClaudeSteerObserver from "../factory/steering/ClaudeSteerObserver.ts";
 import * as ProviderProcesses from "../process/providerProcesses.ts";
 import type * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
@@ -15,8 +15,8 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 export type ProviderOrchestrationAdapterInfrastructure =
-  | ClaudeAdapter.ClaudeAgentSdkQueryRunner
-  | CodexAdapter.CodexAppServerClientFactory
+  | ClaudeAdapterSupport.ClaudeAgentSdkQueryRunner
+  | CodexAdapterSupport.CodexAppServerClientFactory
   | CursorAgentSdk.CursorAgentSdkRunner
   | CursorSdk.CursorSdk
   | IdAllocator.IdAllocatorV2;
@@ -63,7 +63,7 @@ const resolveCursorWorkerLaunch = Effect.gen(function* () {
 export const layer = Layer.mergeAll(
   // B1 Steering (Q8): the stock Claude runner, observed for factory steers when the factory is on.
   ClaudeSteerObserver.layerQueryRunner,
-  CodexAdapter.layerAppServerClientFactory,
+  CodexAdapterSupport.layerAppServerClientFactory,
   Layer.unwrap(
     Effect.gen(function* () {
       const path = yield* Path.Path;

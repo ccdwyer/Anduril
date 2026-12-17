@@ -12,7 +12,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-import * as ClaudeAdapter from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import * as ClaudeAdapterSupport from "../../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import {
   deliveredSteerOf,
   followUpRevisionOf,
@@ -119,7 +119,7 @@ const decodeSendContent = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ content: Schema.String })),
 );
 
-const refusedOffer = new ClaudeAdapter.ClaudeAgentSdkQueryRunnerError({
+const refusedOffer = new ClaudeAdapterSupport.ClaudeAgentSdkQueryRunnerError({
   method: "offer",
   cause: "No native Claude turn is open to take this factory correction.",
 });
@@ -255,8 +255,8 @@ export const makeObserver = Effect.gen(function* () {
   const wrap = (
     threadId: string,
     owner: object,
-    session: ClaudeAdapter.ClaudeAgentSdkQuerySession,
-  ): ClaudeAdapter.ClaudeAgentSdkQuerySession => {
+    session: ClaudeAdapterSupport.ClaudeAgentSdkQuerySession,
+  ): ClaudeAdapterSupport.ClaudeAgentSdkQuerySession => {
     // Moves a tie on only from the state it expects, so each finding is reported once.
     const advance = (uuid: string, from: ReadonlyArray<string>, to: string) =>
       sql<Tie>`
@@ -505,7 +505,7 @@ export const makeObserver = Effect.gen(function* () {
       return received;
     });
 
-    const offer: ClaudeAdapter.ClaudeAgentSdkQuerySession["offer"] = Effect.fn(
+    const offer: ClaudeAdapterSupport.ClaudeAgentSdkQuerySession["offer"] = Effect.fn(
       "ClaudeSteerObserver.offer",
     )(function* (message, onQueued) {
       const steers = textBlocksOf(message).flatMap((block) => {
@@ -686,8 +686,8 @@ export const makeObserver = Effect.gen(function* () {
     };
   };
 
-  return (stock: ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape) =>
-    ClaudeAdapter.ClaudeAgentSdkQueryRunner.of({
+  return (stock: ClaudeAdapterSupport.ClaudeAgentSdkQueryRunnerShape) =>
+    ClaudeAdapterSupport.ClaudeAgentSdkQueryRunner.of({
       ...stock,
       open: Effect.fn("ClaudeSteerObserver.open")(function* (input) {
         const session = yield* stock.open(input);
@@ -705,9 +705,9 @@ export const makeObserver = Effect.gen(function* () {
  * the stock runner itself, so stock Claude is unchanged.
  */
 export const layerQueryRunner = Layer.effect(
-  ClaudeAdapter.ClaudeAgentSdkQueryRunner,
+  ClaudeAdapterSupport.ClaudeAgentSdkQueryRunner,
   Effect.gen(function* () {
-    const stock = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner;
+    const stock = yield* ClaudeAdapterSupport.ClaudeAgentSdkQueryRunner;
     // A malformed switch fails loudly, as it does for the factory's other layers.
     const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(
       Config.withDefault(false),
@@ -716,4 +716,8 @@ export const layerQueryRunner = Layer.effect(
     if (!enabled) return stock;
     return (yield* makeObserver)(stock);
   }),
-).pipe(Layer.provide(Layer.mergeAll(ClaudeAdapter.layerQueryRunner, layerSessions, layerReceipts)));
+).pipe(
+  Layer.provide(
+    Layer.mergeAll(ClaudeAdapterSupport.layerQueryRunner, layerSessions, layerReceipts),
+  ),
+);

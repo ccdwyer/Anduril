@@ -22,8 +22,10 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import { hostShellWord } from "./cli/invocation.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import { readFirstOwnerSetup, readOwnerTable } from "./factory/roles/FirstOwner.ts";
+import { resolveBaseDir } from "./os-jank.ts";
 
 export interface HeadlessServeAccessInfo {
   readonly connectionString: string;
@@ -369,12 +371,17 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
       firstOwnerPairable,
     );
   }
+  const { baseDir } = yield* ServerConfig.ServerConfig;
+  const pairCommand =
+    baseDir === (yield* resolveBaseDir(undefined))
+      ? `${APP_CLI_NAME} pair`
+      : `${APP_CLI_NAME} pair --base-dir ${hostShellWord(yield* HostProcess.Platform, baseDir)}`;
   return [
     "Anduril server is ready.",
     `Connection string: ${yield* resolveServeConnectionString}`,
     firstOwnerPairable
-      ? `Run \`${APP_CLI_NAME} pair\` on this machine to connect a device, or \`${APP_CLI_NAME} pair --first-owner\` to set up Factory.`
-      : `Run \`${APP_CLI_NAME} pair\` on this machine to connect a device.`,
+      ? `Run \`${pairCommand}\` on this machine to connect a device, or \`${pairCommand} --first-owner\` to set up Factory.`
+      : `Run \`${pairCommand}\` on this machine to connect a device.`,
     "",
   ].join("\n");
 });

@@ -7,6 +7,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type { ServerDirectEndpoint } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -22,6 +23,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import { resolveBaseDir } from "./os-jank.ts";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ServerSettings from "./serverSettings.ts";
@@ -255,6 +257,7 @@ describe("headlessServeOutput", () => {
     return Layer.mergeAll(
       layerAuth,
       layerHttpServer,
+      NodeServices.layer,
       Layer.succeed(
         DirectEndpoints.DirectEndpoints,
         DirectEndpoints.DirectEndpoints.of({
@@ -282,7 +285,10 @@ describe("headlessServeOutput", () => {
     expect(new URLSearchParams(pairingUrl.hash.slice(1)).get("token")).toBe(credential);
   };
 
-  const output = (serviceManaged: boolean) => {
+  const output = (
+    serviceManaged: boolean,
+    configOverrides: Partial<ServerConfig.ServerConfig["Service"]> = {},
+  ) => {
     const issuedCredentials: Array<string> = [];
     return Effect.gen(function* () {
       const auth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -292,6 +298,7 @@ describe("headlessServeOutput", () => {
     }).pipe(
       Effect.provide(
         layerHeadlessServe({
+          configOverrides,
           onCredentialIssued: (credential) => void issuedCredentials.push(credential),
         }),
       ),
@@ -388,7 +395,9 @@ describe("headlessServeOutput", () => {
 
   it.effect("prints the address and the pair command for the background service", () =>
     Effect.gen(function* () {
-      const { text, issued, issuedCredentials } = yield* output(true);
+      const { text, issued, issuedCredentials } = yield* output(true, {
+        baseDir: yield* resolveBaseDir(undefined),
+      });
       expect(issued).toBe(0);
       expect(issuedCredentials).toEqual([]);
       expect(text).not.toContain("oken");
@@ -400,10 +409,22 @@ describe("headlessServeOutput", () => {
           "",
         ].join("\n"),
       );
-      const factory = yield* output(true).pipe(Effect.provide(factoryOn));
+      const factory = yield* output(true, { baseDir: yield* resolveBaseDir(undefined) }).pipe(
+        Effect.provide(factoryOn),
+      );
       expect(factory.text).toContain(
         "Run `anduril pair` on this machine to connect a device, or `anduril pair --first-owner` to set up Factory.",
       );
-    }),
+    }).pipe(
+      Effect.provide(NodeServices.layer),
+      Effect.provideService(HostProcess.HomeDirectory, "/home/tester"),
+    ),
+  );
+
+  it.effect("names the service's Anduril home in the pair command when it is not the default", () =>
+    Effect.gen(function* () {
+      const { text } = yield* output(true, { baseDir: "/srv/anduril home" });
+      expect(text).toContain("Run `anduril pair --base-dir '/srv/anduril home'` on this machine");
+    }).pipe(Effect.provideService(HostProcess.HomeDirectory, "/home/tester")),
   );
 });

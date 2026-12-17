@@ -435,6 +435,7 @@ const serviceProtectCommand = Command.make("protect", {
             return yield* Console.log(unsupported);
           }
           const userUnitDir = (yield* Path.Path).dirname(unitPath);
+          const restart = yield* resolveHostCliHint("service restart", flags.baseDir);
 
           if (flags.undo) {
             const installed = yield* ServiceProtection.installedProtection(
@@ -459,7 +460,7 @@ const serviceProtectCommand = Command.make("protect", {
             if (!(yield* confirm(flags.yes, "Remove Anduril service protection?"))) return;
             yield* ServiceProtection.removeProtection(installed);
             return yield* Console.log(
-              `Removed Anduril service protection. The server's OOM score returns to normal after \`${APP_CLI_NAME} service restart\`.`,
+              `Removed Anduril service protection. The server's OOM score returns to normal after \`${restart}\`.`,
             );
           }
 
@@ -499,8 +500,8 @@ const serviceProtectCommand = Command.make("protect", {
           yield* ServiceProtection.applyProtection(plan);
           yield* Console.log(
             memoryController
-              ? `Protected Anduril. Memory protection applies now; the server takes its OOM score after \`${APP_CLI_NAME} service restart\`. Undo with \`${APP_CLI_NAME} service protect --undo\`.`
-              : `Protected Anduril's OOM score; the server takes it after \`${APP_CLI_NAME} service restart\`. Memory protection applies once the kernel's memory controller is enabled. Undo with \`${APP_CLI_NAME} service protect --undo\`.`,
+              ? `Protected Anduril. Memory protection applies now; the server takes its OOM score after \`${restart}\`. Undo with \`${APP_CLI_NAME} service protect --undo\`.`
+              : `Protected Anduril's OOM score; the server takes it after \`${restart}\`. Memory protection applies once the kernel's memory controller is enabled. Undo with \`${APP_CLI_NAME} service protect --undo\`.`,
           );
         }).pipe(Effect.provide(ProcessRunner.layer)),
       );
