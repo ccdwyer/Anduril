@@ -92,19 +92,18 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
           "Copied",
         );
         expect(onEnrollWorker.mock.calls[n - 1]?.[0].useCoordinatorCheckout).toBe(true);
-        const encoded = local
-          ? (command.split(" --setup ")[1]?.split(" ")[0] ?? "")
-          : (command.split(" ").at(-1) ?? "").slice(1, -1);
+        const encoded = command.match(/FACTORY_WORKER_SETUP='([^']*)'/)?.[1] ?? "";
         expect(encoded).toMatch(/^[A-Za-z0-9_-]+$/);
         // Another computer needs no checkout and no Node.js on PATH: one pasted line installs it.
         expect(command).toBe(
           local
-            ? "node '/Users/worker/Mac'\\''s Factory/scripts/factory/distributed/worker.mjs' --setup " +
+            ? "FACTORY_WORKER_SETUP='" +
                 encoded +
+                "' node '/Users/worker/Mac'\\''s Factory/scripts/factory/distributed/worker.mjs' --setup" +
                 (beside ? " --on-coordinator" : "")
-            : "curl --proto '=https' --proto-redir '=https' --max-redirs 0 -fsSL 'https://factory.example.org/api/factory/worker/install.sh' | sh -s -- 'https://factory.example.org' '" +
+            : "curl -q --globoff --proto '=https' --proto-redir '=https' --max-redirs 0 -fsSL 'https://factory.example.org/api/factory/worker/install.sh' | FACTORY_WORKER_SETUP='" +
                 encoded +
-                "'",
+                "' sh -s -- 'https://factory.example.org'",
         );
         expect(screen.getByTestId("enroll-token-banner").element().textContent).toContain(
           beside
@@ -862,8 +861,10 @@ describe("WorkerAdminDrawer (C1-1 operator-only controls & honest revocation)", 
     });
     const command = screen.getByTestId("worker-setup-command").element().textContent ?? "";
     expect(write).toHaveBeenCalledExactlyOnceWith(command);
-    const encoded = command.split(" ").at(-1) ?? "";
-    expect(command).toBe("node scripts/factory/distributed/worker.mjs --setup " + encoded);
+    const encoded = command.match(/FACTORY_WORKER_SETUP='([^']*)'/)?.[1] ?? "";
+    expect(command).toBe(
+      "FACTORY_WORKER_SETUP='" + encoded + "' node scripts/factory/distributed/worker.mjs --setup",
+    );
     expect(JSON.parse(atob(encoded.replaceAll("-", "+").replaceAll("_", "/")))).toEqual({
       origin: "https://factory.example.org",
       projectId,
