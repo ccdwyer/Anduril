@@ -677,7 +677,13 @@ describe("ControlFlowExecutor (D-5)", () => {
         const resumed = yield* run(true, { completed: first.completedNodeIds });
         assert.notStrictEqual(resumed.status, "completed");
         assert.isFalse(resumed.completedNodeIds.includes(gate));
-      }).pipe(Effect.provide(ExecutionLedgerStore.layer.pipe(Layer.provideMerge(harness.layer))));
+      }).pipe(
+        Effect.provide(
+          ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+            Layer.provideMerge(harness.layer),
+          ),
+        ),
+      );
     },
   );
 

@@ -186,15 +186,15 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
     const intentRevision = FactoryIntentRevision.make(job.intent_revision);
     const current = isCurrentCandidate(ledger, coordinator, candidate, intentRevision);
     if (!(yield* current)) return yield* finish("superseded", "candidate_changed");
-    // Builds were switched off after this job was queued: it does not start, and says why.
+    // Builds were switched off after this job was queued: it does not start, and is not retried.
     const switchedOff = yield* ledger.verifyBuilds(projectId).pipe(
-      Effect.as(null),
+      Effect.as(false),
       Effect.catchIf(
         (error) => error.reason === "builds_disabled",
-        (error) => Effect.succeed(error.message),
+        () => Effect.succeed(true),
       ),
     );
-    if (switchedOff) return yield* finish("blocked", switchedOff);
+    if (switchedOff) return yield* finish("blocked", "builds_disabled");
     const acquired = yield* Effect.result(
       leases.acquire({
         projectId,

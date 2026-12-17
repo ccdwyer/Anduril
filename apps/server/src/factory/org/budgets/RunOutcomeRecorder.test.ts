@@ -291,7 +291,7 @@ describe("RunOutcomeRecorder", () => {
     });
     const services = Layer.mergeAll(
       makeWorkflowExecutionBridgeLayer(),
-      ExecutionLedgerStore.layer,
+      ExecutionLedgerStore.layerWith({ checkBuilds: false }),
       Interpreter.layer.pipe(Layer.provide(Layer.mergeAll(store.layer, hooks))),
     ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
     return Effect.gen(function* () {

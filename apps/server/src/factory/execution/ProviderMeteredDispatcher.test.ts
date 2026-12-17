@@ -765,7 +765,9 @@ describe("ProviderMeteredDispatcher", () => {
         ];
 
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provide(sqlite),
+        );
         const budgetLayer = makeMockBudgetLayer(budgetState);
         const transportLayer = Layer.succeed(
           ProviderMeteredDispatcher.AgentTurnTransportPort,
@@ -824,7 +826,9 @@ describe("ProviderMeteredDispatcher", () => {
   it.effect("settles positive fractional microdollars before debiting the budget", () =>
     Effect.gen(function* () {
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-      const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+      const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+        Layer.provide(sqlite),
+      );
       const outcomes = RunOutcomeLedger.layer.pipe(Layer.provide(sqlite));
       const budgetLayer = BudgetTracker.layer.pipe(Layer.provide(Layer.mergeAll(sqlite, outcomes)));
       const tokens = { inputTokens: 1, outputTokens: 0 };
@@ -909,7 +913,7 @@ describe("ProviderMeteredDispatcher", () => {
     Effect.gen(function* () {
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
       const shared = Layer.mergeAll(
-        ExecutionLedgerStore.layer,
+        ExecutionLedgerStore.layerWith({ checkBuilds: false }),
         BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
       ).pipe(Layer.provideMerge(sqlite));
       const transport = Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
@@ -977,7 +981,7 @@ describe("ProviderMeteredDispatcher", () => {
     Effect.gen(function* () {
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
       const shared = Layer.mergeAll(
-        ExecutionLedgerStore.layer,
+        ExecutionLedgerStore.layerWith({ checkBuilds: false }),
         BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
       ).pipe(Layer.provideMerge(sqlite));
       let launches = 0;
@@ -1051,7 +1055,7 @@ describe("ProviderMeteredDispatcher", () => {
       Effect.gen(function* () {
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
         const shared = Layer.mergeAll(
-          ExecutionLedgerStore.layer,
+          ExecutionLedgerStore.layerWith({ checkBuilds: false }),
           BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
         ).pipe(Layer.provideMerge(sqlite));
         let launches = 0;
@@ -1164,7 +1168,7 @@ describe("ProviderMeteredDispatcher", () => {
     Effect.gen(function* () {
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
       const shared = Layer.mergeAll(
-        ExecutionLedgerStore.layer,
+        ExecutionLedgerStore.layerWith({ checkBuilds: false }),
         BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
       ).pipe(Layer.provideMerge(sqlite));
       const transport = Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
@@ -1228,7 +1232,7 @@ describe("ProviderMeteredDispatcher", () => {
     Effect.gen(function* () {
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
       const shared = Layer.mergeAll(
-        ExecutionLedgerStore.layer,
+        ExecutionLedgerStore.layerWith({ checkBuilds: false }),
         BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
       ).pipe(Layer.provideMerge(sqlite));
       let launches = 0;
@@ -1469,7 +1473,7 @@ describe("ProviderMeteredDispatcher", () => {
       Effect.gen(function* () {
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
         const shared = Layer.mergeAll(
-          ExecutionLedgerStore.layer,
+          ExecutionLedgerStore.layerWith({ checkBuilds: false }),
           BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
         ).pipe(Layer.provideMerge(sqlite));
         // The orchestrator replays an accepted command ID instead of starting another run.
@@ -1586,7 +1590,7 @@ describe("ProviderMeteredDispatcher", () => {
         // Each coordinator gets its own connection, so only SQLite serialises them.
         const connection = () =>
           Layer.mergeAll(
-            ExecutionLedgerStore.layer,
+            ExecutionLedgerStore.layerWith({ checkBuilds: false }),
             BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
           ).pipe(
             Layer.provideMerge(
@@ -1725,7 +1729,7 @@ describe("ProviderMeteredDispatcher", () => {
           findReservation: () => Effect.succeed(null),
         });
         const shared = Layer.mergeAll(
-          ExecutionLedgerStore.layer,
+          ExecutionLedgerStore.layerWith({ checkBuilds: false }),
           BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
         ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
         const projectId = ProjectId.make("project");
@@ -1807,7 +1811,7 @@ describe("ProviderMeteredDispatcher", () => {
           const services = Layer.mergeAll(
             registry,
             leases,
-            ExecutionLedgerStore.layer,
+            ExecutionLedgerStore.layerWith({ checkBuilds: false }),
             BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
             Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
               verifiesLaunch: true,
@@ -1939,7 +1943,7 @@ describe("ProviderMeteredDispatcher", () => {
     Effect.gen(function* () {
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
       const shared = Layer.mergeAll(
-        ExecutionLedgerStore.layer,
+        ExecutionLedgerStore.layerWith({ checkBuilds: false }),
         BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
       ).pipe(Layer.provideMerge(sqlite));
       let launches = 0;
@@ -2051,7 +2055,9 @@ describe("ProviderMeteredDispatcher", () => {
         let transportCalls = 0;
         const budgetState: MockBudgetState = { allowed: true, maxTurns: 5, recorded: [] };
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provide(sqlite),
+        );
         const budgetLayer = makeMockBudgetLayer(budgetState);
         const transportLayer = Layer.succeed(
           ProviderMeteredDispatcher.AgentTurnTransportPort,
@@ -2127,7 +2133,9 @@ describe("ProviderMeteredDispatcher", () => {
     "settles an interrupted dispatch at the rate reserved before the provider accepted it",
     () => {
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-      const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+      const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+        Layer.provide(sqlite),
+      );
       const recorded: MockBudgetState["recorded"] = [];
       const budget = makeMockBudgetLayer({ recorded, allowed: true, maxTurns: 1 });
       const transport = Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
@@ -2205,7 +2213,7 @@ describe("ProviderMeteredDispatcher", () => {
     let freeze = Effect.void;
     const recorded: MockBudgetState["recorded"] = [];
     const services = Layer.mergeAll(
-      ExecutionLedgerStore.layer,
+      ExecutionLedgerStore.layerWith({ checkBuilds: false }),
       makeMockBudgetLayer({ recorded, allowed: true, maxTurns: 1 }),
       Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
         dispatchTurn: (request) =>
@@ -2318,7 +2326,7 @@ describe("ProviderMeteredDispatcher", () => {
                   ),
                 ),
           })),
-        ).pipe(Layer.provide(ExecutionLedgerStore.layer)),
+        ).pipe(Layer.provide(ExecutionLedgerStore.layerWith({ checkBuilds: false }))),
         makeMockBudgetLayer({ recorded, allowed: true, maxTurns: 1 }),
         Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
           dispatchTurn: (request) =>
@@ -2392,7 +2400,7 @@ describe("ProviderMeteredDispatcher", () => {
     let launches = 0;
     const recorded: MockBudgetState["recorded"] = [];
     const services = Layer.mergeAll(
-      ExecutionLedgerStore.layer,
+      ExecutionLedgerStore.layerWith({ checkBuilds: false }),
       makeMockBudgetLayer({
         recorded,
         allowed: true,
@@ -2447,7 +2455,9 @@ describe("ProviderMeteredDispatcher", () => {
     "blocks a %s cap imposed after reservation but before launch",
     (scope) => {
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-      const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+      const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+        Layer.provide(sqlite),
+      );
       const outcomes = RunOutcomeLedger.layer.pipe(Layer.provide(sqlite));
       const budgetLayer = BudgetTracker.layer.pipe(Layer.provide(Layer.mergeAll(sqlite, outcomes)));
       let launches = 0;
@@ -2539,7 +2549,9 @@ describe("ProviderMeteredDispatcher", () => {
     () =>
       Effect.gen(function* () {
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provide(sqlite),
+        );
         const outcomes = RunOutcomeLedger.layer.pipe(Layer.provide(sqlite));
         const budgetLayer = BudgetTracker.layer.pipe(
           Layer.provide(Layer.mergeAll(sqlite, outcomes)),
@@ -2685,7 +2697,7 @@ describe("ProviderMeteredDispatcher", () => {
     (status) => {
       const recorded: MockBudgetState["recorded"] = [];
       const services = Layer.mergeAll(
-        ExecutionLedgerStore.layer,
+        ExecutionLedgerStore.layerWith({ checkBuilds: false }),
         makeMockBudgetLayer({ recorded, allowed: true, maxTurns: 10 }),
         Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
           dispatchTurn: () => Effect.die("unexpected launch"),
@@ -2754,7 +2766,7 @@ describe("ProviderMeteredDispatcher", () => {
   it.effect("holds conflicting pre-upgrade receipts before settlement and debit", () => {
     const recorded: MockBudgetState["recorded"] = [];
     const services = Layer.mergeAll(
-      ExecutionLedgerStore.layer,
+      ExecutionLedgerStore.layerWith({ checkBuilds: false }),
       makeMockBudgetLayer({ recorded, allowed: true, maxTurns: 10 }),
       Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
         dispatchTurn: () => Effect.die("unexpected launch"),
@@ -2792,7 +2804,9 @@ describe("ProviderMeteredDispatcher", () => {
       const interruptStarted = yield* Deferred.make<void>();
       const budgetState: MockBudgetState = { allowed: true, maxTurns: 10, recorded: [] };
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-      const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+      const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+        Layer.provide(sqlite),
+      );
       const budgetLayer = makeMockBudgetLayer(budgetState);
       const transportLayer = Layer.succeed(
         ProviderMeteredDispatcher.AgentTurnTransportPort,
@@ -2984,7 +2998,9 @@ describe("ProviderMeteredDispatcher", () => {
         const started = yield* Deferred.make<void>();
         const finish = yield* Deferred.make<void>();
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provide(sqlite),
+        );
         const state: MockBudgetState = { allowed: true, maxTurns: 2, recorded: [] };
         const result = {
           threadId: "thread",
@@ -3039,7 +3055,9 @@ describe("ProviderMeteredDispatcher", () => {
     () =>
       Effect.gen(function* () {
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provide(sqlite),
+        );
         const budgetState: MockBudgetState = { allowed: true, maxTurns: 20, recorded: [] };
         const budgetLayer = makeMockBudgetLayer(budgetState);
         const transportLayer = Layer.succeed(
@@ -3210,7 +3228,9 @@ describe("ProviderMeteredDispatcher", () => {
         git(repoPath, ["commit", "-m", "initial"]);
 
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provide(sqlite),
+        );
         const workerRegistry = WorkerRegistry.layer.pipe(Layer.provide(sqlite));
         const projectRoles = makeFakeProjectRoleStore();
         const leaseStore = LeaseStore.layer.pipe(
@@ -4224,7 +4244,7 @@ describe("ProviderMeteredDispatcher", () => {
 
 it.effect("refuses a disallowed review before creating a budget reservation", () => {
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-  const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+  const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
   const state: MockBudgetState = { allowed: true, maxTurns: 10, recorded: [] };
   const transport = Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
     preflight: () =>
@@ -4266,7 +4286,7 @@ it.effect("refuses a disallowed review before creating a budget reservation", ()
 
 it.effect("says whether a provider failure could have been charged", () => {
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-  const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+  const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
   const state: MockBudgetState = { allowed: true, maxTurns: 10, recorded: [] };
   let launched: "refused" | "failed" | "never ran" = "refused";
   const transport = Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
@@ -4362,7 +4382,7 @@ it.effect("says whether a provider failure could have been charged", () => {
 
 it.effect("tells the owner in plain words what stopped a step and what to fix", () => {
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-  const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+  const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
   const state: MockBudgetState = { allowed: true, maxTurns: 10, recorded: [] };
   let turn = 0;
   let mode: "interrupted" | "restart" | "bad output" = "interrupted";
@@ -4440,7 +4460,7 @@ it.effect("tells the owner in plain words what stopped a step and what to fix", 
 
 it.effect("passes a transport's plain reason for an unknown outcome to the owner", () => {
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-  const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+  const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
   const state: MockBudgetState = { allowed: true, maxTurns: 10, recorded: [] };
   const reason =
     "Remote review stopped: its worker mac-1.local was removed while the turn was running, so Factory cannot tell what the turn used. A project owner can settle it at its estimated cost in the Run explorer (Settle unresolved turn), then start again.";
@@ -4485,9 +4505,7 @@ it.effect(
   "sends nothing for a project whose builds are off, next to one whose builds are on",
   () => {
     const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-    const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: true }).pipe(
-      Layer.provide(sqlite),
-    );
+    const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
     const state: MockBudgetState = { allowed: true, maxTurns: 10, recorded: [] };
     const sent: string[] = [];
     const transport = Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
@@ -4552,7 +4570,7 @@ it.effect(
   () => {
     const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
     const shared = Layer.mergeAll(
-      ExecutionLedgerStore.layerWith({ checkBuilds: true }),
+      ExecutionLedgerStore.layer,
       BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
     ).pipe(Layer.provideMerge(sqlite));
     let launches = 0;
@@ -4597,6 +4615,7 @@ it.effect(
         );
       const off = yield* step("a");
       assert.instanceOf(off, StepFailed);
+      assert.strictEqual(off.reason, "builds_disabled");
       assert.include(off.message, "not allowed on this server yet");
       yield* sql`INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
       VALUES ('server', 1, 'admin', 1), (${"project:" + projectId}, 1, 'owner', 1)`;
@@ -4605,6 +4624,7 @@ it.effect(
       yield* sql`UPDATE factory_builds_switches SET enabled = 0 WHERE scope <> 'server'`;
       const again = yield* step("c");
       assert.instanceOf(again, StepFailed);
+      assert.strictEqual(again.reason, "builds_disabled");
       assert.include(again.message, "switched off for this project");
       yield* sql`UPDATE factory_builds_switches SET enabled = 1`;
       const pinned = yield* step("d").pipe(
@@ -4614,6 +4634,7 @@ it.effect(
         ),
       );
       assert.instanceOf(pinned, StepFailed);
+      assert.strictEqual(pinned.reason, "builds_disabled");
       assert.include(pinned.message, "for every project by the server setting");
       assert.strictEqual(launches, 0);
     }).pipe(

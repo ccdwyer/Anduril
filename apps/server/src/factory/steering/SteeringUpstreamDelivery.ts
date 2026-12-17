@@ -101,7 +101,9 @@ export interface UpstreamSteerPort {
     readonly messageId: MessageId;
     readonly text: string;
   }) => Effect.Effect<
-    { readonly runId: RunId; readonly queuedAheadRunIds: ReadonlyArray<RunId> } | "refused",
+    | { readonly runId: RunId; readonly queuedAheadRunIds: ReadonlyArray<RunId> }
+    | "refused"
+    | "builds_disabled",
     SteeringDeliveryError
   >;
   /** Whether a restart continuation of the target run has yet to end. */
@@ -168,6 +170,7 @@ export const make = (port: UpstreamSteerPort): SteeringDeliveryAdapter["Service"
       messageId: factoryContinuationMessageId(input),
       text: continuationText(input.deliveries.map((delivery) => delivery.content)),
     });
+    if (sent === "builds_disabled") return { _tag: "Refused", reason: "builds_disabled" } as const;
     return sent === "refused" ? ({ _tag: "Refused" } as const) : { _tag: "Dispatched", ...sent };
   }),
   ...(port.restartContinues === undefined
@@ -435,7 +438,7 @@ export const makePort = Effect.gen(function* () {
         if (run === undefined) return "refused" as const;
         if (!(yield* canSend(target, commandIds))) return "refused" as const;
         // A continuation starts a new builder turn, so it waits for builds like any other.
-        if (yield* buildsDecision(sql, records.thread.projectId)) return "refused" as const;
+        if (yield* buildsDecision(sql, records.thread.projectId)) return "builds_disabled" as const;
         // Change B: what waits or runs on the thread as it is queued, read before it is.
         const waiting = records.runs
           .filter((other) => other.id !== target.runId && UNENDED_RUN.has(other.status))

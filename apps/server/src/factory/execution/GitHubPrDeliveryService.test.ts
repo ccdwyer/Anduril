@@ -169,7 +169,10 @@ const makeTestLayer = (state: MockEnvState, filename = ":memory:") => {
           ),
       });
     }),
-  ).pipe(Layer.provide(ExecutionLedgerStore.layer), Layer.provide(sqlite));
+  ).pipe(
+    Layer.provide(ExecutionLedgerStore.layerWith({ checkBuilds: false })),
+    Layer.provide(sqlite),
+  );
 
   const decisionLayer = Layer.succeed(
     DecisionReadPort,

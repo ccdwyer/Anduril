@@ -216,7 +216,7 @@ const setup = (options: { laterEdit?: boolean } = {}) => {
   const owner = roles.sign("owner-1", "owner-1", { [PROJECT]: ["owner"] });
   const github = makeGitHub(repo.repoPath);
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-  const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+  const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
   const revert = ApplicationRevertService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(roles.layer, ledger, github.layer, makeFakeReadOnlyRecoveryGuardPort().layer),

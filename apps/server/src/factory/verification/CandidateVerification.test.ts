@@ -186,7 +186,9 @@ it.effect.each([
     if (scenario === "fence unavailable") assert.strictEqual(job?.detail, "store");
   }).pipe(
     Effect.provide(
-      Ledger.layer.pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
+      Ledger.layerWith({ checkBuilds: false }).pipe(
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      ),
     ),
   ),
 );
@@ -300,7 +302,7 @@ const evidenceFrom = (evaluation: ReturnType<typeof passEvaluation>) => ({
   candidateBuildDigest: baseCandidate.buildDigest,
 });
 
-const inMemoryLedger = Ledger.layer.pipe(
+const inMemoryLedger = Ledger.layerWith({ checkBuilds: false }).pipe(
   Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
 );
 
@@ -674,6 +676,50 @@ it.effect("a rerun refuses a merged build in plain words", () =>
   }).pipe(Effect.provide(inMemoryLedger)),
 );
 
+it.effect("a candidate queued before builds were switched off stops for good, saying why", () =>
+  Effect.gen(function* () {
+    yield* runFleetMigrations();
+    yield* runFactoryExecutionMigrations();
+    yield* runFactoryEvidenceMigrations();
+    const ledger = yield* Ledger.ExecutionLedgerStore;
+    yield* enqueueCandidate(baseCandidate);
+    let leases = 0;
+    let launches = 0;
+    const status = yield* verifyNextCandidate().pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(FactoryCoordinator, {
+            currentIntentRevision: () => Effect.succeed(FactoryIntentRevision.make(1)),
+          }),
+          Layer.mock(LeasePort, {
+            acquire: () =>
+              Effect.sync(() => leases++).pipe(
+                Effect.andThen(Effect.fail(new LeasePortError({ reason: "store", message: "x" }))),
+              ),
+          }),
+          Layer.mock(FactoryVerificationPipeline, {
+            runVerificationForAttempt: () =>
+              Effect.sync(() => {
+                launches++;
+                return { skipped: true, launchedPlugins: [], evaluation: null, reason: null };
+              }),
+          }),
+        ),
+      ),
+    );
+    assert.strictEqual(status, "blocked");
+    const job = yield* ledger.getCandidateVerification(baseCandidate.candidateId);
+    assert.strictEqual(job?.detail, "builds_disabled");
+    assert.deepStrictEqual([leases, launches], [0, 0]);
+  }).pipe(
+    Effect.provide(
+      Ledger.layer.pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
+    ),
+    // No server setting and nothing saved: builds are not allowed on this server.
+    Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({})),
+  ),
+);
+
 it.effect.each(["worker_draining", "store"] as const)(
   "a temporary lease refusal (%s) keeps the candidate queued for the next attempt",
   (reason) =>
@@ -731,7 +777,9 @@ it.effect.each(["worker_draining", "store"] as const)(
       assert.strictEqual(launches, 1);
     }).pipe(
       Effect.provide(
-        Ledger.layer.pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
+        Ledger.layerWith({ checkBuilds: false }).pipe(
+          Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+        ),
       ),
     ),
 );
@@ -896,7 +944,9 @@ it.effect.each(["before claim", "during acquisition", "during verifier setup"] a
       assert.isNull(yield* verify);
     }).pipe(
       Effect.provide(
-        Ledger.layer.pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
+        Ledger.layerWith({ checkBuilds: false }).pipe(
+          Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+        ),
       ),
     ),
 );
@@ -960,7 +1010,9 @@ it.effect("a worker with no headless slots waits without starving another projec
     assert.isNull(yield* verify);
   }).pipe(
     Effect.provide(
-      Ledger.layer.pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
+      Ledger.layerWith({ checkBuilds: false }).pipe(
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      ),
     ),
   ),
 );

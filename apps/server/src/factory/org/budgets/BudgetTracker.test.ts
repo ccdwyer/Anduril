@@ -402,7 +402,9 @@ describe("BudgetTracker (E-7)", () => {
       const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
       const ledger = RunOutcomeLedger.layer.pipe(Layer.provide(sqlite));
       const tracker = BudgetTracker.layer.pipe(Layer.provide(Layer.merge(sqlite, ledger)));
-      const execution = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+      const execution = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+        Layer.provide(sqlite),
+      );
       return Effect.gen(function* () {
         yield* runOrgPolicyMigrations();
         yield* runExecutionLedgerMigrations();

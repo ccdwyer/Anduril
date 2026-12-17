@@ -224,7 +224,7 @@ function coordinator(
   const registry = WorkerRegistry.layerWith({ signingSecret: "fixture-signing-key" }).pipe(
     Layer.provide(db),
   );
-  const ledger = Ledger.layer.pipe(Layer.provide(db));
+  const ledger = Ledger.layerWith({ checkBuilds: false }).pipe(Layer.provide(db));
   const outcomes = RunOutcomeLedger.layer.pipe(Layer.provide(db));
   const budget = BudgetTracker.layer.pipe(Layer.provide(Layer.merge(db, outcomes)));
   const live = makeLiveAgentTurnTransportLayer().pipe(

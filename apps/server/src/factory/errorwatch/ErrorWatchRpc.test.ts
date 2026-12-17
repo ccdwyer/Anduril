@@ -50,7 +50,7 @@ const setup = (options: { readonly composed?: boolean } = {}) => {
   };
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
   const store = IntakeStore.layerWith({ now: () => 1_765_357_200_000 }).pipe(Layer.provide(sqlite));
-  const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+  const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
   // Delivery recording a rollback that merged and restored the tree.
   const delivery = Layer.effect(
     ExecutionRpc,

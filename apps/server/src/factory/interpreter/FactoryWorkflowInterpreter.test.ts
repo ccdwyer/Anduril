@@ -382,7 +382,9 @@ describe("FactoryWorkflowInterpreter (D-1)", () => {
           const interpreter = yield* WorkflowInterpreterPort;
           const runId = FactoryRunId.make("late-checkpoint");
           yield* runFactoryExecutionMigrations();
-          const ledger = yield* Ledger.ExecutionLedgerStore.pipe(Effect.provide(Ledger.layer));
+          const ledger = yield* Ledger.ExecutionLedgerStore.pipe(
+            Effect.provide(Ledger.layerWith({ checkBuilds: false })),
+          );
           const approval = yield* Approval.DurableApprovalResumeService.pipe(
             Effect.provide(Approval.layer),
             Effect.provideService(Ledger.ExecutionLedgerStore, ledger),

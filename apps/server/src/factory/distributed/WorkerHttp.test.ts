@@ -40,6 +40,7 @@ import { distributedReasonMigration } from "./ReasonMigration.ts";
 import { Claim } from "./Protocol.ts";
 import { handleWorkerJob } from "./WorkerHttp.ts";
 import { handleWorkerInstallFile, isWorkerInstallFile } from "./WorkerInstall.ts";
+import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 
 // These tests are about other gates; builds are on for every project here.
 beforeEach(() => void vi.stubEnv("T3CODE_FACTORY_EXECUTION_ENABLED", "1"));
@@ -433,6 +434,32 @@ it.effect("fences renewals and receipts, respects capacity and lets an existing 
     yield* registry.revoke(workerId, "retired");
     assert.strictEqual((yield* call(token, "pull", pull)).status, 401);
   }).pipe(Effect.provide(services)),
+);
+
+it.effect(
+  "refuses a claim while builds can't be checked, and cancels waiting work only once they are off",
+  () =>
+    Effect.gen(function* () {
+      const { token } = yield* init;
+      yield* runFactoryExecutionMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const state = () =>
+        sql<{
+          state: string;
+        }>`SELECT state FROM factory_distributed_jobs WHERE job_id = ${job.jobId}`;
+      // A storage failure reading the switch refuses the claim but keeps the job waiting.
+      yield* sql`ALTER TABLE factory_builds_switches RENAME COLUMN enabled TO unreadable`;
+      assert.strictEqual((yield* call(token, "pull", pull)).status, 204);
+      assert.deepStrictEqual(yield* state(), [{ state: "queued" }]);
+      // Once the switch reads as off, the waiting job is cancelled.
+      yield* sql`ALTER TABLE factory_builds_switches RENAME COLUMN unreadable TO enabled`;
+      assert.strictEqual((yield* call(token, "pull", pull)).status, 204);
+      assert.deepStrictEqual(yield* state(), [{ state: "cancelled" }]);
+    }).pipe(
+      Effect.provide(services),
+      // No server setting: the saved switches decide.
+      Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({})),
+    ),
 );
 
 it.effect("gives a draining worker's next check to another ready worker", () =>

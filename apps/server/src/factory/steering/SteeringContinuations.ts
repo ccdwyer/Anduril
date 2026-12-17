@@ -662,6 +662,11 @@ export function bindContinuations(deps: RoutingBag) {
       if (ack._tag === "Dispatched") {
         return yield* settleContinuation(attemptId, turnEpoch, gate.moved, ack, waitedMs);
       }
+      // Refused before anything was sent because builds are off: final, with no receipt to wait for.
+      if (ack._tag === "Refused" && ack.reason === "builds_disabled") {
+        yield* Effect.logInfo("Steering continuation refused: builds are off", { attemptId });
+        return yield* refuseContinuation(attemptId, turnEpoch, gate.moved, waitedMs);
+      }
       // Fable 23:40 UTC (R3-1): nothing is terminal until upstream says what it holds. Refused is
       // terminal only once it holds none of it, or its receipt says rejected.
       const after = yield* adapter

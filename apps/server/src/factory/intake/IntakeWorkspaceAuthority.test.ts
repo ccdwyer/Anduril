@@ -138,7 +138,9 @@ it.effect(
         [{ status: "pending", attempts: 2, dispatched_run_id: null }],
       );
       yield* runFactoryExecutionMigrations();
-      const ledger = yield* Ledger.ExecutionLedgerStore.pipe(Effect.provide(Ledger.layer));
+      const ledger = yield* Ledger.ExecutionLedgerStore.pipe(
+        Effect.provide(Ledger.layerWith({ checkBuilds: false })),
+      );
       const [receipt] = yield* sql<{
         run_id: string;
       }>`SELECT run_id FROM factory_workflow_starter_runs`;
@@ -245,7 +247,7 @@ it.effect.each([
       Layer.provideMerge(
         Layer.mergeAll(
           transport,
-          Ledger.layer,
+          Ledger.layerWith({ checkBuilds: false }),
           BudgetTracker.layer.pipe(Layer.provide(RunOutcomeLedger.layer)),
         ),
       ),
@@ -495,7 +497,7 @@ it.effect.each(["before pin", "before receipt", "after receipt"] as const)(
     });
     const services = Layer.mergeAll(
       makeWorkflowExecutionBridgeLayer(),
-      Ledger.layer,
+      Ledger.layerWith({ checkBuilds: false }),
       Interpreter.layer.pipe(Layer.provide(store.layer)),
     ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
     return Effect.gen(function* () {
@@ -618,7 +620,7 @@ it.effect.each(["current", "superseded", "delivered", "delivering"] as const)(
     });
     const services = Layer.mergeAll(
       makeWorkflowExecutionBridgeLayer(),
-      Ledger.layer,
+      Ledger.layerWith({ checkBuilds: false }),
       Interpreter.layer.pipe(Layer.provide(Layer.mergeAll(store.layer, hooks))),
     ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
     return Effect.gen(function* () {
@@ -727,9 +729,10 @@ it.effect.each(["current", "superseded", "delivered", "delivering"] as const)(
 it.effect.each(["drain", "freeze"] as const)(
   "defers fresh intake when %s begins during workflow lookup",
   (mode) => {
-    const services = Layer.mergeAll(makeWorkflowExecutionBridgeLayer(), Ledger.layer).pipe(
-      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-    );
+    const services = Layer.mergeAll(
+      makeWorkflowExecutionBridgeLayer(),
+      Ledger.layerWith({ checkBuilds: false }),
+    ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
     return Effect.gen(function* () {
       yield* runWorkflowCompositionMigrations();
       yield* runFactoryExecutionMigrations();
@@ -787,7 +790,7 @@ it.effect("keeps a pending start retryable when another claimant binds the same 
   });
   const services = Layer.mergeAll(
     makeWorkflowExecutionBridgeLayer(),
-    Ledger.layer,
+    Ledger.layerWith({ checkBuilds: false }),
     Interpreter.layer.pipe(Layer.provide(Layer.mergeAll(store.layer, hooks))),
   ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
   return Effect.gen(function* () {
@@ -840,7 +843,7 @@ it.effect(
     });
     const services = Layer.mergeAll(
       makeWorkflowExecutionBridgeLayer(),
-      Ledger.layer,
+      Ledger.layerWith({ checkBuilds: false }),
       Interpreter.layer.pipe(Layer.provide(Layer.mergeAll(store.layer, hooks))),
     ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
     return Effect.gen(function* () {
@@ -948,9 +951,10 @@ it.effect(
 it.effect.each(["completed", "cancelled"] as const)(
   "keeps a %s run when the workflow start receipt arrives late",
   (status) => {
-    const services = Layer.mergeAll(makeWorkflowExecutionBridgeLayer(), Ledger.layer).pipe(
-      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-    );
+    const services = Layer.mergeAll(
+      makeWorkflowExecutionBridgeLayer(),
+      Ledger.layerWith({ checkBuilds: false }),
+    ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
     return Effect.gen(function* () {
       yield* runWorkflowCompositionMigrations();
       yield* runFactoryExecutionMigrations();
@@ -1010,9 +1014,10 @@ it.effect.each(["completed", "cancelled"] as const)(
 );
 
 it.effect("refuses a sent task under a chat-started request in plain words", () => {
-  const services = Layer.mergeAll(makeWorkflowExecutionBridgeLayer(), Ledger.layer).pipe(
-    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-  );
+  const services = Layer.mergeAll(
+    makeWorkflowExecutionBridgeLayer(),
+    Ledger.layerWith({ checkBuilds: false }),
+  ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
   return Effect.gen(function* () {
     yield* runWorkflowCompositionMigrations();
     yield* runFactoryExecutionMigrations();
@@ -1061,9 +1066,10 @@ it.effect("refuses a sent task under a chat-started request in plain words", () 
 it.effect(
   "binds workflow runs exclusively to server settings and rejects stale request bindings",
   () => {
-    const services = Layer.mergeAll(makeWorkflowExecutionBridgeLayer(), Ledger.layer).pipe(
-      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-    );
+    const services = Layer.mergeAll(
+      makeWorkflowExecutionBridgeLayer(),
+      Ledger.layerWith({ checkBuilds: false }),
+    ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
     return Effect.gen(function* () {
       yield* runWorkflowCompositionMigrations();
       yield* runFactoryExecutionMigrations();
@@ -1174,7 +1180,7 @@ it.effect.each(["no pull request", "pull request"] as const)(
     });
     const services = Layer.mergeAll(
       makeWorkflowExecutionBridgeLayer(),
-      Ledger.layer,
+      Ledger.layerWith({ checkBuilds: false }),
       Interpreter.layer.pipe(Layer.provide(Layer.mergeAll(store.layer, hooks))),
     ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
     return Effect.gen(function* () {

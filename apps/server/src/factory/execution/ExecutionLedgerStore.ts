@@ -516,7 +516,7 @@ export interface UpdateRevertOperationPatch {
 
 export interface ExecutionLedgerStoreOptions {
   readonly now?: () => number;
-  /** Refuse new work for a project whose builds are off. The server runtime always sets it. */
+  /** Refuse new work for a project whose builds are off. On unless a test opts out. */
   readonly checkBuilds?: boolean;
 }
 
@@ -1592,7 +1592,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
   const verifyBuilds = Effect.fn("ExecutionLedgerStore.verifyBuilds")(function* (
     projectId: string,
   ) {
-    if (!options.checkBuilds) return;
+    if (options.checkBuilds === false) return;
     const off = yield* buildsDecision(sql, projectId);
     if (off)
       return yield* new ExecutionLedgerError({

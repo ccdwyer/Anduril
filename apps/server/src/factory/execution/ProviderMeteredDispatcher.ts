@@ -1535,7 +1535,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
               .pipe(
                 Effect.mapError(({ reason, message }) =>
                   reason === "builds_disabled"
-                    ? new StepFailed({ reason: "store", message })
+                    ? new StepFailed({ reason: "builds_disabled", message })
                     : new FactoryAuthoringError({ reason: "store", message }),
                 ),
               );

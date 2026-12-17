@@ -183,6 +183,7 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
       ),
       execution: Schema.Boolean,
       executionPinned: Schema.optionalKey(Schema.Boolean),
+      executionUnreadable: Schema.optionalKey(Schema.Boolean),
       executionUpdatedAtMs: Schema.optionalKey(NonNegativeInt),
       executionServerAllowed: Schema.optionalKey(Schema.Boolean),
       executionServerUpdatedAtMs: Schema.optionalKey(NonNegativeInt),

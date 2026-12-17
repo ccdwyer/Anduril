@@ -129,7 +129,7 @@ const setup = (
         : Layer.mergeAll(store, PayloadRedactor.layer),
     ),
   );
-  const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+  const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
   const board = boardLayer.pipe(
     Layer.provide(
       Layer.mergeAll(

@@ -98,7 +98,9 @@ const testLayer = (
   ) => ExecutionLedgerStore.ExecutionLedgerStore["Service"] = (ledger) => ledger,
 ) => {
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-  const realLedger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+  const realLedger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+    Layer.provide(sqlite),
+  );
   const ledger = Layer.effect(
     ExecutionLedgerStore.ExecutionLedgerStore,
     Effect.gen(function* () {

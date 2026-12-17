@@ -43,7 +43,7 @@ export const harness = () => {
       Layer.mergeAll(
         Layer.succeed(ProjectRolePort, port),
         Layer.mock(ExecutionRpc)({}),
-        ExecutionLedgerStore.layer,
+        ExecutionLedgerStore.layerWith({ checkBuilds: false }),
       ),
     ),
     Layer.provideMerge(sqlite),

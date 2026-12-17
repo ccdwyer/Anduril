@@ -302,7 +302,10 @@ it.effect("refuses scheduled, agent and stock sends into a deferred request unti
 // check of its own, must still be refused when it comes to launch: nothing new is sent or charged.
 it.effect("starts no turn for a request settle cancelled, even one reserved before it", () => {
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-  const layer = Layer.mergeAll(sqlite, ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite)));
+  const layer = Layer.mergeAll(
+    sqlite,
+    ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite)),
+  );
   const budget = {
     checkCanProceed: () => Effect.succeed({ allowed: true }),
     getBudgetUsage: () => Effect.succeed({ projectBudget: null, requestBudget: null }),
@@ -354,7 +357,7 @@ it.effect("reopens a settled build in a fresh workspace after cleanup removed th
   });
   const services = Layer.mergeAll(
     makeWorkflowExecutionBridgeLayer(),
-    ExecutionLedgerStore.layer,
+    ExecutionLedgerStore.layerWith({ checkBuilds: false }),
     Interpreter.layer.pipe(Layer.provide(Layer.mergeAll(store.layer, hooks))),
   ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
   return Effect.gen(function* () {
@@ -541,7 +544,7 @@ it.effect.each([
   });
   const services = Layer.mergeAll(
     makeWorkflowExecutionBridgeLayer(),
-    ExecutionLedgerStore.layer,
+    ExecutionLedgerStore.layerWith({ checkBuilds: false }),
     Interpreter.layer.pipe(Layer.provide(Layer.mergeAll(store.layer, hooks))),
   ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
   return Effect.gen(function* () {
@@ -640,7 +643,7 @@ it.effect("binds a reopened build's worktree beside the settled one, keeping its
     }),
   );
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-  const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+  const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
   const services = Layer.mergeAll(
     ledger,
     WorktreeSessionCoordinator.layer.pipe(

@@ -89,7 +89,7 @@ const servicesFor = (
 ) => {
   const verdicts = makeFakeVerdictPort();
   return Layer.mergeAll(
-    Ledger.layer,
+    Ledger.layerWith({ checkBuilds: false }),
     FactoryCoordinator.layer,
     WorkerRegistry.layer,
     LeaseStore.layer,

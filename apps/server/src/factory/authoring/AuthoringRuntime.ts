@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
-import { readBuildsPin } from "../execution/BuildsSwitch.ts";
+import { buildsOffMessage, readBuildsPin } from "../execution/BuildsSwitch.ts";
 import * as AuthoringAccessGuard from "./acl/AuthoringAccessGuard.ts";
 import * as AuthoringRpc from "./acl/AuthoringRpc.ts";
 import * as DraftStore from "./drafts/DraftStore.ts";
@@ -27,6 +27,7 @@ import { WorkflowCompositionPort } from "../workflows/WorkflowCompositionPort.ts
 import { WorkflowExecutionBridge } from "../workflows/WorkflowStarterPort.ts";
 import { WorkflowDefinitionStorePort } from "./registry/WorkflowDefinitionStorePort.ts";
 import { TrustedActionRegistryPort } from "./registry/TrustedActionRegistryPort.ts";
+import { StepFailed } from "../interpreter/ControlFlowExecutor.ts";
 import { WorkflowInterpreterPort } from "../interpreter/WorkflowInterpreterPort.ts";
 import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
 import { OrgRolePolicyPort } from "../org/policies/OrgRolePolicyPort.ts";
@@ -303,10 +304,14 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
         );
       const pin = yield* readBuildsPin;
       if (pin === "off" || pin === "unreadable") {
-        return {
-          stepHandler: failClosedStepHandler,
-          trustedActionHandler: failClosedTrustedActionHandler,
-        };
+        const switchedOff = () =>
+          Effect.fail(
+            new StepFailed({
+              reason: "builds_disabled",
+              message: buildsOffMessage(pin === "off" ? "pinned_off" : "unreadable"),
+            }),
+          );
+        return { stepHandler: switchedOff, trustedActionHandler: switchedOff };
       }
 
       const templateResolver = yield* PromptTemplateResolverPort;

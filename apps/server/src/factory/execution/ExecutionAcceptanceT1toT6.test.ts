@@ -397,7 +397,7 @@ const buildAcceptanceLayer = (
     Layer.provide(layerEnvironmentAuthTest),
     Layer.provide(Layer.mergeAll(layerCoordinator, layerC1Guards, layerE)),
   );
-  const layerExecutionLedger = ExecutionLedgerStore.layer;
+  const layerExecutionLedger = ExecutionLedgerStore.layerWith({ checkBuilds: false });
   const layerApprovalBridge = ExecutionRuntime.makeApprovalWakeupBridgeLayer();
   const layerWorkflowBridge = makeWorkflowExecutionBridgeLayer();
 
@@ -1835,7 +1835,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
               Layer.provide(layerEnvironmentAuthTest),
               Layer.provide(Layer.mergeAll(layerCoordinator2, layerC1Guards2, layerE2)),
             );
-            const layerLedger2 = ExecutionLedgerStore.layer;
+            const layerLedger2 = ExecutionLedgerStore.layerWith({ checkBuilds: false });
             const layerB22 = B2Runtime.layer.pipe(
               Layer.provide(
                 Layer.mergeAll(layerCoordinator2, layerC1Guards2, layerE2, layerLedger2),

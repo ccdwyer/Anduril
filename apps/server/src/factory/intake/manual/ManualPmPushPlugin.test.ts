@@ -426,7 +426,7 @@ describe("C2-2 ManualPmPushPlugin", () => {
         IntakeStore.layer,
         PayloadRedactor.layer,
         makeWorkflowExecutionBridgeLayer(),
-        ExecutionLedger.layer,
+        ExecutionLedger.layerWith({ checkBuilds: false }),
       ).pipe(Layer.provideMerge(sqlite));
       const testLayer = Layer.mergeAll(layer, makeInProcessWorkflowStarterLayer()).pipe(
         Layer.provideMerge(services),
@@ -929,7 +929,7 @@ describe("C2-2 ManualPmPushPlugin", () => {
         IntakeStore.layer,
         PayloadRedactor.layer,
         makeWorkflowExecutionBridgeLayer(),
-        ExecutionLedger.layer,
+        ExecutionLedger.layerWith({ checkBuilds: false }),
         ProjectRoleStore.layer,
       ).pipe(Layer.provideMerge(sqlite));
       const env = Outbox.layer.pipe(

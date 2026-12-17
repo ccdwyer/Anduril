@@ -586,13 +586,14 @@ const make = Effect.fn("FactoryTrustedScriptExecutor.make")(function* (
             yield* leasePort.renew({ ...lease, extendTtlMs: ttlMs }).pipe(Effect.mapError(denied));
           }),
         );
-        const verifyLaunch = ledger.verifyNewWork.pipe(
-          Effect.andThen(ledger.verifyBuilds(context.definition.projectId)),
+        // Builds first: a project that is off and frozen fails for good rather than waiting.
+        const verifyLaunch = ledger.verifyBuilds(context.definition.projectId).pipe(
+          Effect.andThen(ledger.verifyNewWork),
           Effect.mapError(({ reason, message }) =>
             reason === "frozen"
               ? new DispatchHold({ reason: "store", message, dispatchHold: reason })
               : reason === "builds_disabled"
-                ? new StepFailed({ reason: "store", message })
+                ? new StepFailed({ reason: "builds_disabled", message })
                 : new FactoryAuthoringError({ reason: "store", message }),
           ),
           Effect.andThen(verifyAuthority),

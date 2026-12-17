@@ -73,6 +73,11 @@ export function BuildsSetup({
     <span role="alert">{gt`Couldn't change the switch. Someone may have just changed it. Check it above and try again.`}</span>
   );
 
+  if (setup.executionUnreadable)
+    return (
+      <span>{gt`Builds are off because the server setting couldn't be read. Ask a server administrator to check it.`}</span>
+    );
+
   if (setup.executionPinned)
     return (
       <span>

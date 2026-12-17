@@ -36,7 +36,7 @@ const isCheckPrInput = Schema.is(FactoryExecutionCheckPrInput);
 
 const makeTestLayer = (workspace?: () => ExecutionRpc.ServerProjectWorkspaceBinding | null) => {
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-  const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+  const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
 
   let requestAllowed = true;
   const reviewed: (number | null)[] = [];

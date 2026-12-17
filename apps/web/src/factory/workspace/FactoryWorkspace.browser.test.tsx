@@ -121,6 +121,7 @@ const state = vi.hoisted(() => ({
   deliveryAccess: "role_required" as string,
   execution: false,
   executionPinned: false,
+  executionUnreadable: false,
   serverAllowed: true,
   bound: false,
   managed: false,
@@ -188,6 +189,7 @@ function setup(role = "owner") {
   state.deliveryAccess = "role_required";
   state.execution = false;
   state.executionPinned = false;
+  state.executionUnreadable = false;
   state.serverAllowed = true;
   state.bound = false;
   state.managed = false;
@@ -369,6 +371,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                         ...(state.modelChoices ? { modelChoices: state.modelChoices } : {}),
                         execution: state.execution,
                         ...(state.executionPinned ? { executionPinned: true } : {}),
+                        ...(state.executionUnreadable ? { executionUnreadable: true } : {}),
                         ...(state.execution ? { executionUpdatedAtMs: 5 } : {}),
                         executionServerAllowed: state.serverAllowed,
                         ...(state.serverAllowed ? { executionServerUpdatedAtMs: 7 } : {}),
@@ -1468,6 +1471,15 @@ it("lets an owner switch builds once the server allows them, and does both for a
   expect(row().textContent).toContain(
     "Switched on for every project by the server setting ANDURIL_FACTORY_EXECUTION_ENABLED. Remove it to let each project owner decide; the switches they saved apply again.",
   );
+
+  // A setting that can't be read is its own state, and tells no one to remove it.
+  state.execution = false;
+  state.executionUnreadable = true;
+  await act(state.change);
+  expect(row().textContent).toContain(
+    "Builds are off because the server setting couldn't be read. Ask a server administrator to check it.",
+  );
+  expect(row().textContent).not.toContain("Remove it");
 });
 
 it.each([false, true])(

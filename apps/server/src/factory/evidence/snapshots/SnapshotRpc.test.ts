@@ -181,7 +181,7 @@ it.effect("lets a project's PM read a run that has no snapshots yet", () => {
   const layer = SnapshotRpc.layer.pipe(
     Layer.provideMerge(Layer.succeed(ProjectRolePort, roleStore.service)),
     Layer.provideMerge(SnapshotStore.layer),
-    Layer.provideMerge(ExecutionLedgerStore.layer),
+    Layer.provideMerge(ExecutionLedgerStore.layerWith({ checkBuilds: false })),
     Layer.provideMerge(SteeringIdentity.layer),
     Layer.provideMerge(Layer.effectDiscard(runFactorySnapshotMigrations())),
     Layer.provideMerge(Layer.effectDiscard(runFactoryExecutionMigrations())),

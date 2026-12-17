@@ -107,6 +107,7 @@ export function CandidateReview({
     worker_revoked: lostWorker,
     invalid_input: serverError,
     store: serverError,
+    builds_disabled: gt`Builds are switched off for this project, so this build was not verified. Project setup shows why and who can switch them on; then verify again.`,
   };
   const blockedDetail = (detail: string) =>
     !/^[a-z][a-z0-9_]*$/.test(detail)

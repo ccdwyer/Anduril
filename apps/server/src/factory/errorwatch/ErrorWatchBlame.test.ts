@@ -57,7 +57,7 @@ const testLayer = () => {
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
   return Layer.mergeAll(
     sqlite,
-    ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite)),
+    ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite)),
     recorderLayer.pipe(Layer.provide(sqlite)),
     blameLayer.pipe(Layer.provide(sqlite)),
   );

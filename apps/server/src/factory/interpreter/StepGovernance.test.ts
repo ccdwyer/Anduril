@@ -206,7 +206,11 @@ describe("StepGovernance (D-6)", () => {
       const id = StepGovernance.approvalGateDecisionId(runId, NODE_GATE, "review");
       assert.isTrue(Option.isNone(yield* decisions.get(id)));
     }).pipe(
-      Effect.provide(ExecutionLedgerStore.layer.pipe(Layer.provideMerge(makeGovTestLayer()))),
+      Effect.provide(
+        ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provideMerge(makeGovTestLayer()),
+        ),
+      ),
     ),
   );
 
@@ -472,7 +476,11 @@ describe("StepGovernance (D-6)", () => {
           );
         }
       }).pipe(
-        Effect.provide(ExecutionLedgerStore.layer.pipe(Layer.provideMerge(makeGovTestLayer()))),
+        Effect.provide(
+          ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+            Layer.provideMerge(makeGovTestLayer()),
+          ),
+        ),
       ),
   );
 

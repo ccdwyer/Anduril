@@ -224,7 +224,7 @@ export const harness = () => {
   const transport = makeFixtureTransport();
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
   const roles = ProjectRoleStore.layer.pipe(Layer.provideMerge(sqlite));
-  const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+  const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
   const outcomes = RunOutcomeLedger.layer.pipe(Layer.provide(sqlite));
   const budget = BudgetTracker.layer.pipe(Layer.provide(Layer.mergeAll(sqlite, outcomes)));
   const dispatcher = ProviderMeteredDispatcher.layer.pipe(

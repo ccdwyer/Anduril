@@ -166,7 +166,7 @@ it.effect.each([
     const sqlite = NodeSqliteClient.layer({ filename: NodePath.join(root, "factory.sqlite") });
     const runtime = B2Runtime.layerWith({ verifierRunners: [] }).pipe(
       Layer.provide(Layer.effectDiscard(runMigrations())),
-      Layer.provideMerge(Ledger.layer),
+      Layer.provideMerge(Ledger.layerWith({ checkBuilds: false })),
       Layer.provide(
         Layer.mergeAll(
           ServerConfig.layerTest(root, NodePath.join(root, "server")),

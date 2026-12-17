@@ -336,7 +336,9 @@ describe("ApplicationRevertService", () => {
         const sourceHead = gitSync(repoPath, ["rev-parse", "feat/banner"]);
 
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provide(sqlite),
+        );
         const roles = makeRoleLayer();
         const {
           layer: transport,
@@ -621,7 +623,9 @@ describe("ApplicationRevertService", () => {
           gitSync(repoPath, ["commit", "-m", "chore: unrelated commit"]);
 
           const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-          const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+          const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+            Layer.provide(sqlite),
+          );
           const remote = NodePath.join(tempDir, "origin.git");
           gitSync(repoPath, ["clone", "--bare", repoPath, remote]);
           gitSync(repoPath, ["remote", "add", "origin", remote]);
@@ -880,7 +884,9 @@ describe("ApplicationRevertService", () => {
           const sha2 = gitSync(repoPath, ["rev-parse", "HEAD"]);
 
           const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-          const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+          const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+            Layer.provide(sqlite),
+          );
           const roles = makeRoleLayer();
           const {
             layer: transport,
@@ -963,7 +969,9 @@ describe("ApplicationRevertService", () => {
           const wrongPreRunTreeSha = gitSync(repoPath, ["rev-parse", "HEAD^{tree}"]);
 
           const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-          const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+          const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+            Layer.provide(sqlite),
+          );
           const roles = makeRoleLayer();
           const { layer: transport } = makeRealGitPrTransport(repoPath);
           const revertLayer = ApplicationRevertService.layer.pipe(
@@ -1029,7 +1037,9 @@ describe("ApplicationRevertService", () => {
         const mergeSha = gitSync(repoPath, ["rev-parse", "HEAD"]);
 
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provide(sqlite),
+        );
         const roles = makeRoleLayer();
         const { layer: transport } = makeRealGitPrTransport(repoPath);
         const revertLayer = ApplicationRevertService.layer.pipe(
@@ -1171,7 +1181,9 @@ describe("ApplicationRevertService", () => {
         }
 
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provide(sqlite),
+        );
         const roles = makeRoleLayer();
         const remote = NodePath.join(tempDir, "origin.git");
         if (!shouldLand) {
@@ -1386,7 +1398,9 @@ describe("ApplicationRevertService", () => {
           const mergeSha = gitSync(repoPath, ["rev-parse", "HEAD"]);
           let landUnrelated = true;
           const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-          const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+          const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+            Layer.provide(sqlite),
+          );
           const roles = makeRoleLayer();
           const {
             layer: transport,
@@ -1468,7 +1482,9 @@ describe("ApplicationRevertService", () => {
         gitSync(repoPath, ["commit", "-am", "feat: source PR"]);
         const mergeSha = gitSync(repoPath, ["rev-parse", "HEAD"]);
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provide(sqlite),
+        );
         const roles = makeRoleLayer();
         // GitHub opens the PR, the reply is lost and the next PR list is stale and empty.
         const fake = makeRealGitPrTransport(repoPath, true);
@@ -1543,7 +1559,9 @@ describe("ApplicationRevertService", () => {
         gitSync(repoPath, ["commit", "-am", "feat: source PR"]);
         const mergeSha = gitSync(repoPath, ["rev-parse", "HEAD"]);
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provide(sqlite),
+        );
         const roles = makeRoleLayer();
         let pushes = 0;
         let heldBranch = "";
@@ -1681,7 +1699,9 @@ describe("ApplicationRevertService", () => {
           gitSync(repoPath, ["commit", "-am", "feat: source PR"]);
           const mergeSha = gitSync(repoPath, ["rev-parse", "HEAD"]);
           const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-          const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+          const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+            Layer.provide(sqlite),
+          );
           const roles = makeRoleLayer();
           const fake = makeRealGitPrTransport(repoPath);
           const revertLayer = ApplicationRevertService.layer.pipe(
@@ -1807,7 +1827,9 @@ describe("ApplicationRevertService", () => {
           gitSync(repoPath, ["commit", "-am", "feat: source PR"]);
           const mergeSha = gitSync(repoPath, ["rev-parse", "HEAD"]);
           const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-          const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+          const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+            Layer.provide(sqlite),
+          );
           const roles = makeRoleLayer();
           const {
             layer: transport,
@@ -1907,7 +1929,9 @@ describe("ApplicationRevertService", () => {
       try {
         const mergeSha = setup(repoPath, tempDir);
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provide(sqlite),
+        );
         const roles = makeRoleLayer();
         const { layer: transport, getPushCalls } = makeRealGitPrTransport(repoPath);
         const revertLayer = ApplicationRevertService.layer.pipe(
@@ -2053,7 +2077,9 @@ describe("ApplicationRevertService", () => {
         gitSync(repoPath, ["commit", "-am", "feat: source PR"]);
         const mergeSha = gitSync(repoPath, ["rev-parse", "HEAD"]);
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provide(sqlite),
+        );
         let authorized = true;
         let denyAfterCheck = false;
         const roles = makeRoleLayer(
@@ -2206,7 +2232,9 @@ describe("ApplicationRevertService", () => {
           gitSync(repoPath, ["commit", "-am", "feat: source PR"]);
           const mergeSha = gitSync(repoPath, ["rev-parse", "HEAD"]);
           const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-          const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+          const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+            Layer.provide(sqlite),
+          );
           const roles = makeRoleLayer();
           const {
             layer: transport,
@@ -2312,7 +2340,9 @@ describe("ApplicationRevertService", () => {
         gitSync(repoPath, ["commit", "-am", "Squash PR #44"]);
         const mergeSha = gitSync(repoPath, ["rev-parse", "HEAD"]);
         const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
-        const ledger = ExecutionLedgerStore.layer.pipe(Layer.provide(sqlite));
+        const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+          Layer.provide(sqlite),
+        );
         const roles = makeRoleLayer();
         const { layer: transport, getMergeCalls } = makeRealGitPrTransport(repoPath);
         const revertLayer = ApplicationRevertService.layer.pipe(
