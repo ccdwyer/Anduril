@@ -149,6 +149,7 @@ it("keeps the invitation ID on screen to copy by hand when the clipboard refuses
       Response.json({ recipient, sessionBound: false, actorId: null, displayName: null }),
     );
   using _copy = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+  using _execCommand = vi.spyOn(document, "execCommand").mockReturnValue(false);
   await using screen = await render(<JoinProject environmentId={environmentId} />, {
     router: "/settings/access?machine=machine-alpha#factory-join",
   });
@@ -325,6 +326,8 @@ it.each(["review", "accept", "profile"])(
   "drops the previous profile when sign-in expires during %s",
   async (step) => {
     using _link = openInvitationLink();
+    using _copy = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+    using _execCommand = vi.spyOn(document, "execCommand").mockReturnValue(false);
     http
       .mockReset()
       .mockResolvedValueOnce(Response.json({ invitation, displayName: "Alice" }))
@@ -658,6 +661,7 @@ it("rejects extra invitation ID characters instead of silently trimming them to 
 });
 
 it("offers manual copying for a confirmed invitation without carrying feedback to a replacement", async () => {
+  using _execCommand = vi.spyOn(document, "execCommand").mockReturnValue(false);
   const oldCopy = Promise.withResolvers<void>();
   using write = vi
     .spyOn(navigator.clipboard, "writeText")
