@@ -35,10 +35,6 @@ export const ja: Messages = {
     alsoOnPhone: "スマホでも使えます：",
     screenshotAlt:
       "ひとつのスレッドで Claude、Codex、Muse、Gemini のサブエージェントを動かす Anduril",
-    endorsementsTitle: "{users}人以上の開発者たちが「悪くない」と言っています",
-    endorsementsSub: "温かいツイートまでいただいています。",
-    endorsementsLabel: "開発者の声",
-    readPost: "X で {handle} の投稿を読む",
     harnessTitle: "サブスクは持ち込みで",
     harnessBody:
       "Anduril はトークンの上乗せ販売を行いません。すでにお持ちの認証情報で、Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をつなぐだけ。Anduril は制御プレーンのみを提供。プランは今のままで。",

@@ -35,10 +35,6 @@ export const ptBR: Messages = {
     alsoOnPhone: "Também no seu celular:",
     screenshotAlt:
       "Anduril executando subagentes do Claude, Codex, Muse e Gemini em uma mesma thread",
-    endorsementsTitle: "Tolerado por mais de {users} devs",
-    endorsementsSub: "Alguns até tuitaram sobre isso.",
-    endorsementsLabel: "Depoimentos de desenvolvedores",
-    readPost: "Ler o post de {handle} no X",
     harnessTitle: "Traga sua própria assinatura",
     harnessBody:
       "O Anduril não revende tokens. Conecte Claude Code, Codex, Antigravity, OpenCode, Grok Build ou Muse Code com as credenciais que você já tem. Nós orquestramos, você mantém seu plano.",

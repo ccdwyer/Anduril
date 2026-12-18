@@ -35,10 +35,6 @@ export const de: Messages = {
     alsoOnPhone: "Auch auf deinem Handy:",
     screenshotAlt:
       "Anduril führt Subagenten von Claude, Codex, Muse und Gemini in einem Thread aus",
-    endorsementsTitle: "Toleriert von über {users} Devs",
-    endorsementsSub: "Ein paar haben sogar Nettes getwittert.",
-    endorsementsLabel: "Stimmen von Entwicklern",
-    readPost: "Beitrag von {handle} auf X lesen",
     harnessTitle: "Bring dein eigenes Abo mit",
     harnessBody:
       "Anduril verkauft keine Tokens weiter. Verbinde Claude Code, Codex, Antigravity, OpenCode, Grok Build oder Muse Code mit den Zugangsdaten, die du schon hast. Wir orchestrieren sie, du behältst dein Abo.",

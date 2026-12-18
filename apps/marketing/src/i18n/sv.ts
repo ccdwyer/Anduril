@@ -34,10 +34,6 @@ export const sv: Messages = {
     sourceLink: "Sno koden (lagligt)",
     alsoOnPhone: "På mobilen:",
     screenshotAlt: "T3 Code kör subagenter från Claude, Codex, Muse och Gemini i samma tråd",
-    endorsementsTitle: "Tolererat av över {users} utvecklare",
-    endorsementsSub: "Några har till och med tweetat om det.",
-    endorsementsLabel: "Omdömen från utvecklare",
-    readPost: "Läs inlägget från {handle} på X",
     harnessTitle: "Ta med eget abonnemang",
     harnessBody:
       "T3 Code säljer inte vidare tokens. Anslut Claude Code, Codex, Antigravity, OpenCode, Grok Build eller Muse Code med de inloggningsuppgifter du redan har. Vi orkestrerar dem, du behåller ditt abonnemang.",

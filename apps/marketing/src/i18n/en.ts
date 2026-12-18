@@ -34,10 +34,6 @@ export const en = {
     sourceLink: "Steal our code (legally)",
     alsoOnPhone: "Also on your phone:",
     screenshotAlt: "Anduril running Claude, Codex, Muse, and Gemini subagents in one thread",
-    endorsementsTitle: "Tolerated by over {users} devs",
-    endorsementsSub: "Some of them even tweeted about it.",
-    endorsementsLabel: "Developer endorsements",
-    readPost: "Read {handle}'s post on X",
     harnessTitle: "Bring your own sub",
     harnessBody:
       "Anduril doesn't resell tokens. Plug in Claude Code, Codex, Antigravity, OpenCode, Grok Build, or Muse Code with the credentials you already have. We orchestrate them, you keep your plan.",

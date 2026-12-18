@@ -34,10 +34,6 @@ export const zh: Messages = {
     sourceLink: "来偷我们的代码（合法地）",
     alsoOnPhone: "手机上也能用：",
     screenshotAlt: "Anduril 在同一个线程中运行 Claude、Codex、Muse 和 Gemini 子智能体",
-    endorsementsTitle: "超过 {users} 名开发者觉得还行",
-    endorsementsSub: "有些人甚至发推夸了它。",
-    endorsementsLabel: "开发者评价",
-    readPost: "在 X 上阅读 {handle} 的帖子",
     harnessTitle: "自带订阅",
     harnessBody:
       "Anduril 不转售 token。用你现有的凭据接入 Claude Code、Codex、Antigravity、OpenCode、Grok Build 或 Muse Code。我们负责调度，你的套餐还是你的。",

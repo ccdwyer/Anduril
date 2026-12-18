@@ -34,10 +34,6 @@ export const ko: Messages = {
     sourceLink: "코드 훔쳐 가기(합법적으로)",
     alsoOnPhone: "휴대폰에서도:",
     screenshotAlt: "하나의 스레드에서 Claude, Codex, Muse, Gemini 서브에이전트를 실행 중인 Anduril",
-    endorsementsTitle: "{users}명이 넘는 개발자가 나쁘지 않다고 합니다",
-    endorsementsSub: "몇몇은 트윗까지 했습니다.",
-    endorsementsLabel: "개발자 추천",
-    readPost: "X에서 {handle}님의 게시물 읽기",
     harnessTitle: "쓰던 구독 그대로",
     harnessBody:
       "Anduril는 토큰을 재판매하지 않습니다. 이미 쓰고 있는 계정으로 Claude Code, Codex, Antigravity, OpenCode, Grok Build, Muse Code를 연결하세요. 오케스트레이션은 저희가, 요금제는 그대로.",

@@ -34,10 +34,6 @@ export const ru: Messages = {
     sourceLink: "Украдите наш код (легально)",
     alsoOnPhone: "Есть и для телефона:",
     screenshotAlt: "Anduril запускает субагентов Claude, Codex, Muse и Gemini в одном треде",
-    endorsementsTitle: "Более {users} разработчиков не против",
-    endorsementsSub: "Некоторые даже написали об этом в X.",
-    endorsementsLabel: "Отзывы разработчиков",
-    readPost: "Читать пост {handle} в X",
     harnessTitle: "Со своей подпиской",
     harnessBody:
       "Anduril не перепродаёт токены. Подключайте Claude Code, Codex, Antigravity, OpenCode, Grok Build или Muse Code с учётными данными, которые у вас уже есть. Мы управляем агентами, тариф остаётся вашим.",
