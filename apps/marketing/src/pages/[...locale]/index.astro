@@ -8,16 +8,14 @@ import {
   IOS_APP_STORE_URL,
 } from "../../lib/site";
 import { MARKETING_STATS } from "../../lib/stats";
-import { tweets } from "../../lib/tweets";
 import { softwareJsonLd } from "../../lib/seo";
 import { messagesFor } from "../../i18n";
-import { fillTemplate, localeStaticPaths, localizedHref, templateParts } from "../../i18n/locales";
+import { fillTemplate, localeStaticPaths, localizedHref } from "../../i18n/locales";
 
 export const getStaticPaths = localeStaticPaths;
 
 const { locale } = Astro.props;
 const t = messagesFor(locale).home;
-const users = new Intl.NumberFormat(locale).format(Number(MARKETING_STATS.users.replaceAll(",", "")));
 
 const screenshot = await getImage({
   src: desktopScreenshot,
@@ -25,17 +23,6 @@ const screenshot = await getImage({
   format: "webp",
   quality: 90,
 });
-
-const desktopEndorsementRows = [
-  tweets.filter((_, index) => index % 2 === 0),
-  tweets.filter((_, index) => index % 2 === 1),
-];
-
-const mobileEndorsementRows = [
-  tweets.filter((_, index) => index % 3 === 0),
-  tweets.filter((_, index) => index % 3 === 1),
-  tweets.filter((_, index) => index % 3 === 2),
-];
 ---
 
 <Layout
@@ -126,95 +113,6 @@ const mobileEndorsementRows = [
           </figure>
         </div>
       </div>
-    </div>
-  </section>
-
-  <section id="endorsements" class="sec-endorsements" aria-labelledby="endorsements-title">
-    <div class="container">
-      <div class="endorsements-head">
-        <h2 id="endorsements-title">
-          {templateParts(t.endorsementsTitle).map((part) =>
-            typeof part === "string" ? part : <span class="endorsements-count">{users}</span>,
-          )}
-        </h2>
-        <p>{t.endorsementsSub}</p>
-      </div>
-    </div>
-
-    <div class="endorsement-carousel endorsement-carousel--desktop" aria-label={t.endorsementsLabel}>
-        {
-          desktopEndorsementRows.map((row, rowIndex) => (
-            <div class:list={["endorsement-row", rowIndex === 1 && "is-reverse"]}>
-              <div class="endorsement-track">
-                {[0, 1].map((groupIndex) => (
-                  <div class="endorsement-track-group" aria-hidden={groupIndex === 1 ? "true" : undefined}>
-                    {row.map((tweet) => (
-                      <a
-                        class="endorsement-card"
-                        href={tweet.link}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={fillTemplate(t.readPost, { handle: tweet.handle })}
-                        tabindex={groupIndex === 1 ? "-1" : undefined}
-                      >
-                        <div class="endorsement-author">
-                          <img
-                            src={`/pfps/${tweet.handle}.webp`}
-                            alt=""
-                            width="28"
-                            height="28"
-                            loading="lazy"
-                            decoding="async"
-                          />
-                          <div class="endorsement-handle">@{tweet.handle}</div>
-                        </div>
-                        <p>{tweet.excerpt ?? tweet.content}</p>
-                      </a>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))
-        }
-    </div>
-
-    <div class="endorsement-carousel endorsement-carousel--mobile" aria-label={t.endorsementsLabel}>
-        {
-          mobileEndorsementRows.map((row, rowIndex) => (
-            <div class:list={["endorsement-row", rowIndex === 1 && "is-reverse"]}>
-              <div class="endorsement-track">
-                {[0, 1].map((groupIndex) => (
-                  <div class="endorsement-track-group" aria-hidden={groupIndex === 1 ? "true" : undefined}>
-                    {row.map((tweet) => (
-                      <a
-                        class="endorsement-card"
-                        href={tweet.link}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={fillTemplate(t.readPost, { handle: tweet.handle })}
-                        tabindex={groupIndex === 1 ? "-1" : undefined}
-                      >
-                        <div class="endorsement-author">
-                          <img
-                            src={`/pfps/${tweet.handle}.webp`}
-                            alt=""
-                            width="28"
-                            height="28"
-                            loading="lazy"
-                            decoding="async"
-                          />
-                          <div class="endorsement-handle">@{tweet.handle}</div>
-                        </div>
-                        <p>{tweet.excerpt ?? tweet.content}</p>
-                      </a>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))
-        }
     </div>
   </section>
 
@@ -478,10 +376,9 @@ const mobileEndorsementRows = [
 
   const hero = document.querySelector<HTMLElement>(".hero");
   const field = document.querySelector<HTMLElement>(".hero-float");
-  const tracks = Array.from(document.querySelectorAll<HTMLElement>(".endorsement-track"));
   const caret = document.querySelector<HTMLElement>(".caret");
   if (hero && field && caret) {
-    startHomeMotion({ hero, field, tracks, caret });
+    startHomeMotion({ hero, field, caret });
   }
 </script>
 
@@ -825,164 +722,6 @@ const mobileEndorsementRows = [
   }
   .harness-footer-item svg { color: var(--ok); }
 
-  .sec-endorsements {
-    overflow: hidden;
-  }
-
-  .endorsements-head {
-    max-width: 720px;
-    margin-bottom: 40px;
-  }
-
-  .endorsements-head h2 {
-    font-size: clamp(32px, 4vw, 48px);
-    font-weight: 600;
-    letter-spacing: -0.03em;
-    line-height: 1.05;
-    margin-bottom: 18px;
-  }
-
-  .endorsements-count {
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .endorsements-head p {
-    color: var(--fg-muted);
-    font-size: 18px;
-    max-width: 620px;
-    letter-spacing: -0.005em;
-  }
-
-  /* Two marquee rows scrolling in opposite directions. Each track holds the
-     row twice so a -50% translate loops seamlessly. The animation only runs
-     while a track is on screen (see homeMotion), and pauses on hover/focus. */
-  .endorsement-carousel {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .endorsement-carousel--mobile {
-    display: none;
-  }
-
-  .endorsement-carousel::before,
-  .endorsement-carousel::after {
-    content: "";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    z-index: 2;
-    width: max(48px, calc((100vw - 1240px) / 2 + 56px));
-    pointer-events: none;
-  }
-
-  .endorsement-carousel::before {
-    left: 0;
-    background: linear-gradient(90deg, var(--bg), transparent);
-  }
-
-  .endorsement-carousel::after {
-    right: 0;
-    background: linear-gradient(270deg, var(--bg), transparent);
-  }
-
-  .endorsement-row {
-    overflow: hidden;
-  }
-
-  .endorsement-track {
-    width: max-content;
-    display: flex;
-    animation: endorsementMarquee 106s linear infinite;
-    animation-play-state: var(--home-motion-state, paused);
-    will-change: transform;
-  }
-
-  .endorsement-track-group {
-    display: flex;
-    gap: 12px;
-    padding-right: 12px;
-  }
-
-  .endorsement-row.is-reverse .endorsement-track {
-    animation-direction: reverse;
-    animation-duration: 109s;
-  }
-
-  .endorsement-carousel:hover .endorsement-track,
-  .endorsement-carousel:focus-within .endorsement-track {
-    animation-play-state: paused;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .endorsement-track { animation: none; }
-  }
-
-  @keyframes endorsementMarquee {
-    from { transform: translateX(0); }
-    to { transform: translateX(-50%); }
-  }
-
-  .endorsement-card {
-    position: relative;
-    width: clamp(264px, 22vw, 308px);
-    height: 132px;
-    padding: 14px 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    background: var(--bg-elev);
-    transition:
-      border-color 0.18s ease,
-      background 0.18s ease;
-  }
-
-  .endorsement-card:hover {
-    border-color: var(--border-strong);
-    background: rgba(255, 255, 255, 0.03);
-  }
-
-  .endorsement-author {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .endorsement-author img {
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    object-fit: cover;
-    flex-shrink: 0;
-  }
-
-  .endorsement-handle {
-    color: var(--fg-muted);
-    font-size: 13px;
-    font-weight: 500;
-    letter-spacing: -0.005em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .endorsement-card p {
-    color: var(--fg);
-    font-size: 13.5px;
-    line-height: 1.4;
-    letter-spacing: -0.003em;
-    display: -webkit-box;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-  }
-
   .git-inner {
     display: grid;
     grid-template-columns: 1.1fr 1fr;
@@ -1247,32 +986,6 @@ const mobileEndorsementRows = [
     .container { padding-left: 20px; padding-right: 20px; }
     /* A nowrap tag widens its column past the grid, which then clips the other column. */
     .harness-tag { white-space: normal; }
-    .endorsements-head {
-      margin-bottom: 40px;
-    }
-    .endorsement-carousel--desktop {
-      display: none;
-    }
-    .endorsement-carousel--mobile {
-      display: flex;
-    }
-    .endorsement-carousel::before,
-    .endorsement-carousel::after {
-      width: 28px;
-    }
-    .endorsement-track {
-      animation-duration: 68s;
-    }
-    .endorsement-row.is-reverse .endorsement-track {
-      animation-duration: 76s;
-    }
-    .endorsement-card {
-      width: 268px;
-      padding: 14px;
-    }
-    .endorsement-card p {
-      font-size: 13px;
-    }
     .open-term-body {
       padding: 16px;
       font-size: 11px;

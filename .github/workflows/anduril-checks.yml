@@ -102,7 +102,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: node scripts/anduril/upstream-endpoints.ts
 
-      - name: Workflow off-switch and endpoint check tests
+      # Upstream's homepage quotes are about T3 Code, so Anduril's site leaves them out.
+      - name: No quoted posts on the marketing site
+        if: ${{ !cancelled() }}
+        run: node scripts/anduril/marketing-quotes.ts
+
+      - name: Anduril script tests
         if: ${{ !cancelled() }}
         working-directory: scripts
         run: vp test run --config ../vite.config.ts --dir . anduril
