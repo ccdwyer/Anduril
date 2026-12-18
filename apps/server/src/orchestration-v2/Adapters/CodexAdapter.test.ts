@@ -47,6 +47,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -1900,6 +1901,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       yield* openCodexHarness({
         scenario,
         ...(builder === null ? {} : { builder }),
+        runtimePolicy: {
+          environment: { GH_TOKEN: Redacted.make("fabricated-repository-token") },
+        },
         client: {
           onRequest: (method, params, _ctrl, fallback) => {
             if (method === "thread/start") {
@@ -1935,6 +1939,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.notProperty(config, "mcp_servers.t3-code.enabled");
       assert.notProperty(config, "mcp_servers.envprobe.env.T3CODE_THREAD_ID");
       assert.isDefined(config["mcp_servers.t3-code"]);
+      // The repository's GitHub login reaches a stock agent, never a builder.
+      assert.notProperty(config, "shell_environment_policy.set.GH_TOKEN");
       // A stock thread with the same config keeps its servers, as before.
       const stock = yield* builderMcpScenario(
         "builder-mcp-stock",
@@ -1945,6 +1951,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.notProperty(stock[0]?.config ?? {}, "mcp_servers.envprobe.enabled");
       assert.notProperty(stock[0]?.config ?? {}, "mcp_servers.remote.enabled");
       assert.isDefined(stock[0]?.config["mcp_servers.envprobe.env.T3CODE_THREAD_ID"]);
+      assert.strictEqual(
+        stock[0]?.config["shell_environment_policy.set.GH_TOKEN"],
+        "fabricated-repository-token",
+      );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
