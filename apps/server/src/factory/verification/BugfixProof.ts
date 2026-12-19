@@ -19,6 +19,8 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
+  toolProblem,
+  ensureCandidateDirectory,
   isolationAvailable,
   isolationProblem,
   isolationName,
@@ -173,6 +175,7 @@ export const readProjectTestCommand = Effect.fn("BugfixProof.readProjectTestComm
 
 interface RunRecord {
   readonly isolation: string | null;
+  readonly network: string;
   readonly ran: boolean;
   readonly problem: string | null;
   readonly exitCode: number | null;
@@ -217,6 +220,27 @@ const proofEnv = (root: string): NodeJS.ProcessEnv => ({
   GIT_NO_REPLACE_OBJECTS: "1",
 });
 
+async function readReport(path: string) {
+  const file = await NodeFS.promises.open(
+    path,
+    NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW | NodeFS.constants.O_NONBLOCK,
+  );
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.size > 64 * 1024 * 1024) return null;
+    const data = Buffer.alloc(stat.size + 1);
+    let offset = 0;
+    while (offset < data.length) {
+      const { bytesRead } = await file.read(data, offset, data.length - offset, null);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    return offset === stat.size ? data.toString("utf8", 0, offset) : null;
+  } finally {
+    await file.close();
+  }
+}
+
 const tail = (text: unknown) => String(text ?? "").slice(-OUTPUT_TAIL_CHARS);
 
 const run = async (
@@ -225,10 +249,11 @@ const run = async (
   env: NodeJS.ProcessEnv,
   timeout: number,
   signal: AbortSignal,
+  setup = false,
 ) => {
   const [file, ...args] = argv;
   const result = await runIsolated(
-    { checkout: cwd, cwd, env, binary: file!, args },
+    { checkout: cwd, cwd, env, binary: file!, args, install: setup, localConnections: !setup },
     timeout,
     64 * 1024 * 1024,
     signal,
@@ -242,7 +267,7 @@ const run = async (
 };
 
 const git = (cwd: string, args: readonly string[], env: NodeJS.ProcessEnv, signal: AbortSignal) =>
-  execFile("git", ["-c", "core.hooksPath=/dev/null", ...args], {
+  execFile("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
     cwd,
     env: { ...env, GIT_ALLOW_PROTOCOL: "file" },
     signal,
@@ -252,8 +277,7 @@ const git = (cwd: string, args: readonly string[], env: NodeJS.ProcessEnv, signa
   }).then(({ stdout }) => stdout);
 
 /**
- * Runs the proof for one candidate. The checkouts are shared clones of the candidate's workspace:
- * they read its objects but never write to it.
+ * Transport clones keep the full history readable without sharing writable objects with the source.
  */
 export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
   readonly repoPath: string;
@@ -335,7 +359,7 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
         const report = NodePath.join(sandboxEnv.TMPDIR!, NodeCrypto.randomUUID() + ".xml");
         await git(
           root,
-          ["clone", "--quiet", "--shared", "--no-checkout", "--", input.repoPath, checkout],
+          ["clone", "--quiet", "--no-local", "--no-checkout", "--", input.repoPath, checkout],
           env,
           signal,
         );
@@ -350,7 +374,7 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
               signal,
             );
             const target = NodePath.join(checkout, path);
-            await NodeFS.promises.mkdir(NodePath.dirname(target), { recursive: true });
+            await ensureCandidateDirectory(checkout, NodePath.dirname(target));
             if (
               (await NodeFS.promises.realpath(NodePath.dirname(target))) !==
               NodePath.dirname(target)
@@ -366,12 +390,14 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
           }
         }
         let isolation: string | null = null;
+        const network: string[] = [];
         const notRun = (
           problem: string,
           exitCode: number | null,
           outputTail: string,
         ): RunRecord => ({
           isolation,
+          network: network.join("; "),
           ran: false,
           problem,
           exitCode,
@@ -380,9 +406,12 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
           cases: [],
         });
         if (!(await isolationAvailable())) return notRun(isolationProblem, null, "");
-        isolation = isolationName;
+
         if (tests.setupCommand) {
-          const setup = await run(tests.setupCommand, checkout, sandboxEnv, timeout, signal);
+          const setup = await run(tests.setupCommand, checkout, sandboxEnv, timeout, signal, true);
+          if (!setup.started) return notRun(toolProblem(tests.setupCommand[0]!), null, "");
+          isolation = isolationName;
+          network.push("setup: network on");
           if (setup.exitCode !== 0)
             return notRun(
               setup.timedOut ? "setup command timed out" : "setup command failed",
@@ -394,6 +423,13 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
           arg === "{files}" ? selection.testFiles : [arg.replaceAll("{report}", report)],
         );
         const result = await run(argv, checkout, sandboxEnv, timeout, signal);
+        if (!result.started) return notRun(toolProblem(argv[0]!), null, "");
+        isolation = isolationName;
+        network.push(
+          isolation === "sandbox-exec"
+            ? "tests: network off, local connections allowed"
+            : "tests: network off",
+        );
         if (result.exitCode === null)
           return notRun(
             result.timedOut
@@ -402,13 +438,7 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
             null,
             result.output,
           );
-        const stat = await NodeFS.promises.lstat(report).catch(() => null);
-        const xml =
-          stat?.isFile() &&
-          stat.size <= 64 * 1024 * 1024 &&
-          (await NodeFS.promises.realpath(report)) === report
-            ? await NodeFS.promises.readFile(report, "utf8").catch(() => null)
-            : null;
+        const xml = await readReport(report).catch(() => null);
         const cases = xml === null ? null : parseJUnitReport(xml);
         if (cases === null)
           return notRun(
@@ -422,6 +452,7 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
           );
         return {
           isolation,
+          network: network.join("; "),
           ran: true,
           problem: null,
           exitCode: result.exitCode,
@@ -445,7 +476,7 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
     verdict,
     detail:
       describeBugfixVerdict(verdict, shas, problem ? `(${problem})` : undefined) +
-      (base.isolation ? ` Tests and setup: ${base.isolation}, network off.` : ""),
+      (base.isolation ? ` ${base.isolation}: ${base.network}.` : ""),
     evidence: { ...files, dependencyFiles: [], command: tests.command, base, head },
   } satisfies BugfixProofResult;
 });

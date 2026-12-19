@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
+import { ensureCandidateDirectory } from "../../verification/CandidateIsolation.ts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { parse as parseYaml } from "yaml";
@@ -16,6 +17,7 @@ import { parse as parseYaml } from "yaml";
  */
 export const MobileBuildRecipe = Schema.Struct({
   command: Schema.String,
+  isolation: Schema.optional(Schema.Array(Schema.String)),
   restore: Schema.optional(Schema.Array(Schema.String)),
   /** Each build step as "<folder>: <command>", in the order it ran. */
   steps: Schema.optional(Schema.Array(Schema.String)),
@@ -542,7 +544,7 @@ const registryBase = (url: string) => {
 // Node runtime; pnpm 10 ranks pnpm-workspace.yaml over the environment). Any `@scope:…` or
 // `//host/:…` key.
 const NETWORK_SETTING =
-  /^(?:registry|registries|proxy|httpproxy|httpsproxy|noproxy|strictssl|ca|cafile|cert|certfile|key|keyfile|localaddress|userconfig|globalconfig|npmrcauthfile|auth|authtoken|password|username|alwaysauth|git|replaceregistryhost|usenodeversion|configdependencies|managepackagemanagerversions|pmonfail|runtime|runtimeonfail)$|[:@]|^\/\//;
+  /^(?:registry|registries|proxy|httpproxy|httpsproxy|noproxy|strictssl|ca|cafile|cert|certfile|key|keyfile|localaddress|userconfig|globalconfig|npmrcauthfile|auth|authtoken|password|username|alwaysauth|git|replaceregistryhost|usenodeversion|configdependencies|pnpmfile|globalpnpmfile|ignorepnpmfile|scriptsshell|scriptshell|shell|nodeoptions|managepackagemanagerversions|pmonfail|runtime|runtimeonfail)$|[:@]|^\/\//;
 
 /** A setting's name as npm and pnpm compare it: any case, `-` or `_`, and `[]` for a list. */
 const settingName = (key: string) => key.toLowerCase().replace(/\[\]$/, "").replaceAll(/[-_]/g, "");
@@ -641,7 +643,7 @@ export const ANDROID_DEBUG_BUNDLE_INIT_SCRIPT = `allprojects {
  * Debug bundling. The JavaScript is built without dev tools, as React Native does for Android.
  * React Core ships prebuilt with Metro on 8081, so `ip.txt` names the closed port.
  */
-export const IOS_DEBUG_BUNDLE_ENV = `
+const IOS_DEBUG_BUNDLE_ENV = `
 unset SKIP_BUNDLING
 export FORCE_BUNDLING=1
 case " $EXTRA_PACKAGER_ARGS " in
@@ -736,6 +738,7 @@ export const mobileBuildReuseKey = (input: {
   NodeCrypto.createHash("sha256")
     .update(
       JSON.stringify([
+        "candidate-isolation-v2",
         input.head,
         input.platform,
         input.buildCommand ?? null,
@@ -773,9 +776,14 @@ export const restoreReusableBuild = async (
   kept: string,
   target: string,
   digest: string,
+  root: string,
 ): Promise<boolean> => {
   try {
-    await NodeFS.promises.mkdir(NodePath.dirname(target), { recursive: true });
+    await ensureCandidateDirectory(root, NodePath.dirname(target));
+  } catch {
+    return false;
+  }
+  try {
     await NodeFS.promises.cp(kept, target, {
       recursive: true,
       verbatimSymlinks: true,
@@ -842,16 +850,50 @@ export const pinsNodeVersion = async (dirs: ReadonlyArray<string>): Promise<bool
  */
 export const setViteNodeMode = async (vpHome: string, pinned: boolean) => {
   const file = NodePath.join(vpHome, "config.json");
+  const stat = await NodeFS.promises.lstat(file).catch(() => null);
+  if (stat && !stat.isFile()) throw new Error("Unsafe tool config");
   const current = await NodeFS.promises
     .readFile(file, "utf8")
     .then((text) => record(JSON.parse(text)))
     .catch(() => record(undefined));
-  await NodeFS.promises.mkdir(vpHome, { recursive: true });
+  if ((await NodeFS.promises.realpath(vpHome)) !== vpHome) throw new Error("Unsafe tool directory");
   await NodeFS.promises.writeFile(
     file,
     `${JSON.stringify({ ...current, nodeShimMode: pinned ? "managed" : "system_first" }, null, 2)}\n`,
+    {
+      flag:
+        NodeFS.constants.O_CREAT |
+        NodeFS.constants.O_TRUNC |
+        NodeFS.constants.O_WRONLY |
+        NodeFS.constants.O_NOFOLLOW |
+        NodeFS.constants.O_NONBLOCK,
+    },
   );
 };
+
+export async function configureIosDebugBundle(dir: string) {
+  try {
+    if ((await NodeFS.promises.realpath(dir)) !== dir) return false;
+    const file = NodePath.join(dir, ".xcode.env.local");
+    const handle = await NodeFS.promises.open(
+      file,
+      NodeFS.constants.O_CREAT |
+        NodeFS.constants.O_APPEND |
+        NodeFS.constants.O_WRONLY |
+        NodeFS.constants.O_NOFOLLOW |
+        NodeFS.constants.O_NONBLOCK,
+    );
+    try {
+      if (!(await handle.stat()).isFile()) return false;
+      await handle.writeFile(IOS_DEBUG_BUNDLE_ENV);
+      return true;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return false;
+  }
+}
 
 const SWIFTPM_LOCK_SUFFIX = "_workspace-state.json.lock";
 // SwiftPM keeps the end of a lock file's name when the whole would pass the file system's limit.

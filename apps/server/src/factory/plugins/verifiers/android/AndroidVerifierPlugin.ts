@@ -226,7 +226,7 @@ const execGitHead = (repoPath: string): Promise<string> =>
   new Promise((resolve, reject) => {
     NodeChildProcess.execFile(
       "git",
-      ["rev-parse", "HEAD"],
+      ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"],
       { cwd: repoPath, timeout: 10_000 },
       (error, stdout, stderr) => {
         if (error !== null) {

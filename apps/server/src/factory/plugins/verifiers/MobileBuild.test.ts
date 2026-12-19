@@ -13,7 +13,7 @@ import {
   fileOutsideCheckout,
   makeBuildLog,
   ANDROID_DEBUG_BUNDLE_INIT_SCRIPT,
-  IOS_DEBUG_BUNDLE_ENV,
+  configureIosDebugBundle,
   parseMobileBuildCommand,
   pinsNodeVersion,
   setViteNodeMode,
@@ -258,6 +258,9 @@ it("finds what in a repository could send the registry token elsewhere", () => {
     ["username=someone", "username"],
     ["always-auth=true", "always-auth"],
     ["git=./fake-git", "git"],
+    ["pnpmfile=./hook.cjs", "pnpmfile"],
+    ["global-pnpmfile=./hook.mjs", "global-pnpmfile"],
+    ["script-shell=./standin", "script-shell"],
     ["replace-registry-host=never", "replace-registry-host"],
     ["use-node-version=24.0.0", "use-node-version"],
     ["node-mirror:release=https://mirror.elsewhere.test/", "node-mirror:release"],
@@ -461,11 +464,17 @@ it("builds an Expo app for the simulator and the emulator from its generated nat
   );
 });
 
-it("makes an iOS Debug app bundle its JavaScript without dev tools and look for Metro on a closed port", () => {
-  const base = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ios-debug-env-"));
+it("makes an iOS Debug app bundle its JavaScript without dev tools and look for Metro on a closed port", async () => {
+  const base = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ios-debug-env-")),
+  );
   try {
     const envFile = NodePath.join(base, ".xcode.env.local");
-    NodeFS.writeFileSync(envFile, `export NODE_BINARY=/usr/bin/node\n${IOS_DEBUG_BUNDLE_ENV}`);
+    NodeChildProcess.execFileSync("mkfifo", [envFile]);
+    assert.isFalse(await configureIosDebugBundle(base));
+    NodeFS.unlinkSync(envFile);
+    NodeFS.writeFileSync(envFile, "export NODE_BINARY=/usr/bin/node\n");
+    assert.isTrue(await configureIosDebugBundle(base));
     const sourced = (wrapper: string) =>
       NodeChildProcess.execFileSync(
         "bash",
@@ -513,7 +522,7 @@ it("uses the machine's Node for a build unless the app pins a version", async ()
       NodeFS.writeFileSync(NodePath.join(dir, name), body);
       assert.isTrue(await pinsNodeVersion([app, dir]), name);
     }
-    const vpHome = NodePath.join(base, "vite-plus");
+    const vpHome = NodePath.join(NodeFS.realpathSync(base), "vite-plus");
     NodeFS.mkdirSync(vpHome);
     NodeFS.writeFileSync(
       NodePath.join(vpHome, "config.json"),

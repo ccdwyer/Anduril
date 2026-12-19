@@ -7,7 +7,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as Isolation from "../../verification/CandidateIsolation.ts";
-import { vi } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -2372,7 +2372,10 @@ fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk")
       // The build keeps its own throwaway HOME; no other build can write to its cache.
       assert.notInclude([server.home, cache], env.HOME);
       const projectCache = NodePath.dirname(env.GRADLE_USER_HOME ?? "");
-      assert.strictEqual(projectCache, env.HOME);
+      assert.strictEqual(
+        NodePath.dirname(NodePath.dirname(projectCache)),
+        NodeFS.realpathSync(cache),
+      );
       assert.deepStrictEqual(
         [
           env.GRADLE_USER_HOME,
@@ -2386,14 +2389,17 @@ fs.writeFileSync("android/app/build/outputs/apk/release/app-release.apk", "apk")
         ),
       );
       // What one build leaves for Gradle to run at startup never reaches the next build.
-      assert.notStrictEqual((yield* build(cache)).GRADLE_USER_HOME, env.GRADLE_USER_HOME);
+      assert.strictEqual((yield* build(cache)).GRADLE_USER_HOME, env.GRADLE_USER_HOME);
       assert.deepStrictEqual(
         JSON.parse(NodeFS.readFileSync(NodePath.join(snapshot, "init-scripts.json"), "utf8")),
         [],
       );
       // Another project never shares this project's cache.
       const other = yield* build(cache, "proj:two");
-      assert.strictEqual(NodePath.dirname(other.GRADLE_USER_HOME ?? ""), other.HOME);
+      assert.strictEqual(
+        NodePath.dirname(NodePath.dirname(NodePath.dirname(other.GRADLE_USER_HOME ?? ""))),
+        NodeFS.realpathSync(cache),
+      );
       assert.notStrictEqual(other.GRADLE_USER_HOME, env.GRADLE_USER_HOME);
       assert.strictEqual(
         NodeFS.readFileSync(NodePath.join(snapshot, "gradle.properties"), "utf8"),
@@ -2609,7 +2615,7 @@ it.effect(
       // the token is readable.
       NodeFS.writeFileSync(
         NodePath.join(tools, "pnpm"),
-        `#!/bin/sh\necho "$1 $2" >> pnpm-calls\nif [ "$1" = install ]; then mkdir -p node_modules; cat "$npm_config_userconfig"; dirname "$npm_config_userconfig" > "$HOME/registry-dir"; case "$*" in *--ignore-pnpmfile*) ;; *) exit 8 ;; esac; [ "$npm_config_noproxy" = "*" ] && [ "$npm_config_strict_ssl" = true ] && [ "$npm_config_git" = git ] || exit 10; [ "$pnpm_config_noproxy" = "*" ] && [ "$pnpm_config_strict_ssl" = true ] && [ "$pnpm_config_git" = git ] && [ "$pnpm_config_userconfig" = "$npm_config_userconfig" ] || exit 11; [ "$pnpm_config_pm_on_fail" = ignore ] && [ "$pnpm_config_manage_package_manager_versions" = false ] && [ "$npm_config_manage_package_manager_versions" = false ] && [ "$pnpm_config_runtime" = false ] || exit 12; fi\nif [ "$1" = run ] && [ -e "$(cat "$HOME/registry-dir")" ]; then exit 9; fi\n`,
+        `#!/bin/sh\necho "$1 $2" >> pnpm-calls\nif [ "$1" = install ]; then mkdir -p node_modules; cat "$npm_config_userconfig"; dirname "$npm_config_userconfig" > registry-dir; cp "$npm_config_userconfig" "$HOME/token-copy"; case "$*" in *--ignore-pnpmfile*) ;; *) exit 8 ;; esac; [ "$npm_config_noproxy" = "*" ] && [ "$npm_config_strict_ssl" = true ] && [ "$npm_config_git" = git ] || exit 10; [ "$pnpm_config_noproxy" = "*" ] && [ "$pnpm_config_strict_ssl" = true ] && [ "$pnpm_config_git" = git ] && [ "$pnpm_config_userconfig" = "$npm_config_userconfig" ] || exit 11; [ "$pnpm_config_pm_on_fail" = ignore ] && [ "$pnpm_config_manage_package_manager_versions" = false ] && [ "$npm_config_manage_package_manager_versions" = false ] && [ "$pnpm_config_runtime" = false ] || exit 12; fi\nif [ "$1" = run ] && [ -e "$(cat registry-dir)" ]; then exit 9; fi\n`,
         { mode: 0o755 },
       );
       vi.stubEnv(
@@ -2624,7 +2630,7 @@ it.effect(
           '{"packageManager":"pnpm@10.0.0","scripts":{"postinstall":"patch-package"}}',
         "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
         "pnpm-workspace.yaml": "onlyBuiltDependencies:\n  - fixture-greeting\n",
-        "prep.mjs": `import * as fs from "node:fs";\nimport * as path from "node:path";\nimport * as os from "node:os";\nif (fs.existsSync(path.join(os.homedir(), ".npmrc")) || fs.existsSync(fs.readFileSync(path.join(os.homedir(), "registry-dir"), "utf8").trim())) process.exit(5);\nfs.writeFileSync("flavor", process.env.APP_FLAVOR ?? "none");\n`,
+        "prep.mjs": `import * as fs from "node:fs";\nimport * as path from "node:path";\nimport * as os from "node:os";\nif (fs.existsSync(path.join(os.homedir(),"token-copy")) || fs.existsSync(path.join(os.homedir(), ".npmrc")) || fs.existsSync(fs.readFileSync("registry-dir", "utf8").trim())) process.exit(5);\nfs.writeFileSync("flavor", process.env.APP_FLAVOR ?? "none");\n`,
         "build.mjs": `${writeApk}if (fs.readFileSync("flavor", "utf8") !== "beta") fs.rmSync("android", { recursive: true });\n`,
       });
       dirs.push(repo.dir);
@@ -2688,6 +2694,18 @@ it.effect(
       const reserved = refusal(yield* build({ buildEnv: { NODE_OPTIONS: "--require x" } }));
       assert.include(reserved?.detail ?? "", "buildEnv sets NODE_OPTIONS");
 
+      for (const name of [".pnpmfile.cjs", ".pnpmfile.mjs", ".corepack.env", ".npmrc"]) {
+        NodeFS.writeFileSync(
+          NodePath.join(repo.dir, name),
+          name === ".npmrc" ? "git=./standin" : "throw new Error('hook executed')",
+        );
+        repo.git("add", name);
+        repo.git("commit", "-qm", "install hook");
+        const blocked = refusal(yield* build(registry, token));
+        assert.include(blocked?.detail ?? "", name);
+        assert.notInclude(blocked?.log ?? "", token);
+        repo.git("rm", "-q", name);
+      }
       // A repository .npmrc may lay out node_modules as it likes...
       NodeFS.writeFileSync(
         NodePath.join(repo.dir, ".npmrc"),
@@ -2740,6 +2758,26 @@ it.effect(
     }).pipe(Effect.scoped),
 );
 
+function liveStepChildren(prefix: string) {
+  const found: string[] = [];
+  for (const pid of NodeFS.readdirSync("/proc")) {
+    if (!/^\d+$/.test(pid)) continue;
+    try {
+      const argv = NodeFS.readFileSync("/proc/" + pid + "/cmdline", "utf8").split("\0");
+      for (const arg of argv) if (arg.startsWith(prefix)) found.push(arg);
+    } catch (error) {
+      // Unrelated processes can exit between listing /proc and reading their arguments.
+      if (
+        !["ENOENT", "ESRCH", "EACCES", "EPERM"].includes(
+          (error as NodeJS.ErrnoException).code ?? "",
+        )
+      )
+        throw error;
+    }
+  }
+  return found;
+}
+
 it.effect(
   "installs every folder with the registry token before any repository script, and ends each step's children",
   () =>
@@ -2747,18 +2785,55 @@ it.effect(
       if ((yield* HostProcess.Platform) === "win32") return;
       const tools = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-tools-"));
       const dirs: Array<string> = [tools];
-      const [calls, pids, tokens] = ["$HOME/calls", "$HOME/pids", "$HOME/tokens"];
+      const [calls, pids, tokens] = ["$root/calls", "$root/pids", "$root/tokens"];
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           vi.unstubAllEnvs();
           for (const dir of dirs) NodeFS.rmSync(dir, { recursive: true, force: true });
         }),
       );
+      const prefix = "candidate-child-" + NodeCrypto.randomUUID() + "-";
+      if (Isolation.isolationName === "bwrap") {
+        const control = NodeChildProcess.spawn(
+          process.execPath,
+          ["-e", "console.log('ready');setTimeout(()=>{},300000)", prefix + "control"],
+          { stdio: ["ignore", "pipe", "ignore"] },
+        );
+        const closed = new Promise<void>((resolve) => control.once("close", () => resolve()));
+        try {
+          yield* Effect.promise(
+            () =>
+              new Promise<void>((resolve, reject) => {
+                control.stdout.once("data", () => resolve());
+                control.once("error", reject);
+                control.once("exit", () =>
+                  reject(new Error("Control exited before it was visible")),
+                );
+              }),
+          );
+          assert.deepStrictEqual(liveStepChildren(prefix), [prefix + "control"]);
+        } finally {
+          control.kill("SIGKILL");
+          yield* Effect.promise(() => closed);
+        }
+      }
       // A stand-in pnpm. Every call fails if a child of an earlier step or an install's npmrc is
       // still there, then leaves a child of its own behind.
       NodeFS.writeFileSync(
         NodePath.join(tools, "pnpm"),
-        `#!/bin/sh\ncase "$PWD" in */apps/mobile) at=app ;; *) at=root ;; esac\ntouch "$HOME/pids" "$HOME/tokens"\necho "$1 $at" >> "${calls}"\nif [ -e /proc/self/ns/pid ]; then readlink /proc/self/ns/pid >> "$HOME/namespaces"; else for pid in $(cat "${pids}"); do kill -0 "$pid" 2>/dev/null && exit 11; done; fi\nfor file in $(cat "${tokens}"); do [ -e "$file" ] && exit 12; done\nif [ "$1" = install ]; then [ -f "$npm_config_userconfig" ] || exit 13; echo "$npm_config_userconfig" >> "${tokens}"; mkdir -p node_modules; fi\nsleep 300 >/dev/null 2>&1 &\necho $! >> "${pids}"\n`,
+        `#!/bin/sh\ncase "$PWD" in */apps/mobile) at=app; root=../.. ;; *) at=root; root=. ;; esac\ntouch "$root/pids" "$root/tokens"\necho "$1 $at" >> "${calls}"\nif [ -e /proc/self/ns/pid ]; then readlink /proc/self/ns/pid >> "$root/namespaces"; else for pid in $(cat "${pids}"); do kill -0 "$pid" 2>/dev/null && exit 11; done; fi\nfor file in $(cat "${tokens}"); do [ -e "$file" ] && exit 12; done\nif [ "$1" = install ]; then [ -f "$npm_config_userconfig" ] || exit 13; echo "$npm_config_userconfig" >> "${tokens}"; mkdir -p node_modules; fi\nif [ -e /proc/self/ns/pid ]; then
+  marker="${prefix}$1-$at"
+  mkfifo "$root/ready" || exit 14
+  node -e 'console.log("ready"); setTimeout(()=>{},300000)' "$marker" > "$root/ready" 2>/dev/null &
+  echo $! >> "${pids}"
+  read -r ready < "$root/ready" || exit 15
+  rm "$root/ready"
+  echo "$marker" >> "$root/markers"
+else
+  sleep 300 >/dev/null 2>&1 &
+  echo $! >> "${pids}"
+fi
+`,
         { mode: 0o755 },
       );
       vi.stubEnv(
@@ -2774,7 +2849,7 @@ it.effect(
         "apps/mobile/package.json": manifest,
         "apps/mobile/pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
         // The build too finds no child of a restore step and no npmrc.
-        "build.mjs": `${writeApk.replaceAll("android/app/build", "apps/mobile/android/app/build")}if(process.platform!=="linux")for (const pid of fs.readFileSync(process.env.HOME+"/pids", "utf8").split("\\n").filter(Boolean)) { try { process.kill(Number(pid), 0); process.exit(4); } catch {} }\nfor (const file of fs.readFileSync(process.env.HOME+"/tokens", "utf8").split("\\n").filter(Boolean)) if (fs.existsSync(file)) process.exit(5);\n`,
+        "build.mjs": `${writeApk.replaceAll("android/app/build", "apps/mobile/android/app/build")}if(process.platform!=="linux")for (const pid of fs.readFileSync("pids", "utf8").split("\\n").filter(Boolean)) { try { process.kill(Number(pid), 0); process.exit(4); } catch {} }\nfor (const file of fs.readFileSync("tokens", "utf8").split("\\n").filter(Boolean)) if (fs.existsSync(file)) process.exit(5);\n`,
       });
       dirs.push(repo.dir);
       const built = yield* buildMobileAtHead(
@@ -2799,7 +2874,7 @@ it.effect(
         { registryToken: ["fake", "registry", "value", NodePath.basename(tools)].join("-") },
       );
       assert.ok("freshBuild" in built, "detail" in built ? built.detail : "");
-      const home = NodePath.join(built.repoPath, "..", "home");
+      const home = built.repoPath;
       assert.deepStrictEqual(
         NodeFS.readFileSync(NodePath.join(home, "calls"), "utf8").trim().split("\n"),
         ["install root", "install app", "rebuild root", "run root", "rebuild app", "run app"],
@@ -2808,12 +2883,22 @@ it.effect(
         .split("\n")
         .filter(Boolean);
       assert.lengthOf(left, 6);
-      // Linux PIDs are local to each sandbox. The namespace is destroyed on exit.
+      // Namespace inode numbers can be reused after teardown. Look for the actual children on the host.
       if (Isolation.isolationName === "bwrap") {
         const namespaces = NodeFS.readFileSync(NodePath.join(home, "namespaces"), "utf8")
           .trim()
           .split("\n");
-        assert.strictEqual(new Set(namespaces).size, 6);
+        assert.lengthOf(namespaces, 6);
+        const markers = NodeFS.readFileSync(NodePath.join(home, "markers"), "utf8")
+          .trim()
+          .split("\n");
+        assert.deepStrictEqual(
+          markers,
+          ["install-root", "install-app", "rebuild-root", "run-root", "rebuild-app", "run-app"].map(
+            (step) => prefix + step,
+          ),
+        );
+        assert.deepStrictEqual(liveStepChildren(prefix), []);
         assert.notInclude(namespaces, NodeFS.readlinkSync("/proc/self/ns/pid"));
       } else
         for (const pid of left)
@@ -2883,6 +2968,11 @@ it.effect(
         built.freshBuild.artifactPath,
         /android\/app\/build\/outputs\/apk\/debug\/app-debug\.apk$/,
       );
+      assert.include(
+        built.freshBuild.recipe?.isolation ?? [],
+        "./gradlew: " + Isolation.isolationName + ", network on",
+      );
+      assert.include(built.log, "./gradlew: " + Isolation.isolationName + ", network on");
       const [prebuild, gradle] = built.freshBuild.recipe?.steps ?? [];
       assert.strictEqual(prebuild, ".: npx --no expo prebuild --platform android --no-install");
       const abi = (yield* HostProcess.Architecture) === "x64" ? "x86_64" : "arm64-v8a";
@@ -3046,11 +3136,19 @@ it("isolates candidate files, network and children while allowing an explicit re
   try {
     for (const dir of [checkout, home, fakeHome]) NodeFS.mkdirSync(dir);
     NodeFS.writeFileSync(canary, "disposable");
+    NodeFS.writeFileSync(NodePath.join(fakeHome, "package.json"), "{}");
     NodeFS.symlinkSync(fakeHome, NodePath.join(checkout, "link"));
+    await expect(
+      Isolation.ensureCandidateDirectory(checkout, NodePath.join(checkout, "link", "new")),
+    ).rejects.toThrow(/Unsafe/);
+    assert.isFalse(NodeFS.existsSync(NodePath.join(fakeHome, "new")));
+    assert.strictEqual(Isolation.isolationAvailable(), Isolation.isolationAvailable());
     await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
     const port = (listener.address() as NodeNet.AddressInfo).port;
     const script = `
       const fs=require("node:fs"),net=require("node:net");
+      if (fs.existsSync("link/package.json")) process.exit(12);
+      if (process.platform==="linux") fs.writeFileSync("/tmp/private-file","ok");
       fs.writeFileSync("local","ok");
       fs.writeFileSync(process.env.HOME+"/local","ok");
       for(const read of [${JSON.stringify(canary)},"link/canary"]) {
@@ -3095,6 +3193,65 @@ it("isolates candidate files, network and children while allowing an explicit re
       for (const pid of children) assert.throws(() => process.kill(pid, 0), /ESRCH/);
   } finally {
     listener.close();
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("runs PATH tools under an Electron host without exposing their credentials or writable libraries", async () => {
+  const root = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "tool-check-")),
+  );
+  const checkout = NodePath.join(root, "checkout");
+  const bin = NodePath.join(root, ".cargo", "bin");
+  const shared = NodePath.join(root, "shared");
+  const old = process.execPath;
+  try {
+    for (const path of [checkout, bin, shared]) NodeFS.mkdirSync(path, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(root, ".cargo", "credentials.toml"), "disposable");
+    NodeFS.writeFileSync(NodePath.join(shared, "lib"), "ok");
+    NodeFS.writeFileSync(
+      NodePath.join(bin, "fixture-tool"),
+      '#!/usr/bin/env node\nconst fs=require("node:fs"); if(fs.existsSync(__dirname+"/../credentials.toml"))process.exit(1); console.log(fs.readFileSync(process.argv[2],"utf8")); try {fs.writeFileSync(process.argv[2],"bad");process.exit(2)}catch{}',
+      { mode: 0o755 },
+    );
+    const input = {
+      cwd: checkout,
+      checkout,
+      env: { HOME: checkout, TMPDIR: checkout, PATH: bin + ":" + process.env.PATH },
+      binary: "fixture-tool",
+      args: [NodePath.join(shared, "lib")],
+    };
+    for (const path of ["/", NodeOS.homedir(), NodePath.dirname(NodeOS.homedir())]) {
+      assert.isNull(
+        Isolation.isolatedCommand({ ...input, env: { ...input.env, JAVA_HOME: path } }),
+      );
+    }
+    vi.stubEnv("ANDURIL_HOME", shared);
+    vi.stubEnv("ANDURIL_VERIFIER_READ_ONLY_PATHS", shared);
+    assert.isNull(Isolation.isolatedCommand(input));
+    vi.stubEnv("ANDURIL_HOME", undefined);
+    process.execPath = NodePath.join(root, "Electron");
+    for (const command of [
+      input,
+      { ...input, binary: "node", args: ["-e", "console.log('ok')"] },
+    ]) {
+      const result = await Isolation.runIsolated(command, 5000, 4096, new AbortController().signal);
+      assert.strictEqual(result.code, 0, result.output);
+      assert.include(result.output, "ok");
+    }
+    await expect(
+      Isolation.runIsolated(
+        { ...input, binary: "missing-fixture-tool" },
+        5000,
+        4096,
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(
+      /missing-fixture-tool could not start in isolation.*ANDURIL_VERIFIER_READ_ONLY_PATHS/,
+    );
+  } finally {
+    process.execPath = old;
+    vi.unstubAllEnvs();
     NodeFS.rmSync(root, { recursive: true, force: true });
   }
 });
