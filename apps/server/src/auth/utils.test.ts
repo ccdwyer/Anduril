@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   deriveAuthClientMetadata,
   isDirectRouteRequest,
+  isLocalSocketRequest,
   isTailscalePeerRequest,
   resolveSessionCookieName,
 } from "./utils.ts";
@@ -86,6 +87,9 @@ describe("isDirectRouteRequest", () => {
   ])("$route is direct: $direct", ({ peer, headers, direct, tailscalePeer = false }) => {
     const request = { headers, source: { remoteAddress: peer } } as never;
     expect(isDirectRouteRequest(request)).toBe(direct);
+    expect(isLocalSocketRequest(request)).toBe(
+      peer === "127.0.0.1" && Object.keys(headers).length === 0,
+    );
     // Only a peer the server sees on Tailscale itself vouches for a name the client dialed.
     expect(isTailscalePeerRequest(request)).toBe(tailscalePeer);
   });

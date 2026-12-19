@@ -12,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { clientSessionLabel } from "../../auth/EnvironmentAuth.ts";
 import { SessionStore, type VerifiedSession } from "../../auth/SessionStore.ts";
 import { MCP_APPROVAL_SUBJECT_PREFIX } from "../../persistence/AuthPairingLinks.ts";
 import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
@@ -56,7 +57,7 @@ export const listOwners = Effect.fn("OwnerRecovery.listOwners")(function* () {
     if (group) group.push(row);
     else groups.set(row.actor_id, [row]);
   }
-  return Array.from(groups.values(), (group) => {
+  const owners = Array.from(groups.values(), (group) => {
     const row = group[0]!;
     return {
       displayName: row.display_name.replace(/[\p{Cc}\p{Cf}]/gu, "").trim() || "Project owner",
@@ -79,6 +80,15 @@ export const listOwners = Effect.fn("OwnerRecovery.listOwners")(function* () {
       ),
     };
   }).filter((owner) => decodeScopes(owner.scopes)._tag === "Some");
+  const names = owners.map((owner) =>
+    owner.displayName.normalize("NFKC").toLowerCase().toUpperCase(),
+  );
+  const counts = new Map<string, number>();
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return owners.map((owner, index) => ({
+    ...owner,
+    shortId: counts.get(names[index]!) === 1 ? undefined : digest(owner.actorId).slice(0, 8),
+  }));
 });
 
 export const mintRecovery = Effect.fn("OwnerRecovery.mint")(function* (snapshot: string) {
@@ -170,7 +180,7 @@ export const recoverOwner = Effect.fn("OwnerRecovery.recover")(function* (
         yield* sessions.revoke(previous.sessionId);
       const resolved = yield* roles.pairedActorId({ ...session, subject: "one-time-token" });
       if (resolved !== actorId) return yield* refused;
-      const summary = `Owner access for ${owner.displayName} was recovered on the server's computer at ${DateTime.formatIso(now)}.`;
+      const summary = `Owner access for ${owner.displayName} was recovered with a recovery link created on the server's computer. Confirmed in ${clientSessionLabel(client)} at ${DateTime.formatIso(now)}.`;
       for (const project of owner.projects.length ? owner.projects : [null]) {
         yield* audit.append({
           actorId: SteeringAuthorId.make("system:project-roles"),

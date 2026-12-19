@@ -72,6 +72,15 @@ it.effect("recovers a sole owner after cookie loss exactly once without widening
     const { old, sessions, store, sql, credential } = yield* setup;
     const before = yield* sessions.verify(old.token);
     const principal = Option.getOrThrow(yield* store.resolveActor(before));
+    const permissions = Effect.gen(function* () {
+      return {
+        memberships:
+          yield* sql`SELECT * FROM factory_project_memberships ORDER BY project_id,actor_id,role`,
+        operators:
+          yield* sql`SELECT actor_id,global_operator FROM factory_project_principals ORDER BY actor_id`,
+      };
+    });
+    const original = yield* permissions;
     assert.equal(yield* Recovery.previewRecovery(credential), "Owner");
     assert.equal(yield* Recovery.previewRecovery(credential), "Owner");
     yield* sessions.verify(old.token);
@@ -84,6 +93,7 @@ it.effect("recovers a sole owner after cookie loss exactly once without widening
     assert.lengthOf(successes, 1);
     const after = yield* sessions.verify(successes[0]!.token);
     assert.deepEqual(after.scopes, before.scopes);
+    assert.deepEqual(yield* permissions, original);
     assert.deepEqual(Option.getOrThrow(yield* store.resolveActor(after)), principal);
     assert.isNull(store.resolvePrincipalSync(before));
     assert.equal(
@@ -91,7 +101,7 @@ it.effect("recovers a sole owner after cookie loss exactly once without widening
       "SessionTokenRevokedError",
     );
     assert.lengthOf(
-      yield* sql`SELECT 1 FROM factory_audit_log WHERE category='role' AND summary LIKE '%recovered%'`,
+      yield* sql`SELECT 1 FROM factory_audit_log WHERE category='role' AND summary LIKE '%with a recovery link created on the server''s computer%'`,
       1,
     );
     yield* Recovery.previewRecovery(credential).pipe(Effect.flip);
@@ -198,6 +208,11 @@ it.effect(
       const { sessions, credential, old, store } = yield* setup;
       const current = yield* sessions.issue({ subject: "one-time-token" });
       const unrelated = yield* sessions.issue({ subject: "one-time-token" });
+      yield* store.registerPrincipal({
+        actorId: SteeringAuthorId.make("member"),
+        subject: Store.sessionPrincipalSubject(unrelated.sessionId),
+        displayName: "Member",
+      });
       const context = yield* Effect.context<
         | Store.ProjectRoleStore
         | SessionStore.SessionStore
@@ -217,6 +232,7 @@ it.effect(
         action: string,
         secret = credential,
         headers: Record<string, string> = { origin: "http://localhost" },
+        browser = current,
       ) =>
         Effect.promise(() =>
           web.handler(
@@ -226,7 +242,7 @@ it.effect(
                 ...headers,
                 host: "localhost",
                 "content-type": "application/json",
-                cookie: `${sessions.cookieName}=${current.token}`,
+                cookie: `${sessions.cookieName}=${browser.token}`,
               },
               body: JSON.stringify({ action, credential: secret }),
             }),
@@ -256,6 +272,10 @@ it.effect(
         assert.deepEqual(yield* Effect.promise(() => preview.json()), { displayName: "Owner" });
         yield* sessions.verify(current.token);
         yield* sessions.verify(old.token);
+        const conflict = yield* post("confirm", credential, proxy, unrelated);
+        assert.equal(conflict.status, 409);
+        assert.isFalse(conflict.headers.has("set-cookie"));
+        assert.equal(yield* Recovery.previewRecovery(credential), "Owner");
         const confirmed = yield* post("confirm", credential, proxy);
         assert.isTrue(confirmed.headers.get("set-cookie")?.toLowerCase().includes("secure"));
         assert.equal(confirmed.status, 200);
@@ -278,10 +298,14 @@ it.effect("protects a different signed-in owner without spending the recovery li
     const other = SteeringAuthorId.make("other");
     yield* store.registerPrincipal({
       actorId: other,
-      displayName: "Owner",
+      displayName: "ＯＷＮＥＲ",
       subject: Store.sessionPrincipalSubject(helper.sessionId),
       globalOperator: true,
     });
+    const owners = yield* Recovery.listOwners();
+    assert.lengthOf(owners, 2);
+    assert.isTrue(owners.every((owner) => owner.shortId?.length === 8));
+    assert.notEqual(owners[0]?.shortId, owners[1]?.shortId);
     const previous = yield* sessions.verify(helper.token);
     const result = yield* Recovery.recoverOwner(credential, client, previous).pipe(Effect.flip);
     assert.equal(result, "different-principal");
@@ -291,6 +315,10 @@ it.effect("protects a different signed-in owner without spending the recovery li
     assert.equal(yield* Recovery.previewRecovery(credential), "Owner");
     assert.lengthOf(yield* sql`SELECT 1 FROM auth_sessions`, 2);
     yield* Recovery.recoverOwner(credential, client);
+    assert.deepEqual(
+      (yield* Recovery.listOwners()).map((o) => o.shortId),
+      owners.map((o) => o.shortId),
+    );
     yield* sessions.verify(helper.token);
   }).pipe(Effect.provide(services)),
 );
@@ -312,4 +340,26 @@ it.effect(
       const replacement = yield* Recovery.mintRecovery(owner.snapshot);
       yield* Recovery.recoverOwner(replacement, client);
     }).pipe(Effect.provide(services)),
+);
+
+it.effect("can recover again when the first confirmation response never arrived", () =>
+  Effect.gen(function* () {
+    const { credential, sessions, store, sql } = yield* setup;
+    const lost = yield* Recovery.recoverOwner(credential, {
+      ...client,
+      browser: "Firefox",
+      os: "Linux",
+    });
+    const [entry] = yield* sql<{
+      summary: string;
+    }>`SELECT summary FROM factory_audit_log ORDER BY seq DESC LIMIT 1`;
+    assert.include(entry?.summary ?? "", "Firefox on Linux");
+    yield* Recovery.previewRecovery(credential).pipe(Effect.flip);
+    const [owner] = yield* Recovery.listOwners();
+    assert.isDefined(owner);
+    const next = yield* Recovery.mintRecovery(owner.snapshot);
+    const session = yield* Recovery.recoverOwner(next, client);
+    assert.equal(yield* store.pairedActorId(yield* sessions.verify(session.token)), actorId);
+    yield* sessions.verify(lost.token).pipe(Effect.flip);
+  }).pipe(Effect.provide(services)),
 );
