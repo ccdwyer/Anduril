@@ -44,10 +44,9 @@ export function ProjectCheckResults({
       setError(!AsyncResult.isSuccess(response) || !response.value);
     } catch {
       setError(true);
-    } finally {
-      setBusy(false);
-      refresh();
     }
+    setBusy(false);
+    refresh();
   }
   return (
     <section className="min-w-0 space-y-2 rounded-lg border p-3 text-sm">

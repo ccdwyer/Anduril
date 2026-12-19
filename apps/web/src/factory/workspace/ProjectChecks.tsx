@@ -60,10 +60,9 @@ export function ProjectChecks({
       setError(!AsyncResult.isSuccess(saved));
     } catch {
       setError(true);
-    } finally {
-      setBusy(false);
-      reload();
     }
+    setBusy(false);
+    reload();
   }
   return (
     <section className="space-y-2 border-t pt-3 text-sm">

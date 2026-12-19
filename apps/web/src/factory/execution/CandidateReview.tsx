@@ -663,10 +663,9 @@ export function CandidateReview({
         message: gt`Refresh the project to check whether the build was added.`,
         held: false,
       });
-    } finally {
-      refresh();
-      setBusy(false);
     }
+    refresh();
+    setBusy(false);
   };
   const deliver = async (action: "check" | "confirm") => {
     const checking = action === "check";
