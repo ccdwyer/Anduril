@@ -31,6 +31,7 @@ export type OrgOperatorTab = "policies" | "credentials" | "budgets";
 export interface OrgOperatorPanelsProps {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
+  readonly projectName?: string | undefined;
   readonly requestId?: FactoryRequestId;
   readonly actorRoles?: ReadonlyArray<FactoryProjectRole>;
   readonly defaultOpen?: boolean;
@@ -143,14 +144,15 @@ export function OrgOperatorPanels(props: OrgOperatorPanelsProps) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-foreground">{gt`Org Governance & Budgets`}</span>
-          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
-            {projectId}
+          <span className="rounded bg-muted px-1.5 py-0.5 wrap-anywhere text-3xs text-muted-foreground">
+            {props.projectName ?? projectId}
           </span>
         </div>
 
         <button
           type="button"
           data-testid="factory-org-toggle-panels"
+          aria-expanded={open}
           onClick={() => setOpen((prev) => !prev)}
           className="rounded border border-info/40 bg-info/10 px-2 py-0.5 text-2xs font-medium text-info hover:bg-info/20"
         >
@@ -221,6 +223,7 @@ export function OrgOperatorPanels(props: OrgOperatorPanelsProps) {
           )}
           {activeTab === "policies" && (
             <RolePolicyPanel
+              projectName={props.projectName}
               unavailable={!!policiesQuery.error}
               readOnlyConnection={!canOperate}
               environmentId={environmentId}

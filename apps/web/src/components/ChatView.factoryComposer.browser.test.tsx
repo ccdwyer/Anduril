@@ -175,7 +175,7 @@ it("swaps the stock composer for the factory composer only while the request is 
 
   // Viewing the root with a child running: no default, the PM picks (only a viewed child is one).
   const pickRoot = async () => {
-    const root = factory.getByRole("radio", { name: "Main agent Codex · step:root" });
+    const root = factory.getByRole("radio", { name: "Main agent Codex" });
     await expect.element(root).toBeInTheDocument();
     (root.element() as HTMLElement).focus();
     await userEvent.keyboard(" ");

@@ -45,6 +45,7 @@ const FROZEN_ROLES: ReadonlyArray<FactoryProjectRole> = [
 export interface RolePolicyPanelProps {
   readonly environmentId?: EnvironmentId;
   readonly projectId: ProjectId;
+  readonly projectName?: string | undefined;
   readonly defaults: ReadonlyArray<OrgRolePolicyRule>;
   readonly overrides: ReadonlyArray<OrgProjectPolicyOverride>;
   readonly canManagePolicies?: boolean;
@@ -195,16 +196,15 @@ function ProjectPolicies(props: RolePolicyPanelProps) {
         ALL_PROJECT_ACTIONS.some((a) => receipt.allowedActions.includes(a) !== selected.includes(a))
       ) {
         setStatus("failed");
-        return;
+      } else {
+        setReceipt({ source: overrides, receipt });
+        setDraft(undefined);
+        setStatus("saved");
       }
-      setReceipt({ source: overrides, receipt });
-      setDraft(undefined);
-      setStatus("saved");
     } catch {
       setStatus("failed");
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
   };
 
   const panel = (
@@ -219,7 +219,7 @@ function ProjectPolicies(props: RolePolicyPanelProps) {
           data-testid="org-policy-project-badge"
           className="break-all rounded bg-muted px-2 py-1"
         >
-          {projectId}
+          {props.projectName ?? projectId}
         </code>
       </header>
       {!ready ? (

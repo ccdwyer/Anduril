@@ -16,6 +16,7 @@ import { useId, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Radio, RadioGroup } from "../../components/ui/radio-group";
+import { Tooltip, TooltipTrigger, TooltipPopup } from "../../components/ui/tooltip";
 import { Textarea } from "../../components/ui/textarea";
 import {
   currentStopHold,
@@ -79,6 +80,12 @@ export interface FactorySteeringComposerViewProps {
   /** Send again naming the Stop holding the step, so it runs again (Fable 02:44 UTC). */
   readonly onResendRelease: (commandId: CommandId) => void;
   readonly onChooseTarget: (commandId: CommandId) => void;
+}
+
+function targetName(target: FactoryComposerTarget, targets: readonly FactoryComposerTarget[]) {
+  const same = targets.filter((other) => other.label === target.label);
+  const index = same.findIndex((other) => other.stepId === target.stepId);
+  return same.length > 1 && index >= 0 ? `${target.label} ${index + 1}` : target.label;
 }
 
 /**
@@ -145,8 +152,8 @@ export function FactorySteeringComposerView(props: FactorySteeringComposerViewPr
         <p className="mt-1 text-xs font-medium text-warning" data-testid="factory-send-releases">
           {/* Fable 04:19 UTC: "stopped" only once no run of the step is live (S12). */}
           {readyHold.runLive
-            ? gt`A Stop was sent to ${{ label: ready.label }}.`
-            : gt`${{ label: ready.label }} is stopped.`}{" "}
+            ? gt`A Stop was sent to ${{ label: targetName(ready, props.targets) }}.`
+            : gt`${{ label: targetName(ready, props.targets) }} is stopped.`}{" "}
           {canStop
             ? releaseNotice(props.controlMode, gt)
             : readyHold.runLive
@@ -155,7 +162,9 @@ export function FactorySteeringComposerView(props: FactorySteeringComposerViewPr
         </p>
       )}
       <label htmlFor={inputId} className="sr-only">
-        {ready === null ? gt`Correction` : gt`Correction for ${{ label: ready.label }}`}
+        {ready === null
+          ? gt`Correction`
+          : gt`Correction for ${{ label: targetName(ready, props.targets) }}`}
       </label>
       <Textarea
         id={inputId}
@@ -190,8 +199,8 @@ export function FactorySteeringComposerView(props: FactorySteeringComposerViewPr
           {ready === null
             ? gt`Steer`
             : readyHold === null || !canStop
-              ? gt`Steer ${{ label: ready.label }}`
-              : gt`Steer ${{ label: ready.label }} and let it run again`}
+              ? gt`Steer ${{ label: targetName(ready, props.targets) }}`
+              : gt`Steer ${{ label: targetName(ready, props.targets) }} and let it run again`}
         </Button>
         {options.queue ? (
           <Button
@@ -212,7 +221,7 @@ export function FactorySteeringComposerView(props: FactorySteeringComposerViewPr
             className="ms-auto"
             onClick={() => props.onStop(ready.stepId)}
           >
-            {gt`Stop ${{ label: ready.label }}`}
+            {gt`Stop ${{ label: targetName(ready, props.targets) }}`}
           </Button>
         )}
       </div>
@@ -262,10 +271,6 @@ function Limitation({
 function TargetRow(props: FactorySteeringComposerViewProps) {
   const gt = useGT();
   const { state } = props;
-  const stopLabel = (target: FactoryComposerTarget) =>
-    props.targets.some((other) => other.stepId !== target.stepId && other.label === target.label)
-      ? gt`Stop ${{ label: target.label }} (${{ step: target.stepId }})`
-      : gt`Stop ${{ label: target.label }}`;
   if (state.kind === "idle") {
     return (
       <p className="text-xs text-muted-foreground">
@@ -278,11 +283,14 @@ function TargetRow(props: FactorySteeringComposerViewProps) {
       <div className="flex flex-wrap items-center gap-2 text-xs wrap-anywhere">
         <span className="text-muted-foreground">{gt`Recipient:`}</span>
         <span className="font-medium" data-testid="factory-steer-target">
-          {state.target.label}
+          {targetName(state.target, props.targets)}
         </span>
-        <span className="text-muted-foreground">
-          {harnessDisplayName(state.target.harness)} · <bdi>{state.target.stepId}</bdi>
-        </span>
+        <Tooltip>
+          <TooltipTrigger render={<span className="text-muted-foreground" />}>
+            {harnessDisplayName(state.target.harness)}
+          </TooltipTrigger>
+          <TooltipPopup>{state.target.stepId}</TooltipPopup>
+        </Tooltip>
         {props.targets.length > 1 ? (
           <Button size="xs" variant="ghost" onClick={props.onChangeTarget}>
             {gt`Change`}
@@ -325,9 +333,14 @@ function TargetRow(props: FactorySteeringComposerViewProps) {
             <label className="relative flex flex-1 cursor-pointer items-center gap-2">
               <Radio value={option.stepId} />
               <span className="min-w-0 wrap-anywhere">
-                <bdi>{option.label}</bdi>{" "}
+                <Tooltip>
+                  <TooltipTrigger render={<bdi />}>
+                    {targetName(option, props.targets)}
+                  </TooltipTrigger>
+                  <TooltipPopup>{option.stepId}</TooltipPopup>
+                </Tooltip>{" "}
                 <span className="block text-muted-foreground">
-                  {harnessDisplayName(option.harness)} · <bdi>{option.stepId}</bdi>
+                  {harnessDisplayName(option.harness)}
                   {option.unavailable !== null ||
                   (!option.capabilities.sameTurn && !option.capabilities.nextTurn)
                     ? gt` · Unavailable`
@@ -339,7 +352,7 @@ function TargetRow(props: FactorySteeringComposerViewProps) {
             </label>
             {(props.canStop ?? props.canSend) ? (
               <Button size="xs" variant="ghost" onClick={() => props.onStop(option.stepId)}>
-                {stopLabel(option)}
+                {gt`Stop ${{ label: targetName(option, props.targets) }}`}
               </Button>
             ) : null}
           </div>
