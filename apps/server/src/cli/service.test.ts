@@ -143,6 +143,7 @@ it.layer(layerTest)("service commands", (it) => {
         ),
       );
       expect(yield* fs.readFileString(`${baseDir}/service.env`)).toBe(input.expected);
+      expect(lines.join("\n")).toContain(`anduril@${packageJson.version}`);
       expect(lines.map(String).filter((line) => line.includes("other devices"))).toEqual(
         input.installed ? [] : [`Run \`${up.command}\` to choose how your other devices reach it.`],
       );

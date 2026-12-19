@@ -207,7 +207,11 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
           ),
         ),
       ).pipe(Effect.flip);
-      assert.include(unrunnable.message, "has % or non-ASCII characters");
+      assert.include(unrunnable.message, "anduril.cmd");
+      assert.include(
+        unrunnable.message,
+        `In PowerShell, run & "${path.join(runtimeDir, "versions/100%/anduril")}" directly.`,
+      );
     }),
   );
 

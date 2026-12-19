@@ -20,7 +20,7 @@ const PINNED_RUNTIME_ENTRY = new RegExp(`^(.*)/runtime/versions/[^/]+/${APP_CLI_
 
 export type CliRunner = "npx" | "pnpm dlx" | "bunx";
 
-/** Detection is best-effort; callers must fail closed to a plain `t3` command. */
+/** Recognize legacy runner installs without recommending a package download. */
 export function detectCliRunner(entryPath: string): CliRunner | null {
   const path = entryPath.replaceAll("\\", "/");
   if (path.includes("/_npx/")) {
@@ -128,29 +128,6 @@ export const resolveServerInstallation = Effect.gen(function* () {
   return { kind: "npm-global", prefix } satisfies ServerInstallation;
 }).pipe(Effect.orElseSucceed(() => null));
 
-/** The original package spec is unavailable at startup; infer its channel from the version. */
-function suggestedPackageSpec(version: string): string {
-  const channel = /^[^-+]+-(nightly|preview)\./.exec(version)?.[1];
-  return channel === undefined ? "t3" : `t3@${channel}`;
-}
-
-function formatCliCommand(input: {
-  readonly subcommand: string;
-  readonly entryPath: string;
-  readonly version: string;
-}): string {
-  const runner = detectCliRunner(input.entryPath);
-  if (runner === null) {
-    return `${APP_CLI_NAME} ${input.subcommand}`;
-  }
-  return `${runner} ${suggestedPackageSpec(input.version)} ${input.subcommand}`;
-}
-
-export const resolveCliCommand = (subcommand: string) =>
-  Effect.map(resolveEntryPath, (entryPath) =>
-    formatCliCommand({ subcommand, entryPath, version: packageJson.version }),
-  );
-
 const shellWord = (value: string) =>
   /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'"'"'`)}'`;
 
@@ -169,66 +146,56 @@ const resolveInstallLauncher = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const shim = (yield* HostProcess.Environment).T3CODE_CLI_PATH?.trim();
   if (shim && (yield* fs.exists(shim).pipe(Effect.orElseSucceed(() => false)))) {
-    return Option.some(shim);
+    return Option.some((yield* Path.Path).resolve(shim));
   }
   return (yield* HostProcess.IsExecutable)
     ? Option.some(yield* HostProcess.ExecutablePath)
     : Option.none<string>();
 });
 
-/**
- * Uses this install's `t3` on PATH, the originating runner, or its absolute launcher path.
- * Arguments are quoted for POSIX shells or PowerShell on Windows.
- */
+/** Use the running entry point, even when a package runner started it or sudo resets PATH. */
 export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand")(function* (
   subcommand: string,
   args: ReadonlyArray<string> = [],
-  systemPathOnly = false,
+  absolute = false,
 ) {
   const platform = yield* HostProcess.Platform;
-  const withArgs = (prefix: string) =>
-    // An empty subcommand names the root `t3` command.
-    [prefix.trimEnd(), ...args.map((arg) => hostShellWord(platform, arg))].join(" ");
-  const command = yield* resolveCliCommand(subcommand);
-  if (command !== `${APP_CLI_NAME} ${subcommand}`)
-    return { command: withArgs(command), launcher: false };
+  const path = yield* Path.Path;
+  const quote = (value: string) => hostShellWord(platform, value);
+  const format = (prefix: string) => ({
+    command: [prefix, subcommand, ...args.map(quote)].filter(Boolean).join(" "),
+  });
+  const call = (file: string) => (platform === "win32" ? "& " : "") + quote(file);
+  const launcher = yield* resolveInstallLauncher;
+  if (Option.isNone(launcher)) {
+    const entry = (yield* HostProcess.Arguments)[1];
+    const normalized = entry?.replaceAll("\\", "/");
+    if (
+      entry &&
+      normalized &&
+      !normalized.includes(".asar/") &&
+      /(?:^|\/)(src\/bin\.ts|dist\/bin\.mjs)$/.test(normalized)
+    ) {
+      return format(call(yield* HostProcess.ExecutablePath) + " " + quote(path.resolve(entry)));
+    }
+  }
   const onPath = yield* resolveCommandPath(APP_CLI_NAME);
   if (onPath !== null) {
-    const shim = (yield* HostProcess.Environment).T3CODE_CLI_PATH?.trim();
     const fs = yield* FileSystem.FileSystem;
     const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => null));
-    // Windows `t3.cmd` shims are text files that never realpath to the executable they run.
-    const own = shim
-      ? yield* real(shim)
-      : platform !== "win32" && (yield* HostProcess.IsExecutable)
-        ? yield* resolveEntryPath.pipe(
-            Effect.flatMap((entry) =>
-              real(entry).pipe(Effect.map((resolved) => resolved ?? entry)),
-            ),
-          )
-        : null;
-    if (own === null || own === (yield* real(onPath))) {
-      const path = yield* Path.Path;
+    const own = Option.isSome(launcher) ? yield* real(launcher.value) : null;
+    const target =
+      platform !== "win32" && own !== null ? yield* readPosixLauncherTarget(onPath) : undefined;
+    if (Option.isNone(launcher) || (own !== null && own === (yield* real(target ?? onPath)))) {
       const searchPath = (yield* HostProcess.Environment).PATH ?? "";
-      // With an empty or relative PATH entry, plain `t3` depends on the directory it runs from.
       const cwdDependent =
         platform !== "win32" &&
         searchPath.length > 0 &&
         searchPath.split(":").some((entry) => !path.isAbsolute(entry));
-      const outsideSystemPath =
-        systemPathOnly && !ROOT_PATH_DIRECTORIES.includes(path.dirname(onPath));
-      if (!cwdDependent && !outsideSystemPath)
-        return { command: withArgs(command), launcher: false };
-      const quoted = hostShellWord(platform, path.resolve(onPath));
-      return { command: withArgs(`${quoted} ${subcommand}`), launcher: false };
+      return absolute || cwdDependent ? format(call(path.resolve(onPath))) : format(APP_CLI_NAME);
     }
   }
-  const launcher = yield* resolveInstallLauncher;
-  if (Option.isNone(launcher)) return { command: withArgs(command), launcher: false };
-  // PowerShell runs a quoted path only through the call operator.
-  const quoted = hostShellWord(platform, launcher.value);
-  const call = platform === "win32" ? `& ${quoted}` : quoted;
-  return { command: withArgs(`${call} ${subcommand}`), launcher: true };
+  return Option.isSome(launcher) ? format(call(launcher.value)) : format(APP_CLI_NAME);
 });
 
 /** A hint's command, run against the caller's `--base-dir` when one was given. */
@@ -242,29 +209,10 @@ export const resolveHostCliHint = (
     ...args,
   ]).pipe(Effect.map(({ command }) => command));
 
-/**
- * `sudo` resets PATH on most distributions, which drops a user-installed Node
- * (nvm, fnm, a tarball) and with it `npx` or a global `t3`, so the command
- * carries PATH through unless Node is on root's PATH too. An absolute launcher
- * needs neither.
- */
 export const resolveRootCliCommand = Effect.fn("invocation.resolveRootCliCommand")(function* (
   subcommand: string,
   args: ReadonlyArray<string> = [],
 ) {
-  const executablePath = yield* HostProcess.ExecutablePath;
-  const systemNode = ROOT_PATH_DIRECTORIES.some((directory) =>
-    executablePath.startsWith(`${directory}/`),
-  );
-  const { command, launcher } = yield* resolveHostCliCommand(subcommand, args, systemNode);
-  return launcher || systemNode ? `sudo ${command}` : `sudo env "PATH=$PATH" ${command}`;
+  const { command } = yield* resolveHostCliCommand(subcommand, args, true);
+  return `sudo ${command}`;
 });
-
-const ROOT_PATH_DIRECTORIES = [
-  "/usr/local/sbin",
-  "/usr/local/bin",
-  "/usr/sbin",
-  "/usr/bin",
-  "/sbin",
-  "/bin",
-];
