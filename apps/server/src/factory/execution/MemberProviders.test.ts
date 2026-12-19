@@ -1072,7 +1072,7 @@ describe("member provider routing", () => {
         "failed queued",
       ].includes(state);
       const estimate = state === "started" || state === "failed unknown";
-      assert.strictEqual(settled.costUsd, unclaimed ? 0 : estimate ? 0.05 : 0.000125);
+      assert.strictEqual(settled.costUsd, unclaimed ? 0 : estimate ? 0.13 : 0.000125);
       if (unclaimed) {
         assert.strictEqual(settled.durationMs, 0);
         assert.include(settled.usage, { cancelledBeforePickup: true });

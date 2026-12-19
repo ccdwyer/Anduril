@@ -1349,14 +1349,14 @@ describe("ProviderMeteredDispatcher", () => {
           actorId: "owner",
           reason: "Thread was archived.",
           outcome: "settled_estimate",
-          costUsd: 0.25,
+          costUsd: 0.27,
         });
-        assert.deepStrictEqual(yield* spent(), [1, 0.25]);
+        assert.deepStrictEqual(yield* spent(), [1, 0.27]);
         const row = Option.getOrThrow(yield* ledger.getDispatchById(dispatchId));
         assert.deepInclude(row, {
           status: "failed",
           pricingSource: "tariff_estimate",
-          costUsd: 0.25,
+          costUsd: 0.27,
           debitPending: false,
         });
         assert.include(row.errorMessage, "Settled by project owner owner at the tariff estimate");
@@ -1369,10 +1369,10 @@ describe("ProviderMeteredDispatcher", () => {
         assert.strictEqual(retried.reason, "provider_failed");
         assert.strictEqual(
           retried.message,
-          'A project owner settled this turn at its estimated cost of $0.25 because its result could not be confirmed ("Thread was archived."). It is charged once. Start again when you are ready.',
+          'A project owner settled this turn at its estimated cost of $0.27 because its result could not be confirmed ("Thread was archived."). It is charged once. Start again when you are ready.',
         );
         assert.strictEqual(launches, 1);
-        assert.deepStrictEqual(yield* spent(), [1, 0.25]);
+        assert.deepStrictEqual(yield* spent(), [1, 0.27]);
 
         // A turn this server is still running is refused.
         const active = yield* Effect.forkChild(
@@ -1391,7 +1391,7 @@ describe("ProviderMeteredDispatcher", () => {
         assert.include(blocked.message, `Budget reserved by ${activeRow!.dispatch_id}.`);
         readback = "gone";
         yield* settle(activeRow!.dispatch_id);
-        assert.deepStrictEqual(yield* spent(), [2, 0.5]);
+        assert.deepStrictEqual(yield* spent(), [2, 0.54]);
 
         // A reservation the provider has no message for is released for free.
         lookup = "none";
@@ -1406,13 +1406,13 @@ describe("ProviderMeteredDispatcher", () => {
           .dispatchId!;
         assert.strictEqual(yield* refusal(lostId), "readback_available");
         lookup = "gone";
-        assert.deepInclude(yield* settle(lostId), { outcome: "settled_estimate", costUsd: 0.25 });
+        assert.deepInclude(yield* settle(lostId), { outcome: "settled_estimate", costUsd: 0.27 });
         const message = `factory:${dispatchHash({ dispatchId: lostId, correlationId: "corr", stepId: "reserved-lost" })}`;
         assert.strictEqual(
           (yield* reservedDispatch(sql, projectId, message, "thread"))?.dispatchId,
           lostId,
         );
-        assert.deepStrictEqual(yield* spent(), [3, 0.75]);
+        assert.deepStrictEqual(yield* spent(), [3, 0.81]);
         assert.strictEqual(launches, 4);
 
         // A release covers the one reservation it removed. The same step started again under the
@@ -1423,13 +1423,13 @@ describe("ProviderMeteredDispatcher", () => {
         assert.strictEqual(again.reason, "outcome_unknown");
         readback = "gone";
         const recharged = yield* settle(unsent);
-        assert.deepInclude(recharged, { outcome: "settled_estimate", costUsd: 0.25 });
+        assert.deepInclude(recharged, { outcome: "settled_estimate", costUsd: 0.27 });
         assert.deepInclude(Option.getOrThrow(yield* ledger.getDispatchById(unsent)), {
           status: "failed",
-          costUsd: 0.25,
+          costUsd: 0.27,
         });
         assert.deepStrictEqual(yield* settle(unsent), recharged);
-        assert.deepStrictEqual(yield* spent(), [4, 1]);
+        assert.deepStrictEqual(yield* spent(), [4, 1.08]);
         assert.strictEqual(launches, 5);
 
         // A slow settle of an earlier reservation neither removes nor charges a newer one.
@@ -1447,7 +1447,7 @@ describe("ProviderMeteredDispatcher", () => {
               actorId: "owner",
               reason: "An earlier look.",
               outcome,
-              costUsd: 0.25,
+              costUsd: 0.27,
               budget,
             }),
           );
@@ -1457,7 +1457,7 @@ describe("ProviderMeteredDispatcher", () => {
           status: "reserved",
           settledAtMs: null,
         });
-        assert.deepStrictEqual(yield* spent(), [4, 1]);
+        assert.deepStrictEqual(yield* spent(), [4, 1.08]);
       }).pipe(
         Effect.provide(
           ProviderMeteredDispatcher.layer.pipe(
@@ -2204,7 +2204,7 @@ describe("ProviderMeteredDispatcher", () => {
           assert.isEmpty(recorded);
         }
         const result = yield* run();
-        const expected = cached ? 0.38 : 0.25;
+        const expected = cached ? 0.38 : 0.27;
         assert.strictEqual(launches, 1);
         assert.strictEqual(result.costUsd, expected);
         assert.deepStrictEqual(
@@ -3002,7 +3002,7 @@ describe("ProviderMeteredDispatcher", () => {
         assert.strictEqual(budgetState.recorded.length, 2);
 
         assert.strictEqual(repaired.pricingSource, "tariff_estimate");
-        assert.strictEqual(repaired.costUsd, 0.07);
+        assert.strictEqual(repaired.costUsd, 0.15);
 
         // After the launch check, a timeout before acceptance leaves the reservation open.
         const timeoutFiber = yield* Effect.forkDetach(
@@ -3140,7 +3140,22 @@ describe("ProviderMeteredDispatcher", () => {
       }),
   );
 
-  it("uses published standard input, cached input and output prices per million tokens", () => {
+  it("uses the owner's rates for a missing turn and rounds up to a cent", () => {
+    const { tariff } = ProviderMeteredDispatcher.modelPricing("codex", "gpt-6-astra", [
+      {
+        provider: "codex",
+        model: "gpt-6-astra",
+        input: 11,
+        cached: 1,
+        output: 50,
+        override_builtin: 1,
+        updated_at_ms: 1,
+      },
+    ]);
+    assert.strictEqual(tariff?.fallbackTurnEstimateUsd, 0.68);
+  });
+
+  it("prices every built-in family and covers 11,000 input and output tokens without usage", () => {
     for (const [provider, model, input, cached, output] of [
       ["codex", "gpt-6.3-astra", 8, 0.4, 40],
       ["codex", "gpt-6.2-astra", 8, 0.4, 40],
@@ -3150,7 +3165,23 @@ describe("ProviderMeteredDispatcher", () => {
       ["claude", "claude-fable-5-2", 8, 0.2, 40],
       ["claude", "claude-fable-5-1", 10, 0.25, 50],
       ["claude", "claude-opus-5-5", 4, 0.2, 20],
+      ["claude", "claude-opus-4-5", 5, 0.5, 25],
       ["claude", "claude-opus-4-6", 5, 0.5, 25],
+      ["claude", "claude-opus-4-7", 5, 0.5, 25],
+      ["claude", "claude-opus-4-8", 5, 0.5, 25],
+      ["claude", "claude-opus-5", 5, 0.5, 25],
+      ["claude", "claude-opus-4", 15, 1.5, 75],
+      ["claude", "claude-opus-3", 15, 1.5, 75],
+      ["claude", "claude-sonnet-4-6", 3, 0.3, 15],
+      ["claude", "claude-haiku-3-5", 0.8, 0.08, 4],
+      ["codex", "gpt-5.1", 1.5, 0.25, 10],
+      ["codex", "gpt-5", 1.25, 0.125, 10],
+      ["grok", "grok-4", 3, 0.75, 15],
+      ["grok", "grok-code", 0.5, 0.125, 2],
+      ["grok", "grok-3", 3, 0.75, 15],
+      ["gemini", "gemini-4-pro", 2.5, 0.625, 15],
+      ["gemini", "gemini-3-pro", 2, 0.5, 12],
+      ["gemini", "gemini-3-flash", 1.5, 0.375, 10],
       ["claude", "claude-sonnet-5-5", 2, 0.1, 10],
       ["claude", "claude-sonnet-5", 2, 0.2, 10],
       ["claude", "claude-haiku-4-5", 1, 0.1, 5],
@@ -3160,6 +3191,11 @@ describe("ProviderMeteredDispatcher", () => {
       ["gemini", "gemini-2.5-flash", 0.3, 0.03, 2.5],
     ] as const) {
       const tariff = ProviderMeteredDispatcher.lookupModelTariff(provider, model);
+      assert.strictEqual(
+        tariff?.fallbackTurnEstimateUsd,
+        Math.ceil(((input + output) * 11) / 10) / 100,
+        model,
+      );
       assert.deepStrictEqual(
         [tariff?.inputUsdPer1M, tariff?.cachedInputUsdPer1M, tariff?.outputUsdPer1M],
         [input, cached, output],

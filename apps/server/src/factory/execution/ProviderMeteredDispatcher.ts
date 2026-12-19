@@ -89,7 +89,7 @@ import {
 const SUPPORTED_EXECUTION_PROVIDERS = ["claude", "codex", "grok", "gemini"] as const;
 export type SupportedExecutionProvider = (typeof SUPPORTED_EXECUTION_PROVIDERS)[number];
 
-const TARIFF_TABLE_VERSION = "2026-12-19-v1";
+const TARIFF_TABLE_VERSION = "2026-12-19-v2";
 
 const rate = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const ProviderModelTariffSchema = Schema.Struct({
@@ -109,12 +109,17 @@ const isSavedTariff = Schema.is(
   }),
 );
 
+// For a turn without usage, charge 11,000 uncached input and 11,000 output
+// tokens, rounded up to cents. This also covers the previous 1/96 owner rate.
+const fallbackTurnEstimateUsd = (input: number, output: number) =>
+  Math.ceil(((input + output) * 11_000) / 10_000) / 100;
+
 /**
  * Pinned fallback tariff table for all 4 execution providers (`claude`, `codex`, `grok`, `gemini`).
  * Covers current model generations across each family while keeping unknown arbitrary models fail-closed.
  * Used whenever the provider transport does not emit authoritative `providerReportedCostUsd`.
  */
-const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
+const pinnedPrices: ReadonlyArray<Omit<ProviderModelTariff, "fallbackTurnEstimateUsd">> = [
   // Anthropic Claude
   ...[
     "claude-opus-4-5",
@@ -128,7 +133,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 5,
     outputUsdPer1M: 25,
     cachedInputUsdPer1M: 0.5,
-    fallbackTurnEstimateUsd: 0.25,
   })),
   {
     providerFamily: "claude",
@@ -136,7 +140,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 1,
     outputUsdPer1M: 5,
     cachedInputUsdPer1M: 0.1,
-    fallbackTurnEstimateUsd: 0.02,
   },
   {
     providerFamily: "claude",
@@ -144,7 +147,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 2,
     outputUsdPer1M: 10,
     cachedInputUsdPer1M: 0.2,
-    fallbackTurnEstimateUsd: 0.08,
   },
   {
     providerFamily: "claude",
@@ -152,7 +154,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 2,
     outputUsdPer1M: 10,
     cachedInputUsdPer1M: 0.1,
-    fallbackTurnEstimateUsd: 0.08,
   },
   {
     providerFamily: "claude",
@@ -160,7 +161,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 8,
     outputUsdPer1M: 40,
     cachedInputUsdPer1M: 0.2,
-    fallbackTurnEstimateUsd: 0.25,
   },
   {
     providerFamily: "claude",
@@ -168,7 +168,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 10,
     outputUsdPer1M: 50,
     cachedInputUsdPer1M: 0.25,
-    fallbackTurnEstimateUsd: 0.25,
   },
   {
     providerFamily: "claude",
@@ -176,7 +175,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 4,
     outputUsdPer1M: 20,
     cachedInputUsdPer1M: 0.2,
-    fallbackTurnEstimateUsd: 0.25,
   },
   {
     providerFamily: "claude",
@@ -184,7 +182,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 15.0,
     outputUsdPer1M: 75.0,
     cachedInputUsdPer1M: 1.5,
-    fallbackTurnEstimateUsd: 0.25,
   },
   {
     providerFamily: "claude",
@@ -192,7 +189,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 15.0,
     outputUsdPer1M: 75.0,
     cachedInputUsdPer1M: 1.5,
-    fallbackTurnEstimateUsd: 0.25,
   },
   {
     providerFamily: "claude",
@@ -200,7 +196,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 3.0,
     outputUsdPer1M: 15.0,
     cachedInputUsdPer1M: 0.3,
-    fallbackTurnEstimateUsd: 0.08,
   },
   {
     providerFamily: "claude",
@@ -208,7 +203,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 0.8,
     outputUsdPer1M: 4.0,
     cachedInputUsdPer1M: 0.08,
-    fallbackTurnEstimateUsd: 0.02,
   },
   // OpenAI Codex (ChatGPT)
   {
@@ -217,7 +211,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 8,
     outputUsdPer1M: 40,
     cachedInputUsdPer1M: 0.4,
-    fallbackTurnEstimateUsd: 0.12,
   },
   {
     providerFamily: "codex",
@@ -225,7 +218,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 8,
     outputUsdPer1M: 40,
     cachedInputUsdPer1M: 0.4,
-    fallbackTurnEstimateUsd: 0.12,
   },
   {
     providerFamily: "codex",
@@ -233,7 +225,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 10,
     outputUsdPer1M: 50,
     cachedInputUsdPer1M: 1,
-    fallbackTurnEstimateUsd: 0.1,
   },
   {
     providerFamily: "codex",
@@ -241,7 +232,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 1.75,
     outputUsdPer1M: 14,
     cachedInputUsdPer1M: 0.175,
-    fallbackTurnEstimateUsd: 0.06,
   },
   {
     providerFamily: "codex",
@@ -249,7 +239,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 1.25,
     outputUsdPer1M: 10,
     cachedInputUsdPer1M: 0.125,
-    fallbackTurnEstimateUsd: 0.05,
   },
   {
     providerFamily: "codex",
@@ -257,7 +246,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 1.5,
     outputUsdPer1M: 10.0,
     cachedInputUsdPer1M: 0.25,
-    fallbackTurnEstimateUsd: 0.05,
   },
   {
     providerFamily: "codex",
@@ -265,7 +253,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 1.25,
     outputUsdPer1M: 10.0,
     cachedInputUsdPer1M: 0.125,
-    fallbackTurnEstimateUsd: 0.05,
   },
   // xAI Grok
   {
@@ -274,7 +261,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 2,
     outputUsdPer1M: 6,
     cachedInputUsdPer1M: 0.5,
-    fallbackTurnEstimateUsd: 0.08,
   },
   {
     providerFamily: "grok",
@@ -282,7 +268,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 3.0,
     outputUsdPer1M: 15.0,
     cachedInputUsdPer1M: 0.75,
-    fallbackTurnEstimateUsd: 0.08,
   },
   {
     providerFamily: "grok",
@@ -290,7 +275,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 0.5,
     outputUsdPer1M: 2.0,
     cachedInputUsdPer1M: 0.125,
-    fallbackTurnEstimateUsd: 0.02,
   },
   {
     providerFamily: "grok",
@@ -298,7 +282,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 3.0,
     outputUsdPer1M: 15.0,
     cachedInputUsdPer1M: 0.75,
-    fallbackTurnEstimateUsd: 0.08,
   },
   // Google Gemini
   {
@@ -307,7 +290,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 3,
     outputUsdPer1M: 15,
     cachedInputUsdPer1M: 0.15,
-    fallbackTurnEstimateUsd: 0.08,
   },
   {
     providerFamily: "gemini",
@@ -315,7 +297,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 2.5,
     outputUsdPer1M: 15.0,
     cachedInputUsdPer1M: 0.625,
-    fallbackTurnEstimateUsd: 0.08,
   },
   {
     providerFamily: "gemini",
@@ -323,7 +304,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 2.0,
     outputUsdPer1M: 12.0,
     cachedInputUsdPer1M: 0.5,
-    fallbackTurnEstimateUsd: 0.06,
   },
   {
     providerFamily: "gemini",
@@ -331,7 +311,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 1.5,
     outputUsdPer1M: 10.0,
     cachedInputUsdPer1M: 0.375,
-    fallbackTurnEstimateUsd: 0.05,
   },
   {
     providerFamily: "gemini",
@@ -339,7 +318,6 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 1.25,
     outputUsdPer1M: 10.0,
     cachedInputUsdPer1M: 0.125,
-    fallbackTurnEstimateUsd: 0.05,
   },
   {
     providerFamily: "gemini",
@@ -347,17 +325,13 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     inputUsdPer1M: 0.3,
     outputUsdPer1M: 2.5,
     cachedInputUsdPer1M: 0.03,
-    fallbackTurnEstimateUsd: 0.015,
   },
 ];
 
-// Without usage, administrator rates must cover at least the highest built-in
-// estimate relative to the sum of the input and output rates.
-const fallbackRatio = Math.max(
-  ...PINNED_PROVIDER_TARIFFS.map(
-    (rate) => rate.fallbackTurnEstimateUsd / (rate.inputUsdPer1M + rate.outputUsdPer1M),
-  ),
-);
+const PINNED_PROVIDER_TARIFFS = pinnedPrices.map((price) => ({
+  ...price,
+  fallbackTurnEstimateUsd: fallbackTurnEstimateUsd(price.inputUsdPer1M, price.outputUsdPer1M),
+}));
 
 type TokenCounts = {
   readonly inputTokens: number;
@@ -453,7 +427,7 @@ export const modelPricing = (
           inputUsdPer1M: row.input,
           cachedInputUsdPer1M: row.cached,
           outputUsdPer1M: row.output,
-          fallbackTurnEstimateUsd: (row.input + row.output) * fallbackRatio,
+          fallbackTurnEstimateUsd: fallbackTurnEstimateUsd(row.input, row.output),
         }
       : null;
   return { tariff, builtIn, supplied, version: `administrator-${supplied.updatedAtMs}` };
