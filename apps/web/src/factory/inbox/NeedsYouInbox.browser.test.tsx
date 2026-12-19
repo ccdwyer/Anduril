@@ -337,7 +337,7 @@ it("names a blocked build in the board's words, and is empty only when every req
     .poll(() => gateRow.element().textContent, { timeout: 10_000 })
     .toContain("Waiting on Gate approver: Dave, Zed");
   expect(gateRow.element().textContent).not.toMatch(/alice|gone/);
-  const empty = "No requests need your attention.";
+  const empty = "No open alerts. Check the board for approved changes awaiting delivery.";
   await expect.element(inboxes.nth(1).getByText(empty)).toBeVisible();
   await expect.element(inboxes.nth(2).getByText(pastPage)).toBeVisible();
   expect(inboxes.nth(2).element().textContent).not.toContain(empty);

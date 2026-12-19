@@ -66,6 +66,7 @@ export function RestartBuild({
         return gt`Check the build's latest state before trying again.`;
     }
   }
+  const unchanged = restartable === "run" && operation.runError?.includes("(no_commit_advance)");
   async function restart() {
     if (!operation) return;
     setPending(true);
@@ -80,8 +81,14 @@ export function RestartBuild({
   }
   return (
     <>
-      <Button type="button" size={size} disabled={pending} onClick={() => void restart()}>
-        {gt`Try starting again`}
+      <Button
+        type="button"
+        size={size}
+        variant={unchanged ? "outline" : "default"}
+        disabled={pending}
+        onClick={() => void restart()}
+      >
+        {unchanged ? gt`Retry unchanged (paid build)` : gt`Try starting again`}
       </Button>
       {restartable === "run" && (
         <p className="w-full text-xs">

@@ -676,6 +676,11 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
             {session.frozenCriteria?.some(isDisplayOnly) && (
               <DisplayOnlyScope testId="frozen-criteria-scope" />
             )}
+            <details key={approved} className="space-y-2">
+              <summary className="cursor-pointer text-muted-foreground">{gt`Revise spec`}</summary>
+              <p>{gt`Revising this brief invalidates the previous approval.`}</p>
+              {form}
+            </details>
             <ChatIntake
               editingBrief={correctingApproval}
               beforeQueue={!correctingApproval && verifierNotice}
@@ -689,11 +694,6 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
                 queueFailure: queueFailure?.hash === approved ? queueFailure.failure : undefined,
               }}
             />
-            <details key={approved} className="space-y-2">
-              <summary className="cursor-pointer text-muted-foreground">{gt`Revise spec`}</summary>
-              <p>{gt`Revising this brief invalidates the previous approval.`}</p>
-              {form}
-            </details>
           </>
         ) : (
           form

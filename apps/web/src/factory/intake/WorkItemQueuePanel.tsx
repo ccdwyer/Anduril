@@ -287,7 +287,12 @@ export function runProgress(
     case "reverting":
       return gt`Rollback in progress`;
     case "completed":
-      return gt`Workflow completed`;
+      return ticket.operation?.releaseAction === "approve" &&
+        ticket.operation.head &&
+        ticket.operation.verification === "verified" &&
+        ticket.operation.prNumber == null
+        ? gt`Approved · no merge recorded`
+        : gt`Workflow completed`;
     case "merged":
       return gt`Merged`;
     case "prPendingReview":
@@ -398,6 +403,20 @@ export function failedRunNextStep(
   gt: Translate,
   noProvider = false,
 ) {
+  if (operation?.restartable === "run" && operation.runError?.includes("(no_commit_advance)")) {
+    const note = operation.builderNote?.trim();
+    return (
+      <span className="wrap-anywhere">
+        {gt`The builder stopped without saving a change.`}{" "}
+        {note && (
+          <>
+            {gt`Builder’s note:`} <bdi>{note}</bdi>{" "}
+          </>
+        )}
+        {gt`Open the request and choose Revise spec to change the request or its check first.`}
+      </span>
+    );
+  }
   // A run error already ends with its own next step, so it replaces the generic one.
   if (operation?.runError && operation.restartable === "run")
     return (
