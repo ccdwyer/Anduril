@@ -21,6 +21,8 @@ import {
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -30,6 +32,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import { EnvironmentAuth, MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
+import { makeBoardPhoneCheck, PhoneCheck, phoneInput } from "../intake/manual/PhoneCheck.ts";
 import { ServerConfig } from "../../config.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import {
@@ -1813,4 +1816,50 @@ it.effect(
       ),
     );
   },
+);
+
+it.effect(
+  "shares simultaneous Board phone checks, expires results and checks changed devices immediately",
+  () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      let calls = 0;
+      const check = yield* makeBoardPhoneCheck.pipe(
+        Effect.provideService(PhoneCheck, () =>
+          Effect.gen(function* () {
+            calls++;
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(resume);
+            return calls === 1 ? ("adb" as const) : null;
+          }),
+        ),
+      );
+      const input = (emulatorSerial: string) =>
+        phoneInput({
+          schemaVersion: 1,
+          presetId: "fixture",
+          platform: "android",
+          buildCommand: "node build.mjs",
+          packageName: "com.example.app",
+          appLinkSchemes: [],
+          emulatorSerial,
+          accountProvider: { mode: "none" },
+          login: { mode: "none" },
+        });
+      const request = () => check(input("emulator-5554"));
+      const first = yield* Effect.forkChild(request());
+      yield* Deferred.await(started);
+      const second = yield* Effect.forkChild(request(), { startImmediately: true });
+      assert.strictEqual(calls, 1);
+      yield* Deferred.succeed(resume, undefined);
+      assert.strictEqual(yield* Fiber.join(first), "adb");
+      assert.strictEqual(yield* Fiber.join(second), "adb");
+      assert.strictEqual(yield* request(), "adb");
+      assert.isNull(yield* check(input("emulator-5556")));
+      assert.strictEqual(calls, 2);
+      yield* TestClock.adjust("6 seconds");
+      assert.isNull(yield* request());
+      assert.strictEqual(calls, 3);
+    }),
 );

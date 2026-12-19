@@ -1396,9 +1396,12 @@ it("keeps a phone suggestion unsaved and asks for both checks only after an owne
     "have not been checked",
   );
   expect(screen.getByRole("button", { name: "Publish recommended workflow" }).query()).toBeNull();
-  state.phoneChecks = {
-    ios: "Start WebDriverAgent for the selected iOS simulator and check again.",
-  };
+  state.phoneChecks = { ios: "future_problem" };
+  await act(state.change);
+  const phone = screen.container.querySelector("#factory-phone-verifier");
+  expect(phone?.textContent).not.toContain("future_problem");
+  expect(phone?.textContent).toContain("Check the phone settings on this computer and try again.");
+  state.phoneChecks = { ios: "wda" };
   await act(state.change);
   expect(screen.container.querySelector("#factory-phone-verifier")?.textContent).toContain(
     "Start WebDriverAgent",
