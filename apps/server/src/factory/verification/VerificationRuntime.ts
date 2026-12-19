@@ -62,6 +62,7 @@ import { ANDROID_VERIFIER_MANIFEST } from "../plugins/verifiers/android/manifest
 import { IOS_VERIFIER_MANIFEST } from "../plugins/verifiers/ios/manifest.ts";
 import { WEB_VERIFIER_MANIFEST } from "../plugins/verifiers/web/manifest.ts";
 import { repositoryManifest } from "../intake/core/RepositorySetup.ts";
+import { productsManifest } from "../roles/ProjectProducts.ts";
 import { builderModelManifest } from "../execution/BuilderModel.ts";
 import { buildsOffMessage } from "../execution/BuildsSwitch.ts";
 import * as ProjectRoleStore from "../roles/ProjectRoleStore.ts";
@@ -521,6 +522,7 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
     WEB_VERIFIER_MANIFEST,
     repositoryManifest,
     builderModelManifest,
+    productsManifest,
     IOS_VERIFIER_MANIFEST,
     ANDROID_VERIFIER_MANIFEST,
   ];

@@ -4057,6 +4057,16 @@ describe("ProviderMeteredDispatcher", () => {
                 }),
               ),
             );
+          yield* sql`INSERT INTO factory_plugins VALUES ('factory.project.products','1','harness','[]','[]','{}',1)`;
+          yield* sql`INSERT INTO factory_plugin_project_bindings
+            (project_id,plugin_name,enabled,config_json,secret_bindings_json,updated_at_ms)
+            VALUES (${pm.projectId},'factory.project.products',1,'{"choice":"phone"}','{}',1)`;
+          const web = yield* Effect.flip(mobile(["web"]));
+          assert.instanceOf(web, ProviderMeteredDispatcher.VerifierSetupHold);
+          assert.strictEqual(web.verifierHold?.webVerifierHold, "missing");
+          assert.strictEqual(launches, 0, "A phone project still needs its approved web check");
+          assert.isEmpty(charges);
+          assert.isEmpty(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`);
           for (const platform of ["ios", "android"] as const) {
             const held = (reason: "server" | "missing" | "invalid" | "disabled") =>
               Effect.gen(function* () {

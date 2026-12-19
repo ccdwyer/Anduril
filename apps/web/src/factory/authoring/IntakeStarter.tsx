@@ -1,3 +1,4 @@
+import { projectChecks } from "../workspace/projectChecks";
 import { RegistryContext } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import {
@@ -67,11 +68,15 @@ interface Props {
 
 type Readiness = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;
 
-function setupAnchor(setup: Readiness) {
-  return !setup.repository || !setup.worktree ? "factory-repository" : "factory-web-verifier";
+type StarterSetup = Readiness & ReturnType<typeof projectChecks>;
+
+function setupAnchor(setup: StarterSetup) {
+  if (!setup.repository || !setup.worktree) return "factory-repository";
+  if (!setup.choice) return "factory-products";
+  return setup.phone && !setup.phoneConfigured ? "factory-phone-verifier" : "factory-web-verifier";
 }
 
-function webSetupProblem(setup: Readiness, gt: ReturnType<typeof useGT>) {
+function starterProblem(setup: StarterSetup, gt: ReturnType<typeof useGT>) {
   if (!setup.repository || !setup.worktree) {
     const issue =
       setup.repositoryIssue === "origin"
@@ -85,6 +90,10 @@ function webSetupProblem(setup: Readiness, gt: ReturnType<typeof useGT>) {
     }
     return issue ?? gt`Confirm the repository and base branch to detect the build command.`;
   }
+  if (!setup.choice) return gt`Choose what this project makes in project setup.`;
+  if (setup.phone && !setup.phoneConfigured)
+    return gt`Set up the phone check in project setup before publishing.`;
+  if (!setup.web) return null;
   if (!setup.webVerifier)
     return gt`Ask the server administrator to turn on the browser check and restart the server.`;
   switch (setup.webBuild) {
@@ -104,13 +113,13 @@ function webSetupProblem(setup: Readiness, gt: ReturnType<typeof useGT>) {
   }
 }
 
-function buildSetupProblem(setup: Readiness, gt: ReturnType<typeof useGT>) {
+function buildSetupProblem(setup: StarterSetup, gt: ReturnType<typeof useGT>) {
   if (!setup.execution) return { anchor: "factory-execution", label: gt`Builds switched on` };
   if (setup.proofStorage !== "protected")
     return { anchor: "factory-proof-storage", label: gt`Storage for build results` };
-  if (!setup.webPreview)
+  if (setup.web && !setup.webPreview)
     return { anchor: "factory-web-preview", label: gt`Folder for app previews` };
-  if (setup.previewHost !== "local" && setup.previewHost !== "external")
+  if (setup.web && setup.previewHost !== "local" && setup.previewHost !== "external")
     return { anchor: "factory-preview-host", label: gt`Preview web address` };
   if (setup.localWorker !== "available" && setup.localWorker !== "on_demand")
     return { anchor: "factory-capacity", label: gt`Machine to run builds` };
@@ -342,7 +351,10 @@ export function PublishedStarterStatus({
     }),
   );
   const setup = access.error ? undefined : access.data?.readiness;
-  const current = setup?.projectId === projectId && setup.actorId === actorId ? setup : undefined;
+  const current =
+    setup?.projectId === projectId && setup.actorId === actorId && access.data
+      ? { ...setup, ...projectChecks(access.data) }
+      : undefined;
   if (access.isPending) return <p role="status">{gt`Checking project access…`}</p>;
   if (current?.workflowVersion !== version)
     return (
@@ -358,13 +370,16 @@ export function PublishedStarterStatus({
         >{gt`Reload latest version`}</Button>
       </div>
     );
-  const web = webSetupProblem(current, gt);
-  const build = web ? null : buildSetupProblem(current, gt);
-  const problem = web ?? build?.label;
+  const checks = starterProblem(current, gt);
+  const build = checks ? null : buildSetupProblem(current, gt);
+  const problem = checks ?? build?.label;
   if (!problem && current.defaultProvider === "configured" && current.defaultPricing)
     return (
       <>
         {children}
+        {current.phone && (
+          <p>{gt`Phone settings checked. The tools and device on this computer have not been checked.`}</p>
+        )}
         <p role="status">{gt`Default workflow published. PMs with intake access can queue approved work from chat.`}</p>
       </>
     );
@@ -460,7 +475,7 @@ export function IntakeStarter({
         member.actorId === actorId &&
         member.roles.includes("owner"),
     );
-    return { ...readiness, owner };
+    return { ...readiness, owner, ...projectChecks(data) };
   }
   const setup = access.error ? undefined : projectSetup(access.data);
   const hasActiveVersion = writable && typeof setup?.workflowVersion === "number";
@@ -473,7 +488,7 @@ export function IntakeStarter({
     if (!currentSetup || currentSetup.workflowVersion !== null)
       return gt`Project setup unavailable. Refresh or check the server version.`;
     if (!currentSetup.owner) return gt`Project owner review required`;
-    return webSetupProblem(currentSetup, gt);
+    return starterProblem(currentSetup, gt);
   }
   const problem = setupProblem(setup);
   const current =
@@ -490,7 +505,7 @@ export function IntakeStarter({
     onBusy(true);
     setError(undefined);
     await (async () => {
-      // Roles and the web preset can change in another session between setup actions.
+      // Roles and project settings can change in another session between setup actions.
       registry.refresh(members);
       const fresh = await Effect.runPromise(
         AtomRegistry.getResult(registry, members, { suspendOnWaiting: true }).pipe(
@@ -567,7 +582,11 @@ export function IntakeStarter({
         className="mx-auto mt-6 max-w-2xl space-y-4 rounded-xl border bg-card p-5 text-sm sm:mt-12 sm:p-6"
       >
         <h2 className="text-lg font-semibold">{gt`Recommended workflow for PM requests`}</h2>
-        <p>{gt`Build the approved change, test the web page, then ask a project owner to approve delivery.`}</p>
+        <p>
+          {setup?.phone
+            ? gt`Build the approved change, run the checks in the brief, then ask a project owner to approve delivery.`
+            : gt`Build the approved change, test the web page, then ask a project owner to approve delivery.`}
+        </p>
         {review === "conflict" ? (
           <p
             role="alert"

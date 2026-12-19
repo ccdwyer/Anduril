@@ -22,6 +22,11 @@ import {
   webVerifierEnabled,
   webChecksOptIn,
 } from "../factory/roles/ProjectReadiness.ts";
+import { readProjectProducts } from "../factory/roles/ProjectProducts.ts";
+import {
+  isolationAvailable,
+  isolationProblem,
+} from "../factory/verification/CandidateIsolation.ts";
 import { checkWebBrowser, installWebBrowser } from "./WebCheckBrowser.ts";
 import { teamAgentsFor } from "../factory/features/TeamComputers.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
@@ -51,10 +56,13 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     if (Option.isNone(found) || found.value.deletedAt || found.value.archivedAt)
       return { error: "unavailable" } as const;
     const project = found.value;
-    const web = yield* webVerifierEnabled;
+    const phoneOnly = (yield* readProjectProducts(cmd.projectId, sql))?.choice === "phone";
+    const web = !phoneOnly && (yield* webVerifierEnabled);
     const problem = web
       ? yield* checkProjectBuildTool(cmd.projectId, sql, project.workspaceRoot)
-      : undefined;
+      : phoneOnly && !(yield* Effect.promise(isolationAvailable))
+        ? isolationProblem
+        : undefined;
     const actor = web
       ? yield* roles.resolveActor(session).pipe(Effect.orElseSucceed(() => Option.none()))
       : Option.none();
@@ -87,7 +95,7 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
             canInstallBrowser,
           }
         : {}),
-      ...(!web && (yield* webChecksOptIn) ? { webChecksOptIn: true } : {}),
+      ...(!phoneOnly && !web && (yield* webChecksOptIn) ? { webChecksOptIn: true } : {}),
       agentReady: agents.length > 0,
       project: yield* inspectProjectSetup(project, tools.git),
     };

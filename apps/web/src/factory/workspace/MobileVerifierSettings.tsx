@@ -47,10 +47,10 @@ export function MobileVerifierSettings({
   };
   if (query.error || !query.data)
     return query.isPending ? (
-      gt`Checking the ${{ platform: name }} preset…`
+      gt`Checking the ${{ platform: name }} settings…`
     ) : (
       <>
-        {gt`Could not check the ${{ platform: name }} preset. Refresh or contact the server administrator.`}
+        {gt`Could not check the ${{ platform: name }} settings. Refresh or contact the server administrator.`}
         <Button size="xs" variant="outline" onClick={reload}>{gt`Refresh`}</Button>
       </>
     );
@@ -188,7 +188,7 @@ export function MobileVerifierSettings({
     hold === "review"
       ? gt`Project owner review required`
       : hold === "invalid"
-        ? gt`The saved preset is incomplete or invalid.`
+        ? gt`Check the saved settings for missing or incorrect details.`
         : hold === "disabled"
           ? gt`Turned off`
           : hold === "missing"

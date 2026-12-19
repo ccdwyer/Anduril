@@ -1,5 +1,6 @@
 import * as NodePath from "@effect/platform-node/NodePath";
 import {
+  type FactoryProducts,
   type ProjectId,
   type ProviderInstanceId,
   type ServerProvider,
@@ -16,6 +17,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { suggestProducts } from "./ProjectProducts.ts";
 import { isolationAvailable, isolationProblem } from "../verification/CandidateIsolation.ts";
 import { ServerConfig } from "../../config.ts";
 import { isWithinRoot } from "../../workspace/KnownWorkspaces.ts";
@@ -346,6 +348,8 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
   fs: FileSystem.FileSystem | undefined,
   checkRepository: typeof validateRepository,
   awaitingFirstCheck: readonly ProviderInstanceId[] = [],
+  choice?: FactoryProducts,
+  hasPhoneCheck = false,
 ) {
   const binding = yield* resolveServerProjectWorkspaceBinding(projectId, Option.some(sql));
   const path = yield* Path.Path.pipe(Effect.provide(NodePath.layer));
@@ -399,14 +403,23 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
   const tariff = pricing?.tariff ?? null;
   const disabledBy = yield* webVerifierDisabledBy;
   const { command, ...web } = yield* readWebBinding(projectId, sql);
+  const suggestedProducts =
+    choice || web.webBuild === "configured" || web.webBuild === "unavailable"
+      ? undefined
+      : repo && fs
+        ? yield* suggestProducts(fs, path, repo, hasPhoneCheck)
+        : hasPhoneCheck
+          ? ("phone" as const)
+          : null;
   const webBuildCommand =
+    choice !== "phone" &&
     !disabledBy &&
     (web.webBuild === "missing" || ("webBuildIssue" in web && web.webBuildIssue)) &&
     repo &&
     fs
       ? yield* detectWebBuild(fs, path, repo)
       : undefined;
-  const tool = !disabledBy && (command ?? webBuildCommand);
+  const tool = choice !== "phone" && !disabledBy && (command ?? webBuildCommand);
   const problem = tool
     ? yield* Effect.promise(() => webBuildToolProblem(tool, true, repo ?? undefined))
     : (yield* Effect.promise(isolationAvailable))
@@ -416,6 +429,7 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
     actorId,
     projectId,
     ...webToolStatus(problem),
+    ...(suggestedProducts !== undefined ? { suggestedProducts } : {}),
     localWorker: yield* readLocalWorker(projectId, sql, workers),
     ...(remoteBuilder ? { remoteBuilder } : {}),
     defaultProvider: typeof provider === "string" ? provider : ("configured" as const),
