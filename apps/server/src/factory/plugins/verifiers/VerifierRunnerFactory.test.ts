@@ -3434,17 +3434,18 @@ it("limits personal PATH and absolute tools to the executable during restore", a
   }
 });
 
-it("lets a personal pnpm load its own distribution without exposing siblings", async () => {
+it("lets a personal pnpm lock in its disposable home without exposing siblings", async () => {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "personal-pnpm-")),
   );
   const checkout = NodePath.join(root, "checkout");
+  const home = NodePath.join(root, "home");
   const owner = NodePath.join(root, "owner");
   const prefix = NodePath.join(owner, ".npm-global");
   const pkg = NodePath.join(prefix, "lib/node_modules/pnpm");
   const bin = NodePath.join(prefix, "bin");
   try {
-    for (const dir of [checkout, bin, NodePath.join(pkg, "bin"), NodePath.join(pkg, "dist")])
+    for (const dir of [checkout, home, bin, NodePath.join(pkg, "bin"), NodePath.join(pkg, "dist")])
       NodeFS.mkdirSync(dir, { recursive: true });
     vi.stubEnv("HOME", owner);
     const secrets = ["lib/node_modules/sibling/secret", "share/secret", "bin/secret"].map((name) =>
@@ -3460,6 +3461,11 @@ it("lets a personal pnpm load its own distribution without exposing siblings", a
       `#!/usr/bin/env node
 const fs=require("node:fs");
 if (process.argv[1] !== __filename) process.exit(9);
+if (process.platform === "darwin") {
+  const runtime = process.env.XDG_RUNTIME_DIR;
+  if (!runtime || require("node:path").dirname(runtime) !== process.env.HOME) process.exit(10);
+  fs.mkdirSync(require("node:path").join(runtime, "pnpm-store-operation-locks"));
+} else if (process.env.XDG_RUNTIME_DIR) process.exit(11);
 for (const file of process.argv.slice(2)) {
   try { fs.readFileSync(file); process.exit(7); } catch {}
 }
@@ -3476,7 +3482,7 @@ try { fs.writeFileSync(require.resolve("./dist/main.cjs"), "bad"); process.exit(
         binary: "pnpm",
         install: true,
         args: secrets,
-        env: { HOME: checkout, TMPDIR: checkout, PATH: bin + ":" + process.env.PATH },
+        env: { HOME: home, TMPDIR: home, PATH: bin + ":" + process.env.PATH },
       },
       5000,
       4096,
