@@ -35,7 +35,7 @@ Milestone B2 verifiers are strictly **config-only**: onboarding a new web or Exp
 
 ### Mobile Build Fields
 
-Proof tests run offline. On macOS they can connect to local services and listen on loopback. Linux gives them a private loopback interface. Web builds run offline and only the dependency install gets network access. Network-enabled steps can reach local services and are not limited to registry hosts.
+Proof tests run offline. On macOS they can listen and connect locally. The system counts the Mac’s own interface addresses as local, including its loopback address. Linux gives them a private loopback interface. Web builds run offline and only the dependency install gets network access. Network-enabled steps can reach local services and are not limited to registry hosts.
 
 CocoaPods, Gradle and Xcode get network access without registry credentials. The verifier shares a writable tool cache between builds of the same project. Retained artifacts are stored separately. On macOS, **xcodebuild is not isolated**. Its build phases have the verifying account’s access to files and services, including any retained artifacts. Use a dedicated account or machine for untrusted iOS projects. Device control also runs outside the sandbox. See the build log and recipe for the boundary and network policy of each step.
 

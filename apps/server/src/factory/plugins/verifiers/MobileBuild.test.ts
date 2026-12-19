@@ -526,7 +526,7 @@ it("uses the machine's Node for a build unless the app pins a version", async ()
     NodeFS.mkdirSync(vpHome);
     NodeFS.writeFileSync(
       NodePath.join(vpHome, "config.json"),
-      '{"packageManagerShimModes":{"pnpm":"managed"}}',
+      '{"untrusted":true,"packageManagerShimModes":{"pnpm":"managed","other":"managed"}}',
     );
     await setViteNodeMode(vpHome, false);
     assert.deepStrictEqual(
@@ -541,6 +541,18 @@ it("uses the machine's Node for a build unless the app pins a version", async ()
       JSON.parse(NodeFS.readFileSync(NodePath.join(vpHome, "config.json"), "utf8")).nodeShimMode,
       "managed",
     );
+    const file = NodePath.join(vpHome, "config.json");
+    const outside = NodePath.join(base, "outside");
+    NodeFS.writeFileSync(outside, "unchanged");
+    NodeFS.unlinkSync(file);
+    NodeFS.symlinkSync(outside, file);
+    assert.isTrue(
+      await setViteNodeMode(vpHome, false).then(
+        () => false,
+        () => true,
+      ),
+    );
+    assert.strictEqual(NodeFS.readFileSync(outside, "utf8"), "unchanged");
   } finally {
     NodeFS.rmSync(base, { recursive: true, force: true });
   }

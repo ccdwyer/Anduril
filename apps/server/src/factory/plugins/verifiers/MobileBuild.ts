@@ -850,25 +850,36 @@ export const pinsNodeVersion = async (dirs: ReadonlyArray<string>): Promise<bool
  */
 export const setViteNodeMode = async (vpHome: string, pinned: boolean) => {
   const file = NodePath.join(vpHome, "config.json");
-  const stat = await NodeFS.promises.lstat(file).catch(() => null);
-  if (stat && !stat.isFile()) throw new Error("Unsafe tool config");
-  const current = await NodeFS.promises
-    .readFile(file, "utf8")
-    .then((text) => record(JSON.parse(text)))
-    .catch(() => record(undefined));
   if ((await NodeFS.promises.realpath(vpHome)) !== vpHome) throw new Error("Unsafe tool directory");
-  await NodeFS.promises.writeFile(
+  const handle = await NodeFS.promises.open(
     file,
-    `${JSON.stringify({ ...current, nodeShimMode: pinned ? "managed" : "system_first" }, null, 2)}\n`,
-    {
-      flag:
-        NodeFS.constants.O_CREAT |
-        NodeFS.constants.O_TRUNC |
-        NodeFS.constants.O_WRONLY |
-        NodeFS.constants.O_NOFOLLOW |
-        NodeFS.constants.O_NONBLOCK,
-    },
+    NodeFS.constants.O_CREAT |
+      NodeFS.constants.O_RDWR |
+      NodeFS.constants.O_NOFOLLOW |
+      NodeFS.constants.O_NONBLOCK,
+    0o600,
   );
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error("Unsafe tool config");
+    const current = await handle
+      .readFile("utf8")
+      .then((text) => record(JSON.parse(text)))
+      .catch(() => record(undefined));
+    const modes = Object.entries(record(current.packageManagerShimModes)).filter(
+      ([key, value]) =>
+        ["npm", "pnpm", "yarn", "bun"].includes(key) &&
+        (value === "managed" || value === "system_first"),
+    );
+    const config = {
+      ...(modes.length ? { packageManagerShimModes: Object.fromEntries(modes) } : {}),
+      nodeShimMode: pinned ? "managed" : "system_first",
+    };
+    await handle.truncate(0);
+    await handle.write(JSON.stringify(config, null, 2) + "\n", 0, "utf8");
+  } finally {
+    await handle.close();
+  }
 };
 
 export async function configureIosDebugBundle(dir: string) {

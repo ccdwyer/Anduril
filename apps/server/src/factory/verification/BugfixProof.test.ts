@@ -187,7 +187,10 @@ it.effect("keeps both test setup and the tests away from the source repository",
                 `fs.readFileSync("setup-ready");
               const server=net.createServer(c=>c.end("local"));
               server.listen(0,"127.0.0.1",()=>net.connect(server.address().port,"127.0.0.1").once("data",()=>{server.close();import("./run-tests.mjs")}));
-              net.connect(80,"192.0.2.1").on("connect",()=>process.exit(8)).on("error",e=>{if(!["EPERM","EACCES","ENETUNREACH"].includes(e.code))process.exit(9)});`,
+              const host=net.connect(${port},"127.0.0.1");
+              host.on("data",()=>{if(process.platform==="linux")process.exit(10)});
+              host.on("error",e=>{if(process.platform!=="linux" || e.code!=="ECONNREFUSED")process.exit(9)});
+              if(process.platform==="darwin")net.connect(80,"192.0.2.1").on("connect",()=>process.exit(8)).on("error",e=>{if(e.code!=="EPERM")process.exit(9)});`,
               "runner",
               "--report",
               "{report}",

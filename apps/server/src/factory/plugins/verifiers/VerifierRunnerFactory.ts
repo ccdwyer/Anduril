@@ -28,7 +28,8 @@ import * as Option from "effect/Option";
 
 import {
   ensureCandidateDirectory,
-  toolProblem,
+  isolationFailure,
+  launchStatus,
   killCandidate,
   isolationAvailable,
   isolationProblem,
@@ -669,8 +670,8 @@ const runBuildStep = (
       restoring ? 60_000 : WEB_BUILD_TIMEOUT_MS,
       8 * 1024 * 1024,
       signal,
-    ).catch(() => null);
-    if (!result) return blockedStep(toolProblem(binary));
+    ).catch((error: unknown) => ({ problem: isolationFailure(error) }));
+    if ("problem" in result) return blockedStep(result.problem);
     const stage = restoring ? "Dependency restore" : "Web build";
     if (result.limited)
       return blockedStep(
@@ -690,15 +691,19 @@ const runBuildStep = (
       );
     }
     if (
-      /MODULE_NOT_FOUND|Cannot find (module|package)|command not found|: not found|could not resolve/i.test(
-        log,
-      )
+      result.code !== 126 &&
+      result.code !== 127 &&
+      /MODULE_NOT_FOUND|Cannot find (module|package)|could not resolve/i.test(log)
     )
       return fail(
         "Build dependency unavailable. Commit package.json and package-lock.json and use npm ci && npm run build. Builder node_modules are excluded.",
       );
+    const output = scrubBuildOutput(log, { env: process.env, home: NodeOS.homedir() }, 20).slice(
+      -4096,
+    );
     return fail(
-      `Web build failed (exit ${result.code ?? "unknown"}). Reproduce the preset in a clean checkout of the pinned commit.`,
+      `Web build failed (exit ${result.code ?? "unknown"}). Reproduce the preset in a clean checkout of the pinned commit.` +
+        (output ? "\n" + output : ""),
       "failed",
     );
   });
@@ -998,8 +1003,8 @@ const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCom
       ...(registryFile ? {} : { cache }),
       ...(registryFile ? { registryFile } : {}),
     });
-    if (!command) {
-      resume(Effect.succeed({ cause: "other", detail: toolProblem(binary) }));
+    if ("problem" in command) {
+      resume(Effect.succeed({ cause: "other", detail: command.problem }));
       return;
     }
     // Xcode loads CoreSimulator and uses host services outside the candidate sandbox.
@@ -1014,9 +1019,10 @@ const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCom
         cwd,
         env: command.env,
         detached: true,
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["ignore", "pipe", "pipe", "pipe"],
       },
     );
+    const problem = hostXcode ? () => null : launchStatus(child, binary);
     let settled = false;
     const settle = (result: Effect.Effect<MobileStepFailure | null>) => {
       if (settled) return;
@@ -1045,10 +1051,17 @@ const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCom
           ),
         );
     };
-    child.stdout.on("data", keep);
-    child.stderr.on("data", keep);
+    child.stdout!.on("data", keep);
+    child.stderr!.on("data", keep);
     child.once("error", () =>
-      settle(Effect.succeed({ cause: "other", detail: toolProblem(binary) })),
+      settle(
+        Effect.succeed({
+          cause: "other",
+          detail: hostXcode
+            ? "Xcode could not start. Check the Xcode installation."
+            : isolationProblem,
+        }),
+      ),
     );
     child.once("exit", (code, signal) => {
       const exit = code ?? signal ?? "unknown";
@@ -1070,13 +1083,13 @@ const runMobileBuildCommand = Effect.fn("VerifierRunnerFactory.runMobileBuildCom
       settle(
         drained.pipe(
           Effect.timeoutOption(MOBILE_OUTPUT_DRAIN_MS),
-          Effect.map(() =>
-            failure === null
+          Effect.map(() => {
+            const detail = problem();
+            if (detail) return { cause: "other" as const, detail };
+            return failure === null
               ? null
-              : /^(?:bwrap|sandbox-exec):/m.test(own.text()) || code === 126 || code === 127
-                ? { cause: "other" as const, detail: toolProblem(binary) }
-                : withOutput(failure, buildFailureCause(step, own.text())),
-          ),
+              : withOutput(failure, buildFailureCause(step, own.text()));
+          }),
         ),
       );
     });
@@ -1451,6 +1464,7 @@ export const buildMobileAtHead = Effect.fn("VerifierRunnerFactory.buildMobileAtH
                 COREPACK_ENABLE_AUTO_PIN: "0",
                 COREPACK_ENABLE_PROJECT_SPEC: "0",
                 GIT_TERMINAL_PROMPT: "0",
+                GIT_ALLOW_PROTOCOL: "https:ssh:git",
                 ...REGISTRY_INSTALL_ENV,
                 npm_config_userconfig: NodePath.join(dir, "npmrc"),
                 pnpm_config_userconfig: NodePath.join(dir, "npmrc"),

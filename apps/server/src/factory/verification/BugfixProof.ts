@@ -19,7 +19,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
-  toolProblem,
+  isolationFailure,
   ensureCandidateDirectory,
   isolationAvailable,
   isolationProblem,
@@ -257,11 +257,12 @@ const run = async (
     timeout,
     64 * 1024 * 1024,
     signal,
-  ).catch(() => null);
+  ).catch((error: unknown) => ({ problem: isolationFailure(error) }));
+  if ("problem" in result) return { started: false as const, problem: result.problem };
   return {
     exitCode: result?.limited ? null : (result?.code ?? null),
     output: tail(result?.output),
-    started: !!result,
+    started: true as const,
     timedOut: result?.limited,
   };
 };
@@ -409,7 +410,7 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
 
         if (tests.setupCommand) {
           const setup = await run(tests.setupCommand, checkout, sandboxEnv, timeout, signal, true);
-          if (!setup.started) return notRun(toolProblem(tests.setupCommand[0]!), null, "");
+          if (!setup.started) return notRun(setup.problem, null, "");
           isolation = isolationName;
           network.push("setup: network on");
           if (setup.exitCode !== 0)
@@ -423,7 +424,7 @@ export const runBugfixProof = Effect.fn("BugfixProof.run")(function* (input: {
           arg === "{files}" ? selection.testFiles : [arg.replaceAll("{report}", report)],
         );
         const result = await run(argv, checkout, sandboxEnv, timeout, signal);
-        if (!result.started) return notRun(toolProblem(argv[0]!), null, "");
+        if (!result.started) return notRun(result.problem, null, "");
         isolation = isolationName;
         network.push(
           isolation === "sandbox-exec"
