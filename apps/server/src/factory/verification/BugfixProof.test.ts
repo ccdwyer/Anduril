@@ -1,3 +1,4 @@
+import * as NodeNet from "node:net";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -153,7 +154,19 @@ it.effect("proves a fix whose new tests fail an assertion on the base and pass o
 it.effect("keeps both test setup and the tests away from the source repository", () =>
   withRepo("proven", (repo) =>
     Effect.gen(function* () {
-      const check = `const fs=require("node:fs");if(fs.existsSync(${JSON.stringify(repo.repo + "/.git/HEAD")}))process.exit(7);`;
+      const listener = NodeNet.createServer((socket) => socket.end("ready"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          listener.close();
+        }),
+      );
+      yield* Effect.promise(
+        () => new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve)),
+      );
+      const port = (listener.address() as NodeNet.AddressInfo).port;
+      const check = `const fs=require("node:fs");if(fs.existsSync(${JSON.stringify(repo.repo + "/.git/HEAD")}) || fs.existsSync(".git/objects/info/alternates"))process.exit(7);
+      require("node:child_process").execFileSync("git",["log","-1","--oneline"]);
+      const net=require("node:net");`;
       const result = yield* runBugfixProof({
         repoPath: repo.repo,
         baseSha: repo.baseSha,
@@ -161,11 +174,20 @@ it.effect("keeps both test setup and the tests away from the source repository",
         tests: {
           kind: "found",
           tests: {
-            setupCommand: ["node", "-e", check + 'fs.writeFileSync("setup-ready","yes")'],
+            setupCommand: [
+              "node",
+              "-e",
+              check +
+                `net.connect(${port},"127.0.0.1").once("data",()=>fs.writeFileSync("setup-ready","yes"))`,
+            ],
             command: [
               "node",
               "-e",
-              check + 'fs.readFileSync("setup-ready");import("./run-tests.mjs")',
+              check +
+                `fs.readFileSync("setup-ready");
+              const server=net.createServer(c=>c.end("local"));
+              server.listen(0,"127.0.0.1",()=>net.connect(server.address().port,"127.0.0.1").once("data",()=>{server.close();import("./run-tests.mjs")}));
+              net.connect(80,"192.0.2.1").on("connect",()=>process.exit(8)).on("error",e=>{if(!["EPERM","EACCES","ENETUNREACH"].includes(e.code))process.exit(9)});`,
               "runner",
               "--report",
               "{report}",
@@ -174,6 +196,9 @@ it.effect("keeps both test setup and the tests away from the source repository",
           },
         },
       }).pipe(Effect.scoped);
+      assert.include(result.detail, "setup: network on; tests: network off");
+      if (result.evidence.base?.isolation === "sandbox-exec")
+        assert.include(result.detail, "local connections allowed");
       assert.strictEqual(result.verdict.outcome, "proven", result.detail);
     }),
   ),
@@ -219,6 +244,31 @@ it.effect.each([
     if (reason === "dependencies_changed")
       assert.deepStrictEqual(result.evidence.dependencyFiles, ["package.json"]);
   }),
+);
+
+it.effect("rejects a link in place of the proof report", () =>
+  withRepo("proven", (repo) =>
+    Effect.gen(function* () {
+      const result = yield* runBugfixProof({
+        repoPath: repo.repo,
+        baseSha: repo.baseSha,
+        headSha: repo.headSha,
+        tests: {
+          kind: "found",
+          tests: {
+            command: [
+              "node",
+              "-e",
+              'require("node:fs").symlinkSync(process.cwd()+"/package.json",process.argv[1])',
+              "{report}",
+              "{files}",
+            ],
+          },
+        },
+      }).pipe(Effect.scoped);
+      assert.include(result.detail, "tests command wrote no JUnit report");
+    }),
+  ),
 );
 
 it.effect("leaves the fix unproven when the base run writes no report", () =>

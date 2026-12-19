@@ -113,7 +113,7 @@ const fetchGit = (cwd: string, args: ReadonlyArray<string>): Effect.Effect<GitRe
   Effect.callback((resume) => {
     const child = NodeChildProcess.execFile(
       "git",
-      ["-c", "core.hooksPath=/dev/null", ...args],
+      ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
       {
         cwd,
         env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },

@@ -8,6 +8,14 @@ Every step in this guide is self-contained and relies strictly on standard publi
 
 ## 1. Prerequisites
 
+### Candidate builds and tests
+
+The verifier checks that it can start a sandbox. If that check fails, project setup explains the problem and verification is blocked, including for existing projects. On macOS the verifier uses `/usr/bin/sandbox-exec`.
+
+On a Linux verification worker, install bubblewrap at `/usr/bin/bwrap` (on Ubuntu, `sudo apt-get update && sudo apt-get install bubblewrap`). As the service account, run `bwrap --unshare-all --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 /usr/bin/true`. If user namespaces are denied, check `sysctl kernel.apparmor_restrict_unprivileged_userns`. With the [Ubuntu 24.04 restriction](https://documentation.ubuntu.com/release-notes/24.04/) enabled (`1`), have the administrator enable the distribution's AppArmor profile granting `userns` for `/usr/bin/bwrap`. Keep the system-wide restriction enabled. Retry project setup after 30 seconds.
+
+Put the required executables, including Node, on the server's PATH. For tools that need extra libraries, set `ANDURIL_VERIFIER_READ_ONLY_PATHS` to colon-separated absolute directories on the server and restart it. For example, use `/opt/example/sdk:/opt/example/lib`. All candidates can read these directories. Choose only dedicated tool folders without credentials. The verifier refuses the home directory, its ancestors and Anduril data directories.
+
 ### Required for Local Web + iOS Simulator Verification
 
 | Tool                         | Minimum Version           | Install / Setup Command                                                                                                                 |

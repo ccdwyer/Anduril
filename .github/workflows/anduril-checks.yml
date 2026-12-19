@@ -206,7 +206,13 @@ jobs:
           save-pnpm-store: "false"
 
       - name: Install the Linux candidate sandbox
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+        run: |
+          sudo apt-get update && sudo apt-get install -y bubblewrap
+          bwrap --unshare-all --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 /usr/bin/true
+
+      - name: Exercise Linux candidate isolation
+        if: matrix.name == '1' || matrix.name == '2' || matrix.name == '3'
+        run: vp test run apps/server/src/factory/plugins/verifiers/VerifierRunnerFactory.test.ts -t 'isolates candidate files|installs every folder' --maxWorkers=2 --reporter=verbose
 
       - name: Resolve Playwright version
         id: playwright_version
