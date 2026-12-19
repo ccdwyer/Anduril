@@ -2,6 +2,7 @@ import "../../index.css";
 import {
   EnvironmentId,
   ProjectId,
+  SteeringAuthorId,
   ThreadId,
   type FactoryTeamCatalog,
   type FactoryTeamCommand,
@@ -16,6 +17,7 @@ import { TeamRequests } from "./TeamRequests";
 
 const environmentId = EnvironmentId.make("office");
 const projectId = ProjectId.make("team");
+const owner = { environmentId, projectId, actorId: SteeringAuthorId.make("alex") };
 const catalog: FactoryTeamCatalog = {
   admin: true,
   canStart: true,
@@ -116,9 +118,7 @@ it("keeps one assignment per project across multiple computers and recovers a lo
         ],
       };
     });
-  await using screen = await render(
-    <TeamRequests environmentId={environmentId} projectId={projectId} request={send} />,
-  );
+  await using screen = await render(<TeamRequests {...owner} request={send} />);
   await screen.getByRole("button", { name: "Team request" }).click();
   await userEvent.fill(page.getByLabelText("What would you like to change?"), prompt);
   await button("Suggest projects").click();
@@ -153,9 +153,7 @@ it("saves selected copies with one description per project and does not send cha
     .fn<typeof teamRequest>()
     .mockResolvedValueOnce({ catalog })
     .mockResolvedValueOnce({ error: "denied" });
-  await using screen = await render(
-    <TeamRequests environmentId={environmentId} projectId={projectId} request={send} />,
-  );
+  await using screen = await render(<TeamRequests {...owner} request={send} />);
   await screen.getByRole("button", { name: "Team request" }).click();
   await button("Team projects").click();
   await page.getByRole("checkbox", { name: "Linux desktop" }).click();
@@ -180,9 +178,7 @@ it("keeps prior requests accessible while builds are off and blocks new billable
     .fn<typeof teamRequest>()
     .mockResolvedValueOnce({ catalog: { ...catalog, admin: false, buildsEnabled: false } })
     .mockResolvedValueOnce({ requests: [request] });
-  await using screen = await render(
-    <TeamRequests environmentId={environmentId} projectId={projectId} request={send} />,
-  );
+  await using screen = await render(<TeamRequests {...owner} request={send} />);
   expect(send).not.toHaveBeenCalled();
   await screen.getByRole("button", { name: "Team request" }).click();
   await userEvent.fill(page.getByLabelText("What would you like to change?"), prompt);
@@ -212,9 +208,7 @@ it("offers to stop an unconfirmed agent whose chat is known and says when one ne
     .mockResolvedValueOnce({
       requests: [{ ...request, children: [{ ...lost, threadId: null }] }],
     });
-  await using screen = await render(
-    <TeamRequests environmentId={environmentId} projectId={projectId} request={send} />,
-  );
+  await using screen = await render(<TeamRequests {...owner} request={send} />);
   await screen.getByRole("button", { name: "Team request" }).click();
   await button("Progress").click();
   await expect.element(page.getByText("Design Mac · Unconfirmed")).toBeVisible();
@@ -238,8 +232,7 @@ it("sends only the same request again after a lost reply, even after Back or clo
     return { requests: [{ ...request, requestId: command.requestId }] };
   };
   const starts = () => commands.filter((command) => command.action === "start");
-  const open = () =>
-    render(<TeamRequests environmentId={environmentId} projectId={projectId} request={send} />);
+  const open = () => render(<TeamRequests {...owner} request={send} />);
   {
     await using screen = await open();
     await screen.getByRole("button", { name: "Team request" }).click();
@@ -272,7 +265,7 @@ it("sends only the same request again after a lost reply, even after Back or clo
 
 it("allows a new request once history shows the server never got the last one", async () => {
   const command = { action: "start", projectId, requestId: "lost", revision: 2, prompt } as const;
-  savePendingStart(environmentId, projectId, {
+  savePendingStart(owner, {
     command: { ...command, tasks: [...plan.tasks] },
     sentAt: 0,
   });
@@ -281,9 +274,7 @@ it("allows a new request once history shows the server never got the last one", 
     .mockResolvedValueOnce({ catalog })
     .mockResolvedValueOnce({ error: "offline" })
     .mockResolvedValueOnce({ requests: [] });
-  await using screen = await render(
-    <TeamRequests environmentId={environmentId} projectId={projectId} request={send} />,
-  );
+  await using screen = await render(<TeamRequests {...owner} request={send} />);
   await screen.getByRole("button", { name: "Team request" }).click();
   await button("Retry").click();
   await expect.element(page.getByText(/saved in Git/)).toBeVisible();
@@ -293,5 +284,47 @@ it("allows a new request once history shows the server never got the last one", 
   await expect.element(page.getByText("No requests yet.")).toBeVisible();
   await button("Back").click();
   await expect.element(button("Suggest projects")).toBeVisible();
-  expect(readPendingStart(environmentId, projectId)).toBeUndefined();
+  expect(readPendingStart(owner)).toBeUndefined();
 });
+
+it("keeps one person's unconfirmed request from the next person to use the browser", async () => {
+  const command = { action: "start", projectId, requestId: "lost", revision: 2, prompt } as const;
+  const pending = { command: { ...command, tasks: [...plan.tasks] }, sentAt: 0 };
+  savePendingStart(owner, pending);
+  const send = vi.fn<typeof teamRequest>().mockResolvedValue({ catalog });
+  const blair = { ...owner, actorId: SteeringAuthorId.make("blair") };
+  await using screen = await render(<TeamRequests {...blair} request={send} />);
+  await screen.getByRole("button", { name: "Team request" }).click();
+  await expect.element(button("Suggest projects")).toBeVisible();
+  expect(page.getByText(prompt).query()).toBeNull();
+  expect(button("Retry").query()).toBeNull();
+  expect(readPendingStart(owner)).toEqual(pending);
+  savePendingStart(owner, undefined);
+});
+
+it.each(["started", "refused"])(
+  "leaves another tab's unconfirmed request in place when its own is %s",
+  async (outcome) => {
+    const command = { action: "start", projectId, requestId: "mine", revision: 2, prompt } as const;
+    const mine = { command: { ...command, tasks: [...plan.tasks] }, sentAt: 0 };
+    const other = { ...mine, command: { ...mine.command, requestId: "other-tab" } };
+    savePendingStart(owner, mine);
+    const send = vi
+      .fn<typeof teamRequest>()
+      .mockResolvedValueOnce({ catalog })
+      .mockImplementationOnce(async () => {
+        savePendingStart(owner, other);
+        return outcome === "started"
+          ? { requests: [{ ...request, requestId: "mine" }] }
+          : { error: "offline" };
+      });
+    await using screen = await render(<TeamRequests {...owner} request={send} />);
+    await screen.getByRole("button", { name: "Team request" }).click();
+    await button("Retry").click();
+    await expect
+      .element(page.getByText(outcome === "started" ? "Design Mac · Running" : /saved in Git/))
+      .toBeVisible();
+    expect(readPendingStart(owner)).toEqual(other);
+    savePendingStart(owner, undefined);
+  },
+);

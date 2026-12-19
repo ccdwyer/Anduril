@@ -14545,6 +14545,7 @@
   "01f7b9c38e212066": "Esta pasta tem um histórico do Git salvo.",
   "ddd2a892e7594eb1": "Faça o primeiro commit no seu aplicativo Git e verifique novamente.",
   "252e66a18b87b593": "Salve no Git as alterações nos arquivos de pacotes e verifique novamente.",
+  "99879b64a3f2c01e": "O Git ignora um dos arquivos de pacotes deste projeto, então as cópias dos agentes não o incluirão. Pergunte ao proprietário do projeto como configurá-lo.",
   "c6c5ea69ebae6dc6": "Para executar agentes aqui, escolha uma pasta que você clonou com o Git. Se usar a pasta apenas para o Quadro da equipe, você pode pular esta etapa.",
   "84802fa067694a4b": "Nenhum arquivo de pacotes compatível requer instalação.",
   "89af3cf6ba8fd72f": "Só continue se confiar neste projeto. O Anduril vai preparar os pacotes aqui e copiá-los para os novos espaços de trabalho dos agentes neste computador.",

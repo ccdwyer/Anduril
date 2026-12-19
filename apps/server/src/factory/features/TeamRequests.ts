@@ -120,7 +120,8 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
   const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Effect.orElseSucceed(() => false));
   const lock = yield* Semaphore.make(1);
   const load = new Map<string, number>();
-  const retryNow = yield* Latch.make();
+  // Replaced by each Stop, so a watcher also notices one made while it was busy.
+  let nextStop = Latch.makeUnsafe();
   const buildsOpen = Effect.fn("TeamRequests.buildsOpen")(function* (projectId: ProjectId) {
     return (
       (yield* buildsDecision(sql, projectId)) === null &&
@@ -151,6 +152,7 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
   const watch = Effect.fn("TeamRequests.watch")(function* (key: ChildKey, receipt: AgentTurn) {
     let delay = RETRY_DELAY;
     while (true) {
+      const stop = nextStop;
       if (yield* store.stopRequested(key)) yield* interrupt(receipt);
       const result = yield* computers.result(receipt).pipe(Effect.result);
       if (result._tag === "Success") {
@@ -163,7 +165,7 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
         return;
       }
       yield* store.finish({ ...key, status: "unknown", result: null });
-      yield* retryNow.await.pipe(Effect.timeoutOption(delay));
+      yield* stop.await.pipe(Effect.timeoutOption(delay));
       delay = Duration.min(Duration.times(delay, 2), MAX_RETRY_DELAY);
     }
   });
@@ -283,7 +285,9 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
         ({ receipt }) => interrupt(receipt),
         { concurrency: 8 },
       );
-      yield* retryNow.release;
+      const made = nextStop;
+      nextStop = Latch.makeUnsafe();
+      yield* made.open;
       if (stopped.includes(null)) return refused("unavailable");
       return yield* history(projectId, actorId);
     }

@@ -14226,6 +14226,7 @@
   "01f7b9c38e212066": "This folder has a saved Git history.",
   "ddd2a892e7594eb1": "Save a first commit in your Git app, then check again.",
   "252e66a18b87b593": "Save your package file changes in Git, then check again.",
+  "99879b64a3f2c01e": "Git ignores one of this project’s package files, so agents’ copies won’t have it. Ask the project owner how to set up this project.",
   "c6c5ea69ebae6dc6": "Choose a folder you cloned from Git to run agents here. A folder used only for the team Board can skip this step.",
   "84802fa067694a4b": "No supported package files need installation.",
   "89af3cf6ba8fd72f": "Only continue if you trust this project. Anduril will prepare its packages here and copy them into new agent workspaces on this computer.",

@@ -5,6 +5,7 @@ import type {
   FactoryTeamCommand,
   FactoryTeamResponse,
   ProjectId,
+  SteeringAuthorId,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { HistoryIcon, MonitorIcon, NetworkIcon, PlusIcon } from "lucide-react";
@@ -31,6 +32,7 @@ import {
   type PendingStart,
   readPendingStart,
   savePendingStart,
+  settlePendingStart,
   type StartCommand,
 } from "./pendingTeamRequest";
 import { teamRequest } from "./teamRequestApi";
@@ -60,7 +62,7 @@ function byProject(targets: Catalog["targets"]) {
   return projects;
 }
 
-type TeamRequestProps = Scope & { request?: typeof teamRequest };
+type TeamRequestProps = Scope & { actorId: SteeringAuthorId; request?: typeof teamRequest };
 
 export function TeamRequests(scope: TeamRequestProps) {
   const gt = useGT();
@@ -77,8 +79,14 @@ export function TeamRequests(scope: TeamRequestProps) {
   );
 }
 
-function RequestPanel({ environmentId, projectId, request = teamRequest }: TeamRequestProps) {
+function RequestPanel({
+  environmentId,
+  projectId,
+  actorId,
+  request = teamRequest,
+}: TeamRequestProps) {
   const gt = useGT();
+  const owner = { environmentId, projectId, actorId };
   const [view, setView] = useState<"compose" | "configure" | "review" | "history">("compose");
   const [prompt, setPrompt] = useState("");
   const [catalog, setCatalog] = useState<Catalog>();
@@ -86,12 +94,10 @@ function RequestPanel({ environmentId, projectId, request = teamRequest }: TeamR
   const [requests, setRequests] = useState<Requests>();
   const [focus, setFocus] = useState<string>();
   // A start the server may or may not have. Only its own id may be sent until that is known.
-  const [pending, setPendingState] = useState<PendingStart | undefined>(() =>
-    readPendingStart(environmentId, projectId),
-  );
-  const setPending = (next: PendingStart | undefined) => {
-    setPendingState(next);
-    savePendingStart(environmentId, projectId, next);
+  const [pending, setPending] = useState<PendingStart | undefined>(() => readPendingStart(owner));
+  const settle = (settled: PendingStart, next?: PendingStart) => {
+    setPending(next);
+    settlePendingStart(owner, settled, next);
   };
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<FactoryTeamCommand["action"] | undefined>("catalog");
@@ -133,7 +139,7 @@ function RequestPanel({ environmentId, projectId, request = teamRequest }: TeamR
     }
     if (reply.catalog) setCatalog(reply.catalog);
     if (reply.requests) setRequests(reply.requests);
-    if (pending && reply.requests && historySettles(pending, reply.requests)) setPending(undefined);
+    if (pending && reply.requests && historySettles(pending, reply.requests)) settle(pending);
     return reply;
   };
   const start = async (command: StartCommand) => {
@@ -141,12 +147,13 @@ function RequestPanel({ environmentId, projectId, request = teamRequest }: TeamR
     // Saved before it is sent, because closing the dialog drops the reply.
     const sent = { command, sentAt: Date.now() };
     setPending(sent);
+    savePendingStart(owner, sent);
     const reply = await send(command, (error) => {
       // A refusal settles a first try, but says nothing about an earlier one still unaccounted for.
-      if (error !== undefined && error !== "unavailable") setPending(earlier);
+      if (error !== undefined && error !== "unavailable") settle(sent, earlier);
     });
     if (!reply?.requests) return;
-    setPending(undefined);
+    settle(sent);
     setFocus(command.requestId);
     setView("history");
     setPrompt("");

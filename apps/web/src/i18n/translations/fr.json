@@ -14558,6 +14558,7 @@
   "01f7b9c38e212066": "Ce dossier contient un historique Git enregistré.",
   "ddd2a892e7594eb1": "Créez un premier commit dans votre application Git, puis relancez la vérification.",
   "252e66a18b87b593": "Enregistrez dans Git les modifications des fichiers de paquets, puis relancez la vérification.",
+  "99879b64a3f2c01e": "Git ignore l’un des fichiers de paquets de ce projet : les copies des agents ne le contiendront donc pas. Demandez au propriétaire du projet comment le configurer.",
   "c6c5ea69ebae6dc6": "Pour exécuter des agents ici, choisissez un dossier que vous avez cloné avec Git. Si ce dossier sert uniquement au Tableau de l’équipe, vous pouvez ignorer cette étape.",
   "84802fa067694a4b": "Aucun fichier de paquets pris en charge ne nécessite d’installation.",
   "89af3cf6ba8fd72f": "Ne continuez que si vous faites confiance à ce projet. Anduril préparera les paquets ici et les copiera dans les nouveaux espaces de travail des agents sur cet ordinateur.",

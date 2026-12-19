@@ -246,7 +246,11 @@ export function ProjectChecks({ project, state }: { project: ProjectCheck; state
               ? gt`Save a first commit in your Git app, then check again.`
               : repository === "unsaved"
                 ? gt`Save your package file changes in Git, then check again.`
-                : gt`Choose a folder you cloned from Git to run agents here. A folder used only for the team Board can skip this step.`}
+                : repository === "ignored"
+                  ? gt`Git ignores one of this project’s package files, so agents’ copies won’t have it. Ask the project owner how to set up this project.`
+                  : repository === "unchecked"
+                    ? gt`Could not verify the project files. Check that this folder is accessible.`
+                    : gt`Choose a folder you cloned from Git to run agents here. A folder used only for the team Board can skip this step.`}
         </Status>
       )}
       {dependencies.length === 0 ? (

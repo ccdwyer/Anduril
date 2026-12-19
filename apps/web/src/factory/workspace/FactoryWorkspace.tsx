@@ -368,6 +368,7 @@ function WorkspaceSection({ env, project, location }: WorkspaceProps) {
             <Suspense fallback={null}>
               <TeamRequests
                 key={JSON.stringify([environmentId, projectId, actorId])}
+                actorId={actorId}
                 environmentId={environmentId}
                 projectId={projectId}
               />

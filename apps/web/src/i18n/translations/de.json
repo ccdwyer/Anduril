@@ -14604,6 +14604,7 @@
   "01f7b9c38e212066": "Für diesen Ordner ist ein Git-Verlauf gespeichert.",
   "ddd2a892e7594eb1": "Erstelle in deiner Git-App den ersten Commit und prüfe dann erneut.",
   "252e66a18b87b593": "Speichere deine Änderungen an den Paketdateien in Git und prüfe dann erneut.",
+  "99879b64a3f2c01e": "Git ignoriert eine der Paketdateien dieses Projekts. Sie fehlt deshalb in den Kopien der Agenten. Frage den Projektinhaber, wie dieses Projekt eingerichtet werden soll.",
   "c6c5ea69ebae6dc6": "Wähle einen mit Git geklonten Ordner aus, um hier Agenten auszuführen. Wenn du den Ordner nur für das Team-Board verwendest, kannst du diesen Schritt überspringen.",
   "84802fa067694a4b": "Für die unterstützten Paketdateien ist keine Installation nötig.",
   "89af3cf6ba8fd72f": "Fahre nur fort, wenn du diesem Projekt vertraust. Anduril bereitet die Pakete hier vor und kopiert sie auf diesem Computer in neue Arbeitsbereiche für Agenten.",

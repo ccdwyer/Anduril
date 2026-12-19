@@ -339,7 +339,10 @@ it.effect(
 // The coordinator of one agent whose computer is asleep until a result is offered.
 const coordinator = Effect.gen(function* () {
   const asked = yield* Queue.unbounded<string>();
-  const answers = { awake: false, stopWorks: false };
+  const answers: { awake: boolean; stopWorks: boolean; held?: Deferred.Deferred<void> } = {
+    awake: false,
+    stopWorks: false,
+  };
   const interrupted: string[] = [];
   const { execute } = yield* makeTeamRequests({
     sessionActive: () => Effect.succeed(true),
@@ -350,6 +353,7 @@ const coordinator = Effect.gen(function* () {
       result: ({ threadId }) =>
         Effect.gen(function* () {
           yield* Queue.offer(asked, threadId);
+          if (answers.held) yield* Deferred.await(answers.held);
           if (!answers.awake) return yield* new WorkflowAgentError({ reason: "asleep" });
           return { ending: "stopped" as const, detail: "interrupted", reply: "" };
         }),
@@ -368,17 +372,45 @@ const coordinator = Effect.gen(function* () {
   return { execute, asked, answers, interrupted, child };
 });
 
+const sleepingAgent = Effect.gen(function* () {
+  yield* setup;
+  const store = yield* makeTeamStore;
+  const request = { projectId, actorId: SteeringAuthorId.make("alex"), requestId: "asleep" };
+  const checkout = copy("Laptop", "Web");
+  yield* store.submit({ ...request, prompt, children: [{ key: "web", task: "Go", checkout }] });
+  yield* store.claim({ ...request, key: "web" });
+  const receipt = { environment: "Laptop", threadId: "chat", turnId: "first" };
+  yield* store.recordLaunch({ ...request, key: "web", receipt });
+  return { action: "stop", projectId, requestId: request.requestId } as const;
+});
+
+it.effect("repeats a Stop that was made while the result was being fetched", () =>
+  Effect.gen(function* () {
+    const stop = yield* sleepingAgent;
+    const { execute, asked, answers, interrupted, child } = yield* coordinator;
+    yield* Queue.take(asked);
+    // The second round covers a repeated Stop, when the first is already on record.
+    for (const stopWorks of [false, true]) {
+      const held = yield* Deferred.make<void>();
+      answers.held = held;
+      yield* TestClock.adjust("5 minutes");
+      yield* Queue.take(asked);
+      assert.strictEqual((yield* execute(stop, member)).error, "unavailable");
+      delete answers.held;
+      answers.stopWorks = stopWorks;
+      yield* Deferred.succeed(held, undefined);
+      // Asked again at once, without the clock moving.
+      yield* Queue.take(asked);
+    }
+    yield* TestClock.adjust("1 second");
+    assert.deepStrictEqual(interrupted, ["chat"]);
+    assert.strictEqual((yield* child)?.status, "stopped");
+  }).pipe(Effect.provide(services), enabled),
+);
+
 it.effect("keeps asking a sleeping computer, resumes after a restart and can still stop it", () =>
   Effect.gen(function* () {
-    yield* setup;
-    const store = yield* makeTeamStore;
-    const request = { projectId, actorId: SteeringAuthorId.make("alex"), requestId: "asleep" };
-    const checkout = copy("Laptop", "Web");
-    yield* store.submit({ ...request, prompt, children: [{ key: "web", task: "Go", checkout }] });
-    yield* store.claim({ ...request, key: "web" });
-    const receipt = { environment: "Laptop", threadId: "chat", turnId: "first" };
-    yield* store.recordLaunch({ ...request, key: "web", receipt });
-
+    const stop = yield* sleepingAgent;
     yield* Effect.gen(function* () {
       const { asked, child } = yield* coordinator;
       yield* Queue.take(asked);
@@ -395,7 +427,6 @@ it.effect("keeps asking a sleeping computer, resumes after a restart and can sti
     const { execute, asked, answers, interrupted, child } = yield* coordinator;
     yield* Queue.take(asked);
     yield* TestClock.adjust("1 second");
-    const stop = { action: "stop", projectId, requestId: request.requestId } as const;
     assert.strictEqual((yield* execute(stop, member)).error, "unavailable");
     yield* Queue.take(asked);
     assert.strictEqual((yield* child)?.status, "unknown");

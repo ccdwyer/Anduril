@@ -933,6 +933,20 @@ it("checks Git and prepares only the selected project with consent, then recheck
   await click("Install Git");
   await click("Check again");
   await expect.element(page.getByText("Git 2.54.0 is installed")).toBeVisible();
+  for (const [repository, message] of [
+    ["ignored", /Git ignores one of this project’s package files/],
+    ["unchecked", /Could not verify the project files/],
+  ] as const) {
+    state.checkComputer.mockResolvedValueOnce({
+      tools,
+      project: { ...project, repository },
+      agentReady: false,
+    });
+    await click("Check again");
+    await expect.element(page.getByText(message)).toBeVisible();
+    expect(pageText()).not.toContain("Save your package file changes");
+  }
+  await click("Check again");
   await click("Install dependencies");
   expect(state.checkComputer).toHaveBeenLastCalledWith(
     primaryId,

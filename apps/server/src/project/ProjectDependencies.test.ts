@@ -313,6 +313,11 @@ it.layer(NodeServices.layer)("ProjectDependencies", (it) => {
         yield* bun.write("bunfig.toml", settings);
         expect(yield* bun.inspect).toMatchObject({ kind: "unsupported", manager: "bun" });
       }
+      yield* bun.remove("bunfig.toml");
+      yield* bun.write("Bunfig.toml", '[install.security]\nscanner = "./run-me.ts"');
+      const fs = yield* FileSystem.FileSystem;
+      const ignoresCase = yield* fs.exists(bun.root + "/bunfig.toml");
+      expect((yield* bun.inspect).kind).toBe(ignoresCase ? "unsupported" : "missing");
     }),
   );
 });

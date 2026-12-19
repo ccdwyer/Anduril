@@ -14511,6 +14511,7 @@
   "01f7b9c38e212066": "Esta carpeta tiene un historial de Git guardado.",
   "ddd2a892e7594eb1": "Crea el primer commit en tu aplicación de Git y vuelve a comprobarlo.",
   "252e66a18b87b593": "Guarda en Git los cambios de los archivos de paquetes y vuelve a comprobarlo.",
+  "99879b64a3f2c01e": "Git ignora uno de los archivos de paquetes de este proyecto, así que las copias de los agentes no lo incluirán. Pregunta al propietario del proyecto cómo configurarlo.",
   "c6c5ea69ebae6dc6": "Para ejecutar agentes aquí, elige una carpeta que hayas clonado con Git. Si solo usas la carpeta para el Tablero del equipo, puedes omitir este paso.",
   "84802fa067694a4b": "No hay archivos de paquetes compatibles que requieran instalación.",
   "89af3cf6ba8fd72f": "Continúa solo si confías en este proyecto. Anduril preparará los paquetes aquí y los copiará en los nuevos espacios de trabajo de los agentes en este equipo.",
