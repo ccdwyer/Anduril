@@ -737,6 +737,15 @@ it("identifies who can unblock a starter before sending any mutations", async ()
     expect(card.element().textContent).toContain(
       "Ask the server administrator to turn on the browser check",
     );
+    rpc.products = { projectProducts: { choice: "other", updatedAtMs: 1, phones: [] } };
+    await screen.rerender(panels());
+    expect(card.element().textContent).toContain("Turn on a project command in project setup.");
+    rpc.role = "workflow_admin";
+    await screen.rerender(panels());
+    expect(card.element().textContent).toContain(
+      "Ask a project owner to choose a project command.",
+    );
+    rpc.role = "owner";
     rpc.products = {
       projectProducts: { choice: "phone", updatedAtMs: 1, phones: ["ios"] },
       mobileVerifiers: { ios: null, android: "missing" },

@@ -27,8 +27,14 @@ export function RequiredProjectChecks({
   const gt = useGT();
   const [list] = useState(createConnectionsQuery);
   const query = useEnvironmentQuery(list({ environmentId, input: { projectId, kind: "harness" } }));
+  if (query.isPending && !query.data) return <p role="status">{gt`Loading project checks…`}</p>;
   if (query.error || !query.data?.projectScripts)
-    return <Button size="compact" variant="outline" onClick={query.refresh}>{gt`Refresh`}</Button>;
+    return (
+      <div role="alert" className="flex flex-wrap items-center gap-2">
+        <p>{gt`Couldn’t load project checks.`}</p>
+        <Button size="compact" variant="outline" onClick={query.refresh}>{gt`Refresh`}</Button>
+      </div>
+    );
   return (
     <ProjectChecks
       required
