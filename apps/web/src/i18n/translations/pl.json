@@ -29506,7 +29506,7 @@
   "dfffc694259a66ee": "Ten sam model sprawdzi własną pracę. Nie będzie to niezależna opinia.",
   "baaa98e58f371a09": "Inny model Claude przyjrzy się zmianom ponownie.",
   "996b872fa0ea25ab": "Opinia drugiego modelu",
-  "37916c9779d334a8": "Każde zgłoszenie sprawdzono osobno. Drugi model nie sprawdził łącznego wyniku.",
+  "751c076395743167": "Drugie recenzje dotyczą pojedynczych zgłoszeń. Drugi model nie sprawdził połączonego wyniku.",
   "0323bea010f0fe23": ["Zgłoszenie ", ["ticket"]],
   "aec65e07e4b44221": ["Model tworzący: ", ["builder"]],
   "5bf14b8e196209f3": "nieznany",

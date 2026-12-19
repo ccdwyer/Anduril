@@ -13,6 +13,8 @@ import {
   WorkflowDraftId,
   WorkflowNodeId,
 } from "@t3tools/contracts";
+import { sha256 } from "@noble/hashes/sha2";
+import * as Hex from "effect/encoding/Hex";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 const field = (max: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max));
@@ -164,7 +166,10 @@ export const prepareIntakeStarter = Effect.fn("prepareIntakeStarter")(function* 
   const { workflowId } = definition;
   const expectedCanonicalSha256 = digest(definition);
   const draftId = options.change
-    ? WorkflowDraftId.make("second-review-" + expectedCanonicalSha256)
+    ? WorkflowDraftId.make(
+        "second-review-" +
+          Hex.encode(sha256(new TextEncoder().encode(expectedCanonicalSha256 + ":" + actorId))),
+      )
     : intakeStarterDraftId(projectId);
   const validation = yield* options.validate({ projectId, definition, baseVersion });
   if (!validation.valid) return { status: "invalid", issues: validation.issues } as const;

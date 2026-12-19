@@ -223,12 +223,26 @@ const make = Effect.gen(function* () {
       });
   });
 
-  const checkFeatures = Effect.fn("PublishController.checkFeatures")(function* (
+  const checkWorkflowChange = Effect.fn("PublishController.checkWorkflowChange")(function* (
     session: DRpcSession,
     definition: WorkflowDefinitionV1,
     confirmedFeatures: readonly string[] | undefined,
-    reviewSwitch = false,
+    active: WorkflowDefinitionV1 | undefined,
+    reviewStarterVersion?: number,
   ) {
+    const before = active && starterReview(active, canonicalDefinitionSha256);
+    const after = starterReview(definition, canonicalDefinitionSha256);
+    const reviewChanged = before?.model !== after?.model || before?.effort !== after?.effort;
+    if (reviewChanged) yield* assertReviewOwner(session, definition.projectId);
+    if (
+      reviewStarterVersion !== undefined &&
+      (active?.version !== reviewStarterVersion || before === undefined || after === undefined)
+    )
+      return yield* new FactoryAuthoringError({
+        reason: "draft_conflict",
+        message: "The workflow changed. Your request was blocked.",
+      });
+    if (reviewChanged) yield* assertChatsReady(definition);
     const db = Option.orElse(
       yield* Effect.serviceOption(SqlClient.SqlClient),
       () => constructedSql,
@@ -236,9 +250,9 @@ const make = Effect.gen(function* () {
     if (Option.isSome(db)) {
       const affected = yield* runningFeatures(db.value, definition);
       if (affected.length) {
-        if (reviewSwitch)
+        if (reviewChanged)
           return yield* new FactoryAuthoringError({
-            reason: "running_features",
+            reason: "active_version_conflict",
             runningFeatures: affected,
             message:
               "Wait until each of these features finishes or is stopped before changing the second review. " +
@@ -602,31 +616,12 @@ const make = Effect.gen(function* () {
           );
         }
 
-        const active = Option.getOrNull(activeInTxOpt)?.definition;
-        const wasReviewed = active && starterReview(active, canonicalDefinitionSha256);
-        const reviewChange =
-          !!input.reviewStarterVersion ||
-          !!wasReviewed ||
-          !!starterReview(draft.definition, canonicalDefinitionSha256);
-        if (reviewChange) {
-          yield* assertReviewOwner(session, input.projectId);
-          if (
-            input.reviewStarterVersion &&
-            (active?.version !== input.reviewStarterVersion ||
-              wasReviewed === undefined ||
-              starterReview(draft.definition, canonicalDefinitionSha256) === undefined)
-          )
-            return yield* new FactoryAuthoringError({
-              reason: "draft_conflict",
-              message: "The workflow changed. Your request was blocked.",
-            });
-          if (input.reviewStarterVersion) yield* assertChatsReady(draft.definition);
-        }
-        yield* checkFeatures(
+        yield* checkWorkflowChange(
           session,
           draft.definition,
           input.confirmedFeatures,
-          input.reviewStarterVersion !== undefined,
+          Option.getOrNull(activeInTxOpt)?.definition,
+          input.reviewStarterVersion,
         );
         const published = yield* definitionStore.publishDraft({
           projectId: input.projectId,
@@ -695,15 +690,13 @@ const make = Effect.gen(function* () {
               message: "Rollback target failed its identity or digest check.",
             });
           }
-          if (
-            starterReview(currentActiveOpt.value.definition, canonicalDefinitionSha256) ||
-            starterReview(target.definition, canonicalDefinitionSha256)
-          ) {
-            yield* assertReviewOwner(session, input.projectId);
-            yield* assertChatsReady(target.definition);
-          }
           yield* verifyDefinitionTrustedActions(target.definition, trustedActions);
-          yield* checkFeatures(session, target.definition, input.confirmedFeatures);
+          yield* checkWorkflowChange(
+            session,
+            target.definition,
+            input.confirmedFeatures,
+            currentActiveOpt.value.definition,
+          );
           yield* assertApprovalGatesPermitted(
             session,
             input.projectId,

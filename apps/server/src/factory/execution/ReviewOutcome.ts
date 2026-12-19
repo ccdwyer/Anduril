@@ -71,6 +71,7 @@ export const saveReview = Effect.fn("ReviewOutcome.save")(function* (
   result: Outcome,
 ) {
   const text = result.text
+    .replace(/[\u061c\u200e\u200f\u2028\u2029]/gu, "")
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, " ")
     .slice(0, 8000);
   yield* sql`INSERT INTO factory_second_reviews (run_id,node_id,attempt_id,head_sha,candidate_id,status,text) VALUES (${candidate.runId},${REVIEW_NODE_ID},${attempt},${candidate.headSha},${candidate.candidateId},${result.status},${text}) ON CONFLICT DO NOTHING`;
@@ -80,7 +81,7 @@ export const saveReview = Effect.fn("ReviewOutcome.save")(function* (
 }, Effect.mapError(failure));
 
 export const SEPARATE_TICKETS =
-  "Each ticket was reviewed separately. The combined result was not reviewed by the second model.";
+  "Second reviews cover individual tickets. The combined result was not reviewed by the second model.";
 type RecordedReview = NonNullable<
   FactoryExecutionGetCandidateManifestResult["secondReviews"]
 >[number];

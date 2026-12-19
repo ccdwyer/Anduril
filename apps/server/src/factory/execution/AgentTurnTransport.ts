@@ -1001,7 +1001,8 @@ export const makeLiveAgentTurnTransportLayer = (options?: {
       });
       const routed = yield* route(local);
       const settings = Option.getOrUndefined(yield* Effect.serviceOption(ServerSettingsService));
-      if (!settings || !providers || pin === "off" || pin === "unreadable") return routed;
+      if (!settings || !providers || pin === "unreadable") return routed;
+      if (pin === "off") return { ...routed, opinionDisabled: true as const };
       const prepared = new WeakMap<object, ProviderMeteredDispatcher.AgentTransport>();
       const refusal = () =>
         denied(

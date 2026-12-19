@@ -27864,7 +27864,7 @@
   "dfffc694259a66ee": "Dasselbe Modell prüft seine eigene Arbeit. Das ist keine unabhängige Einschätzung.",
   "baaa98e58f371a09": "Ein anderes Claude-Modell wirft einen zweiten Blick darauf.",
   "996b872fa0ea25ab": "Einschätzung des zweiten Modells",
-  "37916c9779d334a8": "Jedes Ticket wurde einzeln geprüft. Das zweite Modell hat das Gesamtergebnis nicht geprüft.",
+  "751c076395743167": "Zweitprüfungen beziehen sich auf einzelne Tickets. Das zweite Modell hat das Gesamtergebnis nicht geprüft.",
   "0323bea010f0fe23": ["Ticket ", ["ticket"]],
   "aec65e07e4b44221": ["Erstellt von ", ["builder"]],
   "5bf14b8e196209f3": "unbekannt",

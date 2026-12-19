@@ -1,3 +1,4 @@
+import { REVIEW_NODE_ID } from "@t3tools/shared/factoryWorkflowProposals";
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for durable execution ledger entity identifiers.
 import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeCrypto from "node:crypto";
@@ -1654,6 +1655,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
   }).pipe(Effect.mapError(mapStoreError("verifyNewWork")));
   const verifyBuilds = Effect.fn("ExecutionLedgerStore.verifyBuilds")(function* (
     projectId: string,
+    review = false,
   ) {
     if (options.checkBuilds === false) return;
     const off = yield* buildsDecision(sql, projectId);
@@ -1661,7 +1663,8 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
     // confirmed off is final.
     if (off)
       return yield* new ExecutionLedgerError({
-        reason: off === "unchecked" ? "store" : "builds_disabled",
+        reason:
+          off === "unchecked" || (review && off === "unreadable") ? "store" : "builds_disabled",
         message: buildsOffMessage(off),
       });
   });
@@ -1671,12 +1674,13 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
   )(
     function* ({ dispatchId, inputDigest, createdAtMs }, budget, verifyLease) {
       const [reservation] = yield* sql<{
+        node_id: string;
         project_id: string;
         request_id: string;
         billing_actor_id: string | null;
         thread_id: string | null;
       }>`
-        SELECT project_id, request_id, billing_actor_id, thread_id FROM factory_dispatch_outbox
+        SELECT project_id, request_id, billing_actor_id, thread_id, node_id FROM factory_dispatch_outbox
         WHERE dispatch_id=${dispatchId} AND input_digest=${inputDigest} AND created_at_ms=${createdAtMs}
           AND status='reserved' AND turn_id IS NULL AND settled_at_ms IS NULL
       `;
@@ -1687,7 +1691,7 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
         });
       }
       // Builds switched off refuse before anything else is checked or held.
-      yield* verifyBuilds(reservation.project_id);
+      yield* verifyBuilds(reservation.project_id, reservation.node_id === REVIEW_NODE_ID);
       const projectId = ProjectId.make(reservation.project_id);
       const requestId = FactoryRequestId.make(reservation.request_id);
       if (requestId.startsWith("freq:")) {

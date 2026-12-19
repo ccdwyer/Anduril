@@ -1,3 +1,5 @@
+import { REVIEW_NODE_ID, starterReview } from "@t3tools/shared/factoryWorkflowProposals";
+import { canonicalDefinitionSha256 } from "./registry/CanonicalSerializer.ts";
 import { FactoryAuthoringError } from "@t3tools/contracts";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -303,17 +305,6 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
           Effect.orElseSucceed(() => undefined),
         );
       const pin = yield* readBuildsPin;
-      if (pin === "off" || pin === "unreadable") {
-        const switchedOff = () =>
-          Effect.fail(
-            new StepFailed({
-              reason: "builds_disabled",
-              message: buildsOffMessage(pin === "off" ? "pinned_off" : "unreadable"),
-            }),
-          );
-        return { stepHandler: switchedOff, trustedActionHandler: switchedOff };
-      }
-
       const templateResolver = yield* PromptTemplateResolverPort;
       const definitions = yield* WorkflowDefinitionStorePort;
       const dispatcherOpt = yield* Effect.serviceOption(ProviderMeteredDispatcher);
@@ -385,7 +376,7 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
           })
         : failClosedTrustedActionHandler;
 
-      return {
+      const hooks = {
         stepHandler: Option.isSome(dispatcherOpt)
           ? dispatcherOpt.value.makeInterpreterStepHook({
               templateResolver,
@@ -413,6 +404,23 @@ export const layerWith = (options: DRuntimeOptions = {}) => {
             )
           : failClosedTrustedActionHandler,
       };
+      if (pin === "off" || pin === "unreadable") {
+        const switchedOff = () =>
+          Effect.fail(
+            new StepFailed({
+              reason: "builds_disabled",
+              message: buildsOffMessage(pin === "off" ? "pinned_off" : "unreadable"),
+            }),
+          );
+        const stepHandler: typeof failClosedStepHandler = (context) =>
+          context.node.nodeId === REVIEW_NODE_ID &&
+          starterReview(context.definition, canonicalDefinitionSha256)
+            ? hooks.stepHandler(context)
+            : switchedOff();
+        return { stepHandler, trustedActionHandler: switchedOff };
+      }
+
+      return hooks;
     }),
   );
 

@@ -595,6 +595,7 @@ export interface AgentTurnDispatchResult {
  */
 export interface AgentTransport {
   readonly opinion?: AgentTransport;
+  readonly opinionDisabled?: true;
   readonly hasRemoteReviewer?: (projectId: string) => boolean;
   /** Reject invalid routes before reserving budget. Readback bypasses new dispatch policy. */
   readonly preflight?: (
@@ -1407,7 +1408,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             }),
           ),
         );
-      const turnOutcome = yield* Effect.suspend(() => {
+      const launch = Effect.suspend(() => {
         checkingLaunch = route.verifiesLaunch === true;
         return route.dispatchTurn({
           ...request,
@@ -1416,7 +1417,10 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
           verifyLaunch: verifyLaunch(Effect.void),
           verifyContinuation: verifyLaunch,
         });
-      }).pipe(
+      });
+      const turnOutcome = yield* (
+        input.nodeId === REVIEW_NODE_ID ? Effect.andThen(verifyLaunch(Effect.void), launch) : launch
+      ).pipe(
         Effect.timeoutOption(Duration.millis(input.timeoutMs)),
         Effect.catch((err) =>
           Effect.gen(function* () {
@@ -1696,7 +1700,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             ),
           );
           // A new step waits for builds before any lease or worktree; a replay only reads its receipt.
-          if (!prior)
+          if (!prior && !opinion)
             yield* ledger
               .verifyBuilds(corr.projectId)
               .pipe(
@@ -2293,8 +2297,28 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                   );
                 if (!builder)
                   return yield* leaseFailure("No recorded builder turn for the second review.");
-                const input = yield* reviewInput(repoPath, manifest, context.input);
+                const off = yield* buildsDecision(db, projectId);
+                if (
+                  off === "unchecked" ||
+                  off === "unreadable" ||
+                  (!transport.opinion && !transport.opinionDisabled)
+                )
+                  return yield* unavailableReview();
                 const record = (outcome: Outcome) => saveReview(db, manifest, attemptId, outcome);
+                const noCharge = Effect.gen(function* () {
+                  const [existing] =
+                    yield* db`SELECT 1 FROM factory_dispatch_outbox WHERE correlation_id=${correlationId} AND attempt_id=${attemptId}`.pipe(
+                      Effect.mapError(unavailableReview),
+                    );
+                  if (existing) return yield* unavailableReview();
+                  const saved = yield* record({
+                    status: "failed",
+                    text: "The second review could not start. Nothing was charged.",
+                  });
+                  return finished(saved.status);
+                });
+                if (off || transport.opinionDisabled) return yield* noCharge;
+                const input = yield* reviewInput(repoPath, manifest, context.input);
                 if (input == null && prior)
                   return yield* reviewHold(
                     "Restore the recorded candidate to reconcile the second review.",
@@ -2348,18 +2372,11 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                     dispatchHold: error.reason,
                     message: error.message,
                   });
-                if (error.reviewRefused && !error.debitPending) {
-                  const [existing] =
-                    yield* db`SELECT 1 FROM factory_dispatch_outbox WHERE correlation_id=${correlationId} AND attempt_id=${attemptId}`.pipe(
-                      Effect.mapError(unavailableReview),
-                    );
-                  if (existing) return yield* reviewHold(error.message);
-                  const saved = yield* record({
-                    status: "failed",
-                    text: "The second review could not start. Nothing was charged.",
-                  });
-                  return finished(saved.status);
-                }
+                if (
+                  (error.reviewRefused || error.reason === "builds_disabled") &&
+                  !error.debitPending
+                )
+                  return yield* noCharge;
                 const [launch] = yield* db<{
                   status: string;
                   error_message: string | null;

@@ -15,6 +15,7 @@ const row = {
 it("keeps the opinion plain text with no links, images or actions", async () => {
   await using screen = await render(<SecondReview reviews={[row]} />);
   expect(screen.container.textContent).toContain(row.text);
+  expect(screen.container.querySelector('p[dir="auto"]')?.textContent).toBe(row.text);
   expect(screen.container.textContent).toContain(row.builder);
   expect(screen.container.textContent).toContain(row.reviewer);
   expect(screen.container.querySelector("a,img,button")).toBeNull();
@@ -33,7 +34,7 @@ it("shows each ticket's result and never repeats raw errors or a settled warning
   await using screen = await render(<SecondReview reviews={reviews} />);
   const text = screen.container.textContent;
   for (const phrase of [
-    "Each ticket was reviewed separately. The combined result was not reviewed by the second model.",
+    "Second reviews cover individual tickets. The combined result was not reviewed by the second model.",
     "Ticket A",
     "Ticket B",
     "Ticket C",
@@ -54,7 +55,7 @@ it("shows each ticket's result and never repeats raw errors or a settled warning
 
 it("explains a combined result with no matching ticket records", async () => {
   await using screen = await render(<SecondReview reviews={[]} />);
-  expect(screen.container.textContent).toContain("Each ticket was reviewed separately.");
+  expect(screen.container.textContent).toContain("Second reviews cover individual tickets.");
   expect(screen.container.textContent).toContain(
     "The ticket reviews could not be matched to this build.",
   );

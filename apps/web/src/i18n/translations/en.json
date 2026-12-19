@@ -27374,7 +27374,7 @@
   "dfffc694259a66ee": "The same model will review its own work. This isn't an independent view.",
   "baaa98e58f371a09": "You’ll get a second look from another Claude model.",
   "996b872fa0ea25ab": "Second model’s opinion",
-  "37916c9779d334a8": "Each ticket was reviewed separately. The combined result was not reviewed by the second model.",
+  "751c076395743167": "Second reviews cover individual tickets. The combined result was not reviewed by the second model.",
   "0323bea010f0fe23": ["Ticket ", ["ticket"]],
   "aec65e07e4b44221": ["Built by ", ["builder"]],
   "5bf14b8e196209f3": "not known",

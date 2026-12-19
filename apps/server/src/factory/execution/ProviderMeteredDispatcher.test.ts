@@ -813,7 +813,7 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
       );
       const state: MockBudgetState = { allowed: true, maxTurns: 20, recorded: [] };
       const sqlite = NodeSqliteClient.layer({ filename: NodePath.join(dir, "ledger.db") });
-      const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(
+      const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: true }).pipe(
         Layer.provide(sqlite),
       );
       let grant = true;
@@ -841,6 +841,7 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
         ...transport,
         preflight: (request) => transport.preflight!(request),
         dispatchTurn: (request) => {
+          assert.notStrictEqual(request.attemptId, "late-off");
           if (!crash) return transport.dispatchTurn(request);
           const point = crash;
           return Effect.gen(function* () {
@@ -856,7 +857,27 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
       const dispatcherLayer = ProviderMeteredDispatcher.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
-            ledger,
+            Layer.effect(
+              ExecutionLedgerStore.ExecutionLedgerStore,
+              Effect.map(ExecutionLedgerStore.ExecutionLedgerStore, (store) => ({
+                ...store,
+                verifyDispatchStart: (reservation, budget, lease) =>
+                  Effect.gen(function* () {
+                    const db = yield* SqlClient.SqlClient;
+                    const [row] = yield* db<{
+                      attempt_id: string;
+                    }>`SELECT attempt_id FROM factory_dispatch_outbox WHERE dispatch_id=${reservation.dispatchId} AND status='reserved'`;
+                    const verify = store.verifyDispatchStart(reservation, budget, lease);
+                    if (row?.attempt_id !== "late-off") return yield* verify;
+                    return yield* verify.pipe(
+                      Effect.provideService(
+                        ConfigProvider.ConfigProvider,
+                        ConfigProvider.fromUnknown({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" }),
+                      ),
+                    );
+                  }).pipe(Effect.provide(sqlite), Effect.catchTags({ SqlError: Effect.die })),
+              })),
+            ).pipe(Layer.provide(ledger)),
             makeMockBudgetLayer(state),
             Layer.succeed(ProviderMeteredDispatcher.AgentTurnTransportPort, {
               opinion: withCrash,
@@ -926,6 +947,14 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
         NodeFS.unlinkSync(NodePath.join(dir, ".claude", "remote-settings.json"));
         grant = true;
         mode("ok");
+        const disabled = yield* Effect.flip(run("late-off"));
+        assert.strictEqual(disabled.reason, "builds_disabled");
+        assert.isFalse(NodeFS.existsSync(log));
+        const lateDb = yield* SqlClient.SqlClient;
+        assert.isEmpty(
+          yield* lateDb`SELECT 1 FROM factory_dispatch_outbox WHERE attempt_id='late-off'`,
+        );
+
         crash = "after";
         yield* Effect.flip(run("marker"));
         crash = null;
@@ -1010,6 +1039,10 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
         );
       }).pipe(
         Effect.provide(sqlite),
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ T3CODE_FACTORY_EXECUTION_ENABLED: "1" }),
+        ),
         Effect.ensuring(Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true }))),
       );
     }),

@@ -41,7 +41,7 @@ export function SecondReview({ reviews }: { reviews: Reviews }) {
     <section className="min-w-0 space-y-2 rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
       <h3 className="font-medium">{gt`Second model’s opinion`}</h3>
       {(!reviews.length || reviews.some((r) => r.ticket !== null)) && (
-        <p>{gt`Each ticket was reviewed separately. The combined result was not reviewed by the second model.`}</p>
+        <p>{gt`Second reviews cover individual tickets. The combined result was not reviewed by the second model.`}</p>
       )}
       {!reviews.length && <p>{gt`The ticket reviews could not be matched to this build.`}</p>}
       {reviews.map((r) => (

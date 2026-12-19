@@ -316,6 +316,15 @@ it("reloads the inactive version cached by History when it becomes the active gr
       }),
     ),
   );
+  rollback.mockResolvedValueOnce(
+    AsyncResult.fail(
+      new FactoryAuthoringError({
+        reason: "active_version_conflict",
+        message: "Blocked",
+        runningFeatures: [{ title: "Checkout review", key: "locked" }],
+      }),
+    ),
+  );
   for (const key of ["first", "second"])
     rollback.mockResolvedValueOnce(
       AsyncResult.fail(
@@ -367,6 +376,15 @@ it("reloads the inactive version cached by History when it becomes the active gr
     await expect
       .element(screen.getByText(/Wait until these builds reach approval.*Checkout banner/))
       .toBeVisible();
+    await userEvent.click(screen.getByTestId("workflow-history-rollback"));
+    await expect
+      .element(
+        screen.getByText(
+          /Wait until each of these features finishes or is stopped.*Checkout review/,
+        ),
+      )
+      .toBeVisible();
+    expect(dialogs.read().status).not.toBe("confirming");
     for (const answer of [false, true]) {
       await userEvent.click(screen.getByTestId("workflow-history-rollback"));
       await vi.waitFor(() =>
@@ -381,7 +399,7 @@ it("reloads the inactive version cached by History when it becomes the active gr
       if (!answer)
         await expect.element(screen.getByTestId("workflow-history-rollback")).toBeEnabled();
     }
-    await vi.waitFor(() => expect(rollback).toHaveBeenCalledTimes(4));
+    await vi.waitFor(() => expect(rollback).toHaveBeenCalledTimes(5));
     expect(rollback).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.anything(),

@@ -27900,7 +27900,7 @@
   "dfffc694259a66ee": "Le même modèle relira son propre travail. Cet avis ne sera pas indépendant.",
   "baaa98e58f371a09": "Un autre modèle Claude donnera un deuxième avis.",
   "996b872fa0ea25ab": "Avis du second modèle",
-  "37916c9779d334a8": "Chaque ticket a été examiné séparément. Le second modèle n’a pas examiné le résultat global.",
+  "751c076395743167": "Les secondes revues portent sur chaque ticket. Le second modèle n’a pas examiné le résultat combiné.",
   "0323bea010f0fe23": ["Ticket ", ["ticket"]],
   "aec65e07e4b44221": ["Créé par ", ["builder"]],
   "5bf14b8e196209f3": "inconnu",

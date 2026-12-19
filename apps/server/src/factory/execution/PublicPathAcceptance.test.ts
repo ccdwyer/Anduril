@@ -294,8 +294,11 @@ else if(!args.includes("--safe-mode")) await import(${JSON.stringify(new URL("..
 else {
 const prompt=fs.readFileSync(0,"utf8");
 if(prompt.trim()==="/context"){
+ const exists=name=>fs.existsSync(process.env.HOME+"/"+name);
+ fs.appendFileSync(process.env.HOME+"/probes","1");
  send({type:"system",subtype:"init",claude_code_version:"2.1.350",model,permissionMode:"dontAsk",slash_commands:[],tools:[],skills:[],plugins:[],mcp_servers:[]});
- send({type:"result",num_turns:0,total_cost_usd:0,is_error:false,subtype:"success"});
+ if(exists("probe-remote")) send({type:"assistant",message:"remote"});
+ send({type:"result",num_turns:exists("probe-turn")?1:0,total_cost_usd:exists("probe-cost")?1:0,is_error:false,subtype:"success"});
 }else{
  fs.appendFileSync(process.env.HOME+"/opinions",JSON.stringify({model,prompt,cwd:process.cwd()})+"\\n");
  fs.writeFileSync("index.html","Reviewer tried to change the build");
@@ -304,7 +307,7 @@ if(prompt.trim()==="/context"){
  send({type:"result",subtype:"success",is_error:true,num_turns:1,api_error_status:429,total_cost_usd:0,result:"private error",usage:{input_tokens:0,output_tokens:0,cache_read_input_tokens:0,cache_creation_input_tokens:0,output_tokens_details:{thinking_tokens:0},server_tool_use:{web_search_requests:0,web_fetch_requests:0},cache_creation:{ephemeral_1h_input_tokens:0,ephemeral_5m_input_tokens:0}},modelUsage:{}});
  process.exit(1);
  }
- send({type:"result",subtype:"success",is_error:false,num_turns:1,result:"An opinion",total_cost_usd:0.013,
+ send({type:"result",subtype:"success",is_error:false,num_turns:1,result:"An"+String.fromCodePoint(0x200e,0x200f,0x061c,0x2028,0x2029)+" opinion",total_cost_usd:0.013,
  usage:{input_tokens:5,output_tokens:9,cache_read_input_tokens:2,cache_creation_input_tokens:3},
  modelUsage:{[model]:{inputTokens:5,outputTokens:9,cacheReadInputTokens:2,cacheCreationInputTokens:3,costUSD:0.013}}});
 }
@@ -1952,39 +1955,46 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
   };
 });
 
-it.live("holds an isolated second review before builder spend when signed out", ({ task }) =>
-  Effect.gen(function* () {
-    const { server, submit, admin, requestId } = yield* setup("opinion", task.meta);
-    NodeFS.writeFileSync(NodePath.join(server.home, "out"), "");
-    const { accepted } = yield* submit("Secure checkout");
-    yield* waitForCommit(server.home, "reviewHold", "%Sign in to Claude%");
-    assert.isEmpty(server.providerReceipts());
-    const { operations } = yield* admin["factory.intake.listWorkItems"]({
-      projectId,
-      includeOperations: true,
-    });
-    assert.strictEqual(operations?.[0]?.dispatchHold, "second_review");
-    const off = yield* prepareStarterChange(admin, [], { baseVersion: 1, pin: null });
-    const stopped = yield* postJson(
-      server.origin + "/api/factory/collaboration",
-      server.sessionFor(owner),
-      {
-        action: "settle",
+it.live.each(["out", "probe-turn", "probe-cost", "probe-remote"] as const)(
+  "holds an isolated second review before builder spend for %s",
+  (mode, { task }) =>
+    Effect.gen(function* () {
+      const { server, submit, admin, requestId } = yield* setup("opinion", task.meta);
+      NodeFS.writeFileSync(NodePath.join(server.home, mode), "");
+      const { accepted } = yield* submit("Secure checkout");
+      yield* waitForCommit(
+        server.home,
+        "reviewHold",
+        mode === "out" ? "%Sign in to Claude%" : "%Could not verify the Claude reviewer%",
+      );
+      assert.isFalse(NodeFS.existsSync(NodePath.join(server.home, "opinions")));
+      assert.isEmpty(server.providerReceipts());
+      const { operations } = yield* admin["factory.intake.listWorkItems"]({
         projectId,
-        requestId,
-        workItemId: accepted.workItem.workItemId,
-        expectedActorId: owner,
-        revision: 0,
-      },
-    );
-    assert.strictEqual(stopped.status, 204);
-    const disabled = yield* admin["factory.authoring.publishDraft"]({
-      ...off.publish,
-      reviewStarterVersion: 1,
-    });
-    assert.strictEqual(disabled.published.definition.version, 2);
-    assert.isEmpty(server.providerReceipts());
-  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+        includeOperations: true,
+      });
+      assert.strictEqual(operations?.[0]?.dispatchHold, "second_review");
+      const off = yield* prepareStarterChange(admin, [], { baseVersion: 1, pin: null });
+      const stopped = yield* postJson(
+        server.origin + "/api/factory/collaboration",
+        server.sessionFor(owner),
+        {
+          action: "settle",
+          projectId,
+          requestId,
+          workItemId: accepted.workItem.workItemId,
+          expectedActorId: owner,
+          revision: 0,
+        },
+      );
+      assert.strictEqual(stopped.status, 204);
+      const disabled = yield* admin["factory.authoring.publishDraft"]({
+        ...off.publish,
+        reviewStarterVersion: 1,
+      });
+      assert.strictEqual(disabled.published.definition.version, 2);
+      assert.isEmpty(server.providerReceipts());
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
 it.live("keeps approval open after an isolated second review loses its receipt", ({ task }) =>
@@ -2018,7 +2028,7 @@ it.live("keeps approval open after an isolated second review loses its receipt",
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
-it.live.each(["signout", "price"] as const)(
+it.live.each(["signout", "price", "off"] as const)(
   "keeps the paid build after reviewer %s loss",
   (loss, { task }) =>
     Effect.gen(function* () {
@@ -2026,7 +2036,7 @@ it.live.each(["signout", "price"] as const)(
         loss === "price" ? "price-opinion" : "opinion",
         task.meta,
       );
-      const flag = NodePath.join(server.home, "signout");
+      const flag = NodePath.join(server.home, loss === "off" ? "pause" : "signout");
       const db = new NodeSqlite.DatabaseSync(
         NodePath.join(server.home, "userdata", "statev2.sqlite"),
       );
@@ -2040,6 +2050,20 @@ it.live.each(["signout", "price"] as const)(
           );
         else NodeFS.writeFileSync(flag, "");
         const { accepted } = yield* submit("Secure checkout");
+        let approver = admin;
+        if (loss === "off") {
+          yield* waitForCommit(server.home, "reviewHold", "%Sign in to Claude%");
+          const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId });
+          const { manifest } = yield* admin["factory.execution.getCandidateManifest"]({
+            correlationId: correlation.correlationId,
+          });
+          yield* waitForCommit(server.home, "verification", manifest.candidateId);
+          NodeFS.unlinkSync(NodePath.join(server.home, "probes"));
+          approver = (yield* connect(
+            yield* server.restart({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" }),
+            owner,
+          )).client;
+        }
         yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
         const verify = Effect.fn("checkUnlaunched")(function* (client: PublicClient) {
           const trace = yield* client["factory.execution.getRunTrace"]({ projectId, requestId });
@@ -2047,7 +2071,11 @@ it.live.each(["signout", "price"] as const)(
             trace.dispatches.map((d) => d.model),
             ["gpt-5.4"],
           );
-          assert.strictEqual(trace.checkpoints.at(-1)?.status, "waiting_approval");
+          assert.strictEqual(
+            trace.checkpoints.at(-1)?.status,
+            "waiting_approval",
+            JSON.stringify(trace.checkpoints),
+          );
           const { correlation } = yield* client["factory.execution.getCorrelation"]({ requestId });
           const { secondReviews } = yield* client["factory.execution.getCandidateManifest"]({
             correlationId: correlation.correlationId,
@@ -2067,10 +2095,14 @@ it.live.each(["signout", "price"] as const)(
           assert.isFalse(NodeFS.existsSync(NodePath.join(server.home, "opinions")));
           assert.lengthOf(server.providerReceipts(), 1);
         });
-        yield* verify(admin);
+        yield* verify(approver);
+        if (loss === "off") assert.isFalse(NodeFS.existsSync(NodePath.join(server.home, "probes")));
         if (loss === "price") db.exec("DROP TRIGGER remove_price;" + price);
         else NodeFS.unlinkSync(flag);
-        const { client } = yield* connect(yield* server.restart(), owner);
+        const { client } = yield* connect(
+          yield* server.restart({ T3CODE_FACTORY_EXECUTION_ENABLED: "1" }),
+          owner,
+        );
         yield* verify(client);
       } finally {
         db.close();
@@ -2112,6 +2144,19 @@ it.live.each(["default", "opinion"] as const)(
           targetVersion: baseVersion + 1,
         }),
       );
+      const ordinary = yield* scenario === "opinion"
+        ? prepareRevision(
+            admin,
+            createIntakeWorkflow(projectId),
+            baseVersion + 1,
+            "Designer without second review",
+          )
+        : prepareStarterChange(admin, [], {
+            baseVersion: baseVersion + 1,
+            pin: { model: "claude-opus-5-5", effort: "high" },
+          });
+      const direct = yield* Effect.flip(admin["factory.authoring.publishDraft"](ordinary.publish));
+      assert.include(direct.message, "Add a checkout banner");
       assert.include(blocked.message, "Add a checkout banner");
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
@@ -6617,7 +6662,19 @@ it.live(
   "refuses to remove or replace the pinned reviewer while a feature has tickets left",
   ({ task }) =>
     Effect.gen(function* () {
-      const { admin, submit } = yield* setup("feature-opinion", task.meta);
+      const { admin, submit, published } = yield* setup("feature-opinion", task.meta);
+      const off = yield* prepareStarterChange(admin, [], { baseVersion: 1, pin: null });
+      yield* admin["factory.authoring.publishDraft"](off.publish);
+      const rollback = {
+        projectId,
+        workflowId: published.definition.workflowId,
+        reason: "Restore the reviewer",
+      };
+      yield* admin["factory.authoring.rollbackVersion"]({
+        ...rollback,
+        expectedActiveVersion: 2,
+        targetVersion: 1,
+      });
       yield* admin["factory.org.setBudgetCap"]({
         projectId,
         scopeKind: "project",
@@ -6638,11 +6695,29 @@ it.live(
         }),
       );
       assert.isDefined(feature);
+      const target = { ...rollback, expectedActiveVersion: 1, targetVersion: 2 };
+      const warning = yield* Effect.flip(admin["factory.authoring.rollbackVersion"](target));
+      if (warning._tag !== "FactoryAuthoringError") return assert.fail(warning.message);
+      const denied = yield* Effect.flip(
+        admin["factory.authoring.rollbackVersion"]({
+          ...target,
+          confirmedFeatures: warning.runningFeatures!.map((f) => f.key),
+        }),
+      );
+      assert.include(denied.message, "finishes or is stopped");
       for (const pin of [null, { model: "claude-sonnet-4-6", effort: "high" }]) {
-        const draft = yield* prepareStarterChange(admin, [], { baseVersion: 1, pin });
+        const draft = yield* prepareStarterChange(admin, [], { baseVersion: 2, pin });
         const blocked = yield* Effect.flip(
           admin["factory.authoring.publishDraft"]({ ...draft.publish, reviewStarterVersion: 1 }),
         );
+        if (blocked._tag !== "FactoryAuthoringError") return assert.fail(blocked.message);
+        const direct = yield* Effect.flip(
+          admin["factory.authoring.publishDraft"]({
+            ...draft.publish,
+            confirmedFeatures: blocked.runningFeatures!.map((f) => f.key),
+          }),
+        );
+        assert.include(direct.message, "finishes or is stopped");
         assert.include(blocked.message, "Checkout title");
         assert.include(blocked.message, "finishes or is stopped");
       }
@@ -6743,7 +6818,18 @@ it.live("reserves the last feature turn once even for independent tickets", ({ t
     );
     assert.strictEqual(stopped.status, 204);
     yield* waitForCommit(server.home, "featureRetired", requestId);
-    const enabled = yield* client["factory.authoring.publishDraft"](reviewChange);
+    yield* client["factory.roles.setProjectRole"]({ projectId, actorId: coOwner, role: "owner" });
+    const { client: other } = yield* connect(off, coOwner);
+    const choice = { baseVersion: 2, pin: { model: "claude-opus-5-5", effort: "high" } };
+    const again = yield* prepareStarterChange(client, [], choice);
+    assert.strictEqual(again.draft.draftId, on.draft.draftId);
+    const same = yield* prepareStarterChange(other, [], choice, coOwner);
+    assert.notStrictEqual(same.draft.draftId, on.draft.draftId);
+    assert.notInclude(same.draft.draftId, coOwner);
+    const enabled = yield* other["factory.authoring.publishDraft"]({
+      ...same.publish,
+      reviewStarterVersion: 1,
+    });
     assert.strictEqual(enabled.published.definition.version, 3);
     assert.lengthOf(server.providerReceipts(), 1);
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
