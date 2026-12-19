@@ -1,4 +1,5 @@
 import "../../index.css";
+import { createContext, use } from "react";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
@@ -28,9 +29,6 @@ const render: typeof renderInTab = (...args) => {
 const state = vi.hoisted(() => ({
   step: 0,
   platform: "web",
-  mobile: "server" as string | null,
-  checkingVerifier: false,
-  rosterFailed: false,
   readiness: undefined as object | undefined,
   observations: ["Welcome back"],
   brief: null as string | null,
@@ -98,6 +96,8 @@ vi.mock(import("../intake/intakeRpc"), async (original) => ({
   restartIntakeWorkItem: state.restart,
 }));
 const allowed = Atom.make(true);
+// Verifier changes must notify subscribers even when React reuses the parent’s JSX.
+const Verifier = createContext<"server" | "invalid" | "loading" | "offline" | null>("server");
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: ((query: string) => {
@@ -125,14 +125,15 @@ vi.mock(import("../../state/query"), async (original) => ({
           },
         },
       };
-    if (query === "access")
+    if (query === "access") {
+      const verifier = use(Verifier);
       return {
         ...common,
-        isPending: state.checkingVerifier,
-        error: state.rosterFailed ? "offline" : null,
+        isPending: verifier === "loading",
+        error: verifier === "offline" ? "offline" : null,
         data: {
           members: state.members,
-          mobileVerifiers: { ios: state.mobile, android: state.mobile },
+          mobileVerifiers: { ios: verifier, android: verifier },
           ...(state.readiness ? { readiness: state.readiness } : {}),
           submission: {
             actorId: "alice",
@@ -141,6 +142,7 @@ vi.mock(import("../../state/query"), async (original) => ({
           },
         },
       };
+    }
     if (query !== "brief") return { ...common, data: null };
     if (!state.step) return { ...common, data: null, failure: { reason: "not_found" } };
     const stage = state.step === 4 ? "ready_for_build" : state.step === 3 ? "draft" : "discuss";
@@ -205,9 +207,6 @@ const chat = {
 };
 function prepare() {
   state.platform = "web";
-  state.mobile = "server";
-  state.checkingVerifier = false;
-  state.rosterFailed = false;
   state.readiness = undefined;
   state.observations = ["Welcome back"];
   state.brief = null;
@@ -1225,7 +1224,11 @@ it.each(["ios", "android"] as const)(
   async (platform) => {
     prepare();
     const label = platform === "ios" ? "iOS" : "Android";
-    const view = () => <FactoryIdeationSlot {...chat} defaultOpen />;
+    const view = (value: React.ContextType<typeof Verifier> = "server") => (
+      <Verifier value={value}>
+        <FactoryIdeationSlot {...chat} defaultOpen />
+      </Verifier>
+    );
     await using screen = await render(view());
     await screen.getByRole("radio", { name: label }).click();
     const check = (reason: string) => {
@@ -1240,8 +1243,7 @@ it.each(["ios", "android"] as const)(
     check("server administrator");
     state.platform = platform;
     state.step = 3;
-    state.mobile = "invalid";
-    await screen.rerender(view());
+    await screen.rerender(view("invalid"));
     check("factory.verifier." + platform);
     state.refresh.mockClear();
     const refresh = screen.getByRole("button", { name: "Refresh", exact: true });
@@ -1250,24 +1252,18 @@ it.each(["ios", "android"] as const)(
     expect(state.refresh).toHaveBeenCalledOnce();
     expect(state.advance).not.toHaveBeenCalled();
     expect(state.submit).not.toHaveBeenCalled();
-    state.mobile = null;
-    await screen.rerender(view());
+    await screen.rerender(view(null));
     expect(screen.container.querySelector('a[href*="-verifier"]')).toBeNull();
     expect(refresh.query()).toBeNull();
-    state.checkingVerifier = true;
-    await screen.rerender(view());
+    await screen.rerender(view("loading"));
     expect(screen.container.textContent).toContain(label + " · Loading…");
-    state.checkingVerifier = false;
-    state.rosterFailed = true;
-    await screen.rerender(view());
+    await screen.rerender(view("offline"));
     check("Status unavailable");
     state.refresh.mockClear();
     await screen.getByRole("button", { name: "Refresh", exact: true }).click();
     expect(state.refresh).toHaveBeenCalledOnce();
     expect(state.submit).not.toHaveBeenCalled();
-    state.rosterFailed = false;
     state.step = 4;
-    state.mobile = "server";
     state.submit.mockResolvedValueOnce(
       AsyncResult.failure(
         Cause.fail(
