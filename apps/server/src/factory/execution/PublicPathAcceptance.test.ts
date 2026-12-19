@@ -3896,9 +3896,10 @@ it.live(
         ],
         shown,
       );
-      assert.strictEqual(
-        after?.spentCostUsd,
+      assert.closeTo(
+        after?.spentCostUsd ?? -1,
         trace.dispatches.reduce((sum, d) => sum + (d.costUsd ?? 0), 0),
+        1e-9,
         shown,
       );
       assert.strictEqual(after?.spentTurns, 2, shown);
