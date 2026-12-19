@@ -239,6 +239,26 @@ export function mapManagedRelayError(error: ManagedRelayClientError): Connection
   }
 }
 
+export function sessionRevokedError(
+  via: "direct" | "relay",
+  revocationReason: EnvironmentAuthInvalidError["revocationReason"],
+  traceId?: string,
+) {
+  return new ConnectionBlockedError({
+    reason: "authentication",
+    ...translatableDetail(
+      revocationReason === "first_owner_claimed"
+        ? firstOwnerSignOut
+        : msg("The environment session was revoked."),
+    ),
+    ...(revocationReason ? { revocationReason } : {}),
+    ...(traceId === undefined ? {} : { traceId }),
+    hop: "server",
+    via,
+    failureCause: "session_revoked",
+  });
+}
+
 function mapEnvironmentAuthInvalidError(
   error: EnvironmentAuthInvalidError,
   via: "relay" | "direct",
@@ -265,19 +285,7 @@ function mapEnvironmentAuthInvalidError(
     });
   }
   if (error.credentialFailureReason === "session_revoked") {
-    return new ConnectionBlockedError({
-      reason: "authentication",
-      ...translatableDetail(
-        error.revocationReason === "first_owner_claimed"
-          ? firstOwnerSignOut
-          : msg("The environment session was revoked."),
-      ),
-      ...(error.revocationReason ? { revocationReason: error.revocationReason } : {}),
-      traceId: error.traceId,
-      hop: "server",
-      via,
-      failureCause: "session_revoked",
-    });
+    return sessionRevokedError(via, error.revocationReason, error.traceId);
   }
   const failureCause =
     error.dpopFailureReason === "time_window"

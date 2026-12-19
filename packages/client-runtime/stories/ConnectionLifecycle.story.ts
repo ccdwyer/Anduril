@@ -95,6 +95,52 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect("keeps cookie handshake backoff when offline or refused without a known reason", () => {
+    const primary = Story.Host.define("env-primary", {
+      label: "Browser",
+      httpBaseUrl: "http://127.0.0.1:3773",
+    });
+    const retrying = {
+      phase: "backoff",
+      failure: { tag: "ConnectionTransientError", reason: "network" },
+    } as const;
+    return Story.make({ name: "cookie-handshake-retries", hosts: [primary] })(
+      Connection.setEndpoint(primary, { failSocketOpen: true, httpNetworkError: true }),
+      Story.Client.setPlatformPrimary(primary),
+      Story.Client.awaitPhase(primary, "backoff"),
+      Connection.expectState(primary, retrying),
+      Story.advance("900 millis"),
+      Connection.expectTransport(primary, {
+        socketCount: 0,
+        httpRequests: { pathname: "/.well-known/t3/environment", count: 1 },
+      }),
+      Story.advance("1100 millis"),
+      Connection.expectTransport(primary, {
+        socketCount: 0,
+        httpRequests: { pathname: "/.well-known/t3/environment", count: 2 },
+      }),
+      Connection.expectState(primary, retrying),
+      Connection.setEndpoint(primary, { httpNetworkError: false }),
+      Auth.setHostFault(primary, { session: { authenticated: false } }),
+      Story.advance("4 seconds"),
+      Story.Client.awaitPhase(primary, "backoff"),
+      Connection.expectState(primary, {
+        phase: "backoff",
+        failure: { tag: "ConnectionTransientError", reason: "transport" },
+      }),
+      Connection.expectTransport(primary, {
+        httpRequests: { pathname: "/api/auth/session", count: 1 },
+      }),
+      Connection.expectTransport(primary, {
+        socketCount: 1,
+        httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 0 },
+      }),
+      Connection.setEndpoint(primary, { failSocketOpen: false }),
+      Story.advance("8 seconds"),
+      Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+    );
+  });
+
   it.effect("explains a first-owner claim on cookie reconnect and mobile cold start", () => {
     const primary = Story.Host.define("env-primary", {
       label: "Browser",
@@ -122,12 +168,17 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.Client.setPlatformPrimary(primary),
       Story.Client.awaitConnected(primary, { minGeneration: 1 }),
       Connection.setEndpoint(primary, { failSocketOpen: true }),
-      Auth.setHostFault(primary, fault),
+      Auth.setHostFault(primary, {
+        session: { authenticated: false, revocationReason: "first_owner_claimed" },
+      }),
       Story.Host.dropSockets(primary, { code: 1012 }),
       Story.Client.awaitPhase(primary, "backoff"),
       Story.Client.retryNow(primary),
       Story.Client.awaitPhase(primary, "blocked"),
       Connection.expectState(primary, expected),
+      Connection.expectTransport(primary, {
+        httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 0 },
+      }),
       Auth.setHostFault(phone, fault),
       Story.Client.registerBearer(phone),
       Story.Client.awaitPhase(phone, "blocked"),

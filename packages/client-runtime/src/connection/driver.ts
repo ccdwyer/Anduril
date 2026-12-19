@@ -17,7 +17,11 @@ import type {
   PreparedConnection,
 } from "./model.ts";
 import { ConnectionTransientError } from "./model.ts";
-import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
+import {
+  isHostCredentialRefusal,
+  mapRemoteEnvironmentError,
+  sessionRevokedError,
+} from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
   connectionRouteId,
@@ -29,7 +33,7 @@ import {
   sendsTokenInClear,
   usableRoutes,
 } from "./routes.ts";
-import { issueRemoteWebSocketTicket } from "../authorization/remote.ts";
+import { fetchRemoteSessionState, issueRemoteWebSocketTicket } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
@@ -394,12 +398,12 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const probeDirectHandshakeFailure = (
+  const probeDirectBearerHandshakeFailure = (
     prepared: PreparedConnection,
-    bearerToken: string | null,
+    bearerToken: string,
     transportError: ConnectionAttemptError,
   ) =>
-    // Cookie and direct-header WebSockets skip /api/auth/websocket-ticket on the happy path, so
+    // Direct-header WebSockets skip /api/auth/websocket-ticket on the happy path, so
     // an HTTP 401/403 upgrade rejection surfaces as a generic transport error until probed.
     issueRemoteWebSocketTicket({
       httpBaseUrl: prepared.httpBaseUrl,
@@ -419,7 +423,6 @@ export const make = Effect.gen(function* () {
         onFailure: (mapped) =>
           Effect.fail(
             mapped._tag === "ConnectionBlockedError" &&
-              (bearerToken !== null || mapped.revocationReason === "first_owner_claimed") &&
               (mapped.reason === "authentication" || mapped.reason === "permission")
               ? mapped
               : transportError,
@@ -445,13 +448,6 @@ export const make = Effect.gen(function* () {
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
         const prepared = yield* resolver.prepare(routeEntry(entry, route));
-        const directBearerToken =
-          prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
-            ? prepared.httpAuthorization.token
-            : prepared.target._tag === "PrimaryConnectionTarget" &&
-                prepared.httpAuthorization === null
-              ? null
-              : undefined;
         const session = yield* Effect.gen(function* () {
           yield* reportProgress({ stage: "opening", prepared });
           const opened = yield* sessions.connect(prepared);
@@ -460,12 +456,42 @@ export const make = Effect.gen(function* () {
           return opened;
         }).pipe(
           Effect.catchIf(
-            (error) =>
-              directBearerToken !== undefined &&
-              error._tag === "ConnectionTransientError" &&
-              error.reason === "transport",
-            (transportError) =>
-              probeDirectHandshakeFailure(prepared, directBearerToken ?? null, transportError),
+            (error) => error._tag === "ConnectionTransientError" && error.reason === "transport",
+            (transportError) => {
+              if (
+                prepared.socketHeaders !== undefined &&
+                prepared.httpAuthorization?._tag === "Bearer"
+              ) {
+                return probeDirectBearerHandshakeFailure(
+                  prepared,
+                  prepared.httpAuthorization.token,
+                  transportError,
+                );
+              }
+              if (
+                prepared.target._tag !== "PrimaryConnectionTarget" ||
+                prepared.httpAuthorization !== null
+              ) {
+                return Effect.fail(transportError);
+              }
+              // Browsers hide the upgrade response. Only a confirmed owner claim stops normal retries.
+              return fetchRemoteSessionState({
+                httpBaseUrl: prepared.httpBaseUrl,
+                bearerToken: null,
+                timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
+              }).pipe(
+                Effect.provideService(HttpClient.HttpClient, httpClient),
+                Effect.matchEffect({
+                  onFailure: () => Effect.fail(transportError),
+                  onSuccess: (state) =>
+                    Effect.fail(
+                      !state.authenticated && state.revocationReason === "first_owner_claimed"
+                        ? sessionRevokedError("direct", state.revocationReason)
+                        : transportError,
+                    ),
+                }),
+              );
+            },
           ),
         );
         // The server closes a socket when its session expires, unless the same key renewed it.

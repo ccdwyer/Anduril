@@ -173,12 +173,14 @@ export const Auth = {
   setHostFault(
     ref: HostRef,
     patch: {
+      readonly session?: Parameters<FakeHost["setSessionOverride"]>[0];
       readonly wsTicket?: Parameters<FakeHost["setWebSocketTicketFault"]>[0];
       readonly tokenExchange?: Parameters<FakeHost["setTokenExchangeBehavior"]>[0];
     },
   ): StoryStep {
     return doStep(`configure host auth fault on ${ref.environmentId}`, (state) => {
       const host = state.host(ref);
+      if (patch.session !== undefined) host.setSessionOverride(patch.session);
       if (patch.wsTicket !== undefined) host.setWebSocketTicketFault(patch.wsTicket);
       if (patch.tokenExchange !== undefined) host.setTokenExchangeBehavior(patch.tokenExchange);
     });

@@ -12,8 +12,30 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
-import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  hasPendingMigrations,
+  migrationManifest,
+  runMigrations,
+} from "./Migrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
+
+const checkSessionSchema = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  assert.deepStrictEqual(
+    yield* sql`SELECT name FROM pragma_table_info('auth_sessions') WHERE name = 'revocation_reason'`,
+    [{ name: "revocation_reason" }],
+  );
+  assert.deepStrictEqual(
+    yield* sql`SELECT migration_id, name FROM anduril_sql_migrations ORDER BY migration_id`,
+    [{ migration_id: 1, name: "AuthSessionRevocationReason" }],
+  );
+  assert.isFalse(yield* hasPendingMigrations());
+});
+
+it.effect("installs the fork session schema on a fresh in-memory database", () =>
+  checkSessionSchema.pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
 
 const makeRecordingSqliteClientLayer = () => {
   const opened: Array<NodeSqliteClient.SqliteClientConfig> = [];
@@ -112,6 +134,40 @@ const latestRecordedMigrationId = Effect.gen(function* () {
 const layerT3Home = ServerConfig.layerTest(process.cwd(), { prefix: "t3-sqlite-cli-" });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig", (it) => {
+  it.effect("upgrades 161 and reopens it without consuming an upstream id", () =>
+    Effect.gen(function* () {
+      yield* migrateTo(161);
+      yield* checkSessionSchema.pipe(Effect.provide(SqlitePersistence.layerConfig));
+      assert.equal(yield* latestRecordedMigrationId, BUILD_MIGRATION_HEAD);
+      yield* checkSessionSchema.pipe(Effect.provide(SqlitePersistence.layerCliConfig));
+    }).pipe(Effect.provide(layerT3Home)),
+  );
+
+  it.effect(
+    "repairs a missing fork record under the CLI lock even with all other ledgers current",
+    () =>
+      Effect.gen(function* () {
+        yield* migrateTo();
+        const { dbPath } = yield* ServerConfig.ServerConfig;
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`DELETE FROM anduril_sql_migrations WHERE migration_id = 1`;
+          assert.isTrue(yield* hasPendingMigrations());
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* ownT3Home();
+            const failure = yield* Effect.void.pipe(
+              Effect.provide(SqlitePersistence.layerCliConfig),
+              Effect.flip,
+            );
+            assert.instanceOf(failure, SqlitePersistence.ServerOwnsDatabaseError);
+          }),
+        );
+        yield* checkSessionSchema.pipe(Effect.provide(SqlitePersistence.layerCliConfig));
+      }).pipe(Effect.provide(layerT3Home)),
+  );
+
   it.effect("does not migrate a T3 home a running server owns", () =>
     Effect.gen(function* () {
       const recorded = BUILD_MIGRATION_HEAD - 1;

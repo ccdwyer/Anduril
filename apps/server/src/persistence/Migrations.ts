@@ -18,6 +18,7 @@ import {
   reconciledV2PreviewHistory,
   reconcileV2PreviewMigration,
 } from "./reconcileV2PreviewMigration.ts";
+import { hasPendingAndurilMigrations, runAndurilMigrations } from "./AndurilMigrations.ts";
 import { hasPendingFactoryMigrations, runFactoryMigrations } from "../factory/FactoryMigrations.ts";
 import {
   hasPendingFactorySteeringMigrations,
@@ -68,6 +69,8 @@ import {
   runFactoryErrorWatchMigrations,
 } from "../factory/errorwatch/ErrorWatchMigrations.ts";
 
+// Upstream owns these ids. Fork changes use AndurilMigrations or a Factory ledger because
+// a recorded id would skip or conflict with the next upstream migration.
 const migrationEntries = [
   [1, "OrchestrationEvents", () => import("./Migrations/001_OrchestrationEvents.ts")],
   [
@@ -519,11 +522,6 @@ const migrationEntries = [
     "TimelineHistoryReadIndexes",
     () => import("./Migrations/161_TimelineHistoryReadIndexes.ts"),
   ],
-  [
-    162,
-    "AuthSessionRevocationReason",
-    () => import("./Migrations/162_AuthSessionRevocationReason.ts"),
-  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -638,10 +636,11 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
 export const isDatabaseBusy = (cause: unknown) =>
   SqlError.isSqlError(cause) && cause.reason._tag === "LockTimeoutError";
 
-// Factory tables keep their own ledger; pending ones also need the ownership lock.
-export const hasPendingFactoryLedgerMigrations = Effect.fn("hasPendingFactoryLedgerMigrations")(
+// Pending fork migrations also need the ownership lock.
+export const hasPendingForkLedgerMigrations = Effect.fn("hasPendingForkLedgerMigrations")(
   function* () {
     return (
+      (yield* hasPendingAndurilMigrations()) ||
       (yield* hasPendingFactoryMigrations()) ||
       (yield* hasPendingFactorySteeringMigrations()) ||
       (yield* hasPendingB2Migrations()) ||
@@ -662,10 +661,10 @@ export const hasPendingFactoryLedgerMigrations = Effect.fn("hasPendingFactoryLed
   },
 );
 
-// Mirrors runMigrations: core ids above the highest recorded, the V2-preview reconciliation, and factory ledgers.
+// Mirrors runMigrations: core ids above the highest recorded, the V2-preview reconciliation, and fork ledgers.
 export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* () {
   const { latest, preview } = yield* checkMigrations();
-  return preview || latest < BUILD_MIGRATION_HEAD || (yield* hasPendingFactoryLedgerMigrations());
+  return preview || latest < BUILD_MIGRATION_HEAD || (yield* hasPendingForkLedgerMigrations());
 });
 
 // Closing a writer can checkpoint a WAL left by a crashed server, even without a single write.
@@ -699,11 +698,11 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
   const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
-  // Factory ledgers run only on a full migration, after the core ids.
+  // Fork ledgers run only on a full migration, after the core ids.
   const hasPending =
     preview ||
     latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD) ||
-    (toMigrationInclusive === undefined && (yield* hasPendingFactoryLedgerMigrations()));
+    (toMigrationInclusive === undefined && (yield* hasPendingForkLedgerMigrations()));
   // The desktop waits past its readiness budget until the finished line follows this one.
   if (hasPending) yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   const previewMigrations = preview ? yield* reconcileV2PreviewMigration() : [];
@@ -745,6 +744,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
 
   const factoryLedgers: Array<string> = [];
   if (toMigrationInclusive === undefined) {
+    yield* runAndurilMigrations();
     if (yield* hasPendingFactoryMigrations()) {
       yield* runFactoryMigrations();
       factoryLedgers.push("factory");
