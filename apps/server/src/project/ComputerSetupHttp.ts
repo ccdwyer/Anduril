@@ -12,6 +12,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
+import { ProjectRolePort, type ProjectRoleSession } from "../factory/roles/ProjectRolePort.ts";
+import { webVerifierEnabled, webChecksOptIn } from "../factory/roles/ProjectReadiness.ts";
+import { checkWebBrowser, installWebBrowser } from "./WebCheckBrowser.ts";
 import { teamAgentsFor } from "../factory/features/TeamComputers.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -24,8 +27,12 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
   const projects = yield* ProjectService;
   const providers = yield* ProviderRegistry;
   const settings = yield* ServerSettingsService;
+  const roles = yield* ProjectRolePort;
   const changing = new Set<string>();
-  const run = Effect.fn("ComputerSetup.run")(function* (cmd: ComputerSetupCommand) {
+  const run = Effect.fn("ComputerSetup.run")(function* (
+    cmd: ComputerSetupCommand,
+    session: ProjectRoleSession,
+  ) {
     if (cmd.action === "install-git") {
       const installer = yield* installGit();
       return installer === "busy" ? ({ error: installer } as const) : { installer };
@@ -35,6 +42,16 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     if (Option.isNone(found) || found.value.deletedAt || found.value.archivedAt)
       return { error: "unavailable" } as const;
     const project = found.value;
+    const web = yield* webVerifierEnabled;
+    const actor = web
+      ? yield* roles.resolveActor(session).pipe(Effect.orElseSucceed(() => Option.none()))
+      : Option.none();
+    const owner =
+      Option.isSome(actor) && actor.value.rolesByProject[cmd.projectId]?.includes("owner") === true;
+    if (cmd.action === "install-browser") {
+      if (!owner) return { error: "denied" } as const;
+      if (!(yield* installWebBrowser(project.workspaceRoot))) return { error: "failed" } as const;
+    }
     const tools = yield* checkComputerTools();
     if (cmd.action === "disable") yield* disablePreparation(project);
     if (cmd.action === "prepare") {
@@ -46,6 +63,13 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     ).pipe(Effect.orElseSucceed(() => []));
     return {
       tools,
+      ...(web
+        ? {
+            browserReady: cmd.action === "install-browser" || (yield* checkWebBrowser()),
+            canInstallBrowser: owner,
+          }
+        : {}),
+      ...(!web && (yield* webChecksOptIn) ? { webChecksOptIn: true } : {}),
       agentReady: agents.length > 0,
       project: yield* inspectProjectSetup(project, tools.git),
     };
@@ -53,7 +77,7 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
   const ctx = yield* Effect.context<Effect.Services<ReturnType<typeof run>>>();
   return (
     command: ComputerSetupCommand,
-    session: Pick<AuthenticatedSession, "scopes">,
+    session: ProjectRoleSession,
   ): Effect.Effect<ComputerSetupResponse> => {
     if (
       !session.scopes.includes(AuthEnvironmentMaintainScope) ||
@@ -64,12 +88,15 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
           !session.scopes.includes(AuthTerminalOperateScope)))
     )
       return Effect.succeed({ error: "denied" });
-    const action = run(command).pipe(
+    const action = run(command, session).pipe(
       Effect.provideContext(ctx),
       Effect.orElseSucceed(() => ({ error: "unavailable" as const })),
     );
     if (command.action === "check") return action;
-    const key = command.action === "install-git" ? "installer" : "project:" + command.projectId;
+    const key =
+      command.action === "install-git" || command.action === "install-browser"
+        ? "installer"
+        : "project:" + command.projectId;
     return Effect.suspend((): Effect.Effect<ComputerSetupResponse> => {
       if (changing.has(key)) return Effect.succeed({ error: "busy" as const });
       changing.add(key);

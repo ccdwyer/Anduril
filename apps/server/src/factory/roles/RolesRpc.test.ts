@@ -467,6 +467,7 @@ it.effect("reports independent setup gaps for the current member without startin
       worktree: false,
       webVerifier: false,
       webVerifierDisabledBy: "all",
+      webChecksOptIn: true,
       webPreview: false,
       pullRequests: false,
     });
@@ -479,8 +480,9 @@ it.effect("reports independent setup gaps for the current member without startin
       T3CODE_FACTORY_WEB_VERIFIER: "0",
       T3CODE_FACTORY_GITHUB_PR_ENABLED: "1",
     };
+    const { webChecksOptIn: _, ...defaults } = fresh.readiness;
     assert.deepStrictEqual((yield* inspect(config)).readiness, {
-      ...fresh.readiness,
+      ...defaults,
       execution: true,
       executionPinned: true,
       webVerifierDisabledBy: "web",
@@ -498,7 +500,10 @@ it.effect("reports independent setup gaps for the current member without startin
       T3CODE_FACTORY_WEB_VERIFIER: "1",
       T3CODE_FACTORY_WEB_PREVIEW_DIR: "/private/preview",
     });
-    assert.deepStrictEqual(configured.readiness, {
+    assert.isDefined(configured.readiness);
+    const { browserReady, ...setup } = configured.readiness;
+    assert.isBoolean(browserReady);
+    assert.deepStrictEqual(setup, {
       actions,
       pullRequestTarget: true,
       proofStorage: "unavailable",

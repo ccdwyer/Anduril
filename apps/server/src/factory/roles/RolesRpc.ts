@@ -24,6 +24,7 @@ import {
   MCP_CLIENT_SUBJECT,
 } from "../../auth/EnvironmentAuth.ts";
 import { readFirstOwnerSetup } from "./FirstOwner.ts";
+import { checkWebBrowser } from "../../project/WebCheckBrowser.ts";
 import { ServerConfig } from "../../config.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import {
@@ -238,6 +239,7 @@ const make = Effect.gen(function* () {
         validateRepository,
         providers?.awaitingFirstCheck ? yield* providers.awaitingFirstCheck : [],
       );
+      const browserReady = readiness.webVerifier ? yield* checkWebBrowser(true) : undefined;
       const proofStorage = yield* checkProofStorage;
       // Workflow and storage checks can outlive the signed-in member's project role.
       const principal = yield* checkMember;
@@ -263,6 +265,7 @@ const make = Effect.gen(function* () {
           : {}),
         readiness: {
           ...shared,
+          ...(browserReady === undefined ? {} : { browserReady }),
           ...(choosesModel && defaultModel ? { defaultModel } : {}),
           ...(choosesModel && modelChoices ? { modelChoices } : {}),
           ...(choosesModel && defaultModelProblem ? { defaultModelProblem } : {}),

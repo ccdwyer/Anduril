@@ -701,6 +701,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           yield* Effect.logDebug("startup phase: headless access info");
           const output = yield* headlessServeOutput({
             serviceManaged: launcher.managed,
+            printRenewal: (output) => Console.log(output),
             ...(options?.awaitTailscaleServePublished
               ? { awaitTailscaleServePublished: options.awaitTailscaleServePublished }
               : {}),

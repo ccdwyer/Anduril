@@ -308,6 +308,70 @@ describe("headlessServeOutput", () => {
   // Only a server that can take a first owner suggests `pair --first-owner`.
   const factoryOn = ConfigProvider.layer(ConfigProvider.fromUnknown({ T3CODE_FACTORY: "true" }));
 
+  it.effect("renews only the unused terminal link and stops after pairing", () => {
+    const issued: string[] = [];
+    return Effect.gen(function* () {
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const printed = yield* Deferred.make<string>();
+      yield* headlessServeOutput({
+        serviceManaged: false,
+        printRenewal: (output) => Deferred.succeed(printed, output).pipe(Effect.asVoid),
+      });
+      yield* TestClock.adjust("299 seconds");
+      expect(issued).toHaveLength(1);
+      yield* TestClock.adjust("1 second");
+      const text = yield* Deferred.await(printed);
+      expectIssuedCredentialInOutput(text, "http://127.0.0.1:3773", issued.slice(1));
+      const metadata = { deviceType: "desktop" as const };
+      expect(yield* Effect.isFailure(auth.createBrowserSession(issued[0]!, metadata))).toBe(true);
+      expect(yield* auth.listPairingLinks({ excludeSubjects: [] })).toHaveLength(1);
+      yield* auth.createBrowserSession(issued[1]!, metadata);
+      yield* TestClock.adjust("10 minutes");
+      expect(issued).toHaveLength(2);
+    }).pipe(
+      Effect.provide(
+        layerHeadlessServe({ onCredentialIssued: (value) => void issued.push(value) }),
+      ),
+    );
+  });
+
+  it.effect("a terminal restart retires the previous startup link, preserving manual links", () => {
+    const issued: string[] = [];
+    return Effect.gen(function* () {
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const manual = yield* auth.createPairingLink();
+      const start = headlessServeOutput({ serviceManaged: false, printRenewal: () => Effect.void });
+      yield* start;
+      yield* start;
+      expect(issued).toHaveLength(2);
+      expect(
+        yield* Effect.isFailure(auth.createBrowserSession(issued[0]!, { deviceType: "desktop" })),
+      ).toBe(true);
+      yield* auth.createBrowserSession(manual.credential, { deviceType: "desktop" });
+      yield* auth.createBrowserSession(issued[1]!, { deviceType: "desktop" });
+    }).pipe(
+      Effect.provide(
+        layerHeadlessServe({ onCredentialIssued: (value) => void issued.push(value) }),
+      ),
+    );
+  });
+
+  it.effect("stops renewing when a different link has paired a device", () =>
+    Effect.gen(function* () {
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const printed = yield* Deferred.make<string>();
+      yield* headlessServeOutput({
+        serviceManaged: false,
+        printRenewal: (text) => Deferred.succeed(printed, text).pipe(Effect.asVoid),
+      });
+      const manual = yield* auth.createPairingLink();
+      yield* auth.createBrowserSession(manual.credential, { deviceType: "desktop" });
+      yield* TestClock.adjust("6 minutes");
+      expect(yield* Deferred.isDone(printed)).toBe(false);
+      expect(yield* auth.listPairingLinks({ excludeSubjects: [] })).toHaveLength(0);
+    }).pipe(Effect.provide(layerHeadlessServe())),
+  );
+
   it.effect("prints pairing details for a server run in a terminal", () =>
     Effect.gen(function* () {
       const { text, issued, issuedCredentials } = yield* output(false);

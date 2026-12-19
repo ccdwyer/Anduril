@@ -105,6 +105,7 @@ type Scenario =
   | "owner-selected"
   | "findings"
   | "broken-build"
+  | "browser-at-start"
   | "missing-browser"
   | "missing-runner"
   | "remote-check"
@@ -237,12 +238,17 @@ const start = Effect.fn("PublicPath.start")(function* (enabled: boolean, scenari
   const repoPath = NodePath.join(home, "web");
   const directory = NodePath.join(home, "bin");
   const receipts = NodePath.join(home, "provider-receipts.jsonl");
+  const cache = chromium.executablePath().replace(/[/\\]chromium-\d+[/\\].*$/, "");
+  const loseBrowser = scenario === "missing-browser" || scenario === "renamed-gate";
+  const browsers = NodePath.join(home, "browsers");
+  if (loseBrowser) NodeFS.symlinkSync(cache, browsers, "dir");
   const binaryPath = writeFakeCli({
     directory,
     name: "codex",
     env: {
       FIXTURE_WORKTREES: NodePath.join(home, "worktrees"),
       FIXTURE_RECEIPTS: receipts,
+      ...(loseBrowser ? { FIXTURE_LOSE_BROWSER: browsers } : {}),
       FIXTURE_TURN_HOLD: NodePath.join(home, "hold-turn"),
       FIXTURE_TURN_STALL: NodePath.join(home, "stall-turn"),
       FIXTURE_ACTION: scenario === "no-click" ? "timer" : "click",
@@ -375,10 +381,8 @@ esac
     HOME: home,
     SHELL: shell,
     // Keep the installed browser accessible while isolating every provider's home.
-    PLAYWRIGHT_BROWSERS_PATH:
-      scenario === "missing-browser" || scenario === "renamed-gate"
-        ? NodePath.join(home, "unavailable-browser")
-        : chromium.executablePath().replace(/[/\\]chromium-\d+[/\\].*$/, ""),
+    PLAYWRIGHT_DOWNLOAD_HOST: "http://127.0.0.1:1",
+    PLAYWRIGHT_BROWSERS_PATH: loseBrowser || scenario === "browser-at-start" ? browsers : cache,
     PATH: [directory, "/usr/bin", "/bin"].join(NodePath.delimiter),
     T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
     T3CODE_TELEMETRY_ENABLED: "false",
@@ -1235,7 +1239,7 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
     webBuild: "missing",
     ...(scenario === "missing-runner" || findings
       ? { webVerifierDisabledBy: "web" }
-      : { webBuildCommand: "node build.mjs" }),
+      : { webBuildCommand: "node build.mjs", browserReady: scenario !== "browser-at-start" }),
     localWorker: "on_demand",
     proofStorage: "protected",
     pullRequestTarget: true,
@@ -3405,6 +3409,30 @@ it.live(
         launches: 0,
       });
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("holds a web build before spending when the browser cannot start", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, submit } = yield* setup("browser-at-start", task.meta);
+    const refused = yield* HttpClient.execute(
+      HttpClientRequest.post(server.origin + "/api/factory/computer-setup").pipe(
+        HttpClientRequest.bearerToken(server.sessionFor(actorId)),
+        HttpClientRequest.bodyJsonUnsafe({ action: "install-browser", projectId }),
+      ),
+    ).pipe(Effect.provide(FetchHttpClient.layer));
+    assert.strictEqual(refused.status, 403);
+    const { accepted } = yield* submit("Secure checkout");
+    yield* Deferred.await(server.admissionFailed);
+    assert.isEmpty(server.providerReceipts());
+    assert.strictEqual(server.mergedHead(), server.baseSha);
+    NodeFS.symlinkSync(
+      chromium.executablePath().replace(/[/\\]chromium-\d+[/\\].*$/, ""),
+      NodePath.join(server.home, "browsers"),
+      "dir",
+    );
+    yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+    assert.lengthOf(server.providerReceipts(), 1);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
 it.live.each([

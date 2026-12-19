@@ -73,6 +73,7 @@ it("tells someone with an expired link the one command that prints a new one", a
     .toBeVisible();
   const commands = [...screen.container.querySelectorAll(".font-mono")].map((el) => el.textContent);
   expect(commands).toEqual(["$anduril pair", "$anduril pair --first-owner"]);
+  await expect.element(screen.getByText(/ask the owner for a new link/)).toBeVisible();
   state.urlCredential = null;
 });
 

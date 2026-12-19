@@ -302,7 +302,7 @@ it("leads a first-time owner from an empty app to Factory through the selected p
       name: "Use this folder and check builds",
     }),
   );
-  await expect.element(page.getByText("12/13", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("10/11", { exact: true })).toBeVisible();
   expect(bindings).toMatchObject([
     {
       projectId,

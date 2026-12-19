@@ -40,9 +40,11 @@ import {
   requireMobileVerifiers,
   requiresCandidateVerification,
   requireWebVerifier,
+  webVerifierRefusals,
 } from "../intake/manual/ManualPmPushPlugin.ts";
 import { type StepHandler, StepFailed } from "../interpreter/ControlFlowExecutor.ts";
 import { checkDetachedBudget, detachedBudgetRefusal } from "../workflows/DetachedTaskBudget.ts";
+import { checkWebBrowser } from "../../project/WebCheckBrowser.ts";
 import { readSavedBuilderModel } from "./BuilderModel.ts";
 import { defaultModelUnsetMessage } from "./MemberProviders.ts";
 import { BUILDER_THREAD_DELETED } from "./FactoryThreadGuards.ts";
@@ -1756,6 +1758,15 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             )
           : Effect.void;
         yield* verifyTargets;
+        if (candidate && targets.includes("web") && !(yield* checkWebBrowser())) {
+          return yield* VerifierSetupHold.fromRefusal(
+            new FactoryIntakeError({
+              reason: "invalid_input",
+              webVerifierHold: "unavailable",
+              message: webVerifierRefusals.browser,
+            }),
+          );
+        }
         const readBinding = resolveServerProjectWorkspaceBinding(projectId, sql);
         const binding = yield* readBinding;
         const repoPath = binding?.repoPath ?? hookOptions.defaultRepoPath;

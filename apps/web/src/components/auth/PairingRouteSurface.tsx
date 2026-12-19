@@ -204,6 +204,12 @@ export function PairingRouteSurface({
           <div className="space-y-2 text-sm">
             <p>
               <T>
+                If nobody has paired yet, open the latest link in the terminal where you started
+                Anduril. If someone has already paired, ask the owner for a new link.
+              </T>
+            </p>
+            <p>
+              <T>
                 To get a new link, run this command on the computer where Anduril is running, then
                 open the link it prints.
               </T>

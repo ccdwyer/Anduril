@@ -94,6 +94,8 @@ const state = vi.hoisted(() => ({
   listVerifier: vi.fn(() => "workspace-verifier"),
   savedVersion: 7,
   savedCommand: "npm run build",
+  webChecksOptIn: false,
+  previewFolder: true,
   webOff: undefined as "web" | "all" | "both" | undefined,
   allowed: true,
   deniedRequest: vi.fn(),
@@ -169,6 +171,8 @@ function setup(role = "owner") {
   state.mobilePlugins = [];
   state.maintain = false;
   state.isolationProblem = undefined;
+  state.webChecksOptIn = false;
+  state.previewFolder = true;
   state.webOff = undefined;
   state.allowed = true;
   state.deniedRequest.mockClear();
@@ -387,7 +391,8 @@ vi.mock(import("../../state/query"), async (original) => ({
                         webVerifier: !state.webOff,
                         webVerifierDisabledBy: state.webOff,
                         webBuildCommand: state.command || undefined,
-                        webPreview: state.bound,
+                        webPreview: state.bound && state.previewFolder,
+                        webChecksOptIn: state.webChecksOptIn,
                         pullRequests: state.prs,
                       }
                     : undefined,
@@ -2009,7 +2014,7 @@ it.each([["busy", "Waiting for a build slot"]])(
     expect(row.querySelector('[aria-label="Setup required"]')).toBeNull();
     expect(row.querySelector('[aria-label="Configured"]')).toBeNull();
     expect(row.textContent).not.toContain("Server administrator");
-    expect(summary.textContent).toContain("12/13");
+    expect(summary.textContent).toContain("10/11");
     expect(summary.textContent).toContain(notice);
     state.localWorker = "restricted";
     await act(state.change);
@@ -2024,21 +2029,27 @@ it("finishes required setup without pull requests and notices missing ownership 
   await using screen = await render(setupBoard());
   await expect.element(screen.getByText("Project setup")).toBeInTheDocument();
   const summary = screen.getByText("Project setup").element().closest("summary");
-  expect(summary?.textContent).toContain("13/13");
+  expect(summary?.textContent).toContain("11/11");
   await userEvent.click(screen.getByText("Project setup"));
   const optional = screen.getByText("Optional", { exact: true }).element().nextElementSibling;
   expect(optional?.textContent).toContain("ANDURIL_FACTORY_GITHUB_PR_ENABLED=1");
   expect(optional?.textContent).toContain("owner/repository");
+  state.previewFolder = false;
+  state.previewHost = "invalid";
+  await act(state.change);
+  expect(optional?.textContent).toContain("Folder for app previews");
+  expect(summary?.textContent).toContain("Ready to build");
+  expect(summary?.textContent).toContain("11/11");
   const next = () => readinessStart(summary?.closest("details"));
   expect(next()?.textContent).toContain("New request");
   expect(screen.container.querySelectorAll("#factory-new-request button")).toHaveLength(1);
   state.localWorker = "on_demand";
   await act(state.change);
-  expect(summary?.textContent).toContain("13/13");
+  expect(summary?.textContent).toContain("11/11");
   expect(next()).not.toBeNull();
   state.isolationProblem = "Install bubblewrap to isolate builds.";
   await act(state.change);
-  expect(summary?.textContent).toContain("12/13");
+  expect(summary?.textContent).toContain("10/11");
   expect(screen.container.textContent).toContain(state.isolationProblem);
   expect(next()).toBeNull();
   state.isolationProblem = undefined;
@@ -2059,12 +2070,12 @@ it("finishes required setup without pull requests and notices missing ownership 
   state.ownerProject = "other";
   await screen.rerender(setupBoard());
   expect(screen.container.querySelector("#factory-new-request")).not.toBeNull();
-  expect(summary?.textContent).toContain("11/13");
+  expect(summary?.textContent).toContain("9/11");
   expect(next()).toBeNull();
   state.ownerProject = "alpha";
   state.webOff = "web";
   await act(state.change);
-  expect(summary?.textContent).toContain("12/13");
+  expect(summary?.textContent).toContain("10/11");
 });
 
 it("orders project setup and links owners to the selected workflow and worker controls", async () => {
@@ -2129,6 +2140,10 @@ it("keeps the web preset read-only for PMs and reports a server block even with 
   await act(state.change);
   expect(row?.textContent).toContain("Set ANDURIL_FACTORY_VERIFIERS_ENABLED=1");
   expect(row?.textContent).not.toContain("ANDURIL_FACTORY_WEB_VERIFIER");
+  state.webChecksOptIn = true;
+  await act(state.change);
+  expect(row?.textContent).toContain("anduril serve --web-checks");
+  expect(row?.textContent).not.toContain("ANDURIL_FACTORY_VERIFIERS_ENABLED");
   state.webOff = "both";
   await act(state.change);
   expect(row?.textContent).toContain("Remove ANDURIL_FACTORY_WEB_VERIFIER=0");
@@ -2517,7 +2532,7 @@ it("counts the on-demand local worker as capacity on a one-machine setup", async
   expect(row.querySelector('[aria-label="Setup required"]')).toBeNull();
   expect(row.textContent).toContain("registers on the first build");
   expect(row.textContent).not.toContain("Capacity is still unknown");
-  expect(summary.textContent).toContain("13/13");
+  expect(summary.textContent).toContain("11/11");
 });
 
 it("tells an owner how to publish the default workflow and names their next setup step", async () => {
@@ -2531,7 +2546,7 @@ it("tells an owner how to publish the default workflow and names their next setu
   state.execution = false;
   await using screen = await render(setupBoard());
   const summary = screen.getByText("Project setup").element().closest("summary")!;
-  expect(summary.textContent).toContain("11/13");
+  expect(summary.textContent).toContain("9/11");
   expect(summary.textContent).toContain("Next: Default workflow");
   // On a wide screen it opens by itself for the owner who has this step.
   await vi.waitFor(() => expect(summary.closest("details")?.open).toBe(true));
@@ -2544,7 +2559,7 @@ it("tells an owner how to publish the default workflow and names their next setu
   );
   state.workflowVersion = 1;
   await act(state.change);
-  expect(summary.textContent).toContain("12/13");
+  expect(summary.textContent).toContain("10/11");
   // Builds are the owner's own switch now, so they come next.
   expect(summary.textContent).toContain("Next: Builds switched on");
 });
@@ -2658,7 +2673,7 @@ it("leads a PM with starting a request once setup is finished, and says who fini
   await using screen = await render(setupBoard());
   const summary = () => screen.getByText("Project setup").element().closest("summary");
   expect(summary()?.textContent?.startsWith("Ready to start a request")).toBe(true);
-  expect(summary()?.textContent).toContain("13/13");
+  expect(summary()?.textContent).toContain("11/11");
   state.execution = false;
   state.executionPinned = true;
   state.workflowVersion = null;
