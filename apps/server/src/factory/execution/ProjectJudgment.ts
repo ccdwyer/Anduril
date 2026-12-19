@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { isolationAvailable, isolationProblem } from "../verification/CandidateIsolation.ts";
 import { projectCheckConflict } from "../evidence/mobileCoverage.ts";
 import { present, scriptsAt } from "./ProjectCheckSettings.ts";
 import { resolveWorktreeBase, runGitChecked } from "./WorktreeSessionCoordinator.ts";
@@ -77,6 +78,8 @@ export const admitProjectChecks = Effect.fn("ProjectJudgment.admit")(
       WHERE b.project_id=${project} AND b.plugin_name=${PROJECT_CHECKS} AND b.enabled=1 AND b.requires_review=0 AND j.type='true'`;
     const required = names.filter((name) => selectedScripts.some((row) => row.script === name));
     if (!required.length || required.length !== selectedScripts.length) return yield* refusal();
+    if (!(yield* Effect.promise(isolationAvailable)))
+      return yield* new FactoryIntakeError({ reason: "invalid_input", message: isolationProblem });
     const base = yield* resolveWorktreeBase(repo, "refs/heads/" + branch);
     const scripts = yield* scriptsAt(repo, base);
     const lock = yield* runGitChecked(

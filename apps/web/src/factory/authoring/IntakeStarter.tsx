@@ -23,6 +23,7 @@ import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import { type ReactNode, useContext, useRef, useState } from "react";
+import { webToolProblemMessage } from "../../components/onboarding/ComputerChecks";
 import { Button } from "../../components/ui/button";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
@@ -66,13 +67,29 @@ interface Props {
   ) => Promise<SaveOrPublishOutcome>;
 }
 
-type Readiness = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;
+function projectSetup(
+  data: FactoryRolesListProjectMembersResult | null | undefined,
+  projectId: ProjectId,
+  actorId: string,
+) {
+  if (!data) return;
+  const { readiness } = data;
+  if (readiness?.actorId !== actorId || readiness.projectId !== projectId) return;
+  const owner = data.members.some(
+    (member) =>
+      member.projectId === projectId &&
+      member.actorId === actorId &&
+      member.roles.includes("owner"),
+  );
+  return { ...readiness, owner, ...projectChecks(data) };
+}
 
-type StarterSetup = Readiness & ReturnType<typeof projectChecks>;
+type StarterSetup = NonNullable<ReturnType<typeof projectSetup>>;
 
 function setupAnchor(setup: StarterSetup) {
   if (!setup.repository || !setup.worktree) return "factory-repository";
   if (!setup.choice) return "factory-products";
+  if (setup.other) return "factory-project-checks";
   return setup.phone && !setup.phoneReady ? "factory-phone-verifier" : "factory-web-verifier";
 }
 
@@ -91,6 +108,12 @@ function starterProblem(setup: StarterSetup, gt: ReturnType<typeof useGT>) {
     return issue ?? gt`Confirm the repository and base branch to detect the build command.`;
   }
   if (!setup.choice) return gt`Choose what this project makes in project setup.`;
+  if (setup.other && setup.isolationProblem) return setup.isolationProblem;
+  if (setup.other && setup.webToolProblem) return webToolProblemMessage(setup.webToolProblem, gt);
+  if (setup.other && !setup.commandsReady)
+    return setup.owner
+      ? gt`Turn on a project command in project setup.`
+      : gt`Ask a project owner to choose a project command.`;
   if (setup.phone && !setup.phoneReady)
     return gt`Set up the phone check in project setup before publishing.`;
   if (!setup.web) return null;
@@ -134,8 +157,10 @@ export async function publishReviewedDraft(
   target: WorkflowDraftRecord,
   expectedCanonicalSha256: Sha256Hex,
   reviewedDryRunId: DryRunId,
+  confirmedFeatures?: readonly string[],
 ) {
   const result = await publishWorkflowDraft(registry, environmentId, {
+    ...(confirmedFeatures ? { confirmedFeatures } : {}),
     projectId: target.projectId,
     draftId: target.draftId,
     expectedBaseVersion: target.baseVersion,
@@ -354,11 +379,7 @@ export function PublishedStarterStatus({
       input: { projectId, readinessFor: SteeringAuthorId.make(actorId) },
     }),
   );
-  const setup = access.error ? undefined : access.data?.readiness;
-  const current =
-    setup?.projectId === projectId && setup.actorId === actorId && access.data
-      ? { ...setup, ...projectChecks(access.data) }
-      : undefined;
+  const current = access.error ? undefined : projectSetup(access.data, projectId, actorId);
   if (access.isPending) return <p role="status">{gt`Checking project access…`}</p>;
   if (current?.workflowVersion !== version)
     return (
@@ -469,19 +490,7 @@ export function IntakeStarter({
     input: { projectId, readinessFor: SteeringAuthorId.make(actorId) },
   });
   const access = useEnvironmentQuery(members);
-  function projectSetup(data: typeof access.data) {
-    if (!data) return;
-    const { readiness } = data;
-    if (readiness?.actorId !== actorId || readiness.projectId !== projectId) return;
-    const owner = data.members.some(
-      (member) =>
-        member.projectId === projectId &&
-        member.actorId === actorId &&
-        member.roles.includes("owner"),
-    );
-    return { ...readiness, owner, ...projectChecks(data) };
-  }
-  const setup = access.error ? undefined : projectSetup(access.data);
+  const setup = access.error ? undefined : projectSetup(access.data, projectId, actorId);
   const hasActiveVersion = writable && typeof setup?.workflowVersion === "number";
   const needsReload = review === "conflict" || hasActiveVersion;
   function setupProblem(currentSetup: typeof setup) {
@@ -491,7 +500,10 @@ export function IntakeStarter({
     if (typeof activeVersion === "number") return gt`Active version · v${activeVersion}`;
     if (!currentSetup || currentSetup.workflowVersion !== null)
       return gt`Project setup unavailable. Refresh or check the server version.`;
-    if (!currentSetup.owner) return gt`Project owner review required`;
+    if (!currentSetup.owner)
+      return currentSetup.other && !currentSetup.commandsReady
+        ? gt`Ask a project owner to choose a project command.`
+        : gt`Project owner review required`;
     return starterProblem(currentSetup, gt);
   }
   const problem = setupProblem(setup);
@@ -522,7 +534,7 @@ export function IntakeStarter({
         setError(gt`Project setup unavailable. Refresh or check the server version.`);
         return;
       }
-      if (setupProblem(projectSetup(fresh))) return;
+      if (setupProblem(projectSetup(fresh, projectId, actorId))) return;
       const publish = async (reviewed: StarterReview) => {
         const { expectedCanonicalSha256, reviewedDryRunId } = reviewed.publish;
         const result = await onPublish(reviewed.draft, expectedCanonicalSha256, reviewedDryRunId);
@@ -587,9 +599,11 @@ export function IntakeStarter({
       >
         <h2 className="text-lg font-semibold">{gt`Recommended workflow for PM requests`}</h2>
         <p>
-          {setup?.phone
-            ? gt`Build the approved change, run the checks in the brief, then ask a project owner to approve delivery.`
-            : gt`Build the approved change, test the web page, then ask a project owner to approve delivery.`}
+          {setup?.other
+            ? gt`Factory runs the project’s commands. A person judges the criteria.`
+            : setup?.phone
+              ? gt`Build the approved change, run the checks in the brief, then ask a project owner to approve delivery.`
+              : gt`Build the approved change, test the web page, then ask a project owner to approve delivery.`}
         </p>
         {review === "conflict" ? (
           <p

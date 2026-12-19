@@ -97,11 +97,14 @@ export function FeatureTickets({
       case "proof":
         return gt`The evidence for ${{ ticket: t.title }} is out of date. Rebuild this ticket.`;
       case "failed":
+        if (t.workflowChangedFrom)
+          return gt`The workflow changed after this feature started. In Designer, roll back to version ${{ version: t.workflowChangedFrom }}, then rebuild this ticket. Or stop the feature and submit it again.`;
         return gt`Build failed. Rebuild this ticket.`;
     }
   }
   const eligible = (t: FactoryFeatureProgress["tickets"][number]) =>
     !!(
+      !t.workflowChangedFrom &&
       feature.canRebuild &&
       environmentId &&
       t.rebuilds?.includes(t.id) &&

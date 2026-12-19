@@ -105,6 +105,7 @@ const state = vi.hoisted(() => ({
   malformedPreset: false,
   olderWebDefinition: false,
   listVerifier: vi.fn(() => "workspace-verifier"),
+  commandsReady: false,
   savedVersion: 7,
   savedCommand: "npm run build",
   webChecksOptIn: false,
@@ -168,6 +169,7 @@ function setup(role = "owner") {
   state.issue = "";
   state.malformedPreset = false;
   state.olderWebDefinition = false;
+  state.commandsReady = false;
   state.savedVersion = 7;
   state.savedCommand = savedPreset.buildCommand;
   state.listVerifier.mockClear();
@@ -314,6 +316,8 @@ vi.mock(import("../../state/query"), async (original) => ({
   }),
   useEnvironmentQuery: function useQuery(query: unknown) {
     const [, refresh] = useReducer((revision: number) => revision + 1, 0);
+    if (query === "workspace-verifier" && state.savedVersion === -1)
+      return { error: "Unavailable", refresh };
     if (query === "workspace-verifier" && !state.savedVersion) return { isPending: true, refresh };
     if (query === "workspace-verifier")
       return {
@@ -407,6 +411,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                         actorId: state.setupActor,
                         workflowVersion: state.workflowVersion,
                         webBuild: state.webBuild,
+                        projectCommandsReady: state.commandsReady,
                         suggestedProducts: state.suggestion,
                         mobileVerifierBindings: state.mobileVerifierBindings,
                         webBindingUpdatedAtMs: state.webBuild === "missing" ? undefined : 7,
@@ -1431,6 +1436,84 @@ it("keeps an existing website setup without asking the owner to choose", async (
   expect(screen.container.querySelector("#factory-phone-verifier")).toBeNull();
   expect(state.save).not.toHaveBeenCalled();
 });
+
+it("blocks workflow setup when project commands cannot run on this computer", async () => {
+  setup();
+  state.products = { choice: "other", phones: [], updatedAtMs: 1 };
+  state.commandsReady = true;
+  state.isolationProblem = "Install bubblewrap to isolate builds.";
+  await using screen = await render(setupBoard(), { router: "/#factory-project-checks" });
+  await expect.element(screen.getByText("Project setup")).toBeInTheDocument();
+  const row = () => screen.container.querySelector("#factory-project-checks")!;
+  const publish = screen.getByRole("button", { name: "Publish recommended workflow" });
+  expect(row().textContent).toContain(state.isolationProblem);
+  expect(publish.query()).toBeNull();
+  state.isolationProblem = undefined;
+  state.webToolProblem = "npm";
+  await act(state.change);
+  expect(row().textContent).toContain("couldn’t start npm");
+  expect(publish.query()).toBeNull();
+  state.webToolProblem = undefined;
+  await act(state.change);
+  expect(publish.query()).not.toBeNull();
+});
+
+it("explains loading and retry when required project checks cannot be read", async () => {
+  setup();
+  state.products = { choice: "other", phones: [], updatedAtMs: 1 };
+  state.savedVersion = 0;
+  await using screen = await render(setupBoard(), { router: "/#factory-project-checks" });
+  await expect.element(screen.getByText("Loading project checks…")).toBeVisible();
+  const row = () => screen.container.querySelector("#factory-project-checks")!;
+  state.savedVersion = -1;
+  await screen.rerender(setupBoard());
+  expect(row().textContent).toContain("Couldn’t load project checks.");
+  expect(row().textContent).toContain("Refresh");
+});
+
+it("requires an explicit product choice and acknowledgement before showing the project command step", async () => {
+  setup();
+  state.suggestion = null;
+  state.save.mockImplementation((_registry, _environment, input) => {
+    state.products = { choice: input.config.choice, phones: [], updatedAtMs: 10 };
+    return Promise.resolve(AsyncResult.success({ binding: { ...input, updatedAtMs: 10 } }));
+  });
+  await using screen = await render(setupBoard(), { router: "/#factory-products" });
+  const other = screen.getByRole("radio", { name: /Something else/ });
+  await expect.element(other).not.toBeChecked();
+  expect(screen.container.textContent).not.toContain("Suggested from your project");
+  await userEvent.click(other);
+  const save = screen.getByRole("button", { name: "Save", exact: true });
+  await expect.element(save).toBeDisabled();
+  expect(screen.container.textContent).toContain("Factory won’t open or test the project itself");
+  expect(screen.container.textContent).not.toContain("The website won’t be checked");
+  await userEvent.click(screen.getByRole("checkbox", { name: /I understand/ }));
+  await userEvent.click(save);
+  await screen.rerender(setupBoard());
+  expect(state.save.mock.calls.at(-1)?.[2].config).toEqual({
+    choice: "other",
+    acknowledgeNoAppCheck: true,
+  });
+  expect(screen.container.querySelector("#factory-web-verifier")).toBeNull();
+  expect(screen.container.querySelector("#factory-phone-verifier")).toBeNull();
+  expect(screen.container.querySelector("#factory-project-checks")).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Publish recommended workflow" }).query()).toBeNull();
+});
+
+it.each(["phone", "both"])(
+  "names the app checks skipped when overriding %s",
+  async (suggestion) => {
+    setup();
+    state.suggestion = suggestion;
+    await using screen = await render(setupBoard(), { router: "/#factory-products" });
+    await userEvent.click(screen.getByRole("radio", { name: /Something else/ }));
+    expect(screen.container.textContent).toContain("The phone app won’t be checked");
+    expect(screen.container.textContent?.includes("The website won’t be checked")).toBe(
+      suggestion === "both",
+    );
+    await expect.element(screen.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  },
+);
 
 it("keeps a phone suggestion unsaved and asks for both checks only after an owner chooses Both", async () => {
   setup();

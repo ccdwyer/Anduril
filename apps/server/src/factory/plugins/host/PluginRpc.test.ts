@@ -595,7 +595,7 @@ it.effect(
         }),
       );
       yield* host.registerPlugin(productsManifest);
-      yield* rpc.bindPluginProject(
+      const { binding: phone } = yield* rpc.bindPluginProject(
         {
           projectId,
           pluginName: productsManifest.name,
@@ -628,7 +628,7 @@ it.effect(
       git("init", "-q", "-b", "main");
       NodeFS.writeFileSync(
         NodePath.join(repo, "package.json"),
-        '{"scripts":{"test":"exit 0","lint":"exit 0"}}',
+        '{"scripts":{"test":"exit 0","lint":"exit 0","check":"exit 0","build":"exit 0"}}',
       );
       git("add", ".");
       git("commit", "-qm", "scripts");
@@ -647,6 +647,20 @@ it.effect(
       git("commit", "-qm", "regular lock");
       assert.deepEqual(yield* offer, {
         projectScripts: ["test", "lint"],
+        projectChecksNeedLock: undefined,
+      });
+      yield* rpc.bindPluginProject(
+        {
+          projectId,
+          pluginName: productsManifest.name,
+          config: { choice: "other", acknowledgeNoAppCheck: true },
+          enabled: true,
+          expectedUpdatedAtMs: phone.updatedAtMs,
+        },
+        session("user:alice"),
+      );
+      assert.deepEqual(yield* offer, {
+        projectScripts: ["test", "check", "lint", "build"],
         projectChecksNeedLock: undefined,
       });
       const { binding: current } = yield* enable;

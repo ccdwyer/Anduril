@@ -158,15 +158,15 @@ export function EnableWebChecks({
   );
 }
 
+export function webToolProblemMessage(tool: string, gt: ReturnType<typeof useGT>) {
+  return tool.includes(" ")
+    ? gt`Ask the owner to install ${{ tool }} with the project’s version manager, then choose Check again in Computer setup.`
+    : gt`This computer couldn’t start ${{ tool }} for web builds. Ask the computer owner to check the installation, then choose Check again in Computer setup.`;
+}
+
 export function WebToolProblem({ tool }: { tool: string }) {
   const gt = useGT();
-  if (tool.includes(" "))
-    return (
-      <p role="status">{gt`Ask the owner to install ${{ tool }} with the project’s version manager, then choose Check again in Computer setup.`}</p>
-    );
-  return (
-    <p role="status">{gt`This computer couldn’t start ${{ tool }} for web builds. Ask the computer owner to check the installation, then choose Check again in Computer setup.`}</p>
-  );
+  return <p role="status">{webToolProblemMessage(tool, gt)}</p>;
 }
 
 export function ToolCheck({ state }: { state: Check }) {

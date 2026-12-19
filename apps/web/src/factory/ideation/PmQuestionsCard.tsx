@@ -11,6 +11,7 @@ import {
   decodeVisibleAnswer,
   encodeVisibleAnswer,
   visibleCriterion,
+  projectCriterionQuestion,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useState } from "react";
@@ -246,6 +247,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
   const singlePrompt = props.guided && questions.length === 1 && editable.length === 1;
   const oneStep = singlePrompt && props.guidedAnswer ? props.guidedCriterion : undefined;
   const guidedQuestion = singlePrompt && props.guidedAnswer ? editable[0] : undefined;
+  const manual = guidedQuestion?.text === projectCriterionQuestion;
   const guidedPlatform =
     guidedQuestion && /^visible-(web|ios|android)-[0-9]+$/.exec(guidedQuestion.questionId)?.[1];
   const namesAction = briefNamesAction(guidedQuestion?.whyItMatters ?? "");
@@ -254,12 +256,13 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
   const removal =
     guidedPlatform === "web" && briefSuggestsRemoval(guidedQuestion?.whyItMatters ?? "");
   // Unsure means both shapes are offered; a mobile action brief waits for the PM's explicit choice.
-  const shape = !guidedPlatform
-    ? "display"
-    : guidedPlatform === "web"
-      ? (shapeChoice ??
-        (draft || savedAction(raw) || namesAction || removal ? "action" : "display"))
-      : (shapeChoice ?? (namesAction ? null : "display"));
+  const shape =
+    manual || !guidedPlatform
+      ? "display"
+      : guidedPlatform === "web"
+        ? (shapeChoice ??
+          (draft || savedAction(raw) || namesAction || removal ? "action" : "display"))
+        : (shapeChoice ?? (namesAction ? null : "display"));
   const [legacyText = "", button = "", reload] = raw.split("\n");
   const actionText = draft?.text ?? legacyText;
   const sequence: WebCheckSequence = draft?.sequence ?? {
@@ -350,7 +353,9 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
   // Exactly what the build will be checked against: the server freezes this text or nothing.
   const criterion =
     oneStep && check
-      ? `${oneStep.title} · ${oneStep.platform} · ${visibleCriterion(check).expectedObservations[0]}`
+      ? manual
+        ? `${oneStep.title} · ${check.text}`
+        : `${oneStep.title} · ${oneStep.platform} · ${visibleCriterion(check).expectedObservations[0]}`
       : null;
 
   const canOverrideQuestion = (q: IdeationQuestionView): boolean => {
@@ -414,13 +419,15 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
             const platform =
               props.guided && /^visible-(web|ios|android)-[0-9]+$/.exec(q.questionId)?.[1];
             const prompt =
-              shape === "action" && q === guidedQuestion
-                ? gt`What text should we look for after the last step?`
-                : platform &&
-                    q.text ===
-                      `What exact text should appear on the ${platform} start screen? Enter the visible text without quotation marks.`
-                  ? gt`What exact text should appear on the ${{ platform: platform === "ios" ? "iOS" : platform === "android" ? "Android" : "web" }} start screen? Enter the visible text without quotation marks.`
-                  : q.text;
+              q.text === projectCriterionQuestion
+                ? gt`What result should a person look for in this build?`
+                : shape === "action" && q === guidedQuestion
+                  ? gt`What text should we look for after the last step?`
+                  : platform &&
+                      q.text ===
+                        `What exact text should appear on the ${platform} start screen? Enter the visible text without quotation marks.`
+                    ? gt`What exact text should appear on the ${{ platform: platform === "ios" ? "iOS" : platform === "android" ? "Android" : "web" }} start screen? Enter the visible text without quotation marks.`
+                    : q.text;
             const rec = recommendedOf(q);
             const isOpen = q.status === "open";
             const answer = isOpen ? effectiveAnswer(q) : (q.answerText ?? "");
@@ -477,7 +484,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                   )
                 )}
 
-                {q === guidedQuestion && (guidedPlatform === "web" || namesAction) && (
+                {!manual && q === guidedQuestion && (guidedPlatform === "web" || namesAction) && (
                   <div
                     role="radiogroup"
                     aria-label={gt`What Factory checks`}
@@ -674,7 +681,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
 
       {editable.length > 0 && (
         <div className="space-y-2 border-t border-border pt-2">
-          {oneStep && shape === "display" && (
+          {!manual && oneStep && shape === "display" && (
             <div className="space-y-2">
               {extra.map((ticket, i) => (
                 <fieldset key={ticket.id} className="space-y-1 rounded-md border p-2">
@@ -784,7 +791,9 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
               </Button>
             )}
           </div>
-          {criterion && shape !== "action" && <DisplayOnlyScope testId="guided-criterion-scope" />}
+          {!manual && criterion && shape !== "action" && (
+            <DisplayOnlyScope testId="guided-criterion-scope" />
+          )}
         </div>
       )}
     </section>

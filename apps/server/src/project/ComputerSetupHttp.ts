@@ -81,7 +81,7 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     const { web, disabledBy, choice } = yield* computerCheckTargets(sql, project);
     const problem = web
       ? yield* checkProjectBuildTool(cmd.projectId, sql, project.workspaceRoot)
-      : choice === "phone" && !(yield* Effect.promise(isolationAvailable))
+      : (choice === "phone" || choice === "other") && !(yield* Effect.promise(isolationAvailable))
         ? isolationProblem
         : undefined;
     const actor = web

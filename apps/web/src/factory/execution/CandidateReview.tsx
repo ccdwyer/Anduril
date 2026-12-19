@@ -370,6 +370,11 @@ export function CandidateReview({
     approval && decisionGateRole(approval) === "owner" ? "owner" : "gate_approver",
   );
   const job = candidates.data?.verification;
+  const judgment = candidates.data?.projectJudgment;
+  const projectPassed =
+    job?.status === "project_checks_passed" &&
+    !!judgment?.commands.length &&
+    judgment.commands.every((c) => c.status === "passed");
   // Approved builds keep their approval when verifier settings change later; only lost proof blocks them.
   const reverify =
     job?.status === "verified" && (!approval || job.reverify === "proof_lost")
@@ -384,7 +389,9 @@ export function CandidateReview({
           verifier_off: gt`Verification this build needs is turned off for this project. Ask a project owner to turn it on in Project setup, then verify the build again.`,
         }[reverify],
       }
-    : proofBlock(candidate, run.intentRevision);
+    : judgment
+      ? null
+      : proofBlock(candidate, run.intentRevision);
   // Proof read before the job finished may still describe the previous run.
   const proofStale =
     !reverify && job?.status === "verified" && proofIssue?.status === "blocked" && proofRefreshing;
@@ -501,7 +508,13 @@ export function CandidateReview({
     invalidLink ||
     (!repairing && remote.prHeadSha && remote.prHeadSha !== candidate.headSha) ||
     (remote.prBranch && remote.prBranch !== candidate.branchName);
-  const ready = !stale && verification?.status === "verified" && !issue && !merged && !stopped;
+  const ready =
+    !stale &&
+    (verification?.status === "verified" ||
+      (projectPassed && (!approval || !!judgment?.confirmed))) &&
+    !issue &&
+    !merged &&
+    !stopped;
   const target =
     run.repo && run.baseBranch
       ? (run.prHost ? repository : run.repo) + " → " + run.baseBranch
@@ -619,7 +632,11 @@ export function CandidateReview({
       ? run.githubObservation
       : undefined;
   const landing = observation?.landing;
+  const commandFailed = judgment?.commands.some(
+    ({ status }) => status === "failed" || status === "missing",
+  );
   const canVerifyAgain =
+    !commandFailed &&
     rerunAllowed &&
     !stale &&
     !stopped &&
@@ -671,7 +688,7 @@ export function CandidateReview({
       });
   };
   const publish = async () => {
-    if (!ready || busy || !publishAllowed) return;
+    if (!ready || busy || !publishAllowed || judgment) return;
     setActivity("busy");
     setConfirmation(null);
     const submit = async () => {
@@ -873,22 +890,26 @@ export function CandidateReview({
       data-testid="candidate-review"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <strong>{gt`Verification`}</strong>
+        {!judgment && <strong>{gt`Verification`}</strong>}
         <span role="status">
           {stale
             ? gt`Build superseded`
-            : verification?.status === "failed"
-              ? gt`Failed`
-              : verification?.status === "blocked"
-                ? gt`Blocked`
-                : verification?.status === "pending"
-                  ? gt`Queued for verification`
-                  : verification?.status === "running"
-                    ? gt`Verifying`
-                    : verification?.status === "verified"
-                      ? gt`Verified`
-                      : gt`Unknown`}{" "}
-          {verification?.detail && blockedDetail(verification.detail)}
+            : judgment && verification?.status === "blocked"
+              ? gt`Project checks did not pass`
+              : projectPassed
+                ? gt`Project checks passed`
+                : verification?.status === "failed"
+                  ? gt`Failed`
+                  : verification?.status === "blocked"
+                    ? gt`Blocked`
+                    : verification?.status === "pending"
+                      ? gt`Queued for verification`
+                      : verification?.status === "running"
+                        ? gt`Verifying`
+                        : verification?.status === "verified"
+                          ? gt`Verified`
+                          : gt`Unknown`}{" "}
+          {!judgment && verification?.detail && blockedDetail(verification.detail)}
         </span>
         {refreshButton}
       </div>
@@ -998,17 +1019,19 @@ export function CandidateReview({
         <p>
           {stale
             ? gt`This build is no longer current. Refresh to load its replacement.`
-            : verification?.status === "verified" && issue
-              ? issue.detail
-              : verification?.status === "failed"
-                ? gt`Review the evidence, then say what to fix in this request's chat to get a new build, or reject this build with your reason.`
-                : verification?.status === "blocked"
-                  ? reverify === "verifier_off"
-                    ? gt`Verification is off for this project. A project owner can turn it on in Project setup.`
-                    : job?.status !== "blocked" || canVerifyAgain
-                      ? gt`Resolve the verification failure and verify again before delivery.`
-                      : gt`Verification is blocked. A project manager or developer can verify this build again.`
-                  : gt`Refresh after verification finishes to review delivery.`}
+            : commandFailed || verification?.status === "failed"
+              ? gt`Review the evidence, then say what to fix in this request's chat to get a new build, or reject this build with your reason.`
+              : judgment && verification?.status !== "blocked"
+                ? gt`Review the project commands and their results before delivery.`
+                : verification?.status === "verified" && issue
+                  ? issue.detail
+                  : verification?.status === "blocked"
+                    ? reverify === "verifier_off"
+                      ? gt`Verification is off for this project. A project owner can turn it on in Project setup.`
+                      : job?.status !== "blocked" || canVerifyAgain
+                        ? gt`Resolve the verification failure and verify again before delivery.`
+                        : gt`Verification is blocked. A project manager or developer can verify this build again.`
+                    : gt`Refresh after verification finishes to review delivery.`}
           {holdOwner}
         </p>
       ) : null}
@@ -1124,7 +1147,7 @@ export function CandidateReview({
       ) : null}
       {ready ? (
         <div className="flex flex-wrap items-center gap-2">
-          {publishAllowed ? (
+          {publishAllowed && !judgment ? (
             <Button
               size="compact"
               variant="outline"
@@ -1133,14 +1156,22 @@ export function CandidateReview({
             >{gt`Publish preview`}</Button>
           ) : null}
           {localReady && run.baseBranch ? (
-            <LocalDeliveryAction
-              buttonRef={localAction}
-              branch={run.baseBranch}
-              folder={candidates.data?.checkoutFolder}
-              count={candidate.changedPaths.length}
-              busy={busy}
-              onAdd={addLocal}
-            />
+            <>
+              {judgment?.confirmed && (
+                <p>
+                  {gt`Project checks passed`} · {judgment.commands.map((c) => c.command).join(", ")}
+                  . {gt`A person judged each criterion.`}
+                </p>
+              )}
+              <LocalDeliveryAction
+                buttonRef={localAction}
+                branch={run.baseBranch}
+                folder={candidates.data?.checkoutFolder}
+                count={candidate.changedPaths.length}
+                busy={busy}
+                onAdd={addLocal}
+              />
+            </>
           ) : hold ? (
             <p className="min-w-0 wrap-anywhere">
               {hold}
@@ -1275,8 +1306,9 @@ export function CandidateReview({
   const next = approval && deliveryStep();
   return (
     <>
+      {judgment && evidence}
       {panel}
-      {evidence}
+      {!judgment && evidence}
       {renderDrawer(
         approval && next ? { decisionId: approval.decisionId, content: next } : undefined,
       )}

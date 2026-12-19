@@ -37,6 +37,7 @@ import {
 import { decideFactoryDecision, factoryDecisionEnvironment } from "../decisions/decisionRpc";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { factoryExecutionEnvironment } from "../execution/executionRpc";
+import { ProjectCheckDetail } from "../execution/ProjectCheckResults";
 import { CandidateReview } from "../execution/CandidateReview";
 import { AmbientSnapshotsStrip } from "../evidence/AmbientSnapshotsStrip";
 import {
@@ -284,6 +285,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         ])
       : null;
   const proofFetching = reportQuery.isPending || artifactsQuery.isPending;
+  const [answers, setAnswers] = useState<{ key: string; ids: string[] }>({ key: "", ids: [] });
   const [proofRead, setProofRead] = useState<{ requested: string | null; read: string | null }>({
     requested: null,
     read: null,
@@ -635,8 +637,36 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     if (!AsyncResult.isSuccess(result)) throw new Error("Snapshot change was not confirmed.");
   };
 
+  const judgment = currentCandidate ? candidates.data?.projectJudgment : undefined;
+  const { changed = [], changedCount = 0 } = judgment?.commands[0] ?? {};
+  const judgmentKey = JSON.stringify([
+    environmentId,
+    projectId,
+    requestId,
+    principal?.actorId,
+    candidate?.candidateId,
+    candidate?.headSha,
+    candidate?.buildId,
+    correlation?.intentRevision,
+  ]);
+  const checked = answers.key === judgmentKey ? answers.ids : [];
+  const projectPassed =
+    job === "project_checks_passed" &&
+    !!judgment?.commands.length &&
+    judgment.commands.every((command) => command.status === "passed");
+  const complete =
+    projectPassed &&
+    !!judgment?.criteria.length &&
+    judgment.criteria.every((c) => checked.includes(c.id));
   const handleDecide = async (draft: DecisionActionDraft) => {
-    const key = JSON.stringify([reviewerKey, draft]);
+    const confirmation =
+      draft.action === "approve" &&
+      currentCandidate &&
+      complete &&
+      draft.decisionId === chatReleaseDecisionId(candidate.runId)
+        ? { projectJudgment: { candidateId: candidate.candidateId, criterionIds: checked } }
+        : {};
+    const key = JSON.stringify([reviewerKey, draft, confirmation]);
     const commandId =
       lastDecision.current?.key === key
         ? lastDecision.current.commandId
@@ -645,6 +675,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     const result = await decideFactoryDecision(registry, environmentId, {
       commandId,
       decisionId: draft.decisionId,
+      ...confirmation,
       action: draft.action,
       seenBinding: draft.seenBinding,
       rationale: draft.rationale,
@@ -652,6 +683,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     }).finally(() => {
       decisionsQuery.refresh();
       reportQuery.refresh();
+      if (judgment) candidates.refresh();
     });
     if (AsyncResult.isSuccess(result)) return;
     return {
@@ -720,6 +752,21 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       )
         return false;
       if (action === "reject") return true;
+      if (judgment)
+        return !!(
+          props.reviewOpen &&
+          currentCandidate &&
+          releaseOwner &&
+          complete &&
+          !judgment.confirmed &&
+          String(decision.sourceThreadId) === String(requestId) &&
+          decision.decisionId === chatReleaseDecisionId(candidate.runId) &&
+          decision.requestId === requestId &&
+          decision.project === projectId &&
+          decision.intentRevision === correlation.intentRevision &&
+          decision.build === candidate.buildId &&
+          decision.headRevision === candidate.headSha
+        );
       return (
         !!props.reviewOpen &&
         !!verifiedReport &&
@@ -862,7 +909,94 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           projectId={projectId}
           requestId={requestId}
           drawer={drawer}
-          evidence={evidence}
+          evidence={
+            judgment ? (
+              <section
+                className="space-y-3 rounded-lg border bg-background p-3 text-sm wrap-anywhere"
+                aria-label={gt`Project checks`}
+              >
+                {projectPassed && (
+                  <p className="font-semibold">{gt`The project’s own checks passed. Factory has not verified this build.`}</p>
+                )}
+                {judgment.commands.map(({ command, status, log }) => (
+                  <div key={command} className="space-y-1">
+                    <p>
+                      <code>{command}</code> ·{" "}
+                      {status === "passed"
+                        ? gt`Passed on this build`
+                        : status === "failed"
+                          ? gt`Failed on this build`
+                          : gt`Couldn’t run`}
+                    </p>
+                    {status !== "passed" && (
+                      <ProjectCheckDetail status={status} log={log} expanded />
+                    )}
+                  </div>
+                ))}
+                <p className="text-muted-foreground">{gt`The commands run files from this build, so changed tests or scripts can change the result.`}</p>
+                {changedCount > 0 && (
+                  <details open>
+                    <summary className="cursor-pointer font-medium">
+                      {gt`Changed check files`} ({changedCount})
+                    </summary>
+                    <ul className="max-h-36 overflow-auto text-xs">
+                      {changed.map((file) => (
+                        <li key={file}>
+                          <code>
+                            <bdi>{file}</bdi>
+                          </code>
+                        </li>
+                      ))}
+                    </ul>
+                    {changedCount > changed.length && (
+                      <p>{gt`and ${{ count: changedCount - changed.length }} more`}</p>
+                    )}
+                  </details>
+                )}
+                {judgment.confirmed ? (
+                  <p>
+                    {gt`A person judged each criterion.`} · <bdi>{judgment.confirmed.actor}</bdi> ·{" "}
+                    {new Date(judgment.confirmed.atMs).toLocaleString()}
+                  </p>
+                ) : (
+                  projectPassed && (
+                    <p className="font-medium">{gt`Review the change and confirm each result before approving.`}</p>
+                  )
+                )}
+                {judgment.criteria.map(({ id, title, expectation }) => (
+                  <label key={id} className="flex items-start gap-2 border-t pt-2">
+                    {projectPassed && !judgment.confirmed && canApprove && releaseOwner && (
+                      <input
+                        type="checkbox"
+                        checked={checked.includes(id)}
+                        onChange={(event) =>
+                          setAnswers({
+                            key: judgmentKey,
+                            ids: event.target.checked
+                              ? [...checked, id]
+                              : checked.filter((value) => value !== id),
+                          })
+                        }
+                      />
+                    )}
+                    <span>
+                      <strong>{title}</strong> ·{" "}
+                      <span>
+                        {judgment.confirmed
+                          ? gt`Confirmed`
+                          : projectPassed && checked.includes(id)
+                            ? gt`Confirmed by you`
+                            : gt`Not checked`}
+                      </span>
+                      <span className="block">{expectation}</span>
+                    </span>
+                  </label>
+                ))}
+              </section>
+            ) : (
+              evidence
+            )
+          }
           building={building}
           canOpen={openAllowed && permissions?.openPr === "allowed"}
           canDeliverFor={(role) =>

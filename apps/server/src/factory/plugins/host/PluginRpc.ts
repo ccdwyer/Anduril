@@ -1,3 +1,4 @@
+import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { projectCheckConflict } from "../../evidence/mobileCoverage.ts";
 import { offeredScripts } from "../../execution/ProjectCheckSettings.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- SHA-256 of a settings change for the audit log.
@@ -593,6 +594,14 @@ const make = Effect.gen(function* () {
         message: `Factory setup from the terminal cannot change ${input.pluginName} this way.`,
       });
     const checks = input.pluginName === PROJECT_CHECKS;
+    if (
+      (checks || input.pluginName === FACTORY_PRODUCTS_PLUGIN) &&
+      session.subject === MCP_CLIENT_SUBJECT
+    )
+      return yield* new FactoryPluginError({
+        reason: "not_permitted",
+        message: "A project owner must choose the project type and commands in project setup.",
+      });
     if (checks) {
       if (!auth.projectOwner || Option.isNone(sqlOpt) || input.expectedUpdatedAtMs === undefined)
         return yield* new FactoryPluginError({
@@ -739,6 +748,11 @@ const make = Effect.gen(function* () {
           );
           if (conflict)
             return yield* new FactoryPluginError({ reason: "invalid_config", message: conflict });
+          if (input.config.acknowledgeNoAppCheck !== true)
+            return yield* new FactoryPluginError({
+              reason: "invalid_config",
+              message: "Confirm that there will be no app check before saving this choice.",
+            });
         }
       }
       if (

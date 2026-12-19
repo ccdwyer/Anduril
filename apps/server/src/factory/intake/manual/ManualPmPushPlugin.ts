@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   chatReleaseProblem,
   matchesWebSteps,
+  projectCriterionStep,
   FactoryIntakeError,
   FactoryIdeationScenarioCriterionView,
   MANUAL_PM_PUSH_OCCURRENCE_KEY,
@@ -322,6 +323,9 @@ export const readManualApproval = Effect.fn("ManualPmPushService.readApproval")(
       });
     }
     return {
+      hasProjectCriterion: criteria.some((criterion) =>
+        criterion.steps.includes(projectCriterionStep),
+      ),
       specId: row.session_id,
       criteriaHash: row.frozen_criteria_sha256,
       intentRevision: row.intent_revision,
@@ -401,6 +405,7 @@ const make = Effect.fn("ManualPmPushService.make")(function* (options: ManualPmP
         });
       }
       let approval;
+      let hasProjectCriterion = false;
       let queuedWorkflow;
       if (live) {
         if (input.requestId === undefined) {
@@ -416,13 +421,15 @@ const make = Effect.fn("ManualPmPushService.make")(function* (options: ManualPmP
             message: "Reopen the original chat as the person who approved the brief.",
           });
         }
-        approval = yield* readManualApproval(
+        const { hasProjectCriterion: manual, ...approved } = yield* readManualApproval(
           sql.value,
           input.projectId,
           input.requestId,
           submitOptions.pmActorId,
           input.targetPlatforms,
         );
+        approval = approved;
+        hasProjectCriterion = manual;
         // An accepted submission keeps its original publication across a lost reply.
         // The store still compares the actor, request and complete payload in this transaction.
         const digestPath = input.workflow ? "$.selectedWorkflowSha" : "$.defaultWorkflowSha";
@@ -535,6 +542,11 @@ const make = Effect.fn("ManualPmPushService.make")(function* (options: ManualPmP
               binding.baseBranch,
             )
           : false;
+      if (needsVerification && hasProjectCriterion && !projectOnly)
+        return yield* new FactoryIntakeError({
+          reason: "invalid_input",
+          message: "The project type changed. Start a new request to use the current checks.",
+        });
       const needsWebVerifier = needsVerification && targets.includes("web") && !projectOnly;
       const normalized = normalizeManualPmPush(input, nowMs);
       // Include the pin in the existing payload fingerprint so a retry cannot adopt a newer spec.

@@ -1,6 +1,7 @@
 import * as NodePath from "@effect/platform-node/NodePath";
 import {
   type FactoryProducts,
+  PROJECT_CHECKS,
   type ProjectId,
   type ProviderInstanceId,
   type ServerProvider,
@@ -17,6 +18,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { projectCheckConflict } from "../evidence/mobileCoverage.ts";
+import { offeredScripts } from "../execution/ProjectCheckSettings.ts";
 import { suggestProducts } from "./ProjectProducts.ts";
 import { isolationAvailable, isolationProblem } from "../verification/CandidateIsolation.ts";
 import { ServerConfig } from "../../config.ts";
@@ -403,6 +406,21 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
   const tariff = pricing?.tariff ?? null;
   const disabledBy = yield* webVerifierDisabledBy;
   const { command, ...web } = yield* readWebBinding(projectId, sql);
+  const projectCommandsReady =
+    choice === "other"
+      ? yield* Effect.gen(function* () {
+          if (yield* projectCheckConflict(sql, projectId)) return false;
+          const { projectScripts } = yield* offeredScripts(sql, projectId);
+          const selected = yield* sql<{
+            script: string;
+          }>`SELECT j.key AS script FROM factory_plugin_project_bindings b,json_each(b.config_json) j
+      WHERE b.project_id=${projectId} AND b.plugin_name=${PROJECT_CHECKS} AND b.enabled=1 AND b.requires_review=0 AND j.type='true'`;
+          return (
+            selected.length > 0 &&
+            selected.every(({ script }) => projectScripts.some((name) => name === script))
+          );
+        }).pipe(Effect.orElseSucceed(() => false))
+      : undefined;
   const suggestedProducts =
     choice || web.webBuild === "configured" || web.webBuild === "unavailable"
       ? undefined
@@ -413,13 +431,15 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
           : null;
   const webBuildCommand =
     choice !== "phone" &&
+    choice !== "other" &&
     !disabledBy &&
     (web.webBuild === "missing" || ("webBuildIssue" in web && web.webBuildIssue)) &&
     repo &&
     fs
       ? yield* detectWebBuild(fs, path, repo)
       : undefined;
-  const tool = choice !== "phone" && !disabledBy && (command ?? webBuildCommand);
+  const tool =
+    choice !== "phone" && choice !== "other" && !disabledBy && (command ?? webBuildCommand);
   const problem = tool
     ? yield* Effect.promise(() => webBuildToolProblem(tool, true, repo ?? undefined))
     : (yield* Effect.promise(isolationAvailable))
@@ -429,6 +449,7 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
     actorId,
     projectId,
     ...webToolStatus(problem),
+    ...(projectCommandsReady !== undefined ? { projectCommandsReady } : {}),
     ...(suggestedProducts !== undefined ? { suggestedProducts } : {}),
     localWorker: yield* readLocalWorker(projectId, sql, workers),
     ...(remoteBuilder ? { remoteBuilder } : {}),

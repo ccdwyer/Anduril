@@ -1,6 +1,8 @@
+import { confirmDialogsFor } from "../../confirmDialog";
+import { RegistryContext } from "@effect/atom-react";
 import "../../index.css";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
   createIntakeWorkflow,
   EnvironmentId,
@@ -305,6 +307,17 @@ it("reloads the inactive version cached by History when it becomes the active gr
   queryTracker.responses.set("definitions", list(revised));
   queryTracker.responses.set("record:1", { record: record(original, false) });
   queryTracker.responses.set("record:2", { record: record(revised, true) });
+  for (const key of ["first", "second"])
+    rollback.mockResolvedValueOnce(
+      AsyncResult.fail(
+        new FactoryAuthoringError({
+          reason: "running_features",
+          message: "Confirm",
+          runningFeatures: [{ title: "Feature B", key }],
+        }),
+      ),
+    );
+  const registry = AtomRegistry.make();
   rollback.mockImplementationOnce(async () => {
     queryTracker.refresh.mockImplementation((key: string) => {
       if (key === "definitions") queryTracker.responses.set(key, list(original));
@@ -322,8 +335,10 @@ it("reloads the inactive version cached by History when it becomes the active gr
     />
   );
   try {
-    permission.mockReturnValue(Atom.make(false));
-    await using screen = await render(panels());
+    registry.set(mayWrite, false);
+    await using screen = await render(
+      <RegistryContext value={registry}>{panels()}</RegistryContext>,
+    );
     const editor = screen.getByTestId("factory-d-panels");
     expect(editor.element().textContent).toContain("read-only connection");
     expect(screen.getByTestId("publish-bar-save-draft").query()).toBeNull();
@@ -334,11 +349,34 @@ it("reloads the inactive version cached by History when it becomes the active gr
     expect(screen.getByTestId("workflow-library-new").element()).toBeDisabled();
     await userEvent.click(screen.getByTestId("workflow-library-history"));
     expect(screen.getByTestId("workflow-history-rollback").query()).toBeNull();
-    permission.mockReturnValue(mayWrite);
-    await screen.rerender(panels());
+    registry.set(mayWrite, true);
+    await expect.element(screen.getByLabelText("Reason for rollback")).toBeVisible();
     await userEvent.fill(screen.getByLabelText("Reason for rollback"), "Restore intake");
-    await userEvent.click(screen.getByTestId("workflow-history-rollback"));
-    expect(rollback).toHaveBeenCalledOnce();
+    const dialogs = confirmDialogsFor(window);
+    using _host = { [Symbol.dispose]: dialogs.subscribe(() => {}) };
+    for (const answer of [false, true]) {
+      await userEvent.click(screen.getByTestId("workflow-history-rollback"));
+      await vi.waitFor(() =>
+        expect(dialogs.read()).toMatchObject({
+          status: "confirming",
+          initialFocus: "cancel",
+          message: expect.stringContaining("Feature B"),
+        }),
+      );
+      dialogs.respond(dialogs.read(), answer);
+      dialogs.completeClose(dialogs.read());
+      if (!answer)
+        await expect.element(screen.getByTestId("workflow-history-rollback")).toBeEnabled();
+    }
+    await vi.waitFor(() => expect(rollback).toHaveBeenCalledTimes(3));
+    expect(rollback).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ confirmedFeatures: ["second"] }),
+    );
+    await expect
+      .element(screen.getByTestId("publish-bar-active-version"))
+      .toHaveTextContent("Active: v1");
     expect(screen.getByTestId("publish-bar-active-version").element().textContent).toContain(
       "Active: v1",
     );

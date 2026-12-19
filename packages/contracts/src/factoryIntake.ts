@@ -191,6 +191,7 @@ export const FactoryFeatureProgress = Schema.Struct({
         "building",
         "proof",
       ]),
+      workflowChangedFrom: Schema.optionalKey(PositiveInt),
       waitingFor: Schema.optionalKey(Schema.Array(Schema.String)),
       revision: Schema.optionalKey(NonNegativeInt),
       rebuilds: Schema.optionalKey(Schema.Array(Schema.String)),

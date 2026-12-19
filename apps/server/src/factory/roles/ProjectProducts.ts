@@ -18,7 +18,10 @@ export const productsManifest: PluginManifest = {
     type: "object",
     additionalProperties: false,
     required: ["choice"],
-    properties: { choice: { type: "string", enum: [...FactoryProducts.literals] } },
+    properties: {
+      acknowledgeNoAppCheck: { type: "boolean" },
+      choice: { type: "string", enum: [...FactoryProducts.literals] },
+    },
   },
 };
 

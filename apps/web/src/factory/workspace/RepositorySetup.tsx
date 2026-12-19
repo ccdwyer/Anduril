@@ -28,6 +28,7 @@ interface Props {
   projectId: ProjectId;
   actorId: string;
   canManage: boolean;
+  requiredChecks?: boolean;
   simplified?: boolean;
   refresh: (saved?: boolean) => void;
   /** A detected web build command, offered with the repository while web verification is off. */
@@ -63,7 +64,14 @@ export function RepositorySetup(props: Props) {
   ) : null;
 }
 
-function OwnerSetup({ environmentId, projectId, refresh, webBuildCommand, simplified }: Props) {
+function OwnerSetup({
+  requiredChecks,
+  environmentId,
+  projectId,
+  refresh,
+  webBuildCommand,
+  simplified,
+}: Props) {
   const gt = useGT();
   const [list] = useState(createConnectionsQuery);
   const query = useEnvironmentQuery(list({ environmentId, input: { projectId, kind: "harness" } }));
@@ -130,7 +138,7 @@ function OwnerSetup({ environmentId, projectId, refresh, webBuildCommand, simpli
         webBuildCommand={webBuildCommand}
         simplified={!!simplified}
       />
-      {query.data?.projectScripts && !query.error && (
+      {!requiredChecks && query.data?.projectScripts && !query.error && (
         <ProjectChecks
           environmentId={environmentId}
           projectId={projectId}

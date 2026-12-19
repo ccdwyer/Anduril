@@ -30,12 +30,26 @@ export function ProjectProductsSetup({
   const group = useId();
   const { choice } = projectChecks(roster);
   const [editing, setEditing] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
   const [picked, setPicked] = useState<FactoryProducts>();
   const [status, setStatus] = useState<"idle" | "saving" | "failed">("idle");
   const setup = roster.readiness;
   if (!setup) return null;
-  const labels = { web: gt`Website`, phone: gt`Phone app`, both: gt`Both` };
-  const selected = picked ?? choice ?? setup.suggestedProducts;
+  const labels = {
+    web: gt`Website`,
+    phone: gt`Phone app`,
+    both: gt`Both`,
+    other: gt`Something else, like a library, tool or server`,
+  };
+  const suggestion = setup.suggestedProducts === "other" ? null : setup.suggestedProducts;
+  const selected = picked ?? choice ?? suggestion;
+  const app = choice ?? suggestion;
+  const phoneBound =
+    roster.projectProducts?.phones.length ||
+    setup.mobileVerifierBindings?.some(
+      (os) =>
+        roster.mobileVerifiers?.[os] !== "disabled" && roster.mobileVerifiers?.[os] !== "missing",
+    );
   if (choice && !editing)
     return (
       <>
@@ -76,7 +90,10 @@ export function ProjectProductsSetup({
         projectId: setup.projectId,
         pluginName: FACTORY_PRODUCTS_PLUGIN,
         enabled: true,
-        config: { choice: value },
+        config: {
+          choice: value,
+          ...(value === "other" ? { acknowledgeNoAppCheck: confirmed } : {}),
+        },
         secretBindings: {},
         expectedUpdatedAtMs: roster.projectProducts?.updatedAtMs ?? null,
       });
@@ -92,6 +109,7 @@ export function ProjectProductsSetup({
     }
     setStatus(saved ? "idle" : "failed");
     if (saved) {
+      setConfirmed(false);
       setPicked(undefined);
       setEditing(false);
     }
@@ -100,23 +118,52 @@ export function ProjectProductsSetup({
   return (
     <fieldset disabled={status === "saving"} className="flex flex-wrap items-center gap-2">
       <legend>{gt`What does this project make?`}</legend>
-      {!choice && setup.suggestedProducts && (
-        <p className="basis-full">{gt`Suggested from your project: ${{ product: labels[setup.suggestedProducts] }}`}</p>
+      {!choice && suggestion && (
+        <p className="basis-full">{gt`Suggested from your project: ${{ product: labels[suggestion] }}`}</p>
       )}
-      {(["web", "phone", "both"] as const).map((value) => (
+      {(["web", "phone", "both", "other"] as const).map((value) => (
         <label key={value} className="flex items-center gap-1">
           <input
             type="radio"
             name={group}
             checked={selected === value}
-            onChange={() => setPicked(value)}
+            onChange={() => {
+              setConfirmed(false);
+              setPicked(value);
+            }}
           />
           {labels[value]}
         </label>
       ))}
+      {selected === "other" &&
+        (phoneBound ? (
+          <p
+            role="alert"
+            className="basis-full"
+          >{gt`Choose Phone app or Both, or turn off phone verification first.`}</p>
+        ) : (
+          <label className="flex basis-full items-start gap-2 rounded-md border p-2">
+            <input
+              type="checkbox"
+              checked={confirmed}
+              onChange={(event) => setConfirmed(event.target.checked)}
+            />
+            <span>
+              {(app === "web" || app === "both") && (
+                <strong className="block">{gt`The website won’t be checked.`}</strong>
+              )}
+              {(app === "phone" || app === "both") && (
+                <strong className="block">{gt`The phone app won’t be checked.`}</strong>
+              )}
+              {gt`I understand that Factory won’t open or test the project itself. It runs the project’s own checks. A person must confirm each result before approving.`}
+            </span>
+          </label>
+        ))}
       <Button
         size="xs"
-        disabled={!selected || selected === choice}
+        disabled={
+          !selected || selected === choice || (selected === "other" && (!!phoneBound || !confirmed))
+        }
         onClick={() => selected && void save(selected)}
       >{gt`Save`}</Button>
       {choice && (
@@ -125,6 +172,7 @@ export function ProjectProductsSetup({
           variant="ghost"
           onClick={() => {
             setEditing(false);
+            setConfirmed(false);
             setPicked(undefined);
             setStatus("idle");
           }}

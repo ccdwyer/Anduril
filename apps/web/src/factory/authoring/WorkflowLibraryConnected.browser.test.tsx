@@ -1,3 +1,4 @@
+import { confirmDialogsFor } from "../../confirmDialog";
 import "../../index.css";
 import {
   createIntakeWorkflow,
@@ -11,7 +12,8 @@ import {
   type FactoryRolesListProjectMembersResult,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import { RegistryContext } from "@effect/atom-react";
+import { type Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { it, expect, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -20,7 +22,7 @@ import { FactoryDPanels } from "./FactoryDPanels";
 import { PublishRecommendedWorkflow } from "./IntakeStarter";
 
 const rpc = vi.hoisted(() => ({
-  writable: true,
+  permission: undefined as Atom.Writable<boolean> | undefined,
   recheckingDrafts: false,
   drafts: [] as unknown[],
   recovered: null as { definitions: unknown[]; record: Record<string, unknown> } | null,
@@ -77,7 +79,7 @@ vi.mock(import("./authoringRpc"), async (original) => {
   const real = await original();
   const { Atom } = await import("effect/reactivity");
   const allowed = Atom.make(true);
-  const denied = Atom.make(false);
+  rpc.permission = allowed;
   return {
     ...real,
     createAuthoringQueries: () =>
@@ -89,7 +91,7 @@ vi.mock(import("./authoringRpc"), async (original) => {
       }) as never,
     factoryAuthoringEnvironment: {
       ...real.factoryAuthoringEnvironment,
-      publishDraft: { permissionAtom: () => (rpc.writable ? allowed : denied) },
+      publishDraft: { permissionAtom: () => allowed },
     } as never,
     validateWorkflowDefinition: rpc.validate,
     saveWorkflowDraft: rpc.save,
@@ -150,29 +152,28 @@ it("validates a new draft on the active server, displays its receipt and protect
         },
       }),
   );
+  const registry = AtomRegistry.make();
   const panels = () => (
-    <FactoryDPanels
-      projectId={projectId}
-      environmentId={environmentId}
-      actorRoles={["owner"]}
-      defaultOpen
-      onDirtyChange={dirty}
-    />
+    <RegistryContext value={registry}>
+      <FactoryDPanels
+        projectId={projectId}
+        environmentId={environmentId}
+        actorRoles={["owner"]}
+        defaultOpen
+        onDirtyChange={dirty}
+      />
+    </RegistryContext>
   );
   await using screen = await render(panels());
   await userEvent.click(screen.getByRole("button", { name: "Customize workflow" }));
   await userEvent.click(screen.getByTestId("workflow-library-new"));
   await userEvent.click(screen.getByTestId("workflow-template-review"));
   expect(dirty).toHaveBeenLastCalledWith(true);
-  rpc.writable = false;
-  try {
-    await screen.rerender(panels());
-    expect(screen.getByTestId("workflow-new-submit").element()).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Cancel" }).element()).toBeEnabled();
-  } finally {
-    rpc.writable = true;
-  }
-  await screen.rerender(panels());
+  registry.set(rpc.permission!, false);
+  await expect.element(screen.getByTestId("workflow-new-submit")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Cancel" }).element()).toBeEnabled();
+  registry.set(rpc.permission!, true);
+  await expect.element(screen.getByTestId("workflow-new-submit")).toBeEnabled();
   expect(screen.getByTestId("workflow-new-id").element()).toHaveValue("review-only");
   await userEvent.click(screen.getByTestId("workflow-new-submit"));
   await expect.element(screen.getByRole("alert")).toHaveTextContent("Unknown template");
@@ -258,9 +259,29 @@ it("keeps the reviewed draft on mismatched publication and shows the confirmed g
         { ...published, reviewedDryRunId: "other-review" },
         { ...published, definition: { ...definition, version: 2 } },
         { ...published, definition: { ...definition, version: 1, name: "Wrong graph" } },
-        published,
       ])
         rpc.publish.mockResolvedValueOnce(AsyncResult.success({ published: record }));
+      rpc.publish.mockResolvedValueOnce(
+        AsyncResult.fail(
+          new FactoryAuthoringError({
+            reason: "authoring_forbidden",
+            runningFeatures: [],
+            message:
+              "A project owner must confirm this workflow change while features are running.",
+          }),
+        ),
+      );
+      for (const key of ["cancelled", "current"])
+        rpc.publish.mockResolvedValueOnce(
+          AsyncResult.fail(
+            new FactoryAuthoringError({
+              reason: "running_features",
+              message: "Check features",
+              runningFeatures: [{ key, title: "Checkout" }],
+            }),
+          ),
+        );
+      rpc.publish.mockResolvedValueOnce(AsyncResult.success({ published }));
       return AsyncResult.success({ draft });
     },
   );
@@ -349,10 +370,32 @@ it("keeps the reviewed draft on mismatched publication and shows the confirmed g
     expect(publish.query()).not.toBeNull();
   }
   await confirm();
+  await expect
+    .element(screen.getByTestId("canvas-notice"))
+    .toHaveTextContent(
+      "A project owner must confirm this workflow change while features are running.",
+    );
+  const dialogs = confirmDialogsFor(window);
+  using _host = { [Symbol.dispose]: dialogs.subscribe(() => {}) };
+  for (const answer of [false, true]) {
+    await confirm();
+    await vi.waitFor(() =>
+      expect(dialogs.read()).toMatchObject({
+        status: "confirming",
+        initialFocus: "cancel",
+        message: expect.stringContaining("Checkout"),
+      }),
+    );
+    dialogs.respond(dialogs.read(), answer);
+    dialogs.completeClose(dialogs.read());
+    if (!answer) await expect.element(publish).toBeEnabled();
+  }
+  await vi.waitFor(() => expect(rpc.publish).toHaveBeenCalledTimes(10));
   expect(rpc.publish).toHaveBeenLastCalledWith(
     expect.anything(),
     environmentId,
     expect.objectContaining({
+      confirmedFeatures: ["current"],
       reviewedDryRunId: "review",
       expectedCanonicalSha256: workflowDefinitionDigest(rpc.save.mock.calls.at(-1)?.[2].definition),
       expectedDraftRevision: 1,
@@ -737,6 +780,27 @@ it("identifies who can unblock a starter before sending any mutations", async ()
     expect(card.element().textContent).toContain(
       "Ask the server administrator to turn on the browser check",
     );
+    rpc.products = { projectProducts: { choice: "other", updatedAtMs: 1, phones: [] } };
+    await screen.rerender(panels());
+    expect(card.element().textContent).toContain("Turn on a project command in project setup.");
+    rpc.role = "workflow_admin";
+    await screen.rerender(panels());
+    expect(card.element().textContent).toContain(
+      "Ask a project owner to choose a project command.",
+    );
+    rpc.role = "owner";
+    rpc.override = {
+      projectCommandsReady: true,
+      isolationProblem: "Install bubblewrap to isolate builds.",
+    };
+    await screen.rerender(panels());
+    expect(prepare.query()).toBeNull();
+    expect(card.element().textContent).toContain("Install bubblewrap");
+    rpc.override = { projectCommandsReady: true, webToolProblem: "npm" };
+    await screen.rerender(panels());
+    expect(prepare.query()).toBeNull();
+    expect(card.element().textContent).toContain("npm");
+    rpc.override = { webVerifier: false, webVerifierDisabledBy: "web" };
     rpc.products = {
       projectProducts: { choice: "phone", updatedAtMs: 1, phones: ["ios"] },
       mobileVerifiers: { ios: null, android: "missing" },
