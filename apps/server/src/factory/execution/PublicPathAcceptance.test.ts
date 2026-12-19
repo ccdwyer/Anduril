@@ -1270,9 +1270,15 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
       times: 40,
     }),
   );
-  const home = hostShellWord(yield* HostProcess.Platform, server.home);
+  const host = yield* HostProcess.Platform;
+  const home = hostShellWord(host, server.home);
+  const launcher =
+    (host === "win32" ? "& " : "") +
+    hostShellWord(host, process.execPath) +
+    " " +
+    hostShellWord(host, cli);
   const restart = (platform: "android" | "ios") =>
-    `anduril serve --${platform}-checks --base-dir ${home} --host 127.0.0.1 --port ${new URL(server.origin).port}`;
+    `${launcher} serve --${platform}-checks --base-dir ${home} --host 127.0.0.1 --port ${new URL(server.origin).port}`;
   assert.deepStrictEqual(readiness, {
     projectId,
     ...(starter
