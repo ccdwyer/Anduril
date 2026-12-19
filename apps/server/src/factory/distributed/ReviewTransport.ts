@@ -266,6 +266,7 @@ export function makeReviewTransport(
     return { job, input, snapshot };
   });
   return {
+    hasRemoteReviewer: (projectId) => routes.some((route) => route.projectId === projectId),
     preflight: Effect.fn("ReviewTransport.preflight")(function* (request) {
       const remote = yield* prepare(request);
       if (remote && request.preparationKey)

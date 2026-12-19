@@ -512,6 +512,7 @@ async function journey(postgres?: SqlClient.SqlClient) {
 it.each([
   { name: "unchanged setting", first: "high", second: "high", pin: {} },
   { name: "changed setting", first: "high", second: "low", pin: {} },
+  { name: "remote review only", first: "high", second: undefined, pin: {}, remoteReview: true },
   { name: "legacy choice", first: undefined, second: "low", pin: {} },
   { name: "pinned model", first: "high", second: undefined, pin: { model } },
   {
@@ -522,7 +523,7 @@ it.each([
   },
 ])(
   "resumes a held builder on the same request after restart ($name)",
-  async ({ first, second, pin }) => {
+  async ({ first, second, pin, remoteReview }) => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "effort-"));
     try {
       const { repoPath, worktreeRoot } = await fixture(root);
@@ -537,7 +538,15 @@ it.each([
       };
       const published = store.seedPublished({
         ...definition,
-        nodes: [step, { ...step, nodeId: next, extensions: { prompt, ...pin } }],
+        nodes: [
+          step,
+          {
+            ...step,
+            nodeId: next,
+            extensions: { prompt, ...pin },
+            ...(remoteReview ? { role: TrimmedNonEmptyString.make("reviewer") } : {}),
+          },
+        ],
         edges: [{ edgeId: "next", fromNodeId: node.nodeId, toNodeId: next }],
       });
       const turns: Array<string | undefined> = [];
@@ -552,6 +561,7 @@ it.each([
         Layer.merge(interpreterLayer(worktreeRoot, store), PluginRegistry.layer).pipe(
           Layer.provideMerge(
             coordinator(file, undefined, undefined, {
+              hasRemoteReviewer: (id) => !!remoteReview && id === projectId,
               preflight: (request) =>
                 request.effort === "removed"
                   ? Effect.fail(
@@ -635,7 +645,7 @@ it.each([
         }
       }).pipe(Effect.provide(services()), Effect.runPromise);
       await Effect.gen(function* () {
-        if (first !== second) yield* save("low");
+        if (first !== second && !remoteReview) yield* save("low");
         expect((yield* start).status).toBe("completed");
         expect(turns).toEqual([first, second]);
         const sql = yield* SqlClient.SqlClient;

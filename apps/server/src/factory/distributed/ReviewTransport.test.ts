@@ -373,6 +373,9 @@ it.effect("keeps unrelated steps local without requiring a migrated queue", () =
       timeoutMs: 1000,
     };
     yield* pass.preflight!(request);
+    assert.isTrue(pass.hasRemoteReviewer?.(route.projectId));
+    assert.isFalse(pass.hasRemoteReviewer?.("other"));
+    yield* pass.preflight!({ ...request, effort: "high" });
     assert.equal((yield* pass.dispatchTurn(request)).threadId, "local");
     assert.equal(
       (yield* pass.dispatchTurn({ ...request, role: "reviewer", projectId: "other" })).threadId,

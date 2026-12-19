@@ -125,7 +125,11 @@ export const builderEffortDescriptor = (model: ServerProvider["models"][number])
     (option) =>
       option.id === "reasoningEffort" || option.id === "effort" || option.role === "reasoning",
   );
-  return descriptor?.type === "select" && descriptor.options.length ? descriptor : undefined;
+  if (descriptor?.type !== "select") return undefined;
+  const options = descriptor.options.filter(
+    ({ id }) => !descriptor.promptInjectedValues?.includes(id),
+  );
+  return options.length ? { ...descriptor, options } : undefined;
 };
 
 /** Models a connected provider can build with, for the Board's default model choice. */
@@ -144,7 +148,8 @@ export const builderModelChoices = (providers: readonly ServerProvider[]) => {
       seen.add(key);
       const descriptor = builderEffortDescriptor(model);
       const defaultId =
-        descriptor?.currentValue ?? descriptor?.options.find((option) => option.isDefault)?.id;
+        descriptor?.options.find((option) => option.id === descriptor.currentValue)?.id ??
+        descriptor?.options.find((option) => option.isDefault)?.id;
       return [
         {
           providerFamily: family,

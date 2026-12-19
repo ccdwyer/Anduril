@@ -557,6 +557,48 @@ describe("member provider routing", () => {
           { id: "medium", label: "Medium", isDefault: true },
           { id: "high", label: "High" },
         ]);
+        const claude = {
+          ...provider("claude"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          models: [
+            {
+              slug: "claude-opus-5-5",
+              name: "Claude",
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "effort",
+                    type: "select" as const,
+                    label: "Effort",
+                    promptInjectedValues: ["ultrathink"],
+                    currentValue: "ultrathink",
+                    options: [
+                      { id: "high", label: "High", isDefault: true },
+                      { id: "ultrathink", label: "Ultrathink" },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        };
+        catalog = [...catalog, claude];
+        assert.deepStrictEqual(builderModelChoices([claude])[0]?.efforts, [
+          { id: "high", label: "High", isDefault: true },
+        ]);
+        const injected = yield* Effect.flip(
+          dispatcher.dispatchStep({
+            ...req,
+            projectId,
+            requestId,
+            providerFamily: "claude",
+            model: "claude-opus-5-5",
+            effort: "ultrathink",
+          }),
+        );
+        assert.strictEqual(injected.reason, "effort_unavailable");
+        assert.deepStrictEqual(turns, []);
         yield* Effect.flip(dispatch);
         assert.deepStrictEqual(turns, [[{ id: "reasoningEffort", value: "high" }]]);
       }).pipe(
