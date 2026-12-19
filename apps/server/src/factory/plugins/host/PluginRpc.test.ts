@@ -1,3 +1,8 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise discovery against the committed base of a disposable Git project.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { assert, it, vi } from "@effect/vitest";
 import {
   AuthEnvironmentMaintainScope,
@@ -528,7 +533,7 @@ it.effect("only a project owner sets up a verifier; operators still bind other p
 });
 
 it.effect(
-  "only an owner may stop project checks, cancelling live work and preserving results",
+  "offers locked npm checks on phone-only projects and lets only the owner stop them",
   () => {
     const roleStore = makeFakeProjectRoleStore();
     const projectId = ProjectId.make("proj:check");
@@ -561,18 +566,105 @@ it.effect(
       yield* runFactoryExecutionMigrations();
       yield* host.registerPlugin(projectCheckManifest);
       const pluginName = projectCheckManifest.name;
-      const current = yield* host.bindProject({ projectId, pluginName, config: { test: true } });
-      const stop = (subject: string) =>
-        rpc.bindPluginProject(
+      const repo = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "check-offer-"))),
+        ),
+        (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+      );
+      const git = (...args: string[]) =>
+        NodeChildProcess.execFileSync(
+          "git",
+          [
+            "-c",
+            "user.name=Shop",
+            "-c",
+            "user.email=fixture",
+            "-c",
+            "core.hooksPath=/dev/null",
+            ...args,
+          ],
+          { cwd: repo },
+        );
+      const bindRepo = Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({
+          T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({
+            [projectId]: { repoPath: repo, baseBranch: "main" },
+          }),
+        }),
+      );
+      yield* host.registerPlugin(productsManifest);
+      yield* rpc.bindPluginProject(
+        {
+          projectId,
+          pluginName: productsManifest.name,
+          config: { choice: "phone" },
+          enabled: true,
+          expectedUpdatedAtMs: null,
+        },
+        session("user:alice"),
+      );
+      assert.strictEqual((yield* readProjectProducts(projectId, sql))?.choice, "phone");
+      const offer = rpc.listPlugins({ projectId, kind: "harness" }, session("user:alice")).pipe(
+        bindRepo,
+        Effect.map(({ projectScripts, projectChecksNeedLock }) => ({
+          projectScripts,
+          projectChecksNeedLock,
+        })),
+      );
+      const enable = rpc
+        .bindPluginProject(
           {
             projectId,
             pluginName,
-            enabled: false,
-            config: { test: false },
-            expectedUpdatedAtMs: current.updatedAtMs,
+            enabled: true,
+            expectedUpdatedAtMs: null,
+            config: { test: true, lint: true },
           },
-          session(subject),
-        );
+          session("user:alice"),
+        )
+        .pipe(bindRepo);
+      git("init", "-q", "-b", "main");
+      NodeFS.writeFileSync(
+        NodePath.join(repo, "package.json"),
+        '{"scripts":{"test":"exit 0","lint":"exit 0"}}',
+      );
+      git("add", ".");
+      git("commit", "-qm", "scripts");
+      const lock = NodePath.join(repo, "package-lock.json");
+      NodeFS.writeFileSync(lock, "{}");
+      assert.deepEqual(yield* offer, { projectScripts: [], projectChecksNeedLock: true });
+      assert.equal((yield* Effect.flip(enable)).reason, "invalid_config");
+      NodeFS.unlinkSync(lock);
+      NodeFS.symlinkSync("package.json", lock);
+      git("add", ".");
+      git("commit", "-qm", "linked lock");
+      assert.deepEqual(yield* offer, { projectScripts: [], projectChecksNeedLock: true });
+      NodeFS.unlinkSync(lock);
+      NodeFS.writeFileSync(lock, "{}");
+      git("add", ".");
+      git("commit", "-qm", "regular lock");
+      assert.deepEqual(yield* offer, {
+        projectScripts: ["test", "lint"],
+        projectChecksNeedLock: undefined,
+      });
+      const { binding: current } = yield* enable;
+      git("rm", "-q", "package-lock.json");
+      git("commit", "-qm", "remove lock");
+      const stop = (subject: string) =>
+        rpc
+          .bindPluginProject(
+            {
+              projectId,
+              pluginName,
+              enabled: true,
+              config: { test: false, lint: true },
+              expectedUpdatedAtMs: current.updatedAtMs,
+            },
+            session(subject),
+          )
+          .pipe(bindRepo);
       assert.equal((yield* Effect.flip(stop("user:oscar"))).reason, "not_permitted");
       yield* sql`INSERT INTO factory_candidate_manifests(candidate_id,correlation_id,project_id,request_id,run_id,step_id,attempt_id,worker_id,lease_id,lease_fence,base_sha,head_sha,branch_name,workspace_path,build_id,build_digest,changed_paths_json,status,created_at_ms)
     SELECT value,'c',${projectId},'r','r','s','a','w','l',1,'base','head','branch','folder','build','digest','[]','committed',1 FROM json_each('["pending","running","passed"]')`;

@@ -1,11 +1,13 @@
 import "../../index.css";
 import {
   DEFAULT_SERVER_SETTINGS,
+  PROJECT_CHECKS,
   EnvironmentId,
   FactoryRequestId,
   FactoryRolesError,
   ProjectId,
 } from "@t3tools/contracts";
+import { ProjectChecks } from "./ProjectChecks";
 import { FactoryAccessIssue, FactoryEntry } from "./FactoryEntry";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useReducer, useSyncExternalStore } from "react";
@@ -3292,4 +3294,39 @@ it("keeps project setup model and build controls off a read-only connection", as
     expect.soft(row.querySelector("button,select,[role=switch]")).toBeNull();
     expect.soft(row.textContent).toContain("read-only connection");
   }
+});
+
+it("explains the missing npm lock and still lets the owner turn off an existing check", async () => {
+  setup();
+  const projectId = ProjectId.make("alpha");
+  const props = {
+    environmentId: EnvironmentId.make("env"),
+    projectId,
+    available: [],
+    needsLock: true,
+    reload: vi.fn(),
+  };
+  await using screen = await render(<ProjectChecks {...props} binding={undefined} />);
+  expect(screen.container.textContent).toContain("committed package-lock.json");
+  expect(screen.container.querySelector("button")).toBeNull();
+  state.save.mockResolvedValueOnce(AsyncResult.success({}));
+  await using active = await render(
+    <ProjectChecks
+      {...props}
+      binding={{
+        projectId,
+        pluginName: PROJECT_CHECKS,
+        enabled: true,
+        config: { test: true, lint: true },
+        secretBindings: {},
+        updatedAtMs: 5,
+      }}
+    />,
+  );
+  await userEvent.click(active.getByRole("button", { name: "Run your tests" }));
+  expect(state.save).toHaveBeenCalledWith(
+    expect.anything(),
+    "env",
+    expect.objectContaining({ config: { test: false, lint: true }, enabled: true }),
+  );
 });

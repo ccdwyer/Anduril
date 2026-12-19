@@ -10,6 +10,7 @@ import { present, scriptsAt } from "../execution/ProjectCheckSettings.ts";
 import { runGitChecked } from "../execution/WorktreeSessionCoordinator.ts";
 import { scrubBuildOutput } from "../plugins/verifiers/MobileBuild.ts";
 import {
+  WEB_BUILD_OUTPUT_BYTES,
   buildWebBuildEnv,
   restoreWebDependencies,
   snapshotCandidate,
@@ -37,6 +38,10 @@ export const runProjectCheck = Effect.fn("ProjectChecks.run")(
     repo: string,
     base: string,
     { script, head }: Pick<Job, "script" | "head">,
+    {
+      timeoutMs = 600_000,
+      outputBytes = WEB_BUILD_OUTPUT_BYTES,
+    }: { timeoutMs?: number; outputBytes?: number } = {},
   ) {
     const empty = { log: "", changed: [] as string[] };
     if (!/^[a-f0-9]{40,64}$/.test(head) || !/^[a-f0-9]{40,64}$/.test(base))
@@ -74,19 +79,25 @@ export const runProjectCheck = Effect.fn("ProjectChecks.run")(
               NODE_ENV: "test",
             },
           },
-          120000,
-          1024 * 1024,
+          timeoutMs,
+          outputBytes,
           signal,
         ),
       catch: () => "tool" as const,
     }).pipe(Effect.orElseSucceed(() => null));
     if (!output) return result("tool");
     if (output.limited) return result("limit");
-    const log = scrubBuildOutput(
-      output.output,
-      { env: process.env, home: NodeOS.homedir() },
-      20,
-    ).slice(-2048);
+    const tail = Buffer.from(
+      scrubBuildOutput(output.output, { env: process.env, home: NodeOS.homedir() }, 20),
+    ).subarray(-2048);
+    // Skip any continuation bytes at the cut so the excerpt starts on a UTF-8 boundary.
+    const log = tail.toString(
+      "utf8",
+      Math.max(
+        0,
+        tail.findIndex((byte) => (byte & 0xc0) !== 0x80),
+      ),
+    );
     return result(
       output.code === 0 ? "passed" : output.code === 126 || output.code === 127 ? "tool" : "failed",
       log,
