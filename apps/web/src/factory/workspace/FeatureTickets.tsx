@@ -16,8 +16,10 @@ export function FeatureTickets({
   environmentId,
   refresh,
   restart = restartIntakeWorkItem,
+  renderBuild,
 }: {
   operation: FactoryWorkItemOperation;
+  renderBuild?: (requestId: string, candidateId: string) => React.ReactNode;
   environmentId?: EnvironmentId | undefined;
   refresh?: (() => void) | undefined;
   restart?: typeof restartIntakeWorkItem | undefined;
@@ -142,6 +144,10 @@ export function FeatureTickets({
             <div className="flex flex-wrap items-center justify-between gap-1">
               <span className="font-medium">{t.title}</span>
               <span className="text-muted-foreground">{status(t)}</span>
+              {t.state === "verified" &&
+                t.requestId &&
+                t.candidateId &&
+                renderBuild?.(t.requestId, t.candidateId)}
               {eligible(t) && selected !== t.id && (
                 <Button
                   size="compact"
@@ -155,6 +161,28 @@ export function FeatureTickets({
                 >{gt`Rebuild ticket`}</Button>
               )}
             </div>
+            {t.checks?.map((check) => (
+              <p key={check.criterionId} className="text-muted-foreground">
+                {check.expectation} ·{" "}
+                {t.state === "proof"
+                  ? gt`Not checked`
+                  : check.result === "pass"
+                    ? gt`Passed`
+                    : check.result === "fail"
+                      ? gt`Failed`
+                      : check.result === "blocked"
+                        ? gt`Blocked`
+                        : gt`Not checked`}{" "}
+                {t.state !== "proof" && check.artifactId && (
+                  <a
+                    href={`/api/factory/evidence/${encodeURIComponent(check.artifactId)}/content`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline"
+                  >{gt`Open proof`}</a>
+                )}
+              </p>
+            ))}
             {selected === t.id && eligible(t) && t.rebuilds && (
               <div className="space-y-2">
                 <label>

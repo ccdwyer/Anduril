@@ -8,6 +8,7 @@ import {
   matchesWebSteps,
   encodeVisibleAnswer,
   FactoryFeatureTickets,
+  featureCheckPlan,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
@@ -31,7 +32,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as FactoryCoordinator from "../FactoryCoordinator.ts";
 import { VerdictPort } from "../evidence/verdicts/VerdictPort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
-import { describePlanProblem, validateFeaturePlan } from "../features/FeaturePlan.ts";
+import {
+  describePlanProblem,
+  missingTicketCheck,
+  validateFeaturePlan,
+} from "../features/FeaturePlan.ts";
 import { readProjectProducts } from "../roles/ProjectProducts.ts";
 import { choosePlatformMessage, mobileChoices } from "./IdeationPlatforms.ts";
 
@@ -45,7 +50,18 @@ import {
   type YoloClearedEntry,
 } from "./YoloYeetModeService.ts";
 
-const isTicketPlan = Schema.is(Schema.Struct({ tickets: FactoryFeatureTickets }));
+const isTicketPlan = Schema.is(
+  Schema.Struct({
+    tickets: FactoryFeatureTickets,
+    wholeFeatureCheck: Schema.optionalKey(Schema.String),
+  }),
+);
+const wholeFeatureError = () =>
+  new IdeationError({
+    reason: "invalid_input",
+    message:
+      "Add a different check that shows how the tickets work together on the combined build.",
+  });
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 export class IdeationError extends Schema.TaggedError<IdeationError>()("IdeationError", {
@@ -238,6 +254,7 @@ export interface SubmitHumanAnswersInput {
 
 export interface AcceptVersionInput {
   readonly tickets?: typeof FactoryFeatureTickets.Type;
+  readonly wholeFeatureCheck?: string;
   readonly sessionId: string;
   readonly stage: IdeationStage;
   readonly versionNumber: number;
@@ -1452,6 +1469,26 @@ const make = Effect.gen(function* () {
       }
     }
 
+    if ("tickets" in body) {
+      if (
+        isTicketPlan(body) &&
+        body.wholeFeatureCheck !== undefined &&
+        selected.size > 1 &&
+        selected.size !== body.tickets.length
+      )
+        return yield* new IdeationError({
+          reason: "invalid_input",
+          message: "Request changes so the whole-feature check fits the remaining tickets.",
+        });
+      const message = missingTicketCheck(
+        input.selectedDraftIds.map((id) => ({ id, title: titles.get(id)! })),
+        isTicketPlan(body)
+          ? body.tickets.filter((t) => decodeVisibleAnswer(t.text)).map((t) => t.id)
+          : [],
+      );
+      if (message) return yield* new IdeationError({ reason: "invalid_input", message });
+    }
+
     yield* sql`
       UPDATE factory_ideation_versions
       SET accepted_by = ${input.actorId}, accepted_at_ms = ${nowMs}
@@ -1633,6 +1670,28 @@ const make = Effect.gen(function* () {
         reason: "store",
         message: "Verification criteria storage is unavailable.",
       });
+    }
+    const selected = parseJsonSafe<string[]>(session.approved_draft_ids_json, []);
+    if (selected.length > 1) {
+      const draft = latestVersion(yield* hydrateSession(session), "draft")?.content;
+      if (isTicketPlan(draft)) {
+        const message = missingTicketCheck(
+          draft.tickets.filter((t) => selected.includes(t.id)),
+          input.criteria.map((c) => c.stepId.trim()),
+        );
+        if (message) return yield* new IdeationError({ reason: "invalid_input", message });
+        if (draft.wholeFeatureCheck !== undefined) {
+          const whole = decodeVisibleAnswer(draft.wholeFeatureCheck);
+          const combined = input.criteria.filter((c) => c.stepId.trim() === "whole-feature");
+          if (
+            !whole ||
+            combined.length !== 1 ||
+            combined[0]?.expectedObservations.join("; ") !==
+              visibleCriterion(whole).expectedObservations[0]
+          )
+            return yield* wholeFeatureError();
+        }
+      }
     }
     if (input.criteria.length === 0) {
       return yield* new IdeationError({
@@ -2394,24 +2453,49 @@ const make = Effect.gen(function* () {
     if (input.tickets) {
       const tickets = input.tickets;
       const plan = validateFeaturePlan(tickets);
+      if (change?.manual)
+        return yield* new IdeationError({
+          reason: "invalid_input",
+          message:
+            "A person can review project commands only at final approval. Build this as one request.",
+        });
+      const decoded = tickets.map((t) => decodeVisibleAnswer(t.text));
+      const message = missingTicketCheck(
+        tickets,
+        tickets
+          .filter((_, i) => {
+            const check = decoded[i];
+            return check && (change?.platform === "web" || !(check.action || check.sequence));
+          })
+          .map((t) => t.id),
+      );
+      if (message) return yield* new IdeationError({ reason: "invalid_input", message });
       if (
         !change ||
         input.stage !== "discuss" ||
         input.shownCriterion ||
         !plan.ok ||
-        tickets.some(
-          (t) =>
-            !t.title.trim() ||
-            t.id === "build" ||
-            decodeVisibleAnswer(t.text)?.text !== t.text ||
-            t.text.includes("\n"),
-        )
+        tickets.some((t) => !t.title.trim())
       )
         return yield* new IdeationError({
           reason: "invalid_input",
           message: "Give each ticket a title, visible text and valid prerequisites.",
         });
+      const checks = decoded.filter((check) => check !== null);
+      const whole = decodeVisibleAnswer(input.wholeFeatureCheck ?? "");
+      if (
+        !whole
+          ? input.wholeFeatureCheck !== undefined || featureCheckPlan(checks).required
+          : (change.platform !== "web" && (whole.action || whole.sequence)) ||
+            checks.some(
+              (check) =>
+                visibleCriterion(check).expectedObservations[0] ===
+                visibleCriterion(whole).expectedObservations[0],
+            )
+      )
+        return yield* wholeFeatureError();
       const content = {
+        ...(whole ? { wholeFeatureCheck: encodeVisibleAnswer(whole) } : {}),
         tickets,
         drafts: tickets.map((t) => ({ ...t, summary: describeCheck(change.platform, t.text) })),
       };
@@ -2521,14 +2605,18 @@ const make = Effect.gen(function* () {
     const approved = session.versions.find(
       (v) => v.stage === "draft" && v.versionNumber === input.versionNumber,
     );
-    const tickets = isTicketPlan(approved?.content) ? approved.content.tickets : undefined;
-    if (tickets && approved && !session.shortPathSelected) {
+    if (approved && isTicketPlan(approved.content) && !session.shortPathSelected) {
+      const { tickets, wholeFeatureCheck } = approved.content;
       const drafts = tickets.map((t) => ({
         ...t,
         summary: describeCheck(change.platform, t.text),
       }));
       if (
-        canonicalSha256({ tickets, drafts }) !== approved.contentSha256 ||
+        canonicalSha256({
+          tickets,
+          drafts,
+          ...(wholeFeatureCheck !== undefined ? { wholeFeatureCheck } : {}),
+        }) !== approved.contentSha256 ||
         canonicalSha256(approved.content) !== approved.contentSha256
       )
         return yield* new IdeationError({
@@ -2536,20 +2624,28 @@ const make = Effect.gen(function* () {
           message: "Review the current feature plan again.",
         });
       if (session.stage === "ready_for_build") return session;
+      const selected = tickets.filter((t) => session.approvedDraftIds.includes(t.id));
+      if (selected.length > 1 && wholeFeatureCheck !== undefined) {
+        if (!decodeVisibleAnswer(wholeFeatureCheck)) return yield* wholeFeatureError();
+        selected.push({
+          id: "whole-feature",
+          title: "Whole feature",
+          text: wholeFeatureCheck,
+          dependsOn: [],
+        });
+      }
       return yield* freezeScenarioCriteria({
         sessionId: session.sessionId,
         actorId: input.actorId,
         expectedIntentRevision: session.intentRevision,
-        criteria: tickets
-          .filter((t) => session.approvedDraftIds.includes(t.id))
-          .map((t) => ({
-            criterionId: `visible:${session.sessionId}:${session.intentRevision}:${t.id}`,
-            platform: change.platform,
-            stepId: session.approvedDraftIds.length === 1 ? "build" : t.id,
-            title: t.title,
-            setup: "Open the candidate build.",
-            ...visibleCriterion({ text: t.text }),
-          })),
+        criteria: selected.map((t) => ({
+          criterionId: `visible:${session.sessionId}:${session.intentRevision}:${t.id}`,
+          platform: change.platform,
+          stepId: session.approvedDraftIds.length === 1 ? "build" : t.id,
+          title: t.title,
+          setup: "Open the candidate build.",
+          ...visibleCriterion(decodeVisibleAnswer(t.text)!),
+        })),
       });
     }
     if (

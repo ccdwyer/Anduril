@@ -473,12 +473,10 @@ esac
   NodeFS.writeFileSync(
     NodePath.join(repoPath, "build.mjs"),
     scenario === "feature-child"
-      ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<h1>Secure checkout</h1>")?"<h1>Wrong result</h1>":html);'
-      : scenario === "feature-verification"
-        ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<!--")||html.includes("<p>Secure checkout</p>")?html:"<h1>Wrong result</h1>");'
-        : scenario === "broken-build"
-          ? 'import fs from "node:fs";fs.mkdirSync("dist");fs.writeFileSync("dist/index.html","<!doctype html><h1>Old checkout</h1>");'
-          : 'import fs from "node:fs";fs.mkdirSync("dist");fs.copyFileSync("index.html","dist/index.html");',
+      ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<!--persist-->")?html:html.replace("localStorage.getItem","localStorage.removeItem"));'
+      : scenario === "broken-build"
+        ? 'import fs from "node:fs";fs.mkdirSync("dist");fs.writeFileSync("dist/index.html","<!doctype html><h1>Old checkout</h1>");'
+        : 'import fs from "node:fs";fs.mkdirSync("dist");fs.copyFileSync("index.html","dist/index.html");',
   );
   if (scenario === "remote-check")
     NodeFS.writeFileSync(NodePath.join(repoPath, "check.sh"), checkScript, { mode: 0o755 });
@@ -1660,11 +1658,31 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
       stage: "discuss" as const,
       ...(scenario.startsWith("feature")
         ? {
+            ...(scenario === "feature-verification"
+              ? {
+                  wholeFeatureCheck: encodeVisibleAnswer({
+                    text: "Shipping address",
+                    sequence: {
+                      steps: [
+                        { kind: "button", name: "Continue" },
+                        { kind: "button", name: "Show address" },
+                      ],
+                      gone: false,
+                      reload: false,
+                    },
+                  }),
+                }
+              : {}),
             tickets: [
               {
                 id: "A",
                 title: "Checkout title",
-                text: "Secure checkout",
+                text:
+                  scenario === "feature-verification"
+                    ? "Secure checkout\nContinue"
+                    : scenario === "feature-child"
+                      ? "Secure checkout\nContinue\nreload"
+                      : "Secure checkout",
                 dependsOn: [],
                 ...(scenario === "feature-unknown"
                   ? {}
@@ -1683,7 +1701,12 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
                 ...(scenario === "feature-unknown"
                   ? {}
                   : { paths: scenario === "feature-lost" ? [] : ["address"] }),
-                text: scenario === "feature-clash" ? "Secure checkout" : "Shipping address",
+                text:
+                  scenario === "feature-verification"
+                    ? "Shipping address\nShow address"
+                    : scenario === "feature-clash"
+                      ? "Secure checkout"
+                      : "Shipping address",
                 dependsOn: [],
               },
             ].filter(
@@ -1695,6 +1718,16 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
         : {}),
       versionNumber: discussed.session.currentVersion,
     };
+    if (scenario === "feature-child" && acceptance.tickets) {
+      const refused = yield* Effect.flip(
+        requester["factory.ideation.acceptVersion"]({
+          ...acceptance,
+          tickets: acceptance.tickets.map((t) => (t.id === "B" ? { ...t, text: "" } : t)),
+        }),
+      );
+      assert.match(refused.message, /Checkout total.*see or run.*join/i);
+      assert.isEmpty(server.providerReceipts());
+    }
     const plan = yield* requester["factory.ideation.acceptVersion"](acceptance);
     const replay = yield* requester["factory.ideation.acceptVersion"](acceptance);
     assert.deepStrictEqual(replay.session, plan.session);
@@ -6167,6 +6200,18 @@ it.live.each(["feature", "feature-clash"] as const)(
           candidateId: manifest.candidateId,
         });
         assert.strictEqual(verified.verification?.status, "verified");
+        const combined = yield* client["factory.evidence.getRunReport"]({
+          requestId,
+          runId: FactoryRunId.make(manifest.runId),
+        });
+        assert.deepStrictEqual(
+          combined.verdicts
+            .filter((v) => v.executed && v.verdict === "pass" && v.buildId === manifest.buildId)
+            .map((v) => v.criterionId.split(":").at(-1))
+            .toSorted(),
+          ["A", "B", "C"],
+        );
+        assert.lengthOf(combined.verdicts, 3);
         assert.match(manifest.branchName, /^factory\/feature-/);
         const tree = server.indexAt(manifest.headSha).toString();
         for (const text of ["Secure checkout", "Order total", "Shipping address"])
@@ -6276,6 +6321,47 @@ it.live(
         });
       const before = yield* candidate();
       assert.strictEqual(before.verification?.status, "failed");
+      const report = yield* admin["factory.evidence.getRunReport"]({
+        requestId,
+        runId: FactoryRunId.make(before.manifest.runId),
+      });
+      assert.deepStrictEqual(
+        report.verdicts
+          .filter((v) => v.verdict !== "pass")
+          .map((v) => v.criterionId.split(":").at(-1)),
+        ["whole-feature"],
+      );
+      assert.deepStrictEqual(
+        report.verdicts
+          .filter(
+            (v) => v.verdict === "pass" && v.executed && v.buildId === before.manifest.buildId,
+          )
+          .map((v) => v.criterionId.split(":").at(-1))
+          .toSorted(),
+        ["A", "B", "C"],
+      );
+      assert.lengthOf(report.verdicts, 4);
+      const { decisions: pending } = yield* admin["factory.decisions.listForRequest"]({
+        requestId,
+      });
+      const gate = pending.find((d) => d.state === "open");
+      assert.isDefined(gate);
+      const refused = yield* Effect.flip(
+        admin["factory.decisions.decide"]({
+          decisionId: gate.decisionId,
+          commandId: CommandId.make("refuse-failed-whole-feature"),
+          action: "approve",
+          seenBinding: {
+            intentRevision: gate.intentRevision,
+            headRevision: gate.headRevision,
+            build: gate.build,
+          },
+          rationale: "Review the combined checkout.",
+          alternativesConsidered: ["Rebuild"],
+        }),
+      );
+      assert.match(refused.message, /cannot be approved/);
+      assert.isFalse(server.hasPr());
       const { operations } = yield* admin["factory.intake.listWorkItems"]({
         projectId,
         includeOperations: true,
@@ -6295,7 +6381,7 @@ it.live(
           id: feature.id,
           generation: feature.generation,
           ticketId: "A",
-          note: "Use a paragraph for the title.",
+          note: "Keep the address available after continuing.",
         },
       });
       yield* waitForCommit(server.home, "intake", workItemId);
@@ -6484,7 +6570,7 @@ it.live(
   "holds a failed ticket and its dependent until a builder requests a new revision",
   ({ task }) =>
     Effect.gen(function* () {
-      const { admin, server, submit } = yield* setup("feature-child", task.meta);
+      const { admin, server, submit, readProof } = yield* setup("feature-child", task.meta);
       const { accepted } = yield* submit("Secure checkout");
       const workItemId = accepted.workItem.workItemId;
       const feature = yield* admin["factory.intake.listWorkItems"]({
@@ -6502,7 +6588,23 @@ it.live(
         }),
       );
       assert.isDefined(feature);
-      assert.strictEqual(feature.tickets.find((t) => t.id === "A")?.state, "failed");
+      const failed = feature.tickets.find((t) => t.id === "A");
+      assert.strictEqual(failed?.state, "failed");
+      assert.match(failed?.checks?.[0]?.expectation ?? "", /Continue.*reload/);
+      assert.strictEqual(failed?.checks?.[0]?.result, "fail");
+      assert.isNotEmpty(failed?.checks?.[0]?.artifactId);
+      const passed = feature.tickets.find((t) => t.id === "C");
+      assert.strictEqual(passed?.checks?.[0]?.result, "pass");
+      assert.isNotEmpty(passed?.candidateId);
+      assert.isNotEmpty(passed?.requestId);
+      for (const ticket of [failed, passed]) {
+        const artifact = ticket?.checks?.[0]?.artifactId;
+        assert.isDefined(artifact);
+        const bytes = yield* readProof(
+          `/api/factory/evidence/${encodeURIComponent(artifact)}/content`,
+        );
+        assert.isAbove(bytes.byteLength, 0);
+      }
       assert.deepStrictEqual(feature.tickets.find((t) => t.id === "B")?.waitingFor, ["A"]);
       assert.lengthOf(server.providerReceipts(), 2);
       yield* admin["factory.intake.restartWorkItem"]({
@@ -6512,10 +6614,20 @@ it.live(
           id: feature.id,
           generation: feature.generation,
           ticketId: "A",
-          note: "Use a paragraph for the title.",
+          note: "Keep the result after reload.",
         },
       });
       yield* waitForCommit(server.home, "intake", workItemId);
+      const board = yield* admin["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      });
+      const replacement = board.operations
+        ?.find((o) => o.workItemId === workItemId)
+        ?.feature?.tickets.find((t) => t.id === "A");
+      assert.strictEqual(replacement?.checks?.[0]?.result, "pass");
+      assert.notStrictEqual(replacement?.candidateId, failed?.candidateId);
+      assert.notStrictEqual(replacement?.checks?.[0]?.artifactId, failed?.checks?.[0]?.artifactId);
       assert.deepStrictEqual(
         server
           .providerReceipts()
