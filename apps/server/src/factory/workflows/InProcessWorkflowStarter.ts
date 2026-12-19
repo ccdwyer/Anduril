@@ -310,7 +310,8 @@ export const makeInProcessWorkflowStarterLayer = (
               .resolveEffectiveVersion(input.projectId, WorkflowDefId.make(input.workflowName))
               .pipe(Effect.orElseSucceed(() => Option.none()));
             if (Option.isSome(publishedOpt)) {
-              const published = publishedOpt.value;
+              let published = publishedOpt.value;
+              let resumeDigest: PublishedWorkflowRecord["canonicalSha256"] | undefined;
               let workflowVersion = published.definition.version;
               if (
                 input.detached &&
@@ -516,6 +517,60 @@ export const makeInProcessWorkflowStarterLayer = (
                         "The queued specification has changed. Submit a new build for the approved revision.",
                     });
                   }
+                  // The correlation is allocated before launch. Only an interpreter pin proves
+                  // this is a continuation, and the interpreter must never fall back to insertion.
+                  const prior = Option.getOrUndefined(existingCorrOpt);
+                  if (
+                    input.retry &&
+                    input.durable &&
+                    input.fromIntake &&
+                    !input.detached &&
+                    prior?.outerRunId === input.runId &&
+                    !isExecutionStopped(prior.status) &&
+                    prior.status !== "merged" &&
+                    prior.interpretedRunId === preAllocatedInterpretedRunId &&
+                    prior.projectId === input.projectId &&
+                    prior.requestId === pmThreadId &&
+                    prior.pmThreadId === pmThreadId &&
+                    prior.pmActorId === pmActorId &&
+                    prior.specId === approved.specId &&
+                    prior.criteriaHash === approved.criteriaHash &&
+                    prior.intentRevision === approved.intentRevision &&
+                    prior.workflowId === input.workflowName &&
+                    prior.workflowVersion === input.requestedVersion &&
+                    (prior.workflowVersion !== workflowVersion ||
+                      prior.workflowDigest !== published.canonicalSha256) &&
+                    delegate.getVersion
+                  ) {
+                    const pin = Option.getOrUndefined(
+                      yield* delegate
+                        .getRunNodePin(preAllocatedInterpretedRunId)
+                        .pipe(Effect.mapError(storageError)),
+                    );
+                    if (
+                      pin &&
+                      pin.runId === preAllocatedInterpretedRunId &&
+                      pin.projectId === input.projectId &&
+                      pin.workflowId === prior.workflowId &&
+                      pin.version === prior.workflowVersion &&
+                      pin.canonicalSha256 === prior.workflowDigest
+                    ) {
+                      const saved = Option.getOrUndefined(
+                        yield* delegate
+                          .getVersion(pin.projectId, pin.workflowId, pin.version)
+                          .pipe(Effect.mapError(storageError)),
+                      );
+                      if (
+                        saved &&
+                        saved.canonicalSha256 === pin.canonicalSha256 &&
+                        saved.definition.version === pin.version
+                      ) {
+                        resumeDigest = pin.canonicalSha256;
+                        published = saved;
+                        workflowVersion = pin.version;
+                      }
+                    }
+                  }
                   yield* checkQueuedChatAccess({
                     sql: sqlOpt.value,
                     starterRoles,
@@ -620,6 +675,8 @@ export const makeInProcessWorkflowStarterLayer = (
                               AND interpreted_run_id IS ${prior.interpretedRunId}
                               AND intent_revision=${prior.intentRevision} AND status=${prior.status}
                               AND pm_actor_id IS ${prior.pmActorId} AND pm_thread_id IS ${prior.pmThreadId}
+                              AND workflow_id IS ${prior.workflowId} AND workflow_version IS ${prior.workflowVersion}
+                              AND workflow_digest IS ${prior.workflowDigest}
                               AND spec_id IS ${prior.specId} AND criteria_hash IS ${prior.criteriaHash}
                           `;
                           // Progress by the same run may race this read. Re-evaluate
@@ -878,6 +935,7 @@ export const makeInProcessWorkflowStarterLayer = (
                   projectId: input.projectId,
                   workflowId: published.definition.workflowId,
                   version: workflowVersion,
+                  ...(resumeDigest ? { resumeDigest } : {}),
                   input: workflowInput,
                   idempotencyKey: input.idempotencyKey,
                 })
@@ -885,7 +943,12 @@ export const makeInProcessWorkflowStarterLayer = (
                   Effect.mapError(
                     (cause) =>
                       new WorkflowStarterError({
-                        reason: cause.reason === "not_found" ? "not_found" : "engine",
+                        reason:
+                          resumeDigest && cause.reason === "invalid_input"
+                            ? "invalid_input"
+                            : cause.reason === "not_found"
+                              ? "not_found"
+                              : "engine",
                         message:
                           cause.message === LOCAL_COORDINATOR_PAUSED
                             ? cause.message

@@ -164,7 +164,8 @@ export function BoardConsole({
           </p>
         ) : null}
         <HoldNotice operation={op} />
-        {(op?.repositoryHold ||
+        {(op?.restartStopped ||
+          op?.repositoryHold ||
           op?.webVerifierHold ||
           op?.mobileVerifierHold ||
           op?.budgetHold) && <p role="status">{admissionGuidance(op, gt)}</p>}

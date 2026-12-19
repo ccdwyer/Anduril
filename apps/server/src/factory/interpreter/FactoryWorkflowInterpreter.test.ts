@@ -186,8 +186,32 @@ describe("FactoryWorkflowInterpreter (D-1)", () => {
         idempotencyKey: "review",
         requestId,
       };
-      const run = yield* interpreter.startInterpretedRun(start);
+      const run = yield* interpreter.startInterpretedRun({
+        ...start,
+        runId: FactoryRunId.make("interp-run-review"),
+      });
       assert.strictEqual(run.status, "waiting_approval");
+      const resume = {
+        ...start,
+        runId: run.runId,
+        starterRunId: FactoryRunId.make("review"),
+        version: run.pin.version,
+        resumeDigest: run.pin.canonicalSha256,
+      };
+      assert.strictEqual((yield* interpreter.startInterpretedRun(resume)).runId, run.runId);
+      for (const mismatch of [
+        { idempotencyKey: "new" },
+        { requestId: FactoryRequestId.make("other") },
+        { starterRunId: FactoryRunId.make("other") },
+        { input: { changed: true } },
+        { resumeDigest: "0".repeat(64) as Sha256Hex },
+        { version: run.pin.version + 1 },
+      ]) {
+        const refused = yield* Effect.flip(
+          interpreter.startInterpretedRun({ ...resume, ...mismatch }),
+        );
+        assert.strictEqual(refused.reason, "invalid_input");
+      }
       const mismatch = yield* Effect.flip(
         interpreter.startInterpretedRun({ ...start, requestId: FactoryRequestId.make("other") }),
       );

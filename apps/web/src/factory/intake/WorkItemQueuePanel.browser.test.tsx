@@ -379,6 +379,26 @@ describe("WorkItemQueuePanel (C2-1 / C2-2 / C2-4 / C2-5 / C2-8)", () => {
       "Paused on this server · A project owner or operator can choose Resume in Connections → Workers → This server. Queued builds then start on their own.",
     );
     expect(text()).not.toMatch(/failed to start|Reason:|Fix the cause/);
+    await screen.rerender(
+      <WorkItemQueuePanel
+        projectId={PROJECT_ALPHA}
+        workItems={[item]}
+        operations={[
+          {
+            ...operation("failed", reason),
+            restartStopped: true,
+            run: "failed",
+            execution: "failed",
+            spendUsd: 1.25,
+          },
+        ]}
+      />,
+    );
+    expect(text()).toContain(
+      "The build stopped. Review the workflow and any charges, then submit a new request.",
+    );
+    expect(text()).toContain(reason);
+    expect(text()).not.toMatch(/failed to start|nothing was charged|automatically/i);
   });
 
   it("picks up the dispatched run in a request chat without a reload", async () => {

@@ -21,7 +21,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { canonicalDefinitionSha256 } from "../authoring/registry/CanonicalSerializer.ts";
+import {
+  canonicalDefinitionSha256,
+  canonicalizeJsonValue,
+} from "../authoring/registry/CanonicalSerializer.ts";
 import { PromptTemplateStorePort } from "../authoring/templates/PromptTemplateStorePort.ts";
 import { WorkflowDefinitionStorePort } from "../authoring/registry/WorkflowDefinitionStorePort.ts";
 import {
@@ -317,11 +320,30 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
 
     // C2 pins the run before provider admission. A running cursor alone is not a start receipt.
     const [existing] = yield* readRunByIdempotencyKey(input.projectId, input.idempotencyKey);
+    if (
+      input.resumeDigest !== undefined &&
+      (!existing ||
+        !input.runId ||
+        !input.starterRunId ||
+        input.runId !== `interp-run-${input.starterRunId}` ||
+        input.version === undefined ||
+        !input.requestId ||
+        existing.canonical_sha256 !== input.resumeDigest ||
+        existing.idempotency_key !==
+          encodeScopedIdempotencyKey(input.projectId, input.idempotencyKey) ||
+        encodeJsonUnknown(canonicalizeJsonValue(decodeJsonUnknown(existing.input_json))) !==
+          encodeJsonUnknown(canonicalizeJsonValue(input.input)))
+    ) {
+      return yield* new FactoryAuthoringError({
+        reason: "invalid_input",
+        message: "The original build could not be matched. Submit a new request.",
+      });
+    }
     if (existing !== undefined) {
       const saved = decodeJsonUnknown(existing.execution_context_json) as PersistedExecutionContext;
       if (
         (input.requestId !== undefined &&
-          saved.requestId !== undefined &&
+          (input.resumeDigest !== undefined || saved.requestId !== undefined) &&
           input.requestId !== saved.requestId) ||
         (input.runId !== undefined && input.runId !== existing.run_id) ||
         input.workflowId !== existing.workflow_id ||

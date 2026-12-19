@@ -324,6 +324,23 @@ it.effect("counts only the current verified release card and removes its owner o
       claimed_at_ms=1,payload_json='{"intentRevision":0}'`;
     yield* sql`UPDATE factory_work_items SET workflow_run_id=NULL`;
     assert.strictEqual((yield* board)[0]?.budgetHoldScope, "request");
+    yield* sql`UPDATE factory_workflow_starter_runs SET error_message='Workflow changed'`;
+    assert.isUndefined((yield* board)[0]?.restartStopped, "a retry remains claimed");
+    yield* sql`UPDATE factory_intake_outbox SET status='failed'`;
+    yield* sql`UPDATE factory_workflow_starter_runs SET status='running'`;
+    assert.isUndefined(
+      (yield* board)[0]?.restartStopped,
+      "a live starter wins over an outbox error",
+    );
+    yield* sql`UPDATE factory_workflow_starter_runs SET status='failed'`;
+    assert.deepInclude((yield* board)[0], {
+      run: "failed",
+      execution: "failed",
+      restartStopped: true,
+      spendUsd: 1.25,
+    });
+    yield* sql`UPDATE factory_workflow_starter_runs SET status='pending'`;
+    yield* sql`UPDATE factory_intake_outbox SET status='claimed'`;
     yield* sql`UPDATE factory_dispatch_outbox SET status='reserved',settled_at_ms=NULL WHERE dispatch_id='charge'`;
     yield* sql`UPDATE factory_workflow_starter_runs SET error_message=${unconfirmed}`;
     assert.propertyVal((yield* board)[0], "dispatchHold", "outcome_unknown");

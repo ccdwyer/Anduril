@@ -417,6 +417,7 @@ const make = Effect.gen(function* () {
             const op = reverify ? { ...listed, verification: "blocked", reverify } : listed;
             if (
               op.feature &&
+              !op.restartStopped &&
               operate &&
               projectedAs &&
               Option.isSome(roles) &&

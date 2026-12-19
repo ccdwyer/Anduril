@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { stepsLeftAfterPr } from "../../collaboration/QueuedBuildSettlement.ts";
 import { deferralShown } from "../../collaboration/RequestSettled.ts";
+import { FEATURE_WAIT } from "../../features/FeatureAdmission.ts";
 import { LOCAL_COORDINATOR_PAUSED } from "../../execution/LocalCoordinatorWorker.ts";
 import {
   readBudgetReservation,
@@ -74,6 +75,23 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       ELSE COALESCE(f.notice,f.failure,f.overlap) END))
     FROM factory_feature_runs f WHERE f.active_run_id=c.outer_run_id AND f.project_id=w.project_id AND f.request_id=c.request_id AND f.retired=0 AND f.restart_key IS NULL)`
     : sql`NULL`;
+  // A feature's parent waits without an interpreter while tickets run. Only a
+  // permanent refusal of the current revision counts, never a pending child claim.
+  const ticketRefused = tables.some((row) => row.name === "factory_feature_runs")
+    ? sql`(s.status='pending' AND s.error_message=${FEATURE_WAIT} AND EXISTS (
+      SELECT 1 FROM factory_feature_runs f JOIN json_each(f.progress_json) t
+      JOIN factory_feature_children child ON child.feature_id=f.feature_id
+        AND child.ticket_id=t.value->>'id' AND child.revision=t.value->>'revision'
+      JOIN factory_workflow_starter_runs cs ON cs.idempotency_key=child.child_key
+        AND cs.project_id=f.project_id AND cs.workflow_name=child.workflow_name
+      WHERE f.active_run_id=c.outer_run_id AND f.project_id=w.project_id AND f.request_id=c.request_id
+        AND f.retired=0 AND f.restart_key IS NULL AND f.ready_head IS NULL
+        AND child.status='failed' AND cs.status='failed' AND cs.output_json IS NULL
+        AND t.value->>'state'='failed'
+        AND NOT EXISTS (SELECT 1 FROM json_each(f.progress_json) sibling
+          WHERE sibling.value->>'state' IN ('building','unknown','queued'))
+    ))`
+    : sql`FALSE`;
   const hasCoordinator = tables.some((row) => row.name === "factory_requests");
   const mode = yield* readInstalledControlMode(sql).pipe(Effect.mapError(storeError));
   const stepsLeft = yield* stepsLeftAfterPr(sql).pipe(Effect.mapError(storeError));
@@ -238,6 +256,7 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       FactoryWorkItemOperation,
       "workerPaused" | "stepsLeftAfterPr" | "deferral" | "kindEditable"
     > & {
+      refused: number | null;
       featureJson: string | null;
       workerPaused: number | null;
       kindEditable: number | null;
@@ -251,6 +270,12 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
   >`
     SELECT
       ${progress} AS featureJson,
+      CASE WHEN w.source='manual' AND w.workflow_run_id IS NULL AND c.status='running'
+        AND c.pending_delivery IS NULL AND c.pr_number IS NULL
+        AND (r.status IS NULL OR r.status='running') AND (j.status IS NULL OR j.status NOT IN ('pending','running'))
+        AND ((o.status='failed' AND s.status IN ('failed','pending') AND s.output_json IS NULL
+          AND (s.status='failed' OR s.error_message IS NOT NULL OR o.last_error IS NOT NULL)) OR ${ticketRefused})
+        THEN 1 END AS refused,
       w.work_item_id AS workItemId, w.project_id AS projectId,
       COALESCE(c.request_id,t.thread_id,${heldRequest}) AS requestId, t.thread_id AS chatId,
       COALESCE(c.workflow_id,o.workflow_name) AS workflow,
@@ -427,9 +452,16 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
   // Only a recorded budget refusal warrants a live ledger read. Keep other turns' IDs private.
   return yield* Effect.forEach(
     rows,
-    Effect.fnUntraced(function* ({ budgetRetryRun, featureJson, ...op }) {
+    Effect.fnUntraced(function* ({ budgetRetryRun, featureJson, refused, ...op }) {
       if (featureJson)
         op.feature = yield* decodeProgress(featureJson).pipe(Effect.mapError(storeError));
+      if (refused && !op.dispatchHold && !op.budgetHold) {
+        op.restartStopped = true;
+        op.run = "failed";
+        op.execution = "failed";
+        op.restartable = null;
+        if (op.feature) op.startError = null;
+      }
       if (!budgetRetryRun || !op.requestId || op.budgetHold) return op;
       const [scope] = yield* sql<{
         projectCap: number;

@@ -635,6 +635,7 @@ fs.writeFileSync(out+"/app-release.apk",Buffer.concat([...locals,directory,u32(0
   let active = yield* launch();
   const restart = Effect.fn("PublicPath.restart")(function* (
     overrides: Readonly<Record<string, string>> = {},
+    beforeLaunch?: (db: NodeSqlite.DatabaseSync) => void,
   ) {
     Object.assign(env, overrides);
     yield* active.server.kill({ killSignal: "SIGKILL" });
@@ -647,6 +648,14 @@ fs.writeFileSync(out+"/app-release.apk",Buffer.concat([...locals,directory,u32(0
           db.prepare("UPDATE factory_feature_advance_holds SET expires_at_ms=0").run().changes,
           1,
         );
+      } finally {
+        db.close();
+      }
+    }
+    if (beforeLaunch) {
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "statev2.sqlite"));
+      try {
+        beforeLaunch(db);
       } finally {
         db.close();
       }
@@ -4174,7 +4183,10 @@ it.live(
   "does not continue a started turn after a restart once the project reached its dollar cap",
   ({ task }) =>
     Effect.gen(function* () {
-      const { server, admin, submit, requestId } = yield* setup("owner-selected", task.meta);
+      const { server, admin, submit, requestId, published } = yield* setup(
+        "owner-selected",
+        task.meta,
+      );
       const capTo = (maxCostUsd: number) =>
         admin["factory.org.setBudgetCap"]({
           projectId,
@@ -4205,6 +4217,7 @@ it.live(
           .split("\n")
           .filter(Boolean);
       const startsBefore = starts();
+      yield* publishVersion(admin, published.definition, 2);
       const { client: afterRestart } = yield* connect(yield* server.restart(), owner);
       const ended = yield* afterRestart["factory.intake.listWorkItems"]({
         projectId,
@@ -4301,6 +4314,144 @@ const publishVersion = Effect.fn("PublicPath.publishVersion")(function* (
   });
   return published;
 });
+
+it.live.each([
+  "publish",
+  "rollback",
+  "missing",
+  "exhausted",
+  "feature",
+  "queued",
+  "queued rollback",
+  "changed input",
+] as const)(
+  "keeps workflow restart admission tied to the original run after %s",
+  (change, { task }) =>
+    Effect.gen(function* () {
+      const { server, admin, submit, published, requestId } = yield* setup(
+        change === "feature" ? "feature-lost" : "default",
+        task.meta,
+      );
+      const publish = () => publishVersion(admin, published.definition, 2);
+      const rollback = change === "rollback" || change === "queued rollback";
+      const queued = change === "queued" || change === "queued rollback";
+      if (rollback) yield* publish();
+      const hold = NodePath.join(server.home, "hold-turn");
+      if (queued) {
+        yield* admin["factory.steering.setControl"]({
+          mode: "freeze",
+          reason: "Hold the first start",
+        });
+      } else NodeFS.writeFileSync(hold, "");
+      const { accepted } = yield* submit("Secure checkout");
+      if (!queued) {
+        yield* Effect.sync(() => NodeFS.existsSync(hold + ".seen")).pipe(
+          Effect.repeat({
+            until: Boolean,
+            // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The provider signals through a file.
+            schedule: Schedule.spaced("250 millis"),
+            times: 240,
+          }),
+        );
+        assert.isTrue(NodeFS.existsSync(hold + ".seen"));
+      }
+      if (rollback) {
+        yield* admin["factory.authoring.rollbackVersion"]({
+          projectId,
+          workflowId: published.definition.workflowId,
+          expectedActiveVersion: 3,
+          targetVersion: 1,
+          reason: "Restore checkout",
+        });
+      } else yield* publish();
+      if (!queued) NodeFS.rmSync(hold);
+      const { client } = yield* connect(
+        yield* server.restart({}, (db) => {
+          if (change === "changed input") {
+            assert.strictEqual(
+              db
+                .prepare(
+                  "UPDATE factory_interpreter_runs SET input_json=json_set(input_json,'$.pmActorId','different')",
+                )
+                .run().changes,
+              1,
+            );
+          }
+          if (change === "missing") {
+            db.exec("DROP TRIGGER factory_workflow_definitions_no_delete");
+            assert.strictEqual(
+              db.prepare("DELETE FROM factory_workflow_definitions WHERE version=1").run().changes,
+              1,
+            );
+          }
+          if (change === "exhausted") {
+            assert.strictEqual(
+              db
+                .prepare(
+                  "UPDATE factory_workflow_starter_runs SET status='failed',error_message='The selected workflow changed. Review and submit again.' WHERE status='pending'",
+                )
+                .run().changes,
+              1,
+            );
+            assert.strictEqual(
+              db
+                .prepare(
+                  "UPDATE factory_intake_outbox SET status='failed',attempts=2,last_error='The selected workflow changed. Review and submit again.' WHERE work_item_id=?",
+                )
+                .run(accepted.workItem.workItemId).changes,
+              1,
+            );
+          }
+        }),
+        owner,
+      );
+      if (queued)
+        yield* client["factory.steering.setControl"]({
+          mode: "open",
+          reason: "Release the first start",
+        });
+      const board = client["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      }).pipe(Effect.map(({ operations }) => operations?.[0]));
+      const op = yield* board.pipe(
+        Effect.repeat({
+          until: (row) =>
+            row?.intake === "failed" ||
+            row?.intake === "dispatched" ||
+            row?.feature?.tickets.some((t) => t.state === "failed") === true,
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- No public event reports a refused start.
+          schedule: Schedule.spaced("500 millis"),
+          times: 100,
+        }),
+      );
+      const shown = JSON.stringify(op);
+      assert.isDefined(op, shown);
+      if (change === "publish" || change === "rollback") {
+        assert.strictEqual(op.intake, "dispatched", shown);
+        assert.strictEqual(op.run, "failed", shown);
+        assert.match(op.runError ?? "", /before the provider started/, shown);
+        const { correlation } = yield* client["factory.execution.getCorrelation"]({ requestId });
+        assert.strictEqual(correlation.workflowVersion, change === "publish" ? 1 : 3);
+        assert.strictEqual(op.pendingCharges, 0);
+        assert.isNull(op.spendUsd);
+      } else if (queued) {
+        assert.strictEqual(op.intake, "failed", shown);
+        assert.isNull(op.runId);
+        assert.match(op.startError ?? "", /workflow changed/);
+      } else {
+        assert.strictEqual(op.run, "failed", shown);
+        assert.strictEqual(op.execution, "failed", shown);
+        assert.isTrue(op.restartStopped, shown);
+        assert.isNull(op.restartable, shown);
+        if (change === "feature") {
+          assert.strictEqual(op.feature?.tickets[0]?.state, "failed", shown);
+          assert.isNotTrue(op.feature?.canRebuild, shown);
+        } else assert.strictEqual(op.intake, "failed", shown);
+      }
+      if (change !== "feature") assert.isEmpty(server.providerReceipts());
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
 
 // One fixture turn costs more than $0.000001 and takes longer than 1 ms, so step "a" uses each limit up.
 const sentTaskLimits = [

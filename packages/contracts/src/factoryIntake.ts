@@ -222,6 +222,8 @@ export const FactoryWorkItemOperation = Schema.Struct({
   kindEditable: Schema.optionalKey(Schema.Literal(true)),
   /** Whether the build needs the bug-fix proof and why; null when it does not. */
   bugTicket: Schema.optionalKey(Schema.NullOr(FactoryBugTicketReason)),
+  /** A refused continuation can leave a running interpreter cursor behind. */
+  restartStopped: Schema.optionalKey(Schema.Literal(true)),
   /** Why the latest start failed. Sent to project owners only. */
   startError: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /**

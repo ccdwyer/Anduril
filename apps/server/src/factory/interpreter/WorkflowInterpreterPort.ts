@@ -31,6 +31,8 @@ export interface StartInterpretedRunInput {
   readonly starterRunId?: FactoryRunId;
   /** Optional real FactoryRequestId so approval gates bind to the real request instead of synthetic `req:<runId>` (`C-3`). */
   readonly requestId?: FactoryRequestId;
+  /** A continuation on an inactive version must find the original run. Never create one. */
+  readonly resumeDigest?: Sha256Hex;
   /** Optional explicit version override; defaults to the workflow's active published pointer. */
   readonly version?: number;
   readonly nowMs?: number;
