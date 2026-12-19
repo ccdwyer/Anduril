@@ -389,6 +389,7 @@ export const FACTORY_PLUGIN_WS_METHODS = {
   list: "factory.plugins.list",
   bindProject: "factory.plugins.bindProject",
   setEnabled: "factory.plugins.setEnabled",
+  setModelPrice: "factory.plugins.setModelPrice",
   setBuilds: "factory.plugins.setBuilds",
 } as const;
 
@@ -416,6 +417,29 @@ export const FactoryBuilderModelConfig = Schema.Struct({
   model: TrimmedNonEmptyString,
 });
 export type FactoryBuilderModelConfig = typeof FactoryBuilderModelConfig.Type;
+const tokenPrice = Schema.Finite.check(
+  Schema.isGreaterThan(0),
+  Schema.isLessThanOrEqualTo(1_000_000),
+);
+export const FactoryModelPrice = Schema.Struct({
+  inputUsdPer1M: tokenPrice,
+  cachedInputUsdPer1M: tokenPrice,
+  outputUsdPer1M: tokenPrice,
+});
+export const FactoryPluginsSetModelPriceInput = Schema.Struct({
+  providerFamily: FactoryBuilderProvider,
+  model: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(256),
+    Schema.isPattern(/^[a-zA-Z0-9._:/@[\]-]+$/),
+  ),
+  price: Schema.NullOr(FactoryModelPrice),
+  overrideBuiltIn: Schema.Boolean,
+  expectedUpdatedAtMs: Schema.NullOr(NonNegativeInt),
+});
+export type FactoryPluginsSetModelPriceInput = typeof FactoryPluginsSetModelPriceInput.Type;
+export const FactoryPluginsSetModelPriceResult = Schema.Struct({ saved: Schema.Boolean });
+export type FactoryPluginsSetModelPriceResult = typeof FactoryPluginsSetModelPriceResult.Type;
+
 export const FACTORY_REPOSITORY_PLUGIN = TrimmedNonEmptyString.make("factory.workspace.repository");
 export const FactoryRepositoryConfig = Schema.Struct({
   repoPath: TrimmedNonEmptyString,

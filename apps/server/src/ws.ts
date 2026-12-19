@@ -3597,6 +3597,8 @@ const layerFactoryWsRpc = (currentSession: EnvironmentAuth.AuthenticatedSession)
           b2Rpc.bindPluginProject(input, currentSession),
         [FACTORY_PLUGIN_WS_METHODS.setEnabled]: (input) =>
           b2Rpc.setPluginEnabled(input, currentSession),
+        [FACTORY_PLUGIN_WS_METHODS.setModelPrice]: (input) =>
+          b2Rpc.setModelPrice(input, currentSession),
         [FACTORY_PLUGIN_WS_METHODS.setBuilds]: (input) => b2Rpc.setBuilds(input, currentSession),
         [FACTORY_PREVIEW_WS_METHODS.listByRequest]: (input) =>
           b2Rpc.listPreviewsByRequest(input, currentSession),

@@ -640,6 +640,14 @@ const FACTORY_EXECUTION_MIGRATIONS = {
   "28_RepairFindings": migration0028RepairFindings,
   "29_BaselineFindings": migration0029BaselineFindings,
   "30_BuildsSwitches": migration0030BuildsSwitches,
+  "31_ModelPrices": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE factory_model_prices (
+      provider TEXT NOT NULL, model TEXT NOT NULL, input REAL NOT NULL, cached REAL NOT NULL,
+      output REAL NOT NULL, override_builtin INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL,
+      PRIMARY KEY(provider,model)
+    ) WITHOUT ROWID`;
+  }),
 };
 
 const loader = Migrator.fromRecord(FACTORY_EXECUTION_MIGRATIONS);

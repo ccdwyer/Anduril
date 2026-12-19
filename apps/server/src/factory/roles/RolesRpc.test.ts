@@ -43,6 +43,7 @@ import * as WorkerRegistry from "../fleet/registry/WorkerRegistry.ts";
 import { runSchedulerMigrations } from "../fleet/scheduler/SchedulerMigrations.ts";
 import { projectFolder } from "../intake/core/RepositorySetup.testSupport.ts";
 import { repositoryReady } from "../intake/core/RepositorySetup.ts";
+import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
 import { runFactoryPluginMigrations } from "../plugins/host/PluginMigrations.ts";
 import { canExecuteChatRequest } from "../intake/ChatExecutionAccess.ts";
 import { runOrgPolicyMigrations } from "../org/policies/OrgPolicyMigrations.ts";
@@ -994,9 +995,9 @@ it.effect(
       const ready = yield* inspect(pins);
       assert.strictEqual(ready?.defaultProvider, "configured");
       assert.deepStrictEqual(ready?.defaultPricing, {
-        inputUsdPer1M: 1.5,
-        outputUsdPer1M: 6,
-        cachedInputUsdPer1M: 0.375,
+        inputUsdPer1M: 1.25,
+        outputUsdPer1M: 10,
+        cachedInputUsdPer1M: 0.125,
       });
       assert.notInclude(JSON.stringify(ready), "_private");
       const unpriced = yield* inspect(pins, "custom-model");
@@ -1083,7 +1084,13 @@ it.effect(
         source: "server",
       });
       assert.deepStrictEqual(server?.modelChoices, [
-        { providerFamily: "codex", model: "gpt-5-codex", label: "Codex", priced: true },
+        {
+          providerFamily: "codex",
+          model: "gpt-5-codex",
+          label: "Codex",
+          priced: true,
+          builtInPrice: { inputUsdPer1M: 1.25, outputUsdPer1M: 10, cachedInputUsdPer1M: 0.125 },
+        },
         { providerFamily: "codex", model: "unpriced-model", label: "Unpriced", priced: false },
       ]);
       const forPm = yield* inspect(pm);
@@ -1106,6 +1113,17 @@ it.effect(
         updatedAtMs: 7,
       });
       assert.isNull(project?.defaultPricing);
+      yield* runFactoryExecutionMigrations();
+      yield* sql`INSERT INTO factory_model_prices VALUES ('codex','unpriced-model',2,0.2,6,0,1)`;
+      const priced = yield* inspect(owner);
+      assert.deepStrictEqual(priced?.defaultPricing, {
+        inputUsdPer1M: 2,
+        cachedInputUsdPer1M: 0.2,
+        outputUsdPer1M: 6,
+        supplied: true,
+      });
+      assert.isTrue(priced?.modelChoices?.[1]?.priced);
+      assert.strictEqual(priced?.modelChoices?.[1]?.suppliedPrice?.updatedAtMs, 1);
       for (const [enabled, review] of [
         [0, 0],
         [1, 1],

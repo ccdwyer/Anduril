@@ -8,6 +8,7 @@ import {
   FactoryEmitterId,
   FactoryExecutionSettleDetail,
   FactoryIntakeError,
+  FactoryModelPrice,
   FactoryRequestId,
   FactoryStepId,
   ProjectId,
@@ -88,7 +89,7 @@ import {
 const SUPPORTED_EXECUTION_PROVIDERS = ["claude", "codex", "grok", "gemini"] as const;
 export type SupportedExecutionProvider = (typeof SUPPORTED_EXECUTION_PROVIDERS)[number];
 
-const TARIFF_TABLE_VERSION = "2026-12-11-v2";
+const TARIFF_TABLE_VERSION = "2026-12-19-v1";
 
 const rate = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const ProviderModelTariffSchema = Schema.Struct({
@@ -115,28 +116,66 @@ const isSavedTariff = Schema.is(
  */
 const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
   // Anthropic Claude
+  ...[
+    "claude-opus-4-5",
+    "claude-opus-4-6",
+    "claude-opus-4-7",
+    "claude-opus-4-8",
+    "claude-opus-5",
+  ].map((modelPrefix) => ({
+    providerFamily: "claude" as const,
+    modelPrefix,
+    inputUsdPer1M: 5,
+    outputUsdPer1M: 25,
+    cachedInputUsdPer1M: 0.5,
+    fallbackTurnEstimateUsd: 0.25,
+  })),
+  {
+    providerFamily: "claude",
+    modelPrefix: "claude-haiku-4-5",
+    inputUsdPer1M: 1,
+    outputUsdPer1M: 5,
+    cachedInputUsdPer1M: 0.1,
+    fallbackTurnEstimateUsd: 0.02,
+  },
+  {
+    providerFamily: "claude",
+    modelPrefix: "claude-sonnet-5",
+    inputUsdPer1M: 2,
+    outputUsdPer1M: 10,
+    cachedInputUsdPer1M: 0.2,
+    fallbackTurnEstimateUsd: 0.08,
+  },
+  {
+    providerFamily: "claude",
+    modelPrefix: "claude-sonnet-5-5",
+    inputUsdPer1M: 2,
+    outputUsdPer1M: 10,
+    cachedInputUsdPer1M: 0.1,
+    fallbackTurnEstimateUsd: 0.08,
+  },
   {
     providerFamily: "claude",
     modelPrefix: "claude-fable-5-2",
-    inputUsdPer1M: 15.0,
-    outputUsdPer1M: 75.0,
-    cachedInputUsdPer1M: 1.5,
+    inputUsdPer1M: 8,
+    outputUsdPer1M: 40,
+    cachedInputUsdPer1M: 0.2,
     fallbackTurnEstimateUsd: 0.25,
   },
   {
     providerFamily: "claude",
     modelPrefix: "claude-fable-5-1",
-    inputUsdPer1M: 15.0,
-    outputUsdPer1M: 75.0,
-    cachedInputUsdPer1M: 1.5,
+    inputUsdPer1M: 10,
+    outputUsdPer1M: 50,
+    cachedInputUsdPer1M: 0.25,
     fallbackTurnEstimateUsd: 0.25,
   },
   {
     providerFamily: "claude",
     modelPrefix: "claude-opus-5-5",
-    inputUsdPer1M: 15.0,
-    outputUsdPer1M: 75.0,
-    cachedInputUsdPer1M: 1.5,
+    inputUsdPer1M: 4,
+    outputUsdPer1M: 20,
+    cachedInputUsdPer1M: 0.2,
     fallbackTurnEstimateUsd: 0.25,
   },
   {
@@ -174,34 +213,42 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
   // OpenAI Codex (ChatGPT)
   {
     providerFamily: "codex",
+    modelPrefix: "gpt-6.3-astra",
+    inputUsdPer1M: 8,
+    outputUsdPer1M: 40,
+    cachedInputUsdPer1M: 0.4,
+    fallbackTurnEstimateUsd: 0.12,
+  },
+  {
+    providerFamily: "codex",
     modelPrefix: "gpt-6.2-astra",
-    inputUsdPer1M: 5.0,
-    outputUsdPer1M: 20.0,
-    cachedInputUsdPer1M: 1.25,
+    inputUsdPer1M: 8,
+    outputUsdPer1M: 40,
+    cachedInputUsdPer1M: 0.4,
     fallbackTurnEstimateUsd: 0.12,
   },
   {
     providerFamily: "codex",
     modelPrefix: "gpt-6-astra",
-    inputUsdPer1M: 4.0,
-    outputUsdPer1M: 16.0,
-    cachedInputUsdPer1M: 1.0,
+    inputUsdPer1M: 10,
+    outputUsdPer1M: 50,
+    cachedInputUsdPer1M: 1,
     fallbackTurnEstimateUsd: 0.1,
   },
   {
     providerFamily: "codex",
     modelPrefix: "gpt-5.3-codex",
-    inputUsdPer1M: 2.0,
-    outputUsdPer1M: 8.0,
-    cachedInputUsdPer1M: 0.5,
+    inputUsdPer1M: 1.75,
+    outputUsdPer1M: 14,
+    cachedInputUsdPer1M: 0.175,
     fallbackTurnEstimateUsd: 0.06,
   },
   {
     providerFamily: "codex",
     modelPrefix: "gpt-5-codex",
-    inputUsdPer1M: 1.5,
-    outputUsdPer1M: 6.0,
-    cachedInputUsdPer1M: 0.375,
+    inputUsdPer1M: 1.25,
+    outputUsdPer1M: 10,
+    cachedInputUsdPer1M: 0.125,
     fallbackTurnEstimateUsd: 0.05,
   },
   {
@@ -221,6 +268,14 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     fallbackTurnEstimateUsd: 0.05,
   },
   // xAI Grok
+  {
+    providerFamily: "grok",
+    modelPrefix: "grok-4.7",
+    inputUsdPer1M: 2,
+    outputUsdPer1M: 6,
+    cachedInputUsdPer1M: 0.5,
+    fallbackTurnEstimateUsd: 0.08,
+  },
   {
     providerFamily: "grok",
     modelPrefix: "grok-4",
@@ -249,9 +304,9 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
   {
     providerFamily: "gemini",
     modelPrefix: "gemini-4-neon",
-    inputUsdPer1M: 2.5,
-    outputUsdPer1M: 15.0,
-    cachedInputUsdPer1M: 0.625,
+    inputUsdPer1M: 3,
+    outputUsdPer1M: 15,
+    cachedInputUsdPer1M: 0.15,
     fallbackTurnEstimateUsd: 0.08,
   },
   {
@@ -283,7 +338,7 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     modelPrefix: "gemini-2.5-pro",
     inputUsdPer1M: 1.25,
     outputUsdPer1M: 10.0,
-    cachedInputUsdPer1M: 0.3125,
+    cachedInputUsdPer1M: 0.125,
     fallbackTurnEstimateUsd: 0.05,
   },
   {
@@ -291,7 +346,7 @@ const PINNED_PROVIDER_TARIFFS: ReadonlyArray<ProviderModelTariff> = [
     modelPrefix: "gemini-2.5-flash",
     inputUsdPer1M: 0.3,
     outputUsdPer1M: 2.5,
-    cachedInputUsdPer1M: 0.075,
+    cachedInputUsdPer1M: 0.03,
     fallbackTurnEstimateUsd: 0.015,
   },
 ];
@@ -343,6 +398,58 @@ export const lookupModelTariff = (
     return !suffix || /^(?:-.|\.\d)/.test(suffix) ? entry : null;
   }
   return null;
+};
+
+const isPrice = Schema.is(FactoryModelPrice);
+export const readModelPrices = Effect.fn("ProviderMeteredDispatcher.readModelPrices")(function* (
+  sql: SqlClient.SqlClient,
+  only?: { providerFamily: SupportedExecutionProvider; model: string },
+) {
+  const [table] =
+    yield* sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='factory_model_prices'`;
+  if (!table) return [];
+  const filter = only ? sql`WHERE provider=${only.providerFamily} AND model=${only.model}` : sql``;
+  return yield* sql<{
+    provider: string;
+    model: string;
+    input: number;
+    cached: number;
+    output: number;
+    override_builtin: number;
+    updated_at_ms: number;
+  }>`SELECT * FROM factory_model_prices ${filter}`;
+});
+
+export const modelPricing = (
+  providerFamily: SupportedExecutionProvider,
+  model: string,
+  prices: Effect.Success<ReturnType<typeof readModelPrices>>,
+  extra?: ReadonlyArray<ProviderModelTariff>,
+) => {
+  const builtIn = lookupModelTariff(providerFamily, model, extra);
+  const row = prices.find((p) => p.provider === providerFamily && p.model === model);
+  const supplied = row && {
+    inputUsdPer1M: row.input,
+    cachedInputUsdPer1M: row.cached,
+    outputUsdPer1M: row.output,
+    updatedAtMs: row.updated_at_ms,
+    overrideBuiltIn: row.override_builtin === 1,
+  };
+  if (!supplied || (builtIn && !supplied.overrideBuiltIn))
+    return { tariff: builtIn, builtIn, supplied, version: TARIFF_TABLE_VERSION };
+  const tariff =
+    isPrice(supplied) && supplied.cachedInputUsdPer1M <= supplied.inputUsdPer1M
+      ? {
+          providerFamily,
+          modelPrefix: model,
+          inputUsdPer1M: row.input,
+          cachedInputUsdPer1M: row.cached,
+          outputUsdPer1M: row.output,
+          // Without usage, estimate one thousand input and one thousand output tokens.
+          fallbackTurnEstimateUsd: (row.input + row.output) / 1000,
+        }
+      : null;
+  return { tariff, builtIn, supplied, version: `administrator-${supplied.updatedAtMs}` };
 };
 
 // Settle at BudgetTracker's six-decimal precision. Keep nearest-microdollar rounding,
@@ -1126,7 +1233,24 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         if (recovered !== null) return yield* receipt(recovered);
       }
       // 1. Fail closed before chargeable work if pricing is unknown
-      const tariff = lookupModelTariff(input.providerFamily, input.model, input.tariffs);
+      const prices = Option.isSome(ambientSql)
+        ? yield* readModelPrices(ambientSql.value, input).pipe(
+            Effect.tapError((cause) => Effect.logWarning("Could not read model prices", { cause })),
+            Effect.mapError(
+              () =>
+                new ProviderDispatchError({
+                  reason: "pricing_unknown",
+                  message: "Could not read model prices. No turn was sent.",
+                }),
+            ),
+          )
+        : [];
+      const { tariff, version } = modelPricing(
+        input.providerFamily,
+        input.model,
+        prices,
+        input.tariffs,
+      );
       if (!isTariff(tariff)) {
         return yield* new ProviderDispatchError({
           reason: "pricing_unknown",
@@ -1181,7 +1305,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             requestId: input.requestId,
             inputDigest,
             continuationThreadId: input.threadId,
-            tariff: { ...tariff, tariffVersion: TARIFF_TABLE_VERSION },
+            tariff: { ...tariff, tariffVersion: version },
             budget,
             verifyLease: input.verifyLease,
           },

@@ -72,6 +72,8 @@ import {
   FactoryPluginsListResult,
   FactoryPluginsSetEnabledInput,
   FactoryPluginsSetEnabledResult,
+  FactoryPluginsSetModelPriceInput,
+  FactoryPluginsSetModelPriceResult,
   FactoryPluginsSetBuildsInput,
   FactoryPluginsSetBuildsResult,
 } from "./factoryPlugins.ts";
@@ -3291,6 +3293,11 @@ const WsFactoryPluginsSetEnabledRpc = Rpc.make(FACTORY_PLUGIN_WS_METHODS.setEnab
   success: FactoryPluginsSetEnabledResult,
   error: factoryPluginError,
 });
+const WsFactoryPluginsSetModelPriceRpc = Rpc.make(FACTORY_PLUGIN_WS_METHODS.setModelPrice, {
+  payload: FactoryPluginsSetModelPriceInput,
+  success: FactoryPluginsSetModelPriceResult,
+  error: factoryPluginError,
+});
 const WsFactoryPluginsSetBuildsRpc = Rpc.make(FACTORY_PLUGIN_WS_METHODS.setBuilds, {
   payload: FactoryPluginsSetBuildsInput,
   success: FactoryPluginsSetBuildsResult,
@@ -4446,6 +4453,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsFactoryPluginsListRpc,
   WsFactoryPluginsBindProjectRpc,
   WsFactoryPluginsSetEnabledRpc,
+  WsFactoryPluginsSetModelPriceRpc,
   WsFactoryPluginsSetBuildsRpc,
   WsFactoryPreviewListByRequestRpc,
   WsFactoryPreviewPublishRpc,

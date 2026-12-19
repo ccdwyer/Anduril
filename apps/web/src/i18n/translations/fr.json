@@ -4801,6 +4801,7 @@
     ["output"],
     "."
   ],
+  "be9c80949a705396": "Prix saisi par un administrateur du serveur",
   "43dc5f2ecd2f4e46": [
     "Factory ne connaît pas encore le prix de ",
     ["model"],
@@ -14830,6 +14831,15 @@
   "cca4965d5969b5ef": "Enregistrer les paramètres",
   "24a541a79a463abf": "Les nouveaux builds ne seront pas vérifiés tant qu’elle ne sera pas réactivée.",
   "688280f8a1e75025": "Désactiver",
+  "92f6f2465e2734be": "Gérer les prix des modèles de ce serveur",
+  "0615abaed9c6d902": "Modèle à tarifer",
+  "759955f04e0031e3": "USD par million de jetons pour tous les projets",
+  "84f46bbfb6d142e3": "Entrée",
+  "687f515215fb2a3b": "Saisissez des tarifs positifs. Les entrées en cache ne peuvent pas coûter plus cher que les entrées ordinaires.",
+  "ad9451adfda92285": "Remplacer le prix intégré pour tous les projets",
+  "13312f4624c58d8c": "Enregistrer le prix",
+  "0cc60f5ad2db6c5e": "Supprimer le prix administrateur",
+  "d66f50f0ec64b5e9": "Impossible d’enregistrer le prix. Actualisez la page et réessayez.",
   "2fd5c6bab62300f4": "Mettre à jour",
   "c1e424b1544bf550": "Détails",
   "5104a3fd52b9baa2": ["Configurer ", ["agent"]],

@@ -5471,6 +5471,7 @@
     ["output"],
     "."
   ],
+  "be9c80949a705396": "Cena podana przez administratora serwera",
   "43dc5f2ecd2f4e46": [
     "Factory nie zna jeszcze ceny modelu ",
     ["model"],
@@ -15882,6 +15883,15 @@
   "cca4965d5969b5ef": "Zapisz ustawienia",
   "24a541a79a463abf": "Nowe kompilacje nie będą weryfikowane, dopóki nie zostanie ponownie włączona.",
   "688280f8a1e75025": "Wyłącz",
+  "92f6f2465e2734be": "Zarządzaj cenami modeli na tym serwerze",
+  "0615abaed9c6d902": "Model do wyceny",
+  "759955f04e0031e3": "USD za milion tokenów dla wszystkich projektów",
+  "84f46bbfb6d142e3": "Wejście",
+  "687f515215fb2a3b": "Podaj dodatnie stawki. Dane z pamięci podręcznej nie mogą kosztować więcej niż zwykłe dane wejściowe.",
+  "ad9451adfda92285": "Zastąp wbudowaną cenę we wszystkich projektach",
+  "13312f4624c58d8c": "Zapisz cenę",
+  "0cc60f5ad2db6c5e": "Usuń cenę administratora",
+  "d66f50f0ec64b5e9": "Nie udało się zapisać ceny. Odśwież stronę i spróbuj ponownie.",
   "2fd5c6bab62300f4": "Aktualizuj",
   "c1e424b1544bf550": "Szczegóły",
   "5104a3fd52b9baa2": ["Skonfiguruj ", ["agent"]],

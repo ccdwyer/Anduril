@@ -394,9 +394,8 @@ export const cancelQueuedForProject = Effect.fn("JobStore.cancelQueuedForProject
   atomic,
   sanitize,
 );
-// Builds switched off: cancel what's waiting. A SQLite store that never ran the queue migration has
-// nothing to cancel; a Postgres queue is migrated before the server starts.
-export const cancelQueuedBuilds = Effect.fn("JobStore.cancelQueuedBuilds")(function* (
+// Snapshot identity while the switch write is serialized. Queue clocks can differ from the server's.
+export const queuedBuildIds = Effect.fn("JobStore.queuedBuildIds")(function* (
   projectId: string | null,
 ) {
   const sql = yield* SqlClient.SqlClient;
@@ -405,7 +404,20 @@ export const cancelQueuedBuilds = Effect.fn("JobStore.cancelQueuedBuilds")(funct
       WHERE type = 'table' AND name = 'factory_distributed_jobs'`;
     if (!present) return [];
   }
-  return yield* cancelQueuedForProject(projectId);
+  const scope = projectId === null ? sql`1=1` : sql`project_id=${projectId}`;
+  const rows = yield* sql<{ job_id: string }>`SELECT job_id FROM factory_distributed_jobs
+    WHERE state='queued' AND ${scope} AND deadline_ms > ${yield* queueTime}`;
+  return rows.map((row) => row.job_id);
+});
+
+export const cancelQueuedBuilds = Effect.fn("JobStore.cancelQueuedBuilds")(function* (
+  ids: ReadonlyArray<string>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  for (let i = 0; i < ids.length; i += 500) {
+    yield* sql`UPDATE factory_distributed_jobs SET state='cancelled',lease_digest=NULL,
+      updated_at_ms=${yield* queueTime} WHERE state='queued' AND job_id IN ${sql.in(ids.slice(i, i + 500))}`;
+  }
 });
 // A removed worker can no longer renew or report, so end its leases now rather than at expiry.
 // Agent jobs pinned to it can never start elsewhere, so cancel those too.

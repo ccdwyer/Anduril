@@ -212,6 +212,7 @@ vi.mock(import("./connectionRpc"), async (original) => {
     } as never,
     createConnectionsQuery: (() => state.listVerifier) as never,
     saveConnection: state.save,
+    saveModelPrice: state.save,
     saveBuilds: state.save,
   };
 });
@@ -2964,5 +2965,30 @@ it("sends shared source folders only when the server's verifier accepts them", a
     enabled: true,
     expectedUpdatedAtMs: 6,
     config: { ...saved, sourcePaths: ["packages/shared", "packages/ui"] },
+  });
+});
+
+it("lets an administrator enter a missing server price without changing the default", async () => {
+  setup();
+  state.maintain = true;
+  state.defaultModel = { providerFamily: "codex", model: "new-model", source: "server" };
+  state.modelChoices = [{ ...state.defaultModel, label: "New", priced: false }];
+  state.save.mockResolvedValueOnce(AsyncResult.success({ saved: true }));
+  await using screen = await render(setupBoard(), { router: "/#factory-default-model" });
+  await screen.getByText("Manage model prices for this server").click();
+  const save = screen.getByRole("button", { name: "Save price" });
+  await expect.element(save).toBeDisabled();
+  await screen.getByLabelText("Input", { exact: true }).fill("8");
+  await screen.getByLabelText("Cached input").fill("9");
+  await screen.getByLabelText("Output", { exact: true }).fill("40");
+  await expect.element(save).toBeDisabled();
+  await screen.getByLabelText("Cached input").fill("0.4");
+  await save.click();
+  expect(state.save.mock.calls.at(-1)?.[2]).toEqual({
+    providerFamily: "codex",
+    model: "new-model",
+    overrideBuiltIn: false,
+    expectedUpdatedAtMs: null,
+    price: { inputUsdPer1M: 8, cachedInputUsdPer1M: 0.4, outputUsdPer1M: 40 },
   });
 });
