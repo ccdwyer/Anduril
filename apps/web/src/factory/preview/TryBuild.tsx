@@ -19,6 +19,18 @@ import { factoryIntakeEnvironment } from "../intake/intakeRpc";
 import { FeatureTickets } from "../workspace/FeatureTickets";
 import { factoryPreviewEnvironment, openFactoryBuild } from "./previewRpc";
 
+export function ticketBuildRenderer(environmentId: EnvironmentId | undefined) {
+  return (requestId: string, candidateId: string) =>
+    environmentId && (
+      <OpenBuild
+        key={JSON.stringify([environmentId, requestId, candidateId])}
+        environmentId={environmentId}
+        requestId={requestId}
+        candidateId={candidateId}
+      />
+    );
+}
+
 function OpenBuild({
   environmentId,
   requestId,
@@ -169,7 +181,11 @@ export function TrySteps({
             ["verified", "failed", "proof"].includes(ticket.state);
           return (
             <li key={id} className="space-y-2">
-              {scoped.length === 1 && <strong>{scoped[0]?.title}</strong>}
+              {feature && scopeStepIds.includes("whole-feature") ? (
+                <strong>{gt`Whole feature`}</strong>
+              ) : (
+                scoped.length === 1 && <strong>{scoped[0]?.title}</strong>
+              )}
               <p>{expectationText}</p>
               <div className="flex flex-wrap gap-2">
                 <Button

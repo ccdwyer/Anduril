@@ -32,6 +32,7 @@ import { WorkflowStarterError, WorkflowStarterPort } from "../../workflows/Workf
 import * as ManualPmPushPlugin from "../manual/ManualPmPushPlugin.ts";
 import { mobileRefusal } from "../manual/MobileVerifierReadiness.ts";
 import * as PayloadRedactor from "../redaction/PayloadRedactor.ts";
+import { runFactoryFeatureMigrations } from "../../features/FeatureMigrations.ts";
 import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
 import { runOrgPolicyMigrations } from "../../org/policies/OrgPolicyMigrations.ts";
 import { runRolesMigrations } from "../../roles/RolesMigrations.ts";
@@ -1753,6 +1754,25 @@ describe("C2-3 IntakeRpc", () => {
         refusal(yield* restart("wi-start", sessions.pm!.session)),
         "not_permitted",
       );
+      yield* runFactoryFeatureMigrations();
+      yield* sql`INSERT INTO factory_feature_runs(feature_id,project_id,request_id,plan_json,active_run_id,base_sha,selected,progress_json)
+        VALUES ('feature',${PROJECT_ALPHA},'req-start','[]','run-1','base',1,'[]')`;
+      const action = offered(owner).pipe(
+        Effect.map((rows) => rows?.find(([id]) => id === "wi-start")?.[1]),
+      );
+      assert.isNull(yield* action);
+      assert.strictEqual(refusal(yield* restart("wi-start")), "invalid_input");
+      yield* sql`UPDATE factory_feature_runs SET retired=1`;
+      yield* sql`UPDATE factory_intake_outbox SET status='failed' WHERE work_item_id='wi-start'`;
+      for (const status of ["pending", "running"]) {
+        yield* sql`UPDATE factory_workflow_starter_runs SET status=${status}`;
+        assert.isNull(yield* action);
+        assert.strictEqual(refusal(yield* restart("wi-start")), "invalid_input");
+      }
+      yield* sql`UPDATE factory_workflow_starter_runs SET status='failed'`;
+      assert.strictEqual(yield* action, "start");
+      yield* sql`UPDATE factory_intake_outbox SET status='dispatched' WHERE work_item_id='wi-start'`;
+      assert.strictEqual(yield* action, "run");
       const again = yield* restart("wi-start");
       assert.deepStrictEqual(again._tag === "Success" ? again.success : again, {
         workItemId: WorkItemId.make("wi-start"),

@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import { LOCAL_COORDINATOR_WORKER_ID } from "@t3tools/contracts";
-import type { FactoryRequestId, FactoryRunId, ProjectId } from "@t3tools/contracts";
+import type { VerdictRecord, FactoryRequestId, FactoryRunId, ProjectId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -46,7 +46,7 @@ export class FeatureSchedulerError extends Schema.TaggedError<FeatureSchedulerEr
 ) {}
 
 /** What the proof side says about a scheduled child's current candidate. */
-export type ParentProof =
+export type ParentProof = { readonly verdicts?: readonly VerdictRecord[] } & (
   | {
       readonly state: "verified";
       readonly runId: string;
@@ -59,7 +59,9 @@ export type ParentProof =
       /** Merged on GitHub on its own, which Delivery records even when the feature gate refuses. */
       readonly mergedEarly?: true;
       readonly verificationFailed?: true;
-    };
+      readonly candidateId?: string;
+    }
+);
 
 /**
  * Answers "verified" only for a current, verified, unwaived candidate of the named run.

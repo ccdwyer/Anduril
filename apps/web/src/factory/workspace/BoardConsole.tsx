@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { restartIntakeWorkItem } from "../intake/intakeRpc";
+import { ticketBuildRenderer } from "../preview/TryBuild";
 import { FeatureTickets } from "./FeatureTickets";
 import { useGT } from "gt-react";
 import { useState } from "react";
@@ -145,6 +146,7 @@ export function BoardConsole({
           <FeatureTickets
             key={op.feature.id + ":" + op.feature.generation}
             operation={op}
+            renderBuild={ticketBuildRenderer(environmentId)}
             environmentId={environmentId}
             refresh={refresh}
             restart={restart}

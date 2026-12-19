@@ -1943,18 +1943,81 @@ it("sends dependent tickets for review without queuing or approving them", async
     await using screen = await render(slot());
     await screen.getByTestId("question-input-visible-web-1").fill("Order");
     await screen.getByRole("button", { name: "Add ticket" }).click();
-    await screen.getByRole("textbox", { name: "Text on the start screen" }).fill("Order total");
+    const second = screen.getByRole("group", { name: "Ticket 2" });
+    await second.getByRole("textbox", { name: "Text on the start screen" }).fill("Order total");
+    await expect.element(screen.getByTestId("submit-answers-btn")).toBeEnabled();
+    await expect.element(screen.getByText(/combined build runs every ticket/)).toBeVisible();
+    await second.getByRole("checkbox", { name: "After a button click" }).click();
+    await expect.element(screen.getByTestId("submit-answers-btn")).toBeDisabled();
+    await screen.getByTestId("question-button-2").fill("Show total");
+    await second.getByRole("checkbox", { name: "Still shows after reload" }).click();
     await screen.getByRole("checkbox", { name: "Ticket 1" }).click();
+    const whole = screen.getByRole("group", { name: "Whole feature" });
+    await expect.element(screen.getByTestId("submit-answers-btn")).toBeEnabled();
+    const result = whole.getByRole("textbox", { name: "Text on the start screen" });
+    await expect.element(result).toHaveValue("");
+    await result.fill("Order");
+    await expect.element(whole.getByRole("alert")).toBeVisible();
+    await expect.element(screen.getByTestId("submit-answers-btn")).toBeDisabled();
+    await result.fill("Order ready");
+    await expect.element(screen.getByTestId("submit-answers-btn")).toBeDisabled();
+    await whole.getByRole("checkbox", { name: "Use this check for the whole feature" }).click();
     await screen.getByTestId("submit-answers-btn").click();
     await vi.waitFor(() => expect(fixture.accept).toHaveBeenCalledOnce());
     expect(fixture.accept.mock.calls[0]![2]).toMatchObject({
+      wholeFeatureCheck: "Order ready",
       tickets: [
         { id: "1", text: "Order", dependsOn: [] },
-        { id: "2", text: "Order total", dependsOn: ["1"] },
+        { id: "2", text: "Order total\nShow total\nreload", dependsOn: ["1"] },
       ],
     });
     expect(fixture.approve).not.toHaveBeenCalled();
     expect(fixture.queue).not.toHaveBeenCalled();
+  } finally {
+    fixture.unanswered = false;
+  }
+});
+
+it("chains only action tickets and requires confirmation of their final result", async () => {
+  fixture.actor = "alice";
+  fixture.failure = "";
+  fixture.unanswered = true;
+  try {
+    await using screen = await render(slot());
+    await screen.getByRole("radio", { name: "After a button click" }).click();
+    await screen.getByTestId("question-input-visible-web-1").fill("Order");
+    await screen.getByTestId("question-button-visible-web-1").fill("Continue");
+    const add = screen.getByRole("button", { name: "Add ticket" });
+    await add.click();
+    const second = screen.getByRole("group", { name: "Ticket 2" });
+    await second.getByRole("checkbox", { name: "After a button click" }).click();
+    await screen.getByTestId("question-button-2").fill("Show total");
+    await second.getByRole("textbox", { name: "Exact text" }).fill("Order total");
+    await second.getByRole("checkbox", { name: "Still shows after reload" }).click();
+    await add.click();
+    await screen.getByRole("group", { name: "Ticket 3" }).getByRole("textbox").fill("Shipping");
+    const whole = screen.getByRole("group", { name: "Whole feature" });
+    await expect
+      .element(screen.getByTestId("question-button-whole-feature-0"))
+      .toHaveValue("Continue");
+    await expect
+      .element(screen.getByTestId("question-button-whole-feature"))
+      .toHaveValue("Show total");
+    await expect
+      .element(whole.getByRole("textbox", { name: "Exact text" }))
+      .toHaveValue("Order total");
+    await expect
+      .element(whole.getByRole("checkbox", { name: "Still shows after reload" }))
+      .toBeChecked();
+    const submit = screen.getByTestId("submit-answers-btn");
+    await expect.element(submit).toBeDisabled();
+    await whole.getByRole("checkbox", { name: "Use this check for the whole feature" }).click();
+    await expect.element(submit).toBeEnabled();
+    await screen.getByTestId("question-button-2").fill("x".repeat(65));
+    await expect
+      .element(whole.getByRole("textbox", { name: "Text on the start screen" }))
+      .toHaveValue("");
+    await expect.element(submit).toBeDisabled();
   } finally {
     fixture.unanswered = false;
   }

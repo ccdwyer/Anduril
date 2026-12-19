@@ -6,6 +6,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { TrySteps } from "../preview/TryBuild";
+import { FeatureTickets } from "./FeatureTickets";
 import { BoardConsole } from "./BoardConsole";
 import { projectTickets } from "./operationsModel";
 
@@ -83,6 +84,16 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
                 {
                   id: "B",
                   title: "Billing",
+                  requestId: "billing-request",
+                  candidateId: "billing-build",
+                  checks: [
+                    {
+                      criterionId: "payment",
+                      expectation: 'Displays "Payment"',
+                      result: "pass",
+                      artifactId: "proof:billing",
+                    },
+                  ],
                   state: "verified",
                   rebuilds: ["B", "A", "C"],
                   waitingFor: [],
@@ -91,6 +102,8 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
                 {
                   id: "D",
                   title: "Delivery",
+                  requestId: "delivery-request",
+                  candidateId: "delivery-build",
                   state: "failed",
                   workflowChangedFrom: 1,
                   rebuilds: ["D"],
@@ -133,6 +146,10 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
   );
   await userEvent.click(screen.getByRole("option", { name: /Healthy/ }));
   await expect.element(screen.getByText("Waiting for Checkout, Tax")).toBeVisible();
+  await expect.element(screen.getByText(/Displays "Payment" · Passed/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Open proof" }).element().getAttribute("href")).toBe(
+    "/api/factory/evidence/proof%3Abilling/content",
+  );
   await expect
     .element(screen.getByText(/The workflow changed after this feature started/))
     .toBeVisible();
@@ -192,6 +209,31 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
   expect(screen.container.textContent).not.toMatch(
     /Checking the combined build|Waiting for Checkout|Rebuild this ticket/,
   );
+  for (const [restoreWorkflow, copy] of [
+    ["owner", "Restore the earlier workflow version"],
+    ["ask", "Ask a project owner to restore"],
+  ] as const) {
+    await screen.rerender(
+      view(
+        decodeBoard({
+          ...paused,
+          operations: paused.operations?.map((op) =>
+            op.feature
+              ? {
+                  ...op,
+                  restoreWorkflow,
+                  stoppedStartAction: "resubmit",
+                  run: "failed",
+                  execution: "failed",
+                  verification: null,
+                }
+              : op,
+          ),
+        }),
+      ),
+    );
+    expect(guidance.element().textContent).toContain(copy);
+  }
   await screen.rerender(
     view(
       decodeBoard({
@@ -230,6 +272,44 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
   });
   await expect.element(guidance).not.toBeInTheDocument();
   restart.mockClear();
+  const operation = data.operations?.find((op) => op.feature);
+  if (!operation?.feature) throw new Error("Missing feature");
+  const renderBuild = (requestId: string, candidateId: string) => (
+    <span>
+      {requestId} / {candidateId}
+    </span>
+  );
+  await screen.rerender(<FeatureTickets operation={operation} renderBuild={renderBuild} />);
+  await expect.element(screen.getByText("billing-request / billing-build")).toBeVisible();
+  expect(screen.getByText(/delivery-build/).query()).toBeNull();
+  await screen.rerender(
+    <FeatureTickets
+      operation={{
+        ...operation,
+        feature: {
+          ...operation.feature,
+          tickets: operation.feature.tickets.map(({ candidateId: _, ...ticket }) => ticket),
+        },
+      }}
+      renderBuild={renderBuild}
+    />,
+  );
+  expect(screen.getByText(/billing-request/).query()).toBeNull();
+  await screen.rerender(
+    <TrySteps
+      environmentId={EnvironmentId.make("local")}
+      operation={data.operations?.find((op) => op.feature)}
+      refresh={vi.fn()}
+      criteria={[
+        { criterionId: "total", scopeStepIds: ["B"], expectationText: "Displays the total" },
+      ]}
+    >
+      <span>Checkout</span>
+    </TrySteps>,
+  );
+  await expect.element(screen.getByText("Billing", { exact: true })).toBeVisible();
+  expect(screen.getByText("Whole feature", { exact: true }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Works" }).all()).toHaveLength(1);
   await screen.rerender(
     <TrySteps
       environmentId={EnvironmentId.make("local")}
@@ -247,6 +327,8 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
       <span>Checkout</span>
     </TrySteps>,
   );
+  await expect.element(screen.getByText("Whole feature", { exact: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Works" }).all()).toHaveLength(2);
   await userEvent.click(screen.getByRole("button", { name: "Works" }).first());
   await userEvent.click(screen.getByRole("button", { name: "Something’s wrong" }).nth(1));
   await userEvent.click(screen.getByRole("button", { name: "Billing" }));

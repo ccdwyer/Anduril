@@ -319,7 +319,7 @@ export const FactoryFeatureTickets = Schema.Array(
   Schema.Struct({
     id: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/)),
     title: Schema.String.check(Schema.isMaxLength(256)),
-    text: Schema.String.check(Schema.isMaxLength(256)),
+    text: Schema.String.check(Schema.isMaxLength(4096)),
     dependsOn: Schema.Array(Schema.String),
     paths: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
@@ -327,6 +327,7 @@ export const FactoryFeatureTickets = Schema.Array(
 
 export const FactoryIdeationAcceptVersionInput = Schema.Struct({
   tickets: Schema.optionalKey(FactoryFeatureTickets),
+  wholeFeatureCheck: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
   sessionId: Schema.String,
   stage: FactoryIdeationStage,
   versionNumber: Schema.Number,
@@ -572,6 +573,27 @@ export function decodeVisibleAnswer(answer: string): FactoryVisibleCheck | null 
   if (!plainLine(button) || (reload !== undefined && reload !== "" && reload !== "reload"))
     return null;
   return { text, action: { button, reload: reload === "reload" } };
+}
+
+export function featureCheckPlan(checks: readonly FactoryVisibleCheck[]) {
+  const actions = checks.filter((check) => check.action || check.sequence);
+  const last = actions.at(-1);
+  if (!last || actions.length < 2) return { required: false, suggestion: "" };
+  const steps = actions.flatMap<WebCheckStep>(
+    (check) => check.sequence?.steps ?? [{ kind: "button", name: check.action!.button }],
+  );
+  const answer =
+    steps.length <= webStepLimit
+      ? encodeVisibleAnswer({
+          text: last.text,
+          sequence: {
+            steps,
+            gone: last.sequence?.gone ?? false,
+            reload: last.sequence?.reload ?? last.action?.reload ?? false,
+          },
+        })
+      : "";
+  return { required: true, suggestion: decodeVisibleAnswer(answer) ? answer : "" };
 }
 
 export const projectCriterionQuestion = "What result should a person look for in this build?";

@@ -262,6 +262,7 @@ describe("IdeationRoundRunner", () => {
       assert.strictEqual(draft.round.status, "recorded");
       assert.strictEqual(draft.round.versionNumber, 1);
       assert.include(transport.prompts[1]!, DISCUSS_BOUNDED.understanding);
+      assert.include(transport.prompts[1]!, "a person can see or run");
       const content = draft.session.versions.find((v) => v.stage === "draft")!.content as {
         drafts: ReadonlyArray<{ id: string; title: string; dependsOn: ReadonlyArray<string> }>;
       };
@@ -496,6 +497,7 @@ describe("IdeationRoundRunner", () => {
         outOfScope: PLAN.outOfScope,
       });
       assert.include(transport.prompts[2]!, "Implementation Plan");
+      assert.include(transport.prompts[2]!, "a person can see or run");
       assert.include(transport.prompts[2]!, "apps/api/src/orders/export.ts");
       assert.include(transport.prompts[2]!, "Yes, lag stays under a second");
       assert.strictEqual((yield* projectSpend).turns, 3);

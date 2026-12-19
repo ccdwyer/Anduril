@@ -1,3 +1,4 @@
+import { ticketBuildRenderer } from "../preview/TryBuild";
 import { FeatureTickets } from "./FeatureTickets";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
 import { Link } from "@tanstack/react-router";
@@ -574,6 +575,7 @@ function TicketPanel({
           {op?.feature && (
             <FeatureTickets
               key={op.feature.id + ":" + op.feature.generation}
+              renderBuild={ticketBuildRenderer(environmentId)}
               operation={op}
               environmentId={environmentId}
               refresh={refresh}

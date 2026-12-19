@@ -39,7 +39,7 @@ export type ShortDraftStepOutput = typeof ShortDraftStepOutput.Type;
 
 export const SHORT_DRAFT_OUTPUT_DESCRIPTION = `Return one fenced \`\`\`json block that is either
 {"kind": "draft", "draft": {"title": string, "summary": string, "acceptance": string[] (at least one)}}
-for a single focused change, or
+for a single focused change with a result a person can see or run, or
 {"kind": "needs_plan", "reason": string}
 when the change cannot be built as one bounded ticket and needs a plan first.`;
 
@@ -80,4 +80,4 @@ export type PlanStepOutput = typeof PlanStepOutput.Type;
 
 export const PLAN_OUTPUT_DESCRIPTION = `Return one fenced \`\`\`json block with exactly these keys:
 {"slices": [{"id": string, "title": string, "outcome": string, "dependsOn": string[]}] (at least one), "outOfScope": string[], "questions": [{"text": string, "audience": "product" | "engineer", "recommended"?: string, "whyItMatters"?: string}]}
-Each slice is one bounded, buildable deliverable with a unique id. dependsOn lists ids of slices that must land first; no cycles.`;
+Each slice is one bounded, buildable deliverable with a unique id. Describe a result a person can see or run for each slice on its own. Join work with no observable result to the slice that makes it visible. dependsOn lists ids of slices that must land first; no cycles.`;
