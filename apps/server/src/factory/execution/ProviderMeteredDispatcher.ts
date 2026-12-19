@@ -1778,7 +1778,7 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         // typed refusal across that boundary for approval recovery.
         let hold: VerifierSetupHold | undefined;
         const verifyTargets = candidate
-          ? requireMobileVerifiers(projectId, targets, sql).pipe(
+          ? requireMobileVerifiers(projectId, targets, sql, true).pipe(
               Effect.andThen(
                 targets.includes("web") ? requireWebVerifier(projectId, sql) : Effect.void,
               ),

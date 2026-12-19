@@ -73,7 +73,7 @@ type StarterSetup = Readiness & ReturnType<typeof projectChecks>;
 function setupAnchor(setup: StarterSetup) {
   if (!setup.repository || !setup.worktree) return "factory-repository";
   if (!setup.choice) return "factory-products";
-  return setup.phone && !setup.phoneConfigured ? "factory-phone-verifier" : "factory-web-verifier";
+  return setup.phone && !setup.phoneReady ? "factory-phone-verifier" : "factory-web-verifier";
 }
 
 function starterProblem(setup: StarterSetup, gt: ReturnType<typeof useGT>) {
@@ -91,7 +91,7 @@ function starterProblem(setup: StarterSetup, gt: ReturnType<typeof useGT>) {
     return issue ?? gt`Confirm the repository and base branch to detect the build command.`;
   }
   if (!setup.choice) return gt`Choose what this project makes in project setup.`;
-  if (setup.phone && !setup.phoneConfigured)
+  if (setup.phone && !setup.phoneReady)
     return gt`Set up the phone check in project setup before publishing.`;
   if (!setup.web) return null;
   if (!setup.webVerifier)

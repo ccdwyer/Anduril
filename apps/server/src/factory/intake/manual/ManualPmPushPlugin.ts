@@ -34,7 +34,8 @@ import { isolationProblem } from "../../verification/CandidateIsolation.ts";
 import { readWebBuild, webVerifierEnabled } from "../../roles/ProjectReadiness.ts";
 import { resolveServerProjectWorkspaceBinding } from "../../execution/ProjectWorkspaceBinding.ts";
 import { repositoryDigest, repositoryReady } from "../core/RepositorySetup.ts";
-import { mobilePlatforms, mobileRefusal, readMobileVerifier } from "./MobileVerifierReadiness.ts";
+import { PhoneCheck } from "./PhoneCheck.ts";
+import { mobilePlatforms, mobileRefusal, readMobileSetup } from "./MobileVerifierReadiness.ts";
 import { PayloadRedactor, redactIdentifier } from "../redaction/PayloadRedactor.ts";
 
 export const MANUAL_PM_PUSH_SOURCE = "manual" as const;
@@ -170,18 +171,22 @@ export const requireMobileVerifiers = Effect.fn("ManualPmPushService.requireMobi
     projectId: ManualPmPushInput["projectId"],
     targets: readonly unknown[],
     sql: Option.Option<SqlClient.SqlClient>,
+    checkComputer = false,
   ) {
     for (const platform of mobilePlatforms) {
       if (!targets.includes(platform)) continue;
-      const hold = Option.isSome(sql)
-        ? yield* readMobileVerifier(projectId, platform, sql.value)
+      const setup = Option.isSome(sql)
+        ? yield* readMobileSetup(projectId, platform, sql.value)
         : "unavailable";
+      const problem =
+        typeof setup !== "string" && checkComputer ? yield* (yield* PhoneCheck)(setup) : null;
+      const hold = typeof setup === "string" ? setup : problem ? "unavailable" : null;
       if (hold)
         return yield* new FactoryIntakeError({
           reason: hold === "server" ? "plugin_disabled" : "invalid_input",
           mobileVerifierPlatform: platform,
           mobileVerifierHold: hold,
-          message: mobileRefusal(platform, hold),
+          message: problem ?? mobileRefusal(platform, hold),
         });
     }
   },

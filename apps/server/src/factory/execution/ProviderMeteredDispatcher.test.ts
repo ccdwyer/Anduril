@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
+import { PhoneCheck } from "../intake/manual/PhoneCheck.ts";
 import {
   FactoryAuthoringError,
   FactoryAttemptId,
@@ -4046,8 +4047,12 @@ describe("ProviderMeteredDispatcher", () => {
           if (legacy._tag !== "Failure") return assert.fail("Expected a verifier hold");
           assert.instanceOf(legacy.failure, ProviderMeteredDispatcher.VerifierSetupHold);
           assert.strictEqual(legacy.failure.verifierHold.mobileVerifierPlatform, "ios");
+          let unavailable = false;
           const mobile = (platforms: string[], enabled = true) =>
             hook({ ...approved, input: { ...approved.input, targetPlatforms: platforms } }).pipe(
+              Effect.provideService(PhoneCheck, (preset) =>
+                Effect.sync(() => (unavailable ? preset.platform + " device unavailable" : null)),
+              ),
               Effect.provideService(
                 ConfigProvider.ConfigProvider,
                 ConfigProvider.fromUnknown({
@@ -4068,7 +4073,7 @@ describe("ProviderMeteredDispatcher", () => {
           assert.isEmpty(charges);
           assert.isEmpty(yield* sql`SELECT dispatch_id FROM factory_dispatch_outbox`);
           for (const platform of ["ios", "android"] as const) {
-            const held = (reason: "server" | "missing" | "invalid" | "disabled") =>
+            const held = (reason: "server" | "missing" | "invalid" | "disabled" | "unavailable") =>
               Effect.gen(function* () {
                 const outcome = yield* Effect.result(mobile([platform], reason !== "server"));
                 assert.strictEqual(launches, 0, platform);
@@ -4110,6 +4115,15 @@ describe("ProviderMeteredDispatcher", () => {
               enabled=0 WHERE plugin_name=${name}`;
             yield* held("disabled");
             yield* sql`UPDATE factory_plugin_project_bindings SET enabled=1 WHERE plugin_name=${name}`;
+            unavailable = true;
+            yield* held("unavailable");
+            unavailable = false;
+            beforeLaunch = Effect.sync(() => {
+              unavailable = true;
+            });
+            yield* held("unavailable");
+            beforeLaunch = Effect.void;
+            unavailable = false;
             preflight =
               sql`UPDATE factory_plugin_project_bindings SET enabled=0 WHERE plugin_name=${name}`.pipe(
                 Effect.orDie,

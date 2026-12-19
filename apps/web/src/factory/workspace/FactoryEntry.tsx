@@ -652,7 +652,7 @@ function ProjectSetup({
     setup.webVerifier && browserReady && !setup.webToolProblem && setup.webBuild === "configured";
   const checks = projectChecks(roster);
   const workflowChecks =
-    !!checks.choice && (!checks.web || webReady) && (!checks.phone || checks.phoneConfigured);
+    !!checks.choice && (!checks.web || webReady) && (!checks.phone || checks.phoneReady);
   const products = (
     <ProjectProductsSetup
       environmentId={environmentId}
@@ -754,14 +754,17 @@ function ProjectSetup({
             id: "factory-phone-verifier",
             label: gt`Phone check`,
             why: gt`Set up iOS, Android, or both for the apps you build.`,
-            ready: checks.phoneConfigured,
+            ready: checks.phoneReady,
             blocksQueue: true,
             detail: (
               <>
                 <span className="basis-full">
-                  {checks.phoneConfigured
-                    ? gt`Phone settings checked. The tools and device on this computer have not been checked.`
-                    : gt`Finish setting up your phone checks below.`}
+                  {checks.phoneReady
+                    ? gt`Passed`
+                    : checks.phoneConfigured &&
+                        checks.phones.some((os) => roster.phoneChecks?.[os] === undefined)
+                      ? gt`Phone settings checked. The tools and device on this computer have not been checked.`
+                      : gt`Finish setting up your phone checks below.`}
                 </span>
                 {(["ios", "android"] as const).map((os) => (
                   <span key={os}>
@@ -769,6 +772,7 @@ function ProjectSetup({
                       "factory-" + os + "-verifier",
                       os === "ios" ? gt`iOS settings` : gt`Android settings`,
                     )}
+                    {roster.phoneChecks?.[os] && <> · {roster.phoneChecks[os]}</>}
                     {checks.phones.includes(os) && roster.mobileVerifiers?.[os] !== null && (
                       <> · {gt`Needs setup`}</>
                     )}
@@ -835,7 +839,7 @@ function ProjectSetup({
           {setup.workflowVersion === null && checks.choice === "both" && (
             <>
               {!webReady && settingsLink("factory-web-verifier", gt`Finish the browser check`)}
-              {!checks.phoneConfigured &&
+              {!checks.phoneReady &&
                 settingsLink("factory-phone-verifier", gt`Finish the phone check`)}
             </>
           )}
@@ -1079,9 +1083,8 @@ function ProjectSetup({
   const checklist = (
     <details ref={panel} className="group/setup leading-5 wrap-anywhere">
       <summary className="cursor-pointer font-medium max-sm:truncate">
-        {remaining.length === 0 && checks.phone && <>{gt`Phone settings checked`} · </>}
-        {remaining.length === 0 && !checks.phone && !startable && <>{gt`Ready to build`} · </>}
-        {startable && !checks.phone && <>{gt`Ready to start a request`} · </>}
+        {remaining.length === 0 && !startable && <>{gt`Ready to build`} · </>}
+        {startable && <>{gt`Ready to start a request`} · </>}
         <span className={startable ? "font-normal text-muted-foreground" : undefined}>
           {gt`Project setup`}
         </span>{" "}
@@ -1234,11 +1237,13 @@ function ProjectSetup({
                         ANDURIL_FACTORY_{platform.toUpperCase()}_VERIFIER=1
                       </code>
                     )}
-                    {/* No device read exists before verify time; never imply one was checked. */}
                     <span className="basis-full text-muted-foreground">
-                      {platform === "ios"
-                        ? gt`Simulator · Not checked`
-                        : gt`Emulator · Not checked`}
+                      {roster.phoneChecks?.[platform] === null
+                        ? gt`Passed`
+                        : (roster.phoneChecks?.[platform] ??
+                          (platform === "ios"
+                            ? gt`Simulator · Not checked`
+                            : gt`Emulator · Not checked`))}
                     </span>
                   </dd>
                 </div>

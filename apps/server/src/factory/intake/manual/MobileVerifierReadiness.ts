@@ -33,11 +33,11 @@ export const readMobileVerifierBindings = Effect.fn("Intake.readMobileVerifierBi
   return bindings.map(({ platform }) => platform);
 });
 
-export const readMobileVerifier = Effect.fn("Intake.readMobileVerifier")(function* (
+export const readMobileSetup = Effect.fn("Intake.readMobileSetup")(function* (
   projectId: ProjectId,
   platform: MobilePlatform,
   sql: SqlClient.SqlClient,
-): Effect.fn.Return<MobileHold | null> {
+): Effect.fn.Return<MobileHold | Exclude<VerifierPresetConfig, { platform: "web" }>> {
   if (
     !(yield* enabled("T3CODE_FACTORY_VERIFIERS_ENABLED")) ||
     !(yield* enabled(
@@ -64,7 +64,16 @@ export const readMobileVerifier = Effect.fn("Intake.readMobileVerifier")(functio
     platform === "ios"
       ? yield* Effect.isSuccess(validateIosLaunchUrl(preset.launchUrl, preset.appLinkSchemes))
       : yield* Effect.isSuccess(validateAndroidLaunchUrl(preset.launchUrl, preset.appLinkSchemes));
-  return valid ? null : "invalid";
+  return valid ? preset : "invalid";
+});
+
+export const readMobileVerifier = Effect.fn("Intake.readMobileVerifier")(function* (
+  projectId: ProjectId,
+  platform: MobilePlatform,
+  sql: SqlClient.SqlClient,
+) {
+  const setup = yield* readMobileSetup(projectId, platform, sql);
+  return typeof setup === "string" ? setup : null;
 });
 
 export function mobileRefusal(platform: MobilePlatform, hold: MobileHold) {
