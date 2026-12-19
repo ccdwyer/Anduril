@@ -899,6 +899,118 @@ it.effect("passes the preset's action result wait to the browser session", () =>
   }).pipe(Effect.provide(testLayer));
 });
 
+it.live("proves web steps against a single server-backed list and blocks uncertain results", () =>
+  Effect.gen(function* () {
+    let adds = 0;
+    const server = NodeHttp.createServer((req, res) => {
+      if (req.url === "/add") {
+        adds++;
+        res.end("Milk");
+        return;
+      }
+      res.setHeader("Content-Type", "text/html");
+      const path = req.url;
+      const clear = '<button onclick="clearList()">Clear finished</button>';
+      res.end(`<h1>Shopping list</h1>
+        <label for="item">Item</label><input id="item" ${path === "/password" ? 'type="password" role="textbox"' : ""}>
+        <button onclick="add()">Add</button>
+        <label for="category">Category</label><select id="category"><option>Other</option><option>Food</option></select>
+        <div id="rows"></div>${clear}${path === "/duplicate" ? clear : ""}
+        <a href="#done" onclick="rows.innerText='Followed'">Details</a>
+        <script>
+        function show(){rows.innerHTML='<label><input type="checkbox">Milk</label>'}
+        async function add(){if(item.value==='Milk' && category.value==='Food' && await (await fetch('/add',{method:'POST'})).text()==='Milk'){item.value='';show()}}
+        const path=location.pathname;
+        if(path==='/reload' && sessionStorage.done) setTimeout(show,650);
+        else if(!['/empty','/server','/password'].includes(path)) show();
+        if(path==='/timer') setTimeout(()=>rows.remove(),650);
+        function clearList(){
+          if(path==='/blank'){document.body.innerHTML='';return}
+          if(path==='/away'){location.href='https://outside.invalid/';return}
+          if(path==='/dialog'){alert('confirm');return}
+          if(path==='/noop')return;
+          if(path!=='/server'||document.querySelector('input:checked')) rows.innerHTML='';
+          sessionStorage.done=1;
+        }
+        </script>`);
+    });
+    yield* Effect.promise(
+      () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)),
+    );
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("No port");
+      const targetUrl = `http://127.0.0.1:${address.port}`;
+      const session = yield* makePlaywrightWebBrowserDriver().openSession({
+        targetUrl,
+        headless: true,
+        driver: "chromium",
+        timeoutMs: 1500,
+        resultTimeoutMs: 350,
+      });
+      try {
+        const run = Effect.fn("test.webSteps")(function* (path: string, expectation: string) {
+          const criterion = makeWebCriterion("crit:list", "Clear finished", expectation);
+          return yield* session
+            .inspect({ url: targetUrl + path, criterion, viewport: { width: 800, height: 600 } })
+            .pipe(
+              Effect.map((obs) =>
+                WebVerifierPlugin.evaluateWebCriterionObservation(criterion, obs),
+              ),
+              Effect.catch((error) =>
+                Effect.succeed({ verdict: "blocked", observedSummary: error.message }),
+              ),
+            );
+        });
+        const clear = 'Press button "Clear finished". Then "Milk" is gone.';
+        const list =
+          'Type "Milk" in "Item". Choose "Food" from "Category". Press button "Add". Tick "Milk". ' +
+          clear;
+        const result = yield* run("/server", list);
+        assert.strictEqual(result.verdict, "pass", result.observedSummary);
+        assert.strictEqual(adds, 1);
+        assert.include(
+          result.observedSummary,
+          'Ticked "Milk". Pressed "Clear finished". "Milk" was gone.',
+        );
+        for (const [path, expectation, verdict, reason] of [
+          ["/ok", clear, "pass", "stayed visible"],
+          [
+            "/ok",
+            'Tick "Milk". Untick "Milk". Follow link "Details". Then "Followed" is shown.',
+            "pass",
+            "Followed",
+          ],
+          ["/noop", clear, "fail", "still shown"],
+          ["/empty", clear, "blocked", "without the final step"],
+          ["/timer", clear, "blocked", "without the final step"],
+          ["/blank", clear, "blocked", "finished loading"],
+          ["/duplicate", clear, "blocked", "Step 1"],
+          [
+            "/duplicate",
+            'After clicking "Clear finished", the page shows "Done".',
+            "blocked",
+            "2 buttons",
+          ],
+          ["/empty", 'Tick "Milk". ' + clear, "blocked", "No matching control"],
+          ["/password", list, "blocked", "Passwords"],
+          ["/away", clear, "blocked", "candidate site"],
+          ["/dialog", clear, "blocked", "dialog"],
+          ["/reload", clear.slice(0, -1) + ", even after reload.", "fail", "after reload"],
+        ] as const) {
+          const observed = yield* run(path, expectation);
+          assert.strictEqual(observed.verdict, verdict, path + " " + observed.observedSummary);
+          assert.include(observed.observedSummary, reason, path);
+        }
+      } finally {
+        yield* session.close();
+      }
+    } finally {
+      yield* Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    }
+  }),
+);
+
 it.live("does not credit a click with a result the page shows by itself after load", () =>
   Effect.gen(function* () {
     // Load-relative delays; the session waits at most 3 s for a result, from just after load.
@@ -1614,6 +1726,27 @@ it.effect(
         actionScreenshots: [MINIMAL_PNG_BYTES],
         screenshotPng: MINIMAL_PNG_BYTES,
       };
+      const expectation = 'Press button "Clear". Then "Milk" is gone.';
+      const sequence = {
+        expectation,
+        completed: ['Pressed "Clear".'],
+        controlMs: 100,
+        anchor: "List",
+        matched: true,
+      };
+      const judge = (receipt: typeof sequence) =>
+        WebVerifierPlugin.evaluateWebCriterionObservation(
+          makeWebCriterion("list", "Clear", expectation),
+          { ...blank, ...actionProof, visibleText: "List", sequence: receipt },
+        );
+      assert.strictEqual(judge(sequence).verdict, "pass");
+      assert.strictEqual(judge({ ...sequence, completed: [] }).verdict, "blocked");
+      assert.strictEqual(judge({ ...sequence, controlMs: 0 }).verdict, "blocked");
+      assert.strictEqual(judge({ ...sequence, anchor: "Missing" }).verdict, "blocked");
+      assert.strictEqual(
+        judge({ ...sequence, expectation: expectation + " more" }).verdict,
+        "blocked",
+      );
       const incompleteClick = WebVerifierPlugin.evaluateWebCriterionObservation(save, {
         ...blank,
         ...actionProof,

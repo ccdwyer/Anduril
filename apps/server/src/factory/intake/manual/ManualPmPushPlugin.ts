@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   chatReleaseProblem,
+  matchesWebSteps,
   FactoryIntakeError,
   FactoryIdeationScenarioCriterionView,
   MANUAL_PM_PUSH_OCCURRENCE_KEY,
@@ -295,6 +296,7 @@ export const readManualApproval = Effect.fn("ManualPmPushService.readApproval")(
           item.step_id === criterion.stepId?.trim() &&
           item.title === criterion.title.trim() &&
           criterion.steps.length > 0 &&
+          matchesWebSteps(criterion.platform, criterion.steps, expectation) &&
           criterion.steps.every((step) => step.trim()) &&
           criterion.expectedObservations.every((text) => text.trim()) &&
           item.expectation_text === expectation &&

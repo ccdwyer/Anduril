@@ -778,6 +778,39 @@ it("accepts and queues in one action when the PM may submit work, never before t
   }
 });
 
+it("freezes the exact ordered steps for a removal request", async () => {
+  fixture.actor = "alice";
+  fixture.failure = "";
+  fixture.unanswered = true;
+  fixture.brief = "Clear finished removes checked items";
+  fixture.submit
+    .mockClear()
+    .mockResolvedValueOnce(AsyncResult.success({ session: { currentVersion: 1 } }));
+  fixture.accept.mockClear().mockResolvedValueOnce(AsyncResult.success({ session: {} }));
+  try {
+    await using screen = await render(slot());
+    expect(screen.getByRole("radio", { name: "Text is gone" }).element()).toBeChecked();
+    await screen.getByTestId("question-button-visible-web-1").fill("Clear finished");
+    await screen.getByTestId("question-input-visible-web-1").fill("Milk");
+    await screen.getByRole("button", { name: "Add a step first" }).click();
+    await expect.element(screen.getByTestId("submit-answers-btn")).toBeDisabled();
+    await screen.getByRole("textbox", { name: "Label for step 1" }).fill("Milk");
+    const expected = 'Tick "Milk". Press button "Clear finished". Then "Milk" is gone.';
+    await expect
+      .element(screen.getByTestId("guided-criterion"))
+      .toHaveTextContent(`${fixture.brief} · web · ${expected}`);
+    await screen.getByTestId("submit-answers-btn").click();
+    await vi.waitFor(() => expect(fixture.accept).toHaveBeenCalledOnce());
+    expect(fixture.accept.mock.calls[0]![2].shownCriterion).toMatchObject({
+      steps: ['Tick "Milk".', 'Press button "Clear finished".'],
+      expectedObservations: [expected],
+    });
+  } finally {
+    fixture.unanswered = false;
+    fixture.brief = "Welcome returning customers above the sign-in button.";
+  }
+});
+
 it("freezes the web button action the brief names, exactly as shown", async () => {
   fixture.actor = "alice";
   fixture.failure = "";

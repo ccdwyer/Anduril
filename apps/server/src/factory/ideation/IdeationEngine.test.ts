@@ -1,5 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { encodeVisibleAnswer, visibleCriterion } from "@t3tools/contracts";
+import {
+  encodeVisibleAnswer,
+  decodeVisibleAnswer,
+  parseWebExpectation,
+  matchesWebSteps,
+  visibleCriterion,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -10,7 +16,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { runFactoryEvidenceMigrations } from "../evidence/EvidenceMigrations.ts";
 import { runFactoryPluginMigrations } from "../plugins/host/PluginMigrations.ts";
 import * as VerdictStore from "../evidence/verdicts/VerdictStore.ts";
-import { parseButtonAction } from "../plugins/verifiers/VerifierAssertions.ts";
+import {
+  parseButtonAction,
+  parseVisibleAssertion,
+} from "../plugins/verifiers/VerifierAssertions.ts";
 import { executesStep } from "../plugins/verifiers/VerifierRunnerFactory.ts";
 import * as SteeringIdentity from "../steering/SteeringIdentity.ts";
 import { IdeationEngine, layer as IdeationEngineLayer } from "./IdeationEngine.ts";
@@ -173,6 +182,17 @@ describe("IdeationEngine", () => {
         yield* runFactoryEvidenceMigrations();
         const actorId = "alice";
         const shapes = [
+          {
+            text: "Milk",
+            sequence: {
+              steps: [
+                { kind: "tick" as const, name: "Milk" },
+                { kind: "button" as const, name: "Clear finished" },
+              ],
+              gone: true,
+              reload: false,
+            },
+          },
           { text: "Saved" },
           { text: "Saved", action: { button: "Save", reload: false } },
           { text: "Saved", action: { button: "Save", reload: true } },
@@ -203,6 +223,43 @@ describe("IdeationEngine", () => {
         }
       }).pipe(Effect.provide(testLayer)),
   );
+
+  it("round-trips web steps without interpreting names as instructions", () => {
+    for (const saved of ["Hello", "Saved\nSave\n", "Saved\nSave\nreload"]) {
+      assert.strictEqual(encodeVisibleAnswer(decodeVisibleAnswer(saved)!), saved);
+    }
+    const check = {
+      text: "Milk",
+      sequence: {
+        steps: [
+          { kind: "type", name: "Item. Then Milk is gone", value: "Milk." },
+          { kind: "button", name: "Clear finished" },
+        ],
+        gone: true,
+        reload: true,
+      },
+    } as const;
+    const frozen = visibleCriterion(check);
+    const sentence = frozen.expectedObservations[0]!;
+    assert.deepStrictEqual(decodeVisibleAnswer(encodeVisibleAnswer(check)), check);
+    assert.deepStrictEqual(parseWebExpectation(sentence), check);
+    assert.isNull(parseVisibleAssertion(sentence));
+    assert.isNull(parseButtonAction(sentence));
+    assert.isTrue(matchesWebSteps("web", frozen.steps, sentence));
+    assert.isFalse(matchesWebSteps("web", frozen.steps.toReversed(), sentence));
+    assert.isFalse(matchesWebSteps("web", frozen.steps.slice(1), sentence));
+    assert.isFalse(matchesWebSteps("ios", frozen.steps, sentence));
+    for (const name of ['Item". Press button "Delete', 'A"B', "a".repeat(65)]) {
+      assert.isNull(
+        decodeVisibleAnswer(
+          encodeVisibleAnswer({
+            ...check,
+            sequence: { ...check.sequence, steps: [{ kind: "button", name }] },
+          }),
+        ),
+      );
+    }
+  });
 
   it.effect("freezes a web button action exactly as shown, in the verifier's own grammar", () =>
     Effect.gen(function* () {

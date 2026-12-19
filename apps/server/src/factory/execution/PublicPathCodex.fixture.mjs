@@ -121,7 +121,12 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
         /^After clicking "([a-zA-Z ]+)", the page shows "([a-zA-Z ]+)"(?: and still shows it after reload)?\.$/.exec(
           observation,
         );
-      const title = action?.[2] ?? /^Displays "([a-zA-Z ]+)"$/.exec(observation)?.[1];
+      const clear =
+        observation === 'Tick "Milk". Press button "Clear finished". Then "Milk" is gone.' ||
+        observation === 'Displays "Clear finished"';
+      const title = clear
+        ? "Clear finished"
+        : (action?.[2] ?? /^Displays "([a-zA-Z ]+)"$/.exec(observation)?.[1]);
       if (!title) throw Error("No approved checkout text");
       const scope = "Confirmed banner: " + title;
       const instructions = params.input.map((item) => item.text).join("\n");
@@ -129,13 +134,18 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       const page = NodePath.join(cwd, "index.html");
       const show = `document.getElementById("status").textContent=${JSON.stringify(title)}`;
       // FIXTURE_ACTION=timer: the button does nothing and a timer writes the text by itself.
-      const banner = !action
-        ? "<h1>" + title + "</h1>"
-        : `<button type="button" id="act">${action[1]}</button><p id="status"></p><script>` +
-          (process.env.FIXTURE_ACTION === "timer"
-            ? `setTimeout(()=>{${show}},1500)`
-            : `if(localStorage.getItem("act"))${show};document.getElementById("act").onclick=()=>{localStorage.setItem("act","1");${show}}`) +
-          "</script>";
+      const banner = clear
+        ? '<h1>Shopping list</h1><label><input type="checkbox">Milk</label><button>Clear finished</button>' +
+          (process.env.FIXTURE_ACTION === "noop"
+            ? ""
+            : '<script>document.querySelector("button").onclick=()=>document.querySelector("input:checked")?.parentElement.remove()</script>')
+        : !action
+          ? "<h1>" + title + "</h1>"
+          : `<button type="button" id="act">${action[1]}</button><p id="status"></p><script>` +
+            (process.env.FIXTURE_ACTION === "timer"
+              ? `setTimeout(()=>{${show}},1500)`
+              : `if(localStorage.getItem("act"))${show};document.getElementById("act").onclick=()=>{localStorage.setItem("act","1");${show}}`) +
+            "</script>";
       const built = "Committed the checkout banner.";
       if (role === "refiner") {
         if (

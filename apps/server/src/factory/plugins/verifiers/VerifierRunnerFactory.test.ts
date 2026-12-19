@@ -586,6 +586,8 @@ it.effect.each([
   "Save action",
   "broken Save action",
   "wrong Save action",
+  "two-step Save action",
+  "reordered Save action",
   "unexecuted step",
   "unexecuted step without marks",
   "missing approved check without marks",
@@ -601,10 +603,13 @@ it.effect.each([
     const otherPlatform =
       state === "Android marks during web review" || state === "missing Android criterion";
     const action = state.endsWith("Save action");
-    const control = action
-      ? `<button onclick="document.querySelector('output').hidden=false">Save</button>
+    const sequence = state === "two-step Save action" || state === "reordered Save action";
+    const control = sequence
+      ? `<label><input type="checkbox">Ready</label><button onclick="if(document.querySelector('input').checked)this.innerText='Saved'">Save</button>`
+      : action
+        ? `<button onclick="document.querySelector('output').hidden=false">Save</button>
          <output hidden>${state === "broken Save action" ? "Not " : ""}<strong>Saved</strong></output>`
-      : "";
+        : "";
     const heading = state.endsWith("label") ? "Archive settings" : "Archive";
     const comment =
       state === "unchanged longer label"
@@ -743,7 +748,11 @@ it.effect.each([
 
       const criterion = makeWebCriterion(
         `visible:${session.sessionId}:1`,
-        action ? 'After clicking "Save", the page shows "Saved".' : "Page renders 'Archive'",
+        sequence
+          ? 'Tick "Ready". Press button "Save". Then "Saved" is shown.'
+          : action
+            ? 'After clicking "Save", the page shows "Saved".'
+            : "Page renders 'Archive'",
       );
       const scenario = {
         criterionId: criterion.criterionId,
@@ -752,16 +761,21 @@ it.effect.each([
         title: state === "wrong approved title" ? "A different screen" : criterion.title,
         setup:
           state === "unprovisioned setup" ? "Seed a paid account." : "Open the candidate build.",
-        steps: [
-          state === "wrong Save action"
-            ? 'Click "Delete".'
-            : action || state.startsWith("unexecuted")
-              ? 'Click "Save".'
-              : "Inspect the start screen.",
-        ],
+        steps: sequence
+          ? state === "reordered Save action"
+            ? ['Press button "Save".', 'Tick "Ready".']
+            : ['Tick "Ready".', 'Press button "Save".']
+          : [
+              state === "wrong Save action"
+                ? 'Click "Delete".'
+                : action || state.startsWith("unexecuted")
+                  ? 'Click "Save".'
+                  : "Inspect the start screen.",
+            ],
         expectedObservations: [criterion.expectationText],
       };
       const unsupported =
+        state === "reordered Save action" ||
         state.startsWith("unexecuted") ||
         state === "wrong Save action" ||
         state === "unprovisioned setup" ||
@@ -1014,7 +1028,9 @@ it.effect.each([
         const captures = fakeB2.handles.artifacts
           .snapshot()
           .filter((a) => a.kind === "screenshot" && a.runId !== "run:prior");
-        assert.strictEqual(captures.length, 2);
+        if (sequence)
+          assert.strictEqual((yield* getRecords)[0]?.dispositions[0]?.result, "changed");
+        assert.strictEqual(captures.length, sequence ? 3 : 2);
         assert.notStrictEqual(
           captures[0]?.binding.contentSha256,
           captures[1]?.binding.contentSha256,

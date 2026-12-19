@@ -111,6 +111,8 @@ type Scenario =
   | "renamed-gate"
   | "webhook"
   | "no-click"
+  | "clear-noop"
+  | "clear"
   | "android"
   | "android-crash"
   | "android-offline"
@@ -231,7 +233,7 @@ const startWebDriverAgent = (simulator: string, foreign: boolean) =>
 
 const start = Effect.fn("PublicPath.start")(function* (enabled: boolean, scenario: Scenario) {
   const home = yield* Effect.acquireRelease(
-    Effect.sync(() => NodeFS.mkdtempSync("/tmp/factory-public-")),
+    Effect.sync(() => NodeFS.realpathSync(NodeFS.mkdtempSync("/tmp/factory-public-"))),
     (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
   );
   const repoPath = NodePath.join(home, "web");
@@ -245,7 +247,8 @@ const start = Effect.fn("PublicPath.start")(function* (enabled: boolean, scenari
       FIXTURE_RECEIPTS: receipts,
       FIXTURE_TURN_HOLD: NodePath.join(home, "hold-turn"),
       FIXTURE_TURN_STALL: NodePath.join(home, "stall-turn"),
-      FIXTURE_ACTION: scenario === "no-click" ? "timer" : "click",
+      FIXTURE_ACTION:
+        scenario === "clear-noop" ? "noop" : scenario === "no-click" ? "timer" : "click",
       FIXTURE_TOUCH_MOBILE: scenario === "android-touch" || scenario === "android-late" ? "1" : "0",
     },
     source: NodeFS.readFileSync(new URL("./PublicPathCodex.fixture.mjs", import.meta.url), "utf8"),
@@ -1527,7 +1530,11 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
     requestId = firstRequest,
     platform: "web" | "ios" | "android" = "web",
   ) {
-    const brief = reviseFrom ? "Correct the checkout banner" : "Add a checkout banner";
+    const brief = scenario.startsWith("clear")
+      ? "Clear finished removes checked items"
+      : reviseFrom
+        ? "Correct the checkout banner"
+        : "Add a checkout banner";
     const { session } = yield* requester["factory.ideation.startSession"]({
       ...(reviseFrom ? { reviseFrom } : {}),
       requestId,
@@ -4195,6 +4202,54 @@ it.live.each(sentTaskLimits)(
           .map((node) => [node.workflowName, node.status]),
         [["checkout.followup", stopped]],
         shown,
+      );
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live.each(["label only", "working", "inert"] as const)(
+  "checks Clear finished (%s)",
+  (variant, { task }) =>
+    Effect.gen(function* () {
+      const { server, admin, submit, requestId } = yield* setup(
+        variant === "working" ? "clear" : "clear-noop",
+        task.meta,
+      );
+      const { accepted } = yield* submit(
+        variant === "label only"
+          ? "Clear finished"
+          : encodeVisibleAnswer({
+              text: "Milk",
+              sequence: {
+                steps: [
+                  { kind: "tick", name: "Milk" },
+                  { kind: "button", name: "Clear finished" },
+                ],
+                gone: true,
+                reload: false,
+              },
+            }),
+      );
+      yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+      const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId });
+      const { manifest } = yield* admin["factory.execution.getCandidateManifest"]({
+        correlationId: correlation.correlationId,
+      });
+      yield* waitForCommit(server.home, "verification", manifest.candidateId);
+      const report = yield* admin["factory.evidence.getRunReport"]({
+        requestId,
+        runId: FactoryRunId.make(manifest.runId),
+      });
+      const observed = report.verdicts.find((v) => v.valid)?.observedSummary ?? "";
+      assert.include(
+        observed,
+        variant === "label only"
+          ? "This check only looked for text. No button was pressed."
+          : 'Ticked "Milk". Pressed "Clear finished".',
+      );
+      assert.deepStrictEqual(
+        report.verdicts.filter((v) => v.valid).map((v) => v.verdict),
+        [variant === "inert" ? "fail" : "pass"],
+        JSON.stringify(report.verdicts),
       );
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );

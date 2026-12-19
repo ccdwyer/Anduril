@@ -3,6 +3,8 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   FactoryIdeationRoundError,
+  decodeVisibleAnswer,
+  visibleCriterion,
   FactoryRequestId,
   type FactoryIdeationRoundDiff,
   type FactoryIdeationRoundStatus,
@@ -234,7 +236,10 @@ const buildPrompt = (
 ) => {
   const answered = session.questions
     .filter((q) => q.status !== "open" && q.answerText !== null)
-    .map((q) => `- (${q.audience}) ${q.text} → ${q.answerText}`);
+    .map((q) => {
+      const check = decodeVisibleAnswer(q.answerText ?? "");
+      return `- (${q.audience}) ${q.text} → ${check?.sequence ? visibleCriterion(check).expectedObservations[0] : q.answerText}`;
+    });
   const earlier = EARLIER_STAGES[session.stage] ?? [];
   const accepted = earlier
     .map((stage) => describeVersion(session, stage, true))

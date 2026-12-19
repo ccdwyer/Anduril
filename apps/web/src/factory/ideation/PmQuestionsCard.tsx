@@ -1,6 +1,13 @@
 import {
   type FactoryIdeationAcceptVersionInput,
+  type FactoryVisibleCheck,
   briefNamesAction,
+  briefSuggestsRemoval,
+  webCheckDraft,
+  webStepLimit,
+  webStepTextLimit,
+  type WebCheckSequence,
+  type WebCheckStep,
   decodeVisibleAnswer,
   encodeVisibleAnswer,
   visibleCriterion,
@@ -54,13 +61,149 @@ export const isDisplayOnly = (criterion: {
 
 /** A saved guided answer as the PM saw it: an encoded button action reads as its check. */
 export function visibleAnswerText(answer: string) {
-  const check = decodeVisibleAnswer(answer);
-  return check?.action ? (visibleCriterion(check).expectedObservations[0] ?? answer) : answer;
+  const check: FactoryVisibleCheck | null = webCheckDraft(answer) ?? decodeVisibleAnswer(answer);
+  return check?.sequence || check?.action
+    ? (visibleCriterion(check).expectedObservations[0] ?? answer)
+    : answer;
+}
+
+function WebSteps({
+  sequence,
+  disabled,
+  onChange,
+  questionId,
+}: {
+  sequence: WebCheckSequence;
+  disabled: boolean;
+  onChange: (next: WebCheckSequence) => void;
+  questionId: string;
+}) {
+  const gt = useGT();
+  const { steps, gone, reload } = sequence;
+  const update = (index: number, next: WebCheckStep) =>
+    onChange({ ...sequence, steps: steps.map((step, i) => (i === index ? next : step)) });
+  const kinds = {
+    button: gt`Press a button`,
+    link: gt`Follow a link`,
+    tick: gt`Tick a box`,
+    untick: gt`Untick a box`,
+    type: gt`Type in a field`,
+    select: gt`Choose an option`,
+  };
+  return (
+    <fieldset className="space-y-2" disabled={disabled}>
+      {steps.map((step, i) => (
+        // oxlint-disable-next-line react/no-array-index-key -- Each numbered slot is controlled and may repeat the same step.
+        <div key={i} className="space-y-1">
+          <div className="flex items-center gap-2">
+            <span>{i + 1}.</span>
+            <select
+              className="min-w-0 flex-1 rounded border bg-background p-1"
+              aria-label={gt`Step ${{ number: i + 1 }}`}
+              value={step.kind}
+              onChange={(event) => {
+                const kind = event.target.value as WebCheckStep["kind"];
+                update(
+                  i,
+                  kind === "select" || kind === "type"
+                    ? { kind, name: step.name, value: "" }
+                    : { kind, name: step.name },
+                );
+              }}
+            >
+              {Object.entries(kinds).map(([kind, title]) => (
+                <option key={kind} value={kind}>
+                  {title}
+                </option>
+              ))}
+            </select>
+            {steps.length > 1 && (
+              <Button
+                size="compact"
+                variant="ghost"
+                type="button"
+                onClick={() => onChange({ ...sequence, steps: steps.filter((_, j) => j !== i) })}
+              >{gt`Remove`}</Button>
+            )}
+          </div>
+          <Input
+            size="sm"
+            aria-label={
+              step.kind === "button" ? gt`Button label` : gt`Label for step ${{ number: i + 1 }}`
+            }
+            data-testid={`question-button-${questionId}${i === steps.length - 1 ? "" : "-" + i}`}
+            value={step.name}
+            maxLength={
+              steps.length === 1 && !gone && step.kind === "button" ? 256 : webStepTextLimit
+            }
+            placeholder={
+              step.kind === "button"
+                ? gt`Button label, exactly as shown`
+                : gt`Label, exactly as shown`
+            }
+            onChange={(event) => update(i, { ...step, name: event.target.value })}
+          />
+          {"value" in step && (
+            <Input
+              size="sm"
+              maxLength={webStepTextLimit}
+              value={step.value}
+              aria-label={step.kind === "type" ? gt`Text to type` : gt`Option label`}
+              placeholder={step.kind === "type" ? gt`Text to type` : gt`Option label`}
+              onChange={(event) => update(i, { ...step, value: event.target.value })}
+            />
+          )}
+          {step.kind === "type" && (
+            <p className="text-muted-foreground">{gt`Typed text is saved with this check. Never enter passwords or secrets.`}</p>
+          )}
+        </div>
+      ))}
+      {steps.length < webStepLimit && (
+        <Button
+          type="button"
+          variant="outline"
+          size="compact"
+          onClick={() =>
+            onChange({
+              ...sequence,
+              steps: [...steps.slice(0, -1), { kind: "tick", name: "" }, steps.at(-1)!],
+            })
+          }
+        >{gt`Add a step first`}</Button>
+      )}
+      <div className="flex flex-wrap gap-x-3 gap-y-1">
+        <label className="flex items-center gap-1">
+          <input
+            type="radio"
+            checked={!gone}
+            onChange={() => onChange({ ...sequence, gone: false })}
+          />
+          {gt`Text is shown`}
+        </label>
+        <label className="flex items-center gap-1">
+          <input
+            type="radio"
+            checked={gone}
+            onChange={() => onChange({ ...sequence, gone: true })}
+          />
+          {gt`Text is gone`}
+        </label>
+      </div>
+      <label className="flex items-center gap-1">
+        <input
+          type="checkbox"
+          checked={reload}
+          onChange={(event) => onChange({ ...sequence, reload: event.target.checked })}
+        />
+        {gone ? gt`Still gone after reload` : gt`Still shows after reload`}
+      </label>
+    </fieldset>
+  );
 }
 
 const savedAction = (answer: string) => {
   const lines = answer.split("\n");
-  return lines.length === 3 && (lines[2] === "" || lines[2] === "reload");
+  return lines.length === 2 || (lines.length === 3 && (lines[2] === "" || lines[2] === "reload"));
 };
 
 export function DisplayOnlyScope({ testId }: { testId: string }) {
@@ -107,27 +250,37 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
     guidedQuestion && /^visible-(web|ios|android)-[0-9]+$/.exec(guidedQuestion.questionId)?.[1];
   const namesAction = briefNamesAction(guidedQuestion?.whyItMatters ?? "");
   const raw = props.guidedAnswer?.value ?? "";
+  const draft = webCheckDraft(raw);
+  const removal =
+    guidedPlatform === "web" && briefSuggestsRemoval(guidedQuestion?.whyItMatters ?? "");
   // Unsure means both shapes are offered; a mobile action brief waits for the PM's explicit choice.
   const shape = !guidedPlatform
     ? "display"
     : guidedPlatform === "web"
-      ? (shapeChoice ?? (savedAction(raw) || namesAction ? "action" : "display"))
+      ? (shapeChoice ??
+        (draft || savedAction(raw) || namesAction || removal ? "action" : "display"))
       : (shapeChoice ?? (namesAction ? null : "display"));
-  const [actionText = "", actionButton = "", actionReload] =
-    shape === "action" ? raw.split("\n") : [];
-  const writeAction = (next: { text?: string; button?: string; reload?: boolean }) =>
-    props.guidedAnswer?.onChange(
-      [
-        (next.text ?? actionText).replace(/[\r\n]+/g, " "),
-        (next.button ?? actionButton).replace(/[\r\n]+/g, " "),
-        (next.reload ?? actionReload === "reload") ? "reload" : "",
-      ].join("\n"),
-    );
+  const [legacyText = "", button = "", reload] = raw.split("\n");
+  const actionText = draft?.text ?? legacyText;
+  const sequence: WebCheckSequence = draft?.sequence ?? {
+    steps: [{ kind: "button", name: button }],
+    gone: removal && !raw.includes("\n"),
+    reload: reload === "reload",
+  };
+  const actionAnswer = (text: string, next: WebCheckSequence, trim = false) => {
+    const steps = next.steps.map((step) => (trim ? { ...step, name: step.name.trim() } : step));
+    const first = steps[0]!;
+    return steps.length === 1 && first.kind === "button" && !next.gone && !removal
+      ? encodeVisibleAnswer({ text, action: { button: first.name, reload: next.reload } })
+      : encodeVisibleAnswer({ text, sequence: { ...next, steps } });
+  };
+  const writeAction = (text: string, next = sequence) =>
+    props.guidedAnswer?.onChange(actionAnswer(text.replace(/[\r\n]+/g, " "), next));
   const chooseShape = (next: "display" | "action") => {
     setShapeChoice(next);
     if (next === shape) return;
     if (next === "display") props.guidedAnswer?.onChange(shape === "action" ? actionText : raw);
-    else props.guidedAnswer?.onChange([raw.replace(/[\r\n]+/g, " "), "", ""].join("\n"));
+    else writeAction(raw);
   };
 
   const recommendedOf = (q: IdeationQuestionView): string => (q.recommended ?? "").trim();
@@ -145,8 +298,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
   };
 
   const setAnswer = (questionId: string, value: string) => {
-    if (shape === "action" && questionId === guidedQuestion?.questionId)
-      return writeAction({ text: value });
+    if (shape === "action" && questionId === guidedQuestion?.questionId) return writeAction(value);
     if (singlePrompt && props.guidedAnswer) return props.guidedAnswer.onChange(value);
     setDrafts((prev) => ({ ...prev, [questionId]: value }));
   };
@@ -169,10 +321,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
       questionId: q.questionId,
       answerText:
         shape === "action" && q === guidedQuestion
-          ? encodeVisibleAnswer({
-              text: actionText.trim(),
-              action: { button: actionButton.trim(), reload: actionReload === "reload" },
-            })
+          ? actionAnswer(actionText.trim(), sequence, true)
           : effectiveAnswer(q).trim(),
     }));
 
@@ -182,16 +331,19 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
   }).length;
   const ownCount = filledEntries.length - recommendedCount;
   const anyDiffers = editable.some((q) => !effectiveAnswer(q).trim() && recommendedOf(q));
-  const needsButton = shape === "action" && filledEntries.length > 0 && !actionButton.trim();
+  const incompleteSteps =
+    shape === "action" &&
+    filledEntries.length > 0 &&
+    sequence.steps.some((step) => !step.name.trim() || ("value" in step && !step.value.trim()));
   const invalid =
     props.guided &&
-    !needsButton &&
+    !incompleteSteps &&
     filledEntries.some(({ answerText }) => decodeVisibleAnswer(answerText) === null);
   const [extra, setExtra] = useState<Array<{ id: string; text: string; dependsOn: string[] }>>([]);
   const multiple = !!oneStep && shape === "display" && extra.length > 0;
   const blocked =
     invalid ||
-    needsButton ||
+    incompleteSteps ||
     shape === null ||
     (multiple && extra.some((t) => !t.text.trim() || !decodeVisibleAnswer(t.text.trim())));
   const check = filledEntries[0] && !blocked && decodeVisibleAnswer(filledEntries[0].answerText);
@@ -263,7 +415,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
               props.guided && /^visible-(web|ios|android)-[0-9]+$/.exec(q.questionId)?.[1];
             const prompt =
               shape === "action" && q === guidedQuestion
-                ? gt`What text should the page show after the button is clicked? Enter it without quotation marks.`
+                ? gt`What text should we look for after the last step?`
                 : platform &&
                     q.text ===
                       `What exact text should appear on the ${platform} start screen? Enter the visible text without quotation marks.`
@@ -413,6 +565,14 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                     </p>
                   ) : (
                     <>
+                      {shape === "action" && q === guidedQuestion && (
+                        <WebSteps
+                          sequence={sequence}
+                          questionId={q.questionId}
+                          disabled={!!busy}
+                          onChange={(next) => writeAction(actionText, next)}
+                        />
+                      )}
                       <Textarea
                         size="sm"
                         autoFocus={props.focusAnswer && singlePrompt}
@@ -422,31 +582,9 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                         data-testid={`question-input-${q.questionId}`}
                         value={answer}
                         disabled={busy}
-                        placeholder={gt`Write your answer…`}
+                        placeholder={shape === "action" ? gt`Exact text` : gt`Write your answer…`}
                         onChange={(event) => setAnswer(q.questionId, event.target.value)}
                       />
-                      {shape === "action" && q === guidedQuestion && (
-                        <>
-                          <Input
-                            size="sm"
-                            aria-label={gt`Button label`}
-                            data-testid={`question-button-${q.questionId}`}
-                            value={actionButton}
-                            disabled={busy}
-                            placeholder={gt`Button label, exactly as shown`}
-                            onChange={(event) => writeAction({ button: event.target.value })}
-                          />
-                          <label className="flex items-center gap-1">
-                            <input
-                              type="checkbox"
-                              disabled={busy}
-                              checked={actionReload === "reload"}
-                              onChange={(event) => writeAction({ reload: event.target.checked })}
-                            />
-                            {gt`Still shows after reload`}
-                          </label>
-                        </>
-                      )}
                       {props.guided && !criterion && (
                         <p
                           role={invalid ? "alert" : undefined}

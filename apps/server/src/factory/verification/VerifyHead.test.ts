@@ -194,6 +194,9 @@ const start = (ref: string, extra: Partial<Parameters<typeof startVerifyHead>[0]
   });
 
 it("reads one criterion per line, with platform tags and comments", () => {
+  const steps = 'Tick "Milk". Press button "Clear finished". Then "Milk" is gone.';
+  assert.isEmpty(parseCriteriaText("[web] " + steps).warnings);
+  assert.isNotEmpty(parseCriteriaText("[ios] " + steps).warnings);
   const parsed = parseCriteriaText(
     `# Banner\n- ${BANNER}\n\n[ios] The home screen shows "Sale" and does not show "Old".\nBanner is visible`,
   );
