@@ -23073,7 +23073,7 @@
   "a5209a9bdce734d3": "Die Einstellung ANDURIL_FACTORY_REMOTE_CHECKS des Servers ist ungültig. Korrigiere sie und starte den Server neu.",
   "33c8a7af9ff3cf18": "Registriere unten die geroutete Prüfung. Registrierte Prüfungen gelten für alle Projekte auf diesem Server.",
   "2e3f79651169824c": "Bitte den Serverbesitzer, die geroutete Prüfung unter Verbindungen → Worker zu registrieren.",
-  "77146ab42abd2115": "Füge eine Prüfung hinzu, damit der andere Computer weiß, was er nach jedem Build ausführen soll.",
+  "188c54c979f27eb4": "Füge eine Prüfung hinzu, die nach jedem Build ausgeführt wird.",
   "e724112c4f55f27c": "Für dieses Projekt ist keine Remote-Prüfung eingerichtet. Der Serverbesitzer richtet sie unter Verbindungen → Worker ein.",
   "aa6a7d7596e5d36e": "Bis dahin stoppt der kopierte Befehl, ohne seinen Einrichtungscode zu verwenden, es sei denn, dieser Worker hat ein eigenes genehmigtes Manifest.",
   "ff6d8d7fc9cab1c9": "Wähle eine Fähigkeit, die dieser Rechner unterstützt. Du bestätigst die ausführbare Datei im Terminal.",

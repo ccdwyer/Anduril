@@ -459,7 +459,7 @@ describe("FactoryC1Panels (Wave 2 drop-in composite)", () => {
       fixture.globalOperator = true;
       await screen.rerender(panel());
       expect(screen.getByTestId("worker-check-setup").element().textContent).toContain(
-        "Add a check so the other computer knows what to run after each build.",
+        "Add a check to run after each build.",
       );
       await expect.element(screen.getByTestId("enroll-submit-button")).not.toBeVisible();
       expect(screen.container.textContent).toContain(

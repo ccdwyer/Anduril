@@ -23125,7 +23125,7 @@
   "a5209a9bdce734d3": "Le paramètre ANDURIL_FACTORY_REMOTE_CHECKS du serveur n’est pas valide. Corrigez-le et redémarrez le serveur.",
   "33c8a7af9ff3cf18": "Enregistrez ci-dessous la vérification routée. Les vérifications enregistrées s’appliquent à tous les projets de ce serveur.",
   "2e3f79651169824c": "Demandez au propriétaire du serveur d’enregistrer la vérification routée dans Connexions → Workers.",
-  "77146ab42abd2115": "Ajoutez une vérification pour que l’autre ordinateur sache quoi lancer après chaque compilation.",
+  "188c54c979f27eb4": "Ajoutez une vérification à exécuter après chaque compilation.",
   "e724112c4f55f27c": "Aucune vérification à distance n’est configurée pour ce projet. Le propriétaire du serveur la configure dans Connexions → Workers.",
   "aa6a7d7596e5d36e": "D’ici là, la commande copiée s’arrête sans utiliser son code de configuration, sauf si ce worker dispose de son propre manifeste approuvé.",
   "ff6d8d7fc9cab1c9": "Choisissez une capacité prise en charge par cette machine. Vous approuverez l’exécutable dans le terminal.",

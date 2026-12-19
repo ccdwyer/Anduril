@@ -1010,7 +1010,7 @@ export function WorkerAdminDrawer(props: WorkerAdminDrawerProps) {
                           ? gt`Register the routed check below. Registered checks apply to every project on this server.`
                           : gt`Ask the server owner to register the routed check in Connections → Workers.`
                         : props.onRouteCheck
-                          ? gt`Add a check so the other computer knows what to run after each build.`
+                          ? gt`Add a check to run after each build.`
                           : gt`No remote check is set up for this project. The server owner sets one up in Connections → Workers.`}{" "}
                     {!addCheckFirst &&
                       gt`Until then, the copied command stops without using its setup code, unless this worker has its own approved manifest.`}
