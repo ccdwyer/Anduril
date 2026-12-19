@@ -48,6 +48,7 @@ const uncertain = () =>
 const launchEnvironment = (source: NodeJS.ProcessEnv) => {
   const env: NodeJS.ProcessEnv = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", DISABLE_AUTOUPDATER: "1" };
   for (const key of [
+    "USER",
     "HOME",
     "USERPROFILE",
     "SystemRoot",
@@ -130,7 +131,8 @@ const invoke = (
                 windowsHide: true,
               },
               (error, stdout) => {
-                if (error) reject(new Error("Claude stopped before returning a receipt."));
+                if (error && !(error.code === 1 && freeRefusal(stdout)))
+                  reject(new Error("Claude stopped before returning a receipt."));
                 else resolve(stdout);
               },
             );
@@ -234,7 +236,61 @@ const decodeReceipt = Schema.decodeUnknownOption(
   ),
 );
 
+const signedIn = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ loggedIn: Schema.Literal(true) })),
+);
+
+const decodeRefusal = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      type: Schema.Literal("result"),
+      subtype: Schema.Literal("error_during_execution"),
+      is_error: Schema.Literal(true),
+      num_turns: Schema.Literals([0, 1]),
+      total_cost_usd: Schema.Literal(0),
+      usage: Schema.Record(Schema.String, Schema.Json),
+      modelUsage: Schema.Record(Schema.String, Schema.Json),
+    }),
+  ),
+);
+
+function noTokens(value: Schema.Json): boolean {
+  return (
+    value === null ||
+    typeof value !== "object" ||
+    Object.entries(value).every(([key, item]) =>
+      /tokens/i.test(key) ? item === 0 : noTokens(item),
+    )
+  );
+}
+
+function freeRefusal(stdout: string) {
+  const decoded = decodeRefusal(stdout);
+  if (decoded._tag === "None") return false;
+  const { usage, modelUsage } = decoded.value;
+  return (
+    Object.keys(modelUsage).length === 0 &&
+    usage.input_tokens === 0 &&
+    usage.output_tokens === 0 &&
+    usage.cache_creation_input_tokens === 0 &&
+    usage.cache_read_input_tokens === 0 &&
+    noTokens(usage)
+  );
+}
+
 const readReceipt = (model: string, stdout: string) => {
+  if (freeRefusal(stdout))
+    return {
+      status: "failed" as const,
+      text: "",
+      errorMessage: "Claude declined the second review. Nothing was charged.",
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cancelledBeforePickup: true as const,
+        providerReportedCostUsd: 0,
+      },
+    };
   const decoded = decodeReceipt(stdout);
   if (decoded._tag === "None") return null;
   const { modelUsage, usage, total_cost_usd: cost, result, is_error, subtype } = decoded.value;
@@ -273,7 +329,7 @@ const readReceipt = (model: string, stdout: string) => {
   };
 };
 
-const checkManaged = async (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => {
+export const managedReviewPaths = (platform: NodeJS.Platform, username: string) => {
   const dir = managedSettingsDir(platform);
   const files = [
     NodePath.join(dir, "managed-mcp.json"),
@@ -281,7 +337,18 @@ const checkManaged = async (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =
     NodePath.join(dir, "managed-settings.d"),
   ];
   if (platform === "darwin")
-    files.push("/Library/Managed Preferences/com.anthropic.claudecode.plist");
+    files.push(
+      "/Library/Managed Preferences/com.anthropic.claudecode.plist",
+      NodePath.join("/Library/Managed Preferences", username, "com.anthropic.claudecode.plist"),
+    );
+  return files;
+};
+const checkManaged = async (
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  username: string,
+) => {
+  const files = managedReviewPaths(platform, username);
   const config =
     env.CLAUDE_CONFIG_DIR ?? NodePath.join(env.HOME ?? env.USERPROFILE ?? "", ".claude");
   files.push(NodePath.join(config, "remote-settings.json"));
@@ -298,7 +365,7 @@ const checkManaged = async (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =
 };
 
 export function makeClaudeReviewTransport(options: Reviewer): AgentTurnTransportPort["Service"] {
-  const env = launchEnvironment(options.environment);
+  const base = launchEnvironment(options.environment);
   const prepared = new WeakMap<
     object,
     { binary: string; identity: string; request: AgentTurnDispatchRequest }
@@ -309,16 +376,20 @@ export function makeClaudeReviewTransport(options: Reviewer): AgentTurnTransport
     if (!(yield* options.verifyGrant(request)) || !(yield* options.verifyPolicy(request)))
       return yield* refuse("Check the reviewer grant and project policy in Project setup.");
     const platform = yield* HostProcess.Platform;
+    const username = yield* HostProcess.Username;
+    const env = { ...base, USER: base.USER ?? username ?? undefined };
     if (
       platform === "win32" ||
+      !username ||
       !(yield* Effect.tryPromise({
-        try: () => checkManaged(env, platform),
+        try: () => checkManaged(env, platform, username),
         catch: () => false,
       }).pipe(Effect.orElseSucceed(() => false)))
     )
       return yield* refuse(
         "Managed Claude settings prevent an isolated review. Check Project setup.",
       );
+    return env;
   });
   return AgentTurnTransportPort.of({
     verifiesLaunch: true,
@@ -332,7 +403,7 @@ export function makeClaudeReviewTransport(options: Reviewer): AgentTurnTransport
         request.threadId != null ||
         !NodePath.isAbsolute(options.binary) ||
         !options.instanceId ||
-        !NodePath.isAbsolute(env.CLAUDE_CONFIG_DIR ?? env.HOME ?? "") ||
+        !NodePath.isAbsolute(base.CLAUDE_CONFIG_DIR ?? base.HOME ?? "") ||
         !Number.isFinite(request.timeoutMs) ||
         request.timeoutMs < 1 ||
         !/^claude-[a-z0-9-]+$/.test(request.model) ||
@@ -342,7 +413,7 @@ export function makeClaudeReviewTransport(options: Reviewer): AgentTurnTransport
         request.prompt.trimStart().startsWith("/")
       )
         return yield* refuse("Check the Claude reviewer and change size in Project setup.");
-      yield* authorize(request);
+      const env = yield* authorize(request);
       const unavailable = () =>
         refuse("Could not verify the Claude reviewer. Check Project setup.");
       const binary = yield* Effect.tryPromise({
@@ -357,6 +428,11 @@ export function makeClaudeReviewTransport(options: Reviewer): AgentTurnTransport
       const installed = /^(\d+\.\d+\.\d+)(?: \(Claude Code\))?$/.exec(version.trim())?.[1];
       if (!installed || compareSemverVersions(installed, MIN_VERSION) < 0)
         return yield* refuse(`Update Claude Code to ${MIN_VERSION} or later for isolated reviews.`);
+      const signIn = () => refuse("Sign in to Claude on this server.");
+      const auth = yield* invoke(binary, env, ["auth", "status", "--json"], "", 5000).pipe(
+        Effect.mapError(signIn),
+      );
+      if (signedIn(auth)._tag === "None") return yield* signIn();
       const listing = yield* invoke(
         binary,
         env,
@@ -395,7 +471,7 @@ export function makeClaudeReviewTransport(options: Reviewer): AgentTurnTransport
       )
         return yield* refuse("Run the reviewer checks before starting a review.");
       prepared.delete(key);
-      yield* authorize(request);
+      const env = yield* authorize(request);
       if (pin.identity !== (yield* binaryIdentity(pin.binary)))
         return yield* refuse("Claude changed during preflight. Check Project setup.");
       yield* request.verifyLaunch;

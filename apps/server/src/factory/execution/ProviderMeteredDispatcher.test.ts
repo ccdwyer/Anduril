@@ -1,7 +1,11 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:child_process/fs/os/path for real git worktree test fixtures.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
-import { makeClaudeReviewTransport, REVIEW_INPUT_BYTES } from "./ClaudeReviewTransport.ts";
+import {
+  makeClaudeReviewTransport,
+  REVIEW_INPUT_BYTES,
+  managedReviewPaths,
+} from "./ClaudeReviewTransport.ts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -756,6 +760,13 @@ describe("ProviderMeteredDispatcher", () => {
     }).pipe(Effect.provide(live));
   });
 
+  it("checks system and per-user managed Claude preferences on macOS", () => {
+    assert.includeMembers(managedReviewPaths("darwin", "account"), [
+      "/Library/Managed Preferences/com.anthropic.claudecode.plist",
+      "/Library/Managed Preferences/account/com.anthropic.claudecode.plist",
+    ]);
+  });
+
   it.effect("meters one isolated Claude review and never repeats an uncertain launch", () =>
     Effect.gen(function* () {
       const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "review-test-"));
@@ -771,6 +782,10 @@ if (args[0] === "--version") {
  console.log(mode === "old" ? "2.1.1" : "2.1.350 (Claude Code)");
  process.exit(0);
 }
+if(args.join(" ")==="auth status --json"){
+ console.log(JSON.stringify({loggedIn:mode!=="signed-out",email:"decoy-contact"}));
+ process.exit(0);
+}
 const prompt = fs.readFileSync(0,"utf8");
 if(prompt.trim()==="/context"){
  if(mode==="hooks") console.log(JSON.stringify({type:"system",subtype:"hook_started"}));
@@ -781,6 +796,10 @@ if(prompt.trim()==="/context"){
 }
 fs.appendFileSync(__dirname+"/calls",JSON.stringify({args,env:process.env,prompt,cwd:process.cwd(),files:fs.readdirSync(".")})+"\\n");
 if(mode==="crash")process.exit(1);
+if(mode.startsWith("zero")){
+ console.log(JSON.stringify({type:"result",subtype:"error_during_execution",is_error:true,num_turns:0,total_cost_usd:0,usage:{input_tokens:0,output_tokens:0,cache_read_input_tokens:0,cache_creation_input_tokens:0,...(mode==="zero-partial"?{cache_creation:{ephemeral_5m_input_tokens:5}}:{})},modelUsage:{}}));
+ process.exit(1);
+}
 if(mode==="overflow"){console.log("a".repeat(140000));process.exit(0);}
 const model = mode==="wrong"?"other":"claude-sonnet-4-6";
 console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_turns:1,result:"An opinion",total_cost_usd:0.013,
@@ -796,23 +815,28 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
       );
       let grant = true;
       let policy = true;
-      const transport = makeClaudeReviewTransport({
-        binary,
-        instanceId: "claude",
-        environment: {
-          HOME: dir,
-          HTTPS_PROXY: "https://proxy.invalid",
-          SERVER_SECRET: "decoy",
-          ANTHROPIC_API_KEY: "decoy",
-          NODE_OPTIONS: "--invalid",
-          GITHUB_TOKEN: "decoy",
-        },
-        verifyGrant: () => Effect.succeed(grant),
-        verifyPolicy: () => Effect.succeed(policy),
-      });
+      const createTransport = (user?: string) =>
+        makeClaudeReviewTransport({
+          binary,
+          instanceId: "claude",
+          environment: {
+            HOME: dir,
+            USER: user,
+            HTTPS_PROXY: "https://proxy.invalid",
+            SERVER_SECRET: "decoy",
+            ANTHROPIC_API_KEY: "decoy",
+            NODE_OPTIONS: "--invalid",
+            GITHUB_TOKEN: "decoy",
+          },
+          verifyGrant: () => Effect.succeed(grant),
+          verifyPolicy: () => Effect.succeed(policy),
+        });
+      let transport = createTransport();
+      const serviceTransport = createTransport("service-account");
       let crash: "before" | "after" | null = null;
       const withCrash: ProviderMeteredDispatcher.AgentTurnTransportPort["Service"] = {
         ...transport,
+        preflight: (request) => transport.preflight!(request),
         dispatchTurn: (request) => {
           if (!crash) return transport.dispatchTurn(request);
           const point = crash;
@@ -856,6 +880,7 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
       yield* Effect.gen(function* () {
         yield* runExecutionLedgerMigrations();
         for (const reason of [
+          "signed-out",
           "old",
           "plugin",
           "hooks",
@@ -876,7 +901,13 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
             NodeFS.writeFileSync(NodePath.join(dir, ".claude", "remote-settings.json"), "{}");
           }
           state.allowed = reason !== "budget";
-          yield* Effect.flip(run(reason));
+          const refused = yield* Effect.flip(run(reason));
+          if (reason === "signed-out") {
+            assert.include(refused.message, "Sign in to Claude on this server");
+            assert.notInclude(refused.message, "decoy-contact");
+            const db = yield* SqlClient.SqlClient;
+            assert.isEmpty(yield* db`SELECT 1 FROM factory_dispatch_outbox`);
+          }
           assert.isFalse(NodeFS.existsSync(log));
         }
         NodeFS.unlinkSync(NodePath.join(dir, ".claude", "remote-settings.json"));
@@ -898,6 +929,8 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
         assert.deepStrictEqual(call.files, []);
         assert.isFalse(NodeFS.existsSync(call.cwd));
         assert.strictEqual(call.prompt, "private diff");
+        assert.strictEqual(call.env.USER, NodeOS.userInfo().username);
+        assert.isUndefined(call.env.PATH);
         assert.strictEqual(call.env.HTTPS_PROXY, "https://proxy.invalid");
         assert.notInclude(JSON.stringify(call.env), "decoy");
         assert.notInclude(call.args, "private diff");
@@ -916,18 +949,30 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
           ["--effort", "high"],
         ] as const)
           assert.strictEqual(call.args[call.args.indexOf(flag) + 1], value);
-        for (const reason of ["crash", "wrong", "missing", "bad", "overflow"]) {
+        transport = serviceTransport;
+        mode("zero");
+        assert.strictEqual((yield* Effect.flip(run("zero"))).reason, "provider_failed");
+        assert.strictEqual((yield* Effect.flip(run("zero"))).reason, "provider_failed");
+        const db = yield* SqlClient.SqlClient;
+        assert.lengthOf(
+          yield* db`SELECT 1 FROM factory_dispatch_outbox WHERE attempt_id='zero' AND status='failed' AND cost_usd=0 AND settled_at_ms IS NOT NULL`,
+          1,
+        );
+        for (const reason of ["crash", "wrong", "missing", "bad", "overflow", "zero-partial"]) {
           mode(reason);
           assert.strictEqual((yield* Effect.flip(run(reason))).reason, "outcome_unknown");
           mode("ok");
           assert.strictEqual((yield* Effect.flip(run(reason))).reason, "outcome_unknown");
         }
-        assert.lengthOf(NodeFS.readFileSync(log, "utf8").trim().split("\n"), 6);
+        assert.lengthOf(NodeFS.readFileSync(log, "utf8").trim().split("\n"), 8);
+        const second = JSON.parse(NodeFS.readFileSync(log, "utf8").trim().split("\n")[1]!);
+        assert.strictEqual(second.env.USER, "service-account");
+        assert.notInclude(JSON.stringify(second.env), "decoy");
         assert.lengthOf(state.recorded, 1);
         const sql = yield* SqlClient.SqlClient;
         assert.lengthOf(
           yield* sql`SELECT 1 FROM factory_dispatch_outbox WHERE status='dispatched' AND settled_at_ms IS NULL`,
-          6,
+          7,
         );
       }).pipe(
         Effect.provide(sqlite),
