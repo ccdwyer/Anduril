@@ -188,7 +188,10 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
       id,
       title,
       state: "queued",
-      checks: checksFor(id).map((c) => ({ expectation: c.expectationText })),
+      checks: checksFor(id).map((c) => ({
+        criterionId: c.criterionId,
+        expectation: c.expectationText,
+      })),
     })),
   );
   yield* sql`UPDATE factory_feature_runs SET progress_json=${initial} WHERE feature_id=${featureId} AND generation=${run.generation} AND active_run_id=${run.active_run_id} AND retired=0 AND restart_key IS NULL AND progress_json='[]'`;
@@ -242,6 +245,7 @@ const advance = Effect.fn("FeatureRuntime.advance")(function* (run: Run) {
           (v) => v.criterionId === `${child.requestId}:${c.criterionId}`,
         );
         return {
+          criterionId: c.criterionId,
           expectation: c.expectationText,
           ...(verdict && verdict.verdict !== "exception"
             ? {

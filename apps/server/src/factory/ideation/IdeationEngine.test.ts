@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   projectCriterionQuestion,
   encodeVisibleAnswer,
+  featureCheckPlan,
   decodeVisibleAnswer,
   parseWebExpectation,
   matchesWebSteps,
@@ -36,6 +37,32 @@ const testLayer = Layer.provideMerge(
 const ARTIFACT_SHA = "c".repeat(64);
 
 describe("IdeationEngine", () => {
+  it("never truncates a combined sequence or invents an expected label", () => {
+    const press = { text: "Saved", action: { button: "Save", reload: false } };
+    const display = { text: "Receipt" };
+    assert.deepStrictEqual(featureCheckPlan([display, press]), { required: false, suggestion: "" });
+    const remove = {
+      text: "Milk",
+      sequence: {
+        steps: Array.from({ length: 4 }, () => ({ kind: "button" as const, name: "Next" })),
+        gone: true,
+        reload: true,
+      },
+    };
+    const plan = featureCheckPlan([press, remove, display]);
+    assert.isTrue(plan.required);
+    assert.deepStrictEqual(decodeVisibleAnswer(plan.suggestion), {
+      text: "Milk",
+      sequence: {
+        ...remove.sequence,
+        steps: [{ kind: "button", name: "Save" }, ...remove.sequence.steps],
+      },
+    });
+    assert.deepStrictEqual(featureCheckPlan([press, remove, press]), {
+      required: true,
+      suggestion: "",
+    });
+  });
   it.effect("accepts and freezes a guided change in one step only as shown, and once", () =>
     Effect.gen(function* () {
       const engine = yield* IdeationEngine;
@@ -92,9 +119,54 @@ describe("IdeationEngine", () => {
         ],
       };
       const { wholeFeatureCheck: _whole, ...withoutWhole } = plan;
-      for (const invalid of [withoutWhole, { ...plan, wholeFeatureCheck: "Weekdays" }]) {
+      const steps = withoutWhole.tickets.map((t) => ({
+        ...t,
+        text: encodeVisibleAnswer({ text: t.text, action: { button: t.title, reload: false } }),
+      }));
+      for (const invalid of [
+        { ...withoutWhole, tickets: steps },
+        { ...plan, wholeFeatureCheck: "Weekdays" },
+      ]) {
         assert.match((yield* Effect.flip(engine.acceptVersion(invalid))).message, /work together/);
       }
+      for (const [i, tickets] of [plan.tickets, [steps[0]!, plan.tickets[1]!]].entries()) {
+        const optional = yield* answered("req:optional-" + i);
+        const draft = yield* engine.acceptVersion({
+          ...withoutWhole,
+          sessionId: optional.sessionId,
+          tickets,
+        });
+        const frozen = yield* engine.approveDrafts({
+          sessionId: optional.sessionId,
+          actorId,
+          versionNumber: draft.currentVersion,
+          selectedDraftIds: ["A", "B"],
+        });
+        assert.deepStrictEqual(
+          frozen.frozenCriteria?.map((c) => c.stepId),
+          ["A", "B"],
+        );
+      }
+      const partial = yield* answered("req:partial");
+      const three = yield* engine.acceptVersion({
+        ...plan,
+        sessionId: partial.sessionId,
+        tickets: [...plan.tickets, { id: "C", title: "Location", text: "Store", dependsOn: [] }],
+      });
+      const selection = {
+        sessionId: partial.sessionId,
+        actorId,
+        versionNumber: three.currentVersion,
+        selectedDraftIds: ["A", "B"],
+      };
+      const refused = yield* Effect.flip(engine.approveDrafts(selection));
+      assert.match(refused.message, /Request changes.*remaining tickets/);
+      assert.deepStrictEqual(yield* engine.getSession(partial.sessionId), three);
+      const one = yield* engine.approveDrafts({ ...selection, selectedDraftIds: ["A"] });
+      assert.deepStrictEqual(
+        one.frozenCriteria?.map((c) => c.stepId),
+        ["build"],
+      );
       const reserved = {
         ...plan,
         tickets: [plan.tickets[0]!, { ...plan.tickets[1]!, id: "whole-feature" }],

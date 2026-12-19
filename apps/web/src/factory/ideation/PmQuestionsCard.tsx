@@ -3,6 +3,7 @@ import {
   type FactoryVisibleCheck,
   briefNamesAction,
   briefSuggestsRemoval,
+  featureCheckPlan,
   webCheckDraft,
   webStepLimit,
   webStepTextLimit,
@@ -227,30 +228,6 @@ function actionFields(raw: string, removal = false) {
   return { actionText, sequence, actionAnswer };
 }
 
-function suggestCombinedCheck(checks: FactoryVisibleCheck[]) {
-  const last = checks.at(-1);
-  if (!last || checks.length < 2) return "";
-  const steps = checks.flatMap<WebCheckStep>(
-    (check) =>
-      check.sequence?.steps ??
-      (check.action ? [{ kind: "button", name: check.action.button }] : []),
-  );
-  const text = [checks[0]!.text, last.text].join(" · ").slice(0, 256);
-  const sequence = {
-    steps,
-    gone: last.sequence?.gone ?? false,
-    reload: last.sequence?.reload ?? last.action?.reload ?? false,
-  };
-  if (steps.length && steps.length <= webStepLimit) {
-    const answer = encodeVisibleAnswer({
-      text: checks.filter((c) => c.action || c.sequence).length > 1 ? last.text : text,
-      sequence,
-    });
-    if (decodeVisibleAnswer(answer)) return answer;
-  }
-  return text;
-}
-
 function TicketCheck({
   id,
   value,
@@ -435,7 +412,9 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
   const [confirmed, setConfirmed] = useState<string>();
   const answers = [filledEntries[0]?.answerText ?? "", ...extra.map((t) => t.text)];
   const checks = multiple ? answers.map(decodeVisibleAnswer).filter((c) => c !== null) : [];
-  const whole = customCheck ?? suggestCombinedCheck(checks);
+  const { required, suggestion } = featureCheckPlan(checks);
+  const whole = customCheck ?? suggestion;
+  const needsConfirmation = required || whole.length > 0;
   const combined = decodeVisibleAnswer(whole);
   const duplicate =
     combined &&
@@ -446,7 +425,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
     );
   const confirmation = multiple ? JSON.stringify([answers[0], extra, whole]) : undefined;
   const blocked =
-    (multiple && (!combined || duplicate || confirmed !== confirmation)) ||
+    (multiple && needsConfirmation && (!combined || duplicate || confirmed !== confirmation)) ||
     invalid ||
     incompleteSteps ||
     shape === null ||
@@ -491,7 +470,7 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
             dependsOn: t.dependsOn,
           })),
         ],
-        whole,
+        whole || undefined,
       );
     } else void onSubmitAnswers(filledEntries);
   };
@@ -851,7 +830,12 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
               {multiple && (
                 <fieldset className="space-y-2 rounded-md border p-2" disabled={busy}>
                   <legend>{gt`Whole feature`}</legend>
-                  <p>{gt`Edit the suggestion to check how the tickets work together. This runs only on the combined build.`}</p>
+                  <p>
+                    {required
+                      ? gt`Check how the steps work together on the combined build.`
+                      : gt`An extra check is optional because the combined build runs every ticket’s check again.`}
+                  </p>
+                  <p className="text-muted-foreground">{gt`Use only text and buttons the tickets above add or the app already has.`}</p>
                   <TicketCheck
                     id="whole-feature"
                     value={whole}
@@ -862,17 +846,19 @@ export function PmQuestionsCard(props: PmQuestionsCardProps) {
                   {duplicate && (
                     <p role="alert">{gt`Choose a different check from the individual tickets.`}</p>
                   )}
-                  <label className="flex items-center gap-1">
-                    <input
-                      type="checkbox"
-                      disabled={!combined || !!duplicate || checks.length !== answers.length}
-                      checked={confirmed === confirmation}
-                      onChange={(event) =>
-                        setConfirmed(event.currentTarget.checked ? confirmation : undefined)
-                      }
-                    />
-                    {gt`Use this check for the whole feature`}
-                  </label>
+                  {needsConfirmation && (
+                    <label className="flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        disabled={!combined || !!duplicate || checks.length !== answers.length}
+                        checked={confirmed === confirmation}
+                        onChange={(event) =>
+                          setConfirmed(event.currentTarget.checked ? confirmation : undefined)
+                        }
+                      />
+                      {gt`Use this check for the whole feature`}
+                    </label>
+                  )}
                 </fieldset>
               )}
             </div>

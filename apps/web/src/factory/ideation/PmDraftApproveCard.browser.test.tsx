@@ -70,3 +70,24 @@ it("names the open questions as the reason approval is on hold", async () => {
     .toBeVisible();
   expect(screen.container.textContent).not.toContain("outstanding review");
 });
+
+it("requires a revised combined check when only part of a feature remains", async () => {
+  const approve = vi.fn();
+  await using screen = await render(
+    <PmDraftApproveCard
+      versionNumber={1}
+      drafts={["A", "B", "C"].map((id) => ({ id, title: id }))}
+      wholeFeatureCheck="Show the address"
+      isOwner
+      onApproveDrafts={approve}
+    />,
+  );
+  await screen.getByTestId("draft-checkbox-C").click();
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Request changes so the whole-feature check fits the remaining tickets.");
+  await expect.element(screen.getByTestId("approve-drafts-btn")).toBeDisabled();
+  await screen.getByTestId("draft-checkbox-B").click();
+  await screen.getByTestId("approve-drafts-btn").click();
+  expect(approve).toHaveBeenCalledWith(["A"], 1);
+});

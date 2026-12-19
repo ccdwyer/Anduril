@@ -162,7 +162,7 @@ export function FeatureTickets({
               )}
             </div>
             {t.checks?.map((check) => (
-              <p key={check.expectation} className="text-muted-foreground">
+              <p key={check.criterionId} className="text-muted-foreground">
                 {check.expectation} ·{" "}
                 {t.state === "proof"
                   ? gt`Not checked`

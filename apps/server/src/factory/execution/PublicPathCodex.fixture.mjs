@@ -217,6 +217,13 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
           NodeFS.writeFileSync(file, JSON.stringify(pkg));
         }
         if (input.ticketId) {
+          const ticketBanner =
+            action?.[1] === "Show address"
+              ? "<button onclick=\"this.nextElementSibling.textContent='Shipping address'\">Show address</button><p></p>"
+              : action?.[1] === "Continue" && !action[0].includes("reload") && !input.content?.note
+                ? banner +
+                  '<script>document.getElementById("act").addEventListener("click",()=>document.querySelector("button[onclick]")?.removeAttribute("onclick"))</script>'
+                : banner;
           if (input.ticketId === "B" && !original.includes("Secure checkout"))
             throw Error("Missing prerequisite");
           NodeFS.writeFileSync(
@@ -227,7 +234,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
                 ? "<p>" + title + "</p>"
                 : input.content?.note === "Keep the result after reload."
                   ? banner + "<!--persist-->"
-                  : banner,
+                  : ticketBanner,
             ),
           );
         } else NodeFS.writeFileSync(page, original.replace(/(?:<h1>[a-zA-Z ]+<\/h1>)?$/, banner));

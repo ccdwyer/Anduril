@@ -575,6 +575,27 @@ export function decodeVisibleAnswer(answer: string): FactoryVisibleCheck | null 
   return { text, action: { button, reload: reload === "reload" } };
 }
 
+export function featureCheckPlan(checks: readonly FactoryVisibleCheck[]) {
+  const actions = checks.filter((check) => check.action || check.sequence);
+  const last = actions.at(-1);
+  if (!last || actions.length < 2) return { required: false, suggestion: "" };
+  const steps = actions.flatMap<WebCheckStep>(
+    (check) => check.sequence?.steps ?? [{ kind: "button", name: check.action!.button }],
+  );
+  const answer =
+    steps.length <= webStepLimit
+      ? encodeVisibleAnswer({
+          text: last.text,
+          sequence: {
+            steps,
+            gone: last.sequence?.gone ?? false,
+            reload: last.sequence?.reload ?? last.action?.reload ?? false,
+          },
+        })
+      : "";
+  return { required: true, suggestion: decodeVisibleAnswer(answer) ? answer : "" };
+}
+
 export const projectCriterionQuestion = "What result should a person look for in this build?";
 export const projectCriterionStep = "Review the candidate change.";
 export function projectCriterion(text: string) {

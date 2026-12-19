@@ -8,6 +8,7 @@ import {
   matchesWebSteps,
   encodeVisibleAnswer,
   FactoryFeatureTickets,
+  featureCheckPlan,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
@@ -1469,6 +1470,16 @@ const make = Effect.gen(function* () {
     }
 
     if ("tickets" in body) {
+      if (
+        isTicketPlan(body) &&
+        body.wholeFeatureCheck !== undefined &&
+        selected.size > 1 &&
+        selected.size !== body.tickets.length
+      )
+        return yield* new IdeationError({
+          reason: "invalid_input",
+          message: "Request changes so the whole-feature check fits the remaining tickets.",
+        });
       const message = missingTicketCheck(
         input.selectedDraftIds.map((id) => ({ id, title: titles.get(id)! })),
         isTicketPlan(body)
@@ -2448,11 +2459,12 @@ const make = Effect.gen(function* () {
           message:
             "A person can review project commands only at final approval. Build this as one request.",
         });
+      const decoded = tickets.map((t) => decodeVisibleAnswer(t.text));
       const message = missingTicketCheck(
         tickets,
         tickets
-          .filter((t) => {
-            const check = decodeVisibleAnswer(t.text);
+          .filter((_, i) => {
+            const check = decoded[i];
             return check && (change?.platform === "web" || !(check.action || check.sequence));
           })
           .map((t) => t.id),
@@ -2469,19 +2481,21 @@ const make = Effect.gen(function* () {
           reason: "invalid_input",
           message: "Give each ticket a title, visible text and valid prerequisites.",
         });
+      const checks = decoded.filter((check) => check !== null);
       const whole = decodeVisibleAnswer(input.wholeFeatureCheck ?? "");
       if (
-        !whole ||
-        (change.platform !== "web" && (whole.action || whole.sequence)) ||
-        tickets.some(
-          (t) =>
-            visibleCriterion(decodeVisibleAnswer(t.text)!).expectedObservations[0] ===
-            visibleCriterion(whole).expectedObservations[0],
-        )
+        !whole
+          ? input.wholeFeatureCheck !== undefined || featureCheckPlan(checks).required
+          : (change.platform !== "web" && (whole.action || whole.sequence)) ||
+            checks.some(
+              (check) =>
+                visibleCriterion(check).expectedObservations[0] ===
+                visibleCriterion(whole).expectedObservations[0],
+            )
       )
         return yield* wholeFeatureError();
       const content = {
-        wholeFeatureCheck: encodeVisibleAnswer(whole),
+        ...(whole ? { wholeFeatureCheck: encodeVisibleAnswer(whole) } : {}),
         tickets,
         drafts: tickets.map((t) => ({ ...t, summary: describeCheck(change.platform, t.text) })),
       };

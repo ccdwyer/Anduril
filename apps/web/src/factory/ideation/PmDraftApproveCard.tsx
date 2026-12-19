@@ -41,6 +41,7 @@ function DraftSelection(props: PmDraftApproveCardProps) {
     .filter((d) => selectedIds.includes(d.id))
     .map((d) => d.summary)
     .filter(Boolean);
+  const staleCheck = !!props.wholeFeatureCheck && selectedIds.length > 1 && skippedIds.length > 0;
   const missingSelection = drafts.length > 0 && selectedIds.length === 0;
   const toggleDraft = (id: string) => {
     setSkippedIds((prev) =>
@@ -115,6 +116,12 @@ function DraftSelection(props: PmDraftApproveCardProps) {
       {new Set(summaries).size < summaries.length && (
         <p role="alert">{gt`Two tickets use the same check. Give each one a result you can verify separately.`}</p>
       )}
+      {staleCheck && (
+        <p
+          role="alert"
+          className="text-destructive"
+        >{gt`Request changes so the whole-feature check fits the remaining tickets.`}</p>
+      )}
       {missingSelection && (
         <p data-testid="draft-selection-error" role="alert" className="text-destructive">
           {gt`Choose one or more tickets.`}
@@ -126,7 +133,7 @@ function DraftSelection(props: PmDraftApproveCardProps) {
           size="compact"
           type="button"
           data-testid="approve-drafts-btn"
-          disabled={busy || hold || !isOwner || missingSelection}
+          disabled={busy || hold || !isOwner || missingSelection || staleCheck}
           onClick={() => void onApproveDrafts(selectedIds, versionNumber)}
         >
           {drafts.length === 0

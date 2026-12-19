@@ -474,17 +474,10 @@ esac
     NodePath.join(repoPath, "build.mjs"),
     scenario === "feature-child"
       ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<!--persist-->")?html:html.replace("localStorage.getItem","localStorage.removeItem"));'
-      : scenario === "feature-verification"
-        ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<p>Secure checkout</p>")?html+"<p>Checkout ready</p>":html);'
-        : scenario === "broken-build"
-          ? 'import fs from "node:fs";fs.mkdirSync("dist");fs.writeFileSync("dist/index.html","<!doctype html><h1>Old checkout</h1>");'
-          : 'import fs from "node:fs";fs.mkdirSync("dist");fs.copyFileSync("index.html","dist/index.html");',
+      : scenario === "broken-build"
+        ? 'import fs from "node:fs";fs.mkdirSync("dist");fs.writeFileSync("dist/index.html","<!doctype html><h1>Old checkout</h1>");'
+        : 'import fs from "node:fs";fs.mkdirSync("dist");fs.copyFileSync("index.html","dist/index.html");',
   );
-  if (scenario.startsWith("feature") && scenario !== "feature-verification")
-    NodeFS.appendFileSync(
-      NodePath.join(repoPath, "build.mjs"),
-      'const page=fs.readFileSync("index.html","utf8");if (!page.includes("<!--A-->") && !page.includes("<!--C-->")) fs.appendFileSync("dist/index.html","<p>Checkout ready</p>");',
-    );
   if (scenario === "remote-check")
     NodeFS.writeFileSync(NodePath.join(repoPath, "check.sh"), checkScript, { mode: 0o755 });
   if (android) {
@@ -1665,15 +1658,31 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
       stage: "discuss" as const,
       ...(scenario.startsWith("feature")
         ? {
-            wholeFeatureCheck: "Checkout ready",
+            ...(scenario === "feature-verification"
+              ? {
+                  wholeFeatureCheck: encodeVisibleAnswer({
+                    text: "Shipping address",
+                    sequence: {
+                      steps: [
+                        { kind: "button", name: "Continue" },
+                        { kind: "button", name: "Show address" },
+                      ],
+                      gone: false,
+                      reload: false,
+                    },
+                  }),
+                }
+              : {}),
             tickets: [
               {
                 id: "A",
                 title: "Checkout title",
                 text:
-                  scenario === "feature-child"
-                    ? "Secure checkout\nContinue\nreload"
-                    : "Secure checkout",
+                  scenario === "feature-verification"
+                    ? "Secure checkout\nContinue"
+                    : scenario === "feature-child"
+                      ? "Secure checkout\nContinue\nreload"
+                      : "Secure checkout",
                 dependsOn: [],
                 ...(scenario === "feature-unknown"
                   ? {}
@@ -1692,7 +1701,12 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
                 ...(scenario === "feature-unknown"
                   ? {}
                   : { paths: scenario === "feature-lost" ? [] : ["address"] }),
-                text: scenario === "feature-clash" ? "Secure checkout" : "Shipping address",
+                text:
+                  scenario === "feature-verification"
+                    ? "Shipping address\nShow address"
+                    : scenario === "feature-clash"
+                      ? "Secure checkout"
+                      : "Shipping address",
                 dependsOn: [],
               },
             ].filter(
@@ -6186,6 +6200,18 @@ it.live.each(["feature", "feature-clash"] as const)(
           candidateId: manifest.candidateId,
         });
         assert.strictEqual(verified.verification?.status, "verified");
+        const combined = yield* client["factory.evidence.getRunReport"]({
+          requestId,
+          runId: FactoryRunId.make(manifest.runId),
+        });
+        assert.deepStrictEqual(
+          combined.verdicts
+            .filter((v) => v.executed && v.verdict === "pass" && v.buildId === manifest.buildId)
+            .map((v) => v.criterionId.split(":").at(-1))
+            .toSorted(),
+          ["A", "B", "C"],
+        );
+        assert.lengthOf(combined.verdicts, 3);
         assert.match(manifest.branchName, /^factory\/feature-/);
         const tree = server.indexAt(manifest.headSha).toString();
         for (const text of ["Secure checkout", "Order total", "Shipping address"])
@@ -6305,6 +6331,15 @@ it.live(
           .map((v) => v.criterionId.split(":").at(-1)),
         ["whole-feature"],
       );
+      assert.deepStrictEqual(
+        report.verdicts
+          .filter(
+            (v) => v.verdict === "pass" && v.executed && v.buildId === before.manifest.buildId,
+          )
+          .map((v) => v.criterionId.split(":").at(-1))
+          .toSorted(),
+        ["A", "B", "C"],
+      );
       assert.lengthOf(report.verdicts, 4);
       const { decisions: pending } = yield* admin["factory.decisions.listForRequest"]({
         requestId,
@@ -6346,7 +6381,7 @@ it.live(
           id: feature.id,
           generation: feature.generation,
           ticketId: "A",
-          note: "Use a paragraph for the title.",
+          note: "Keep the address available after continuing.",
         },
       });
       yield* waitForCommit(server.home, "intake", workItemId);

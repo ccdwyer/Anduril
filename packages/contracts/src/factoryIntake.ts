@@ -196,6 +196,7 @@ export const FactoryFeatureProgress = Schema.Struct({
       checks: Schema.optionalKey(
         Schema.Array(
           Schema.Struct({
+            criterionId: Schema.String,
             expectation: Schema.String,
             result: Schema.optionalKey(Schema.Literals(["pass", "fail", "blocked"])),
             artifactId: Schema.optionalKey(Schema.String),

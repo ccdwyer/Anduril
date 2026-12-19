@@ -84,6 +84,7 @@ it("shows recovery guidance for the selected unavailable, stale, waiting or budg
                   title: "Billing",
                   checks: [
                     {
+                      criterionId: "payment",
                       expectation: 'Displays "Payment"',
                       result: "pass",
                       artifactId: "proof:billing",
