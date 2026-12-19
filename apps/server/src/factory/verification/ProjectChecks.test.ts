@@ -180,8 +180,91 @@ it.effect("checks only the committed copy and flags edits to scripts, hooks, loc
       );
       assert.equal(dependency.status, "passed", encode(dependency));
       assert.lengthOf(dependency.changed, 20);
-      assert.equal(dependency.changedCount, 28);
-      assert.includeMembers(dependency.changed, ["package.json", "package-lock.json", ".npmrc"]);
+      assert.equal(dependency.changedCount, 29);
+      assert.includeMembers(dependency.changed, [
+        "package.json",
+        "package-lock.json",
+        ".npmrc",
+        "w/package.json",
+      ]);
+
+      git("restore", "--source=" + head, "--", ".");
+      const delegate = "npm run test -w w";
+      const workspace = { name: "w", version: "1.0.0" };
+      const rootPackage = { workspaces: ["w"], scripts: { test: delegate } };
+      const lock = {
+        "": { workspaces: ["w"] },
+        w: { version: workspace.version },
+        "node_modules/w": { resolved: "w", link: true },
+      };
+      NodeFS.mkdirSync(NodePath.join(repo, "w"));
+      write("package.json", encode(rootPackage));
+      write("package-lock.json", encode({ lockfileVersion: 3, packages: lock }));
+      write(
+        "w/package.json",
+        encode({ ...workspace, scripts: { test: "echo base-workspace && exit 1" } }),
+      );
+      const workspaceBase = commit();
+      const delegatedCheck = (revision: string) =>
+        runProjectCheck(
+          scratch,
+          repo,
+          revision,
+          { script: "test", head: commit() },
+          { requiredCommand: delegate },
+        );
+      write("w/package.json", encode({ ...workspace, scripts: { test: "exit 0" } }));
+      const substitution = yield* delegatedCheck(workspaceBase);
+      assert.equal(substitution.status, "failed", encode(substitution));
+      assert.include(substitution.log, "base-workspace");
+      assert.deepEqual(substitution.changed, ["w/package.json"]);
+
+      const scripts = { test: "node verify.cjs", postinstall: "exit 1" };
+      write("w/package.json", encode({ ...workspace, scripts }));
+      write(
+        "w/verify.cjs",
+        `const assert=require("node:assert");
+        assert.equal(require("node:fs").readFileSync(".npmrc","utf8").trim(),"audit=false");
+        assert.equal(require("./package.json").dependencies.localdep,"file:../localdep");
+        assert.equal(require("localdep/package.json").version,"2.0.0");`,
+      );
+      write("w/.npmrc", "audit=false");
+      NodeFS.mkdirSync(NodePath.join(repo, "removed"));
+      write("removed/package.json", "{}");
+      const dependencyBase = commit();
+      git("rm", "-q", "removed/package.json");
+      NodeFS.mkdirSync(NodePath.join(repo, "localdep"));
+      write(
+        "localdep/package.json",
+        encode({ name: "localdep", version: "2.0.0", scripts: { postinstall: "exit 1" } }),
+      );
+      const dependencies = { localdep: "file:../localdep" };
+      write("w/package.json", encode({ ...workspace, scripts: { test: "exit 1" }, dependencies }));
+      write("package.json", encode({ scripts: { test: delegate, postinstall: "exit 1" } }));
+      write(".npmrc", "workspace=missing");
+      write("w/.npmrc", "audit=true");
+      write(
+        "package-lock.json",
+        encode({
+          lockfileVersion: 3,
+          packages: {
+            ...lock,
+            w: { ...lock.w, dependencies },
+            localdep: { version: "2.0.0", hasInstallScript: true },
+            "node_modules/localdep": { resolved: "localdep", link: true },
+          },
+        }),
+      );
+      const nested = yield* delegatedCheck(dependencyBase);
+      assert.equal(nested.status, "passed", encode(nested));
+      assert.includeMembers(nested.changed, [
+        "package.json",
+        "w/package.json",
+        "removed/package.json",
+        "w/.npmrc",
+        "localdep/package.json",
+        ".npmrc",
+      ]);
       git("restore", "--source=" + head, "--", ".");
       const frozen = (candidate: string, timeoutMs?: number) =>
         runProjectCheck(
