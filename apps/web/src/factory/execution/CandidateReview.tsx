@@ -183,7 +183,8 @@ export function CandidateReview({
       : null,
   );
   const candidate = candidates.data?.manifest;
-  const [busy, setBusy] = useState(false);
+  const [activity, setActivity] = useState<"busy" | "checking" | null>(null);
+  const busy = activity !== null;
   const [confirmation, setConfirmation] = useState<{
     key: string;
     action: "open" | "merge";
@@ -614,7 +615,7 @@ export function CandidateReview({
         candidateId: candidate.candidateId,
         commandId: `rerun:${randomUUID()}`,
       };
-    setBusy(true);
+    setActivity("busy");
     setRerunError(null);
     const { commandId } = rerunCommand.current;
     const submit = async () => {
@@ -645,12 +646,12 @@ export function CandidateReview({
       .finally(() => {
         candidates.refresh();
         refreshReview();
-        setBusy(false);
+        setActivity(null);
       });
   };
   const publish = async () => {
     if (!ready || busy || !publishAllowed) return;
-    setBusy(true);
+    setActivity("busy");
     setConfirmation(null);
     const submit = async () => {
       const response = await publishFactoryPreview(registry, environmentId, {
@@ -674,12 +675,12 @@ export function CandidateReview({
       })
       .finally(() => {
         refreshReview();
-        setBusy(false);
+        setActivity(null);
       });
   };
   const addLocal = async () => {
     if (!ready || !localReady || busy || !approval || !run.baseBranch) return;
-    setBusy(true);
+    setActivity("busy");
     setDeliveryError(null);
     try {
       const result = await addFactoryLocal(registry, environmentId, {
@@ -706,7 +707,7 @@ export function CandidateReview({
       });
     }
     refresh();
-    setBusy(false);
+    setActivity(null);
   };
   const deliver = async (action: "check" | "confirm") => {
     const checking = action === "check";
@@ -721,7 +722,7 @@ export function CandidateReview({
     )
       return;
     setConfirmation(null);
-    setBusy(true);
+    setActivity(checking ? "checking" : "busy");
     setDeliveryError(null);
     const fail = (error: string, held = false) => {
       setResult({ ...lastPr, retry: true, error, held });
@@ -824,7 +825,7 @@ export function CandidateReview({
       })
       .finally(() => {
         refresh();
-        setBusy(false);
+        setActivity(null);
       });
   };
   const sensitive = new Set(candidate.sensitivePaths);
@@ -1127,7 +1128,7 @@ export function CandidateReview({
                     disabled={busy}
                     onClick={() => deliver("check")}
                   >
-                    {gt`Check pull request`}
+                    {activity === "checking" ? gt`Checking…` : gt`Check pull request`}
                   </Button>
                 ) : null}
                 {canDeliver ? (

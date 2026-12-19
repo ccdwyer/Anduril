@@ -840,27 +840,26 @@ describe("Candidate review from chat", () => {
       }
       state.canMerge = false;
       state.role = "developer";
-      state.check
-        .mockRejectedValueOnce(new Error("Resolve outstanding review conversations"))
-        .mockResolvedValueOnce(
-          AsyncResult.success({
-            correlation: {
-              projectId: "alpha",
-              requestId: "root",
-              correlationId: "corr",
-              repo: "org/demo",
-              baseBranch: "main",
-              intentRevision: 2,
-              prBranch: "factory/checkout",
-              prHeadSha: "abc",
-              prDecisionId: "gate:run:approve_pr:decision-7",
-              prNumber: 8,
-              prUrl: "https://github.com/org/demo/pull/8",
-              status: "pr_opened",
-              updatedAtMs: 2,
-            },
-          }),
-        );
+      const firstCheck = Promise.withResolvers<never>();
+      state.check.mockReturnValueOnce(firstCheck.promise).mockResolvedValueOnce(
+        AsyncResult.success({
+          correlation: {
+            projectId: "alpha",
+            requestId: "root",
+            correlationId: "corr",
+            repo: "org/demo",
+            baseBranch: "main",
+            intentRevision: 2,
+            prBranch: "factory/checkout",
+            prHeadSha: "abc",
+            prDecisionId: "gate:run:approve_pr:decision-7",
+            prNumber: 8,
+            prUrl: "https://github.com/org/demo/pull/8",
+            status: "pr_opened",
+            updatedAtMs: 2,
+          },
+        }),
+      );
       await using screen = await render(slot);
       await userEvent.click(screen.getByTestId("factory-review-build"));
       expect(screen.container.textContent).toContain("Check pull request");
@@ -868,6 +867,8 @@ describe("Candidate review from chat", () => {
         expect(screen.container.textContent).not.toContain("Open a pull request");
       const check = screen.getByRole("button", { name: "Check pull request" });
       await userEvent.click(check);
+      await expect.element(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
+      firstCheck.reject(new Error("Resolve outstanding review conversations"));
       await expect
         .element(screen.getByRole("alert"))
         .toHaveTextContent("Resolve outstanding review conversations");

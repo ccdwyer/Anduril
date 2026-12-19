@@ -56,6 +56,7 @@ export class GitHubPrTransportError extends Schema.TaggedError<GitHubPrTransport
     reason: Schema.Literals([
       "push_failed",
       "create_failed",
+      "already_open",
       "merge_failed",
       "merge_blocked",
       "pr_pending_review",
@@ -422,7 +423,10 @@ export class GitHubPrDeliveryService extends Context.Service<
       readonly disallowExceptions?: boolean;
     }) => Effect.Effect<EligibilityCheckResult, GitHubPrDeliveryError>;
     readonly checkPr: (
-      input: DeliverMergedPrInput & { readonly expectedPrNumber: number | null },
+      input: DeliverMergedPrInput & {
+        readonly expectedPrNumber: number | null;
+        readonly automatic?: boolean;
+      },
     ) => Effect.Effect<ExecutionCorrelationRecord, GitHubPrDeliveryError>;
     readonly openPr: (
       input: DeliverMergedPrInput,

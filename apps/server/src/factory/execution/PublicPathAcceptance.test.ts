@@ -678,7 +678,7 @@ fs.writeFileSync(out+"/app-release.apk",Buffer.concat([...locals,directory,u32(0
       NodeChildProcess.execFileSync("git", ["show", sha + ":index.html"], { cwd: repoPath, env }),
     changedSince: (sha: string) =>
       git("-C", bareOrigin, "diff", "--name-only", sha, "refs/heads/main"),
-    addReleaseNote: () => {
+    addReleaseNote: (branch = "main") => {
       const peer = NodePath.join(home, "release");
       git("clone", "--quiet", bareOrigin, peer);
       NodeFS.writeFileSync(NodePath.join(peer, "release.txt"), "Keep this independent release.\n");
@@ -694,15 +694,22 @@ fs.writeFileSync(out+"/app-release.apk",Buffer.concat([...locals,directory,u32(0
         "-m",
         "Record release",
       );
-      git("-C", peer, "push", "--quiet", "origin", "HEAD:main");
+      git("-C", peer, "push", "--quiet", "origin", "HEAD:" + branch);
       return git("-C", peer, "rev-parse", "HEAD");
     },
+    createCount: () => NodeFS.statSync(NodePath.join(bareOrigin, "creates")).size,
+    emptyRead: NodePath.join(bareOrigin, "empty-read"),
     setPrHold: (
       hold:
         | "ci"
         | "protected"
         | "moved"
         | "list"
+        | "create-timeout"
+        | "create-429"
+        | "duplicate"
+        | "empty"
+        | "advance"
         | "stale-list"
         | "stale-base"
         | "thread-change"
@@ -5238,6 +5245,80 @@ const approveAndOpenPr = Effect.fn("PublicPath.approveAndOpenPr")(function* (
   assert.strictEqual(ready.correlation.status, "pr_opened");
   return { manifest, checkInput };
 });
+
+it.live.each(["create-timeout", "create-429", "duplicate"] as const)(
+  "recovers the existing PR after %s without another create",
+  (hold, { task }) =>
+    Effect.gen(function* () {
+      const context = yield* setup("default", task.meta);
+      const { server, admin, requestId } = context;
+      const { input } = yield* approveRelease(context, "Secure checkout", requestId);
+      server.setPrHold(hold);
+      const opened = yield* Effect.result(admin["factory.execution.openPr"](input));
+      if (hold === "duplicate") {
+        assert.strictEqual(opened._tag, "Success");
+        if (opened._tag === "Success") assert.strictEqual(opened.success.correlation.prNumber, 1);
+      } else {
+        assert.strictEqual(opened._tag, "Failure");
+        assert.strictEqual(
+          (yield* admin["factory.execution.getCorrelation"]({ requestId })).correlation
+            .pendingDelivery,
+          "create",
+        );
+        server.setPrHold("empty");
+        const read = yield* Deferred.make<void>();
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            NodeFS.watch(NodePath.dirname(server.emptyRead), () => {
+              if (NodeFS.existsSync(server.emptyRead)) Deferred.doneUnsafe(read, Effect.void);
+            }),
+          ),
+          (watcher) => Effect.sync(() => watcher.close()),
+        );
+        const { client } = yield* connect(yield* server.restart(), owner);
+        yield* Deferred.await(read).pipe(Effect.timeout("15 seconds"));
+        server.setPrHold("none");
+        const checked = yield* Effect.result(
+          client["factory.execution.checkPr"]({ ...input, expectedPrNumber: null }),
+        );
+        const saved = (yield* client["factory.execution.getCorrelation"]({ requestId }))
+          .correlation;
+        assert.strictEqual(saved.prNumber, 1, JSON.stringify(checked));
+        assert.strictEqual(saved.status, hold === "create-timeout" ? "pr_closed" : "pr_opened");
+        if (hold === "create-timeout")
+          yield* Effect.flip(client["factory.execution.openPr"](input));
+      }
+      assert.strictEqual(server.createCount(), 1);
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live.each(["before checks", "at merge"] as const)(
+  "preserves an independent release pushed %s",
+  (when, { task }) =>
+    Effect.gen(function* () {
+      const context = yield* setup("default", task.meta);
+      const { server, admin, requestId } = context;
+      const { checkInput, manifest } = yield* approveAndOpenPr(
+        context,
+        "Secure checkout",
+        requestId,
+      );
+      const race = when === "at merge";
+      const release = server.addReleaseNote(race ? "release" : "main");
+      if (race) server.setPrHold("advance");
+      const result = yield* Effect.result(admin["factory.execution.deliverMergedPr"](checkInput));
+      assert.deepStrictEqual(server.remoteParents(), [release]);
+      assert.strictEqual(server.changedSince(release), manifest.changedPaths.join("\n"));
+      assert.strictEqual(server.changedSince(manifest.headSha), "release.txt");
+      if (race) {
+        assert.strictEqual(result._tag, "Failure");
+        yield* admin["factory.execution.checkPr"](checkInput);
+      } else assert.strictEqual(result._tag, "Success");
+      const saved = (yield* admin["factory.execution.getCorrelation"]({ requestId })).correlation;
+      assert.strictEqual(saved.mergeCommitSha, server.mergedHead());
+      assert.strictEqual(saved.status, "merged");
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
 
 it.live("merges the pull request of a verified Android build at its head", ({ task }) =>
   Effect.gen(function* () {

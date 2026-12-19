@@ -28,8 +28,11 @@ import {
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -148,6 +151,23 @@ interface MockEnvState {
   mergeActivity?: GitHubPrDeliveryService.MergeActivity | "error";
   activityReads?: number;
 }
+
+// SQL runs asynchronously. Advance the test clock only after the first lookup.
+const checkAfterEmptyList = Effect.fn("test.checkAfterEmptyList")(function* <A, E, R, E2 = never>(
+  state: MockEnvState,
+  check: Effect.Effect<A, E, R>,
+  duringWait?: Effect.Effect<unknown, E2>,
+) {
+  const first = yield* Deferred.make<void>();
+  state.atBoundary = () => Deferred.succeed(first, undefined).pipe(Effect.asVoid);
+  const fiber = yield* Effect.forkChild(check);
+  yield* Deferred.await(first);
+  delete state.atBoundary;
+  yield* TestClock.adjust("2 seconds");
+  if (duringWait) yield* duringWait;
+  yield* TestClock.adjust("1 second");
+  return yield* Fiber.join(fiber);
+});
 
 const makeTestLayer = (state: MockEnvState, filename = ":memory:") => {
   const sqlite = NodeSqliteClient.layer({ filename });
@@ -1753,9 +1773,10 @@ describe("GitHubPrDeliveryService", () => {
         // GitHub now shows what it did.
         delete state.staleRead;
         const writes = [state.pushCalls ?? 0, state.createCalls, state.mergeCalls];
-        const check = yield* Effect.exit(
+        const attempt = Effect.exit(
           delivery.checkPr({ ...request, expectedPrNumber: before.prNumber }),
         );
+        const check = yield* parked === "unopened" ? checkAfterEmptyList(state, attempt) : attempt;
         const after = Option.getOrThrow(yield* ledger.getCorrelationById("corr-pr-1"));
         assert.deepStrictEqual([state.pushCalls ?? 0, state.createCalls, state.mergeCalls], writes);
         if (parked === "merge") {
@@ -3071,6 +3092,13 @@ describe("GitHubPrDeliveryService", () => {
       "GraphQL: Something went wrong while executing your query. This may be the result of a timeout",
       "ambiguous_readback",
     ],
+    ["rate limit", "HTTP 429: Too Many Requests", "ambiguous_readback"],
+    ["secondary limit", "HTTP 403: secondary rate limit", "ambiguous_readback"],
+    [
+      "unknown mutation result",
+      "GraphQL: internal error (createPullRequest)",
+      "ambiguous_readback",
+    ],
     ["no connection", "error connecting to api.github.com", "ambiguous_readback"],
   ] as const)("tells a refused PR create from an unanswered one (%s)", ([, stderr, reason]) =>
     Effect.gen(function* () {
@@ -3564,9 +3592,23 @@ describe("GitHubPrDeliveryService", () => {
         "remote_unknown_parked",
       );
       assert.strictEqual((yield* read()).pendingDelivery, "create");
-      // Checking finds no PR, so the hold clears and the PR can be opened again.
-      const checked = yield* Effect.flip(service.checkPr({ ...request, expectedPrNumber: null }));
-      assert.include(checked.message, "GitHub has no pull request for this branch");
+      const check = () => Effect.flip(service.checkPr({ ...request, expectedPrNumber: null }));
+      yield* checkAfterEmptyList(
+        state,
+        check(),
+        Effect.sync(() => {
+          state.lookupUnavailable = true;
+        }),
+      );
+      assert.strictEqual((yield* read()).pendingDelivery, "create");
+      delete state.lookupUnavailable;
+      // Checking finds no PR twice, so the hold clears and the PR can be opened again.
+      const checked = yield* checkAfterEmptyList(
+        state,
+        check(),
+        read().pipe(Effect.map((row) => assert.strictEqual(row.pendingDelivery, "create"))),
+      );
+      assert.include(checked.message, "GitHub showed no pull request for this branch");
       assert.isNull((yield* read()).pendingDelivery);
       assert.strictEqual(state.createCalls, 0);
       const opened = yield* service.openPr(request);
@@ -5086,20 +5128,15 @@ describe("GitHubPrDeliveryService", () => {
           assert.strictEqual(state.mergeCalls, reply === "merge" ? 1 : 0);
           if (reply === "create") {
             const lookup = () => delivery.checkPr({ ...request, expectedPrNumber: null });
-            state.staleRead = [];
-            // A stale empty read during a check clears the hold; opening again then finds the PR.
-            const unseen = yield* Effect.flip(lookup());
-            assert.strictEqual(unseen.reason, "remote_unknown_parked");
-            assert.include(unseen.message, "GitHub has no pull request for this branch");
-            const reopen = () => delivery.openPr(request);
             const published = state.remotePrs[0]!;
             state.remotePrs[0] = { ...published, prUrl: "https://other.invalid/org/app/pull/101" };
-            assert.isTrue(yield* Effect.isFailure(reopen().pipe(changedHost)));
+            assert.isTrue(yield* Effect.isFailure(lookup().pipe(changedHost)));
             assert.isNull(
               Option.getOrThrow(yield* ledger.getCorrelationById(request.correlationId)).prNumber,
             );
             state.remotePrs[0] = published;
-            const recovered = yield* reopen();
+            state.staleRead = [];
+            const recovered = yield* checkAfterEmptyList(state, lookup());
             assert.strictEqual(recovered.prNumber, 101);
             assert.isNull(recovered.pendingDelivery);
             assert.strictEqual(state.createCalls, 1);
