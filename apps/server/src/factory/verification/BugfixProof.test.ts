@@ -137,6 +137,8 @@ it.effect("proves a fix whose new tests fail an assertion on the base and pass o
     assert.deepStrictEqual(result.evidence.supportFiles, ["test/fixtures/pairs.json"]);
     assert.strictEqual(result.evidence.base?.ran, true);
     assert.strictEqual(result.evidence.head?.ran, true);
+    assert.match(result.evidence.base?.isolation ?? "", /^(sandbox-exec|bwrap)$/);
+    assert.strictEqual(result.evidence.head?.isolation, result.evidence.base?.isolation);
     assert.match(result.evidence.base?.reportSha256 ?? "", /^[0-9a-f]{64}$/);
     assert.strictEqual(
       result.evidence.head?.cases.every((c) => c.status === "passed"),
@@ -146,6 +148,35 @@ it.effect("proves a fix whose new tests fail an assertion on the base and pass o
     assert.include(result.detail, `head ${repo.headSha.slice(0, 12)}`);
     assert.deepStrictEqual(bugfixProofOutcome({ kind: "proof", result }).status, "verified");
   }),
+);
+
+it.effect("keeps both test setup and the tests away from the source repository", () =>
+  withRepo("proven", (repo) =>
+    Effect.gen(function* () {
+      const check = `const fs=require("node:fs");if(fs.existsSync(${JSON.stringify(repo.repo + "/.git/HEAD")}))process.exit(7);`;
+      const result = yield* runBugfixProof({
+        repoPath: repo.repo,
+        baseSha: repo.baseSha,
+        headSha: repo.headSha,
+        tests: {
+          kind: "found",
+          tests: {
+            setupCommand: ["node", "-e", check + 'fs.writeFileSync("setup-ready","yes")'],
+            command: [
+              "node",
+              "-e",
+              check + 'fs.readFileSync("setup-ready");import("./run-tests.mjs")',
+              "runner",
+              "--report",
+              "{report}",
+              "{files}",
+            ],
+          },
+        },
+      }).pipe(Effect.scoped);
+      assert.strictEqual(result.verdict.outcome, "proven", result.detail);
+    }),
+  ),
 );
 
 it.effect("disproves a fix when a case that failed on the base still fails on the head", () =>

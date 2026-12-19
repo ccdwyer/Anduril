@@ -115,6 +115,7 @@ const state = vi.hoisted(() => ({
   memberRefreshers: new Set<() => void>(),
   checking: false,
   provider: "unassigned" as string,
+  isolationProblem: undefined as string | undefined,
   localWorker: "on_demand" as string,
   previewHost: "local" as string,
   proofStorage: "permissions" as string,
@@ -167,6 +168,7 @@ function setup(role = "owner") {
   state.mobileBindings = [];
   state.mobilePlugins = [];
   state.maintain = false;
+  state.isolationProblem = undefined;
   state.webOff = undefined;
   state.allowed = true;
   state.deniedRequest.mockClear();
@@ -352,6 +354,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                         webBindingUpdatedAtMs: state.webBuild === "missing" ? undefined : 7,
                         webBuildIssue: state.issue || undefined,
                         defaultProvider: state.provider,
+                        isolationProblem: state.isolationProblem,
                         localWorker: state.localWorker,
                         previewHost: state.previewHost,
                         proofStorage: state.proofStorage,
@@ -2017,6 +2020,7 @@ it.each([["busy", "Waiting for a build slot"]])(
 it("finishes required setup without pull requests and notices missing ownership in place", async () => {
   readyProject();
   await using screen = await render(setupBoard());
+  await expect.element(screen.getByText("Project setup")).toBeInTheDocument();
   const summary = screen.getByText("Project setup").element().closest("summary");
   expect(summary?.textContent).toContain("13/13");
   await userEvent.click(screen.getByText("Project setup"));
@@ -2030,6 +2034,12 @@ it("finishes required setup without pull requests and notices missing ownership 
   await act(state.change);
   expect(summary?.textContent).toContain("13/13");
   expect(next()).not.toBeNull();
+  state.isolationProblem = "Install bubblewrap to isolate builds.";
+  await act(state.change);
+  expect(summary?.textContent).toContain("12/13");
+  expect(screen.container.textContent).toContain(state.isolationProblem);
+  expect(next()).toBeNull();
+  state.isolationProblem = undefined;
   state.localWorker = "busy";
   await act(state.change);
   expect(next()).toBeNull();

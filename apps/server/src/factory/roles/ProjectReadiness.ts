@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { isolationAvailable, isolationProblem } from "../verification/CandidateIsolation.ts";
 import { ServerConfig } from "../../config.ts";
 import { isWithinRoot } from "../../workspace/KnownWorkspaces.ts";
 import { isFilesystemRoot } from "../../worktreesDirectory.ts";
@@ -356,6 +357,7 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
   return {
     actorId,
     projectId,
+    ...((yield* Effect.promise(isolationAvailable)) ? {} : { isolationProblem }),
     localWorker: yield* readLocalWorker(projectId, sql, workers),
     defaultProvider: typeof provider === "string" ? provider : ("configured" as const),
     ...(providerFamily && model

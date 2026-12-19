@@ -753,12 +753,14 @@ function ProjectSetup({
       label: gt`Machine to run builds`,
       why: gt`A computer with a free slot that runs the builds.`,
       // On one machine the coordinator enrolls itself with free headless slots at the first build.
-      ready: setup.localWorker === "available" || setup.localWorker === "on_demand",
+      ready:
+        !setup.isolationProblem &&
+        (setup.localWorker === "available" || setup.localWorker === "on_demand"),
       waiting: setup.localWorker === "busy" ? gt`Waiting for a build slot` : undefined,
       responsible: setup.localWorker === "busy" ? gt`Waiting` : administrator,
       detail: (
         <>
-          {workerStatus[setup.localWorker ?? "unavailable"]}
+          {setup.isolationProblem ?? workerStatus[setup.localWorker ?? "unavailable"]}
           {(owner || globalOperator || roles.includes("operator")) && (
             <Link
               {...factoryLocation(environmentId, setup.projectId, "connections")}
