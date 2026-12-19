@@ -27,7 +27,10 @@ const rpc = vi.hoisted(() => ({
   ready: undefined as string | undefined,
   role: "owner",
   override: {} as Partial<NonNullable<FactoryRolesListProjectMembersResult["readiness"]>>,
-  products: {} as Pick<FactoryRolesListProjectMembersResult, "projectProducts" | "mobileVerifiers">,
+  products: {} as Pick<
+    FactoryRolesListProjectMembersResult,
+    "projectProducts" | "mobileVerifiers" | "phoneChecks"
+  >,
   members: null as unknown,
   validate: vi.fn(),
   save: vi.fn(),
@@ -737,6 +740,7 @@ it("identifies who can unblock a starter before sending any mutations", async ()
     rpc.products = {
       projectProducts: { choice: "phone", updatedAtMs: 1, phones: ["ios"] },
       mobileVerifiers: { ios: null, android: "missing" },
+      phoneChecks: { ios: null },
     };
     await screen.rerender(panels());
     expect(prepare.query()).not.toBeNull();

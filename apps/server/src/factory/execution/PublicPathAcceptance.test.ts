@@ -133,7 +133,9 @@ type Scenario =
   | "ios-offline"
   | "ios-stale"
   | "ios-foreign"
+  | "android-disconnected"
   | "android-nodevice"
+  | "ios-unavailable"
   | "ios-nowda";
 const checkAction = "checkout.check";
 const checkScript = "#!/bin/sh\necho checkout ok\n";
@@ -284,14 +286,16 @@ const start = Effect.fn("PublicPath.start")(function* (enabled: boolean, scenari
           scenario === "android-crash"
             ? "crash"
             : scenario === "android-offline"
-              ? "offline"
-              : scenario === "android-overlay"
-                ? "overlay"
-                : scenario === "android-anr"
-                  ? "anr"
-                  : scenario === "android-headsup"
-                    ? "headsup"
-                    : "device",
+              ? "disconnect-after-check"
+              : scenario === "android-disconnected"
+                ? "offline"
+                : scenario === "android-overlay"
+                  ? "overlay"
+                  : scenario === "android-anr"
+                    ? "anr"
+                    : scenario === "android-headsup"
+                      ? "headsup"
+                      : "device",
         FIXTURE_DEVICE: NodePath.join(home, "device"),
         FIXTURE_ANDROID: androidFixtures,
       },
@@ -310,7 +314,7 @@ const start = Effect.fn("PublicPath.start")(function* (enabled: boolean, scenari
         FIXTURE_SIM:
           scenario === "ios-crash" ? "crash" : scenario === "ios-offline" ? "offline" : "device",
         FIXTURE_DEVICE: simulator,
-        FIXTURE_SIM_UDID: simulatorUdid,
+        FIXTURE_SIM_UDID: scenario === "ios-unavailable" ? "OTHER-SIM" : simulatorUdid,
         FIXTURE_CRASH_DIR: crashReports,
         FIXTURE_IOS: iosFixtures,
         FIXTURE_PNG: NodePath.join(home, "fixture.png"),
@@ -3366,39 +3370,69 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
-it.live("does not build an iOS request when WebDriverAgent is not running first", ({ task }) =>
-  Effect.gen(function* () {
-    const { server, verified, report, shown, xcrunCalls, refuseApproval } = yield* verifyMobile(
-      "ios-nowda",
-      task.meta,
-    );
-    assert.strictEqual(verified.verification?.status, "blocked", shown);
-    assert.isFalse(report.acceptance.accepted, shown);
-    assert.include(
-      shown,
-      `The build did not run: no one process listens on WebDriverAgent's port ${server.wdaPort}. Start WebDriverAgent before verification, so the screen cannot come from something the build started.`,
-    );
-    assert.isEmpty(xcrunCalls(), shown);
-    yield* refuseApproval();
-  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
-);
-
-it.live("does not check an Android request whose preset names no emulator", ({ task }) =>
-  Effect.gen(function* () {
-    const { verified, report, shown, adbCalls, refuseApproval } = yield* verifyMobile(
-      "android-nodevice",
-      task.meta,
-    );
-    assert.strictEqual(verified.verification?.status, "blocked", shown);
-    assert.isFalse(report.acceptance.accepted, shown);
-    assert.include(
-      shown,
-      "No device configured: the preset names no emulatorSerial, so no emulator was touched.",
-    );
-    // No emulator was picked for it: adb never ran, so nothing was uninstalled, cleared or launched.
-    assert.isEmpty(adbCalls(), shown);
-    yield* refuseApproval();
-  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+it.live.each(["ios-nowda", "ios-unavailable", "android-nodevice", "android-disconnected"] as const)(
+  "holds %s before a provider turn, build or approval and shows the same problem in setup",
+  (scenario, { task }) =>
+    Effect.gen(function* () {
+      const { server, admin, submit, requestId } = yield* setup(scenario, task.meta);
+      const ios = scenario.startsWith("ios");
+      const platform = ios ? "ios" : "android";
+      yield* admin["factory.plugins.bindProject"]({
+        projectId,
+        pluginName: FACTORY_PRODUCTS_PLUGIN,
+        expectedUpdatedAtMs: null,
+        config: { choice: "phone" },
+      });
+      const { phoneChecks } = yield* admin["factory.roles.listProjectMembers"]({
+        projectId,
+        readinessFor: SteeringAuthorId.make(owner),
+      });
+      const problem = phoneChecks?.[platform];
+      assert.isString(problem);
+      assert.include(
+        problem,
+        ios
+          ? scenario === "ios-nowda"
+            ? "Start WebDriverAgent"
+            : "choose an available simulator"
+          : scenario === "android-nodevice"
+            ? "Choose an Android emulator"
+            : "start the selected Android emulator",
+      );
+      yield* submit("Secure checkout", undefined, requestId, platform);
+      yield* Deferred.await(server.admissionFailed);
+      assert.isEmpty(server.providerReceipts());
+      assert.strictEqual(server.mergedHead(), server.baseSha);
+      const db = new NodeSqlite.DatabaseSync(
+        NodePath.join(server.home, "userdata", "statev2.sqlite"),
+        { readOnly: true },
+      );
+      try {
+        assert.isOk(
+          db
+            .prepare("SELECT 1 FROM factory_workflow_starter_runs WHERE error_message LIKE ?")
+            .get("%" + problem),
+        );
+        assert.isUndefined(db.prepare("SELECT 1 FROM factory_dispatch_outbox").get());
+      } finally {
+        db.close();
+      }
+      const log = NodePath.join(server.home, ios ? "simulator/xcrun.log" : "device/adb.log");
+      const calls = NodeFS.existsSync(log)
+        ? NodeFS.readFileSync(log, "utf8").trim().split("\n")
+        : [];
+      if (scenario === "android-disconnected") {
+        assert.isAtLeast(calls.length, 2);
+        for (const call of calls)
+          assert.deepStrictEqual(JSON.parse(call), ["-s", "emulator-5554", "get-state"]);
+      } else if (scenario === "ios-unavailable") {
+        assert.isAtLeast(calls.length, 2);
+        for (const call of calls)
+          assert.deepStrictEqual(JSON.parse(call), ["simctl", "list", "devices", "-j"]);
+      } else assert.isEmpty(calls);
+      const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+      assert.isEmpty(decisions.filter((decision) => decision.state === "open"));
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
 it.live("does not accept an APK committed at the build path for an Android request", ({ task }) =>

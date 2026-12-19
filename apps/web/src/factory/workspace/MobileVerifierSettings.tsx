@@ -84,6 +84,10 @@ export function MobileVerifierSettings({
     !buildCommand && typeof saved.buildRecipe === "object" && saved.buildRecipe !== null;
   const appId = value(idKey, text(saved[idKey]));
   const device = value(deviceKey, text(saved[deviceKey]));
+  const savedPort = typeof saved.wdaPort === "number" ? String(saved.wdaPort) : "";
+  const port = value("wdaPort", savedPort);
+  const portOk =
+    !ios || !port || (/^\d+$/.test(port) && Number(port) >= 1024 && Number(port) <= 65535);
   const schemes = value("appLinkSchemes", savedSchemes)
     .split(",")
     .map((s) => s.trim())
@@ -113,7 +117,7 @@ export function MobileVerifierSettings({
   const pathOk = pathInside && (!ios || !buildPath || /\.app\/?$/.test(buildPath));
   // The production simulator driver refuses to pick a simulator itself.
   const ready =
-    (!!buildCommand || recipe) && !!appId && !!device && launchOk && pathOk && foldersOk;
+    (!!buildCommand || recipe) && !!appId && !!device && portOk && launchOk && pathOk && foldersOk;
   const busy = status === "saving";
   const field = (key: string, label: string, fallback: string) => (
     <label className="flex flex-col">
@@ -148,6 +152,10 @@ export function MobileVerifierSettings({
       }
       if (device) config[deviceKey] = device;
       else delete config[deviceKey];
+      if (ios && edits.wdaPort !== undefined) {
+        if (port) config.wdaPort = Number(port);
+        else delete config.wdaPort;
+      }
       if (launchUrl) config.launchUrl = launchUrl;
       else delete config.launchUrl;
       if (buildPath) config[pathKey] = buildPath;
@@ -218,6 +226,8 @@ export function MobileVerifierSettings({
           {field("buildCommand", gt`${{ platform: name }} build command`, text(saved.buildCommand))}
           {field(idKey, ios ? gt`Bundle ID` : gt`Package name`, text(saved[idKey]))}
           {field(deviceKey, ios ? gt`Simulator UDID` : gt`Emulator serial`, text(saved[deviceKey]))}
+          {ios && field("wdaPort", gt`WebDriverAgent port (optional)`, savedPort)}
+          {!portOk && <span>{gt`Use a port from 1024 to 65535.`}</span>}
           {field("appLinkSchemes", gt`App link schemes`, savedSchemes)}
           {field("launchUrl", gt`Launch URL (optional)`, text(saved.launchUrl))}
           {!launchOk && <span>{gt`The launch URL must use one of the app link schemes.`}</span>}

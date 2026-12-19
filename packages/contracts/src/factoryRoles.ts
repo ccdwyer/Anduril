@@ -114,6 +114,12 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
       phones: Schema.Array(Schema.Literals(["ios", "android"])),
     }),
   ),
+  phoneChecks: Schema.optionalKey(
+    Schema.Struct({
+      ios: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      android: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    }),
+  ),
   mobileVerifiers: Schema.optionalKey(
     Schema.Struct({
       ios: Schema.NullOr(FactoryVerifierHold),

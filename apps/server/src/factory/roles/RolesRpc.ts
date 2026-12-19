@@ -28,9 +28,10 @@ import { makeBoardBrowserCheck } from "../../project/WebCheckBrowser.ts";
 import { ServerConfig } from "../../config.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import {
-  readMobileVerifier,
+  readMobileSetup,
   readMobileVerifierBindings,
 } from "../intake/manual/MobileVerifierReadiness.ts";
+import { PhoneCheck } from "../intake/manual/PhoneCheck.ts";
 import { readProjectProducts } from "./ProjectProducts.ts";
 import { makeProofStorageCheck, readProjectSetup } from "./ProjectReadiness.ts";
 import type { C1ClaimSession, C1RpcSession } from "../fleet/FleetGateways.ts";
@@ -202,13 +203,17 @@ const make = Effect.gen(function* () {
             ),
           )
         : undefined;
-    const mobileVerifiers =
+    const mobile =
       input.readinessFor !== undefined || input.submissionFor !== undefined
         ? {
-            ios: yield* readMobileVerifier(input.projectId, "ios", sql),
-            android: yield* readMobileVerifier(input.projectId, "android", sql),
+            ios: yield* readMobileSetup(input.projectId, "ios", sql),
+            android: yield* readMobileSetup(input.projectId, "android", sql),
           }
         : undefined;
+    const mobileVerifiers = mobile && {
+      ios: typeof mobile.ios === "string" ? mobile.ios : null,
+      android: typeof mobile.android === "string" ? mobile.android : null,
+    };
     const queueAccess = (principal: typeof initial) => {
       if (!session.scopes.includes(AuthOrchestrationOperateScope))
         return Effect.succeed("read_only" as const);
@@ -262,6 +267,19 @@ const make = Effect.gen(function* () {
         projectProducts?.choice !== "phone" && readiness.webVerifier
           ? yield* checkBoardBrowser
           : undefined;
+      const checkPhone = yield* PhoneCheck;
+      const phoneChecks =
+        mobile && projectProducts && projectProducts.choice !== "web"
+          ? yield* Effect.all(
+              {
+                ...(typeof mobile.ios === "string" ? {} : { ios: checkPhone(mobile.ios) }),
+                ...(typeof mobile.android === "string"
+                  ? {}
+                  : { android: checkPhone(mobile.android) }),
+              },
+              { concurrency: 2 },
+            )
+          : undefined;
       const proofStorage = yield* checkProofStorage;
       // Workflow and storage checks can outlive the signed-in member's project role.
       const principal = yield* checkMember;
@@ -279,6 +297,7 @@ const make = Effect.gen(function* () {
         members,
         ...(projectProducts ? { projectProducts } : {}),
         ...(mobileVerifiers ? { mobileVerifiers } : {}),
+        ...(phoneChecks ? { phoneChecks } : {}),
         requestAccess: { steer: yield* permission(principal, "steer"), approve },
         ...(submitterId !== undefined ? { submitterId } : {}),
         ...(principal.globalOperator &&

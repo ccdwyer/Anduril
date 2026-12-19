@@ -1328,16 +1328,23 @@ const decodeShotJsonBody = Schema.decodeSync(Schema.fromJsonString(Schema.Unknow
  */
 // `simctl list devices -j` answers `{ devices: { <runtime>: [{ udid, name, state }] } }`; null
 // when it is not that. "booted" stands for whichever device is booted.
-const listedDevice = (json: string, udid: string) => {
+export const listedDevice = (json: string, udid: string) => {
   try {
     const { devices } = JSON.parse(json) as {
-      devices?: Record<string, ReadonlyArray<{ udid?: unknown; name?: unknown; state?: unknown }>>;
+      devices?: Record<
+        string,
+        ReadonlyArray<{ udid?: unknown; name?: unknown; state?: unknown; isAvailable?: unknown }>
+      >;
     };
     if (devices === null || typeof devices !== "object") return null;
     const device = Object.values(devices)
       .flat()
       .find((entry) => (udid === "booted" ? entry.state === "Booted" : entry.udid === udid));
-    return { name: typeof device?.name === "string" ? device.name : undefined, found: !!device };
+    return {
+      name: typeof device?.name === "string" ? device.name : undefined,
+      found: !!device,
+      available: device?.isAvailable !== false,
+    };
   } catch {
     return null;
   }

@@ -13,5 +13,6 @@ export function projectChecks(roster: FactoryRolesListProjectMembersResult) {
   const phones = saved?.phones ?? [];
   const phoneConfigured =
     phones.length > 0 && phones.every((p) => roster.mobileVerifiers?.[p] === null);
-  return { choice, web, phone, phoneConfigured, phones };
+  const phoneReady = phoneConfigured && phones.every((p) => roster.phoneChecks?.[p] === null);
+  return { choice, web, phone, phoneConfigured, phoneReady, phones };
 }

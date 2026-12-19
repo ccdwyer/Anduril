@@ -24,7 +24,8 @@ const exists = (name) => NodeFS.existsSync(at(name));
 const running = () => exists("running") && !exists("crashed");
 
 if (args[0] === "-s") args.splice(0, 2);
-if (mode === "offline") fail("adb: device 'emulator-5554' not found");
+if (mode === "offline" || (mode === "disconnect-after-check" && args[0] !== "get-state"))
+  fail("adb: device 'emulator-5554' not found");
 // The driver single-quotes every argument after `shell`.
 const unquote = (arg) =>
   arg.startsWith("'") && arg.endsWith("'") ? arg.slice(1, -1).replaceAll("'\\''", "'") : arg;

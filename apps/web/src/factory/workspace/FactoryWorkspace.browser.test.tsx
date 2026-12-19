@@ -86,6 +86,7 @@ const state = vi.hoisted(() => ({
   products: undefined as { choice: string; phones: string[]; updatedAtMs: number } | undefined,
   suggestion: undefined as string | null | undefined,
   mobileVerifierBindings: [] as string[],
+  phoneChecks: {} as { ios?: string | null; android?: string | null },
   mobile: { ios: "server", android: "missing" } as Record<"ios" | "android", string | null>,
   mobileBindings: [] as object[],
   mobilePlugins: [] as object[],
@@ -173,6 +174,7 @@ function setup(role = "owner") {
   state.products = undefined;
   state.suggestion = undefined;
   state.mobileVerifierBindings = [];
+  state.phoneChecks = {};
   state.mobile = { ios: "server", android: "missing" };
   state.mobileBindings = [];
   state.mobilePlugins = [];
@@ -346,6 +348,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                 canBecomeOwner: state.offer,
                 projectProducts: state.products,
                 mobileVerifiers: state.mobile,
+                phoneChecks: state.phoneChecks,
                 members: [
                   {
                     projectId: state.ownerProject,
@@ -1383,7 +1386,7 @@ it("keeps a phone suggestion unsaved and asks for both checks only after an owne
     return Promise.resolve(AsyncResult.success({ binding: { ...input, updatedAtMs: 10 } }));
   });
   await using screen = await render(setupBoard(), { router: "/#factory-products" });
-  expect(screen.getByRole("radio", { name: "Phone app" }).element()).toBeChecked();
+  await expect.element(screen.getByRole("radio", { name: "Phone app" })).toBeChecked();
   expect(state.save).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
   await screen.rerender(setupBoard());
@@ -1391,6 +1394,20 @@ it("keeps a phone suggestion unsaved and asks for both checks only after an owne
   expect(screen.container.querySelector("#factory-web-preview")).toBeNull();
   expect(screen.container.querySelector("#factory-phone-verifier")?.textContent).toContain(
     "have not been checked",
+  );
+  expect(screen.getByRole("button", { name: "Publish recommended workflow" }).query()).toBeNull();
+  state.phoneChecks = {
+    ios: "Start WebDriverAgent for the selected iOS simulator and check again.",
+  };
+  await act(state.change);
+  expect(screen.container.querySelector("#factory-phone-verifier")?.textContent).toContain(
+    "Start WebDriverAgent",
+  );
+  expect(screen.getByRole("button", { name: "Publish recommended workflow" }).query()).toBeNull();
+  state.phoneChecks = { ios: null };
+  await act(state.change);
+  expect(screen.container.querySelector("#factory-phone-verifier")?.textContent).toContain(
+    "Passed",
   );
   expect(
     screen.getByRole("button", { name: "Publish recommended workflow" }).query(),
@@ -1967,6 +1984,10 @@ it("creates the iOS preset an owner fills in, with the simulator the driver requ
   await userEvent.fill(screen.getByLabelText("Bundle ID"), "com.example.app");
   await expect.element(save).toBeDisabled();
   await userEvent.fill(screen.getByLabelText("Simulator UDID"), "SIM-UDID-FIXTURE");
+  const port = screen.getByLabelText("WebDriverAgent port (optional)");
+  await userEvent.fill(port, "99999");
+  await expect.element(save).toBeDisabled();
+  await userEvent.fill(port, "8100");
   await userEvent.fill(screen.getByLabelText("App link schemes"), "checkout, example");
   await userEvent.fill(screen.getByLabelText("Launch URL (optional)"), "other://home");
   await expect.element(save).toBeDisabled();
@@ -2011,6 +2032,7 @@ it("creates the iOS preset an owner fills in, with the simulator the driver requ
       buildCommand: "npx expo run:ios",
       bundleId: "com.example.app",
       simulatorUdid: "SIM-UDID-FIXTURE",
+      wdaPort: 8100,
       appLinkSchemes: ["checkout", "example"],
       launchUrl: "checkout://home",
       appPath: "apps/phone/ios/build/Build/Products/Release-iphonesimulator/Phone.app",

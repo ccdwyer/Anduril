@@ -1682,6 +1682,20 @@ const insideFolder = (folder: string, path: string) => {
   }
 };
 
+export function provisionedWdaProblem(
+  paths: DevicePaths,
+  udid: string,
+  registry = readRegistry(paths),
+) {
+  if (iosRecord(registry)?.udid !== udid)
+    return `Simulator ${udid} is not the one Anduril created, so WebDriverAgent was not started on it.`;
+  const wda = registry.wda;
+  if (!wda || !exists(wda.xctestrun)) return "Anduril has no WebDriverAgent build to start.";
+  if (!insideFolder(NodePath.join(paths.wdaCache, "builds"), wda.xctestrun))
+    return "The recorded WebDriverAgent build is outside Anduril's cache, so it was not started. Run `devices wda build` again.";
+  return null;
+}
+
 /**
  * Starts WebDriverAgent from Anduril's own build on a simulator Anduril created, when nothing
  * answers on the port yet. Returns null when Anduril's WebDriverAgent answers there, or why not.
@@ -1694,12 +1708,10 @@ export const startWdaOnDemand = async (
 ): Promise<string | null> => {
   // Nothing is contacted, not even the port, unless the simulator and the build are Anduril's.
   const registry = readRegistry(paths);
-  if (iosRecord(registry)?.udid !== target.udid)
-    return `Simulator ${target.udid} is not the one Anduril created, so WebDriverAgent was not started on it.`;
+  const problem = provisionedWdaProblem(paths, target.udid, registry);
+  if (problem) return problem;
   const wda = registry.wda;
-  if (!wda || !exists(wda.xctestrun)) return "Anduril has no WebDriverAgent build to start.";
-  if (!insideFolder(NodePath.join(paths.wdaCache, "builds"), wda.xctestrun))
-    return "The recorded WebDriverAgent build is outside Anduril's cache, so it was not started. Run `devices wda build` again.";
+  if (!wda) return "Anduril has no WebDriverAgent build to start.";
   const url = `http://127.0.0.1:${target.port}/status`;
   if (await host.httpOk(url)) {
     const run = registry.wdaProcesses.find(

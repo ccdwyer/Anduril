@@ -65,7 +65,7 @@ export function isolationAvailable() {
   return probe;
 }
 
-async function probeIsolation() {
+export async function probeIsolation() {
   let root: string | undefined;
   try {
     root = await NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "candidate-probe-"));
