@@ -112,6 +112,7 @@ const { autoBootstrapProjectFromCwd: _, ...serveCommandFlags } = sharedServerCom
 export const serveCommand = Command.make("serve", {
   ...serveCommandFlags,
   webChecks: Flag.Boolean("web-checks").pipe(
+    Flag.withDefault(false),
     Flag.withDescription("Allow project owners to set up browser checks for web builds."),
   ),
 }).pipe(
