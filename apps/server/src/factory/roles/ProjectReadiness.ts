@@ -145,6 +145,14 @@ const webVerifierDisabledBy = Effect.gen(function* () {
   return web ? ("web" as const) : undefined;
 });
 
+export const webChecksOptIn = Effect.gen(function* () {
+  return (
+    !(yield* setting("T3CODE_FACTORY_VERIFIERS_ENABLED")) &&
+    (yield* setting("T3CODE_FACTORY_WEB_VERIFIER")) !== "0" &&
+    (yield* setting("T3CODE_FACTORY")) !== "0"
+  );
+});
+
 export const webVerifierEnabled = webVerifierDisabledBy.pipe(Effect.map((reason) => !reason));
 
 const buildManifest = Schema.decodeUnknownOption(
@@ -431,6 +439,7 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
       (!fs || (yield* writableDirectory(fs, path, root, true))),
     webVerifier: !disabledBy,
     ...(disabledBy ? { webVerifierDisabledBy: disabledBy } : {}),
+    ...(disabledBy === "all" && (yield* webChecksOptIn) ? { webChecksOptIn: true } : {}),
     webPreview: !!preview && (!fs || (yield* writableDirectory(fs, path, preview, false))),
     previewHost: yield* readPreviewHost(),
     pullRequests: (yield* setting("T3CODE_FACTORY_GITHUB_PR_ENABLED")) === "1",

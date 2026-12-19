@@ -4,6 +4,7 @@ import type {
   EnvironmentId,
   ProjectId,
 } from "@t3tools/contracts";
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { useGT } from "gt-react";
 import { CheckCircle2Icon, CircleAlertIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -17,7 +18,7 @@ type Command = ComputerSetupCommand["action"];
 export function useComputerCheck(environmentId: EnvironmentId, projectId?: ProjectId) {
   const [info, setInfo] = useState<ComputerSetupResponse>();
   const [busy, setBusy] = useState<Command | null>("check");
-  const [error, setError] = useState<ComputerSetupResponse["error"]>();
+  const [error, setError] = useState<ComputerSetupResponse["error"] | "browser">();
   const [installer, setInstaller] = useState<ComputerSetupResponse["installer"]>();
   const active = useRef<AbortController | null>(null);
   const run = async (command: ComputerSetupCommand) => {
@@ -38,7 +39,9 @@ export function useComputerCheck(environmentId: EnvironmentId, projectId?: Proje
       setInstaller("started");
       return;
     }
-    setError(reply.error);
+    setError(
+      command.action === "install-browser" && reply.error === "failed" ? "browser" : reply.error,
+    );
     if (reply.installer) setInstaller(reply.installer);
     if (reply.tools) {
       setInfo(reply);
@@ -109,6 +112,16 @@ function Download({ name, url }: { name: string; url: string }) {
   );
 }
 
+export function EnableWebChecks() {
+  const gt = useGT();
+  return (
+    <span className="text-xs">
+      {gt`To enable web checks, restart the server with`}{" "}
+      <code className="whitespace-nowrap select-all">{APP_CLI_NAME} serve --web-checks</code>
+    </span>
+  );
+}
+
 export function ToolCheck({ state }: { state: Check }) {
   const gt = useGT();
   const { info, installer, busy, run, error } = state;
@@ -117,11 +130,13 @@ export function ToolCheck({ state }: { state: Check }) {
     <div className="space-y-2 text-sm" aria-live="polite">
       {busy && (
         <p role="status">
-          {busy === "prepare"
-            ? gt`Preparing project files. This may take a few minutes.`
-            : busy === "install-git"
-              ? gt`Opening the Git installer…`
-              : gt`Checking this computer…`}
+          {busy === "install-browser"
+            ? gt`Installing the browser for web checks. This may take a few minutes.`
+            : busy === "prepare"
+              ? gt`Preparing project files. This may take a few minutes.`
+              : busy === "install-git"
+                ? gt`Opening the Git installer…`
+                : gt`Checking this computer…`}
         </p>
       )}
       {error && (
@@ -132,9 +147,11 @@ export function ToolCheck({ state }: { state: Check }) {
               ? gt`Setup is already in progress. Check again when it finishes.`
               : error === "changed"
                 ? gt`The project files changed. Check again before installing.`
-                : error === "failed"
-                  ? gt`Installation didn’t finish. Check your connection and access to the project’s packages, then try again.`
-                  : gt`Could not check this computer. Make sure Anduril is running and try again.`}
+                : error === "browser"
+                  ? gt`The browser could not start. Check the internet connection and free space, then try again.`
+                  : error === "failed"
+                    ? gt`Installation didn’t finish. Check your connection and access to the project’s packages, then try again.`
+                    : gt`Could not check this computer. Make sure Anduril is running and try again.`}
         </p>
       )}
       {info?.tools && (
@@ -152,6 +169,28 @@ export function ToolCheck({ state }: { state: Check }) {
             >{gt`Install Git`}</Button>
           )}
           {!git && installer && <Download name="Git" url="https://git-scm.com/downloads" />}
+        </div>
+      )}
+      {info?.webChecksOptIn && <EnableWebChecks />}
+      {info?.browserReady === false && info.project && (
+        <div className="space-y-2">
+          <Status
+            ok={false}
+          >{gt`This computer needs a browser to check web builds before you approve them.`}</Status>
+          {info.canInstallBrowser ? (
+            <Button
+              size="compact"
+              disabled={!!busy}
+              onClick={() => {
+                if (info.project)
+                  void run({ action: "install-browser", projectId: info.project.projectId });
+              }}
+            >
+              {error === "browser" ? gt`Try again` : gt`Install browser`}
+            </Button>
+          ) : (
+            <p>{gt`Ask the project owner to install it in Computer setup. If this is a new project, close this window and take ownership on the Board first.`}</p>
+          )}
         </div>
       )}
       {!git && installer && (

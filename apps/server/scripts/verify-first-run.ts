@@ -42,11 +42,31 @@ NodeTest.test(
       PATH: [bin, "/usr/bin", "/bin"].join(NodePath.delimiter),
       GIT_ALLOW_PROTOCOL: "file",
       GIT_CONFIG_NOSYSTEM: "1",
-      PLAYWRIGHT_BROWSERS_PATH: chromium.executablePath().replace(/[/\\]chromium-\d+[/\\].*$/, ""),
+      PLAYWRIGHT_BROWSERS_PATH: NodePath.join(home, "browsers"),
+      PLAYWRIGHT_DOWNLOAD_HOST: "http://127.0.0.1:1",
     };
     t.after(() => NodeFS.rmSync(home, { recursive: true, force: true }));
     NodeFS.mkdirSync(bin);
     NodeFS.mkdirSync(cwd);
+    // Redirect only the install command. The verifier still launches the real pinned browser.
+    const preload = NodePath.join(home, "installer.mjs");
+    NodeFS.writeFileSync(
+      preload,
+      `import { registerHooks } from "node:module";
+      registerHooks({ resolve(name, context, next) {
+        if (name === "playwright-core/package.json") return {shortCircuit:true,url:new URL("./package.json",import.meta.url).href};
+        return next(name,context);
+      }});`,
+    );
+    const cache = chromium.executablePath().replace(/[/\\]chromium-\d+[/\\].*$/, "");
+    NodeFS.writeFileSync(
+      NodePath.join(home, "cli.js"),
+      `
+      const fs = require("node:fs");
+      if (process.argv.slice(2).join(" ") !== "install --only-shell chromium") process.exit(2);
+      if (!fs.existsSync("attempted")) { fs.writeFileSync("attempted",""); process.exit(1); }
+      fs.symlinkSync(${JSON.stringify(cache)}, "browsers","dir");`,
+    );
     NodeFS.symlinkSync(process.execPath, NodePath.join(bin, "node"));
     // Keep a login shell from selecting a host provider ahead of the fixture.
     NodeFS.writeFileSync(
@@ -92,6 +112,8 @@ NodeTest.test(
       const child = NodeChildProcess.spawn(
         process.execPath,
         [
+          "--import",
+          preload,
           NodePath.join(server, "dist/bin.mjs"),
           "serve",
           "--web-checks",
@@ -116,23 +138,50 @@ NodeTest.test(
         await page.goto(pairing);
         const text = (value: string) => page.getByText(value, { exact: true }).first();
         await text("Ready").waitFor();
+        const reused = await browser.newPage({ locale: "en-US" });
+        await reused.goto(pairing);
+        await reused.getByText(/ask the owner for a new link/).waitFor();
+        await reused.close();
         await text("Choose folder").click();
         await text("Shop").click();
         await text("Use folder").click();
+        await page.getByText(/take ownership on the Board first/).waitFor();
+        NodeAssert.equal(await text("Install browser").count(), 0);
+        await text("Close").click();
+        await text("Become the first owner of this project").click();
+        await text("Use this repository").click();
+        await page.locator("#factory-web-verifier").getByText("Computer setup").click();
+        await text("Install browser").click();
+        await page.getByText(/The browser could not start/).waitFor();
+        await text("Try again").click();
         await text("This computer is ready for this project.").waitFor();
         await text("Done").click();
-        await text("Become the first owner of this project").click();
-        await text("Use this folder and check builds").click();
+        await text("Turn on the browser check").click();
         await text("Publish recommended workflow").click();
         await page
           .locator("select")
           .filter({ hasText: "gpt-5.4" })
           .selectOption({ label: "gpt-5.4" });
         await text("Use this model").click();
-        await page.getByRole("switch", { checked: false }).click();
-        await page.getByRole("switch", { checked: true }).waitFor();
+        await page.getByRole("switch", { checked: false }).waitFor();
         await text("New request").click();
-        await page.getByPlaceholder(/Example: Add/).fill("Show Secure checkout on the home page");
+        const draft = page.getByPlaceholder(/Example: Add/);
+        const step = page.getByRole("link", { name: "Next: Builds switched on" });
+        await step.waitFor();
+        await draft.fill("Show Secure checkout on the home page");
+        await step.click();
+        await page.getByRole("switch", { checked: false }).click();
+        await step.waitFor({ state: "hidden" });
+        NodeAssert.equal(await draft.inputValue(), "Show Secure checkout on the home page");
+        await text("Factory board").click();
+        await page
+          .locator("summary")
+          .filter({ hasText: "Ready to build" })
+          .filter({ hasText: "11/11" })
+          .waitFor();
+        await page.goBack();
+        await draft.waitFor();
+        NodeAssert.equal(await draft.inputValue(), "Show Secure checkout on the home page");
         await text("Continue to questions").click();
         await page.getByPlaceholder("Write your answer…").fill("Secure checkout");
         await text("Accept and queue").click();

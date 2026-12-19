@@ -41,6 +41,7 @@ const project = Schema.Struct({
 export const ComputerSetupCommand = Schema.Union([
   Schema.Struct({ action: Schema.Literal("check"), projectId: Schema.optionalKey(ProjectId) }),
   Schema.Struct({ action: Schema.Literal("install-git") }),
+  Schema.Struct({ action: Schema.Literal("install-browser"), projectId: ProjectId }),
   Schema.Struct({
     action: Schema.Literal("prepare"),
     projectId: ProjectId,
@@ -51,6 +52,9 @@ export const ComputerSetupCommand = Schema.Union([
 export type ComputerSetupCommand = typeof ComputerSetupCommand.Type;
 export const ComputerSetupResponse = Schema.Struct({
   tools: Schema.optionalKey(tools),
+  webChecksOptIn: Schema.optionalKey(Schema.Boolean),
+  browserReady: Schema.optionalKey(Schema.Boolean),
+  canInstallBrowser: Schema.optionalKey(Schema.Boolean),
   agentReady: Schema.optionalKey(Schema.Boolean),
   project: Schema.optionalKey(project),
   installer: Schema.optionalKey(Schema.Literals(["started", "manual"])),

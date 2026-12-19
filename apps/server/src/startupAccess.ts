@@ -14,6 +14,8 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { QrCode } from "@t3tools/shared/qrCode";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
+import * as DateTime from "effect/DateTime";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -336,18 +338,60 @@ const resolveTailscaleServeConnectionString = Effect.fn("resolveTailscaleServeCo
 
 const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(function* (
   awaitTailscaleServePublished: Effect.Effect<boolean>,
+  printRenewal?: (output: string) => Effect.Effect<void>,
 ) {
   const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
   const connectionString =
     (yield* resolveTailscaleServeConnectionString(awaitTailscaleServePublished)) ??
     (yield* resolveServeConnectionString);
-  const issued = yield* serverAuth.issueStartupPairingCredential();
-
-  return {
+  const renew =
+    printRenewal && !(yield* ServerConfig.ServerConfig).devUrl ? printRenewal : undefined;
+  const sql = yield* SqlClient.SqlClient;
+  // A restart replaces only the terminal grant. Explicit first-owner links carry a label.
+  const issued = renew
+    ? yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`UPDATE auth_pairing_links SET revoked_at = ${DateTime.formatIso(yield* DateTime.now)}
+      WHERE subject = ${EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT}
+      AND label IS NULL AND consumed_at IS NULL AND revoked_at IS NULL`;
+          return yield* serverAuth.issueStartupPairingCredential();
+        }),
+      )
+    : yield* serverAuth.issueStartupPairingCredential();
+  const info = (token: string): HeadlessServeAccessInfo => ({
     connectionString,
-    token: issued.credential,
-    pairingUrl: buildPairingUrl(connectionString, issued.credential),
-  } satisfies HeadlessServeAccessInfo;
+    token,
+    pairingUrl: buildPairingUrl(connectionString, token),
+  });
+  if (renew) {
+    yield* Effect.forkScoped(
+      Effect.gen(function* () {
+        let current = issued;
+        while (true) {
+          const delay =
+            DateTime.toEpochMillis(current.expiresAt) - (yield* Clock.currentTimeMillis);
+          if (delay > 0) yield* Effect.sleep(delay);
+          const now = DateTime.formatIso(yield* DateTime.now);
+          // Claim the expired grant once, in the same transaction as its replacement.
+          const next = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const rows = yield* sql`UPDATE auth_pairing_links SET revoked_at = ${now}
+            WHERE id = ${current.id} AND expires_at <= ${now}
+              AND consumed_at IS NULL AND revoked_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM auth_sessions)
+              AND NOT EXISTS (SELECT 1 FROM auth_pairing_links WHERE consumed_at IS NOT NULL)
+            RETURNING id`;
+              if (rows.length) return yield* serverAuth.issueStartupPairingCredential();
+            }),
+          );
+          if (!next) return;
+          current = next;
+          yield* renew(formatHeadlessServeOutput(info(next.credential), false));
+        }
+      }),
+    );
+  }
+  return info(issued.credential);
 });
 
 /**
@@ -356,6 +400,7 @@ const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(f
  */
 export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (options: {
   readonly serviceManaged: boolean;
+  readonly printRenewal?: (output: string) => Effect.Effect<void>;
   /** Ends with whether Tailscale Serve setup published this server. */
   readonly awaitTailscaleServePublished?: Effect.Effect<boolean>;
 }) {
@@ -367,6 +412,7 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
     return formatHeadlessServeOutput(
       yield* issueHeadlessServeAccessInfo(
         options.awaitTailscaleServePublished ?? Effect.succeed(true),
+        options.printRenewal,
       ),
       firstOwnerPairable,
     );

@@ -74,7 +74,11 @@ export function Checklist({
     if (current) void refresh().then(() => setCheckedAgents(signedIn));
   }, [signedIn, busy, current, agentsCurrent, checkedAgents]);
   const project = info?.project;
-  const changing = busy === "prepare" || busy === "install-git" || busy === "disable";
+  const changing =
+    busy === "install-browser" ||
+    busy === "prepare" ||
+    busy === "install-git" ||
+    busy === "disable";
   const ready =
     !!project &&
     !busy &&
@@ -82,6 +86,8 @@ export function Checklist({
     project.repository === "ready" &&
     agentsCurrent &&
     checkedAgents === signedIn &&
+    !info.webChecksOptIn &&
+    info.browserReady !== false &&
     info.agentReady &&
     (!project.dependencies.length ||
       (project.approved && project.dependencies.every((d) => d.kind === "ready")));

@@ -186,6 +186,8 @@ export const requireMobileVerifiers = Effect.fn("ManualPmPushService.requireMobi
 );
 
 export const webVerifierRefusals = {
+  browser:
+    "The browser for web checks could not start. Ask a project owner to open Computer setup and install the browser, then retry.",
   server:
     "Web verification is disabled. Ask the server administrator to enable the web verifier and restart the server, then retry.",
   missing: "Ask a project owner to configure factory.verifier.web for this project.",

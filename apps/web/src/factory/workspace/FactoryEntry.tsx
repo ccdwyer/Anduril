@@ -26,6 +26,8 @@ import {
 import { useContext, useEffect, useRef, useState } from "react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
+import { EnableWebChecks } from "../../components/onboarding/ComputerChecks";
+import { openComputerSetup } from "../../components/onboarding/ComputerSetupHost";
 import { Button } from "../../components/ui/button";
 import { useQuietThreadShell } from "../../state/entities";
 import { type EnvironmentQueryView, useEnvironmentQuery } from "../../state/query";
@@ -356,6 +358,7 @@ function WebVerifierSetup({
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "failed">("idle");
   if (!setup.webVerifier) {
     const reason = setup.webVerifierDisabledBy;
+    if (reason === "all" && setup.webChecksOptIn) return <EnableWebChecks />;
     return (
       <>
         {(reason === "web" || reason === "both") && gt`Remove ANDURIL_FACTORY_WEB_VERIFIER=0.`}{" "}
@@ -366,6 +369,20 @@ function WebVerifierSetup({
       </>
     );
   }
+  if (setup.browserReady === false)
+    return (
+      <div className="space-y-1">
+        <p>{gt`A browser is needed on this computer before a web build can start.`}</p>
+        {owner && serverAdmin ? (
+          <Button
+            size="xs"
+            onClick={() => openComputerSetup({ environmentId, projectId, onClose: refresh })}
+          >{gt`Computer setup`}</Button>
+        ) : (
+          gt`Ask the project owner to install the browser in Computer setup.`
+        )}
+      </div>
+    );
   if (setup.webBuild !== "missing") {
     if (
       owner &&
@@ -617,7 +634,8 @@ function ProjectSetup({
     setup.webBuild === "missing" &&
     !setup.webBuildCommand &&
     !setup.repository;
-  const webReady = setup.webVerifier && setup.webBuild === "configured";
+  const webReady =
+    setup.webVerifier && setup.browserReady !== false && setup.webBuild === "configured";
   const required = [
     {
       id: "factory-repository",
@@ -637,7 +655,10 @@ function ProjectSetup({
             simplified={simplified && !setup.repository}
             refresh={refresh}
             webBuildCommand={
-              canSaveConnection && setup.webVerifier && setup.webBuild === "missing"
+              canSaveConnection &&
+              setup.webVerifier &&
+              setup.browserReady !== false &&
+              setup.webBuild === "missing"
                 ? setup.webBuildCommand
                 : undefined
             }
@@ -658,6 +679,7 @@ function ProjectSetup({
       ),
     },
     {
+      id: "factory-worktree",
       label: gt`Folder for build copies`,
       why: gt`Each build works on its own copy of the code in this folder, so your own checkout is never touched.`,
       blocksQueue: true,
@@ -712,6 +734,7 @@ function ProjectSetup({
       ),
     },
     {
+      id: "factory-workflow",
       label: gt`Default workflow`,
       why: gt`The steps every request follows, from plan to build to review.`,
       blocksQueue: true,
@@ -779,6 +802,7 @@ function ProjectSetup({
       ),
     },
     {
+      id: "factory-provider",
       label: gt`Your AI provider account`,
       why: gt`The AI account your builds run on and charge.`,
       ready: setup.defaultProvider === "configured",
@@ -805,6 +829,7 @@ function ProjectSetup({
         ),
     },
     {
+      id: "factory-owner",
       label: gt`Project owner`,
       why: gt`The person who sets up this project and decides who can do what.`,
       blocksQueue: true,
@@ -894,6 +919,8 @@ function ProjectSetup({
       responsible: administrator,
       detail: storageStatus[setup.proofStorage ?? "unavailable"],
     },
+  ];
+  const previewSteps = [
     {
       id: "factory-web-preview",
       label: gt`Folder for app previews`,
@@ -961,10 +988,11 @@ function ProjectSetup({
       "ANDURIL_FACTORY_PROJECT_REPOS_JSON · repo = owner/repository",
     ],
   ] as const;
-  if (inChat && remaining.every((item) => item.waiting)) return null;
+  if (inChat && (!projectOwner || remaining.every((item) => item.waiting))) return null;
   const checklist = (
     <details ref={panel} className="group/setup leading-5 wrap-anywhere">
       <summary className="cursor-pointer font-medium max-sm:truncate">
+        {remaining.length === 0 && !startable && <>{gt`Ready to build`} · </>}
         {startable && <>{gt`Ready to start a request`} · </>}
         <span className={startable ? "font-normal text-muted-foreground" : undefined}>
           {gt`Project setup`}
@@ -975,7 +1003,7 @@ function ProjectSetup({
           </span>
           {lastWait ? (
             <> · {lastWait}</>
-          ) : nextStep ? (
+          ) : nextStep && !inChat ? (
             <span className={guided ? "group-open/setup:hidden" : undefined}>
               {" "}
               · {gt`Next: ${{ step: nextStep.label }}`}
@@ -1054,6 +1082,16 @@ function ProjectSetup({
       <div hidden={guided}>
         <h3 className="mt-2 font-medium">{gt`Optional`}</h3>
         <dl className="divide-y">
+          {previewSteps.map(({ id, label, why, ready, detail, responsible }) => (
+            <div key={id} id={id} className="grid gap-x-3 py-2 sm:grid-cols-[minmax(9rem,1fr)_3fr]">
+              <dt className="font-medium">{label}</dt>
+              <dd className="min-w-0">
+                <p className="text-muted-foreground">{why}</p>
+                {!ready && <strong>{responsible} </strong>}
+                {detail}
+              </dd>
+            </div>
+          ))}
           {!pendingOwnership &&
             roster.mobileVerifiers &&
             (["ios", "android"] as const).map((platform) => {
@@ -1136,6 +1174,7 @@ function ProjectSetup({
     </details>
   );
   if (!inChat) return checklist;
+  const missing = remaining.find((item) => !item.waiting);
   return (
     <div className="max-h-[40vh] min-w-0 basis-full overflow-auto text-xs">
       <p role="status" className="text-warning">
@@ -1143,6 +1182,18 @@ function ProjectSetup({
           ? gt`Work can't be queued until setup is finished.`
           : gt`You can queue work, but builds won't complete until setup is finished.`}
       </p>
+      {missing && (
+        <a
+          className="underline"
+          href={"#" + missing.id}
+          onClick={(event) => {
+            event.preventDefault();
+            if (!panel.current) return;
+            panel.current.open = true;
+            panel.current.querySelector("#" + missing.id)?.scrollIntoView({ block: "nearest" });
+          }}
+        >{gt`Next: ${{ step: missing.label }}`}</a>
+      )}
       {checklist}
     </div>
   );
@@ -1341,7 +1392,7 @@ export function FactoryEntry({
         inChat
         submissionFor={roles.includes("pm") ? identity.data?.principal.actorId : undefined}
       />
-      {roles.includes("pm") && identity.data && (
+      {(roles.includes("pm") || roles.includes("owner")) && identity.data && (
         <ChatProjectSetup
           environmentId={environmentId}
           projectId={projectId}

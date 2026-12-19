@@ -16,7 +16,7 @@ import { create } from "zustand";
 import { useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
 
-type Target = { environmentId: EnvironmentId; projectId?: ProjectId };
+type Target = { environmentId: EnvironmentId; projectId?: ProjectId; onClose?: () => void };
 const useSetup = create<{ target: Target | null }>(() => ({ target: null }));
 const SetupDialog = lazy(() => import("./ComputerSetupDialog"));
 export function openComputerSetup(target: Target) {
@@ -48,7 +48,13 @@ function SetupForComputer({ target }: { target: Target }) {
   if (!allowed) return null;
   return (
     <Suspense fallback={null}>
-      <SetupDialog {...target} close={() => useSetup.setState({ target: null })} />
+      <SetupDialog
+        {...target}
+        close={() => {
+          useSetup.setState({ target: null });
+          target.onClose?.();
+        }}
+      />
     </Suspense>
   );
 }

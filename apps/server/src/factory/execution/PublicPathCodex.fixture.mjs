@@ -189,6 +189,10 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
         break;
       }
       if (role === "builder") {
+        // Simulate the browser disappearing after preflight, before verification.
+        const cache = process.env.FIXTURE_LOSE_BROWSER;
+        if (cache && NodeFS.lstatSync(cache, { throwIfNoEntry: false })?.isSymbolicLink())
+          NodeFS.unlinkSync(cache);
         const original = NodeFS.readFileSync(page, "utf8");
         if (input.ticketId) {
           if (input.ticketId === "B" && !original.includes("Secure checkout"))
