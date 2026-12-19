@@ -138,11 +138,15 @@ jobs:
         run: vp run --filter @t3tools/desktop ensure:electron
 
       - name: Test workspace suites
-        run: >-
-          vp run --parallel --concurrency-limit 2
-          --filter './packages/*' --filter @t3tools/scripts
-          --filter @t3tools/desktop --filter @t3tools/mobile --filter @t3tools/mobile-nitro
-          test --maxWorkers=2
+        # vp run stops scheduling on the first failure. Run each selected task
+        # separately so xargs finishes the others and reports any failures.
+        shell: bash
+        run: |
+          vp run --dry-run --json \
+            --filter './packages/*' --filter @t3tools/scripts \
+            --filter @t3tools/desktop --filter @t3tools/mobile --filter @t3tools/mobile-nitro \
+            test | jq -er '.plan[].package' |
+            xargs -P 2 -n 1 bash -c 'cd "$1" && vp run test --maxWorkers=2' _
 
   # apps/server runs one test file at a time (fileParallelism: false), so shards spread
   # the files over runners. Its weighted sequencer splits them by the CI time of each file in
