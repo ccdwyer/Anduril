@@ -97,6 +97,7 @@ const state = vi.hoisted(() => ({
   savedVersion: 7,
   savedCommand: "npm run build",
   webChecksOptIn: false,
+  webChecksCommand: "anduril serve --web-checks",
   webToolProblem: undefined as string | undefined,
   browserReady: undefined as boolean | null | undefined,
   previewFolder: true,
@@ -179,6 +180,7 @@ function setup(role = "owner") {
   state.maintain = false;
   state.isolationProblem = undefined;
   state.webChecksOptIn = false;
+  state.webChecksCommand = "anduril serve --web-checks";
   state.webToolProblem = undefined;
   state.browserReady = undefined;
   state.previewFolder = true;
@@ -406,6 +408,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                         webBuildCommand: state.command || undefined,
                         webPreview: state.bound && state.previewFolder,
                         webChecksOptIn: state.webChecksOptIn,
+                        webChecksCommand: state.webChecksCommand,
                         webToolProblem: state.webToolProblem,
                         browserReady: state.browserReady,
                         pullRequests: state.prs,
@@ -1342,6 +1345,22 @@ it("keeps the browser and detected build on the first visit to a clear website",
     state.command,
   );
   expect(state.save).not.toHaveBeenCalled();
+});
+
+it("omits web check commands and disabled reasons for a phone-only project", async () => {
+  readyProject();
+  state.products = { choice: "phone", phones: ["ios"], updatedAtMs: 42 };
+  state.mobile.ios = null;
+  state.webOff = "all";
+  state.webChecksOptIn = true;
+  state.webChecksCommand = "anduril up --web-checks";
+  await using screen = await render(setupBoard(), { router: "/#factory-phone-verifier" });
+  await expect.element(screen.getByText("Phone check", { exact: true })).toBeInTheDocument();
+  expect(screen.container.textContent).not.toContain("--web-checks");
+  state.webOff = "web";
+  state.webChecksOptIn = false;
+  await act(state.change);
+  expect(screen.container.textContent).not.toContain("turns off web checks");
 });
 
 it("opens the project choice from a web hold on a phone project without silently saving Both", async () => {
@@ -2319,20 +2338,23 @@ it("keeps the web preset read-only for PMs and reports a server block even with 
   expect(row?.textContent).toContain("Configured");
   state.webOff = "web";
   await act(state.change);
-  expect(row?.textContent).toContain("Remove ANDURIL_FACTORY_WEB_VERIFIER=0");
-  expect(row?.textContent).not.toContain("ANDURIL_FACTORY_VERIFIERS_ENABLED");
+  expect(row?.textContent).toContain("turns off web checks");
+  expect(row?.textContent).not.toContain("--web-checks");
   state.webOff = "all";
   await act(state.change);
-  expect(row?.textContent).toContain("Set ANDURIL_FACTORY_VERIFIERS_ENABLED=1");
-  expect(row?.textContent).not.toContain("ANDURIL_FACTORY_WEB_VERIFIER");
+  expect(row?.textContent).toContain("environment setting");
+  expect(row?.textContent).not.toContain("--web-checks");
   state.webChecksOptIn = true;
   await act(state.change);
   expect(row?.textContent).toContain("anduril serve --web-checks");
-  expect(row?.textContent).not.toContain("ANDURIL_FACTORY_VERIFIERS_ENABLED");
+  state.webChecksCommand = "anduril up --web-checks --base-dir '/custom home'";
+  await act(state.change);
+  expect(row?.textContent).toContain(state.webChecksCommand);
+  expect(row?.textContent).not.toContain("anduril serve");
   state.webOff = "both";
   await act(state.change);
-  expect(row?.textContent).toContain("Remove ANDURIL_FACTORY_WEB_VERIFIER=0");
-  expect(row?.textContent).toContain("Set ANDURIL_FACTORY_VERIFIERS_ENABLED=1");
+  expect(row?.textContent).toContain("all checks and web checks");
+  expect(row?.textContent).not.toContain("--web-checks");
   expect(row?.textContent).toContain("server administrator");
   expect(row?.textContent).not.toContain("Configured");
   state.role = "owner";

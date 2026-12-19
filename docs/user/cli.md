@@ -6,15 +6,23 @@ See [Install T3 Code](./install.md#command-line) for installation (`curl -fsSL h
 
 ## Running and connecting
 
-| Command                            | Description                                                                                                                      |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `anduril [path]` / `anduril start` | Start a foreground server and open the web app (optionally in a project directory).                                              |
-| `anduril serve`                    | Start the server without opening a browser (`--lan`, `--tailscale-serve`, `--host`, `--port`, `--base-dir`).                     |
-| `anduril app [path]`               | Open a directory as a project/thread in the running desktop app.                                                                 |
-| `anduril up`                       | Interactive setup for remote access (T3 Connect and/or LAN) plus background service (`--connect`, `--lan`, `--no-lan`, `--yes`). |
-| `anduril connect`                  | Manage T3 Connect (`anduril connect`, `--for <email>`, `request`, `status`, `login`, `logout`, `link`, `unlink`).                |
-| `anduril status`                   | Show how other devices can reach this host (`--json`).                                                                           |
-| `anduril pair`                     | Generate a one-time pairing URL / QR code (`--tailscale`, `--scope <scope>`).                                                    |
+| Command                            | Description                                                                                                                                      |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `anduril [path]` / `anduril start` | Start a foreground server and open the web app (optionally in a project directory).                                                              |
+| `anduril serve`                    | Start the server without opening a browser (`--web-checks`, `--lan`, `--tailscale-serve`, `--host`, `--port`, `--base-dir`).                     |
+| `anduril app [path]`               | Open a directory as a project/thread in the running desktop app.                                                                                 |
+| `anduril up`                       | Interactive setup for remote access (T3 Connect and/or LAN) plus background service (`--web-checks`, `--connect`, `--lan`, `--no-lan`, `--yes`). |
+| `anduril connect`                  | Manage T3 Connect (`anduril connect`, `--for <email>`, `request`, `status`, `login`, `logout`, `link`, `unlink`).                                |
+| `anduril status`                   | Show how other devices can reach this host (`--json`).                                                                                           |
+| `anduril pair`                     | Generate a one-time pairing URL / QR code (`--tailscale`, `--scope <scope>`).                                                                    |
+
+## Web checks
+
+On the server computer, run `anduril up --web-checks` to start Factory with web checks in the background. This keeps your existing network access choices. On a new installation it leaves remote access off. If you use a custom home, add the same `--base-dir` as before.
+
+The service saves the choice in `service.env` in that home across restarts, reboots and upgrades. Running `anduril up` without either web flag keeps the choice. Use `anduril up --no-web-checks` to turn off the service’s opt-in. Explicit server environment settings still take precedence. A needed restart stops running agent turns. The command asks before restarting in a terminal unless you pass `--yes`. Without a terminal it restarts without asking.
+
+For a server running in a terminal, stop it and use `anduril serve --web-checks` instead. This applies to that run only. Neither command installs a browser, enables phone checks or authorizes paid builds. Use **Computer setup** to install the browser if needed.
 
 ## Background service and updates
 

@@ -3422,11 +3422,24 @@ it.live("does not accept an APK committed at the build path for an Android reque
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
+const checkComputerSetup = Effect.fn("PublicPath.checkComputerSetup")(function* (
+  server: Effect.Success<ReturnType<typeof setup>>["server"],
+) {
+  const response = yield* HttpClient.execute(
+    HttpClientRequest.post(server.origin + "/api/factory/computer-setup").pipe(
+      HttpClientRequest.bearerToken(server.sessionFor(owner)),
+      HttpClientRequest.bodyJsonUnsafe({ action: "check", projectId }),
+    ),
+  ).pipe(Effect.provide(FetchHttpClient.layer));
+  assert.strictEqual(response.status, 200);
+  return yield* response.json;
+});
+
 it.live(
   "holds an approved web request before provider spend when the verifier is disabled",
   ({ task }) =>
     Effect.gen(function* () {
-      const { server, pm, submit, revisions } = yield* setup("missing-runner", task.meta);
+      const { server, pm, admin, submit, revisions } = yield* setup("missing-runner", task.meta);
       const failure = yield* Effect.flip(submit("Secure checkout"));
       if (!isIntakeError(failure)) return yield* Effect.fail(failure);
       assert.strictEqual(failure.reason, "plugin_disabled");
@@ -3445,6 +3458,17 @@ it.live(
         intake: "plugin_disabled",
         launches: 0,
       });
+      assert.propertyVal(yield* checkComputerSetup(server), "webVerifierDisabledBy", "web");
+      yield* admin["factory.plugins.bindProject"]({
+        projectId,
+        pluginName: FACTORY_PRODUCTS_PLUGIN,
+        expectedUpdatedAtMs: null,
+        config: { choice: "phone" },
+      });
+      const phone = yield* checkComputerSetup(server);
+      assert.notProperty(phone, "webVerifierDisabledBy");
+      assert.notProperty(phone, "webChecksOptIn");
+      assert.notProperty(phone, "webChecksCommand");
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
@@ -3453,16 +3477,7 @@ it.live.each(["tool-at-start", "isolation-at-start"] as const)(
   (scenario, { task }) =>
     Effect.gen(function* () {
       const { server, submit, admin } = yield* setup(scenario, task.meta);
-      const check = Effect.gen(function* () {
-        const response = yield* HttpClient.execute(
-          HttpClientRequest.post(server.origin + "/api/factory/computer-setup").pipe(
-            HttpClientRequest.bearerToken(server.sessionFor(owner)),
-            HttpClientRequest.bodyJsonUnsafe({ action: "check", projectId }),
-          ),
-        ).pipe(Effect.provide(FetchHttpClient.layer));
-        assert.strictEqual(response.status, 200);
-        return yield* response.json;
-      });
+      const check = checkComputerSetup(server);
       const result = yield* check;
       if (scenario === "isolation-at-start") {
         assert.propertyVal(result, "isolationProblem", isolationProblem);

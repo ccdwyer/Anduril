@@ -2,7 +2,7 @@
 
 Anduril is a software factory for shipping code with coding agents. It is this repository's product name. The workspace is a fork of [T3 Code](https://github.com/pingdotgg/t3code) (`@t3tools/monorepo`): a local server that drives the agent CLIs already signed in on the machine, and web, desktop, and mobile clients that talk to that server.
 
-The factory is the layer on top of that control plane. A person describes a change, or an intake source opens one. Anduril turns the accepted brief into a versioned workflow run, builds it in an isolated Git worktree, checks the result, publishes a preview, and can open or merge a pull request after a release decision. The packaged desktop app includes Factory. Standalone servers can opt in with `anduril serve --web-checks` for web projects or `ANDURIL_FACTORY=1` for custom setups.
+The factory is the layer on top of that control plane. A person describes a change, or an intake source opens one. Anduril turns the accepted brief into a versioned workflow run, builds it in an isolated Git worktree, checks the result, publishes a preview, and can open or merge a pull request after a release decision. The packaged desktop app includes Factory. Standalone servers can opt in with `anduril up --web-checks` for the background service, `anduril serve --web-checks` for a terminal session, or `ANDURIL_FACTORY=1` for custom setups.
 
 The command-line package is still named `anduril`, and library packages still use the `@t3tools` scope. The web app title is Anduril. User guides under `docs/user/` were written for the upstream product and still describe that control plane.
 
@@ -359,7 +359,9 @@ vp run dev --share
 
 `vp run dev --share` exposes the web port over Tailscale and prints a pairing URL. Root `npm run dev` calls the same dev runner.
 
-For a first web project, install Chromium for Playwright on the server and start the built app with `anduril serve --web-checks`. From a source checkout, run `vp run --filter t3 build` first, then `node apps/server/dist/bin.mjs serve --web-checks`. Keep that command running and open its pairing link. The option starts Factory and its browser checks. Owners still choose which projects can build. Existing administrator restrictions take precedence.
+For a first web project, run `anduril up --web-checks` on the server computer to save the choice for the background service. A restart stops running agent turns. For a server you run in a terminal, use `anduril serve --web-checks` instead and keep that terminal open. From a source checkout, run `vp run --filter t3 build` first, then `node apps/server/dist/bin.mjs serve --web-checks`.
+
+The option starts Factory and allows browser checks. It leaves browser installation and spending decisions to you. Existing server settings take precedence. See [terminal setup](docs/factory/setup-from-terminal.md) for details.
 
 Choose **Set up a team project → Choose folder** and select a trusted Git project with a saved commit. A project with a root `build.mjs` that writes the site to `dist` works without a package manager. Finish **Computer setup**, claim ownership and follow **Project setup** on the Board. Publish the recommended workflow, choose a model and switch on builds only when you are ready to pay for agent work. A local Git remote works for review without publishing.
 

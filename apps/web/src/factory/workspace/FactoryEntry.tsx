@@ -358,23 +358,11 @@ function WebVerifierSetup({
 }: SetupProps & { owner: boolean }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
-  const serverAdmin = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
   const canSetUp = useCanSetUpComputer(environmentId);
   const { projectId, webBuildCommand } = setup;
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "failed">("idle");
-  if (!setup.webVerifier) {
-    const reason = setup.webVerifierDisabledBy;
-    if (reason === "all" && setup.webChecksOptIn) return <EnableWebChecks />;
-    return (
-      <>
-        {(reason === "web" || reason === "both") && gt`Remove ANDURIL_FACTORY_WEB_VERIFIER=0.`}{" "}
-        {(reason === "all" || reason === "both") && gt`Set ANDURIL_FACTORY_VERIFIERS_ENABLED=1.`}{" "}
-        {serverAdmin
-          ? gt`Then restart the server.`
-          : gt`Ask the server administrator to turn on the browser check and restart the server.`}
-      </>
-    );
-  }
+  const serverAdmin = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
+  if (!setup.webVerifier) return <EnableWebChecks setup={setup} serverAdmin={serverAdmin} />;
   if (setup.browserReady === false || setup.webToolProblem)
     return (
       <div className="space-y-1">
