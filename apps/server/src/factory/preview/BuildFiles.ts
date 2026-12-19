@@ -17,9 +17,16 @@ import {
 const lifetime = 24 * 60 * 60 * 1000;
 const root = (base: string) => NodePath.join(base, "review-builds");
 const key = (id: string) => NodeCrypto.createHash("sha256").update(id).digest("hex");
-const fits = (build: CandidateBuildDigestResult) =>
-  build.fileCount <= 4096 &&
-  [...build.files.values()].reduce((sum, file) => sum + file.bytes, 0) <= 32 * 1024 * 1024;
+const maxBuildBytes = 128 * 1024 * 1024;
+const maxTotalBytes = 512 * 1024 * 1024;
+const sizeOf = (build: CandidateBuildDigestResult) => {
+  const bytes = [...build.files.values()].reduce((sum, file) => sum + file.bytes, 0);
+  return build.fileCount > 4096 || bytes > maxBuildBytes ? "too_large" : bytes;
+};
+const readSize = async (dir: string): Promise<number | "too_large"> => {
+  const size = await NodeFSP.readFile(NodePath.join(dir, ".size"), "utf8");
+  return size === "too_large" ? size : Number(size);
+};
 
 export const pruneBuilds = async (base: string, now: number, newest?: string) => {
   const dir = root(base);
@@ -31,18 +38,27 @@ export const pruneBuilds = async (base: string, now: number, newest?: string) =>
         const file = NodePath.join(dir, name);
         return {
           file,
+          size: await readSize(file).catch(() => maxBuildBytes),
           request: name.slice(0, 64),
           mtime: (await NodeFSP.lstat(file).catch(() => null))?.mtimeMs ?? 0,
         };
       }),
   );
+  let total = 0;
   const kept = new Set<string>();
   for (const entry of snapshots.sort(
     (a, b) => Number(b.file === newest) - Number(a.file === newest) || b.mtime - a.mtime,
   )) {
-    if (now - entry.mtime >= lifetime || kept.size >= 16 || kept.has(entry.request))
-      await NodeFSP.rm(entry.file, { recursive: true, force: true });
-    else kept.add(entry.request);
+    const bytes = entry.size === "too_large" ? 0 : entry.size;
+    const eligible = now - entry.mtime < lifetime && kept.size < 16 && !kept.has(entry.request);
+    if (eligible && Number.isSafeInteger(bytes) && bytes >= 0 && bytes <= maxBuildBytes) {
+      total += bytes;
+      if (total <= maxTotalBytes) {
+        kept.add(entry.request);
+        continue;
+      }
+    }
+    await NodeFSP.rm(entry.file, { recursive: true, force: true });
   }
 };
 
@@ -58,10 +74,14 @@ const filesAttempt = <A>(read: () => Promise<A>) =>
 export const retainBuild = Effect.fn("BuildFiles.retain")(
   function* (base: string, build: VerifiedWebBuild) {
     const info = yield* filesAttempt(() => computeBuildDirectoryDigest(build.buildDir));
-    if (!info || !fits(info) || info.digest !== build.buildDigest) return;
+    if (!info || info.digest !== build.buildDigest) return;
     const dir = directory(base, build);
     yield* filesAttempt(() => NodeFSP.mkdir(dir, { recursive: true, mode: 0o700 }));
-    yield* stageVerifiedWebBuild(dir, build);
+    const size = sizeOf(info);
+    yield* filesAttempt(() =>
+      NodeFSP.writeFile(NodePath.join(dir, ".size"), String(size), { mode: 0o600 }),
+    );
+    if (size !== "too_large") yield* stageVerifiedWebBuild(dir, build);
     const now = yield* Clock.currentTimeMillis;
     yield* filesAttempt(async () => {
       await NodeFSP.utimes(dir, now / 1000, now / 1000);
@@ -76,6 +96,7 @@ export const loadBuild = Effect.fn("BuildFiles.load")(
     const dir = directory(base, id);
     const stat = yield* filesAttempt(() => NodeFSP.lstat(dir));
     if (!stat.isDirectory() || (yield* Clock.currentTimeMillis) - stat.mtimeMs >= lifetime) return;
+    if ((yield* filesAttempt(() => readSize(dir))) === "too_large") return "too_large" as const;
     const { digest, route } = yield* readVerifiedBuild(dir, {
       requestId: id.requestId,
       runId: id.runId,
@@ -83,7 +104,8 @@ export const loadBuild = Effect.fn("BuildFiles.load")(
       buildId: id.buildId,
     });
     const info = yield* filesAttempt(() => computeBuildDirectoryDigest(NodePath.join(dir, digest)));
-    if (!info || info.digest !== digest || !fits(info)) return;
+    if (!info || info.digest !== digest) return;
+    if (sizeOf(info) === "too_large") return "too_large" as const;
     const files = new Map<string, Buffer>();
     for (const file of info.files.values()) {
       const bytes = yield* filesAttempt(() =>

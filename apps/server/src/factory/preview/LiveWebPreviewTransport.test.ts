@@ -640,9 +640,10 @@ it.live(
         };
         yield* retainBuild(root, build);
         const local = yield* loadBuild(root, build);
-        assert.strictEqual(local?.route, build.route);
+        assert(local && local !== "too_large");
+        assert.strictEqual(local.route, build.route);
         assert.strictEqual(
-          local?.files.get("checkout/index.html")?.toString(),
+          local.files.get("checkout/index.html")?.toString(),
           "<h1>Accepted banner</h1>",
         );
         assert.isUndefined(yield* loadBuild(root, { ...build, requestId: "another-request" }));
@@ -894,6 +895,50 @@ it.live(
     }),
 );
 
+it.live("remembers oversized builds and evicts the oldest files above 512 MiB", () =>
+  Effect.gen(function* () {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "factory-review-limit-"));
+    try {
+      const dist = NodePath.join(root, "dist");
+      NodeFS.mkdirSync(dist);
+      for (let i = 0; i < 4097; i++) NodeFS.writeFileSync(NodePath.join(dist, String(i)), "");
+      const info = yield* Effect.promise(() => computeBuildDirectoryDigest(dist));
+      assert(info);
+      const { requestId, runId, buildId, testedHead } = makePayload(dist);
+      const build = {
+        requestId,
+        runId,
+        headRevision: testedHead,
+        buildId,
+        buildDir: dist,
+        buildDigest: info.digest,
+        route: "/",
+      };
+      yield* retainBuild(root, build);
+      assert.strictEqual(yield* loadBuild(root, build), "too_large");
+      const cache = NodePath.join(root, "review-builds");
+      assert.deepStrictEqual(
+        NodeFS.readdirSync(NodePath.join(cache, NodeFS.readdirSync(cache)[0]!)),
+        [".size"],
+      );
+      const entries = Array.from({ length: 5 }, (_, i) => {
+        const dir = NodePath.join(cache, String(i).repeat(64) + "-" + "a".repeat(64));
+        NodeFS.mkdirSync(dir);
+        NodeFS.writeFileSync(NodePath.join(dir, ".size"), String(128 * 1024 * 1024));
+        NodeFS.utimesSync(dir, i + 1, i + 1);
+        return dir;
+      });
+      yield* Effect.promise(() => pruneBuilds(root, 6000));
+      assert.deepStrictEqual(
+        entries.map((dir) => NodeFS.existsSync(dir)),
+        [false, true, true, true, true],
+      );
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  }),
+);
+
 it.live("opens only the verified site's files and withdraws a replaced build", () =>
   Effect.promise(async () => {
     const browser = await chromium.launch({ headless: true });
@@ -910,7 +955,31 @@ it.live("opens only the verified site's files and withdraws a replaced build", (
       assert.isTrue(
         await showBuild(
           context,
-          { route: "/checkout/?one#total", files: new Map([["checkout/index.html", body]]) },
+          {
+            route: "/checkout/?one#total",
+            files: new Map([
+              ["checkout/index.html", body],
+              ["frame.html", Buffer.from("<p>Inside frame</p>")],
+              [
+                "worker.js",
+                Buffer.from(`
+              onmessage = async () => {
+                const outside = "https://outside.invalid/";
+                const blocked = async (action) => {
+                  const violation = new Promise(resolve => {
+                    self.addEventListener("securitypolicyviolation", event =>
+                      resolve(event.effectiveDirective === "connect-src"), { once: true });
+                  });
+                  try { await action(); return false; } catch { return violation; }
+                };
+                postMessage([
+                  await blocked(() => fetch(outside)),
+                  typeof WebTransport === "function" && await blocked(() => new WebTransport(outside).ready)
+                ]);
+              };`),
+              ],
+            ]),
+          },
           async () => current,
         ),
       );
@@ -927,6 +996,23 @@ it.live("opens only the verified site's files and withdraws a replaced build", (
         await fetch("https://outside.invalid/").then(()=>false,()=>true)
       ])()`),
         ["undefined", "undefined", true, 404, true],
+      );
+      assert.deepStrictEqual(
+        await page.evaluate(`(async () => {
+        const frame = document.createElement("iframe");
+        frame.src = "/frame.html";
+        await new Promise(resolve => { frame.onload = resolve; document.body.append(frame); });
+        const worker = new Worker("/worker.js");
+        const result = await new Promise((resolve, reject) => {
+          worker.onmessage = e => resolve(e.data);
+          worker.onerror = () => reject(new Error("Worker did not load"));
+          worker.postMessage("check");
+        });
+        worker.terminate();
+        return [frame.contentDocument.body.textContent,
+          await frame.contentWindow.fetch("https://outside.invalid/").then(()=>false,()=>true), result];
+      })()`),
+        ["Inside frame", true, [true, true]],
       );
       current = false;
       await page

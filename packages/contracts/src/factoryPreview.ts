@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
@@ -109,15 +109,19 @@ export const OpenVerifiedBuild = Schema.Struct({
   reproduce: Schema.optionalKey(Schema.Literal(true)),
 });
 export type OpenVerifiedBuild = typeof OpenVerifiedBuild.Type;
-export const OpenBuildResult = Schema.Literals([
-  "opened",
-  "remote",
-  "stale",
-  "missing",
-  "different",
-  "browser",
-  "busy",
-  "unavailable",
+export const OpenBuildResult = Schema.Union([
+  Schema.Struct({ localhostPort: PositiveInt.check(Schema.isLessThanOrEqualTo(65535)) }),
+  Schema.Literals([
+    "too_large",
+    "opened",
+    "remote",
+    "stale",
+    "missing",
+    "different",
+    "browser",
+    "busy",
+    "unavailable",
+  ]),
 ]);
 export type OpenBuildResult = typeof OpenBuildResult.Type;
 

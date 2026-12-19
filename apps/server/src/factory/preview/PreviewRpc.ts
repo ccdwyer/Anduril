@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import { ServerConfig } from "../../config.ts";
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
 import type { B2RpcSession } from "../verification/VerificationGateways.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
@@ -227,6 +228,7 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const localhostPort = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig))?.port;
   const open = yield* makeBuildOpener;
   const openBuild: PreviewRpc["Service"]["openBuild"] = Effect.fn("PreviewRpc.openBuild")(
     function* (input, session, localViewer) {
@@ -244,7 +246,7 @@ const make = Effect.gen(function* () {
         "read_request",
         "open",
       );
-      if (localViewer !== true) return "remote" as const;
+      if (localViewer !== true) return localhostPort ? { localhostPort } : ("remote" as const);
       return yield* open(input, projectRoles, principal.actorId);
     },
   );

@@ -176,6 +176,7 @@ export const makeBuildOpener = Effect.gen(function* () {
           );
           snapshot = yield* loadBuild(base, id);
         }
+        if (snapshot === "too_large") return snapshot;
         if (!snapshot || snapshot.digest !== digest) return "different" as const;
         const verified = snapshot;
         return yield* Effect.promise(async (): Promise<OpenBuildResult> => {

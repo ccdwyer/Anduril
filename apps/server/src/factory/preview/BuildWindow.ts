@@ -113,7 +113,7 @@ async function installBuildRoutes(context: BrowserContext, build: BuildSnapshot)
       contentType: MIME_TYPES[NodePath.extname(file).toLowerCase()] ?? "application/octet-stream",
       headers: {
         "Content-Security-Policy":
-          "sandbox allow-scripts allow-same-origin allow-forms; default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'self'; base-uri 'self'",
+          "sandbox allow-scripts allow-same-origin allow-forms; default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; frame-src 'self' blob: data:; worker-src 'self' blob:; form-action 'self'; base-uri 'self'",
         "Permissions-Policy":
           "camera=(), microphone=(), geolocation=(), usb=(), payment=(), display-capture=(), clipboard-read=(), clipboard-write=()",
         "Referrer-Policy": "no-referrer",

@@ -35,7 +35,8 @@ function OpenBuild({
   const messages = {
     opening: gt`Opening this build…`,
     opened: gt`Opened in a separate window. Close it when you’re done.`,
-    remote: gt`Open Anduril on the computer it runs on to try this build.`,
+    remote: gt`On the computer running Anduril, open its localhost address to try this build.`,
+    too_large: gt`This site is too large to open here. The limit is 128 MiB and 4,096 files.`,
     stale: gt`This build is no longer current. Refresh the board.`,
     missing: gt`The saved files are missing. Rebuild locally without an agent? Only an exact match will open.`,
     different: gt`The verified files are unavailable. Ask the project owner to verify the build again.`,
@@ -60,7 +61,17 @@ function OpenBuild({
         {status === "missing" ? gt`Rebuild and open` : gt`Open this build`}
       </Button>
       <p className="text-muted-foreground">{gt`Opens on the server computer. Outside sites are blocked, so some images or services may be missing.`}</p>
-      {status && <p role="status">{messages[status]}</p>}
+      {status && (
+        <p role="status">
+          {typeof status === "object" ? (
+            <>
+              {messages.remote} <code>http://localhost:{status.localhostPort}</code>
+            </>
+          ) : (
+            messages[status]
+          )}
+        </p>
+      )}
     </div>
   );
 }

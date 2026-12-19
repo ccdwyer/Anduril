@@ -2115,7 +2115,16 @@ it.live(
       assert.strictEqual(verified.verification?.status, "verified");
       record(verified, yield* restored["factory.execution.getRunTrace"]({ projectId, requestId }));
       const cache = NodePath.join(server.home, "caches");
-      NodeFS.rmSync(NodePath.join(cache, "review-builds"), { recursive: true });
+      const reviews = NodePath.join(cache, "review-builds");
+      const [saved] = NodeFS.readdirSync(reviews);
+      assert(saved);
+      NodeFS.writeFileSync(NodePath.join(reviews, saved, ".size"), "too_large");
+      assert.strictEqual(yield* restored["factory.preview.openBuild"](openInput), "too_large");
+      assert.strictEqual(
+        yield* restored["factory.preview.openBuild"]({ ...openInput, reproduce: true }),
+        "too_large",
+      );
+      NodeFS.rmSync(reviews, { recursive: true });
       assert.strictEqual(yield* restored["factory.preview.openBuild"](openInput), "missing");
       assert.isFalse(NodeFS.existsSync(NodePath.join(cache, "review-builds")));
       const { cards } = yield* restored["factory.preview.listByRequest"]({ requestId });
