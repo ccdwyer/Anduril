@@ -143,7 +143,7 @@ const readLocalWorker = Effect.fn("ProjectReadiness.readLocalWorker")(
 
 const decodeWebPreset = Schema.decodeUnknownOption(Schema.fromJsonString(WebVerifierPresetConfig));
 
-const webVerifierDisabledBy = Effect.gen(function* () {
+export const webVerifierDisabledBy = Effect.gen(function* () {
   const all = (yield* setting("T3CODE_FACTORY_VERIFIERS_ENABLED")) !== "1";
   const web = (yield* setting("T3CODE_FACTORY_WEB_VERIFIER")) === "0";
   if (all) return web ? ("both" as const) : ("all" as const);
@@ -152,11 +152,11 @@ const webVerifierDisabledBy = Effect.gen(function* () {
 
 export const webChecksOptIn = Effect.gen(function* () {
   return (
-    !(yield* setting("T3CODE_FACTORY_VERIFIERS_ENABLED")) &&
-    (yield* setting("T3CODE_FACTORY_WEB_VERIFIER")) !== "0" &&
-    (yield* setting("T3CODE_FACTORY")) !== "0"
+    Option.isNone(yield* Config.option(Config.String("T3CODE_FACTORY_VERIFIERS_ENABLED"))) &&
+    (yield* Config.String("T3CODE_FACTORY_WEB_VERIFIER").pipe(Config.withDefault("1"))) !== "0" &&
+    (yield* Config.String("T3CODE_FACTORY").pipe(Config.withDefault("1"))) === "1"
   );
-});
+}).pipe(Effect.orElseSucceed(() => false));
 
 export const webVerifierEnabled = webVerifierDisabledBy.pipe(Effect.map((reason) => !reason));
 

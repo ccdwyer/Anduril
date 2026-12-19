@@ -1029,6 +1029,12 @@ it("requires a working web build tool before reporting project readiness", async
     browserReady: true,
   } as const;
   state.checkComputer
+    .mockResolvedValueOnce({
+      ...healthy,
+      webChecksOptIn: true,
+      webChecksCommand: "anduril up --web-checks",
+    })
+    .mockResolvedValueOnce({ ...healthy, webVerifierDisabledBy: "web" })
     .mockResolvedValueOnce({ ...healthy, isolationProblem: "Install bubblewrap" })
     .mockResolvedValueOnce({ ...healthy, webToolProblem: "npm" })
     .mockResolvedValue(healthy);
@@ -1045,6 +1051,13 @@ it("requires a working web build tool before reporting project readiness", async
     </RegistryContext.Provider>,
   );
   const ready = screen.getByText("This computer is ready for this project.");
+  await expect.element(screen.getByText("anduril up --web-checks")).toBeVisible();
+  expect(ready.query()).toBeNull();
+  await click("Check again");
+  await expect.element(screen.getByText(/turns off web checks/)).toBeVisible();
+  expect(screen.getByText(/--web-checks/).query()).toBeNull();
+  expect(ready.query()).toBeNull();
+  await click("Check again");
   await expect.element(screen.getByText("Install bubblewrap")).toBeVisible();
   expect(ready.query()).toBeNull();
   await click("Check again");

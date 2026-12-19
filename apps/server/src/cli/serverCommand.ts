@@ -10,10 +10,14 @@ import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
-import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
+import {
+  awaitServiceLauncherStop,
+  resolveServiceLauncherMode,
+} from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { isolateFactoryEnvironment } from "../factory/ServerEnvironment.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
+import { resolveBaseDir } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as AutomaticPort from "./automaticPort.ts";
 import {
@@ -22,6 +26,12 @@ import {
   resolveServerConfig,
   sharedServerCommandFlags,
 } from "./config.ts";
+
+import { hostShellWord } from "./invocation.ts";
+
+export const webChecksCommand = (managed: boolean, platform: NodeJS.Platform, baseDir?: string) =>
+  `${APP_CLI_NAME} ${managed ? "up" : "serve"} --web-checks` +
+  (baseDir ? " --base-dir " + hostShellWord(platform, baseDir) : "");
 
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
@@ -39,20 +49,32 @@ class IncompatibleDatabaseError extends Schema.TaggedError<IncompatibleDatabaseE
 const runServerCommand = Effect.fnUntraced(function* (
   flags: CliServerFlags,
   options?: {
-    readonly webChecks?: boolean;
+    readonly webChecks?: boolean | undefined;
     readonly startupPresentation?: ServerConfig.StartupPresentation;
     readonly forceAutoBootstrapProjectFromCwd?: boolean;
     readonly rejectRunningServer?: boolean;
   },
 ) {
   // Before config resolution, which claims a port and creates directories.
-  const provider = isolateFactoryEnvironment(options?.webChecks);
+  // A service upgrade can swap only the child. Older launchers already pass service.env.
+  const { managed } = yield* resolveServiceLauncherMode();
+  const serviceChecks =
+    managed && (yield* HostProcess.Environment).T3CODE_SERVICE_WEB_CHECKS === "true";
+  const provider = isolateFactoryEnvironment(options?.webChecks ?? serviceChecks);
   const [{ runServer }, DatabaseMaintenance] = yield* Effect.promise(() =>
     Promise.all([import("../server.ts"), import("../persistence/DatabaseMaintenance.ts")]),
   );
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
-  const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
+  const resolved = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
+  const config = {
+    ...resolved,
+    webChecksCommand: webChecksCommand(
+      managed,
+      yield* HostProcess.Platform,
+      resolved.baseDir === (yield* resolveBaseDir(undefined)) ? undefined : resolved.baseDir,
+    ),
+  };
   // Stored project roots are trimmed, so bootstrapping here could open a sibling instead.
   if (config.autoBootstrapProjectFromCwd && config.cwd !== config.cwd.trimEnd()) {
     return yield* new CliError.UserError({
@@ -112,7 +134,7 @@ const { autoBootstrapProjectFromCwd: _, ...serveCommandFlags } = sharedServerCom
 export const serveCommand = Command.make("serve", {
   ...serveCommandFlags,
   webChecks: Flag.Boolean("web-checks").pipe(
-    Flag.withDefault(false),
+    Flag.optional,
     Flag.withDescription("Allow project owners to set up browser checks for web builds."),
   ),
 }).pipe(
@@ -124,7 +146,7 @@ export const serveCommand = Command.make("serve", {
     runServerCommand(
       { ...flags, autoBootstrapProjectFromCwd: Option.none() },
       {
-        webChecks,
+        webChecks: Option.getOrUndefined(webChecks),
         startupPresentation: "headless",
         forceAutoBootstrapProjectFromCwd: false,
       },

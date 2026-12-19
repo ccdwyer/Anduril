@@ -14,12 +14,13 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { type HttpServerRequest, HttpServerResponse } from "effect/http";
+import { ServerConfig } from "../config.ts";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { ProjectRolePort, type ProjectRoleSession } from "../factory/roles/ProjectRolePort.ts";
 import {
   checkProjectBuildTool,
   webToolStatus,
-  webVerifierEnabled,
+  webVerifierDisabledBy,
   webChecksOptIn,
 } from "../factory/roles/ProjectReadiness.ts";
 import { readProjectProducts } from "../factory/roles/ProjectProducts.ts";
@@ -42,6 +43,7 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
   const providers = yield* ProviderRegistry;
   const settings = yield* ServerSettingsService;
   const roles = yield* ProjectRolePort;
+  const server = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
   const changing = new Set<string>();
   const run = Effect.fn("ComputerSetup.run")(function* (
     cmd: ComputerSetupCommand,
@@ -57,7 +59,8 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
       return { error: "unavailable" } as const;
     const project = found.value;
     const phoneOnly = (yield* readProjectProducts(cmd.projectId, sql))?.choice === "phone";
-    const web = !phoneOnly && (yield* webVerifierEnabled);
+    const disabledBy = phoneOnly ? undefined : yield* webVerifierDisabledBy;
+    const web = !phoneOnly && !disabledBy;
     const problem = web
       ? yield* checkProjectBuildTool(cmd.projectId, sql, project.workspaceRoot)
       : phoneOnly && !(yield* Effect.promise(isolationAvailable))
@@ -95,7 +98,13 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
             canInstallBrowser,
           }
         : {}),
-      ...(!phoneOnly && !web && (yield* webChecksOptIn) ? { webChecksOptIn: true } : {}),
+      ...(disabledBy ? { webVerifierDisabledBy: disabledBy } : {}),
+      ...(disabledBy === "all" && (yield* webChecksOptIn)
+        ? {
+            webChecksOptIn: true,
+            ...(server?.webChecksCommand ? { webChecksCommand: server.webChecksCommand } : {}),
+          }
+        : {}),
       agentReady: agents.length > 0,
       project: yield* inspectProjectSetup(project, tools.git),
     };

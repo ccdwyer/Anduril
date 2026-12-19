@@ -4,7 +4,7 @@ import type {
   EnvironmentId,
   ProjectId,
 } from "@t3tools/contracts";
-import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
+
 import { useGT } from "gt-react";
 import { CheckCircle2Icon, CircleAlertIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -114,12 +114,46 @@ function Download({ name, url }: { name: string; url: string }) {
   );
 }
 
-export function EnableWebChecks() {
+export function EnableWebChecks({
+  setup,
+  serverAdmin,
+}: {
+  serverAdmin: boolean;
+  setup: Pick<
+    ComputerSetupResponse,
+    "webChecksOptIn" | "webChecksCommand" | "webVerifierDisabledBy"
+  >;
+}) {
   const gt = useGT();
+  const reason = setup.webVerifierDisabledBy;
+  if (setup.webChecksOptIn && reason !== "web" && reason !== "both") {
+    const command = setup.webChecksCommand;
+    if (!command) return <span>{gt`Ask the server administrator to turn on web checks.`}</span>;
+    return (
+      <span className="text-xs">
+        {command.includes(" up --web-checks")
+          ? gt`Run this on the server computer. Restarting the background service stops running agent turns.`
+          : gt`Stop the server in its terminal, then run this command to turn on web checks.`}
+        <code className="mt-1 block select-all wrap-anywhere">{command}</code>
+      </span>
+    );
+  }
   return (
     <span className="text-xs">
-      {gt`To enable web checks, restart the server with`}{" "}
-      <code className="whitespace-nowrap select-all">{APP_CLI_NAME} serve --web-checks</code>
+      {reason === "web"
+        ? gt`A server environment setting turns off web checks.`
+        : reason === "both"
+          ? gt`Server environment settings turn off all checks and web checks individually.`
+          : gt`A server environment setting prevents web checks from starting.`}{" "}
+      {serverAdmin ? (
+        <>
+          {reason !== "all" && gt`Remove ANDURIL_FACTORY_WEB_VERIFIER=0.`}{" "}
+          {reason !== "web" && gt`Check ANDURIL_FACTORY and ANDURIL_FACTORY_VERIFIERS_ENABLED.`}{" "}
+          {gt`Then restart the server.`}
+        </>
+      ) : (
+        gt`Ask the server administrator to change the setting and restart the server.`
+      )}
     </span>
   );
 }
@@ -186,7 +220,9 @@ export function ToolCheck({ state }: { state: Check }) {
       )}
       {info?.isolationProblem && <p role="status">{info.isolationProblem}</p>}
       {info?.webToolProblem && <WebToolProblem tool={info.webToolProblem} />}
-      {info?.webChecksOptIn && <EnableWebChecks />}
+      {(info?.webVerifierDisabledBy || info?.webChecksOptIn) && (
+        <EnableWebChecks setup={info} serverAdmin />
+      )}
       {info?.browserReady === false && info.project && (
         <div className="space-y-2">
           <Status

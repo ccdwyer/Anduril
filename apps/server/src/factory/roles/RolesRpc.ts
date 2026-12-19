@@ -82,10 +82,8 @@ const make = Effect.gen(function* () {
   const fs = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
   const bridge = Option.getOrUndefined(yield* Effect.serviceOption(WorkflowExecutionBridge));
   const providers = Option.getOrUndefined(yield* Effect.serviceOption(ProviderRegistry));
-  const desktopHost = Option.exists(
-    yield* Effect.serviceOption(ServerConfig),
-    (config) => config.mode === "desktop",
-  );
+  const server = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
+  const desktopHost = server?.mode === "desktop";
 
   const environmentAuth = yield* EnvironmentAuth;
   // Cleanup only: once Factory has an owner, redeeming a `pair --first-owner` link is refused,
@@ -307,6 +305,11 @@ const make = Effect.gen(function* () {
           : {}),
         readiness: {
           ...shared,
+          ...(shared.webChecksOptIn &&
+          server?.webChecksCommand &&
+          session.scopes.includes(AuthEnvironmentMaintainScope)
+            ? { webChecksCommand: server.webChecksCommand }
+            : {}),
           ...(browserReady === undefined ? {} : { browserReady }),
           ...(choosesModel && defaultModel ? { defaultModel } : {}),
           ...(choosesModel && modelChoices ? { modelChoices } : {}),

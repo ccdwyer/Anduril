@@ -1148,7 +1148,10 @@ setInterval(() => {}, 1_000);
       const databasePath = path.join(root, "userdata", "state.sqlite");
       const observationsPath = path.join(root, "environment-observations.jsonl");
       const envPath = path.join(root, SERVICE_ENV_FILE);
-      yield* fs.writeFileString(envPath, "T3CODE_TEST_SERVICE_TOKEN=initial\n");
+      yield* fs.writeFileString(
+        envPath,
+        "T3CODE_TEST_SERVICE_TOKEN=initial\nT3CODE_SERVICE_WEB_CHECKS=true\n",
+      );
       vi.stubEnv("T3CODE_HOME", root);
       vi.stubEnv("T3CODE_TEST_SERVICE_TOKEN", "inherited");
       yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
@@ -1160,6 +1163,7 @@ import { appendFileSync, writeFileSync } from "node:fs";
 const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
 appendFileSync(${JSON.stringify(observationsPath)}, JSON.stringify({
   token: process.env.T3CODE_TEST_SERVICE_TOKEN,
+  webChecks: process.env.T3CODE_SERVICE_WEB_CHECKS,
   update: context.update?.status ?? "active",
 }) + "\\n");
 if (context.update?.status === "pending") {
@@ -1220,9 +1224,9 @@ if (context.update?.status === "pending") {
         .split("\n")
         .map((line) => JSON.parse(line));
       assert.deepEqual(observations, [
-        { token: "initial", update: "active" },
-        { token: "initial", update: "pending" },
-        { token: "initial", update: "rolled-back" },
+        { token: "initial", webChecks: "true", update: "active" },
+        { token: "initial", webChecks: "true", update: "pending" },
+        { token: "initial", webChecks: "true", update: "rolled-back" },
       ]);
       assert.equal((yield* HostProcess.Environment).T3CODE_TEST_SERVICE_TOKEN, "inherited");
       assert.equal(yield* fs.readFileString(envPath), "T3CODE_TEST_SERVICE_TOKEN=changed\n");

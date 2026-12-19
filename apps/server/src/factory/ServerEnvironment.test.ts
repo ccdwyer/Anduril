@@ -6,15 +6,16 @@ import { withoutFactorySecrets } from "@t3tools/shared/HostProcess";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Command } from "effect/cli";
 import * as Effect from "effect/Effect";
-import { serveCommand } from "../cli/serverCommand.ts";
+import * as Option from "effect/Option";
+import { serveCommand, webChecksCommand } from "../cli/serverCommand.ts";
 
 it.effect("keeps web checks opt-in for terminal and service launches", () =>
   Effect.gen(function* () {
-    const parsed: boolean[] = [];
+    const parsed: Array<boolean | undefined> = [];
     const serve = serveCommand.pipe(
       Command.withHandler(({ webChecks }) =>
         Effect.sync(() => {
-          parsed.push(webChecks);
+          parsed.push(Option.getOrUndefined(webChecks));
         }),
       ),
     );
@@ -22,9 +23,20 @@ it.effect("keeps web checks opt-in for terminal and service launches", () =>
     yield* run([]);
     yield* run(["--no-lan"]);
     yield* run(["--web-checks"]);
-    expect(parsed).toEqual([false, false, true]);
+    yield* run(["--no-web-checks"]);
+    expect(parsed).toEqual([undefined, undefined, true, false]);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it("points web checks at the same home using the server's launch mode", () => {
+  expect(webChecksCommand(false, "linux")).toBe("anduril serve --web-checks");
+  expect(webChecksCommand(true, "darwin", "/custom home")).toBe(
+    "anduril up --web-checks --base-dir '/custom home'",
+  );
+  expect(webChecksCommand(false, "win32", "D:/custom home")).toBe(
+    'anduril serve --web-checks --base-dir "D:/custom home"',
+  );
+});
 
 const privateKeys = [
   "T3CODE_FACTORY_QUEUE_POSTGRES_URL",

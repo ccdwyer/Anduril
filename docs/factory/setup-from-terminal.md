@@ -10,10 +10,12 @@ The commands recognize an agent's shell by the variables agent tools set in it: 
 
 ## 1. Start the server with Factory on
 
-From a release install:
+For the background service, run `anduril up --web-checks` on the server computer. A restart stops running agent turns. The choice survives upgrades and restarts. Use `anduril up --no-web-checks` to turn it off. If the service uses a custom home, include its `--base-dir` on every command.
+
+To keep the server running in a terminal instead, use this command from a release install.
 
 ```sh
-ANDURIL_FACTORY=1 ANDURIL_FACTORY_VERIFIERS_ENABLED=1 anduril serve
+anduril serve --web-checks
 ```
 
 From a checkout of the Anduril repository, install dependencies and build the web UI once, then start the server from source:
@@ -21,14 +23,16 @@ From a checkout of the Anduril repository, install dependencies and build the we
 ```sh
 vp i
 vp run --filter @t3tools/web build
-ANDURIL_FACTORY=1 ANDURIL_FACTORY_VERIFIERS_ENABLED=1 node apps/server/src/bin.ts serve
+node apps/server/src/bin.ts serve --web-checks
 ```
 
 The server serves the web UI from `apps/web/dist`. If you skip the build, it serves only its API and prints how to build the UI. Rebuild after you pull new web changes.
 
-Web verification is on once verifiers are on. iOS needs `ANDURIL_FACTORY_IOS_VERIFIER=1` and a Mac. Android needs `ANDURIL_FACTORY_ANDROID_VERIFIER=1`. The [README](../../README.md) lists every Factory switch.
+These commands allow web checks without installing a browser or authorizing paid builds. If needed, install the browser in **Computer setup**. Explicit server environment settings take precedence.
 
-Leave the server running and use a second terminal for the steps below. When you run Anduril from source, replace `anduril` with `node apps/server/src/bin.ts`.
+For phone checks, configure Factory and its verifiers separately. iOS needs `ANDURIL_FACTORY_IOS_VERIFIER=1` and a Mac. Android needs `ANDURIL_FACTORY_ANDROID_VERIFIER=1`. The [README](../../README.md) lists every Factory switch.
+
+If you started the server in a terminal, leave it running and use a second terminal for the steps below. When you run Anduril from source, replace `anduril` with `node apps/server/src/bin.ts`.
 
 ## 2. Add the project
 

@@ -65,6 +65,7 @@ interface Setup {
   /** An installed service with no T3CODE_LAN or T3CODE_HOST keeps the old default: on. */
   readonly lanFromOldDefault: boolean;
   readonly host: string | undefined;
+  readonly webChecks: string | undefined;
 }
 
 /**
@@ -108,19 +109,26 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
     lan: Option.getOrElse(lan, () => servesThisHome),
     lanFromOldDefault: Option.isNone(lan) && servesThisHome && entries.T3CODE_HOST === undefined,
     host: entries.T3CODE_HOST,
+    webChecks: entries.T3CODE_SERVICE_WEB_CHECKS,
   } satisfies Setup;
 });
 
 /**
- * The routes `t3 up` starts from. With no route flag it asks about every
- * route, starting a machine with no service from Anduril Connect. Any route flag
- * means it asks nothing and keeps the routes not named as they are.
+ * With no route or web-check flag, ask about access and offer Connect on a new machine.
+ * Explicit web checks alone must never open a new route.
  */
 export const planRoutes = (
   setup: { readonly installed: boolean; readonly connect: boolean | null; readonly lan: boolean },
-  flags: { readonly connect: Option.Option<boolean>; readonly lan: Option.Option<boolean> },
+  flags: {
+    readonly connect: Option.Option<boolean>;
+    readonly lan: Option.Option<boolean>;
+    readonly webChecks?: Option.Option<boolean>;
+  },
 ) => {
-  const ask = Option.isNone(flags.connect) && Option.isNone(flags.lan);
+  const ask =
+    Option.isNone(flags.connect) &&
+    Option.isNone(flags.lan) &&
+    Option.isNone(flags.webChecks ?? Option.none());
   const start = {
     connect: setup.connect === true || (ask && !setup.installed && setup.connect !== null),
     lan: setup.lan,
@@ -240,6 +248,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   readonly baseDir: Option.Option<string>;
   readonly connect: Option.Option<boolean>;
   readonly lan: Option.Option<boolean>;
+  readonly webChecks: Option.Option<boolean>;
   readonly yes: boolean;
   readonly headless: boolean;
 }) {
@@ -266,6 +275,12 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     });
   }
 
+  const webChecks = Option.match(flags.webChecks, {
+    onNone: () => before.webChecks,
+    onSome: String,
+  });
+  const webChanged = webChecks !== before.webChecks;
+  const webPatch = webChanged ? { T3CODE_SERVICE_WEB_CHECKS: webChecks } : {};
   const current = { connect: before.connect === true, lan: before.lan };
   // A publish-only link is not "on", but a rollback must put it back.
   const priorPublishOnly =
@@ -313,11 +328,20 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     clearAuthorization: false,
   });
   // Nothing to run in the background, but a route left on still gets turned off.
-  if (!before.service.installed && !routes.connect && !routes.lan) {
+  if (
+    !before.service.installed &&
+    !routes.connect &&
+    !routes.lan &&
+    !Option.contains(flags.webChecks, true)
+  ) {
     if (current.connect || before.connectRevoked) {
       yield* disconnect;
     }
-    if (current.lan) yield* CliService.writeServiceEnv(baseDir, { T3CODE_LAN: "false" });
+    if (current.lan || webChanged)
+      yield* CliService.writeServiceEnv(baseDir, {
+        ...(current.lan ? { T3CODE_LAN: "false" } : {}),
+        ...webPatch,
+      });
     return yield* Console.log(formatNextSteps(routes, false, hints));
   }
   const { installedVersion } = before.service;
@@ -332,7 +356,9 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   const restart =
     before.service.installed &&
     (before.service.current || newer) &&
-    (needsRestart(current, routes) || stopped);
+    (needsRestart(current, routes) ||
+      (webChecks === "true") !== (before.webChecks === "true") ||
+      stopped);
   // An older or broken service is reinstalled, which restarts it too.
   const update = before.service.installed && !before.service.current && !newer && !stopped;
   if ((restart || update) && interactive && !stopped) {
@@ -364,13 +390,19 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       : false;
   const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.T3CODE_LAN;
   // Also with no service manager: the file records the choice that `t3 status` shows.
-  yield* CliService.writeServiceEnv(baseDir, { T3CODE_LAN: String(routes.lan) });
+  yield* CliService.writeServiceEnv(baseDir, {
+    T3CODE_LAN: String(routes.lan),
+    ...webPatch,
+  });
   // When the service step fails, an installed service still runs with the old
   // value, so the file goes back to match it.
   // A new Anduril Connect link is undone too, with any tunnel the failed start saved, so a
   // rerun sees it as a change and restarts. The sign-in stays.
   const restoreServiceEnv = before.service.installed
-    ? CliService.writeServiceEnv(baseDir, { T3CODE_LAN: previousLan }).pipe(
+    ? CliService.writeServiceEnv(baseDir, {
+        T3CODE_LAN: previousLan,
+        ...(webChanged ? { T3CODE_SERVICE_WEB_CHECKS: before.webChecks } : {}),
+      }).pipe(
         Effect.andThen(
           !routes.connect || current.connect
             ? Effect.void
@@ -396,6 +428,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       ...baseDirArgs,
       // Explicit either way, so a T3CODE_LAN in the shell cannot override the choice.
       routes.lan ? "--lan" : "--no-lan",
+      ...(webChecks === "true" ? ["--web-checks"] : []),
     ]);
     yield* Console.log(`${reason} Keep this command running:\n  ${command}`);
     // A host wins over --lan and --no-lan, as it does in service.env.
@@ -496,6 +529,12 @@ export const upCommand = Command.make("up", {
     ),
     Flag.optional,
   ),
+  webChecks: Flag.Boolean("web-checks").pipe(
+    Flag.optional,
+    Flag.withDescription(
+      "Start Factory with browser checks for the background service. Use --no-web-checks to remove this choice. Omit both to keep it.",
+    ),
+  ),
   yes: Flag.Boolean("yes").pipe(
     Flag.withDescription(
       "Ask nothing. Keep the access settings; a new machine gets Anduril Connect. A restart stops running agent turns.",
@@ -562,6 +601,7 @@ export const connectCommand = Command.make("connect", {
           ...flags,
           connect: Option.some(true),
           lan: Option.none(),
+          webChecks: Option.none(),
           yes: false,
         });
       }),
