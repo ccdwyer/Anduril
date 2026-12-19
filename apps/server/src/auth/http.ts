@@ -39,6 +39,8 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
+import { ServerConfig } from "../config.ts";
+import { resolveReusableDevAuth } from "./ReusableDevAuth.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { traceAuthenticatedRelayRequest, traceRelayRequest } from "../cloud/traceRelayRequest.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
@@ -155,7 +157,7 @@ export function failEnvironmentScopeRequired(requiredScope: AuthEnvironmentScope
   );
 }
 
-function failEnvironmentOperationForbidden(reason: "current_session_revoke_not_allowed") {
+function failEnvironmentOperationForbidden(reason: EnvironmentOperationForbiddenError["reason"]) {
   return currentEnvironmentTraceId.pipe(
     Effect.flatMap((traceId) =>
       Effect.fail(
@@ -301,6 +303,11 @@ export const layer = HttpApiBuilder.group(
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
 
+    // A reusable dev cookie spans servers and would immediately sign this browser back in.
+    const dev = resolveReusableDevAuth(yield* ServerConfig);
+    const hasDevCookie = (request: HttpServerRequest.HttpServerRequest) =>
+      dev !== undefined && request.cookies[dev.cookieName] !== undefined;
+
     return handlers
       .handle(
         "session",
@@ -328,7 +335,11 @@ export const layer = HttpApiBuilder.group(
               );
               yield* appendCredentialResponseHeaders;
             }
-            return result;
+            return result.authenticated &&
+              result.sessionMethod === "browser-session-cookie" &&
+              !hasDevCookie(request)
+              ? { ...result, canSignOutBrowser: true }
+              : result;
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("internal_error", error),
@@ -553,6 +564,56 @@ export const layer = HttpApiBuilder.group(
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("pairing_link_revoke_failed", error),
+          ),
+        ),
+      )
+      .handle(
+        "signOutBrowser",
+        Effect.fn("environment.auth.signOutBrowser")(
+          function* (args) {
+            yield* annotateEnvironmentRequest(args.endpoint.identifier);
+            const session = yield* EnvironmentAuthenticatedPrincipal;
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const credential = EnvironmentAuth.selectRequestCredential(
+              request,
+              sessions.cookieName,
+              sessions.legacyCookieName,
+            );
+            if (
+              hasDevCookie(request) ||
+              session.sessionId !== args.payload.expectedSessionId ||
+              session.method !== "browser-session-cookie" ||
+              !credential ||
+              !EnvironmentAuth.isBrowserCookieCredential(credential.source)
+            ) {
+              return yield* failEnvironmentOperationForbidden("browser_session_changed");
+            }
+            const options = sessionCookieOptions(request);
+            let cookies = yield* Effect.fromResult(
+              Cookies.expireCookie(Cookies.empty, sessions.cookieName, options),
+            ).pipe(Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")));
+            // The legacy name is shared across ports. Only clear a cookie issued by this server.
+            const legacy = sessions.legacyCookieName;
+            if (
+              legacy &&
+              request.cookies[legacy] &&
+              (credential.source === "legacy-cookie" ||
+                request.cookies[legacy] === credential.token ||
+                (yield* sessions.verify(request.cookies[legacy]).pipe(Effect.isSuccess)))
+            ) {
+              cookies = yield* Effect.fromResult(
+                Cookies.expireCookie(cookies, legacy, options),
+              ).pipe(Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")));
+            }
+            const revoked = yield* serverAuth.revokeSession(session.sessionId);
+            yield* HttpEffect.appendPreResponseHandler((_request, response) =>
+              Effect.succeed(HttpServerResponse.mergeCookies(response, cookies)),
+            );
+            yield* appendCredentialResponseHeaders;
+            return { revoked };
+          },
+          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+            failEnvironmentInternal("client_session_revoke_failed", error),
           ),
         ),
       )

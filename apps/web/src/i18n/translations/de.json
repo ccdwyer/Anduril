@@ -18200,6 +18200,10 @@
     },
     " fehlgeschlagen"
   ],
+  "bbf06cdfdd8ec4d1": "Auf diesem Server in allen Tabs dieses Browsers abmelden? Gespeicherte Entwürfe und zwischengespeicherte Chats dieses Servers werden hier gelöscht. Andere Server und Anduril Connect bleiben verbunden.",
+  "f2133f6e6b8d14ef": "Bitte für die Rückkehr um einen neuen Kopplungslink. Wenn dir das Projekt gehört, führe auf dem Servercomputer anduril pair --recover-owner aus. Im Quellordner lautet der Befehl node apps/server/dist/bin.mjs pair --recover-owner.",
+  "63d18a156d3f56c8": "In diesem Browser abmelden",
+  "66c59b69aabdc5f3": "Abmeldung nicht bestätigt. Lade die Seite neu und versuche es noch einmal.",
   "ed54c0ae91cde3e2": "Die Änderungen konnten nicht vorbereitet werden. Hilfe findest du unter „Erweitert“.",
   "0a3b48e9d137869d": "Tastenkürzel gespeichert",
   "427e93936e9b1b90": ["Verwende ", ["shortcut"], " aus einer anderen App."],

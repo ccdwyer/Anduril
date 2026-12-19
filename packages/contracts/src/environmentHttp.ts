@@ -170,6 +170,7 @@ export type EnvironmentAuthCredentialFailureReason =
 
 export const EnvironmentOperationForbiddenReason = Schema.Literals([
   "current_session_revoke_not_allowed",
+  "browser_session_changed",
 ]);
 export type EnvironmentOperationForbiddenReason = typeof EnvironmentOperationForbiddenReason.Type;
 
@@ -681,6 +682,13 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       payload: AuthRevokePairingLinkInput,
       success: AuthPairingLinkRevokeResult,
       error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("signOutBrowser", "/api/auth/sign-out", {
+      payload: Schema.Struct({ expectedSessionId: AuthSessionId }),
+      success: AuthClientSessionRevokeResult,
+      error: [EnvironmentOperationForbiddenError, EnvironmentInternalError],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

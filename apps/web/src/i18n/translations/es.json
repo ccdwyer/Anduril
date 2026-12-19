@@ -18176,6 +18176,10 @@
       "v": "v"
     }
   ],
+  "bbf06cdfdd8ec4d1": "¿Cerrar la sesión de este servidor en todas las pestañas de este navegador? Se borrarán los borradores guardados y los chats en caché de este servidor. Los demás servidores y Anduril Connect seguirán conectados.",
+  "f2133f6e6b8d14ef": "Para volver, pide un nuevo enlace de vinculación. Si el proyecto es tuyo, ejecuta anduril pair --recover-owner en el equipo del servidor. Desde el código fuente, ejecuta node apps/server/dist/bin.mjs pair --recover-owner.",
+  "63d18a156d3f56c8": "Cerrar sesión en este navegador",
+  "66c59b69aabdc5f3": "No se pudo confirmar el cierre de sesión. Recarga la página e inténtalo de nuevo.",
   "ed54c0ae91cde3e2": "No se pudieron preparar los cambios. Consulta Avanzado para obtener ayuda.",
   "0a3b48e9d137869d": "Atajo guardado",
   "427e93936e9b1b90": ["Usa ", ["shortcut"], " desde otra app."],

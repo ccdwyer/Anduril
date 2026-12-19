@@ -18026,6 +18026,10 @@
       "v": "v"
     }
   ],
+  "bbf06cdfdd8ec4d1": "Logga ut från den här servern i alla flikar i webbläsaren? Serverns sparade utkast och cachade chattar rensas här. Andra servrar och Anduril Connect förblir anslutna.",
+  "f2133f6e6b8d14ef": "Be om en ny parkopplingslänk för att komma tillbaka. Om du äger projektet kör du anduril pair --recover-owner på serverdatorn. Från källkoden kör du node apps/server/dist/bin.mjs pair --recover-owner.",
+  "63d18a156d3f56c8": "Logga ut i den här webbläsaren",
+  "66c59b69aabdc5f3": "Utloggningen kunde inte bekräftas. Ladda om sidan och försök igen.",
   "ed54c0ae91cde3e2": "Kunde inte förbereda ändringarna. Se Avancerat för hjälp.",
   "0a3b48e9d137869d": "Kortkommandot sparades",
   "427e93936e9b1b90": ["Använd ", ["shortcut"], " från en annan app."],

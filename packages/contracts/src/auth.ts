@@ -540,6 +540,7 @@ export const AuthSessionRevocationReason = Schema.Literal("first_owner_claimed")
 export type AuthSessionRevocationReason = typeof AuthSessionRevocationReason.Type;
 
 export const AuthSessionState = Schema.Struct({
+  canSignOutBrowser: Schema.optionalKey(Schema.Boolean),
   revocationReason: ForwardCompatibleOptional(AuthSessionRevocationReason),
   authenticated: Schema.Boolean,
   auth: ServerAuthDescriptor,
