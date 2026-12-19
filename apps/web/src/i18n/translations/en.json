@@ -27373,5 +27373,27 @@
   "82fc6512aa109bd2": "Sign in to Claude and check the model price in Project setup.",
   "dfffc694259a66ee": "The same model will review its own work. This isn't an independent view.",
   "baaa98e58f371a09": "You’ll get a second look from another Claude model.",
-  "b71da25d0078f2fc": "Publish workflow change"
+  "b71da25d0078f2fc": "Publish workflow change",
+  "996b872fa0ea25ab": "Second model’s opinion",
+  "37916c9779d334a8": "Each ticket was reviewed separately. The combined result was not reviewed by the second model.",
+  "0323bea010f0fe23": ["Ticket ", ["ticket"]],
+  "aec65e07e4b44221": ["Built by ", ["builder"]],
+  "5bf14b8e196209f3": "not known",
+  "6efde225033848b8": ["Reviewed by ", ["reviewer"]],
+  "e431748811d66f0f": "The second review did not finish",
+  "035884d97dcf34ac": "No second review was recorded for this change.",
+  "40cca3237c47fa38": "This change is too large for the second review",
+  "62be2daf8c01a23c": "The second review may have been charged. Its cost is still being checked.",
+  "84fbf542252a3481": "A project owner settled this turn at its estimated cost.",
+  "f39982ed058a7546": "Claude's usage limit was reached.",
+  "ba24c73a15783c27": "Claude refused the sign-in.",
+  "2fb9b9c1266b0054": "Claude was too busy.",
+  "8c4f4fe505c97987": "Claude declined the second review. Nothing was charged.",
+  "e81db12d21005676": "The recorded change could not be read for the second review.",
+  "3f427f1e7f023dcd": "Claude did not return a usable second review.",
+  "17eaeee334e84ce2": "Turn off the second review before customizing this workflow.",
+  "86ceaf8efb907da1": [
+    "Wait until these builds reach approval or stop them. If a review receipt was lost, settle the turn on the Board. ",
+    ["requests"]
+  ]
 }

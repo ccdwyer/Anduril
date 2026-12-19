@@ -1,3 +1,4 @@
+import { REVIEW_EDIT_WARNING } from "@t3tools/shared/factoryWorkflowProposals";
 import {
   PositiveInt,
   TrimmedNonEmptyString,
@@ -313,7 +314,9 @@ export function VersionPublishBar(props: VersionPublishBarProps) {
                 <li
                   key={`${issue.severity}:${issue.code}:${issue.nodeId ?? ""}:${issue.edgeId ?? ""}:${issue.message}`}
                 >
-                  {`[${issue.severity}] ${issue.code}: ${issue.message}`}
+                  {issue.message === REVIEW_EDIT_WARNING
+                    ? gt`Turn off the second review before customizing this workflow.`
+                    : `[${issue.severity}] ${issue.code}: ${issue.message}`}
                 </li>
               ))}
             </ul>

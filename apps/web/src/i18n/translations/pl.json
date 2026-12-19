@@ -29505,5 +29505,27 @@
   "82fc6512aa109bd2": "Zaloguj się do Claude i sprawdź cenę modelu w ustawieniach projektu.",
   "dfffc694259a66ee": "Ten sam model sprawdzi własną pracę. Nie będzie to niezależna opinia.",
   "baaa98e58f371a09": "Inny model Claude przyjrzy się zmianom ponownie.",
-  "b71da25d0078f2fc": "Opublikuj zmianę przepływu"
+  "b71da25d0078f2fc": "Opublikuj zmianę przepływu",
+  "996b872fa0ea25ab": "Opinia drugiego modelu",
+  "37916c9779d334a8": "Każde zgłoszenie sprawdzono osobno. Drugi model nie sprawdził łącznego wyniku.",
+  "0323bea010f0fe23": ["Zgłoszenie ", ["ticket"]],
+  "aec65e07e4b44221": ["Model tworzący: ", ["builder"]],
+  "5bf14b8e196209f3": "nieznany",
+  "6efde225033848b8": ["Model sprawdzający: ", ["reviewer"]],
+  "e431748811d66f0f": "Druga weryfikacja nie została ukończona",
+  "035884d97dcf34ac": "Nie zarejestrowano drugiej weryfikacji tej zmiany.",
+  "40cca3237c47fa38": "Ta zmiana jest zbyt duża do drugiej weryfikacji",
+  "62be2daf8c01a23c": "Za drugą weryfikację mogła zostać naliczona opłata. Koszt jest nadal sprawdzany.",
+  "84fbf542252a3481": "Właściciel projektu rozliczył tę turę według szacowanego kosztu.",
+  "f39982ed058a7546": "Osiągnięto limit użycia Claude.",
+  "ba24c73a15783c27": "Claude odrzucił logowanie.",
+  "2fb9b9c1266b0054": "Claude był przeciążony.",
+  "8c4f4fe505c97987": "Claude odmówił drugiej weryfikacji. Nie naliczono opłat.",
+  "e81db12d21005676": "Nie udało się odczytać zapisanej zmiany do drugiej weryfikacji.",
+  "3f427f1e7f023dcd": "Claude nie zwrócił użytecznego wyniku drugiej weryfikacji.",
+  "17eaeee334e84ce2": "Wyłącz drugą weryfikację przed dostosowaniem tego procesu.",
+  "86ceaf8efb907da1": [
+    "Poczekaj, aż te kompilacje trafią do zatwierdzenia, lub je zatrzymaj. Jeśli zaginęło potwierdzenie weryfikacji, rozlicz turę na tablicy. ",
+    ["requests"]
+  ]
 }

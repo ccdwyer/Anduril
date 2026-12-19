@@ -27899,5 +27899,27 @@
   "82fc6512aa109bd2": "Connectez-vous à Claude et vérifiez le tarif du modèle dans la configuration du projet.",
   "dfffc694259a66ee": "Le même modèle relira son propre travail. Cet avis ne sera pas indépendant.",
   "baaa98e58f371a09": "Un autre modèle Claude donnera un deuxième avis.",
-  "b71da25d0078f2fc": "Publier la modification du flux"
+  "b71da25d0078f2fc": "Publier la modification du flux",
+  "996b872fa0ea25ab": "Avis du second modèle",
+  "37916c9779d334a8": "Chaque ticket a été examiné séparément. Le second modèle n’a pas examiné le résultat global.",
+  "0323bea010f0fe23": ["Ticket ", ["ticket"]],
+  "aec65e07e4b44221": ["Créé par ", ["builder"]],
+  "5bf14b8e196209f3": "inconnu",
+  "6efde225033848b8": ["Examiné par ", ["reviewer"]],
+  "e431748811d66f0f": "Le second examen n’a pas abouti",
+  "035884d97dcf34ac": "Aucun second examen n’a été enregistré pour cette modification.",
+  "40cca3237c47fa38": "Cette modification est trop volumineuse pour le second examen",
+  "62be2daf8c01a23c": "Le second examen a peut-être été facturé. Son coût est en cours de vérification.",
+  "84fbf542252a3481": "Un propriétaire du projet a réglé ce tour au coût estimé.",
+  "f39982ed058a7546": "La limite d’utilisation de Claude a été atteinte.",
+  "ba24c73a15783c27": "Claude a refusé la connexion.",
+  "2fb9b9c1266b0054": "Claude était surchargé.",
+  "8c4f4fe505c97987": "Claude a refusé le second examen. Aucun montant n’a été facturé.",
+  "e81db12d21005676": "La modification enregistrée n’a pas pu être lue pour le second examen.",
+  "3f427f1e7f023dcd": "Claude n’a pas fourni de second examen exploitable.",
+  "17eaeee334e84ce2": "Désactivez le second examen avant de personnaliser ce workflow.",
+  "86ceaf8efb907da1": [
+    "Attendez que ces builds soient prêts à être approuvés ou arrêtez-les. Si le reçu d’un examen a été perdu, réglez le tour sur le tableau. ",
+    ["requests"]
+  ]
 }

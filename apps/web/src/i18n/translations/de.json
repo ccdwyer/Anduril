@@ -27863,5 +27863,27 @@
   "82fc6512aa109bd2": "Melde dich bei Claude an und prüfe den Modellpreis in der Projekteinrichtung.",
   "dfffc694259a66ee": "Dasselbe Modell prüft seine eigene Arbeit. Das ist keine unabhängige Einschätzung.",
   "baaa98e58f371a09": "Ein anderes Claude-Modell wirft einen zweiten Blick darauf.",
-  "b71da25d0078f2fc": "Workflow-Änderung veröffentlichen"
+  "b71da25d0078f2fc": "Workflow-Änderung veröffentlichen",
+  "996b872fa0ea25ab": "Einschätzung des zweiten Modells",
+  "37916c9779d334a8": "Jedes Ticket wurde einzeln geprüft. Das zweite Modell hat das Gesamtergebnis nicht geprüft.",
+  "0323bea010f0fe23": ["Ticket ", ["ticket"]],
+  "aec65e07e4b44221": ["Erstellt von ", ["builder"]],
+  "5bf14b8e196209f3": "unbekannt",
+  "6efde225033848b8": ["Geprüft von ", ["reviewer"]],
+  "e431748811d66f0f": "Die zweite Prüfung wurde nicht abgeschlossen",
+  "035884d97dcf34ac": "Für diese Änderung wurde keine zweite Prüfung erfasst.",
+  "40cca3237c47fa38": "Diese Änderung ist zu groß für die zweite Prüfung",
+  "62be2daf8c01a23c": "Die zweite Prüfung wurde möglicherweise berechnet. Die Kosten werden noch geprüft.",
+  "84fbf542252a3481": "Ein Projektinhaber hat den geschätzten Betrag für diesen Durchgang abgerechnet.",
+  "f39982ed058a7546": "Das Nutzungslimit von Claude wurde erreicht.",
+  "ba24c73a15783c27": "Claude hat die Anmeldung abgelehnt.",
+  "2fb9b9c1266b0054": "Claude war überlastet.",
+  "8c4f4fe505c97987": "Claude hat die zweite Prüfung abgelehnt. Es wurde nichts berechnet.",
+  "e81db12d21005676": "Die gespeicherte Änderung war für die zweite Prüfung nicht lesbar.",
+  "3f427f1e7f023dcd": "Claude hat keine verwertbare zweite Prüfung geliefert.",
+  "17eaeee334e84ce2": "Deaktiviere die zweite Prüfung, bevor du diesen Workflow anpasst.",
+  "86ceaf8efb907da1": [
+    "Warte, bis diese Builds zur Freigabe bereit sind, oder stoppe sie. Fehlt ein Prüfbeleg, rechne den Durchgang auf dem Board ab. ",
+    ["requests"]
+  ]
 }

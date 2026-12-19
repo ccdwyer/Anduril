@@ -292,7 +292,17 @@ export async function publishSecondReview(
     undefined,
     workflowVersion,
   );
-  if (outcome.status === "failed") unwrapAuthoring(outcome.result, false, gt, m);
+  if (outcome.status === "failed") {
+    const error = AsyncResult.isFailure(outcome.result)
+      ? Cause.squash(outcome.result.cause)
+      : undefined;
+    if (isAuthoringError(error) && error.pendingReviewRequests?.length) {
+      throw new Error(
+        gt`Wait until these builds reach approval or stop them. If a review receipt was lost, settle the turn on the Board. ${{ requests: error.pendingReviewRequests.join(", ") }}`,
+      );
+    }
+    unwrapAuthoring(outcome.result, false, gt, m);
+  }
   if (outcome.status !== "published")
     throw new Error(
       gt`Could not confirm the version change. Check the active version before retrying.`,
