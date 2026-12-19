@@ -65,6 +65,7 @@ describe("ExecutionMigrations", () => {
           yield* sql`DROP TABLE factory_member_cap_history`;
           yield* sql`DROP INDEX factory_dispatch_by_member`;
           yield* sql`ALTER TABLE factory_dispatch_outbox DROP COLUMN billing_actor_id`;
+          yield* sql`DROP TABLE factory_model_prices`;
           yield* sql`DROP TABLE factory_builds_cancelled_jobs`;
           yield* sql`DROP TABLE factory_builds_switches`;
           yield* sql`DELETE FROM factory_execution_sql_migrations WHERE migration_id>=9`;
@@ -99,6 +100,7 @@ describe("ExecutionMigrations", () => {
             [28, "RepairFindings"],
             [29, "BaselineFindings"],
             [30, "BuildsSwitches"],
+            [31, "ModelPrices"],
           ]);
           // Migration 26 rebuilds the wakeups table to allow 'cancelled': every column survives.
           const sql = yield* SqlClient.SqlClient;
@@ -209,6 +211,7 @@ describe("ExecutionMigrations", () => {
           [28, "RepairFindings"],
           [29, "BaselineFindings"],
           [30, "BuildsSwitches"],
+          [31, "ModelPrices"],
         ]);
         assert.isFalse(yield* hasPendingFactoryExecutionMigrations());
 
@@ -237,6 +240,7 @@ describe("ExecutionMigrations", () => {
             "factory_execution_sql_migrations",
             "factory_member_cap_history",
             "factory_member_settings",
+            "factory_model_prices",
             "factory_repair_findings",
             "factory_revert_operations",
             "factory_verify_head_runs",

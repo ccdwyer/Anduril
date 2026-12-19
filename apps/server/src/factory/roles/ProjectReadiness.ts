@@ -34,7 +34,7 @@ import {
   memberProviderPins,
   supportsMeteredModel,
 } from "../execution/MemberProviders.ts";
-import { lookupModelTariff } from "../execution/ProviderMeteredDispatcher.ts";
+import { modelPricing, readModelPrices } from "../execution/ProviderMeteredDispatcher.ts";
 import {
   readAdminProjectRepository,
   resolveServerProjectWorkspaceBinding,
@@ -340,10 +340,14 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
       ? ("checking" as const)
       : matched;
   const modelProblem = request ? defaultModelProblem(pins, actorId, request, providers) : undefined;
-  const tariff =
-    providerFamily && (typeof provider === "string" || supportsMeteredModel(provider, model))
-      ? lookupModelTariff(providerFamily, model)
+  const prices = yield* readModelPrices(sql).pipe(Effect.orElseSucceed(() => null));
+  const pricing =
+    providerFamily &&
+    (typeof provider === "string" || supportsMeteredModel(provider, model)) &&
+    prices
+      ? modelPricing(providerFamily, model, prices)
       : null;
+  const tariff = pricing?.tariff ?? null;
   const disabledBy = yield* webVerifierDisabledBy;
   const web = yield* readWebBinding(projectId, sql);
   const webBuildCommand =
@@ -370,14 +374,32 @@ export const readProjectSetup = Effect.fn("ProjectReadiness.readProjectSetup")(f
       : {}),
     ...(providers
       ? {
-          modelChoices: builderModelChoices(providers).map((choice) => ({
-            ...choice,
-            priced: lookupModelTariff(choice.providerFamily, choice.model) !== null,
-          })),
+          modelChoices: builderModelChoices(providers).map((choice) => {
+            const {
+              builtIn,
+              supplied,
+              tariff: rate,
+            } = modelPricing(choice.providerFamily, choice.model, prices ?? []);
+            return {
+              ...choice,
+              priced: prices !== null && !!rate,
+              ...(builtIn
+                ? {
+                    builtInPrice: {
+                      inputUsdPer1M: builtIn.inputUsdPer1M,
+                      cachedInputUsdPer1M: builtIn.cachedInputUsdPer1M,
+                      outputUsdPer1M: builtIn.outputUsdPer1M,
+                    },
+                  }
+                : {}),
+              ...(supplied ? { suppliedPrice: supplied } : {}),
+            };
+          }),
         }
       : {}),
     ...(modelProblem ? { defaultModelProblem: modelProblem } : {}),
     defaultPricing: tariff && {
+      ...(pricing?.supplied && pricing.builtIn !== tariff ? { supplied: true } : {}),
       inputUsdPer1M: tariff.inputUsdPer1M,
       outputUsdPer1M: tariff.outputUsdPer1M,
       cachedInputUsdPer1M: tariff.cachedInputUsdPer1M,

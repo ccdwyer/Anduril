@@ -4820,6 +4820,7 @@
     ["output"],
     "."
   ],
+  "be9c80949a705396": "Preço informado por um administrador do servidor",
   "43dc5f2ecd2f4e46": [
     "O Factory ainda não sabe o preço de ",
     ["model"],
@@ -14918,6 +14919,15 @@
   "cca4965d5969b5ef": "Salvar configurações",
   "24a541a79a463abf": "Novos builds não serão verificados até que ela seja ativada novamente.",
   "688280f8a1e75025": "Desativar",
+  "92f6f2465e2734be": "Gerenciar preços dos modelos deste servidor",
+  "0615abaed9c6d902": "Modelo a precificar",
+  "759955f04e0031e3": "USD por milhão de tokens para todos os projetos",
+  "84f46bbfb6d142e3": "Entrada",
+  "687f515215fb2a3b": "Insira valores positivos. A entrada em cache não pode custar mais que a entrada normal.",
+  "ad9451adfda92285": "Substituir o preço integrado em todos os projetos",
+  "13312f4624c58d8c": "Salvar preço",
+  "0cc60f5ad2db6c5e": "Remover preço do administrador",
+  "d66f50f0ec64b5e9": "Não foi possível salvar o preço. Atualize a página e tente novamente.",
   "2fd5c6bab62300f4": "Atualizar",
   "c1e424b1544bf550": "Detalhes",
   "5104a3fd52b9baa2": ["Configurar ", ["agent"]],

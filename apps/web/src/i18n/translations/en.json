@@ -4664,6 +4664,7 @@
     ["output"],
     "."
   ],
+  "be9c80949a705396": "Price entered by a server administrator",
   "43dc5f2ecd2f4e46": [
     "Factory doesn't know the price of ",
     ["model"],
@@ -14599,6 +14600,15 @@
   "cca4965d5969b5ef": "Save settings",
   "24a541a79a463abf": "New builds will not be verified until it is turned back on.",
   "688280f8a1e75025": "Turn off",
+  "92f6f2465e2734be": "Manage model prices for this server",
+  "0615abaed9c6d902": "Model to price",
+  "759955f04e0031e3": "USD per million tokens for all projects",
+  "84f46bbfb6d142e3": "Input",
+  "687f515215fb2a3b": "Enter positive rates. Cached input cannot cost more than input.",
+  "ad9451adfda92285": "Replace the built-in price for all projects",
+  "13312f4624c58d8c": "Save price",
+  "0cc60f5ad2db6c5e": "Remove administrator price",
+  "d66f50f0ec64b5e9": "Could not save the price. Refresh and try again.",
   "2fd5c6bab62300f4": "Update",
   "c1e424b1544bf550": "Details",
   "5104a3fd52b9baa2": ["Set up ", ["agent"]],

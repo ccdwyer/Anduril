@@ -12,6 +12,8 @@ import {
   type FactoryPluginsBindProjectResult,
   type FactoryPluginsListInput,
   type FactoryPluginsListResult,
+  FactoryPluginsSetModelPriceInput,
+  type FactoryPluginsSetModelPriceResult,
   type FactoryPluginsSetBuildsInput,
   type FactoryPluginsSetBuildsResult,
   type FactoryPluginsSetEnabledInput,
@@ -30,7 +32,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type { B2RpcSession } from "../../verification/VerificationGateways.ts";
-import { cancelQueuedBuilds } from "../../distributed/JobStore.ts";
+import { cancelQueuedBuilds, queuedBuildIds } from "../../distributed/JobStore.ts";
 import { QueueClient } from "../../distributed/QueueClient.ts";
 import {
   readBuildsPin,
@@ -42,7 +44,11 @@ import { PluginHostPort, type PluginHostError } from "./PluginHostPort.ts";
 import * as FactoryOwnerCaller from "../../roles/FactoryOwnerCaller.ts";
 import { ProviderRegistry } from "../../../provider/ProviderRegistry.ts";
 import { builderModelChoices } from "../../execution/MemberProviders.ts";
-import { lookupModelTariff } from "../../execution/ProviderMeteredDispatcher.ts";
+import {
+  lookupModelTariff,
+  modelPricing,
+  readModelPrices,
+} from "../../execution/ProviderMeteredDispatcher.ts";
 import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";
 import {
@@ -181,6 +187,10 @@ export class PluginRpc extends Context.Service<
       input: FactoryPluginsBindProjectInput,
       session: B2RpcSession,
     ) => Effect.Effect<FactoryPluginsBindProjectResult, FactoryPluginError>;
+    readonly setModelPrice: (
+      input: FactoryPluginsSetModelPriceInput,
+      session: B2RpcSession,
+    ) => Effect.Effect<FactoryPluginsSetModelPriceResult, FactoryPluginError>;
     readonly setBuilds: (
       input: FactoryPluginsSetBuildsInput,
       session: B2RpcSession,
@@ -198,6 +208,8 @@ const mapPluginError = (error: PluginHostError): FactoryPluginError =>
     message: error.message,
   });
 
+const isModelPriceInput = Schema.is(FactoryPluginsSetModelPriceInput);
+const encodePriceChange = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const isBuilderModelConfig = Schema.is(FactoryBuilderModelConfig);
 
 const make = Effect.gen(function* () {
@@ -561,10 +573,15 @@ const make = Effect.gen(function* () {
       const config = isBuilderModelConfig(input.config) ? input.config : null;
       const registry = Option.getOrUndefined(yield* Effect.serviceOption(ProviderRegistry));
       const choices = registry ? builderModelChoices(yield* registry.getProviders) : null;
+      const prices =
+        config && Option.isSome(sqlOpt)
+          ? yield* readModelPrices(sqlOpt.value, config).pipe(Effect.orElseSucceed(() => null))
+          : [];
       // Every build refuses a model with no price, so a stale or hand-made choice is not saved.
       if (
         !config ||
-        !lookupModelTariff(config.providerFamily, config.model) ||
+        !prices ||
+        !modelPricing(config.providerFamily, config.model, prices).tariff ||
         (choices &&
           !choices.some(
             (choice) =>
@@ -762,6 +779,79 @@ const make = Effect.gen(function* () {
       : write;
   });
 
+  const setModelPrice: PluginRpc["Service"]["setModelPrice"] = Effect.fn("PluginRpc.setModelPrice")(
+    function* (input, session) {
+      if (
+        (yield* FactoryOwnerCaller.current) ||
+        !session.scopes.includes(AuthEnvironmentMaintainScope) ||
+        Option.isNone(sqlOpt)
+      )
+        return yield* new FactoryPluginError({
+          reason: "not_permitted",
+          message: "Only a server administrator can change model prices.",
+        });
+      const sql = sqlOpt.value;
+      const audit = Option.orElse(
+        yield* Effect.serviceOption(AuditLogPort),
+        () => constructedAuditLog,
+      );
+      const failed = new FactoryPluginError({
+        reason: "store",
+        message: "Could not save and record the price.",
+      });
+      if (Option.isNone(audit)) return yield* failed;
+      const { model, providerFamily, price, overrideBuiltIn, expectedUpdatedAtMs } = input;
+      const builtIn = lookupModelTariff(providerFamily, model);
+      if (
+        !isModelPriceInput(input) ||
+        (price &&
+          (price.cachedInputUsdPer1M > price.inputUsdPer1M || overrideBuiltIn !== !!builtIn))
+      )
+        return yield* new FactoryPluginError({
+          reason: "invalid_config",
+          message: "Check the rates and confirm any replacement of a built-in price.",
+        });
+      const actorId = SteeringAuthorId.make(identity.actorOf(session) ?? session.subject);
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const [before] = yield* readModelPrices(sql, input);
+            if ((before?.updated_at_ms ?? null) !== expectedUpdatedAtMs || (!before && !price))
+              return yield* new FactoryPluginError({
+                reason: "invalid_config",
+                message: "The price changed. Refresh and try again.",
+              });
+            const now = Math.max(yield* Clock.currentTimeMillis, (expectedUpdatedAtMs ?? -1) + 1);
+            if (!price)
+              yield* sql`DELETE FROM factory_model_prices WHERE provider=${providerFamily} AND model=${model}`;
+            else
+              yield* sql`INSERT OR REPLACE INTO factory_model_prices
+        (provider,model,input,cached,output,override_builtin,updated_at_ms) VALUES
+        (${providerFamily},${model},${price.inputUsdPer1M},${price.cachedInputUsdPer1M},${price.outputUsdPer1M},${overrideBuiltIn ? 1 : 0},${now})`;
+            yield* audit.value
+              .append({
+                actorId,
+                projectId: null,
+                category: "command",
+                entityId: `server:price:${providerFamily}:${model}`,
+                summary: price
+                  ? `${overrideBuiltIn ? "Overrode" : "Set"} ${providerFamily} ${model} USD per million tokens (input ${price.inputUsdPer1M}, cached ${price.cachedInputUsdPer1M}, output ${price.outputUsdPer1M})`
+                  : `Removed administrator price for ${providerFamily} ${model}`,
+                payloadSha256: Sha256Hex.make(
+                  NodeCrypto.createHash("sha256")
+                    .update(encodePriceChange({ before, input }))
+                    .digest("hex"),
+                ),
+                createdAtMs: now,
+              })
+              .pipe(Effect.mapError(() => failed));
+            return { saved: true };
+          }),
+        )
+        .pipe(Effect.catchTags({ SqlError: () => Effect.fail(failed) }));
+    },
+  );
+
   const auditBuilds = Effect.fn("PluginRpc.auditBuilds")(function* (input: {
     readonly actorId: string;
     readonly projectId: ProjectId | null;
@@ -845,30 +935,14 @@ const make = Effect.gen(function* () {
       // Queued remote work nobody has claimed yet is cancelled once the switch has committed, so
       // switching back on never revives it. Best effort: the queue may be another database, and a
       // worker's pull refuses anything left. Jobs already running are left to finish.
-      const cancelQueued = Effect.fn("PluginRpc.cancelQueuedBuilds")(
-        function* (cancel: {
-          readonly projectId: ProjectId | null;
-          readonly reason: "server_not_allowed" | "project_off";
-        }) {
-          const queue = Option.getOrElse(
-            Option.orElse(yield* Effect.serviceOption(QueueClient), () => constructedQueue),
-            () => sql,
-          );
-          const jobIds = yield* cancelQueuedBuilds(cancel.projectId).pipe(
-            Effect.provideService(SqlClient.SqlClient, queue),
-          );
-          yield* recordBuildsCancellations(
-            sql,
-            jobIds,
-            cancel.reason,
-            yield* Clock.currentTimeMillis,
-          );
-        },
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to cancel waiting builds; workers will refuse them", { cause }),
-        ),
+      const queue = Option.getOrElse(
+        Option.orElse(yield* Effect.serviceOption(QueueClient), () => constructedQueue),
+        () => sql,
       );
-      let cancel: Parameters<typeof cancelQueued>[0] | null = null;
+      let cancel: {
+        projectId: ProjectId | null;
+        reason: "server_not_allowed" | "project_off";
+      } | null = null;
       const write = Effect.gen(function* () {
         const before = yield* readBuildsState(sql, input.projectId);
         const nowMs = yield* Clock.currentTimeMillis;
@@ -922,8 +996,18 @@ const make = Effect.gen(function* () {
               atMs: saved.updatedAtMs,
             });
         }
+        const ids = cancel
+          ? yield* queuedBuildIds(cancel.projectId).pipe(
+              Effect.provideService(SqlClient.SqlClient, queue),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not list waiting builds", { cause }).pipe(Effect.as([])),
+              ),
+            )
+          : [];
+        if (cancel) yield* recordBuildsCancellations(sql, ids, cancel.reason, nowMs);
         const after = yield* readBuildsState(sql, input.projectId);
         return {
+          ids,
           serverAllowed: after.server?.enabled === true,
           enabled: after.project?.enabled === true,
         };
@@ -939,8 +1023,13 @@ const make = Effect.gen(function* () {
             ),
         }),
       );
-      if (cancel) yield* cancelQueued(cancel);
-      return result;
+      yield* cancelQueuedBuilds(result.ids).pipe(
+        Effect.provideService(SqlClient.SqlClient, queue),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to cancel waiting builds", { cause }),
+        ),
+      );
+      return { serverAllowed: result.serverAllowed, enabled: result.enabled };
     },
   );
 
@@ -948,6 +1037,7 @@ const make = Effect.gen(function* () {
     listPlugins,
     bindPluginProject,
     setPluginEnabled,
+    setModelPrice,
     setBuilds,
   });
 });

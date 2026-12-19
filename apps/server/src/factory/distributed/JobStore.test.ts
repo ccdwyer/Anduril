@@ -408,3 +408,18 @@ it.effect(
       assert.strictEqual((yield* Effect.flip(Store.enqueue(second, snapshot))).reason, "conflict");
     }).pipe(Effect.provide(db)),
 );
+
+it.effect(
+  "a delayed switch-off only cancels the jobs waiting before re-enable, even in the same millisecond",
+  () =>
+    Effect.gen(function* () {
+      yield* distributedMigration;
+      yield* reviewMigration;
+      yield* Store.enqueue(job);
+      const ids = yield* Store.queuedBuildIds(job.projectId);
+      yield* Store.enqueue({ ...job, jobId: "fresh", stepId: "fresh" });
+      yield* Store.cancelQueuedBuilds(ids);
+      assert.strictEqual((yield* Store.status(job.jobId))?.state, "cancelled");
+      assert.strictEqual((yield* Store.status("fresh"))?.state, "queued");
+    }).pipe(Effect.provide(db)),
+);

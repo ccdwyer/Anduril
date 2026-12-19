@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { FactoryBuilderProvider } from "./factoryPlugins.ts";
+import { FactoryBuilderProvider, FactoryModelPrice } from "./factoryPlugins.ts";
 import { FactoryProjectRole } from "./factoryProjectRole.ts";
 import { SteeringAuthorId } from "./factorySteering.ts";
 
@@ -159,12 +159,21 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
             model: Schema.String,
             label: Schema.String,
             priced: Schema.Boolean,
+            builtInPrice: Schema.optionalKey(FactoryModelPrice),
+            suppliedPrice: Schema.optionalKey(
+              Schema.Struct({
+                ...FactoryModelPrice.fields,
+                updatedAtMs: NonNegativeInt,
+                overrideBuiltIn: Schema.Boolean,
+              }),
+            ),
           }),
         ),
       ),
       defaultPricing: Schema.optionalKey(
         Schema.NullOr(
           Schema.Struct({
+            supplied: Schema.optionalKey(Schema.Boolean),
             inputUsdPer1M: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
             outputUsdPer1M: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
             cachedInputUsdPer1M: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),

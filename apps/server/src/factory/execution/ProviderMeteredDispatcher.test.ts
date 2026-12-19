@@ -3051,6 +3051,34 @@ describe("ProviderMeteredDispatcher", () => {
       }),
   );
 
+  it("uses published standard input, cached input and output prices per million tokens", () => {
+    for (const [provider, model, input, cached, output] of [
+      ["codex", "gpt-6.3-astra", 8, 0.4, 40],
+      ["codex", "gpt-6.2-astra", 8, 0.4, 40],
+      ["codex", "gpt-6-astra", 10, 1, 50],
+      ["codex", "gpt-5.3-codex", 1.75, 0.175, 14],
+      ["codex", "gpt-5-codex", 1.25, 0.125, 10],
+      ["claude", "claude-fable-5-2", 8, 0.2, 40],
+      ["claude", "claude-fable-5-1", 10, 0.25, 50],
+      ["claude", "claude-opus-5-5", 4, 0.2, 20],
+      ["claude", "claude-opus-4-6", 5, 0.5, 25],
+      ["claude", "claude-sonnet-5-5", 2, 0.1, 10],
+      ["claude", "claude-sonnet-5", 2, 0.2, 10],
+      ["claude", "claude-haiku-4-5", 1, 0.1, 5],
+      ["grok", "grok-4.7", 2, 0.5, 6],
+      ["gemini", "gemini-4-neon", 3, 0.15, 15],
+      ["gemini", "gemini-2.5-pro", 1.25, 0.125, 10],
+      ["gemini", "gemini-2.5-flash", 0.3, 0.03, 2.5],
+    ] as const) {
+      const tariff = ProviderMeteredDispatcher.lookupModelTariff(provider, model);
+      assert.deepStrictEqual(
+        [tariff?.inputUsdPer1M, tariff?.cachedInputUsdPer1M, tariff?.outputUsdPer1M],
+        [input, cached, output],
+        model,
+      );
+    }
+  });
+
   it.effect(
     "prices current model families (H-2) and refuses unleased workspace dispatch with workspace_not_leased (C-2)",
     () =>
@@ -3075,20 +3103,25 @@ describe("ProviderMeteredDispatcher", () => {
           }),
         );
         const dispLayer = ProviderMeteredDispatcher.layer.pipe(
-          Layer.provide(Layer.mergeAll(ledger, budgetLayer, transportLayer)),
+          Layer.provide(Layer.mergeAll(sqlite, ledger, budgetLayer, transportLayer)),
         );
 
         yield* Effect.gen(function* () {
           yield* runExecutionLedgerMigrations();
           const dispatcher = yield* ProviderMeteredDispatcher.ProviderMeteredDispatcher;
 
+          const db = yield* SqlClient.SqlClient;
+          yield* db`INSERT INTO factory_model_prices VALUES ('codex','new-model',2,0.2,6,0,1),
+            ('codex','gpt-6.3-astra',99,99,99,0,2)`;
           for (const [family, model] of [
+            ["codex", "new-model"],
             ["claude", "claude-fable-5-2"],
             ["claude", "claude-fable-5-1[1m]"],
             ["claude", "claude-opus-5-5"],
             ["claude", "claude-opus-5-5[1m]"],
             ["claude", "claude-opus-4-6"],
             ["claude", "claude-sonnet-4-5"],
+            ["codex", "gpt-6.3-astra"],
             ["codex", "gpt-6.2-astra"],
             ["codex", "gpt-5-codex-2026-08-01"],
             ["codex", "gpt-5.3"],
@@ -3110,12 +3143,17 @@ describe("ProviderMeteredDispatcher", () => {
               prompt: "hello",
             });
             assert.isAbove(res.costUsd, 0);
-            if (model.endsWith("[1m]")) assert.strictEqual(res.costUsd, 0.0525);
+            if (model === "new-model") assert.strictEqual(res.costUsd, 0.005);
+            if (model === "claude-fable-5-1[1m]") assert.strictEqual(res.costUsd, 0.035);
+            if (model === "claude-opus-5-5[1m]") assert.strictEqual(res.costUsd, 0.014);
+            if (model === "gpt-6.3-astra") assert.strictEqual(res.costUsd, 0.028);
             assert.strictEqual(res.pricingSource, "tariff_estimate");
           }
 
           const charged = budgetState.recorded.length;
           for (const [providerFamily, model] of [
+            ["codex", "new-model-extra"],
+            ["codex", "gpt-6.3-astral"],
             ["claude", "arbitrary-unpriced-model-999"],
             ["claude", "claude-fable-5-20"],
             ["claude", "claude-opus-4-6[unknown]"],

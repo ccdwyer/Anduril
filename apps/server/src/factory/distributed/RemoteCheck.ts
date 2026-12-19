@@ -473,10 +473,12 @@ export const makeRemoteCheckHandler =
       }
       // Cancelled because builds went off: final with the reason, even if they are back on now.
       if (view.state === "cancelled") {
-        const cancelled = yield* buildsCancellation(options.stateSql, jobId).pipe(
+        const recorded = yield* buildsCancellation(options.stateSql, jobId).pipe(
           Effect.orElseSucceed(() => null),
         );
-        if (cancelled)
+        const cancelled =
+          recorded ?? (yield* buildsDecision(options.stateSql, definition.projectId));
+        if (buildsConfirmedOff(cancelled))
           return yield* new StepFailed({
             reason: "builds_disabled",
             message: buildsOffMessage(cancelled),

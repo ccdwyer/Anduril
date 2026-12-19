@@ -9,6 +9,7 @@ import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { useContext, useId, useState } from "react";
 import { Button } from "../../components/ui/button";
+import { ModelPriceSetup } from "./ModelPriceSetup";
 import { saveConnection } from "./connectionRpc";
 
 type Setup = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;
@@ -93,7 +94,9 @@ export function DefaultModelSetup({
           {gt`Price per million tokens in USD, used to track build costs: input ${{ input: pricing.inputUsdPer1M }}, cached input ${{ cached: pricing.cachedInputUsdPer1M }}, output ${{ output: pricing.outputUsdPer1M }}.`}
         </span>
       )}
-      {owner && current && pricing === null && (
+      {pricing?.supplied && <span>{gt`Price entered by a server administrator`}</span>}
+      <ModelPriceSetup environmentId={environmentId} setup={setup} refresh={refresh} />
+      {current && pricing === null && (
         <span>
           {gt`Factory doesn't know the price of ${{ model: current.model }} yet, so it can't keep track of build costs. Choose a model that has a price.`}
         </span>

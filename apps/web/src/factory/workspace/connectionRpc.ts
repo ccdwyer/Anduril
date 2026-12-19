@@ -7,6 +7,7 @@ import {
   FACTORY_PLUGIN_WS_METHODS,
   type EnvironmentId,
   type FactoryPluginsBindProjectInput,
+  type FactoryPluginsSetModelPriceInput,
   type FactoryPluginsSetBuildsInput,
 } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
@@ -23,6 +24,10 @@ export const connectionQueries = {
   save: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:factory:connections-bind",
     tag: FACTORY_PLUGIN_WS_METHODS.bindProject,
+  }),
+  setModelPrice: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:factory:model-price-set",
+    tag: FACTORY_PLUGIN_WS_METHODS.setModelPrice,
   }),
   setBuilds: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:factory:builds-set",
@@ -42,6 +47,17 @@ export const saveConnection = (
     { reportFailure: false },
   );
 
+export const saveModelPrice = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: FactoryPluginsSetModelPriceInput,
+) =>
+  runAtomCommand(
+    registry,
+    connectionQueries.setModelPrice,
+    { environmentId, input },
+    { reportFailure: false },
+  );
 export const saveBuilds = (
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,

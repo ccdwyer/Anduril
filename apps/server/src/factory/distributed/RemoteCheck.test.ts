@@ -548,49 +548,57 @@ it.effect("does not cancel a live check when the coordinator clock is ahead of t
   }).pipe(Effect.scoped, Effect.provide(database)),
 );
 
-it.live(
-  "a check cancelled because builds went off fails for good, even once they are back on",
-  () =>
-    Effect.gen(function* () {
-      const { handler, workspacePath } = yield* fixture;
-      yield* runFactoryExecutionMigrations();
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
+it.live.each([
+  {
+    recorded: true,
+    name: "a check cancelled because builds went off fails for good, even once they are back on",
+  },
+  {
+    recorded: false,
+    name: "a cancelled check sees the off switch before the worker records its reason",
+  },
+])("$name", ({ recorded }) =>
+  Effect.gen(function* () {
+    const { handler, workspacePath } = yield* fixture;
+    yield* runFactoryExecutionMigrations();
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO factory_builds_switches (scope, enabled, updated_by, updated_at_ms)
       VALUES ('server', 1, 'admin', 1), ('project:project', 1, 'owner', 1)`;
-      const enqueue = JobStore.enqueue;
-      // Right after the job is queued, the owner switches builds off and on again, as setBuilds does,
-      // before the waiter looks at the job.
-      const flipOffAndOn = Effect.gen(function* () {
-        yield* sql`UPDATE factory_builds_switches SET enabled = 0 WHERE scope <> 'server'`;
-        const cancelled = yield* JobStore.cancelQueuedForProject("project");
-        yield* recordBuildsCancellations(sql, cancelled, "project_off", 2);
-        yield* sql`UPDATE factory_builds_switches SET enabled = 1`;
-      }).pipe(Effect.orDie);
-      const enqueueThenFlip = <E>(
-        job: JobSpec,
-        snapshot?: Uint8Array,
-        verifyAfterStaging?: Effect.Effect<void, E>,
-      ) => enqueue(job, snapshot, verifyAfterStaging).pipe(Effect.tap(() => flipOffAndOn));
-      const spy = vi.spyOn(JobStore, "enqueue").mockImplementationOnce(enqueueThenFlip);
-      try {
-        const failure = yield* Effect.flip(
-          handler(context()).pipe(
-            Effect.provideService(
-              ConfigProvider.ConfigProvider,
-              ConfigProvider.fromUnknown({
-                T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify([pin]),
-                T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ project: workspacePath }),
-              }),
-            ),
+    const enqueue = JobStore.enqueue;
+    // Right after the job is queued, the owner switches builds off and on again, as setBuilds does,
+    // before the waiter looks at the job.
+    const flipOffAndOn = Effect.gen(function* () {
+      yield* sql`UPDATE factory_builds_switches SET enabled = 0 WHERE scope <> 'server'`;
+      const cancelled = yield* JobStore.cancelQueuedForProject("project");
+      if (!recorded) return;
+      yield* recordBuildsCancellations(sql, cancelled, "project_off", 2);
+      yield* sql`UPDATE factory_builds_switches SET enabled = 1`;
+    }).pipe(Effect.orDie);
+    const enqueueThenFlip = <E>(
+      job: JobSpec,
+      snapshot?: Uint8Array,
+      verifyAfterStaging?: Effect.Effect<void, E>,
+    ) => enqueue(job, snapshot, verifyAfterStaging).pipe(Effect.tap(() => flipOffAndOn));
+    const spy = vi.spyOn(JobStore, "enqueue").mockImplementationOnce(enqueueThenFlip);
+    try {
+      const failure = yield* Effect.flip(
+        handler(context()).pipe(
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown({
+              T3CODE_FACTORY_REMOTE_CHECKS: JSON.stringify([pin]),
+              T3CODE_FACTORY_PROJECT_REPOS_JSON: JSON.stringify({ project: workspacePath }),
+            }),
           ),
-        );
-        assert.instanceOf(failure, StepFailed);
-        assert.strictEqual(failure.reason, "builds_disabled");
-        assert.include(failure.message, "switched off for this project");
-      } finally {
-        spy.mockRestore();
-      }
-    }).pipe(Effect.scoped, Effect.provide(database)),
+        ),
+      );
+      assert.instanceOf(failure, StepFailed);
+      assert.strictEqual(failure.reason, "builds_disabled");
+      assert.include(failure.message, "switched off for this project");
+    } finally {
+      spy.mockRestore();
+    }
+  }).pipe(Effect.scoped, Effect.provide(database)),
 );
 
 it.live("cancels an unclaimed job at its original deadline and refuses replay", () =>

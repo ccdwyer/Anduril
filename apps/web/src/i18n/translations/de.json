@@ -4825,6 +4825,7 @@
     ["output"],
     "."
   ],
+  "be9c80949a705396": "Preis von einem Serveradministrator eingegeben",
   "43dc5f2ecd2f4e46": [
     "Factory kennt den Preis von ",
     ["model"],
@@ -14981,6 +14982,15 @@
   "cca4965d5969b5ef": "Einstellungen speichern",
   "24a541a79a463abf": "Neue Builds werden erst wieder verifiziert, wenn sie wieder eingeschaltet ist.",
   "688280f8a1e75025": "Ausschalten",
+  "92f6f2465e2734be": "Modellpreise für diesen Server verwalten",
+  "0615abaed9c6d902": "Modell für die Preisangabe",
+  "759955f04e0031e3": "USD pro Million Tokens für alle Projekte",
+  "84f46bbfb6d142e3": "Eingabe",
+  "687f515215fb2a3b": "Positive Preise eingeben. Zwischengespeicherte Eingaben dürfen nicht teurer als Eingaben sein.",
+  "ad9451adfda92285": "Integrierten Preis für alle Projekte ersetzen",
+  "13312f4624c58d8c": "Preis speichern",
+  "0cc60f5ad2db6c5e": "Administratorpreis entfernen",
+  "d66f50f0ec64b5e9": "Preis konnte nicht gespeichert werden. Aktualisiere die Seite und versuche es erneut.",
   "2fd5c6bab62300f4": "Aktualisieren",
   "c1e424b1544bf550": "Details",
   "5104a3fd52b9baa2": [["agent"], " einrichten"],

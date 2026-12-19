@@ -4729,6 +4729,7 @@
     ["output"],
     "."
   ],
+  "be9c80949a705396": "Pris angivet av en serveradministratör",
   "43dc5f2ecd2f4e46": [
     "Factory känner inte till priset för ",
     ["model"],
@@ -14759,6 +14760,15 @@
   "cca4965d5969b5ef": "Spara inställningar",
   "24a541a79a463abf": "Nya byggen verifieras inte förrän den slås på igen.",
   "688280f8a1e75025": "Stäng av",
+  "92f6f2465e2734be": "Hantera modellpriser för den här servern",
+  "0615abaed9c6d902": "Modell att prissätta",
+  "759955f04e0031e3": "USD per miljon token för alla projekt",
+  "84f46bbfb6d142e3": "Indata",
+  "687f515215fb2a3b": "Ange positiva priser. Cachade indata får inte kosta mer än vanliga indata.",
+  "ad9451adfda92285": "Ersätt det inbyggda priset för alla projekt",
+  "13312f4624c58d8c": "Spara pris",
+  "0cc60f5ad2db6c5e": "Ta bort administratörens pris",
+  "d66f50f0ec64b5e9": "Det gick inte att spara priset. Uppdatera sidan och försök igen.",
   "2fd5c6bab62300f4": "Uppdatera",
   "c1e424b1544bf550": "Detaljer",
   "5104a3fd52b9baa2": ["Konfigurera ", ["agent"]],

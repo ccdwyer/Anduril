@@ -1,4 +1,5 @@
 import {
+  AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   FactoryRolesError,
   type FactoryRolesListProjectMembersInput,
@@ -245,9 +246,11 @@ const make = Effect.gen(function* () {
       const submitterId = yield* roles
         .findSubmitter(input.projectId, members)
         .pipe(Effect.orElseSucceed(() => undefined));
-      // The configured model stays on the host except for the owners who choose it.
+      // Owners choose models and server administrators maintain their rates.
       const { defaultModel, modelChoices, defaultModelProblem, ...shared } = readiness;
-      const choosesModel = principal.rolesByProject[input.projectId]?.includes("owner");
+      const choosesModel =
+        principal.rolesByProject[input.projectId]?.includes("owner") ||
+        session.scopes.includes(AuthEnvironmentMaintainScope);
       return {
         members,
         ...(mobileVerifiers ? { mobileVerifiers } : {}),

@@ -31,6 +31,7 @@ import {
   readBuildsState,
   writeBuildsSwitch,
 } from "../../execution/BuildsSwitch.ts";
+import { readModelPrices, modelPricing } from "../../execution/ProviderMeteredDispatcher.ts";
 import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
 import * as SteeringIdentity from "../../steering/SteeringIdentity.ts";
 import { runFactoryPluginMigrations } from "./PluginMigrations.ts";
@@ -816,5 +817,87 @@ it.effect(
       );
       assert.isTrue((yield* state()).project?.enabled);
     }).pipe(Effect.provide(layer), server({}));
+  },
+);
+
+it.effect(
+  "only administrators can set exact prices, deliberately override, or restore them with an audit record",
+  () => {
+    const events: AppendAuditEventInput[] = [];
+    let reject = false;
+    const layer = PluginRpc.layer.pipe(
+      Layer.provideMerge(
+        Layer.mock(AuditLogPort, {
+          append: (event) =>
+            reject
+              ? Effect.fail(new AuditLogPortError({ reason: "store", message: "offline" }))
+              : Effect.sync(() => void events.push(event)).pipe(Effect.as({} as never)),
+        }),
+      ),
+      Layer.provideMerge(PluginRegistry.layer),
+      Layer.provideMerge(SteeringIdentity.layer),
+      Layer.provideMerge(Layer.effectDiscard(runFactoryExecutionMigrations())),
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    );
+    return Effect.gen(function* () {
+      const rpc = yield* PluginRpc.PluginRpc;
+      const sql = yield* SqlClient.SqlClient;
+      const admin = { subject: "user:admin", scopes: [AuthEnvironmentMaintainScope] };
+      const price = { inputUsdPer1M: 2, cachedInputUsdPer1M: 0.2, outputUsdPer1M: 6 };
+      const input = {
+        providerFamily: "codex" as const,
+        model: "new-model",
+        price,
+        overrideBuiltIn: false,
+        expectedUpdatedAtMs: null,
+      };
+      assert.strictEqual(
+        (yield* Effect.flip(
+          rpc.setModelPrice(input, {
+            subject: "user:owner",
+            scopes: [AuthOrchestrationOperateScope],
+          }),
+        )).reason,
+        "not_permitted",
+      );
+      for (const cached of [0, -1, NaN, Infinity, 3])
+        assert.strictEqual(
+          (yield* Effect.flip(
+            rpc.setModelPrice(
+              { ...input, price: { ...price, cachedInputUsdPer1M: cached } },
+              admin,
+            ),
+          )).reason,
+          "invalid_config",
+        );
+      reject = true;
+      assert.strictEqual((yield* Effect.flip(rpc.setModelPrice(input, admin))).reason, "store");
+      assert.deepStrictEqual(yield* readModelPrices(sql), []);
+      reject = false;
+      yield* rpc.setModelPrice(input, admin);
+      assert.strictEqual(
+        (yield* Effect.flip(rpc.setModelPrice(input, admin))).reason,
+        "invalid_config",
+      );
+      const known = { ...input, model: "gpt-6.3-astra" };
+      assert.strictEqual(
+        (yield* Effect.flip(rpc.setModelPrice(known, admin))).reason,
+        "invalid_config",
+      );
+      yield* rpc.setModelPrice({ ...known, overrideBuiltIn: true }, admin);
+      const result = modelPricing("codex", known.model, yield* readModelPrices(sql));
+      assert.strictEqual(result.tariff?.inputUsdPer1M, 2);
+      assert.match(result.version, /^administrator-/);
+      yield* rpc.setModelPrice(
+        { ...known, expectedUpdatedAtMs: result.supplied!.updatedAtMs, price: null },
+        admin,
+      );
+      assert.strictEqual(
+        modelPricing("codex", known.model, yield* readModelPrices(sql)).tariff?.inputUsdPer1M,
+        8,
+      );
+      assert.lengthOf(events, 3);
+      assert.include(events[1]!.summary, "Overrode");
+    }).pipe(Effect.provide(layer));
   },
 );
