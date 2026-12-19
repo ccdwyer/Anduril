@@ -14,6 +14,7 @@ import { useReducer, useSyncExternalStore } from "react";
 import { it, expect, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
+import { ComputerSetupHost } from "../../components/onboarding/ComputerSetupHost";
 import { SidebarProvider } from "../../components/ui/sidebar";
 import { environmentSession } from "../../state/session";
 import { confirmDialogsFor } from "../../confirmDialog";
@@ -73,6 +74,9 @@ vi.mock(import("../factoryHttp"), () => ({
   },
 }));
 
+vi.mock(import("../../components/onboarding/ComputerSetupDialog"), () => ({
+  default: ({ close }) => <button onClick={close}>Finish setup</button>,
+}));
 const state = vi.hoisted(() => ({
   actor: "alice",
   sso: false,
@@ -2322,6 +2326,32 @@ it("orders project setup and links owners to the selected workflow and worker co
   expect(worker?.textContent).toContain("allow this project");
 });
 
+it.each(["header", "inline"])(
+  "refreshes browser readiness when setup closes from the %s",
+  async (source) => {
+    setup();
+    state.maintain = true;
+    state.webBuild = "configured";
+    state.browserReady = false;
+    await using screen = await render(
+      <>
+        {setupBoard()}
+        <ComputerSetupHost />
+      </>,
+      { router: "/#factory-web-verifier" },
+    );
+    const row = screen.container.querySelector("#factory-web-verifier")!;
+    expect(row.textContent).toContain("A browser is needed");
+    const buttons = screen.getByRole("button", { name: "Computer setup" }).elements();
+    const trigger = buttons.find((b) => row.contains(b) === (source === "inline"));
+    expect(trigger).toBeDefined();
+    await userEvent.click(trigger!);
+    state.browserReady = true;
+    await userEvent.click(screen.getByRole("button", { name: "Finish setup" }));
+    expect(row.textContent).toContain("Configured");
+    expect(row.textContent).not.toContain("A browser is needed");
+  },
+);
 it("waits for a cold browser launch without suggesting installation", async () => {
   setup();
   state.webBuild = "configured";
