@@ -3,6 +3,7 @@ import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeCrypto from "node:crypto";
 
 import {
+  PROJECT_CHECKS,
   type FactoryBugfixProofView,
   FactoryRequestId,
   ProjectId,
@@ -1531,6 +1532,14 @@ const make = Effect.fn("ExecutionLedgerStore.make")(function* (
           });
         }
         if (status === "committed") {
+          // Select at insertion only. A replay or later opt-in never schedules earlier builds.
+          yield* sql`INSERT OR IGNORE INTO factory_project_checks(candidate_id,script,command,head)
+            SELECT ${candidateId},j.key,CASE j.key WHEN 'test' THEN 'npm test' ELSE 'npm run '||j.key END,${headSha}
+            FROM factory_plugin_project_bindings b, json_each(b.config_json) j
+            WHERE b.project_id=${projectId} AND b.plugin_name=${PROJECT_CHECKS} AND b.enabled=1
+              AND b.requires_review=0 AND j.key IN ('test','lint','typecheck') AND j.type='true'`.pipe(
+            Effect.ignore,
+          );
           if (input.builtModes) {
             yield* markBuiltModes({ ...input.builtModes, correlationId, nowMs });
           }

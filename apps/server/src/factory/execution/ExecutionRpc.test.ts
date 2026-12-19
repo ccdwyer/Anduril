@@ -739,6 +739,15 @@ describe("ExecutionRpc", () => {
       });
       const as = (subject: string, candidateId = "cand-a-1") =>
         rpc.authorizeCandidateRerun({ candidateId }, { subject, scopes: [] as never });
+      assert.equal(
+        (yield* Effect.flip(
+          rpc.authorizeCandidateRerun(
+            { candidateId: "cand-a-1", ownerOnly: true },
+            { subject: "op-proj-a", scopes: [] },
+          ),
+        )).reason,
+        "not_permitted",
+      );
       // The fake grants op-proj-a every action, pm-proj-a only read/approve, dev only open_pr.
       assert.deepStrictEqual(yield* as("op-proj-a"), { actorId: "op-proj-a" });
       for (const subject of ["pm-proj-a", "dev", "pm-proj-b", "unknown"]) {

@@ -10,6 +10,7 @@ import {
   type FactoryExecutionCheckPrInput,
   type FactoryExecutionDeliverMergedPrInput,
   type FactoryExecutionOpenPrInput,
+  type RetryProjectCheck,
   type FactoryExecutionRerunCandidateVerificationInput,
   type FactoryExecutionRevertRunInput,
   type FactoryExecutionSettleUnresolvedDispatchInput,
@@ -36,11 +37,12 @@ export const factoryExecutionEnvironment = {
     label: "environment-data:factory:execution-manifest",
     tag: FACTORY_EXECUTION_WS_METHODS.getCandidateManifest,
     refreshIntervalMs: 5000,
-    isFinal: ({ verification }) =>
-      verification?.status === "verified" ||
-      verification?.status === "superseded" ||
-      verification?.status === "failed" ||
-      verification?.status === "blocked",
+    isFinal: ({ verification, projectChecks }) =>
+      !projectChecks?.some((check) => check.status === "pending" || check.status === "running") &&
+      (verification?.status === "verified" ||
+        verification?.status === "superseded" ||
+        verification?.status === "failed" ||
+        verification?.status === "blocked"),
   }),
   revertRun: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:factory:execution-revert",
@@ -61,6 +63,10 @@ export const factoryExecutionEnvironment = {
   deliverMergedPr: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:factory:execution-deliver",
     tag: FACTORY_EXECUTION_WS_METHODS.deliverMergedPr,
+  }),
+  retryProjectCheck: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:factory:project-check",
+    tag: FACTORY_EXECUTION_WS_METHODS.retryProjectCheck,
   }),
   rerunCandidateVerification: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:factory:execution-rerun-verification",
@@ -154,6 +160,18 @@ export const revertFactoryRun = (
   runAtomCommand(
     registry,
     factoryExecutionEnvironment.revertRun,
+    { environmentId, input },
+    { reportFailure: false },
+  );
+
+export const retryProjectCheck = (
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  input: RetryProjectCheck,
+) =>
+  runAtomCommand(
+    registry,
+    factoryExecutionEnvironment.retryProjectCheck,
     { environmentId, input },
     { reportFailure: false },
   );

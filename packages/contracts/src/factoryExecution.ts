@@ -1,3 +1,4 @@
+import { FactoryCheckScript } from "./factoryPlugins.ts";
 import * as Schema from "effect/Schema";
 
 import { ProjectId } from "./baseSchemas.ts";
@@ -27,6 +28,7 @@ export const FACTORY_EXECUTION_WS_METHODS = {
   revertRun: "factory.execution.revertRun",
   resumeApprovedRuns: "factory.execution.resumeApprovedRuns",
   settleUnresolvedDispatch: "factory.execution.settleUnresolvedDispatch",
+  retryProjectCheck: "factory.execution.retryProjectCheck",
   rerunCandidateVerification: "factory.execution.rerunCandidateVerification",
   verifyHead: "factory.execution.verifyHead",
   getVerifyHead: "factory.execution.getVerifyHead",
@@ -394,7 +396,36 @@ export const FactoryBugfixProofView = Schema.Struct({
 });
 export type FactoryBugfixProofView = typeof FactoryBugfixProofView.Type;
 
+export const ProjectCheck = Schema.Struct({
+  script: FactoryCheckScript,
+  command: Schema.String,
+  head: Schema.String,
+  status: Schema.Literals([
+    "pending",
+    "running",
+    "passed",
+    "failed",
+    "restarted",
+    "cancelled",
+    "snapshot",
+    "restore",
+    "isolation",
+    "missing",
+    "limit",
+    "tool",
+    "error",
+  ]),
+  changed: Schema.Array(Schema.String),
+  log: Schema.String,
+});
+export type ProjectCheck = typeof ProjectCheck.Type;
+export const RetryProjectCheck = Schema.Struct({
+  candidateId: Schema.String,
+  script: FactoryCheckScript,
+});
+export type RetryProjectCheck = typeof RetryProjectCheck.Type;
 export const FactoryExecutionGetCandidateManifestResult = Schema.Struct({
+  projectChecks: Schema.optional(Schema.Array(ProjectCheck)),
   /** A folder name, null for a closed branch, or omitted if the location is unknown. */
   checkoutFolder: Schema.optional(Schema.NullOr(Schema.String)),
   manifest: FactoryExecutionCandidateManifestView,

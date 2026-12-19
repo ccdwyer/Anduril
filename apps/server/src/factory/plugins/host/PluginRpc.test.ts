@@ -26,6 +26,7 @@ import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import { formatProjectIntakeSecretEnvPrefix } from "../../intake/core/IntakePollerScheduler.ts";
 import { WEB_VERIFIER_MANIFEST } from "../verifiers/web/manifest.ts";
 import { productsManifest, readProjectProducts } from "../../roles/ProjectProducts.ts";
+import { projectCheckManifest } from "../../execution/ProjectCheckSettings.ts";
 import { builderModelManifest } from "../../execution/BuilderModel.ts";
 import * as JobStore from "../../distributed/JobStore.ts";
 import { ProviderRegistry } from "../../../provider/ProviderRegistry.ts";
@@ -525,6 +526,65 @@ it.effect("only a project owner sets up a verifier; operators still bind other p
     assert.isTrue((yield* create("user:alice")).binding.enabled);
   }).pipe(Effect.provide(layer));
 });
+
+it.effect(
+  "only an owner may stop project checks, cancelling live work and preserving results",
+  () => {
+    const roleStore = makeFakeProjectRoleStore();
+    const projectId = ProjectId.make("proj:check");
+    const owner = SteeringAuthorId.make("owner:alice");
+    const operator = SteeringAuthorId.make("op:oscar");
+    const session = (subject: string) => ({
+      subject,
+      scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    });
+    const layer = PluginRpc.layer.pipe(
+      Layer.provideMerge(Layer.succeed(ProjectRolePort, roleStore.service)),
+      Layer.provideMerge(Layer.mock(AuditLogPort, { append: () => Effect.succeed({} as never) })),
+      Layer.provideMerge(PluginRegistry.layer),
+      Layer.provideMerge(SteeringIdentity.layer),
+      Layer.provideMerge(Layer.effectDiscard(runFactoryPluginMigrations())),
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    );
+    return Effect.gen(function* () {
+      roleStore.registerPrincipal({ subject: "user:alice", actorId: owner, displayName: "Alice" });
+      roleStore.registerPrincipal({
+        subject: "user:oscar",
+        actorId: operator,
+        displayName: "Oscar",
+      });
+      yield* roleStore.service.setRole({ projectId, actorId: owner, role: "owner" });
+      yield* roleStore.service.setRole({ projectId, actorId: operator, role: "operator" });
+      const host = yield* PluginHostPort;
+      const rpc = yield* PluginRpc.PluginRpc;
+      const sql = yield* SqlClient.SqlClient;
+      yield* runFactoryExecutionMigrations();
+      yield* host.registerPlugin(projectCheckManifest);
+      const pluginName = projectCheckManifest.name;
+      const current = yield* host.bindProject({ projectId, pluginName, config: { test: true } });
+      const stop = (subject: string) =>
+        rpc.bindPluginProject(
+          {
+            projectId,
+            pluginName,
+            enabled: false,
+            config: { test: false },
+            expectedUpdatedAtMs: current.updatedAtMs,
+          },
+          session(subject),
+        );
+      assert.equal((yield* Effect.flip(stop("user:oscar"))).reason, "not_permitted");
+      yield* sql`INSERT INTO factory_candidate_manifests(candidate_id,correlation_id,project_id,request_id,run_id,step_id,attempt_id,worker_id,lease_id,lease_fence,base_sha,head_sha,branch_name,workspace_path,build_id,build_digest,changed_paths_json,status,created_at_ms)
+    SELECT value,'c',${projectId},'r','r','s','a','w','l',1,'base','head','branch','folder','build','digest','[]','committed',1 FROM json_each('["pending","running","passed"]')`;
+      yield* sql`INSERT INTO factory_project_checks(candidate_id,script,status,command,head) SELECT candidate_id,'test',candidate_id,'npm test','head' FROM factory_candidate_manifests`;
+      yield* stop("user:alice");
+      assert.deepEqual(yield* sql`SELECT status FROM factory_project_checks ORDER BY status`, [
+        { status: "cancelled" },
+        { status: "passed" },
+      ]);
+    }).pipe(Effect.provide(layer));
+  },
+);
 
 it.effect("only a project owner chooses the default model and what the project makes", () => {
   const roleStore = makeFakeProjectRoleStore();

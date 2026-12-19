@@ -561,7 +561,7 @@ export const parseWebBuildCommand = (
   return { binary, args: parts.slice(1), restore: false };
 };
 
-const buildWebBuildEnv = (repoPath: string): NodeJS.ProcessEnv => ({
+export const buildWebBuildEnv = (repoPath: string): NodeJS.ProcessEnv => ({
   PATH: (process.env.PATH ?? "/usr/bin:/bin")
     .split(NodePath.delimiter)
     .filter(
@@ -644,14 +644,15 @@ export function webBuildToolProblem(command: string, cached = false, repo?: stri
 // HEAD by itself says nothing about the source files in a mutable builder workspace.
 // A shallow transport clone keeps the builder object store out of the checkout.
 // Keep the checkout until the verified preview has been staged, even on cancellation.
-const snapshotCandidate = Effect.fn("VerifierRunnerFactory.snapshotCandidate")(function* (
+export const snapshotCandidate = Effect.fn("VerifierRunnerFactory.snapshotCandidate")(function* (
   repoPath: string,
   revision: string,
+  parent = NodeOS.tmpdir(),
 ) {
   const platform = yield* HostProcess.Platform;
   const root = yield* Effect.acquireRelease(
     Effect.tryPromise({
-      try: () => NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "factory-web-proof-")),
+      try: () => NodeFS.promises.mkdtemp(NodePath.join(parent, "factory-web-proof-")),
       catch: () => null,
     }),
     (path) =>
@@ -774,6 +775,28 @@ const runBuildStep = (
     );
   });
 
+export const restoreWebDependencies = Effect.fn("VerifierRunnerFactory.restoreWebDependencies")(
+  function* (repoPath: string) {
+    for (const name of ["package.json", "package-lock.json"]) {
+      const regular = yield* Effect.promise(() =>
+        NodeFS.promises.lstat(NodePath.join(repoPath, name)).then(
+          (stat) => stat.isFile(),
+          () => false,
+        ),
+      );
+      if (!regular)
+        return blockedStep(
+          `Dependency restore requires a committed ${name} file in the project root. Commit it and rebuild.`,
+        );
+    }
+    return yield* runBuildStep(
+      repoPath,
+      "npm",
+      ["ci", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"],
+      true,
+    );
+  },
+);
 const runValidatedPresetBuild = Effect.fn("VerifierRunnerFactory.runValidatedPresetBuild")(
   function* (repoPath: string, buildCommand: string, outputDir: string) {
     const parsed = parseWebBuildCommand(buildCommand);
@@ -784,24 +807,7 @@ const runValidatedPresetBuild = Effect.fn("VerifierRunnerFactory.runValidatedPre
     }
     if (!(yield* Effect.promise(isolationAvailable))) return blockedStep(isolationProblem);
     if (parsed.restore) {
-      for (const name of ["package.json", "package-lock.json"]) {
-        const regular = yield* Effect.promise(() =>
-          NodeFS.promises.lstat(NodePath.join(repoPath, name)).then(
-            (stat) => stat.isFile(),
-            () => false,
-          ),
-        );
-        if (!regular)
-          return blockedStep(
-            `Dependency restore requires a committed ${name} file in the project root. Commit it and rebuild.`,
-          );
-      }
-      const failure = yield* runBuildStep(
-        repoPath,
-        "npm",
-        ["ci", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"],
-        true,
-      );
+      const failure = yield* restoreWebDependencies(repoPath);
       if (failure) return failure;
       if (
         yield* Effect.promise(() =>

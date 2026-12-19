@@ -16,6 +16,7 @@ import {
   type FactoryExecutionRevertRunResult,
   type FactoryExecutionSettleUnresolvedDispatchInput,
   type FactoryExecutionSettleUnresolvedDispatchResult,
+  type RetryProjectCheck,
   type FactoryExecutionRerunCandidateVerificationInput,
   type FactoryExecutionRerunCandidateVerificationResult,
   type FactoryExecutionVerifyHeadInput,
@@ -84,6 +85,10 @@ export class ExecutionRpcGateway extends Context.Service<
       input: FactoryExecutionSettleUnresolvedDispatchInput,
       session: ExecutionRpcSession,
     ) => Effect.Effect<FactoryExecutionSettleUnresolvedDispatchResult, FactoryExecutionError>;
+    readonly retryProjectCheck: (
+      input: RetryProjectCheck,
+      session: ExecutionRpcSession,
+    ) => Effect.Effect<boolean, FactoryExecutionError>;
     readonly rerunCandidateVerification: (
       input: FactoryExecutionRerunCandidateVerificationInput,
       session: ExecutionRpcSession,
@@ -177,6 +182,9 @@ export const layerRpcStub: Layer.Layer<ExecutionRpcGateway> = Layer.succeed(
     ),
     settleUnresolvedDispatch: Effect.fn("ExecutionRpcGateway.settleUnresolvedDispatch")(() =>
       unimplementedExecutionRpc("factory.execution.settleUnresolvedDispatch"),
+    ),
+    retryProjectCheck: Effect.fn("ExecutionRpcGateway.retryProjectCheck")(() =>
+      unimplementedExecutionRpc("factory.execution.retryProjectCheck"),
     ),
     rerunCandidateVerification: Effect.fn("ExecutionRpcGateway.rerunCandidateVerification")(() =>
       unimplementedExecutionRpc("factory.execution.rerunCandidateVerification"),

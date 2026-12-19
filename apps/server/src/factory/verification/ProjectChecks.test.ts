@@ -1,0 +1,151 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Real disposable Git repository, loopback listener and canary outside the copy.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeNet from "node:net";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { present } from "../execution/ProjectCheckSettings.ts";
+import { isolationAvailable } from "./CandidateIsolation.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
+import { runProjectCheck, recoverChecks, nextCheck, readChecks } from "./ProjectChecks.ts";
+
+const encode = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+it("excludes npm's empty test placeholder", () => {
+  assert.isFalse(present({ test: 'echo "Error: no test specified" && exit 1' }, "test"));
+  assert.isFalse(present({ lint: " " }, "lint"));
+  assert.isTrue(present({ typecheck: "tsc" }, "typecheck"));
+});
+
+it.effect("checks only the committed copy and flags edits to scripts, hooks, lock and tests", () =>
+  Effect.gen(function* () {
+    const root = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "check-project-")),
+    );
+    const repo = NodePath.join(root, "repo");
+    const scratch = NodePath.join(root, "scratch");
+    const outside = NodePath.join(root, "canary");
+    const listener = NodeNet.createServer((socket) => socket.destroy());
+    try {
+      yield* Effect.promise(
+        () => new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve)),
+      );
+      const address = listener.address();
+      if (!address || typeof address === "string") throw new Error("Missing port");
+      NodeFS.mkdirSync(repo);
+      NodeFS.mkdirSync(scratch);
+      NodeFS.writeFileSync(outside, "canary");
+      const write = (name: string, text: string) =>
+        NodeFS.writeFileSync(NodePath.join(repo, name), text);
+      const git = (...args: string[]) =>
+        NodeChildProcess.execFileSync(
+          "git",
+          [
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test",
+            "-c",
+            "core.hooksPath=/dev/null",
+            ...args,
+          ],
+          { cwd: repo, encoding: "utf8" },
+        ).trim();
+      const commit = () => {
+        git("add", ".");
+        git("commit", "-qm", "fixture");
+        return git("rev-parse", "HEAD");
+      };
+      git("init", "-q");
+      write("package.json", encode({ scripts: { test: "exit 1" } }));
+      const base = commit();
+      const run = (head: string) => runProjectCheck(scratch, repo, base, { script: "test", head });
+      const isolated = yield* Effect.promise(isolationAvailable);
+      assert.equal((yield* run(base)).status, isolated ? "restore" : "isolation");
+      write(
+        "package.json",
+        encode({
+          scripts: {
+            preinstall: "exit 1",
+            pretest: "echo before",
+            posttest: "echo after",
+            test: "node run.test.cjs",
+          },
+        }),
+      );
+      write("package-lock.json", encode({ lockfileVersion: 3, packages: { "": {} } }));
+      write("vitest.config.ts", "export default {}");
+      write(
+        "run.test.cjs",
+        `
+ const assert=require("node:assert");
+ assert.equal(process.env.CI,"1");
+ assert.throws(()=>require("node:fs").readFileSync(${encode(outside)}));
+ const socket=require("node:net").connect(${address.port},"127.0.0.1");
+ socket.on("connect",()=>process.exit(1));
+ socket.on("error",()=>console.log("offline"));
+ `,
+      );
+      const head = commit();
+      write("run.test.cjs", "process.exit(42)");
+      const result = yield* run(head);
+      assert.deepEqual(result.changed, [
+        "package.json",
+        "package-lock.json",
+        "run.test.cjs",
+        "vitest.config.ts",
+      ]);
+      assert.deepEqual(NodeFS.readdirSync(scratch), []);
+      if (!isolated) {
+        assert.equal(result.status, "isolation");
+        return;
+      }
+      assert.equal(result.status, "passed", encode(result));
+      assert.match(result.log, /before[\s\S]*offline[\s\S]*after/);
+      write(
+        "run.test.cjs",
+        'console.log("x".repeat(4000));console.log("Authorization: Bearer disposable-token-value");process.exit(1)',
+      );
+      const failure = yield* run(commit());
+      assert.equal(failure.status, "failed");
+      assert.isAtMost(failure.log.length, 2048);
+      assert.notInclude(failure.log, "disposable-token-value");
+      write("run.test.cjs", 'process.stdout.write("x".repeat(1100000))');
+      assert.equal((yield* run(commit())).status, "limit");
+      assert.deepEqual(NodeFS.readdirSync(scratch), []);
+    } finally {
+      listener.close();
+      NodeFS.rmSync(root, { force: true, recursive: true });
+    }
+  }),
+);
+
+it.effect("recovers an interrupted check once and removes only disposable copies", () =>
+  Effect.gen(function* () {
+    const root = yield* Effect.acquireRelease(
+      Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "check-restart-"))),
+      (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+    );
+    NodeFS.mkdirSync(NodePath.join(root, "factory-web-proof-abcdef"));
+    NodeFS.mkdirSync(NodePath.join(root, "keep"));
+    const sql = yield* SqlClient.SqlClient;
+    yield* runFactoryExecutionMigrations();
+    yield* sql`INSERT INTO factory_project_checks(candidate_id,script,status,command,head) VALUES('build','test','running','npm test','abc'),('build','lint','pending','npm run lint','abc')`;
+    yield* nextCheck(sql, root);
+    assert.deepEqual(
+      (yield* readChecks(sql, "build")).map((check) => check.status),
+      ["running", "pending"],
+    );
+    yield* recoverChecks(sql, root);
+    yield* nextCheck(sql, root);
+    assert.deepEqual(
+      (yield* readChecks(sql, "build")).map((check) => check.status),
+      ["restarted", "error"],
+    );
+    assert.deepEqual(NodeFS.readdirSync(root), ["keep"]);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);

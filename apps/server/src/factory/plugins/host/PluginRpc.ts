@@ -1,6 +1,9 @@
+import { offeredScripts } from "../../execution/ProjectCheckSettings.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- SHA-256 of a settings change for the audit log.
 import * as NodeCrypto from "node:crypto";
 import {
+  PROJECT_CHECKS,
+  projectScripts,
   AuthEnvironmentMaintainScope,
   AuthOrchestrationReadScope,
   FACTORY_BUILDER_MODEL_PLUGIN,
@@ -446,6 +449,10 @@ const make = Effect.gen(function* () {
               bindings.find((item) => item.pluginName === FACTORY_REPOSITORY_PLUGIN),
             )
           : undefined;
+      const available =
+        repositorySetup && Option.isSome(sqlOpt)
+          ? yield* offeredScripts(sqlOpt.value, repositorySetup.projectId)
+          : undefined;
       if (repositorySetup) {
         // Git inspection can outlive the owner's membership or signed-in identity.
         const current = yield* readPrincipal;
@@ -485,6 +492,7 @@ const make = Effect.gen(function* () {
       return {
         ...summary,
         ...(repositorySetup ? { repositorySetup } : {}),
+        ...(available ? { projectScripts: available } : {}),
         ...(input.projectId && input.kind === "intake"
           ? { intakeSecretPrefix: formatProjectIntakeSecretEnvPrefix(input.projectId) }
           : {}),
@@ -569,6 +577,20 @@ const make = Effect.gen(function* () {
         reason: "not_permitted",
         message: `Factory setup from the terminal cannot change ${input.pluginName} this way.`,
       });
+    const checks = input.pluginName === PROJECT_CHECKS;
+    if (checks) {
+      if (!auth.projectOwner || Option.isNone(sqlOpt) || input.expectedUpdatedAtMs === undefined)
+        return yield* new FactoryPluginError({
+          reason: "not_permitted",
+          message: "Only a project owner can choose project checks.",
+        });
+      const available = yield* offeredScripts(sqlOpt.value, input.projectId);
+      if (projectScripts.some((name) => input.config[name] === true && !available.includes(name)))
+        return yield* new FactoryPluginError({
+          reason: "invalid_config",
+          message: "The project scripts changed. Refresh project setup.",
+        });
+    }
     if (input.pluginName === FACTORY_REPOSITORY_PLUGIN) {
       if (!auth.projectOwner || Option.isNone(sqlOpt))
         return yield* new FactoryPluginError({
@@ -691,6 +713,11 @@ const make = Effect.gen(function* () {
               "Only a project owner can choose what this project makes. Refresh and try again.",
           });
       }
+      if (checks && !(yield* requireOperator(session, input.projectId)).projectOwner)
+        return yield* new FactoryPluginError({
+          reason: "not_permitted",
+          message: "Only a project owner can choose project checks.",
+        });
       if (input.pluginName === FACTORY_REPOSITORY_PLUGIN && Option.isSome(sqlOpt)) {
         // The owner or project may have changed while Git was inspecting the checkout.
         const latest = yield* requireOperator(session, input.projectId);
@@ -716,7 +743,30 @@ const make = Effect.gen(function* () {
           ...(input.secretBindings === undefined ? {} : { secretBindings: input.secretBindings }),
         })
         .pipe(Effect.mapError(mapPluginError));
+      if (checks && Option.isSome(sqlOpt)) {
+        const sql = sqlOpt.value;
+        for (const name of projectScripts) {
+          if (binding.enabled && binding.config[name] === true) continue;
+          yield* Effect.gen(function* () {
+            yield* sql`DELETE FROM factory_project_checks WHERE script=${name} AND status='pending'
+              AND candidate_id IN (SELECT candidate_id FROM factory_candidate_manifests WHERE project_id=${input.projectId})`;
+            yield* sql`UPDATE factory_project_checks SET status='cancelled' WHERE script=${name} AND status IN ('running','restarted')
+              AND candidate_id IN (SELECT candidate_id FROM factory_candidate_manifests WHERE project_id=${input.projectId})`;
+          }).pipe(
+            Effect.catchTags({
+              SqlError: () =>
+                Effect.fail(
+                  new FactoryPluginError({
+                    reason: "store",
+                    message: "Could not stop project checks.",
+                  }),
+                ),
+            }),
+          );
+        }
+      }
       if (
+        checks ||
         isVerifier ||
         input.pluginName === FACTORY_REPOSITORY_PLUGIN ||
         input.pluginName === FACTORY_PRODUCTS_PLUGIN ||
@@ -761,7 +811,7 @@ const make = Effect.gen(function* () {
         message: "Factory setup from the terminal saves a whole preset instead.",
       });
     const auth = yield* requireOperator(session, input.projectId);
-    if (input.pluginName === FACTORY_REPOSITORY_PLUGIN)
+    if (input.pluginName === PROJECT_CHECKS || input.pluginName === FACTORY_REPOSITORY_PLUGIN)
       return yield* new FactoryPluginError({
         reason: "invalid_config",
         message: "Confirm the complete repository configuration.",

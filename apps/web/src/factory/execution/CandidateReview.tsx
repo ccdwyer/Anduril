@@ -26,6 +26,7 @@ import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/qu
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { memberDisplayName } from "../org/memberName";
 import { factoryPreviewEnvironment, publishFactoryPreview } from "../preview/previewRpc";
+import { ProjectCheckResults } from "./ProjectCheckResults";
 import { BugfixProofPanel } from "./BugfixProofPanel";
 import { LocalDeliveryAction } from "./LocalDeliveryAction";
 import { RevertDelivery } from "./RevertDelivery";
@@ -812,6 +813,16 @@ export function CandidateReview({
         </span>
         {refreshButton}
       </div>
+      {!!candidates.data?.projectChecks?.length && (
+        <ProjectCheckResults
+          key={candidate.candidateId}
+          checks={candidates.data.projectChecks}
+          environmentId={environmentId}
+          candidateId={candidate.candidateId}
+          isOwner={isOwner}
+          refresh={candidates.refresh}
+        />
+      )}
       {job?.bugfixProof && <BugfixProofPanel proof={job.bugfixProof} />}
       <div className="space-y-1 rounded-md bg-muted/50 p-2 [overflow-wrap:anywhere]">
         <p className="font-medium">
