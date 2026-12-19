@@ -12,7 +12,8 @@ import {
   type FactoryRolesListProjectMembersResult,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import { RegistryContext } from "@effect/atom-react";
+import { type Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { it, expect, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -21,7 +22,7 @@ import { FactoryDPanels } from "./FactoryDPanels";
 import { PublishRecommendedWorkflow } from "./IntakeStarter";
 
 const rpc = vi.hoisted(() => ({
-  writable: true,
+  permission: undefined as Atom.Writable<boolean> | undefined,
   recheckingDrafts: false,
   drafts: [] as unknown[],
   recovered: null as { definitions: unknown[]; record: Record<string, unknown> } | null,
@@ -78,7 +79,7 @@ vi.mock(import("./authoringRpc"), async (original) => {
   const real = await original();
   const { Atom } = await import("effect/reactivity");
   const allowed = Atom.make(true);
-  const denied = Atom.make(false);
+  rpc.permission = allowed;
   return {
     ...real,
     createAuthoringQueries: () =>
@@ -90,7 +91,7 @@ vi.mock(import("./authoringRpc"), async (original) => {
       }) as never,
     factoryAuthoringEnvironment: {
       ...real.factoryAuthoringEnvironment,
-      publishDraft: { permissionAtom: () => (rpc.writable ? allowed : denied) },
+      publishDraft: { permissionAtom: () => allowed },
     } as never,
     validateWorkflowDefinition: rpc.validate,
     saveWorkflowDraft: rpc.save,
@@ -151,29 +152,28 @@ it("validates a new draft on the active server, displays its receipt and protect
         },
       }),
   );
+  const registry = AtomRegistry.make();
   const panels = () => (
-    <FactoryDPanels
-      projectId={projectId}
-      environmentId={environmentId}
-      actorRoles={["owner"]}
-      defaultOpen
-      onDirtyChange={dirty}
-    />
+    <RegistryContext value={registry}>
+      <FactoryDPanels
+        projectId={projectId}
+        environmentId={environmentId}
+        actorRoles={["owner"]}
+        defaultOpen
+        onDirtyChange={dirty}
+      />
+    </RegistryContext>
   );
   await using screen = await render(panels());
   await userEvent.click(screen.getByRole("button", { name: "Customize workflow" }));
   await userEvent.click(screen.getByTestId("workflow-library-new"));
   await userEvent.click(screen.getByTestId("workflow-template-review"));
   expect(dirty).toHaveBeenLastCalledWith(true);
-  rpc.writable = false;
-  try {
-    await screen.rerender(panels());
-    expect(screen.getByTestId("workflow-new-submit").element()).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Cancel" }).element()).toBeEnabled();
-  } finally {
-    rpc.writable = true;
-  }
-  await screen.rerender(panels());
+  registry.set(rpc.permission!, false);
+  await expect.element(screen.getByTestId("workflow-new-submit")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Cancel" }).element()).toBeEnabled();
+  registry.set(rpc.permission!, true);
+  await expect.element(screen.getByTestId("workflow-new-submit")).toBeEnabled();
   expect(screen.getByTestId("workflow-new-id").element()).toHaveValue("review-only");
   await userEvent.click(screen.getByTestId("workflow-new-submit"));
   await expect.element(screen.getByRole("alert")).toHaveTextContent("Unknown template");

@@ -97,6 +97,8 @@ export interface FactoryDPanelsProps {
 const isAuthoringError = Schema.is(FactoryAuthoringError);
 const isDraftConflict = Schema.is(WorkflowDraftConflict);
 
+const loadWorkflowYaml = () => import("./workflowYaml");
+
 function mutationFailure(
   cause: Cause.Cause<unknown>,
   resolve: MessageResolver,
@@ -623,7 +625,7 @@ function ActorAuthoring(
     // The export buttons belong to the displayed graph, including unsaved changes.
     const content =
       format === "yaml"
-        ? (await import("./workflowYaml")).encodeYamlWorkflow(nextDefinition)
+        ? (await loadWorkflowYaml()).encodeYamlWorkflow(nextDefinition)
         : formatDefinitionExport(nextDefinition, format);
     downloadWorkflow(nextDefinition.workflowId, format, content);
     return content;

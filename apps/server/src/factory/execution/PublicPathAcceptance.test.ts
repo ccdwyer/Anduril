@@ -6328,6 +6328,11 @@ it.live.each(["rollback", "resubmit"] as const)(
           }),
           Effect.map((f) => {
             assert.isDefined(f);
+            assert.isAtLeast(f.generation, generation);
+            assert.lengthOf(
+              f.tickets.filter((t) => t.state === "verified"),
+              2,
+            );
             assert.isTrue(
               f.tickets.some((t) => t.state === state),
               JSON.stringify(f),
@@ -6369,6 +6374,20 @@ it.live.each(["rollback", "resubmit"] as const)(
       yield* rebuild(failed.generation);
       const again = yield* board("failed", failed.generation + 1);
       assert.lengthOf(server.providerReceipts(), 2);
+      const completed = Effect.fn("PublicPath.recovered")(function* (
+        id: typeof requestId,
+        item: string,
+      ) {
+        yield* waitForCommit(server.home, "intake", item);
+        const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId: id });
+        const { manifest } = yield* admin["factory.execution.getCandidateManifest"]({
+          correlationId: correlation.correlationId,
+        });
+        assert.match(manifest.branchName, /^factory\/feature-/);
+        const tree = server.indexAt(manifest.headSha).toString();
+        for (const text of ["Secure checkout", "Order total", "Shipping address"])
+          assert.include(tree, "<h1>" + text + "</h1>");
+      });
       if (recovery === "resubmit") {
         const stopped = yield* postJson(
           server.origin + "/api/factory/collaboration",
@@ -6386,7 +6405,7 @@ it.live.each(["rollback", "resubmit"] as const)(
         yield* waitForCommit(server.home, "featureRetired", requestId);
         const other = yield* openChat(ThreadId.make("resubmitted-feature"));
         const fresh = yield* submit("Secure checkout", undefined, other);
-        yield* waitForCommit(server.home, "intake", fresh.accepted.workItem.workItemId);
+        yield* completed(other, fresh.accepted.workItem.workItemId);
         assert.lengthOf(server.providerReceipts(), 5);
         return;
       }
@@ -6398,7 +6417,7 @@ it.live.each(["rollback", "resubmit"] as const)(
         reason: "Resume the approved feature",
       });
       yield* rebuild(again.generation);
-      yield* waitForCommit(server.home, "intake", workItemId);
+      yield* completed(requestId, workItemId);
       assert.lengthOf(server.providerReceipts(), 3);
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
