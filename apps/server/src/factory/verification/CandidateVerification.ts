@@ -263,7 +263,8 @@ export const verifyNextCandidate = Effect.fn("CandidateVerification.verifyNextCa
               { script, head: candidate.headSha },
               { requiredCommand: text },
             ).pipe(
-              Effect.map(({ status, changed }) => ({
+              Effect.map(({ status, changed, changedCount }) => ({
+                changedCount,
                 command: commandName(script),
                 status,
                 changed,
