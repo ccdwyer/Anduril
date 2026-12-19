@@ -10,7 +10,12 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { expect, it } from "vite-plus/test";
-import { APP_CLI_NAME, APP_ENV_PREFIX, cliLauncherName } from "@t3tools/contracts/appIdentity";
+import {
+  APP_CLI_NAME,
+  APP_ENV_PREFIX,
+  cliExecutableName,
+  cliLauncherName,
+} from "@t3tools/contracts/appIdentity";
 import { cliArchiveFileName, cliArchivePlatformKey } from "@t3tools/shared/cliRelease";
 
 const run = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -38,7 +43,15 @@ function isolated(home: string) {
     [APP_ENV_PREFIX + "INSTALL_BIN_DIR"]: bin,
     [APP_ENV_PREFIX + "HOME"]: NodePath.join(home, "data"),
     [APP_ENV_PREFIX + "TELEMETRY_ENABLED"]: "false",
-    ...(windows ? { PROCESSOR_ARCHITECTURE: process.env.PROCESSOR_ARCHITECTURE } : {}),
+    ...(windows
+      ? {
+          PROCESSOR_ARCHITECTURE: process.env.PROCESSOR_ARCHITECTURE,
+          PATHEXT: process.env.PATHEXT,
+          ComSpec: process.env.ComSpec,
+          LOCALAPPDATA: home,
+          APPDATA: home,
+        }
+      : {}),
   };
 }
 
@@ -128,7 +141,7 @@ if (directory) {
       HostProcess.Platform.defaultValue(),
       HostProcess.Architecture.defaultValue(),
     );
-    if (!key || windows) throw new Error("Expected a Unix release runner");
+    if (!key) throw new Error("Unsupported release runner");
     const [old, next] = NodeFS.readdirSync(directory)
       .filter((name) => /^v\d+\.\d+\.\d+$/.test(name))
       .map((name) => name.slice(1))
@@ -167,13 +180,24 @@ if (directory) {
         [APP_ENV_PREFIX + "RELEASE_BASE_URL"]: `http://127.0.0.1:${port}`,
       };
       const cli = NodePath.join(home, "bin", cliLauncherName(HostProcess.Platform.defaultValue()));
+      const command = (args: string[]) =>
+        windows
+          ? run("cmd.exe", ["/d", "/c", cliLauncherName("win32"), ...args], {
+              env,
+              cwd: home,
+              timeout: 120_000,
+            })
+          : run(cli, args, { env, timeout: 120_000 });
+      // A shell wrapping the server would leave the child running when the test stops it.
+      const installed = (value: string) =>
+        windows
+          ? NodePath.join(home, "data", "runtime", "versions", value, cliExecutableName("win32"))
+          : cli;
       const version = async (value: string) =>
-        expect((await run(cli, ["--version"], { env })).stdout.trim()).toBe(
-          `${APP_CLI_NAME} v${value}`,
-        );
+        expect((await command(["--version"])).stdout.trim()).toBe(`${APP_CLI_NAME} v${value}`);
       await install(installer, { ...env, [APP_ENV_PREFIX + "VERSION"]: old });
       await version(old);
-      await serve(cli, env);
+      await serve(installed(old), env);
       const db = NodePath.join(home, "data", "userdata", "statev2.sqlite");
       {
         using connection = new NodeSqlite.DatabaseSync(db);
@@ -186,24 +210,28 @@ if (directory) {
           install(installer, { ...env, [APP_ENV_PREFIX + "VERSION"]: next }),
         ).rejects.toThrow();
         await version(old);
-        await expect(run(cli, ["update", next], { env, timeout: 120_000 })).rejects.toThrow();
+        await expect(command(["update", next])).rejects.toThrow();
         await version(old);
       }
       fault = "";
-      await expect(
-        run("sh", ["-c", 'ulimit -f 128 && exec sh "$1"', "sh", installer], {
-          env: { ...env, [APP_ENV_PREFIX + "VERSION"]: next },
-        }),
-      ).rejects.toThrow();
+      if (!windows)
+        await expect(
+          run("sh", ["-c", 'ulimit -f 128 && exec sh "$1"', "sh", installer], {
+            env: { ...env, [APP_ENV_PREFIX + "VERSION"]: next },
+          }),
+        ).rejects.toThrow();
       await version(old);
-      await run(cli, ["update", next], { env, timeout: 120_000 });
+      await command(["update", next]);
       await version(next);
-      await serve(cli, env);
+      await serve(installed(next), env);
       {
         using connection = new NodeSqlite.DatabaseSync(db, { readOnly: true });
         expect(connection.prepare("SELECT value FROM release_probe").get()?.value).toBe("saved");
       }
-      await run(cli, ["uninstall", "--yes"], { env });
+      await command(["uninstall", "--yes"]);
+      await expect
+        .poll(() => NodeFS.existsSync(NodePath.join(home, "data", "runtime")), { timeout: 30_000 })
+        .toBe(false);
       expect(NodeFS.existsSync(cli)).toBe(false);
     } finally {
       server.close();
