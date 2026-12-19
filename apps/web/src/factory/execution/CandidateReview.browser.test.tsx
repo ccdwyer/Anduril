@@ -1968,6 +1968,12 @@ describe("Candidate review from chat", () => {
           scenario.status === "failed" ? "Failed" : "Blocked",
         );
       }
+      if (scenario.repo === "") {
+        expect(screen.container.textContent).toContain("Approved · no merge recorded");
+        expect(screen.container.textContent).toContain(
+          "Ask a project owner to merge factory/checkout into main.",
+        );
+      }
       if (scenario.status === "blocked")
         expect(screen.container.textContent).toContain("tests failed");
       if (scenario.status === "failed")

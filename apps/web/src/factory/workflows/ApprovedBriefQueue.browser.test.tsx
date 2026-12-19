@@ -584,6 +584,17 @@ it("restores only the current author's approved receipt when the chat reopens", 
     [{ verification: "verified" }, "Verified build"],
     [{ execution: "pr_opened" }, "Pull request open"],
     [{ run: "completed" }, "Workflow completed"],
+    [
+      {
+        run: "completed",
+        releaseAction: "approve",
+        head: "abc",
+        reviewedAtMs: 1,
+        verification: "verified",
+        prNumber: null,
+      },
+      "Approved · no merge recorded",
+    ],
     [{ execution: "merged" }, "Merged"],
     [{ execution: "merged", rollback: "merged" }, "Merge recorded · verification pending"],
     [
@@ -1126,6 +1137,31 @@ it("lets an owner start a failed build again from the receipt, once per click", 
     .toBeVisible();
   await expect.element(again).toBeEnabled();
 
+  state.operations = [
+    {
+      ...failedRun,
+      restartable: "run",
+      runError: 'Candidate finalization failed after step "build" (no_commit_advance): internal',
+      builderNote: "<b>Conflicting checks</b>",
+    },
+  ];
+  await screen.rerender(view());
+  expect(receipt.element().textContent).toContain("<b>Conflicting checks</b>");
+  expect(receipt.element().textContent).toContain("Revise spec");
+  expect(receipt.element().textContent).not.toContain("no_commit_advance");
+  await expect
+    .element(screen.getByRole("button", { name: "Retry unchanged (paid build)" }))
+    .toBeVisible();
+  state.operations = [
+    {
+      ...failedRun,
+      restartable: "run",
+      runError: 'Candidate finalization failed after step "build" (no_commit_advance): internal',
+    },
+  ];
+  await screen.rerender(view());
+  expect(receipt.element().textContent).toContain("The builder stopped without saving a change.");
+  expect(receipt.element().textContent).not.toContain("Builder’s note:");
   state.operations = [{ ...failedRun, prNumber: 7, restartable: "pull_request" }];
   await screen.rerender(view());
   await expect

@@ -635,7 +635,6 @@ function TicketPanel({
                 }}
               />
             )}
-          <RestartBuild environmentId={environmentId} operation={op} refresh={refresh} size="sm" />
           <BugKindChoice
             environmentId={environmentId}
             item={item}
@@ -669,6 +668,7 @@ function TicketPanel({
               {gt`Open chat`}
             </Button>
           ) : null}
+          <RestartBuild environmentId={environmentId} operation={op} refresh={refresh} size="sm" />
           {url ? (
             <a
               href={url.href}
@@ -926,7 +926,7 @@ function ProjectBoard({
         </span>
         <span className="flex w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-2xs text-muted-foreground">
           <span className={`size-1.5 shrink-0 rounded-full ${dot[lane]}`} />
-          <span className="truncate">{statusText(ticket, gt, knownName(name))}</span>
+          <span className="min-w-0 wrap-anywhere">{statusText(ticket, gt, knownName(name))}</span>
           {(op?.pendingCharges ?? 0) > 0 && <span>{gt`Budget charge pending`}</span>}
           {prNumber ? (
             <span className="inline-flex items-center gap-1">

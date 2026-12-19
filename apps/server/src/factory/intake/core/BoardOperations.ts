@@ -287,6 +287,17 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
       CASE WHEN o.status='dispatched' AND s.status='failed' AND (w.project_id,'owner') IN
         (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))
         THEN s.error_message END AS runError,
+      CASE WHEN o.status='dispatched' AND s.status='failed' AND c.intent_revision=${revision}
+        AND instr(s.error_message,'Candidate finalization failed after step "' || r.current_node_id || '" (no_commit_advance): ') = 1
+        AND (w.project_id,'owner') IN (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))
+        THEN (SELECT CASE WHEN json_valid(d.structured_output_json) THEN
+          CASE WHEN json_type(d.structured_output_json)='text'
+            THEN substr(json_extract(d.structured_output_json,'$'),1,400) END END
+          FROM factory_dispatch_outbox d WHERE d.correlation_id=c.correlation_id
+            AND d.project_id=w.project_id AND d.request_id=c.request_id
+            AND d.node_id=r.current_node_id AND d.attempt_id=r.run_id || ':' || r.current_node_id
+            AND d.status='completed' AND d.settled_at_ms IS NOT NULL)
+        END AS builderNote,
       COALESCE(r.status,s.status) AS run,
       CASE WHEN c.correlation_id IS NULL AND old.outer_run_id IS NOT NULL
         AND old.outer_run_id != COALESCE(w.workflow_run_id,s.run_id) AND o.status='dispatched'
@@ -311,6 +322,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         FROM factory_steering_decisions d
         WHERE d.decision_id=COALESCE(r.pending_decision_id,'gate:' || c.interpreted_run_id || ${CHAT_RELEASE_DECISION_SUFFIX})
           AND d.state='closed' AND d.action IN ('approve','reject') AND ${currentDecision}) AS reviewedAtMs,
+      (SELECT d.action FROM factory_steering_decisions d WHERE ${release} AND ${currentDecision}
+        AND d.state='closed' AND d.action IN ('approve','reject')) AS releaseAction,
       CASE WHEN resume.status='failed' THEN resume.completed_at_ms END AS approvalResumeFailedAtMs,
       CASE WHEN ${dispatchError} IS NOT NULL AND c.intent_revision=${revision}
         AND c.status IN ('running','waiting_approval') AND r.status IN ('running','waiting_approval')

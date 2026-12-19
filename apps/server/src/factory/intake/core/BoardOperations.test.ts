@@ -228,6 +228,7 @@ it.effect("counts only the current verified release card and removes its owner o
       WHERE decision_id='gate:run:review:release'`;
     for (const view of [board, inbox]) {
       const [reviewed] = yield* view;
+      assert.propertyVal(reviewed, "releaseAction", "approve");
       assert.strictEqual(reviewed?.pendingApprovals, 0);
       assert.isNull(reviewed?.approvalOpenedAtMs);
       assert.strictEqual(reviewed?.reviewedAtMs, Date.parse("2026-12-12T01:03:00Z"));
@@ -313,6 +314,12 @@ it.effect("counts only the current verified release card and removes its owner o
     assert.isNull((yield* board)[0]?.budgetHold);
     yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms,error_message)
       VALUES ('outer','build',1,'key','alpha','pending',1,'Paused [budget_cap_reached].')`;
+    yield* sql`UPDATE factory_workflow_starter_runs SET status='failed',
+      error_message='Candidate finalization failed after step "build" (no_commit_advance): internal'`;
+    yield* sql`UPDATE factory_dispatch_outbox SET structured_output_json=${JSON.stringify("Conflicting checks. " + "x".repeat(800))} WHERE dispatch_id='charge'`;
+    assert.propertyVal((yield* board)[0], "builderNote", "Conflicting checks. " + "x".repeat(380));
+    assert.isNull((yield* readBoardOperations(sql, projectId, [item]))[0]?.builderNote);
+    yield* sql`UPDATE factory_workflow_starter_runs SET status='pending',error_message='Paused [budget_cap_reached].'`;
     yield* sql`UPDATE factory_intake_outbox SET status='claimed',dispatched_run_id=NULL,attempts=1,
       claimed_at_ms=1,payload_json='{"intentRevision":0}'`;
     yield* sql`UPDATE factory_work_items SET workflow_run_id=NULL`;

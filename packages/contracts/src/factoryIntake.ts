@@ -243,6 +243,9 @@ export const FactoryWorkItemOperation = Schema.Struct({
   pendingApprovals: NonNegativeInt,
   approvalOpenedAtMs: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   reviewedAtMs: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  releaseAction: Schema.optionalKey(Schema.NullOr(Schema.Literals(["approve", "reject"]))),
+  /** Owner-only display text from the settled builder, never a workflow instruction. */
+  builderNote: Schema.optionalKey(Schema.NullOr(Schema.String)),
   approvalResumeFailedAtMs: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   dispatchHold: Schema.optionalKey(
     Schema.NullOr(Schema.Literals(["outcome_unknown", "debit_pending"])),

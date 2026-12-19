@@ -470,7 +470,7 @@ export function CandidateReview({
         ? gt`Build on a separate branch before opening a pull request.`
         : !target
           ? localBuild
-            ? gt`Local builds only. Configure origin for pull requests.`
+            ? gt`This project isn't connected to GitHub, so approved changes stay on their own branch.`
             : gt`Set a repository and target branch in project settings.`
           : needsPermission
             ? canApprove
@@ -924,7 +924,17 @@ export function CandidateReview({
             >{gt`Publish preview`}</Button>
           ) : null}
           {hold ? (
-            <p>
+            <p className="min-w-0 wrap-anywhere">
+              {localBuild &&
+                approval &&
+                !conflictingPr &&
+                candidate.branchName &&
+                candidate.branchName !== run.baseBranch && (
+                  <>
+                    <strong>{gt`Approved · no merge recorded`}</strong>{" "}
+                    {gt`Ask a project owner to merge ${{ branch: candidate.branchName }} into ${{ base: run.baseBranch }}.`}{" "}
+                  </>
+                )}
               {hold}
               {!conflictingPr && !approval && pinnedGate ? (
                 <>

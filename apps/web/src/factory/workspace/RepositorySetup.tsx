@@ -346,7 +346,9 @@ function RepositoryForm({
   );
   const advanced = (
     <>
-      {!draft.repo && <p>{gt`Local builds only. Configure origin for pull requests.`}</p>}
+      {!draft.repo && (
+        <p>{gt`This project isn't connected to GitHub, so approved changes stay on their own branch.`}</p>
+      )}
       {fields.map(([key, label]) => (
         <label key={key} className="block space-y-1">
           <span>{label}</span>
