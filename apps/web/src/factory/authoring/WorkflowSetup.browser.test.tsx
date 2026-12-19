@@ -5,7 +5,8 @@ import {
   ThreadId,
   type FactoryAuthoringSaveDraftInput,
 } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { RegistryContext } from "@effect/atom-react";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { it, vi, expect, onTestFinished } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
@@ -14,9 +15,7 @@ import { factoryAuthoringEnvironment } from "./authoringRpc";
 import { parseSetupProposals } from "./setupProposals";
 
 const writable = Atom.make(true);
-const permission = vi
-  .spyOn(factoryAuthoringEnvironment.publishDraft, "permissionAtom")
-  .mockReturnValue(writable);
+vi.spyOn(factoryAuthoringEnvironment.publishDraft, "permissionAtom").mockReturnValue(writable);
 
 const state = vi.hoisted(() => ({
   actor: "alice",
@@ -237,15 +236,23 @@ it("shows the setup conversation, proposal and template picker in German", async
     expect(library).not.toContain(english);
 });
 
-it("retries setup agent lookup without discarding a typed goal or starting a turn", async () => {
+function setupPanels() {
+  const registry = AtomRegistry.make();
   const panels = () => (
-    <FactoryDPanels
-      environmentId={environmentId}
-      projectId={projectId}
-      actorRoles={["owner"]}
-      defaultOpen
-    />
+    <RegistryContext value={registry}>
+      <FactoryDPanels
+        environmentId={environmentId}
+        projectId={projectId}
+        actorRoles={["owner"]}
+        defaultOpen
+      />
+    </RegistryContext>
   );
+  return { panels, setWritable: (value: boolean) => act(() => registry.set(writable, value)) };
+}
+
+it("retries setup agent lookup without discarding a typed goal or starting a turn", async () => {
+  const { panels, setWritable } = setupPanels();
   state.lookupError = true;
   try {
     await using screen = await render(panels());
@@ -274,10 +281,9 @@ it("retries setup agent lookup without discarding a typed goal or starting a tur
     const member = screen.getByText("My setup agent and usage", { exact: true });
     expect(member.query()).not.toBeNull();
     expect(start.element()).toBeDisabled();
-    permission.mockReturnValue(Atom.make(false));
-    await screen.rerender(panels());
+    await setWritable(false);
     expect(member.query()).toBeNull();
-    permission.mockReturnValue(writable);
+    await setWritable(true);
     state.settings = undefined;
     await screen.rerender(panels());
     expect(member.query()).toBeNull();
@@ -287,7 +293,6 @@ it("retries setup agent lookup without discarding a typed goal or starting a tur
   } finally {
     state.lookupError = false;
     state.settings = undefined;
-    permission.mockReturnValue(writable);
   }
 });
 
@@ -335,14 +340,7 @@ it("discusses repository rules, recovers from malformed suggestions and saves se
         },
       }),
   );
-  const panels = () => (
-    <FactoryDPanels
-      environmentId={environmentId}
-      projectId={projectId}
-      actorRoles={["owner"]}
-      defaultOpen
-    />
-  );
+  const { panels, setWritable } = setupPanels();
   await using screen = await render(panels());
   const click = (name: string) =>
     userEvent.click(screen.getByRole("button", { name, exact: true }));
@@ -363,15 +361,10 @@ it("discusses repository rules, recovers from malformed suggestions and saves se
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
   expect(state.start).not.toHaveBeenCalled();
   await userEvent.fill(field, "Automate checkout changes and accessibility reviews.");
-  permission.mockReturnValue(Atom.make(false));
-  try {
-    await screen.rerender(panels());
-    expect(screen.getByRole("button", { name: "Start conversation" }).element()).toBeDisabled();
-    expect(state.start).not.toHaveBeenCalled();
-  } finally {
-    permission.mockReturnValue(writable);
-  }
-  await screen.rerender(panels());
+  await setWritable(false);
+  expect(screen.getByRole("button", { name: "Start conversation" }).element()).toBeDisabled();
+  expect(state.start).not.toHaveBeenCalled();
+  await setWritable(true);
   expect(field.element()).toHaveValue("Automate checkout changes and accessibility reviews.");
   await click("Start conversation");
   expect(state.start).toHaveBeenCalledWith(
@@ -400,14 +393,10 @@ it("discusses repository rules, recovers from malformed suggestions and saves se
   // The project intake route is reserved, and only a code-producing workflow can fill it.
   const intake = screen.getByRole("button", { name: "Create intake draft" });
   expect(intake.all()).toHaveLength(1);
-  permission.mockReturnValue(Atom.make(false));
-  try {
-    await screen.rerender(panels());
-    expect(intake.element()).toBeDisabled();
-  } finally {
-    permission.mockReturnValue(writable);
-  }
-  await screen.rerender(panels());
+  await setWritable(false);
+  expect(intake.element()).toBeDisabled();
+  expect(state.save).not.toHaveBeenCalled();
+  await setWritable(true);
   await userEvent.click(intake);
   await expect
     .element(screen.getByTestId("publish-bar-workflow-id"))
