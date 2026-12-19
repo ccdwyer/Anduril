@@ -90,6 +90,10 @@ const cli = NodePath.resolve(import.meta.dirname, "../../bin.ts");
 type Scenario =
   | "feature"
   | "feature-clash"
+  | "feature-child"
+  | "feature-verification"
+  | "feature-lost"
+  | "feature-budget"
   | "disabled"
   | "same-title"
   | "restart"
@@ -435,9 +439,13 @@ esac
   );
   NodeFS.writeFileSync(
     NodePath.join(repoPath, "build.mjs"),
-    scenario === "broken-build"
-      ? 'import fs from "node:fs";fs.mkdirSync("dist");fs.writeFileSync("dist/index.html","<!doctype html><h1>Old checkout</h1>");'
-      : 'import fs from "node:fs";fs.mkdirSync("dist");fs.copyFileSync("index.html","dist/index.html");',
+    scenario === "feature-child"
+      ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<h1>Secure checkout</h1>")?"<h1>Wrong result</h1>":html);'
+      : scenario === "feature-verification"
+        ? 'import fs from "node:fs";const html=fs.readFileSync("index.html","utf8");fs.mkdirSync("dist");fs.writeFileSync("dist/index.html",html.includes("<!--")||html.includes("<p>Secure checkout</p>")?html:"<h1>Wrong result</h1>");'
+        : scenario === "broken-build"
+          ? 'import fs from "node:fs";fs.mkdirSync("dist");fs.writeFileSync("dist/index.html","<!doctype html><h1>Old checkout</h1>");'
+          : 'import fs from "node:fs";fs.mkdirSync("dist");fs.copyFileSync("index.html","dist/index.html");',
   );
   if (scenario === "remote-check")
     NodeFS.writeFileSync(NodePath.join(repoPath, "check.sh"), checkScript, { mode: 0o755 });
@@ -757,6 +765,7 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
   home: string,
   milestone:
     | "featureStarted"
+    | "featureRetired"
     | "featureBlocked"
     | "intake"
     | "verification"
@@ -781,8 +790,10 @@ const waitForCommit = Effect.fn("PublicPath.waitForCommit")(function* (
            JOIN factory_candidate_jobs j ON j.candidate_id=m.candidate_id
            WHERE t.feature_id=f.feature_id AND j.status='verified')=3
           AND NOT EXISTS(SELECT 1 FROM factory_fleet_leases WHERE active=1)`,
+      featureRetired: `SELECT 1 FROM factory_feature_runs f WHERE request_id=? AND retired=1
+        AND NOT EXISTS(SELECT 1 FROM factory_feature_children t WHERE t.feature_id=f.feature_id AND t.status<>'superseded')`,
       featureBlocked:
-        "SELECT 1 FROM factory_feature_runs WHERE request_id=? AND notice LIKE '%Unique headings%'",
+        "SELECT 1 FROM factory_feature_runs WHERE request_id=? AND failure LIKE '%Unique headings%'",
       intake:
         "SELECT 1 FROM factory_intake_outbox WHERE work_item_id=? AND status IN ('dispatched','failed')",
       // Done means its lease is released too: a restart before that leaves the step leased for a
@@ -1539,11 +1550,24 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
       ...(scenario.startsWith("feature")
         ? {
             tickets: [
-              { id: "A", title: "Checkout title", text: "Secure checkout", dependsOn: [] },
-              { id: "B", title: "Checkout total", text: "Order total", dependsOn: ["A"] },
+              {
+                id: "A",
+                title: "Checkout title",
+                text: "Secure checkout",
+                dependsOn: [],
+                paths: scenario === "feature-lost" ? [] : ["title"],
+              },
+              {
+                id: "B",
+                title: "Checkout total",
+                text: "Order total",
+                dependsOn: ["A"],
+                paths: ["total"],
+              },
               {
                 id: "C",
                 title: "Checkout address",
+                paths: scenario === "feature-lost" ? [] : ["address"],
                 text: scenario === "feature-clash" ? "Secure checkout" : "Shipping address",
                 dependsOn: [],
               },
@@ -5379,6 +5403,10 @@ it.live.each(["feature", "feature-clash"] as const)(
         });
         assert.strictEqual(verified.verification?.status, "verified");
         assert.match(manifest.branchName, /^factory\/feature-/);
+        const tree = server.indexAt(manifest.headSha).toString();
+        for (const text of ["Secure checkout", "Order total", "Shipping address"])
+          assert.include(tree, "<h1>" + text + "</h1>");
+        assert.isFalse(server.hasPr());
         const preview = yield* client["factory.preview.publish"]({
           requestId,
           verifiedCandidateId: manifest.candidateId,
@@ -5425,6 +5453,283 @@ it.live.each(["feature", "feature-clash"] as const)(
         (op) => op.workItemId === accepted.workItem.workItemId,
       )?.feature;
       assert.lengthOf(progress?.tickets ?? [], 3);
-      if (scenario === "feature-clash") assert.include(progress?.notice ?? "", "Unique headings");
+      if (scenario === "feature-clash") {
+        assert.strictEqual(progress?.notice?.check, "Unique headings");
+        assert.isDefined(progress);
+        const correction = {
+          projectId,
+          workItemId: accepted.workItem.workItemId,
+          feature: {
+            id: progress.id,
+            generation: progress.generation,
+            ticketId: "A",
+            note: "Use a paragraph for the title.",
+          },
+        };
+        yield* client["factory.intake.restartWorkItem"](correction);
+        assert.isTrue(
+          yield* Effect.isFailure(client["factory.intake.restartWorkItem"](correction)),
+        );
+        yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+        assert.deepStrictEqual(
+          server
+            .providerReceipts()
+            .map((r) => r.criterionId.split(":").at(-1))
+            .toSorted(),
+          ["A", "A", "B", "B", "C"],
+        );
+        const { correlation } = yield* client["factory.execution.getCorrelation"]({ requestId });
+        const { manifest } = yield* client["factory.execution.getCandidateManifest"]({
+          correlationId: correlation.correlationId,
+        });
+        assert.include(server.indexAt(manifest.headSha).toString(), "<p>Secure checkout</p>");
+      }
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "replaces the failed combined candidate and gate while reusing the independent ticket",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { server, binding, admin, submit, requestId } = yield* setup(
+        "feature-verification",
+        task.meta,
+      );
+      const { accepted } = yield* submit("Secure checkout");
+      const workItemId = accepted.workItem.workItemId;
+      yield* waitForCommit(server.home, "intake", workItemId);
+      const candidate = () =>
+        Effect.gen(function* () {
+          const { correlation } = yield* admin["factory.execution.getCorrelation"]({ requestId });
+          const { manifest } = yield* admin["factory.execution.getCandidateManifest"]({
+            correlationId: correlation.correlationId,
+          });
+          yield* waitForCommit(server.home, "verification", manifest.candidateId);
+          return yield* admin["factory.execution.getCandidateManifest"]({
+            candidateId: manifest.candidateId,
+          });
+        });
+      const before = yield* candidate();
+      assert.strictEqual(before.verification?.status, "failed");
+      const { operations } = yield* admin["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      });
+      const feature = operations?.find((o) => o.workItemId === workItemId)?.feature;
+      assert.isDefined(feature);
+      assert.strictEqual(feature.notice?.code, "verification");
+      assert.isTrue(feature.canRebuild);
+      yield* admin["factory.intake.restartWorkItem"]({
+        projectId,
+        workItemId,
+        feature: {
+          id: feature.id,
+          generation: feature.generation,
+          ticketId: "A",
+          note: "Use a paragraph for the title.",
+        },
+      });
+      yield* waitForCommit(server.home, "intake", workItemId);
+      const after = yield* candidate();
+      assert.notStrictEqual(after.manifest.runId, before.manifest.runId);
+      assert.strictEqual(after.verification?.status, "verified");
+      assert.deepStrictEqual(
+        server
+          .providerReceipts()
+          .map((r) => r.criterionId.split(":").at(-1))
+          .toSorted(),
+        ["A", "A", "B", "B", "C"],
+      );
+      const { decisions } = yield* admin["factory.decisions.listForRequest"]({ requestId });
+      assert.deepStrictEqual(
+        decisions.filter((d) => d.state === "open").map((d) => d.headRevision),
+        [after.manifest.headSha],
+      );
+      yield* admin["factory.plugins.bindProject"]({
+        projectId,
+        pluginName: "factory.verifier.web",
+        enabled: true,
+        expectedUpdatedAtMs: binding.updatedAtMs,
+        config: { ...binding.config, buildOutputDir: "dist" },
+        secretBindings: {},
+      });
+      const stale = yield* admin["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      }).pipe(
+        Effect.map((r) => r.operations?.find((o) => o.workItemId === workItemId)?.feature),
+        Effect.repeat({
+          until: (f) => f?.notice?.code === "proof",
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The scheduler checks the saved proof on its next tick.
+          schedule: Schedule.spaced("500 millis"),
+          times: 32,
+        }),
+      );
+      assert.strictEqual(stale?.notice?.code, "proof");
+      assert.isDefined(stale?.notice?.ticket);
+      assert.isTrue(stale?.canRebuild);
+      assert.lengthOf(server.providerReceipts(), 5);
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("does not send a paid child twice after losing its provider acceptance reply", ({ task }) =>
+  Effect.gen(function* () {
+    const { server, submit } = yield* setup("feature-lost", task.meta);
+    const hold = NodePath.join(server.home, "hold-turn");
+    NodeFS.writeFileSync(hold, "");
+    yield* submit("Secure checkout");
+    yield* Effect.sync(() => NodeFS.existsSync(hold + ".seen")).pipe(
+      Effect.repeat({
+        until: Boolean,
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- Only the external provider observes the accepted request before its reply.
+        schedule: Schedule.spaced("250 millis"),
+        times: 160,
+      }),
+    );
+    assert.isTrue(NodeFS.existsSync(hold + ".seen"));
+    const { client } = yield* connect(yield* server.restart(), owner);
+    const result = yield* client["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    }).pipe(
+      Effect.map((r) => r.operations?.[0]?.feature?.tickets[0]?.state),
+      Effect.repeat({
+        until: (state) => state === "unknown" || state === "failed",
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The Board is a polling projection of the restarted scheduler.
+        schedule: Schedule.spaced("500 millis"),
+        times: 60,
+      }),
+    );
+    assert.include(["unknown", "failed"], result);
+    assert.strictEqual(NodeFS.readFileSync(hold + ".calls", "utf8"), "1");
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live("reserves the last feature turn once even for independent tickets", ({ task }) =>
+  Effect.gen(function* () {
+    const { admin, server, submit, requestId } = yield* setup("feature-budget", task.meta);
+    yield* admin["factory.org.setBudgetCap"]({
+      projectId,
+      scopeKind: "project",
+      scopeId: TrimmedNonEmptyString.make(projectId),
+      cap: { maxCostUsd: 100, maxTurns: PositiveInt.make(1) },
+    });
+    yield* submit("Secure checkout");
+    const board = () =>
+      admin["factory.intake.listWorkItems"]({ projectId, includeOperations: true }).pipe(
+        Effect.map((r) => r.operations?.[0]?.feature),
+      );
+    const progress = yield* board().pipe(
+      Effect.repeat({
+        until: (f) =>
+          !!f?.tickets.some((t) => t.state === "verified") &&
+          f.tickets.some((t) => t.state === "budget"),
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The Board has no stream for budget or verification changes.
+        schedule: Schedule.spaced("500 millis"),
+        times: 100,
+      }),
+    );
+    assert.isTrue(
+      progress?.tickets.some((t) => t.state === "budget"),
+      JSON.stringify(progress),
+    );
+    assert.lengthOf(server.providerReceipts(), 1);
+    yield* admin["factory.steering.setControl"]({
+      mode: "drain",
+      reason: "Wait for the current build",
+    });
+    yield* admin["factory.org.setBudgetCap"]({
+      projectId,
+      scopeKind: "project",
+      scopeId: TrimmedNonEmptyString.make(projectId),
+      cap: { maxCostUsd: 100, maxTurns: PositiveInt.make(5) },
+    });
+    const held = yield* board().pipe(
+      Effect.repeat({
+        until: (f) => f?.notice?.code === "paused",
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The Board receives the control state on the next scheduler tick.
+        schedule: Schedule.spaced("500 millis"),
+        times: 36,
+      }),
+    );
+    assert.strictEqual(held?.notice?.code, "paused");
+    const off = yield* server.restart({ T3CODE_FACTORY_EXECUTION_ENABLED: "0" });
+    const { client } = yield* connect(off, owner);
+    yield* client["factory.steering.setControl"]({ mode: "open", reason: "Resume" });
+    const disabled = yield* client["factory.intake.listWorkItems"]({
+      projectId,
+      includeOperations: true,
+    }).pipe(
+      Effect.map((r) => r.operations?.[0]),
+      Effect.repeat({
+        until: (o) => o?.feature?.notice?.code === "builds_off",
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- Switch changes are visible on the next scheduler tick.
+        schedule: Schedule.spaced("500 millis"),
+        times: 40,
+      }),
+    );
+    assert.strictEqual(disabled?.feature?.notice?.code, "builds_off");
+    const stopped = yield* postJson(
+      off.origin + "/api/factory/collaboration",
+      off.sessionFor(owner),
+      {
+        action: "settle",
+        projectId,
+        requestId,
+        workItemId: disabled?.workItemId,
+        expectedActorId: owner,
+        revision: 0,
+      },
+    );
+    assert.strictEqual(stopped.status, 204);
+    yield* waitForCommit(server.home, "featureRetired", requestId);
+    assert.lengthOf(server.providerReceipts(), 1);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
+it.live(
+  "holds a failed ticket and its dependent until a builder requests a new revision",
+  ({ task }) =>
+    Effect.gen(function* () {
+      const { admin, server, submit } = yield* setup("feature-child", task.meta);
+      const { accepted } = yield* submit("Secure checkout");
+      const workItemId = accepted.workItem.workItemId;
+      const feature = yield* admin["factory.intake.listWorkItems"]({
+        projectId,
+        includeOperations: true,
+      }).pipe(
+        Effect.map((r) => r.operations?.find((o) => o.workItemId === workItemId)?.feature),
+        Effect.repeat({
+          until: (f) =>
+            !!f?.tickets.some((t) => t.id === "A" && t.state === "failed") &&
+            f.tickets.some((t) => t.id === "C" && t.state === "verified"),
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The Board has no change stream for child checks.
+          schedule: Schedule.spaced("500 millis"),
+          times: 100,
+        }),
+      );
+      assert.isDefined(feature);
+      assert.strictEqual(feature.tickets.find((t) => t.id === "A")?.state, "failed");
+      assert.deepStrictEqual(feature.tickets.find((t) => t.id === "B")?.waitingFor, ["A"]);
+      assert.lengthOf(server.providerReceipts(), 2);
+      yield* admin["factory.intake.restartWorkItem"]({
+        projectId,
+        workItemId,
+        feature: {
+          id: feature.id,
+          generation: feature.generation,
+          ticketId: "A",
+          note: "Use a paragraph for the title.",
+        },
+      });
+      yield* waitForCommit(server.home, "intake", workItemId);
+      assert.deepStrictEqual(
+        server
+          .providerReceipts()
+          .map((r) => r.criterionId.split(":").at(-1))
+          .toSorted(),
+        ["A", "A", "B", "C"],
+      );
+      assert.isFalse(server.hasPr());
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );

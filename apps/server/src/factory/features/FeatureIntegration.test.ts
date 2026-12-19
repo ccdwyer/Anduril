@@ -11,6 +11,7 @@ import {
   findChildOverlaps,
   integrateFeature,
   integrationBranchOf,
+  publishIntegration,
   verifyIntegration,
   type HeadVerdict,
   type IntegrationStepInput,
@@ -517,4 +518,47 @@ it.effect("a registry written as code may not name the same entry twice after a 
       ['src/migrations.ts has "5_Lists" twice (lines 3 and 6).'],
     );
   }),
+);
+
+it.effect(
+  "recovers the recorded head after a crash before saving the branch receipt and refuses another head",
+  () =>
+    Effect.gen(function* () {
+      const { dir, base, commitOn } = yield* fixture;
+      const headSha = commitOn(base, "A", { "a.txt": "A" });
+      const intended = yield* integrateFeature({
+        ...input(dir, base, [{ ticketId: "A", headSha }]),
+        prepareOnly: true,
+      });
+      assert.isTrue(intended.ok);
+      if (!intended.ok) return;
+      const publish = () => publishIntegration(dir, "feat-1", intended, null);
+      yield* publish();
+      assert.deepStrictEqual(yield* publish(), intended);
+      git(dir, "update-ref", "refs/heads/" + intended.branch, headSha);
+      assert.deepInclude(yield* publish(), { ok: false, reason: "branch_moved", actual: headSha });
+    }),
+);
+
+it.effect("accepts a child based on the merged heads of two prerequisites", () =>
+  Effect.gen(function* () {
+    const { dir, base, commitOn } = yield* fixture;
+    const steps = [
+      { ticketId: "A", headSha: commitOn(base, "A", { "a.txt": "a" }) },
+      { ticketId: "C", headSha: commitOn(base, "C", { "c.txt": "c" }) },
+    ];
+    const parents = yield* integrateFeature({ ...input(dir, base, steps), prepareOnly: true });
+    assert.isTrue(parents.ok);
+    if (!parents.ok) return;
+    const b = commitOn(parents.head, "B", { "b.txt": "b" });
+    const result = yield* integrateFeature(
+      input(dir, base, [...steps, { ticketId: "B", headSha: b }]),
+    );
+    assert.isTrue(result.ok);
+    if (result.ok)
+      assert.deepStrictEqual(
+        ["a", "b", "c"].map((name) => show(dir, result.head, name + ".txt")),
+        ["a", "b", "c"],
+      );
+  }).pipe(Effect.scoped),
 );

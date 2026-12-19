@@ -98,6 +98,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       // While the hold file exists, take the request and never start the turn.
       const hold = process.env.FIXTURE_TURN_HOLD;
       if (hold && NodeFS.existsSync(hold)) {
+        NodeFS.appendFileSync(hold + ".calls", "1");
         NodeFS.writeFileSync(hold + ".seen", "");
         break;
       }
@@ -190,9 +191,17 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       if (role === "builder") {
         const original = NodeFS.readFileSync(page, "utf8");
         if (input.ticketId) {
-          if (input.ticketId === "B" && !original.includes("<h1>Secure checkout</h1>"))
+          if (input.ticketId === "B" && !original.includes("Secure checkout"))
             throw Error("Missing prerequisite");
-          NodeFS.writeFileSync(page, original.replace("<!--" + input.ticketId + "-->", banner));
+          NodeFS.writeFileSync(
+            page,
+            original.replace(
+              "<!--" + input.ticketId + "-->",
+              input.content?.note === "Use a paragraph for the title."
+                ? "<p>" + title + "</p>"
+                : banner,
+            ),
+          );
         } else NodeFS.writeFileSync(page, original.replace(/(?:<h1>[a-zA-Z ]+<\/h1>)?$/, banner));
         // FIXTURE_TOUCH_MOBILE=1: the builder also changes the Android app's strings.
         const mobile = "apps/mobile/android/app/src/main/res/values/strings.xml";
