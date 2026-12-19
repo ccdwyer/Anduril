@@ -3431,6 +3431,33 @@ it("shows the source of a single value and asks which emulator to use before sav
   expect(screen.container.textContent).toContain("To save, fill in Package name.");
   expect(state.save).not.toHaveBeenCalled();
 });
+it("keeps Advanced open and the launch URL focused when a new phone setup becomes valid", async () => {
+  readyProject();
+  state.maintain = true;
+  state.products = { choice: "phone", phones: [], updatedAtMs: 1 };
+  state.phoneSetup = { commands: [], identifiers: [], devices: [] };
+  await using screen = await render(setupBoard(), { router: "/#factory-android-verifier" });
+  const summary = screen.getByText("Advanced", { exact: true });
+  await expect.element(summary).toBeVisible();
+  const details = summary.element().closest("details")!;
+  expect(details.open).toBe(false);
+  await userEvent.click(summary);
+  await userEvent.fill(screen.getByLabelText("App link schemes"), "checkout");
+  const url = screen.getByLabelText("Launch URL (optional)");
+  await userEvent.fill(url, "checkout");
+  await expect
+    .element(screen.getByText("The launch URL must use one of the app link schemes."))
+    .toBeVisible();
+  await userEvent.fill(url, "checkout://home");
+  expect(details.open).toBe(true);
+  await expect.element(url).toHaveFocus();
+  state.phoneSetup = undefined;
+  await screen.rerender(setupBoard());
+  state.phoneSetup = { commands: [], identifiers: [], devices: [] };
+  await screen.rerender(setupBoard());
+  expect(details.open).toBe(true);
+  await expect.element(url).toHaveFocus();
+});
 it("keeps required sign-in credentials visible and collapses unused slots", async () => {
   readyProject();
   state.products = { choice: "phone", phones: ["android"], updatedAtMs: 1 };

@@ -48,6 +48,7 @@ export function MobileVerifierSettings({
   const pluginName = "factory.verifier." + platform;
   const ios = platform === "ios";
   const name = ios ? gt`iOS` : gt`Android`;
+  const [advancedOpen, setAdvancedOpen] = useState<boolean>();
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<"idle" | "saving" | "failed">("idle");
   const reload = () => {
@@ -154,7 +155,9 @@ export function MobileVerifierSettings({
     const choices = options(key);
     const current = edits[key] ?? initial(key, fallback);
     const found = choices.find((c) => c.value === current);
-    const source = current && fallback === current ? gt`Saved settings` : found?.source;
+    const source = found?.source;
+    const hint =
+      current && fallback === current ? gt`Saved settings` : source && gt`From ${{ source }}`;
     return (
       <div className="min-w-0 basis-full space-y-1">
         <label className="flex flex-col gap-1">
@@ -165,9 +168,7 @@ export function MobileVerifierSettings({
             onChange={(e) => setEdits({ ...edits, [key]: e.target.value })}
           />
         </label>
-        {source && (
-          <span className="block wrap-anywhere text-xs text-muted-foreground">{gt`From ${{ source }}`}</span>
-        )}
+        {hint && <span className="block wrap-anywhere text-xs text-muted-foreground">{hint}</span>}
         {choices.length > 1 && (
           <div className="flex flex-wrap gap-1">
             {choices.map((choice) => (
@@ -292,7 +293,8 @@ export function MobileVerifierSettings({
           {!portOk && <span>{gt`Use a port from 1024 to 65535.`}</span>}
           <details
             className="basis-full min-w-0 space-y-2"
-            open={binding || !detected || !launchOk || !foldersOk || !pathOk ? true : undefined}
+            open={!launchOk || !foldersOk || !pathOk || (advancedOpen ?? (!!binding || !detected))}
+            onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
           >
             <summary className="cursor-pointer text-muted-foreground">{gt`Advanced`}</summary>
             {field("appLinkSchemes", gt`App link schemes`, savedSchemes)}
