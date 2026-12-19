@@ -797,8 +797,10 @@ if(prompt.trim()==="/context"){
 fs.appendFileSync(__dirname+"/calls",JSON.stringify({args,env:process.env,prompt,cwd:process.cwd(),files:fs.readdirSync(".")})+"\\n");
 if(mode==="crash")process.exit(1);
 if(mode.startsWith("zero")){
- console.log(JSON.stringify({type:"result",subtype:"error_during_execution",is_error:true,num_turns:0,total_cost_usd:0,usage:{input_tokens:0,output_tokens:0,cache_read_input_tokens:0,cache_creation_input_tokens:0,...(mode==="zero-partial"?{cache_creation:{ephemeral_5m_input_tokens:5}}:{})},modelUsage:{}}));
- process.exit(1);
+ const status=mode.slice(5);
+ const api_error_status=status==="null"?null:Number(status)||429;
+ console.log(JSON.stringify({type:"result",subtype:"success",is_error:true,num_turns:1,api_error_status,total_cost_usd:0,result:"private error",usage:{input_tokens:0,output_tokens:0,cache_read_input_tokens:0,cache_creation_input_tokens:0,output_tokens_details:{thinking_tokens:status==="missing"?undefined:0},server_tool_use:{web_search_requests:0,web_fetch_requests:0},cache_creation:{ephemeral_1h_input_tokens:0,ephemeral_5m_input_tokens:status==="partial"?5:0}},modelUsage:{}}));
+ process.exit(status==="exit0"?0:1);
 }
 if(mode==="overflow"){console.log("a".repeat(140000));process.exit(0);}
 const model = mode==="wrong"?"other":"claude-sonnet-4-6";
@@ -950,21 +952,42 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
         ] as const)
           assert.strictEqual(call.args[call.args.indexOf(flag) + 1], value);
         transport = serviceTransport;
-        mode("zero");
-        assert.strictEqual((yield* Effect.flip(run("zero"))).reason, "provider_failed");
-        assert.strictEqual((yield* Effect.flip(run("zero"))).reason, "provider_failed");
         const db = yield* SqlClient.SqlClient;
-        assert.lengthOf(
-          yield* db`SELECT 1 FROM factory_dispatch_outbox WHERE attempt_id='zero' AND status='failed' AND cost_usd=0 AND settled_at_ms IS NOT NULL`,
-          1,
-        );
-        for (const reason of ["crash", "wrong", "missing", "bad", "overflow", "zero-partial"]) {
+        for (const [reason, expected] of [
+          ["zero-429", "Claude's usage limit was reached"],
+          ["zero-401", "Claude refused the sign-in"],
+          ["zero-529", "Claude was too busy"],
+        ] as const) {
+          mode(reason);
+          const failure = yield* Effect.flip(run(reason));
+          assert.strictEqual(failure.reason, "provider_failed");
+          assert.include(failure.message, expected);
+          assert.notInclude(failure.message, "private error");
+          assert.strictEqual((yield* Effect.flip(run(reason))).reason, "provider_failed");
+          assert.lengthOf(
+            yield* db`SELECT 1 FROM factory_dispatch_outbox WHERE attempt_id=${reason} AND status='failed' AND cost_usd=0 AND settled_at_ms IS NOT NULL`,
+            1,
+          );
+        }
+        assert.strictEqual(call.env.CLAUDE_CODE_MAX_RETRIES, "0");
+        for (const reason of [
+          "crash",
+          "wrong",
+          "missing",
+          "bad",
+          "overflow",
+          "zero-partial",
+          "zero-missing",
+          "zero-500",
+          "zero-null",
+          "zero-exit0",
+        ]) {
           mode(reason);
           assert.strictEqual((yield* Effect.flip(run(reason))).reason, "outcome_unknown");
           mode("ok");
           assert.strictEqual((yield* Effect.flip(run(reason))).reason, "outcome_unknown");
         }
-        assert.lengthOf(NodeFS.readFileSync(log, "utf8").trim().split("\n"), 8);
+        assert.lengthOf(NodeFS.readFileSync(log, "utf8").trim().split("\n"), 14);
         const second = JSON.parse(NodeFS.readFileSync(log, "utf8").trim().split("\n")[1]!);
         assert.strictEqual(second.env.USER, "service-account");
         assert.notInclude(JSON.stringify(second.env), "decoy");
@@ -972,7 +995,7 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,num_t
         const sql = yield* SqlClient.SqlClient;
         assert.lengthOf(
           yield* sql`SELECT 1 FROM factory_dispatch_outbox WHERE status='dispatched' AND settled_at_ms IS NULL`,
-          7,
+          11,
         );
       }).pipe(
         Effect.provide(sqlite),

@@ -46,7 +46,11 @@ const uncertain = () =>
   });
 
 const launchEnvironment = (source: NodeJS.ProcessEnv) => {
-  const env: NodeJS.ProcessEnv = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", DISABLE_AUTOUPDATER: "1" };
+  const env: NodeJS.ProcessEnv = {
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+    CLAUDE_CODE_MAX_RETRIES: "0",
+    DISABLE_AUTOUPDATER: "1",
+  };
   for (const key of [
     "USER",
     "HOME",
@@ -116,7 +120,7 @@ const invoke = (
       Effect.tryPromise({
         catch: uncertain,
         try: (signal) =>
-          new Promise<string>((resolve, reject) => {
+          new Promise<{ stdout: string; exitCode: 0 | 1 }>((resolve, reject) => {
             const child = NodeChildProcess.execFile(
               binary,
               args,
@@ -131,9 +135,9 @@ const invoke = (
                 windowsHide: true,
               },
               (error, stdout) => {
-                if (error && !(error.code === 1 && freeRefusal(stdout)))
+                if (error && error.code !== 1)
                   reject(new Error("Claude stopped before returning a receipt."));
-                else resolve(stdout);
+                else resolve({ stdout, exitCode: error ? 1 : 0 });
               },
             );
             child.stdin?.on("error", () => child.kill("SIGKILL"));
@@ -141,6 +145,13 @@ const invoke = (
           }),
       }),
     (cwd) => Effect.promise(() => NodeFSP.rm(cwd, { recursive: true, force: true })),
+  );
+
+const probe = (...args: Parameters<typeof invoke>) =>
+  invoke(...args).pipe(
+    Effect.flatMap(({ stdout, exitCode }) =>
+      exitCode === 0 ? Effect.succeed(stdout) : Effect.fail(uncertain()),
+    ),
   );
 
 const decodeEvent = Schema.decodeUnknownOption(
@@ -244,9 +255,10 @@ const decodeRefusal = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       type: Schema.Literal("result"),
-      subtype: Schema.Literal("error_during_execution"),
+      subtype: Schema.Literals(["success", "error_during_execution"]),
+      api_error_status: count,
       is_error: Schema.Literal(true),
-      num_turns: Schema.Literals([0, 1]),
+      num_turns: Schema.Literal(1),
       total_cost_usd: Schema.Literal(0),
       usage: Schema.Record(Schema.String, Schema.Json),
       modelUsage: Schema.Record(Schema.String, Schema.Json),
@@ -254,36 +266,57 @@ const decodeRefusal = Schema.decodeUnknownOption(
   ),
 );
 
-function noTokens(value: Schema.Json): boolean {
-  return (
-    value === null ||
-    typeof value !== "object" ||
-    Object.entries(value).every(([key, item]) =>
-      /tokens/i.test(key) ? item === 0 : noTokens(item),
-    )
+const zero = Schema.Literal(0);
+const completeZeroUsage = Schema.is(
+  Schema.Struct({
+    input_tokens: zero,
+    output_tokens: zero,
+    cache_creation_input_tokens: zero,
+    cache_read_input_tokens: zero,
+    output_tokens_details: Schema.Struct({ thinking_tokens: zero }),
+    server_tool_use: Schema.Struct({ web_search_requests: zero, web_fetch_requests: zero }),
+    cache_creation: Schema.Struct({
+      ephemeral_1h_input_tokens: zero,
+      ephemeral_5m_input_tokens: zero,
+    }),
+  }),
+);
+
+function noUsage(value: Schema.Json): boolean {
+  if (typeof value === "number") return value === 0;
+  if (!value || typeof value !== "object") return true;
+  return Object.entries(value).every(([key, item]) =>
+    /(tokens|requests)$/i.test(key) ? item === 0 : noUsage(item),
   );
 }
 
 function freeRefusal(stdout: string) {
   const decoded = decodeRefusal(stdout);
-  if (decoded._tag === "None") return false;
-  const { usage, modelUsage } = decoded.value;
-  return (
-    Object.keys(modelUsage).length === 0 &&
-    usage.input_tokens === 0 &&
-    usage.output_tokens === 0 &&
-    usage.cache_creation_input_tokens === 0 &&
-    usage.cache_read_input_tokens === 0 &&
-    noTokens(usage)
-  );
+  if (decoded._tag === "None") return null;
+  const { usage, modelUsage, api_error_status: status } = decoded.value;
+  if ((status < 400 || status > 499) && status !== 529) return null;
+  if (Object.keys(modelUsage).length || !completeZeroUsage(usage) || !noUsage(usage)) return null;
+  switch (status) {
+    case 429:
+      return "Claude's usage limit was reached.";
+    case 401:
+    case 403:
+      return "Claude refused the sign-in.";
+    case 529:
+      return "Claude was too busy.";
+    default:
+      return "Claude declined the second review. Nothing was charged.";
+  }
 }
 
-const readReceipt = (model: string, stdout: string) => {
-  if (freeRefusal(stdout))
+const readReceipt = (model: string, stdout: string, exitCode: 0 | 1) => {
+  if (exitCode === 1) {
+    const errorMessage = freeRefusal(stdout);
+    if (!errorMessage) return null;
     return {
       status: "failed" as const,
       text: "",
-      errorMessage: "Claude declined the second review. Nothing was charged.",
+      errorMessage,
       usage: {
         inputTokens: 0,
         outputTokens: 0,
@@ -291,6 +324,7 @@ const readReceipt = (model: string, stdout: string) => {
         providerReportedCostUsd: 0,
       },
     };
+  }
   const decoded = decodeReceipt(stdout);
   if (decoded._tag === "None") return null;
   const { modelUsage, usage, total_cost_usd: cost, result, is_error, subtype } = decoded.value;
@@ -422,18 +456,18 @@ export function makeClaudeReviewTransport(options: Reviewer): AgentTurnTransport
       });
       const identity = yield* binaryIdentity(binary);
       if (!identity) return yield* unavailable();
-      const version = yield* invoke(binary, env, ["--version"], "", 5000).pipe(
+      const version = yield* probe(binary, env, ["--version"], "", 5000).pipe(
         Effect.mapError(unavailable),
       );
       const installed = /^(\d+\.\d+\.\d+)(?: \(Claude Code\))?$/.exec(version.trim())?.[1];
       if (!installed || compareSemverVersions(installed, MIN_VERSION) < 0)
         return yield* refuse(`Update Claude Code to ${MIN_VERSION} or later for isolated reviews.`);
       const signIn = () => refuse("Sign in to Claude on this server.");
-      const auth = yield* invoke(binary, env, ["auth", "status", "--json"], "", 5000).pipe(
+      const auth = yield* probe(binary, env, ["auth", "status", "--json"], "", 5000).pipe(
         Effect.mapError(signIn),
       );
       if (signedIn(auth)._tag === "None") return yield* signIn();
-      const listing = yield* invoke(
+      const listing = yield* probe(
         binary,
         env,
         [
@@ -478,14 +512,14 @@ export function makeClaudeReviewTransport(options: Reviewer): AgentTurnTransport
       const threadId = `factory-opinion:${request.dispatchId}`;
       const turnId = `opinion:${request.dispatchId}`;
       yield* request.onAccepted(threadId, turnId);
-      const stdout = yield* invoke(
+      const { stdout, exitCode } = yield* invoke(
         pin.binary,
         env,
         [...flags, "--output-format", "json", ...modelFlags(request)],
         request.prompt,
         Math.min(120000, request.timeoutMs),
       ).pipe(Effect.mapError(uncertain));
-      const receipt = readReceipt(request.model, stdout);
+      const receipt = readReceipt(request.model, stdout, exitCode);
       if (!receipt) return yield* uncertain();
       return { threadId, turnId, ...receipt };
     }),
