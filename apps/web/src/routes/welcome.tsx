@@ -4,6 +4,7 @@ import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 
+import { CatalogRecovery } from "../components/CatalogRecovery";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { DesktopSignInStep } from "../components/onboarding/DesktopSignInStep";
 import { openComputerSetup } from "../components/onboarding/ComputerSetupHost";
@@ -62,7 +63,7 @@ function WelcomeRouteView() {
   const isWelcomeRoute = useLocation({ select: ({ pathname }) => /^\/welcome\/?$/.test(pathname) });
   const [dismissed, setDismissed] = useState(false);
   const openNewThread = useNewThreadHandler();
-  if (waitingForCatalog) return null;
+  if (waitingForCatalog) return <CatalogRecovery />;
   if (environmentId === null || !isWelcomeRoute || dismissed) return <NoProjectsHero />;
   return (
     // Plain first-run setup only: a shortcut into one part of setup goes straight there.

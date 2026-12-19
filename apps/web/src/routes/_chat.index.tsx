@@ -8,6 +8,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useCommandPaletteStore } from "../commandPaletteStore";
 import { isElectron } from "../env";
+import { CatalogRecovery } from "../components/CatalogRecovery";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
@@ -37,11 +38,15 @@ function ChatIndexRouteView() {
   const { environments, isReady } = useEnvironments();
 
   if (authGateState.status === "hosted-static") {
-    if (!isReady) return null;
+    if (!isReady) return <CatalogRecovery />;
     if (environments.length === 0) return <HostedEmptyState />;
   }
 
-  return <IndexDraftLanding />;
+  return (
+    <CatalogRecovery>
+      <IndexDraftLanding />
+    </CatalogRecovery>
+  );
 }
 
 function IndexDraftLanding() {
