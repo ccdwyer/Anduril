@@ -2186,6 +2186,7 @@ it("waits for a cold browser launch without suggesting installation", async () =
   state.webBuild = "configured";
   state.browserReady = null;
   await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  await expect.element(screen.getByText("Checking the browser…")).toBeVisible();
   const row = screen.container.querySelector("#factory-web-verifier");
   expect(row?.textContent).toContain("Checking the browser…");
   expect(row?.textContent).not.toContain("Computer setup");
