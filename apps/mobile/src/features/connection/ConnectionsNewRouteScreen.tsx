@@ -14,7 +14,7 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { APP_DEFAULT_PORT } from "@t3tools/contracts/appIdentity";
+import { APP_CLI_NAME, APP_DEFAULT_PORT } from "@t3tools/contracts/appIdentity";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, View } from "react-native";
@@ -322,7 +322,7 @@ function PairingForm({
             >
               {pairingConnectionError ??
                 (linked
-                  ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
+                  ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`${{ command: `${APP_CLI_NAME} auth pairing create` }}\`, and enter it here.`
                   : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
             </Text>
           </View>
@@ -348,7 +348,7 @@ function PairingScanCard(props: {
 }) {
   const gt = useGT();
   const light = useAppearancePreferences().themeAppearance === "light";
-  const hint = gt`On desktop, open Sharing & access or run ${{ command: "t3 pair" }}.`;
+  const hint = gt`On desktop, open Sharing & access or run ${{ command: `${APP_CLI_NAME} pair` }}.`;
   if (props.compact && !props.cameraActive) {
     return (
       <View className="overflow-hidden rounded-[26px] border-continuous">

@@ -1,3 +1,4 @@
+import { APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
@@ -301,7 +302,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                 threadTitle: threadShell?.title ?? "",
                 projectTitle:
                   appAtomRegistry.get(environmentServerConfigsAtom).get(target.environmentId)
-                    ?.environment.label ?? "T3 Code",
+                    ?.environment.label ?? APP_DISPLAY_NAME,
               });
             }}
           />

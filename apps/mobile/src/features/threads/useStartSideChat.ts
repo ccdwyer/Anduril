@@ -1,3 +1,4 @@
+import { APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
@@ -172,7 +173,7 @@ export function useStartSideChat() {
       threadTitle: titleSeed || sideChat.title,
       projectTitle:
         appAtomRegistry.get(environmentServerConfigsAtom).get(source.environmentId)?.environment
-          .label ?? "T3 Code",
+          .label ?? APP_DISPLAY_NAME,
     });
     openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
     return true;

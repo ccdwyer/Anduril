@@ -1,5 +1,6 @@
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { PRIVACY_POLICY_URL } from "~/legalLinks";
-import { HOSTED_APP_CHANNEL } from "~/branding";
+import { APP_BASE_NAME, HOSTED_APP_CHANNEL, APP_STORE_URL, GOOGLE_PLAY_URL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
@@ -647,7 +648,9 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Guest links"),
     to: "/settings/labs",
     scope: "environment-defaults",
-    searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
+    searchTerms: [
+      msg`beta share guest invite link teammate watch ${{ product: APP_BASE_NAME }} connect tunnel`,
+    ],
   },
   {
     id: "workflows-beta",
@@ -1142,17 +1145,21 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "cli-command",
-    title: msg("t3 command"),
+    title: msg`${{ cli: APP_CLI_NAME }} command`,
     to: "/settings/about",
     searchTerms: [msg("cli terminal shell path install command line")],
     desktopOnly: true,
   },
-  {
-    id: "mobile-app",
-    title: msg("Mobile app"),
-    to: "/settings/about",
-    searchTerms: [msg("phone tablet iPhone iPad iOS Android App Store Google Play QR")],
-  },
+  ...(APP_STORE_URL || GOOGLE_PLAY_URL
+    ? ([
+        {
+          id: "mobile-app",
+          title: msg("Mobile app"),
+          to: "/settings/about",
+          searchTerms: [msg("phone tablet iPhone iPad iOS Android App Store Google Play QR")],
+        },
+      ] as const)
+    : []),
   {
     id: "welcome-page",
     title: msg("Welcome page"),
@@ -1209,7 +1216,7 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
     agentFeedbackOnly: true,
     searchTerms: [
-      msg("report bug problem t3 team send feedback agents tools automatic when i ask"),
+      msg`report bug problem ${{ product: APP_BASE_NAME }} team send feedback agents tools automatic when i ask`,
     ],
   },
   {
@@ -1652,7 +1659,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/access",
     targetId: "connections-environment",
     searchTerms: [
-      msg("t3 connect devices approve deny trust revoke pairing code security account"),
+      msg`${{ product: APP_BASE_NAME }} connect devices approve deny trust revoke pairing code security account`,
     ],
     cloudOnly: true,
     managedTunnelOnly: true,
@@ -1663,7 +1670,9 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Hold webhooks while offline"),
     to: "/settings/access",
     targetId: "connections-environment",
-    searchTerms: [msg("webhook automations offline queue mailbox t3 connect")],
+    searchTerms: [
+      msg`webhook automations offline queue mailbox ${{ product: APP_BASE_NAME }} connect`,
+    ],
     cloudOnly: true,
     managedTunnelOnly: true,
   },
@@ -1707,7 +1716,9 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "remote-environments",
     title: msg("Environments"),
     to: "/settings/connections",
-    searchTerms: [msg("add pair backend host code ssh config agent tunnel saved t3 connect")],
+    searchTerms: [
+      msg`add pair backend host code ssh config agent tunnel saved ${{ product: APP_BASE_NAME }} connect`,
+    ],
   },
   {
     id: "load-balancing",

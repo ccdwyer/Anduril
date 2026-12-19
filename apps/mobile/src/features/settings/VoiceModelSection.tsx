@@ -1,3 +1,4 @@
+import { APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT, useLocale, Var } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
@@ -409,7 +410,7 @@ export function EnvironmentVoiceStatus(props: {
     return (
       <VoiceStatusRow
         label={gt`Local model`}
-        description={gt`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`}
+        description={gt`No model installed · Add one using ${{ product: APP_DISPLAY_NAME }} on ${{ environment: props.label }}`}
       />
     );
   return (

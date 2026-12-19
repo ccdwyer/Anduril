@@ -3754,7 +3754,6 @@
   "08ace06c89b1257e": "Concluir login",
   "702686f194689cec": "Não perguntar novamente",
   "688280f8a1e75025": "Desativar",
-  "6a8ce5846e51d3bd": ["Desativar ", ["server"], " para os agentes no T3 Code"],
   "2f534072153fe558": "Desativado",
   "a10f79215faceff5": [["preview"], ", desativado"],
   "9fe86c1eda93d28b": ["Imagem indisponível. ", ["detail"]],
@@ -7338,15 +7337,15 @@
     ["host"],
     "."
   ],
-  "70bcd54b91f545ae": [
-    "Este cliente exige um servidor mais recente. Atualize o Anduril em ",
+  "4de409d91b9258a2": [
+    "Este cliente exige um servidor mais recente. Atualize o servidor em ",
     ["host"],
     " para se conectar."
   ],
   "061db4286660c980": "Este dispositivo está offline",
   "a7221d05fa1cb0e9": "Este dispositivo ainda está carregando o login do Anduril Connect",
   "bc1e9f13486ec3a5": [["host"], " está aguardando alguém aprovar este dispositivo"],
-  "100f3bd7bfebf3f8": [["host"], " usa uma versão antiga do Anduril"],
+  "73ca815495572e08": [["host"], " usa uma versão mais antiga do servidor."],
   "1264a8595d7f54c0": "O relógio deste dispositivo está errado",
   "a06a861bb8156c21": [["host"], " não está vinculado à sua conta do Anduril Connect"],
   "32b13a3fdd8310c9": "O Anduril Connect retornou um erro",
@@ -7366,10 +7365,12 @@
   "2daa38951e5baf89": ["O Anduril Connect não conseguiu acessar o túnel de ", ["host"]],
   "99aabf15947e1740": ["O Anduril em ", ["host"], " não aceitou este dispositivo"],
   "34bfb2491eed1f5e": ["O Anduril em ", ["host"], " não respondeu"],
-  "bb54c41bcdcd711b": [
+  "b65d672d52972261": [
     "Em ",
     ["host"],
-    ", verifique Configurações > Compartilhamento e acesso ou execute `t3 connect status`."
+    ", verifique Configurações > Compartilhamento e acesso ou execute `",
+    ["command"],
+    "`."
   ],
   "dda803d08e0762b0": "Conecte este dispositivo à internet. O Anduril se reconecta sozinho.",
   "1a1a2a8ee9271832": "Aguarde um momento. O Anduril tenta novamente sozinho.",
@@ -7386,14 +7387,16 @@
     ["host"],
     ", abra Configurações > Compartilhamento e acesso e aprove este dispositivo."
   ],
-  "f3e316ff9ac84c8f": [
-    "Ou execute `t3 auth connect-device approve ",
+  "169f081fe19e5de4": [
+    "Ou execute `",
+    ["cli"],
+    " auth connect-device approve ",
     ["code"],
     "` em ",
     ["host"],
     "."
   ],
-  "06c2af977fb712e9": ["Atualize o Anduril em ", ["host"], "."],
+  "621f106afd0d9f74": ["Atualize o servidor em ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Ative data e hora automáticas neste dispositivo e em ",
     ["host"],
@@ -7500,12 +7503,15 @@
   "9e0bfb0117e752dd": "A URL do ambiente é inválida.",
   "78b74c9039fcde9a": "Só é possível editar ambientes bearer salvos.",
   "3aebd53b885b54da": "A credencial bearer salva não está disponível.",
-  "0d1f4fefc7b7ecd4": [
-    "Atualize o Anduril em ",
+  "bb200c27c23af4cf": [
+    "Atualize manualmente o servidor em ",
     ["host"],
-    " manualmente; ele não consegue se atualizar sozinho."
+    ". Ele não pode se atualizar sozinho."
   ],
-  "77e07a32963f52d5": [["host"], " não voltou em uma versão compatível do Anduril."],
+  "0f5224c28b939fa4": [
+    ["host"],
+    " não voltou a se conectar com uma versão compatível do servidor."
+  ],
   "967e098b5f1cd486": "Disponível",
   "e5178e2feb17b236": "Conectando...",
   "fc6c336587b4276a": "Aguardando aprovação no host",
@@ -8061,20 +8067,20 @@
   "bc5b3e98befaf0e5": ["O ambiente ", ["environmentId"], " está offline."],
   "a73d2c3ed489108b": ["O ambiente ", ["environmentId"], " está bloqueado."],
   "c1600e511e771dce": ["O ambiente ", ["environmentId"], " não está conectado."],
-  "90164b8a5bf68c9f": [
-    "Não foi possível confirmar que o servidor voltou em t3@",
+  "458b17e0379dd518": [
+    "Não foi possível confirmar que o servidor voltou em ",
     ["version"],
     ". Reconecte para verificar o resultado da atualização."
   ],
-  "0c081aa150cccda2": [
-    "A atualização t3@",
+  "ec702819ec8ef535": [
+    "A atualização ",
     ["version"],
     " terminou antes de o servidor aceitar a reinicialização."
   ],
   "a21dc78925a16ea3": "O app para desktop voltou sem instalar a atualização preparada.",
-  "a39fc2719a7760d6": ["A atualização t3@", ["version"], " foi aplicada."],
-  "94a4108f41bb9fa7": ["A atualização t3@", ["version"], " foi revertida."],
-  "b0e78051d0f50f7d": ["A atualização t3@", ["version"], " falhou."],
+  "f2da61d1fb73f39c": ["A atualização ", ["version"], " foi aplicada."],
+  "fdfd076afd8d34b0": ["A atualização ", ["version"], " foi revertida."],
+  "838dc2485333a4dd": ["A atualização ", ["version"], " falhou."],
   "271334d88b8554f9": "Falha ao atualizar o servidor.",
   "65a0c52354e19a48": [
     "Esta build ",
@@ -8116,7 +8122,7 @@
     "."
   ],
   "bea831d808c58a30": "Falha ao atualizar o servidor:",
-  "806f44c2bf6a1aa6": "Ferramentas do T3 Code",
+  "6456d1db93b042c8": ["Ferramentas do ", ["product"]],
   "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
   "1f18ce565b54190e": [
@@ -11303,6 +11309,7 @@
     }
   },
   "e9689e8a27784443": "Ajuda a equipe do Anduril a corrigir problemas de conexão. Os traces incluem tempos, tipos de erro, um ID desta sessão do app e a versão do app, nunca suas conversas, prompts ou código. Você pode mudar isso em Configurações > Sobre o Anduril > Diagnóstico.",
+  "3e6d6a342ef1a56a": ["Informado: ", ["platform"], " ", ["arch"], ", ", ["version"]],
   "303f9e0e53a6ce33": ["Ações de ", ["environment"]],
   "380ac33a4ff9f22e": "Carregando ambientes",
   "5db99c0d6e154509": "As conexões deste dispositivo são gerenciadas em Configurações.",
@@ -11359,10 +11366,12 @@
   "ce40c21be0818962": "Copia o ID do trace",
   "c084c4ddc415080e": ["Copiar ID do trace ", ["traceId"]],
   "5cfe84c84ebab779": ["Conectar a ", ["environment"]],
-  "063bcb497a48e505": [
+  "2a0e6dc7115bfc34": [
     "Crie um código de pareamento em ",
     ["environment"],
-    ", em Configurações → Compartilhamento e acesso ou com `t3 auth pairing create`, e insira-o aqui."
+    ", em Configurações → Compartilhamento e acesso ou com `",
+    ["command"],
+    "`, e insira-o aqui."
   ],
   "7faad0b047fe4aa9": "Escanear QR code",
   "5aecefdf7630f733": "Toque para escanear",
@@ -12746,6 +12755,7 @@
     }
   ],
   "22061afc7cad5f74": "Endereço da página que o navegador abriu",
+  "11050ed33fde7474": ["Desativar ", ["server"], " para os agentes no ", ["product"]],
   "8aecbd38f1facf71": "Aprove o acesso no navegador. Depois ele abre uma página que pode não carregar: copie o endereço dessa página e cole aqui.",
   "4740c38b2edd194d": "Somente leitura. Estes subagentes não aceitam mensagens.",
   "5a0125dd9241cdec": "Carregando…",
@@ -13976,7 +13986,11 @@
   "06159fe223ae0433": "Pular blocos de código",
   "95be9183d2878d55": "Parar prévia",
   "92d17671e6a4dff8": "Reproduzir prévia",
-  "184c28e16922152d": "Este é o T3 Code. A resposta do seu agente está pronta para ser lida em voz alta.",
+  "9c399b96aecb4e80": [
+    "Este é o ",
+    ["product"],
+    ". A resposta do seu agente está pronta para ser lida em voz alta."
+  ],
   "8ed56457c94b3078": "É executado no ambiente selecionado, então as respostas são lidas sem sair dele.",
   "635dac88b4f0e978": ["Cancelar o download de ", ["name"]],
   "f3df412f1662e110": [["percent"], "% baixado"],
@@ -14219,7 +14233,6 @@
   "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente.",
   "a00650204a67f954": "Só é possível parear diretamente um endereço encontrado pelo T3 Connect.",
   "3706b4712aa54731": "Conecte-se a este ambiente antes de parear diretamente.",
-  "19ec7f443ee94399": "Atualize o T3 Code neste ambiente para parear diretamente.",
   "2f27f3ecb9bf8c15": ["O ambiente não conseguiu emitir um código de pareamento: ", ["cause"]],
   "fdf05ae83a79abfe": "Este ambiente não está mais salvo.",
   "515cd49a93147b17": "Este dispositivo não conseguiu assinar a solicitação de pareamento.",
@@ -14227,6 +14240,7 @@
   "ef47854ab3206640": "Pareando…",
   "38d7dab5d4d934bd": "Parear diretamente",
   "4d46008614db6682": "Conecte-se a este ambiente pelo T3 Connect antes de parear diretamente.",
+  "786e01f369049080": "Atualize o servidor neste ambiente para parear diretamente.",
   "392aee0f679754d8": "Você saiu do T3 Connect durante o pareamento.",
   "7277ba8fdbec9bf4": "pareado diretamente",
   "e5b172ccc7d67441": "Pareado diretamente",
@@ -14352,8 +14366,8 @@
   "36f90da0385c22bf": ["Conectando a ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
   "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
-  "308d0f4d21435be5": [["target"], " não está online no T3 Code."],
-  "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento.",
+  "f5641ef89841a8bf": [["target"], " não está online."],
+  "d195d9429578f527": "Inicie o servidor lá e reconecte para vincular sem um código de pareamento.",
   "652e3e4292197762": "Só quando uma thread precisar de você",
   "c484a6192b725afd": "Aprovações, perguntas e falhas. Turnos concluídos ficam em silêncio.",
   "733b1f24386eec96": "Não foi possível atualizar as notificações",

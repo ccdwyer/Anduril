@@ -408,11 +408,7 @@ export function collectChannelSwitchTargets(
       move.selfUpdate === "boot-service" &&
       compareSemverVersions(release.version, serverVersion) <= 0
     ) {
-      skip(
-        resolve(
-          msg`run \`${{ command: `t3 update --channel ${release.channel === "nightly" ? "nightly" : "stable"} --allow-downgrade` }}\` there`,
-        ),
-      );
+      skip(resolve(msg("Switch release channels manually on that computer.")));
       continue;
     }
     targets.push(target(move.selfUpdate, release.version));

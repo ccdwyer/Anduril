@@ -103,7 +103,7 @@ describe("LinkEnvironmentDialog", () => {
   it("reviews a pasted pairing link without disclosing its code or sending it to another host", async () => {
     await using _screen = await renderDialog({ address: "" });
     const address = page.getByPlaceholder("https://box.example.ts.net");
-    const code = page.getByPlaceholder("From Sharing & access there, or t3 pair");
+    const code = page.getByPlaceholder("From Sharing & access there, or anduril pair");
     const link = page.getByRole("button", { name: "Link", exact: true });
     await userEvent.fill(address, "http://192.168.1.2:4773/pair#token=LAN");
     await expect.element(link).toBeDisabled();
@@ -138,7 +138,10 @@ describe("LinkEnvironmentDialog", () => {
   it("links a map machine at its reported address only if that address answers as it", async () => {
     await using _screen = await renderDialog();
 
-    await userEvent.fill(page.getByPlaceholder("From Sharing & access there, or t3 pair"), "CODE");
+    await userEvent.fill(
+      page.getByPlaceholder("From Sharing & access there, or anduril pair"),
+      "CODE",
+    );
     await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
 
     await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
@@ -156,7 +159,10 @@ describe("LinkEnvironmentDialog", () => {
       page.getByPlaceholder("https://box.example.ts.net"),
       " https://vm.example.ts.net ",
     );
-    await userEvent.fill(page.getByPlaceholder("From Sharing & access there, or t3 pair"), "CODE");
+    await userEvent.fill(
+      page.getByPlaceholder("From Sharing & access there, or anduril pair"),
+      "CODE",
+    );
     await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
 
     await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
@@ -172,7 +178,7 @@ describe("LinkEnvironmentDialog", () => {
     {
       await using _screen = await renderDialog(saved);
       await userEvent.fill(
-        page.getByPlaceholder("From Sharing & access there, or t3 pair"),
+        page.getByPlaceholder("From Sharing & access there, or anduril pair"),
         "CODE",
       );
       await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
@@ -220,7 +226,10 @@ describe("LinkEnvironmentDialog", () => {
       page.getByPlaceholder("https://box.example.ts.net"),
       "https://other.example",
     );
-    await userEvent.fill(page.getByPlaceholder("From Sharing & access there, or t3 pair"), "CODE");
+    await userEvent.fill(
+      page.getByPlaceholder("From Sharing & access there, or anduril pair"),
+      "CODE",
+    );
     await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
 
     await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());

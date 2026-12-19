@@ -3211,7 +3211,7 @@ it("names an expired sign-in instead of asking to reconnect", async () => {
     await expect
       .element(screen.getByText(/Your sign-in to Local expired or was revoked\./))
       .toBeVisible();
-    expect(screen.container.textContent).toContain("t3 pair");
+    expect(screen.container.textContent).toContain("anduril pair");
     expect(screen.container.textContent).not.toContain("Reconnect this environment");
   } finally {
     localConnection.connected = true;

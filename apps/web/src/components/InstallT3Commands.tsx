@@ -1,7 +1,11 @@
-import { T } from "gt-react";
+import { T, Var } from "gt-react";
 import { cn } from "~/lib/utils";
 
-import { APP_INSTALL_PS1_URL, APP_INSTALL_SH_URL } from "@t3tools/contracts/appIdentity";
+import {
+  APP_CLI_NAME,
+  APP_INSTALL_PS1_URL,
+  APP_INSTALL_SH_URL,
+} from "@t3tools/contracts/appIdentity";
 
 import { CommandBlock } from "./CommandBlock";
 
@@ -28,9 +32,15 @@ export function InstallT3Commands({
       <CommandBlock command={command} />
       <p className="text-xs text-muted-foreground">
         <T>
-          Skip the install if you already have <code className="font-mono">t3</code>. If{" "}
-          <code className="font-mono">t3</code> is not found after installing, add the folder the
-          installer names to your PATH.
+          Skip the install if you already have{" "}
+          <code className="font-mono">
+            <Var>{APP_CLI_NAME}</Var>
+          </code>
+          . If{" "}
+          <code className="font-mono">
+            <Var>{APP_CLI_NAME}</Var>
+          </code>{" "}
+          is not found after installing, add the folder the installer names to your PATH.
         </T>
       </p>
     </div>
