@@ -89,6 +89,8 @@ If this is your own standalone server and you cleared your cookies or lost a dev
 2. Open the private link in the browser you want to use within five minutes. Only the newest link works. Anyone with the link can take over your access, so keep it out of chats and screenshots.
 3. Check the name on the page before confirming. This replaces the current browser’s sign-in and signs out your previous session. Opening the page alone changes nothing. Your projects, permissions, history and previous approvals stay with you. Other owners can see the recovery in the role audit.
 
+If this browser belongs to someone else, use a private window or a different browser. Ask for new copies of any pending invitations you received, using your new invitation ID. Set up notifications again on the new device. If the terminal says the link only works on this computer, open it there.
+
 If the command is unknown or the server doesn’t support recovery, update both and restart the server. If your server uses an identity provider or a configured initial owner, sign in that way. Recovery requires a saved session record for the owner.
 
 An agent’s shell cannot run the command, even with a setup grant. This check stops an AI agent from using the command accidentally or on request. A program running as the server’s operating system user can still edit the database directly. Protect that account.

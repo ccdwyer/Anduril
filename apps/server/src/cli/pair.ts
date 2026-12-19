@@ -623,7 +623,6 @@ const recoveryError = (detail: string) => new RecoveryError({ detail });
 
 const recover = Effect.fn("pair.recover")(function* (
   state: PersistedServerRuntimeState,
-  origin: string,
   config: ServerConfig.ServerConfig["Service"],
 ) {
   if (!state.ownerRecovery || !state.firstOwner)
@@ -650,7 +649,16 @@ const recover = Effect.fn("pair.recover")(function* (
       "No project owner with a saved session was found. If this is a new server, run anduril pair --first-owner.",
     );
   const choices = owners.map((owner) => ({
-    title: owner.displayName.replace(/[\p{Cc}\p{Cf}]/gu, ""),
+    title: [
+      owner.displayName,
+      owner.titles.join(", ") || "All projects",
+      owner.lastConnected ? `Last connected ${owner.lastConnected}` : `Signed in ${owner.issued}`,
+      ...(owner.revoked
+        ? [
+            `This session was signed out on ${owner.revoked}. An administrator may have signed it out.`,
+          ]
+        : []),
+    ].join(" · "),
     value: owner.snapshot,
   }));
   const selected =
@@ -662,7 +670,7 @@ const recover = Effect.fn("pair.recover")(function* (
   const name = choices.find((choice) => choice.value === selected)!.title;
   const answer = yield* Prompt.run(
     Prompt.String({
-      message: `Recover access for ${name}? Their other browsers will be signed out when the link is confirmed. Type RECOVER to continue`,
+      message: `${name}\nRecover access for this owner? Their other browsers will be signed out when the link is confirmed. Type RECOVER to continue`,
     }),
   );
   if (answer !== "RECOVER") return yield* recoveryError("Cancelled. No recovery link was created.");
@@ -672,10 +680,10 @@ const recover = Effect.fn("pair.recover")(function* (
       recoveryError("Could not recover this owner. Check their access and try again."),
     ),
   );
-  const url = new URL("/pair", origin);
+  const url = new URL("/pair", state.devUrl ?? state.origin);
   url.hash = new URLSearchParams({ recoverOwner: credential }).toString();
   process.stdout.write(
-    `Keep this link private. Open it in your browser within 5 minutes. It works once.\n${url.href}\n`,
+    `${isLoopbackHost(url.hostname) ? "This link works only on this computer. " : ""}Keep this link private. Open it in your browser within 5 minutes. It works once.\n${url.href}\n`,
   );
 });
 
@@ -786,7 +794,7 @@ export const pairCommand = Command.make("pair", {
       }
 
       const config = yield* makePairServerConfig({ target, logLevel });
-      if (flags.recoverOwner) return yield* recover(target.state, pairingBaseUrl, config);
+      if (flags.recoverOwner) return yield* recover(target.state, config);
       const issued = yield* mintPairingLink({
         config,
         firstOwner: flags.firstOwner && target.state.firstOwner,

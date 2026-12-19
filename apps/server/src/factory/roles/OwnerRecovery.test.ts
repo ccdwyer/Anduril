@@ -4,9 +4,13 @@ import { assert, it } from "@effect/vitest";
 import { AuthOrchestrationOperateScope, ProjectId, SteeringAuthorId } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
+import { HttpRouter } from "effect/http";
+import { layerOwnerRecovery } from "../../http.ts";
+import type { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
 import * as ServerConfig from "../../config.ts";
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -25,7 +29,7 @@ const auth = EnvironmentAuth.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(ServerEnvironment.layerIdentity),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "owner-recovery-test-" })),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "owner-recovery-test-" })),
 );
 const services = Store.layerWith({}).pipe(
   Layer.provideMerge(AuditLogStore.layer),
@@ -98,6 +102,9 @@ it.effect("rolls back the entire exchange on failure at every write", () =>
   Effect.gen(function* () {
     const { old, sessions, store, sql, credential } = yield* setup;
     const before = yield* sessions.verify(old.token);
+    const watcher = yield* Effect.forkChild(sessions.awaitInvalidation(old.sessionId), {
+      startImmediately: true,
+    });
     for (const target of [
       "UPDATE OF consumed_at ON auth_pairing_links",
       "INSERT ON auth_sessions",
@@ -115,12 +122,15 @@ it.effect("rolls back the entire exchange on failure at every write", () =>
       assert.equal(store.resolvePrincipalSync(before)?.actorId, actorId);
       yield* sessions.verify(old.token);
       assert.lengthOf(yield* sql`SELECT 1 FROM auth_sessions`, 1);
+      yield* Effect.yieldNow;
+      assert.isUndefined(watcher.pollUnsafe());
       assert.lengthOf(
         yield* sql`SELECT 1 FROM factory_audit_log WHERE summary LIKE '%recovered%'`,
         0,
       );
     }
     yield* Recovery.recoverOwner(credential, client);
+    yield* Fiber.join(watcher);
   }).pipe(Effect.provide(services)),
 );
 
@@ -179,4 +189,127 @@ it.effect("refuses stale, withdrawn, expired, wrong-purpose and provider-managed
     }
     assert.equal(yield* Recovery.previewRecovery(replacement), "Owner");
   }).pipe(Effect.provide(services)),
+);
+
+it.effect(
+  "only a confirmed POST replaces the current browser and never discloses a list of owners",
+  () =>
+    Effect.gen(function* () {
+      const { sessions, credential, old, store } = yield* setup;
+      const current = yield* sessions.issue({ subject: "one-time-token" });
+      const unrelated = yield* sessions.issue({ subject: "one-time-token" });
+      const context = yield* Effect.context<
+        | Store.ProjectRoleStore
+        | SessionStore.SessionStore
+        | SqlClient.SqlClient
+        | AuditLogPort
+        | ServerConfig.ServerConfig
+      >();
+      const web = HttpRouter.toWebHandler(
+        layerOwnerRecovery.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(Layer.succeedContext(context), ManagedPolicy.layerTest()),
+          ),
+        ),
+        { disableLogger: true },
+      );
+      const post = (
+        action: string,
+        secret = credential,
+        headers: Record<string, string> = { origin: "http://localhost" },
+      ) =>
+        Effect.promise(() =>
+          web.handler(
+            new Request("http://localhost/api/factory/owner-recovery", {
+              method: "POST",
+              headers: {
+                ...headers,
+                host: "localhost",
+                "content-type": "application/json",
+                cookie: `${sessions.cookieName}=${current.token}`,
+              },
+              body: JSON.stringify({ action, credential: secret }),
+            }),
+          ),
+        );
+      yield* Effect.gen(function* () {
+        for (const response of [
+          yield* post("confirm", credential, { origin: "https://other.invalid" }),
+          yield* post("list"),
+          yield* post("mint"),
+          yield* post("preview", "invalid"),
+        ]) {
+          assert.equal(response.status, 403);
+          assert.equal(yield* Effect.promise(() => response.text()), "");
+        }
+        assert.equal((yield* post("preview", credential, {})).status, 200);
+        const proxy = {
+          origin: "https://example.invalid:9443",
+          "x-forwarded-proto": "https",
+          "x-forwarded-host": "example.invalid:9443",
+        };
+        assert.equal((yield* post("preview", credential, proxy)).status, 200);
+        const preview = yield* post("preview");
+        assert.equal(preview.status, 200);
+        assert.equal(preview.headers.get("cache-control"), "no-store");
+        assert.isFalse(preview.headers.has("set-cookie"));
+        assert.deepEqual(yield* Effect.promise(() => preview.json()), { displayName: "Owner" });
+        yield* sessions.verify(current.token);
+        yield* sessions.verify(old.token);
+        const confirmed = yield* post("confirm", credential, proxy);
+        assert.isTrue(confirmed.headers.get("set-cookie")?.toLowerCase().includes("secure"));
+        assert.equal(confirmed.status, 200);
+        const cookie = confirmed.headers.get("set-cookie")?.split(";")[0]?.split("=")[1];
+        assert.isTrue(Boolean(cookie));
+        const recovered = yield* sessions.verify(cookie ?? "");
+        assert.equal(yield* store.pairedActorId(recovered), actorId);
+        yield* sessions.verify(current.token).pipe(Effect.flip);
+        yield* sessions.verify(old.token).pipe(Effect.flip);
+        yield* sessions.verify(unrelated.token);
+        assert.equal((yield* post("confirm")).status, 403);
+      }).pipe(Effect.ensuring(Effect.promise(() => web.dispose())));
+    }).pipe(Effect.provide(services)),
+);
+
+it.effect("protects a different signed-in owner without spending the recovery link", () =>
+  Effect.gen(function* () {
+    const { sessions, credential, old, store, sql } = yield* setup;
+    const helper = yield* sessions.issue({ subject: "one-time-token" });
+    const other = SteeringAuthorId.make("other");
+    yield* store.registerPrincipal({
+      actorId: other,
+      displayName: "Owner",
+      subject: Store.sessionPrincipalSubject(helper.sessionId),
+      globalOperator: true,
+    });
+    const previous = yield* sessions.verify(helper.token);
+    const result = yield* Recovery.recoverOwner(credential, client, previous).pipe(Effect.flip);
+    assert.equal(result, "different-principal");
+    assert.equal(yield* store.pairedActorId(previous), other);
+    yield* sessions.verify(helper.token);
+    yield* sessions.verify(old.token);
+    assert.equal(yield* Recovery.previewRecovery(credential), "Owner");
+    assert.lengthOf(yield* sql`SELECT 1 FROM auth_sessions`, 2);
+    yield* Recovery.recoverOwner(credential, client);
+    yield* sessions.verify(helper.token);
+  }).pipe(Effect.provide(services)),
+);
+
+it.effect(
+  "shows project names, sign-out time and a safe fallback for indistinguishable owners",
+  () =>
+    Effect.gen(function* () {
+      const { old, sql, sessions, credential } = yield* setup;
+      yield* sql`INSERT INTO projection_projects (project_id,title,workspace_root,scripts_json,created_at,updated_at) VALUES ('alpha','Garden','garden','[]','2026-01-01','2026-01-01')`;
+      yield* sql`UPDATE factory_project_principals SET display_name=${"\u200b"}`;
+      yield* sessions.revoke(old.sessionId);
+      const [owner] = yield* Recovery.listOwners();
+      assert.isDefined(owner);
+      assert.equal(owner.displayName, "Project owner");
+      assert.deepEqual(owner.titles, ["Garden"]);
+      assert.isNotNull(owner.revoked);
+      yield* Recovery.previewRecovery(credential).pipe(Effect.flip);
+      const replacement = yield* Recovery.mintRecovery(owner.snapshot);
+      yield* Recovery.recoverOwner(replacement, client);
+    }).pipe(Effect.provide(services)),
 );

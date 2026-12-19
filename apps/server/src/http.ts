@@ -102,7 +102,7 @@ import { handleTeam } from "./factory/collaboration/Team.ts";
 import { handleCollaboration } from "./factory/collaboration/Collaboration.ts";
 import * as LiveViewingGateways from "./factory/liveViewing/ports/LiveViewingGateways.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import { SessionStore } from "./auth/SessionStore.ts";
+import { SessionStore, isSessionCredentialInvalidError } from "./auth/SessionStore.ts";
 import { previewRecovery, recoverOwner } from "./factory/roles/OwnerRecovery.ts";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -781,7 +781,11 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
   ),
 );
 
-const UNTRACED_REQUEST_PATHS: ReadonlySet<string> = new Set([OTLP_TRACES_PROXY_PATH]);
+const OWNER_RECOVERY_PATH = "/api/factory/owner-recovery";
+const UNTRACED_REQUEST_PATHS: ReadonlySet<string> = new Set([
+  OTLP_TRACES_PROXY_PATH,
+  OWNER_RECOVERY_PATH,
+]);
 
 // HttpRouter.serve builds routes privately; provide the server-wide TracerDisabledWhen to the served layer.
 const layerUntracedRequests = Layer.succeed(HttpMiddleware.TracerDisabledWhen)((request) => {
@@ -2034,7 +2038,7 @@ export const layerTeamRequestsRoute = Layer.unwrap(
     ),
   ),
 );
-const recoveryBody = Schema.decodeUnknownEffect(
+const recoveryBody = Schema.decodeUnknownOption(
   Schema.Struct({
     action: Schema.Literals(["preview", "confirm"]),
     credential: Schema.String,
@@ -2042,7 +2046,7 @@ const recoveryBody = Schema.decodeUnknownEffect(
 );
 export const layerOwnerRecovery = HttpRouter.add(
   "POST",
-  "/api/factory/owner-recovery",
+  OWNER_RECOVERY_PATH,
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const client = deriveAuthClientMetadata({ request });
@@ -2052,11 +2056,16 @@ export const layerOwnerRecovery = HttpRouter.add(
         (!client.ipAddress || !isLocalLoopbackHost(client.ipAddress)))
     )
       return yield* Effect.fail("unavailable");
-    const body = yield* recoveryBody(yield* request.json);
-    if (body.action === "preview")
-      return HttpServerResponse.jsonUnsafe({
-        displayName: yield* previewRecovery(body.credential),
-      });
+    if (
+      !EnvironmentAuth.isBrowserOriginAllowed(
+        request,
+        EnvironmentAuth.browserOrigins(yield* ServerConfig.ServerConfig),
+      )
+    )
+      return yield* Effect.fail("unavailable");
+    const decoded = recoveryBody(yield* request.json);
+    if (Option.isNone(decoded)) return yield* Effect.fail("unavailable");
+    const body = decoded.value;
     const sessions = yield* SessionStore;
     const current = EnvironmentAuth.selectRequestCredential(
       request,
@@ -2065,17 +2074,25 @@ export const layerOwnerRecovery = HttpRouter.add(
     );
     const previous =
       current && EnvironmentAuth.isBrowserCookieCredential(current.source)
-        ? yield* sessions.verify(current.token).pipe(Effect.orElseSucceed(() => undefined))
+        ? yield* sessions
+            .verify(current.token)
+            .pipe(Effect.catchIf(isSessionCredentialInvalidError, () => Effect.void))
         : undefined;
-    const issued = yield* recoverOwner(
-      body.credential,
-      client,
-      previous?.method === "browser-session-cookie" ? previous.sessionId : undefined,
-    );
+    const browser = previous?.method === "browser-session-cookie" ? previous : undefined;
+    if (body.action === "preview")
+      return HttpServerResponse.jsonUnsafe({
+        displayName: yield* previewRecovery(body.credential, browser),
+      });
+    const issued = yield* recoverOwner(body.credential, client, browser);
     yield* appendSessionCookie(request, sessions.cookieName, issued.token, issued.expiresAt);
     return HttpServerResponse.jsonUnsafe({ recovered: true });
   }).pipe(
     withFactoryMaxBodySize(2048),
+    Effect.withTracerEnabled(false),
+    Effect.catchIf(
+      (error) => error === "different-principal",
+      () => Effect.succeed(HttpServerResponse.empty({ status: 409 })),
+    ),
     Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 403 })),
     Effect.map((response) => HttpServerResponse.setHeader(response, "cache-control", "no-store")),
   ),
