@@ -357,8 +357,28 @@ it.effect("counts only the current verified release card and removes its owner o
     assert.isUndefined(parent?.stoppedStartAction);
     assert.strictEqual(parent?.execution, "running");
     assert.strictEqual(parent?.feature?.tickets[0]?.state, "building");
+    assert.isNull(parent?.restartable);
+    yield* sql`UPDATE factory_feature_runs SET progress_json='[{"id":"one","title":"One","state":"failed","revision":1}]'`;
+    yield* sql`UPDATE factory_execution_correlations SET workflow_version=1`;
+    yield* sql`INSERT INTO factory_feature_children(child_key,feature_id,project_id,ticket_id,revision,ordinal,
+      request_id,workflow_name,ticket_digest,depends_on_json,content_json,status,created_at_ms,updated_at_ms)
+      VALUES ('child','feature','alpha','one',1,0,'ticket-one','build',${"a".repeat(64)},'[]','{}','failed',1,1)`;
+    yield* sql`INSERT INTO factory_workflow_starter_runs(run_id,workflow_name,version,idempotency_key,project_id,status,started_at_ms)
+      VALUES ('child-run','build',1,'child','alpha','failed',1)`;
+    const [missing] = yield* readBoardOperations(
+      sql,
+      projectId,
+      [item],
+      undefined,
+      approvalRoles,
+      () => Effect.succeedSome(active),
+      () => Effect.succeedNone,
+    );
+    assert.strictEqual(missing?.stoppedStartAction, "resubmit");
+    assert.isUndefined(missing?.restoreWorkflow);
+    yield* sql`DELETE FROM factory_workflow_starter_runs WHERE run_id='child-run'`;
     yield* sql`DELETE FROM factory_feature_runs`;
-    yield* sql`UPDATE factory_execution_correlations SET workflow_digest=NULL,interpreted_run_id='run'`;
+    yield* sql`UPDATE factory_execution_correlations SET workflow_digest=NULL,workflow_version=NULL,interpreted_run_id='run'`;
     yield* sql`UPDATE factory_workflow_starter_runs SET status='failed'`;
     assert.deepInclude((yield* board)[0], {
       run: "failed",

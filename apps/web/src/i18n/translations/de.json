@@ -3801,6 +3801,8 @@
   "309c378adb33a556": "Ein Projektinhaber oder Operator kann unter Verbindungen → Worker → Dieser Server „Fortsetzen“ wählen.",
   "4a25f32f0c994efa": "Remote-Prüfungen sind nicht verfügbar, daher kann dieser Build erst geprüft werden, wenn wieder ein Worker bereit ist.",
   "ce2d651d470a534f": "Bitte einen Projektoperator, Verbindungen → Worker zu prüfen.",
+  "f3b1e536d34abeae": "Stelle die frühere Workflow-Version wieder her, um die fertigen Tickets zu behalten, oder reiche eine neue Anfrage ein.",
+  "258da447bc7ad9c5": "Bitte einen Projektinhaber, die frühere Workflow-Version wiederherzustellen, damit die fertigen Tickets erhalten bleiben.",
   "187384086b997234": "Der Build wurde gestoppt. Prüfe den Workflow und mögliche Kosten und stelle dann eine neue Anfrage.",
   "f75f66bfc1fc949a": "Der Agent hat aufgehört, ohne eine Änderung zu speichern.",
   "e14a46977af9e10f": "Hinweis des Agenten:",

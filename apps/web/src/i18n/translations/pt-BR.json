@@ -3772,6 +3772,8 @@
   "309c378adb33a556": "Um proprietário ou operador do projeto pode escolher Retomar em Conexões → Workers → Este servidor.",
   "4a25f32f0c994efa": "As verificações remotas estão indisponíveis, então este build não pode ser verificado até um worker voltar.",
   "ce2d651d470a534f": "Peça a um operador do projeto para conferir Conexões → Workers.",
+  "f3b1e536d34abeae": "Restaure a versão anterior do fluxo de trabalho para manter os tickets concluídos ou envie uma nova solicitação.",
+  "258da447bc7ad9c5": "Peça a um proprietário do projeto que restaure a versão anterior do fluxo de trabalho para manter os tickets concluídos.",
   "187384086b997234": "A compilação parou. Confira o fluxo de trabalho e as possíveis cobranças e envie uma nova solicitação.",
   "f75f66bfc1fc949a": "O agente parou sem salvar alterações.",
   "e14a46977af9e10f": "Nota do agente:",
