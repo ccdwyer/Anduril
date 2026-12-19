@@ -12,7 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { SessionStore } from "../../auth/SessionStore.ts";
+import { SessionStore, type VerifiedSession } from "../../auth/SessionStore.ts";
 import { MCP_APPROVAL_SUBJECT_PREFIX } from "../../persistence/AuthPairingLinks.ts";
 import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";
 import { readFirstOwnerSetup } from "./FirstOwner.ts";
@@ -37,12 +37,17 @@ export const listOwners = Effect.fn("OwnerRecovery.listOwners")(function* () {
     scopes: string;
     project_id: string | null;
     granted: number | null;
+    title: string | null;
+    issued_at: string;
+    revoked_at: string | null;
+    last_connected_at: string | null;
   }>`SELECT p.actor_id,p.display_name,p.global_operator,p.updated_at_ms,s.session_id,s.scopes,
-      m.project_id,m.updated_at_ms AS granted
+      m.project_id,m.updated_at_ms AS granted,project.title,s.issued_at,s.revoked_at,s.last_connected_at
     FROM factory_project_principals p
     JOIN auth_sessions s ON p.subject='session:' || s.session_id
     LEFT JOIN factory_project_memberships m ON m.actor_id=p.actor_id AND m.role='owner'
       AND (m.expires_at_ms IS NULL OR m.expires_at_ms > ${now.epochMilliseconds})
+    LEFT JOIN projection_projects project ON project.project_id=m.project_id AND project.deleted_at IS NULL
     WHERE (p.global_operator=1 OR m.project_id IS NOT NULL) AND s.session_id <> ''
     ORDER BY p.display_name,p.actor_id,m.project_id`;
   const groups = new Map<string, Array<(typeof rows)[number]>>();
@@ -54,12 +59,24 @@ export const listOwners = Effect.fn("OwnerRecovery.listOwners")(function* () {
   return Array.from(groups.values(), (group) => {
     const row = group[0]!;
     return {
-      displayName: row.display_name,
+      displayName: row.display_name.replace(/[\p{Cc}\p{Cf}]/gu, "").trim() || "Project owner",
+      titles: group.flatMap((r) =>
+        r.project_id === null
+          ? []
+          : [r.title?.replace(/[\p{Cc}\p{Cf}]/gu, "").trim() || "Unnamed project"],
+      ),
+      lastConnected: row.last_connected_at,
+      issued: row.issued_at,
+      revoked: row.revoked_at,
       actorId: row.actor_id,
       sessionId: row.session_id,
       projects: group.flatMap((r) => (r.project_id === null ? [] : [r.project_id])),
       scopes: row.scopes,
-      snapshot: digest(JSON.stringify(group)),
+      snapshot: digest(
+        JSON.stringify(group, (key, value: unknown) =>
+          key === "last_connected_at" ? undefined : value,
+        ),
+      ),
     };
   }).filter((owner) => decodeScopes(owner.scopes)._tag === "Some");
 });
@@ -86,6 +103,7 @@ export const mintRecovery = Effect.fn("OwnerRecovery.mint")(function* (snapshot:
 const resolveRecovery = Effect.fn("OwnerRecovery.resolve")(function* (
   credential: string,
   spend: boolean,
+  previous?: VerifiedSession,
 ) {
   if (!/^[\w-]{43}$/.test(credential) || (yield* readFirstOwnerSetup) !== "eligible")
     return yield* refused;
@@ -94,30 +112,35 @@ const resolveRecovery = Effect.fn("OwnerRecovery.resolve")(function* (
   const available = sql`credential=${digest(credential)} AND label=${label}
     AND method='one-time-token' AND subject LIKE ${prefix + "%"}
     AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at>${now}`;
-  const [link] = yield* spend
-    ? sql<{
-        subject: string;
-        scopes: string;
-      }>`UPDATE auth_pairing_links SET consumed_at=${now} WHERE ${available} RETURNING subject,scopes`
-    : sql<{
-        subject: string;
-        scopes: string;
-      }>`SELECT subject,scopes FROM auth_pairing_links WHERE ${available}`;
+  const [link] = yield* sql<{
+    subject: string;
+    scopes: string;
+  }>`SELECT subject,scopes FROM auth_pairing_links WHERE ${available}`;
   if (!link) return yield* refused;
   const owner = (yield* listOwners()).find(
     (candidate) => prefix + candidate.snapshot === link.subject && candidate.scopes === link.scopes,
   );
   if (!owner) return yield* refused;
+  if (previous && previous.sessionId !== owner.sessionId) {
+    const roles = yield* ProjectRoleStore;
+    if ((yield* roles.pairedActorId(previous)) !== null)
+      return yield* Effect.fail("different-principal" as const);
+  }
+  if (spend) {
+    const updated =
+      yield* sql`UPDATE auth_pairing_links SET consumed_at=${now} WHERE ${available} RETURNING id`;
+    if (updated.length !== 1) return yield* refused;
+  }
   return owner;
 });
 
-export const previewRecovery = (credential: string) =>
-  resolveRecovery(credential, false).pipe(Effect.map((owner) => owner.displayName));
+export const previewRecovery = (credential: string, previous?: VerifiedSession) =>
+  resolveRecovery(credential, false, previous).pipe(Effect.map((owner) => owner.displayName));
 
 export const recoverOwner = Effect.fn("OwnerRecovery.recover")(function* (
   credential: string,
   client: AuthClientMetadata,
-  previous?: AuthSessionId,
+  previous?: VerifiedSession,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const sessions = yield* SessionStore;
@@ -125,7 +148,7 @@ export const recoverOwner = Effect.fn("OwnerRecovery.recover")(function* (
   const audit = yield* AuditLogPort;
   return yield* sql.withTransaction(
     Effect.gen(function* () {
-      const owner = yield* resolveRecovery(credential, true);
+      const owner = yield* resolveRecovery(credential, true, previous);
       const scopes = decodeScopes(owner.scopes);
       if (scopes._tag === "None" || !scopes.value.length) return yield* refused;
       const now = yield* DateTime.now;
@@ -143,7 +166,8 @@ export const recoverOwner = Effect.fn("OwnerRecovery.recover")(function* (
       if (changed.length !== 1) return yield* refused;
       // A session-bound principal has one unique binding. Startup subjects are shared by unrelated people.
       yield* sessions.revoke(AuthSessionId.make(owner.sessionId));
-      if (previous && previous !== owner.sessionId) yield* sessions.revoke(previous);
+      if (previous && previous.sessionId !== owner.sessionId)
+        yield* sessions.revoke(previous.sessionId);
       const resolved = yield* roles.pairedActorId({ ...session, subject: "one-time-token" });
       if (resolved !== actorId) return yield* refused;
       const summary = `Owner access for ${owner.displayName} was recovered on the server's computer at ${DateTime.formatIso(now)}.`;
