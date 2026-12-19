@@ -68,6 +68,7 @@ import {
   makeProductionVerifierRunners,
   readAnnotatedScreen,
   runPresetBuildAtRevision,
+  webBuildToolProblem,
   validateVerifierCandidateInput,
   type ProductionVerifierRunOutput,
 } from "./VerifierRunnerFactory.ts";
@@ -3156,6 +3157,86 @@ it.effect("refuses a mobile preset whose build or source path is not a plain pat
   ),
 );
 
+it("reports a broken launcher separately and skips the extra check for healthy tools", async () => {
+  const available = vi.spyOn(Isolation, "isolationAvailable").mockResolvedValue(false);
+  const run = vi
+    .spyOn(Isolation, "runIsolated")
+    .mockResolvedValueOnce({ code: 0, output: "", limited: false })
+    .mockRejectedValue(new Error("launcher unavailable"));
+  try {
+    assert.isUndefined(await webBuildToolProblem("node build.mjs"));
+    expect(available).not.toHaveBeenCalled();
+    assert.strictEqual(await webBuildToolProblem("node build.mjs"), Isolation.isolationProblem);
+    expect(available).toHaveBeenCalledOnce();
+  } finally {
+    run.mockRestore();
+    available.mockRestore();
+  }
+});
+
+it("checks Node and the selected manager in empty directories and never runs project arguments", async () => {
+  const seen: string[] = [];
+  const run = vi.spyOn(Isolation, "runIsolated").mockImplementation(async (input) => {
+    seen.push(input.binary);
+    assert.deepStrictEqual(input.args, ["--version"]);
+    assert.deepStrictEqual(NodeFS.readdirSync(input.cwd), []);
+    assert.strictEqual(input.cwd, input.checkout);
+    assert.notStrictEqual(input.env.HOME, input.cwd);
+    return { code: input.binary === "npm" ? 1 : 0, output: "", limited: false };
+  });
+  try {
+    assert.strictEqual(await webBuildToolProblem("npm ci && npm run build"), "npm");
+    assert.strictEqual(await webBuildToolProblem("npm run build", true), "npm");
+    assert.deepStrictEqual(seen, ["node", "npm"]);
+    assert.notStrictEqual(run.mock.calls[0]?.[3], run.mock.calls[1]?.[3]);
+    run.mockRejectedValueOnce(new Error("launcher unavailable"));
+    assert.strictEqual(await webBuildToolProblem("npm run build"), "node");
+    assert.strictEqual(run.mock.calls.length, 3);
+    for (const [input] of run.mock.calls) assert.isFalse(NodeFS.existsSync(input.cwd));
+  } finally {
+    run.mockRestore();
+  }
+});
+
+it("limits Homebrew Node access to one regular OpenSSL config and denies its private neighbour", () => {
+  const prefix = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "brew-")));
+  try {
+    const node = NodePath.join(prefix, "Cellar/node@26/26.9.0/bin/node");
+    const config = NodePath.join(prefix, "etc/openssl@3/openssl.cnf");
+    const other = NodePath.join(prefix, "etc/openssl@3/private/fixture");
+    for (const file of [node, config, other]) {
+      NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+      NodeFS.writeFileSync(file, "fixture");
+    }
+    assert.isUndefined(Isolation.homebrewNodeAccess(node));
+    const access = Isolation.homebrewNodeAccess(node, [prefix]);
+    assert.isDefined(access);
+    assert.strictEqual(access.parameter, "OPENSSL_CONFIG=" + config);
+    if (Isolation.isolationName === "sandbox-exec") {
+      const read = (file: string) =>
+        NodeChildProcess.spawnSync(
+          "/usr/bin/sandbox-exec",
+          ["-D", access.parameter, "-p", access.profile, "/bin/cat", file],
+          { encoding: "utf8", env: {} },
+        );
+      const permitted = read(config);
+      assert.strictEqual(
+        permitted.stdout,
+        "fixture",
+        permitted.stderr.replaceAll(prefix, "fixture"),
+      );
+      const privateFile = read(other);
+      assert.notStrictEqual(privateFile.status, 0);
+      assert.strictEqual(privateFile.stdout, "");
+    }
+    NodeFS.unlinkSync(config);
+    NodeFS.symlinkSync(other, config);
+    assert.isUndefined(Isolation.homebrewNodeAccess(node, [prefix]));
+  } finally {
+    NodeFS.rmSync(prefix, { recursive: true, force: true });
+  }
+});
+
 it("isolates candidate files, network and children while allowing an explicit restore", async () => {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "candidate-check-")),
@@ -3452,10 +3533,16 @@ it("honors installed project pins before a newer managed Node and reports missin
           4096,
           new AbortController().signal,
         );
+      vi.stubEnv("PATH", bin + ":/usr/bin:/bin");
       NodeFS.writeFileSync(config, body);
+      assert.isUndefined(await webBuildToolProblem("node build.mjs", false, checkout));
       assert.strictEqual((await run()).output.trim(), "20.1.0");
       NodeFS.writeFileSync(config, body.replace("20.1.0", "21.9.0"));
       await expect(run()).rejects.toThrow(/node 21.9.0/);
+      assert.strictEqual(
+        await webBuildToolProblem("node build.mjs", false, checkout),
+        "node 21.9.0",
+      );
       for (const [alias, expected] of [
         ["system", "23.0.0"],
         ["latest", "23.0.0"],
@@ -3469,8 +3556,16 @@ it("honors installed project pins before a newer managed Node and reports missin
       const nvmrc = NodePath.join(checkout, ".nvmrc");
       NodeFS.writeFileSync(nvmrc, "lts/*\n");
       assert.strictEqual((await run()).output.trim(), "22.1.0");
-      NodeFS.writeFileSync(nvmrc, "lts/iron\n");
-      await expect(run()).rejects.toThrow("Install node lts/iron");
+      for (const [alias, expected] of [
+        ["lts/iron", "20.1.0"],
+        ["lts/jod", "22.1.0"],
+      ] as const) {
+        NodeFS.writeFileSync(nvmrc, alias);
+        assert.strictEqual((await run()).output.trim(), expected);
+        assert.isUndefined(await webBuildToolProblem("node build.mjs", false, checkout));
+      }
+      NodeFS.writeFileSync(nvmrc, "lts/krypton\n");
+      await expect(run()).rejects.toThrow("Install node lts/krypton");
       NodeFS.unlinkSync(nvmrc);
     }
   } finally {

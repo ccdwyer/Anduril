@@ -6,6 +6,7 @@ import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
+import { isolationProblem } from "../verification/CandidateIsolation.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { appEnvName } from "@t3tools/contracts/appIdentity";
@@ -105,6 +106,8 @@ type Scenario =
   | "owner-selected"
   | "findings"
   | "broken-build"
+  | "tool-at-start"
+  | "isolation-at-start"
   | "browser-at-start"
   | "missing-browser"
   | "missing-runner"
@@ -363,6 +366,8 @@ esac
     { mode: 0o755 },
   );
   NodeFS.symlinkSync(process.execPath, NodePath.join(directory, "node"));
+  if (scenario === "tool-at-start")
+    NodeFS.writeFileSync(NodePath.join(directory, "vite"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   NodeFS.mkdirSync(repoPath);
   NodeFS.mkdirSync(NodePath.join(home, "userdata"));
   NodeFS.writeFileSync(
@@ -382,6 +387,9 @@ esac
   );
   const env = {
     HOME: home,
+    ...(scenario === "isolation-at-start"
+      ? { ANDURIL_VERIFIER_READ_ONLY_PATHS: NodePath.join(home, "absent-tool-folder") }
+      : {}),
     SHELL: shell,
     // Keep the installed browser accessible while isolating every provider's home.
     PLAYWRIGHT_DOWNLOAD_HOST: "http://127.0.0.1:1",
@@ -1234,12 +1242,20 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
   const { readiness } = yield* admin["factory.roles.listProjectMembers"]({
     projectId,
     readinessFor: principal.actorId,
-  });
+  }).pipe(
+    Effect.repeat({
+      until: (response) => response.readiness?.browserReady !== null,
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- A cold browser can still be starting when the Board responds.
+      schedule: Schedule.spaced("250 millis"),
+      times: 40,
+    }),
+  );
   assert.deepStrictEqual(readiness, {
     projectId,
     actorId: principal.actorId,
     workflowVersion: null,
     webBuild: "missing",
+    ...(scenario === "isolation-at-start" ? { isolationProblem } : {}),
     ...(scenario === "missing-runner" || findings
       ? { webVerifierDisabledBy: "web" }
       : { webBuildCommand: "node build.mjs", browserReady: scenario !== "browser-at-start" }),
@@ -1303,7 +1319,12 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
         : {}),
       presetId: starter ? "web" : "checkout-web",
       platform: "web",
-      buildCommand: starter ? readiness?.webBuildCommand : "node build.mjs",
+      buildCommand:
+        scenario === "tool-at-start"
+          ? "vite build"
+          : starter
+            ? readiness?.webBuildCommand
+            : "node build.mjs",
       previewCommand: starter
         ? "vite preview --host 127.0.0.1 --port 4173 --strictPort"
         : "node preview.mjs",
@@ -1447,6 +1468,8 @@ const setup = Effect.fn("PublicPath.setup")(function* (scenario: Scenario, meta:
   });
   assert.strictEqual(afterPublication.readiness?.workflowVersion, selected ? null : 1);
   assert.strictEqual(afterPublication.readiness?.webBuild, "configured");
+  if (scenario === "tool-at-start")
+    assert.strictEqual(afterPublication.readiness?.webToolProblem, "vite");
   if (prompt) {
     const later = yield* admin["factory.templates.createTemplateVersion"]({
       projectId,
@@ -1877,7 +1900,7 @@ it.live(
       }).pipe(
         Effect.map(({ operations }) => operations?.[0]),
         Effect.repeat({
-          until: (operation) => operation?.run === "failed",
+          until: (operation) => operation?.run === "failed" && operation.runError != null,
           // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream for the run ending.
           schedule: Schedule.spaced("250 millis"),
           times: 120,
@@ -3418,6 +3441,56 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
 
+it.live.each(["tool-at-start", "isolation-at-start"] as const)(
+  "holds a web build without charging a turn for %s",
+  (scenario, { task }) =>
+    Effect.gen(function* () {
+      const { server, submit } = yield* setup(scenario, task.meta);
+      const check = Effect.gen(function* () {
+        const response = yield* HttpClient.execute(
+          HttpClientRequest.post(server.origin + "/api/factory/computer-setup").pipe(
+            HttpClientRequest.bearerToken(server.sessionFor(owner)),
+            HttpClientRequest.bodyJsonUnsafe({ action: "check", projectId }),
+          ),
+        ).pipe(Effect.provide(FetchHttpClient.layer));
+        assert.strictEqual(response.status, 200);
+        return yield* response.json;
+      });
+      const result = yield* check;
+      if (scenario === "isolation-at-start") {
+        assert.propertyVal(result, "isolationProblem", isolationProblem);
+        assert.notProperty(result, "webToolProblem");
+      } else assert.propertyVal(result, "webToolProblem", "vite");
+      const { accepted } = yield* submit("Secure checkout");
+      yield* Deferred.await(server.admissionFailed);
+      assert.isEmpty(server.providerReceipts());
+      assert.strictEqual(server.mergedHead(), server.baseSha);
+      if (scenario === "isolation-at-start") {
+        const db = new NodeSqlite.DatabaseSync(
+          NodePath.join(server.home, "userdata", "statev2.sqlite"),
+          { readOnly: true },
+        );
+        try {
+          assert.isOk(
+            db
+              .prepare("SELECT 1 FROM factory_workflow_starter_runs WHERE error_message LIKE ?")
+              .get("%" + isolationProblem),
+          );
+        } finally {
+          db.close();
+        }
+        return;
+      }
+      NodeFS.writeFileSync(
+        NodePath.join(server.home, "bin", "vite"),
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then test "$#" = 1 && test ! -e build.mjs; exit $?; fi\nexec node build.mjs\n',
+      );
+      assert.notProperty(yield* check, "webToolProblem");
+      yield* waitForCommit(server.home, "intake", accepted.workItem.workItemId);
+      assert.lengthOf(server.providerReceipts(), 1);
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
+);
+
 it.live("holds a web build before spending when the browser cannot start", ({ task }) =>
   Effect.gen(function* () {
     const { server, submit } = yield* setup("browser-at-start", task.meta);
@@ -3929,7 +4002,8 @@ it.live(
       }).pipe(
         Effect.map(({ operations }) => operations?.[0]),
         Effect.repeat({
-          until: (operation) => operation?.run === "failed" || operation?.head != null,
+          until: (operation) =>
+            (operation?.run === "failed" && operation.runError != null) || operation?.head != null,
           // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream for the run ending.
           schedule: Schedule.spaced("1 second"),
           times: 300,
@@ -3995,7 +4069,9 @@ it.live(
         Effect.map(({ operations }) => operations?.[0]),
         Effect.repeat({
           until: (operation) =>
-            (operation?.run !== "running" && operation?.run !== "starting") ||
+            (operation?.run !== "running" &&
+              operation?.run !== "starting" &&
+              (operation?.run !== "failed" || operation.runError != null)) ||
             starts().length > startsBefore.length,
           // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream for the run ending.
           schedule: Schedule.spaced("1 second"),
@@ -5467,7 +5543,9 @@ it.live("shows that nothing ran when a worker refuses a remote check's snapshot"
     }).pipe(
       Effect.map(({ operations }) => operations?.find((op) => op.requestId === requestId)),
       Effect.repeat({
-        until: (operation) => Boolean(operation?.restartable) || operation?.run === "failed",
+        until: (operation) =>
+          (Boolean(operation?.restartable) || operation?.run === "failed") &&
+          (operation?.runError ?? operation?.startError) != null,
         // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The board has no change stream; the run polls the job every 500 ms.
         schedule: Schedule.spaced("250 millis"),
         times: 120,

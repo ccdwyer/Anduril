@@ -95,6 +95,7 @@ const state = vi.hoisted(() => ({
   savedVersion: 7,
   savedCommand: "npm run build",
   webChecksOptIn: false,
+  webToolProblem: undefined as string | undefined,
   browserReady: undefined as boolean | null | undefined,
   previewFolder: true,
   webOff: undefined as "web" | "all" | "both" | undefined,
@@ -174,6 +175,7 @@ function setup(role = "owner") {
   state.maintain = false;
   state.isolationProblem = undefined;
   state.webChecksOptIn = false;
+  state.webToolProblem = undefined;
   state.browserReady = undefined;
   state.previewFolder = true;
   state.webOff = undefined;
@@ -398,6 +400,7 @@ vi.mock(import("../../state/query"), async (original) => ({
                         webBuildCommand: state.command || undefined,
                         webPreview: state.bound && state.previewFolder,
                         webChecksOptIn: state.webChecksOptIn,
+                        webToolProblem: state.webToolProblem,
                         browserReady: state.browserReady,
                         pullRequests: state.prs,
                       }
@@ -2183,6 +2186,7 @@ it("waits for a cold browser launch without suggesting installation", async () =
   state.webBuild = "configured";
   state.browserReady = null;
   await using screen = await render(setupBoard(), { router: "/#factory-web-verifier" });
+  await expect.element(screen.getByText("Checking the browser…")).toBeVisible();
   const row = screen.container.querySelector("#factory-web-verifier");
   expect(row?.textContent).toContain("Checking the browser…");
   expect(row?.textContent).not.toContain("Computer setup");
@@ -2190,6 +2194,15 @@ it("waits for a cold browser launch without suggesting installation", async () =
   state.browserReady = true;
   await act(state.change);
   expect(row?.textContent).toContain("Configured");
+  state.webToolProblem = "npm";
+  await act(state.change);
+  expect(row?.textContent).toContain("couldn’t start npm");
+  expect(row?.textContent).toContain("Computer setup");
+  expect(row?.textContent).not.toContain("Configured");
+  state.webToolProblem = "node 21.9.0";
+  await act(state.change);
+  expect(row?.textContent).toContain("install node 21.9.0");
+  state.webToolProblem = undefined;
   state.browserReady = false;
   await act(state.change);
   expect(row?.textContent).toContain("A browser is needed");

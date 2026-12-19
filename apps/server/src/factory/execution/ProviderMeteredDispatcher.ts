@@ -45,6 +45,7 @@ import {
 } from "../intake/manual/ManualPmPushPlugin.ts";
 import { type StepHandler, StepFailed } from "../interpreter/ControlFlowExecutor.ts";
 import { checkDetachedBudget, detachedBudgetRefusal } from "../workflows/DetachedTaskBudget.ts";
+import { checkProjectBuildTool } from "../roles/ProjectReadiness.ts";
 import { checkWebBrowser } from "../../project/WebCheckBrowser.ts";
 import { readSavedBuilderModel } from "./BuilderModel.ts";
 import { defaultModelUnsetMessage } from "./MemberProviders.ts";
@@ -1790,14 +1791,26 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
             )
           : Effect.void;
         yield* verifyTargets;
-        if (candidate && targets.includes("web") && !(yield* checkWebBrowser())) {
-          return yield* VerifierSetupHold.fromRefusal(
-            new FactoryIntakeError({
-              reason: "invalid_input",
-              webVerifierHold: "unavailable",
-              message: webVerifierRefusals.browser,
-            }),
-          );
+        if (candidate && targets.includes("web")) {
+          const tool = Option.isSome(sql)
+            ? yield* checkProjectBuildTool(projectId, sql.value)
+            : "node";
+          const message =
+            tool === webVerifierRefusals.isolation
+              ? tool
+              : tool
+                ? webVerifierRefusals.tool
+                : !(yield* checkWebBrowser())
+                  ? webVerifierRefusals.browser
+                  : undefined;
+          if (message)
+            return yield* VerifierSetupHold.fromRefusal(
+              new FactoryIntakeError({
+                reason: "invalid_input",
+                webVerifierHold: "unavailable",
+                message,
+              }),
+            );
         }
         const readBinding = resolveServerProjectWorkspaceBinding(projectId, sql);
         const binding = yield* readBinding;

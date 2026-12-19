@@ -223,7 +223,7 @@ export function NeedsYouInbox({
         <p className="text-muted-foreground">{gt`Status unavailable`}</p>
       ) : rows.length === 0 ? (
         query.data && !pastPage ? (
-          <p className="text-muted-foreground">{gt`No requests need your attention.`}</p>
+          <p className="text-muted-foreground">{gt`No open alerts.`}</p>
         ) : null
       ) : (
         <ul className="divide-y">

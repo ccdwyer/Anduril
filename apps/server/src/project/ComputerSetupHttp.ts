@@ -12,10 +12,16 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import { type HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { ProjectRolePort, type ProjectRoleSession } from "../factory/roles/ProjectRolePort.ts";
-import { webVerifierEnabled, webChecksOptIn } from "../factory/roles/ProjectReadiness.ts";
+import {
+  checkProjectBuildTool,
+  webToolStatus,
+  webVerifierEnabled,
+  webChecksOptIn,
+} from "../factory/roles/ProjectReadiness.ts";
 import { checkWebBrowser, installWebBrowser } from "./WebCheckBrowser.ts";
 import { teamAgentsFor } from "../factory/features/TeamComputers.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
@@ -26,6 +32,7 @@ import { disablePreparation, inspectProjectSetup, prepareProject } from "./Compu
 
 const decode = Schema.decodeUnknownOption(ComputerSetupCommand, { onExcessProperty: "error" });
 export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
+  const sql = yield* SqlClient.SqlClient;
   const projects = yield* ProjectService;
   const providers = yield* ProviderRegistry;
   const settings = yield* ServerSettingsService;
@@ -45,6 +52,9 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
       return { error: "unavailable" } as const;
     const project = found.value;
     const web = yield* webVerifierEnabled;
+    const problem = web
+      ? yield* checkProjectBuildTool(cmd.projectId, sql, project.workspaceRoot)
+      : undefined;
     const actor = web
       ? yield* roles.resolveActor(session).pipe(Effect.orElseSucceed(() => Option.none()))
       : Option.none();
@@ -70,6 +80,7 @@ export const makeComputerSetup = Effect.fn("ComputerSetup.make")(function* () {
     ).pipe(Effect.orElseSucceed(() => []));
     return {
       tools,
+      ...webToolStatus(problem),
       ...(web
         ? {
             browserReady: cmd.action === "install-browser" || (yield* checkWebBrowser()),

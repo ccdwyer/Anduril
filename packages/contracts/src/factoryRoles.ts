@@ -206,6 +206,7 @@ export const FactoryRolesListProjectMembersResult = Schema.Struct({
       worktree: Schema.Boolean,
       isolationProblem: Schema.optionalKey(Schema.String),
       webVerifier: Schema.Boolean,
+      webToolProblem: Schema.optionalKey(Schema.String),
       // null while a slow browser launch is pending. Older servers omit this field.
       browserReady: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
       webBindingUpdatedAtMs: Schema.optionalKey(NonNegativeInt),

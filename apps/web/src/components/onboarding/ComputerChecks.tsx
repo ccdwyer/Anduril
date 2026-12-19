@@ -124,6 +124,17 @@ export function EnableWebChecks() {
   );
 }
 
+export function WebToolProblem({ tool }: { tool: string }) {
+  const gt = useGT();
+  if (tool.includes(" "))
+    return (
+      <p role="status">{gt`Ask the owner to install ${{ tool }} with the project’s version manager, then choose Check again in Computer setup.`}</p>
+    );
+  return (
+    <p role="status">{gt`This computer couldn’t start ${{ tool }} for web builds. Ask the computer owner to check the installation, then choose Check again in Computer setup.`}</p>
+  );
+}
+
 export function ToolCheck({ state }: { state: Check }) {
   const gt = useGT();
   const { info, installer, busy, run, error } = state;
@@ -173,6 +184,8 @@ export function ToolCheck({ state }: { state: Check }) {
           {!git && installer && <Download name="Git" url="https://git-scm.com/downloads" />}
         </div>
       )}
+      {info?.isolationProblem && <p role="status">{info.isolationProblem}</p>}
+      {info?.webToolProblem && <WebToolProblem tool={info.webToolProblem} />}
       {info?.webChecksOptIn && <EnableWebChecks />}
       {info?.browserReady === false && info.project && (
         <div className="space-y-2">

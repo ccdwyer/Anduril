@@ -429,16 +429,15 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
         const partial = saved?.();
         if (partial) sessionQuery.refresh();
         setError(partial ?? refusalMessage(result, gt));
-        return;
+      } else {
+        setBrief("");
+        setEditingVersion(undefined);
+        sessionQuery.refresh();
       }
-      setBrief("");
-      setEditingVersion(undefined);
-      sessionQuery.refresh();
     } catch {
       setError(gt`The change was not confirmed. Refresh the request before retrying.`);
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
 
   const approved = session?.stage === "ready_for_build" ? session.frozenCriteriaSha256 : null;
@@ -676,6 +675,11 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
             {session.frozenCriteria?.some(isDisplayOnly) && (
               <DisplayOnlyScope testId="frozen-criteria-scope" />
             )}
+            <details key={approved} className="space-y-2">
+              <summary className="cursor-pointer text-muted-foreground">{gt`Revise spec`}</summary>
+              <p>{gt`Revising this brief invalidates the previous approval.`}</p>
+              {form}
+            </details>
             <ChatIntake
               editingBrief={correctingApproval}
               beforeQueue={!correctingApproval && verifierNotice}
@@ -689,11 +693,6 @@ function IdeationPanelConnected(props: IdeationPanelConnectedProps) {
                 queueFailure: queueFailure?.hash === approved ? queueFailure.failure : undefined,
               }}
             />
-            <details key={approved} className="space-y-2">
-              <summary className="cursor-pointer text-muted-foreground">{gt`Revise spec`}</summary>
-              <p>{gt`Revising this brief invalidates the previous approval.`}</p>
-              {form}
-            </details>
           </>
         ) : (
           form

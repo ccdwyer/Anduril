@@ -1949,14 +1949,21 @@ describe("Candidate review from chat", () => {
     reset();
     for (const scenario of [
       { decisionHead: "other" },
-      { repo: "" },
+      { repo: "", role: "owner" },
+      { repo: "", role: "pm" },
       { status: "blocked" },
       { status: "failed" },
       { requestId: "other" },
     ]) {
       Object.assign(
         state,
-        { decisionHead: "abc", repo: "org/demo", status: "verified", requestId: "root" },
+        {
+          decisionHead: "abc",
+          repo: "org/demo",
+          status: "verified",
+          requestId: "root",
+          role: "owner",
+        },
         scenario,
       );
       await using screen = await render(slot);
@@ -1966,6 +1973,14 @@ describe("Candidate review from chat", () => {
         const status = screen.getByTestId("candidate-review").getByRole("status").first();
         expect(status.element().textContent).toContain(
           scenario.status === "failed" ? "Failed" : "Blocked",
+        );
+      }
+      if (scenario.repo === "") {
+        expect(screen.container.textContent).toContain("Approved · no merge recorded");
+        expect(screen.container.textContent).toContain(
+          scenario.role === "owner"
+            ? "Merge factory/checkout into main when you're ready."
+            : "Ask a project owner to merge factory/checkout into main.",
         );
       }
       if (scenario.status === "blocked")

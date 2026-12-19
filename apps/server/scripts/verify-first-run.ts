@@ -241,7 +241,11 @@ NodeTest.test(
         await text("Review build").click();
         await text("Verified").waitFor({ timeout: 60_000 });
         await text("Passed: 1").waitFor();
-        await page.getByText(/Local builds only\. Configure origin for pull requests\./).waitFor();
+        await page
+          .getByText(
+            /This project isn't connected to GitHub, so approved changes stay on their own branch\./,
+          )
+          .waitFor();
         enter("Check phone approval controls and provider receipts");
         await page.setViewportSize({ width: 390, height: 844 });
         NodeAssert.equal(await text("No messages yet").count(), 0);
