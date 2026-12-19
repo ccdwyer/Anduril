@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/platform";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 const LegacySavedRemoteConnection = Schema.Struct({
@@ -29,9 +30,9 @@ const LegacySavedRemoteConnection = Schema.Struct({
 });
 
 const LegacyConnectionDocument = Schema.Struct({
-  connections: Schema.optionalKey(Schema.Array(LegacySavedRemoteConnection)),
+  connections: Schema.Array(LegacySavedRemoteConnection),
 });
-const decodeLegacyConnectionDocument = Schema.decodeUnknownEffect(LegacyConnectionDocument);
+const decodeLegacyConnectionDocument = Schema.decodeUnknownOption(LegacyConnectionDocument);
 
 export class LegacyConnectionMigrationError extends Schema.TaggedError<LegacyConnectionMigrationError>()(
   "LegacyConnectionMigrationError",
@@ -44,10 +45,10 @@ function isRelayManaged(connection: typeof LegacySavedRemoteConnection.Type): bo
   return connection.relayManaged === true || connection.authenticationMethod === "dpop";
 }
 
-function migrateConnection(
+function* migrateConnection(
   document: ConnectionCatalogDocument,
   connection: typeof LegacySavedRemoteConnection.Type,
-): ConnectionCatalogDocument {
+) {
   if (isRelayManaged(connection)) {
     return registerConnectionInCatalog(
       document,
@@ -61,7 +62,9 @@ function migrateConnection(
   }
 
   if (connection.bearerToken === null || connection.bearerToken.trim() === "") {
-    return document;
+    return yield* new LegacyConnectionMigrationError({
+      message: "Missing legacy connection credential.",
+    });
   }
 
   const connectionId = `bearer:${connection.environmentId}`;
@@ -87,27 +90,19 @@ function migrateConnection(
   );
 }
 
-const decodeLegacyCatalogJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
-
 export const migrateLegacyConnectionCatalog = Effect.fn(
   "mobile.connectionMigration.migrateCatalog",
-)(function* (raw: string) {
-  const parsed = yield* decodeLegacyCatalogJson(raw).pipe(
-    Effect.mapError(
-      (cause) =>
-        new LegacyConnectionMigrationError({
-          message: `Could not parse the legacy mobile connection catalog: ${String(cause)}`,
-        }),
-    ),
-  );
-  const legacy = yield* decodeLegacyConnectionDocument(parsed).pipe(
-    Effect.mapError(
-      (cause) =>
-        new LegacyConnectionMigrationError({
-          message: `Could not decode the legacy mobile connection catalog: ${String(cause)}`,
-        }),
-    ),
-  );
+)(function* (parsed: unknown) {
+  const legacy = decodeLegacyConnectionDocument(parsed);
+  if (Option.isNone(legacy)) {
+    return yield* new LegacyConnectionMigrationError({
+      message: "Could not decode the legacy mobile connection catalog.",
+    });
+  }
 
-  return (legacy.connections ?? []).reduce(migrateConnection, EMPTY_CONNECTION_CATALOG_DOCUMENT);
+  let catalog = EMPTY_CONNECTION_CATALOG_DOCUMENT;
+  for (const connection of legacy.value.connections) {
+    catalog = yield* migrateConnection(catalog, connection);
+  }
+  return catalog;
 });

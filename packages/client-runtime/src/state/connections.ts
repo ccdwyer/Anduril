@@ -1,8 +1,9 @@
 import type { EnvironmentId as EnvironmentIdType } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
@@ -92,6 +93,17 @@ export function createEnvironmentCatalogAtoms<R, E>(
   const catalogValueAtom = Atom.make((get) =>
     AsyncResult.getOrElse(get(catalogAtom), () => EMPTY_ENVIRONMENT_CATALOG_STATE),
   ).pipe(Atom.withLabel("environment-catalog-value"));
+
+  const catalogFailureAtom = Atom.make((get) => {
+    const result = get(catalogAtom);
+    return AsyncResult.isFailure(result) && !result.waiting
+      ? { error: Cause.squash(result.cause) }
+      : null;
+  }).pipe(Atom.withLabel("environment-catalog-failure"));
+
+  function retryCatalog(registry: AtomRegistry.AtomRegistry) {
+    if (registry.get(catalogFailureAtom) !== null) registry.refresh(runtime);
+  }
 
   const pullRequestRoutingPermissionsAtom = runtime.atom(
     Stream.unwrap(
@@ -232,6 +244,8 @@ export function createEnvironmentCatalogAtoms<R, E>(
 
   return {
     catalogAtom,
+    catalogFailureAtom,
+    retryCatalog,
     catalogValueAtom,
     pullRequestRoutingPermissionsValueAtom,
     setPullRequestRoutingPermission,
