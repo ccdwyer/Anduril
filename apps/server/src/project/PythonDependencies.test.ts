@@ -320,3 +320,58 @@ it.live("does not trust a hand-written Python receipt or run the project interpr
     assert.strictEqual((yield* inspect).kind, "ambiguous");
   }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
 );
+
+it.live("keeps installed packages when the host has neither packaging nor pip", () =>
+  Effect.gen(function* () {
+    const { fs, root, file, venv } = yield* fixture;
+    const path = yield* Path.Path;
+    const runner = yield* ProcessRunner.ProcessRunner;
+    yield* fs.writeFileString(file, "tiny-pkg>=1");
+    const { fingerprint } = yield* inspectPythonDependencies(root);
+    assert.isNotNull(fingerprint);
+    let metadata = "";
+    const isolated = Effect.provideService(ProcessRunner.ProcessRunner, {
+      run: (input) => {
+        if (input.args.includes("venv")) {
+          return runner.run({
+            ...input,
+            args: [...input.args.slice(0, -1), "--without-pip", venv],
+          });
+        }
+        if (input.args.includes("pip")) {
+          // Supply wheel metadata locally, leaving the actual host and venv probes intact.
+          return Effect.gen(function* () {
+            const [site] = yield* fs.glob(["lib/python*/site-packages", "Lib/site-packages"], {
+              root: venv,
+            });
+            assert.isDefined(site);
+            const dist = path.join(venv, site, "tiny_pkg-1.0.dist-info");
+            yield* fs.makeDirectory(dist);
+            metadata = path.join(dist, "METADATA");
+            yield* fs.writeFileString(metadata, "Name: tiny-pkg\nVersion: 1.0\n");
+            return {
+              stdout: "",
+              stderr: "",
+              timedOut: false,
+              code: ChildProcessSpawner.ExitCode(0),
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            };
+          }).pipe(Effect.orDie);
+        }
+        return runner.run({
+          ...input,
+          args: input.args.flatMap((arg) => (arg === "-I" ? ["-I", "-S"] : [arg])),
+        });
+      },
+    });
+    const installed = yield* installPythonDependencies(root, fingerprint).pipe(isolated);
+    assert.strictEqual(installed.kind, "ready");
+    assert.isTrue(yield* fs.exists(path.join(venv, ".anduril-requirements")));
+    assert.strictEqual((yield* inspectPythonDependencies(root).pipe(isolated)).kind, "ready");
+    yield* fs.writeFileString(metadata, "Name: another-pkg\nVersion: 1.0\n");
+    assert.strictEqual((yield* inspectPythonDependencies(root).pipe(isolated)).kind, "ambiguous");
+  }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
+);

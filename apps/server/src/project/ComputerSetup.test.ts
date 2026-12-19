@@ -13,6 +13,7 @@ import { runFactoryMigrations } from "../factory/FactoryMigrations.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ComputerSetup from "./ComputerSetup.ts";
 import { checkGit } from "./ComputerTools.ts";
+import { inspectDependencies } from "./ProjectDependencies.ts";
 import { inspectPythonDependencies } from "./PythonDependencies.ts";
 
 const database = Layer.effectDiscard(runFactoryMigrations()).pipe(
@@ -99,6 +100,19 @@ it.layer(
     }),
   ),
 )("ComputerSetup", (it) => {
+  it.effect("copies approved packages after a checkout touches unchanged manifests", () =>
+    Effect.gen(function* () {
+      const { fs, source, target, pkg, approve, copy, environment } = yield* fixture;
+      const { fingerprint } = yield* inspectDependencies(source()).pipe(environment);
+      assert.isNotNull(fingerprint);
+      yield* fs.writeFileString(source("node_modules", ".anduril-dependencies"), fingerprint);
+      yield* approve;
+      yield* fs.utimes(source("package.json"), 2000000000, 2000000000);
+      expect(yield* copy).toBe("ready");
+      expect(yield* fs.readFileString(target(pkg))).toBe(installed);
+    }),
+  );
+
   it.effect("copies approved packages without sharing writable files with the source", () =>
     Effect.gen(function* () {
       const { fs, source, target, pkg, approve, copy, windows } = yield* fixture;

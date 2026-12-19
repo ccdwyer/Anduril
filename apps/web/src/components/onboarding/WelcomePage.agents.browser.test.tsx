@@ -1036,3 +1036,26 @@ it("withdraws agent and project readiness through a pending or failed refresh", 
   await click("Refresh");
   await expect.element(ready).toBeVisible();
 });
+
+it("offers Get Git when another window has already opened the installer", async () => {
+  setup([]);
+  state.checkComputer
+    .mockResolvedValueOnce({ tools: { git: null } })
+    .mockResolvedValueOnce({ error: "busy" });
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <Checklist
+        environmentId={primaryId}
+        current={undefined}
+        label={undefined}
+        projects={[]}
+        select={() => {}}
+        close={() => {}}
+      />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByRole("button", { name: "Install Git" })).toBeVisible();
+  await click("Install Git");
+  expect(pageText()).toContain("Finish the installer on this computer");
+  await expect.element(screen.getByRole("button", { name: "Get Git" })).toBeVisible();
+});

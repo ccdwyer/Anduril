@@ -106,8 +106,7 @@ function matchesRange(version: string, range: string) {
   const expected = SemVerRange.parse(range);
   return (
     actual._tag === "Success" &&
-    expected._tag === "Success" &&
-    SemVerRange.matches(expected.success, actual.success)
+    (expected._tag === "Failure" || SemVerRange.matches(expected.success, actual.success))
   );
 }
 
@@ -165,13 +164,17 @@ const executable = Effect.fn("ProjectDependencies.executable")(function* (
     const corepack = yield* find("corepack");
     if (!corepack) return null;
     if (!windows || /\.exe$/i.test(corepack))
-      return { command: corepack, args: [manager], PATH, git };
+      return { command: corepack, args: [manager], PATH, git, corepack: true };
     const cli = path.join(path.dirname(corepack), "node_modules/corepack/dist/corepack.js");
     if (!/\.exe$/i.test(node) || !(yield* fs.exists(cli)) || !outside(yield* fs.realPath(cli)))
       return null;
-    return { command: node, args: [cli, manager], PATH, git };
+    return { command: node, args: [cli, manager], PATH, git, corepack: true };
   }
-  if (!windows || /\.exe$/i.test(command)) return { command, args: [], PATH, git };
+  if (!windows || /\.exe$/i.test(command)) {
+    const resolved = yield* fs.realPath(command);
+    const corepack = /[/\\]corepack[/\\]dist[/\\](?:npm|pnpm|yarn)\.js$/i.test(resolved);
+    return { command, args: [], PATH, git, corepack };
+  }
   // Batch launchers require a shell. Use only known adjacent entry points from the tool installation.
   const native = npmShimExecutable(command);
   if (native && outside(yield* fs.realPath(native)))
@@ -189,7 +192,7 @@ const executable = Effect.fn("ProjectDependencies.executable")(function* (
       (yield* fs.stat(cli).pipe(Effect.orElseSucceed(() => null)))?.type === "File" &&
       outside(yield* fs.realPath(cli))
     )
-      return { command: node, args: [cli], PATH, git };
+      return { command: node, args: [cli], PATH, git, corepack: file.startsWith("corepack/") };
   }
   return null;
 });
@@ -410,8 +413,17 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
     probe.code !== 0 ||
     probe.timedOut ||
     probe.stdoutTruncated ||
-    probe.stdoutInvalidUtf8 ||
-    !matchesRange(probe.stdout.trim(), requiredVersion ?? "*")
+    probe.stdoutInvalidUtf8
+  )
+    return unavailable;
+  const actual = SemVer.parse(probe.stdout.trim());
+  if (actual._tag === "Failure") return unavailable;
+  // Outside the checkout Corepack and self-managing pnpm report their default, not the project's version.
+  if (
+    requiredVersion &&
+    !tool.corepack &&
+    !(manager === "pnpm" && actual.success.major >= 10) &&
+    actual.success.major !== Number(requiredVersion.split(".")[0])
   )
     return unavailable;
   const missing = {
@@ -424,7 +436,8 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
   };
   if (!directories.length) return missing;
   const receipt = path.join(root, directories[0] ?? "", "node_modules", marker);
-  if (installed !== fingerprint && (yield* fs.exists(receipt))) {
+  let proven = installed === fingerprint;
+  if (!proven && (yield* fs.exists(receipt))) {
     const info = yield* fs.lstat(receipt);
     if (
       info.type !== "File" ||
@@ -432,6 +445,7 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
       (yield* fs.readFileString(receipt)) !== fingerprint
     )
       return missing;
+    proven = true;
   }
 
   const checks = yield* Effect.forEach(
@@ -449,31 +463,25 @@ const inspect = Effect.fn("ProjectDependencies.inspect")(function* (
         const pinned = versions?.[local]?.version;
         if (pinned && pkg.version !== pinned) return null;
         const spec = alias?.[2] ?? range.replace(/^workspace:/, "");
-        if (
-          !matchesRange(pkg.version, spec) &&
-          !(
-            range.startsWith("git+file://") &&
-            matchesRange(pkg.version, "*") &&
-            installed === fingerprint
-          )
-        )
-          return null;
+        if (!matchesRange(pkg.version, spec)) return null;
         return timestamp(info);
       }).pipe(Effect.orElseSucceed(() => null)),
     { concurrency: 12 },
   );
   if (checks.some((time) => time === null)) return missing;
-  const evidence = {
-    npm: ".package-lock.json",
-    pnpm: ".modules.yaml",
-    yarn: modernYarn ? ".yarn-state.yml" : ".yarn-integrity",
-    bun: ".bun",
-  };
-  const info = yield* fs
-    .stat(path.join(root, "node_modules", evidence[manager]))
-    .pipe(Effect.orElseSucceed(() => null));
-  if (info ? timestamp(info) < newest : checks.some((time) => time === null || time < newest))
-    return missing;
+  if (!proven) {
+    const evidence = {
+      npm: ".package-lock.json",
+      pnpm: ".modules.yaml",
+      yarn: modernYarn ? ".yarn-state.yml" : ".yarn-integrity",
+      bun: ".bun",
+    };
+    const info = yield* fs
+      .stat(path.join(root, "node_modules", evidence[manager]))
+      .pipe(Effect.orElseSucceed(() => null));
+    if (info ? timestamp(info) < newest : checks.some((time) => time === null || time < newest))
+      return missing;
+  }
   return { state: { ...result("ready"), directories } };
 });
 
