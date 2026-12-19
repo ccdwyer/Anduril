@@ -28,6 +28,7 @@ import {
 import { PromptTemplateStorePort } from "../authoring/templates/PromptTemplateStorePort.ts";
 import { WorkflowDefinitionStorePort } from "../authoring/registry/WorkflowDefinitionStorePort.ts";
 import {
+  InterpreterIdentityMismatch,
   WorkflowInterpreterPort,
   type InterpretedRunPin,
   type InterpretedRunRecord,
@@ -334,7 +335,7 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
         encodeJsonUnknown(canonicalizeJsonValue(decodeJsonUnknown(existing.input_json))) !==
           encodeJsonUnknown(canonicalizeJsonValue(input.input)))
     ) {
-      return yield* new FactoryAuthoringError({
+      return yield* new InterpreterIdentityMismatch({
         reason: "invalid_input",
         message: "The original build could not be matched. Submit a new request.",
       });
@@ -349,7 +350,7 @@ const makeFactoryWorkflowInterpreter = Effect.gen(function* () {
         input.workflowId !== existing.workflow_id ||
         (input.version !== undefined && input.version !== existing.version)
       ) {
-        return yield* new FactoryAuthoringError({
+        return yield* new InterpreterIdentityMismatch({
           reason: "invalid_input",
           message: "The selected workflow changed. Review and submit again.",
         });

@@ -1,9 +1,17 @@
 import { assert, it } from "@effect/vitest";
-import { FactoryRunId, ProjectId, SteeringAuthorId, WorkItemId } from "@t3tools/contracts";
+import {
+  createIntakeWorkflow,
+  FactoryRunId,
+  ProjectId,
+  SteeringAuthorId,
+  WorkItemId,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import { makeFakeWorkflowDefinitionStore } from "../../authoring/fakes/FakeAuthoringPorts.ts";
+import { runFactoryFeatureMigrations } from "../../features/FeatureMigrations.ts";
 import { runFactoryMigrations } from "../../FactoryMigrations.ts";
 import { IntakeStorePort } from "./IntakeStorePort.ts";
 import { runFactoryExecutionMigrations } from "../../execution/ExecutionMigrations.ts";
@@ -332,6 +340,25 @@ it.effect("counts only the current verified release card and removes its owner o
       (yield* board)[0]?.stoppedStartAction,
       "a live starter wins over an outbox error",
     );
+    yield* sql`UPDATE factory_workflow_starter_runs SET status='pending'`;
+    yield* runFactoryFeatureMigrations();
+    const active = makeFakeWorkflowDefinitionStore().seedPublished(createIntakeWorkflow(projectId));
+    yield* sql`UPDATE factory_execution_correlations SET workflow_digest=${"a".repeat(64)},interpreted_run_id='future'`;
+    yield* sql`INSERT INTO factory_feature_runs(feature_id,project_id,request_id,plan_json,active_run_id,base_sha,selected,progress_json)
+      VALUES ('feature','alpha','root','[]','outer','base',1,'[{"id":"one","title":"One","state":"building"}]')`;
+    const [parent] = yield* readBoardOperations(
+      sql,
+      projectId,
+      [item],
+      undefined,
+      approvalRoles,
+      () => Effect.succeedSome(active),
+    );
+    assert.isUndefined(parent?.stoppedStartAction);
+    assert.strictEqual(parent?.execution, "running");
+    assert.strictEqual(parent?.feature?.tickets[0]?.state, "building");
+    yield* sql`DELETE FROM factory_feature_runs`;
+    yield* sql`UPDATE factory_execution_correlations SET workflow_digest=NULL,interpreted_run_id='run'`;
     yield* sql`UPDATE factory_workflow_starter_runs SET status='failed'`;
     assert.deepInclude((yield* board)[0], {
       run: "failed",
@@ -340,6 +367,12 @@ it.effect("counts only the current verified release card and removes its owner o
       restartable: null,
       spendUsd: 1.25,
     });
+    yield* sql`UPDATE factory_interpreter_runs SET status='waiting_approval'`;
+    assert.isNull((yield* board)[0]?.restartable);
+    yield* sql`UPDATE factory_interpreter_runs SET status='running'`;
+    yield* sql`UPDATE factory_candidate_jobs SET status='pending'`;
+    assert.isNull((yield* board)[0]?.restartable);
+    yield* sql`UPDATE factory_candidate_jobs SET status='verified'`;
     yield* sql`UPDATE factory_execution_correlations SET interpreted_run_id='not-yet-pinned'`;
     assert.deepInclude((yield* board)[0], {
       execution: "failed",

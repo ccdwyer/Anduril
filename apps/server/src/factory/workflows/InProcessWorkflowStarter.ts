@@ -56,6 +56,7 @@ import * as ManualPmPushPlugin from "../intake/manual/ManualPmPushPlugin.ts";
 
 import * as FactoryDrainControl from "../steering/FactoryDrainControl.ts";
 
+import { InterpreterIdentityMismatch } from "../interpreter/WorkflowInterpreterPort.ts";
 import { admitFeature, childContext } from "../features/FeatureAdmission.ts";
 import { canExecuteChatRequest } from "../intake/ChatExecutionAccess.ts";
 
@@ -81,6 +82,7 @@ export interface InProcessWorkflowStarterOptions {
   readonly childHandlers?: ReadonlyMap<string, ReadonlyMap<number, InProcessChildWorkflowHandler>>;
 }
 
+const isIdentityMismatch = Schema.is(InterpreterIdentityMismatch);
 const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 const decodeJsonString = Schema.decodeSync(Schema.fromJsonString(Schema.Json));
 const encodeAdmission = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -944,7 +946,7 @@ export const makeInProcessWorkflowStarterLayer = (
                     (cause) =>
                       new WorkflowStarterError({
                         reason:
-                          resumeDigest && cause.reason === "invalid_input"
+                          resumeDigest && isIdentityMismatch(cause)
                             ? "invalid_input"
                             : cause.reason === "not_found"
                               ? "not_found"

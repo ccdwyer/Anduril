@@ -306,7 +306,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         THEN COALESCE(o.last_error, CASE WHEN o.status='failed' THEN s.error_message END) END AS startError, COALESCE(o.attempts,0) AS attempts,
       CASE WHEN (w.project_id,'owner') IN
         (SELECT value->>0,value->>1 FROM json_each(${encodeIds(approvalRoles)}))
-        THEN CASE WHEN o.status='failed' THEN 'start'
+        THEN CASE WHEN s.status='failed' AND s.output_json IS NULL AND r.status IN ('running','waiting_approval') THEN NULL
+          WHEN o.status='failed' THEN 'start'
           WHEN o.status='dispatched' AND s.status='failed' THEN CASE WHEN (SELECT pr.pr_number
             FROM factory_execution_correlations pr
             WHERE pr.project_id=w.project_id AND pr.request_id=w.request_id) IS NULL
@@ -465,7 +466,8 @@ export const readBoardOperations = Effect.fn("Intake.readBoardOperations")(funct
         // Ticket prerequisites and access can be repaired in place. Only a changed
         // effective workflow rules out rebuilding the ticket under this approval.
         if (op.feature) {
-          if (!resolveWorkflow || !op.workflow || !workflowDigest) return op;
+          if (refused !== "ticket" || !resolveWorkflow || !op.workflow || !workflowDigest)
+            return op;
           const active = yield* resolveWorkflow(op.projectId, WorkflowDefId.make(op.workflow)).pipe(
             Effect.orElseSucceed(() => Option.none()),
           );

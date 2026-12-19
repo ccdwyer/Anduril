@@ -30,7 +30,7 @@ import {
   makeFakeWorkflowDefinitionStore,
 } from "../authoring/fakes/FakeAuthoringPorts.ts";
 import { PromptTemplateStorePort } from "../authoring/templates/PromptTemplateStorePort.ts";
-import { WorkflowInterpreterPort } from "./WorkflowInterpreterPort.ts";
+import { InterpreterIdentityMismatch, WorkflowInterpreterPort } from "./WorkflowInterpreterPort.ts";
 import * as Approval from "../execution/DurableApprovalResumeService.ts";
 import * as Ledger from "../execution/ExecutionLedgerStore.ts";
 import { runFactoryExecutionMigrations } from "../execution/ExecutionMigrations.ts";
@@ -210,6 +210,7 @@ describe("FactoryWorkflowInterpreter (D-1)", () => {
         const refused = yield* Effect.flip(
           interpreter.startInterpretedRun({ ...resume, ...mismatch }),
         );
+        assert.instanceOf(refused, InterpreterIdentityMismatch);
         assert.strictEqual(refused.reason, "invalid_input");
       }
       const mismatch = yield* Effect.flip(

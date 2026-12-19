@@ -732,10 +732,17 @@ const make = Effect.gen(function* () {
             requestId: string | null;
             runId: string | null;
             run: string | null;
+            refusedLiveRun: number;
             prNumber: number | null;
           }>`
             SELECT w.idempotency_key AS key, o.outbox_id AS outboxId, o.status AS intake,
               o.attempts, w.request_id AS requestId, s.run_id AS runId, s.status AS run,
+              s.status='failed' AND s.output_json IS NULL AND EXISTS (
+                SELECT 1 FROM factory_execution_correlations c JOIN factory_interpreter_runs r
+                  ON r.run_id=c.interpreted_run_id AND r.project_id=c.project_id
+                WHERE c.project_id=w.project_id AND c.request_id=COALESCE(w.request_id,s.run_id)
+                  AND c.outer_run_id=s.run_id AND r.status IN ('running','waiting_approval')
+              ) AS refusedLiveRun,
               (SELECT c.pr_number FROM factory_execution_correlations c
                 WHERE c.project_id=w.project_id AND c.request_id=w.request_id) AS prNumber
             FROM factory_work_items w
@@ -757,6 +764,10 @@ const make = Effect.gen(function* () {
               yield* db`SELECT 1 FROM factory_feature_runs WHERE project_id=${input.projectId} AND request_id=${row.requestId} AND retired=0`;
             if (live) return yield* refuse("Open this feature on the Board to rebuild one ticket.");
           }
+          if (row.refusedLiveRun)
+            return yield* refuse(
+              "This build already has an active run. Check the Board before starting another request.",
+            );
           const runFailed =
             row.intake === "dispatched" && row.run === "failed" && row.runId !== null;
           if (row.intake !== "failed" && !runFailed) {

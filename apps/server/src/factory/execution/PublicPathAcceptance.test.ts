@@ -4530,6 +4530,16 @@ it.live.each([
           assert.isNotTrue(op.feature?.canRebuild, shown);
         } else assert.strictEqual(op.intake, "failed", shown);
       }
+      if (change === "exhausted") {
+        const refused = yield* Effect.flip(
+          client["factory.intake.restartWorkItem"]({
+            projectId,
+            workItemId: accepted.workItem.workItemId,
+          }),
+        );
+        if (refused._tag !== "FactoryIntakeError") return assert.fail(refused.message);
+        assert.strictEqual(refused.reason, "invalid_input");
+      }
       if (change !== "feature") assert.isEmpty(server.providerReceipts());
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, Net.layer])),
 );
