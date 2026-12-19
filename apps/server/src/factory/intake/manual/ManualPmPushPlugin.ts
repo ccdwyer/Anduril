@@ -34,7 +34,7 @@ import { isolationProblem } from "../../verification/CandidateIsolation.ts";
 import { readWebBuild, webVerifierEnabled } from "../../roles/ProjectReadiness.ts";
 import { resolveServerProjectWorkspaceBinding } from "../../execution/ProjectWorkspaceBinding.ts";
 import { repositoryDigest, repositoryReady } from "../core/RepositorySetup.ts";
-import { PhoneCheck } from "./PhoneCheck.ts";
+import { PhoneCheck, phoneProblems } from "./PhoneCheck.ts";
 import { mobilePlatforms, mobileRefusal, readMobileSetup } from "./MobileVerifierReadiness.ts";
 import { PayloadRedactor, redactIdentifier } from "../redaction/PayloadRedactor.ts";
 
@@ -186,7 +186,7 @@ export const requireMobileVerifiers = Effect.fn("ManualPmPushService.requireMobi
           reason: hold === "server" ? "plugin_disabled" : "invalid_input",
           mobileVerifierPlatform: platform,
           mobileVerifierHold: hold,
-          message: problem ?? mobileRefusal(platform, hold),
+          message: problem ? phoneProblems[problem] : mobileRefusal(platform, hold),
         });
     }
   },

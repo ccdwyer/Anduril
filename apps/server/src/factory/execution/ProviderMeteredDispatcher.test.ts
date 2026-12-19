@@ -4048,10 +4048,18 @@ describe("ProviderMeteredDispatcher", () => {
           assert.instanceOf(legacy.failure, ProviderMeteredDispatcher.VerifierSetupHold);
           assert.strictEqual(legacy.failure.verifierHold.mobileVerifierPlatform, "ios");
           let unavailable = false;
+          let pauseProbe = Effect.void;
           const mobile = (platforms: string[], enabled = true) =>
             hook({ ...approved, input: { ...approved.input, targetPlatforms: platforms } }).pipe(
               Effect.provideService(PhoneCheck, (preset) =>
-                Effect.sync(() => (unavailable ? preset.platform + " device unavailable" : null)),
+                Effect.suspend(() =>
+                  unavailable
+                    ? Effect.as(
+                        pauseProbe,
+                        preset.platform === "ios" ? ("wda" as const) : ("adb" as const),
+                      )
+                    : Effect.succeed(null),
+                ),
               ),
               Effect.provideService(
                 ConfigProvider.ConfigProvider,
@@ -4121,7 +4129,29 @@ describe("ProviderMeteredDispatcher", () => {
             beforeLaunch = Effect.sync(() => {
               unavailable = true;
             });
-            yield* held("unavailable");
+            const checking = yield* Deferred.make<void>();
+            const resume = yield* Deferred.make<void>();
+            pauseProbe = Deferred.succeed(checking, undefined).pipe(
+              Effect.andThen(Deferred.await(resume)),
+            );
+            const launching = yield* Effect.forkChild(held("unavailable"));
+            yield* Deferred.await(checking);
+            const write = yield* Effect.forkChild(
+              sql`UPDATE factory_execution_correlations SET correlation_id=correlation_id
+                    WHERE correlation_id='corr-auto-lease' RETURNING correlation_id`.pipe(
+                Effect.timeoutOption("1 second"),
+              ),
+            );
+            yield* TestClock.adjust("1 second");
+            const written = yield* Fiber.join(write);
+            yield* Deferred.succeed(resume, undefined);
+            yield* Fiber.join(launching);
+            assert.deepStrictEqual(
+              Option.getOrNull(written),
+              [{ correlation_id: "corr-auto-lease" }],
+              "Other ledger writes must complete while the launch probe is waiting",
+            );
+            pauseProbe = Effect.void;
             beforeLaunch = Effect.void;
             unavailable = false;
             preflight =

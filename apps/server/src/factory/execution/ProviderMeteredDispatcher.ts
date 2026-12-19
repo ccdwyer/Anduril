@@ -1777,20 +1777,24 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
         // Reservation and launch both use the ledger's lease check. Retain the
         // typed refusal across that boundary for approval recovery.
         let hold: VerifierSetupHold | undefined;
-        const verifyTargets = candidate
-          ? requireMobileVerifiers(projectId, targets, sql, true).pipe(
-              Effect.andThen(
-                targets.includes("web") ? requireWebVerifier(projectId, sql) : Effect.void,
-              ),
-              Effect.mapError(VerifierSetupHold.fromRefusal),
-              Effect.tapError((error) =>
-                Effect.sync(() => {
-                  hold = error;
-                }),
-              ),
-            )
-          : Effect.void;
-        yield* verifyTargets;
+        const verifyTargets = (checkComputer: boolean) =>
+          candidate
+            ? requireMobileVerifiers(projectId, targets, sql, checkComputer).pipe(
+                Effect.andThen(
+                  targets.includes("web") ? requireWebVerifier(projectId, sql) : Effect.void,
+                ),
+                Effect.mapError(VerifierSetupHold.fromRefusal),
+                Effect.tapError((error) =>
+                  Effect.sync(() => {
+                    hold = error;
+                  }),
+                ),
+              )
+            : Effect.void;
+        // The ledger runs verifyLease inside a write transaction. Device processes must stay outside it.
+        const verifySettings = verifyTargets(false);
+        const verifyComputer = verifyTargets(true);
+        yield* verifyComputer;
         if (candidate && targets.includes("web")) {
           const tool = Option.isSome(sql)
             ? yield* checkProjectBuildTool(projectId, sql.value)
@@ -2157,8 +2161,8 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                 return yield* leaseFailure("The combined branch moved. Review the feature again.");
               if (integrated) {
                 yield* verifyLease;
-                yield* verifyTargets;
                 yield* verifyWorkspace;
+                yield* verifyComputer;
               }
               const result = integrated
                 ? undefined
@@ -2175,8 +2179,8 @@ const make = Effect.fn("ProviderMeteredDispatcher.make")(function* (
                       ),
                     ),
                     dispatchStep({
-                      verifyLease: Effect.andThen(verifyLease, verifyTargets),
-                      verifyWorkspace,
+                      verifyLease: Effect.andThen(verifyLease, verifySettings),
+                      verifyWorkspace: Effect.andThen(verifyWorkspace, verifyComputer),
                       correlationId,
                       projectId,
                       requestId,

@@ -31,7 +31,7 @@ import {
   readMobileSetup,
   readMobileVerifierBindings,
 } from "../intake/manual/MobileVerifierReadiness.ts";
-import { PhoneCheck } from "../intake/manual/PhoneCheck.ts";
+import { makeBoardPhoneCheck } from "../intake/manual/PhoneCheck.ts";
 import { readProjectProducts } from "./ProjectProducts.ts";
 import { makeProofStorageCheck, readProjectSetup } from "./ProjectReadiness.ts";
 import type { C1ClaimSession, C1RpcSession } from "../fleet/FleetGateways.ts";
@@ -77,6 +77,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const workers = yield* WorkerRegistryPort;
   const checkBoardBrowser = yield* makeBoardBrowserCheck;
+  const checkPhone = yield* makeBoardPhoneCheck;
   const checkProofStorage = yield* makeProofStorageCheck;
   const fs = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
   const bridge = Option.getOrUndefined(yield* Effect.serviceOption(WorkflowExecutionBridge));
@@ -267,7 +268,6 @@ const make = Effect.gen(function* () {
         projectProducts?.choice !== "phone" && readiness.webVerifier
           ? yield* checkBoardBrowser
           : undefined;
-      const checkPhone = yield* PhoneCheck;
       const phoneChecks =
         mobile && projectProducts && projectProducts.choice !== "web"
           ? yield* Effect.all(

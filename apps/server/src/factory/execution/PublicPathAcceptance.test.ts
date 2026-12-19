@@ -3387,18 +3387,13 @@ it.live.each(["ios-nowda", "ios-unavailable", "android-nodevice", "android-disco
         projectId,
         readinessFor: SteeringAuthorId.make(owner),
       });
-      const problem = phoneChecks?.[platform];
-      assert.isString(problem);
-      assert.include(
-        problem,
-        ios
-          ? scenario === "ios-nowda"
-            ? "Start WebDriverAgent"
-            : "choose an available simulator"
-          : scenario === "android-nodevice"
-            ? "Choose an Android emulator"
-            : "start the selected Android emulator",
-      );
+      const [code, message] = {
+        "ios-nowda": ["wda", "Start WebDriverAgent"],
+        "ios-unavailable": ["simulator", "choose an available simulator"],
+        "android-nodevice": ["android", "Choose an Android emulator"],
+        "android-disconnected": ["adb", "start the selected Android emulator"],
+      }[scenario];
+      assert.strictEqual(phoneChecks?.[platform], code);
       yield* submit("Secure checkout", undefined, requestId, platform);
       yield* Deferred.await(server.admissionFailed);
       assert.isEmpty(server.providerReceipts());
@@ -3411,7 +3406,7 @@ it.live.each(["ios-nowda", "ios-unavailable", "android-nodevice", "android-disco
         assert.isOk(
           db
             .prepare("SELECT 1 FROM factory_workflow_starter_runs WHERE error_message LIKE ?")
-            .get("%" + problem),
+            .get("%" + message + "%"),
         );
         assert.isUndefined(db.prepare("SELECT 1 FROM factory_dispatch_outbox").get());
       } finally {

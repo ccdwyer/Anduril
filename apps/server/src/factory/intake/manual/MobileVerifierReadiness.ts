@@ -8,6 +8,7 @@ import { validateAndroidLaunchUrl } from "../../plugins/verifiers/android/Androi
 import { ANDROID_VERIFIER_PLUGIN_NAME } from "../../plugins/verifiers/android/manifest.ts";
 import { validateIosLaunchUrl } from "../../plugins/verifiers/ios/IosSimulatorDriver.ts";
 import { IOS_VERIFIER_PLUGIN_NAME } from "../../plugins/verifiers/ios/manifest.ts";
+import { phoneInput } from "./PhoneCheck.ts";
 
 export const mobilePlatforms = ["ios", "android"] as const;
 export type MobilePlatform = (typeof mobilePlatforms)[number];
@@ -37,7 +38,7 @@ export const readMobileSetup = Effect.fn("Intake.readMobileSetup")(function* (
   projectId: ProjectId,
   platform: MobilePlatform,
   sql: SqlClient.SqlClient,
-): Effect.fn.Return<MobileHold | Exclude<VerifierPresetConfig, { platform: "web" }>> {
+): Effect.fn.Return<MobileHold | ReturnType<typeof phoneInput>> {
   if (
     !(yield* enabled("T3CODE_FACTORY_VERIFIERS_ENABLED")) ||
     !(yield* enabled(
@@ -64,7 +65,7 @@ export const readMobileSetup = Effect.fn("Intake.readMobileSetup")(function* (
     platform === "ios"
       ? yield* Effect.isSuccess(validateIosLaunchUrl(preset.launchUrl, preset.appLinkSchemes))
       : yield* Effect.isSuccess(validateAndroidLaunchUrl(preset.launchUrl, preset.appLinkSchemes));
-  return valid ? preset : "invalid";
+  return valid ? phoneInput(preset) : "invalid";
 });
 
 export const readMobileVerifier = Effect.fn("Intake.readMobileVerifier")(function* (

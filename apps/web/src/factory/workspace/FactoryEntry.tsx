@@ -46,7 +46,7 @@ import { useResolvedFactoryProjectRoles } from "../useResolvedFactoryProjectRole
 import { RepositorySetup } from "./RepositorySetup";
 import { WebReviewLink, WebVerifierRepair, webPreset } from "./WebVerifierRepair";
 import { WebVerifierSettings } from "./WebVerifierSettings";
-import { projectChecks } from "./projectChecks";
+import { phoneCheckMessage, projectChecks } from "./projectChecks";
 import { ProjectProductsSetup } from "./ProjectProductsSetup";
 import { MobileVerifierSettings } from "./MobileVerifierSettings";
 import { connectionQueries, saveConnection } from "./connectionRpc";
@@ -772,7 +772,9 @@ function ProjectSetup({
                       "factory-" + os + "-verifier",
                       os === "ios" ? gt`iOS settings` : gt`Android settings`,
                     )}
-                    {roster.phoneChecks?.[os] && <> · {roster.phoneChecks[os]}</>}
+                    {typeof roster.phoneChecks?.[os] === "string" && (
+                      <> · {phoneCheckMessage(roster.phoneChecks[os], gt)}</>
+                    )}
                     {checks.phones.includes(os) && roster.mobileVerifiers?.[os] !== null && (
                       <> · {gt`Needs setup`}</>
                     )}
@@ -1198,6 +1200,7 @@ function ProjectSetup({
             roster.mobileVerifiers &&
             (["ios", "android"] as const).map((platform) => {
               const hold = roster.mobileVerifiers?.[platform] ?? null;
+              const result = roster.phoneChecks?.[platform];
               const serverHold = hold === "server" || hold === "unavailable";
               return (
                 <div
@@ -1238,12 +1241,13 @@ function ProjectSetup({
                       </code>
                     )}
                     <span className="basis-full text-muted-foreground">
-                      {roster.phoneChecks?.[platform] === null
+                      {result === null
                         ? gt`Passed`
-                        : (roster.phoneChecks?.[platform] ??
-                          (platform === "ios"
+                        : result !== undefined
+                          ? phoneCheckMessage(result, gt)
+                          : platform === "ios"
                             ? gt`Simulator · Not checked`
-                            : gt`Emulator · Not checked`))}
+                            : gt`Emulator · Not checked`}
                     </span>
                   </dd>
                 </div>
