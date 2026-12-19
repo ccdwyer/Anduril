@@ -25885,7 +25885,7 @@
   "171d5b7ca2bc0a19": "The server restarted. A project owner can run this check again.",
   "16157df7f4662754": "This check was turned off.",
   "200debe76feb3660": "The saved build is unavailable here. Keep the build checkout on this computer.",
-  "109718c0dcf0ca2f": "Check that package-lock.json is committed and matches package.json, and that npm can download the packages.",
+  "a20a9c6e4bed0bb4": "Check that the committed package-lock.json matches package.json. If the npm download failed or timed out, check your connection and try again.",
   "58de95c855d63583": "Enable sandbox-exec on macOS or Bubblewrap on Linux.",
   "4c3ae04ff1120cf8": "Restore the missing script in package.json.",
   "0faa6ec9c7f3e38e": "The command exceeded its time or output limit. Turn off watch mode and reduce logging.",

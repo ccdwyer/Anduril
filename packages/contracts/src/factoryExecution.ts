@@ -419,6 +419,14 @@ export const ProjectCheck = Schema.Struct({
   log: Schema.String,
 });
 export type ProjectCheck = typeof ProjectCheck.Type;
+export const retryableProjectCheckStatuses: readonly ProjectCheck["status"][] = [
+  "restarted",
+  "restore",
+  "isolation",
+  "tool",
+  "snapshot",
+  "error",
+];
 export const RetryProjectCheck = Schema.Struct({
   candidateId: Schema.String,
   script: FactoryCheckScript,

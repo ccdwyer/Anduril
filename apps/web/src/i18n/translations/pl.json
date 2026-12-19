@@ -27938,7 +27938,7 @@
   "171d5b7ca2bc0a19": "Serwer został ponownie uruchomiony. Właściciel projektu może powtórzyć kontrolę.",
   "16157df7f4662754": "Ta kontrola została wyłączona.",
   "200debe76feb3660": "Zapisana kompilacja jest tu niedostępna. Zachowaj jej kopię roboczą na tym komputerze.",
-  "109718c0dcf0ca2f": "Sprawdź, czy plik package-lock.json jest w Git, odpowiada package.json i czy npm może pobrać pakiety.",
+  "a20a9c6e4bed0bb4": "Sprawdź, czy plik package-lock.json w repozytorium jest zgodny z package.json. Jeśli pobieranie przez npm nie powiodło się lub przekroczyło limit czasu, sprawdź połączenie i spróbuj ponownie.",
   "58de95c855d63583": "Włącz sandbox-exec w macOS lub Bubblewrap w Linuksie.",
   "4c3ae04ff1120cf8": "Przywróć brakujący skrypt w package.json.",
   "0faa6ec9c7f3e38e": "Polecenie przekroczyło limit czasu lub danych wyjściowych. Wyłącz tryb obserwacji i ogranicz ilość logów.",

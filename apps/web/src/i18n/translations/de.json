@@ -26337,7 +26337,7 @@
   "171d5b7ca2bc0a19": "Der Server wurde neu gestartet. Ein Projektinhaber kann die Prüfung erneut ausführen.",
   "16157df7f4662754": "Diese Prüfung wurde deaktiviert.",
   "200debe76feb3660": "Der gespeicherte Build ist hier nicht verfügbar. Behalte die Arbeitskopie des Builds auf diesem Computer.",
-  "109718c0dcf0ca2f": "Prüfe, ob package-lock.json eingecheckt ist, zu package.json passt und npm die Pakete herunterladen kann.",
+  "a20a9c6e4bed0bb4": "Prüfe, ob die in Git gespeicherte package-lock.json zu package.json passt. Wenn der npm-Download fehlgeschlagen ist oder zu lange gedauert hat, prüfe deine Verbindung und versuche es erneut.",
   "58de95c855d63583": "Aktiviere sandbox-exec unter macOS oder Bubblewrap unter Linux.",
   "4c3ae04ff1120cf8": "Stelle das fehlende Skript in package.json wieder her.",
   "0faa6ec9c7f3e38e": "Der Befehl hat das Zeit- oder Ausgabelimit überschritten. Schalte den Überwachungsmodus aus und verringere die Protokollausgabe.",

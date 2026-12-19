@@ -26295,7 +26295,7 @@
   "171d5b7ca2bc0a19": "El servidor se reinició. Un propietario del proyecto puede volver a ejecutar la comprobación.",
   "16157df7f4662754": "Esta comprobación se desactivó.",
   "200debe76feb3660": "La compilación guardada no está disponible aquí. Conserva su copia de trabajo en este equipo.",
-  "109718c0dcf0ca2f": "Comprueba que package-lock.json esté en Git, coincida con package.json y que npm pueda descargar los paquetes.",
+  "a20a9c6e4bed0bb4": "Comprueba que el archivo package-lock.json del repositorio coincida con package.json. Si la descarga de npm falló o se agotó el tiempo de espera, revisa tu conexión y vuelve a intentarlo.",
   "58de95c855d63583": "Activa sandbox-exec en macOS o Bubblewrap en Linux.",
   "4c3ae04ff1120cf8": "Restaura el script que falta en package.json.",
   "0faa6ec9c7f3e38e": "El comando superó el límite de tiempo o de salida. Desactiva el modo de vigilancia y reduce el registro.",

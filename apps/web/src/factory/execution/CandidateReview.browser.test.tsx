@@ -488,27 +488,42 @@ describe("Candidate review from chat", () => {
     await expect.element(screen.getByRole("button", { name: "Add to my project" })).toBeEnabled();
     expect(state.rerun).not.toHaveBeenCalled();
   });
-  it("lets an owner run only the interrupted local command again", async () => {
-    reset();
-    state.projectChecks = [
-      {
+  it.each(["restarted", "restore"] as const)(
+    "lets an owner retry only the local command after %s",
+    async (status) => {
+      reset();
+      state.projectChecks = [
+        {
+          script: "lint",
+          command: "npm run lint",
+          head: "abc",
+          status,
+          changed: [],
+          log: "",
+        },
+      ];
+      state.retryCheck.mockResolvedValueOnce(AsyncResult.success(true));
+      await using screen = await render(slot);
+      await userEvent.click(screen.getByTestId("factory-review-build"));
+      if (status === "restore") expect(screen.container.textContent).toContain("download");
+      await userEvent.click(screen.getByRole("button", { name: "Run again" }));
+      expect(state.retryCheck).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
+        candidateId: "candidate",
         script: "lint",
-        command: "npm run lint",
-        head: "abc",
-        status: "restarted",
-        changed: [],
-        log: "",
-      },
+      });
+      expect(state.rerun).not.toHaveBeenCalled();
+    },
+  );
+  it("hides project check retries from non-owners", async () => {
+    reset();
+    state.role = "developer";
+    state.projectChecks = [
+      { script: "test", command: "npm test", head: "abc", status: "restore", changed: [], log: "" },
     ];
-    state.retryCheck.mockResolvedValueOnce(AsyncResult.success(true));
     await using screen = await render(slot);
     await userEvent.click(screen.getByTestId("factory-review-build"));
-    await userEvent.click(screen.getByRole("button", { name: "Run again" }));
-    expect(state.retryCheck).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
-      candidateId: "candidate",
-      script: "lint",
-    });
-    expect(state.rerun).not.toHaveBeenCalled();
+    expect(screen.container.textContent).toContain("npm test");
+    expect(screen.getByRole("button", { name: "Run again" }).query()).toBeNull();
   });
   it("offers to add a verified approved local build to the project", async () => {
     reset();
