@@ -37,6 +37,7 @@ import {
 import { decideFactoryDecision, factoryDecisionEnvironment } from "../decisions/decisionRpc";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { factoryExecutionEnvironment } from "../execution/executionRpc";
+import { ProjectCheckDetail } from "../execution/ProjectCheckResults";
 import { CandidateReview } from "../execution/CandidateReview";
 import { AmbientSnapshotsStrip } from "../evidence/AmbientSnapshotsStrip";
 import {
@@ -917,17 +918,20 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
                 {projectPassed && (
                   <p className="font-semibold">{gt`The project’s own checks passed. Factory has not verified this build.`}</p>
                 )}
-                {judgment.commands.map(({ command, status }) => (
-                  <p key={command}>
-                    <code>{command}</code> ·{" "}
-                    {status === "passed"
-                      ? gt`Passed on this build`
-                      : status === "missing"
-                        ? gt`Restore the missing script in package.json.`
+                {judgment.commands.map(({ command, status, log }) => (
+                  <div key={command} className="space-y-1">
+                    <p>
+                      <code>{command}</code> ·{" "}
+                      {status === "passed"
+                        ? gt`Passed on this build`
                         : status === "failed"
                           ? gt`Failed on this build`
                           : gt`Couldn’t run`}
-                  </p>
+                    </p>
+                    {status !== "passed" && (
+                      <ProjectCheckDetail status={status} log={log} expanded />
+                    )}
+                  </div>
                 ))}
                 <p className="text-muted-foreground">{gt`The commands run files from this build, so changed tests or scripts can change the result.`}</p>
                 {changedCount > 0 && (
@@ -976,7 +980,14 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
                       />
                     )}
                     <span>
-                      <strong>{title}</strong> · <span>{gt`Not checked`}</span>
+                      <strong>{title}</strong> ·{" "}
+                      <span>
+                        {judgment.confirmed
+                          ? gt`Confirmed`
+                          : projectPassed && checked.includes(id)
+                            ? gt`Confirmed by you`
+                            : gt`Not checked`}
+                      </span>
                       <span className="block">{expectation}</span>
                     </span>
                   </label>

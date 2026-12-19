@@ -6354,7 +6354,8 @@ it.live.each([
       "package.json",
       JSON.stringify({
         scripts: {
-          test: outcome === "failed" ? "exit 1" : "node --check cli.mjs",
+          test:
+            outcome === "failed" ? "echo expected-usage-output && exit 1" : "node --check cli.mjs",
           lint: "node --check cli.mjs",
         },
       }),
@@ -6480,6 +6481,17 @@ it.live.each([
           review.projectJudgment?.commands.map((c) => c.status),
           [outcome === "failed" ? "failed" : "missing", "passed"],
         );
+        if (outcome === "failed") {
+          assert.include(review.projectJudgment?.commands[0]?.log ?? "", "expected-usage-output");
+          db.prepare(
+            "UPDATE factory_project_results SET commands=json_remove(commands, '$[0].log', '$[1].log') WHERE candidate_id=?",
+          ).run(manifest.candidateId);
+          const legacy = yield* admin["factory.execution.getCandidateManifest"]({
+            candidateId: manifest.candidateId,
+          });
+          assert.equal(legacy.projectJudgment?.commands[0]?.status, "failed");
+          assert.isUndefined(legacy.projectJudgment?.commands[0]?.log);
+        }
         return;
       }
       const judgment = review.projectJudgment!;

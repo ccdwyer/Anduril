@@ -314,6 +314,8 @@ vi.mock(import("../../state/query"), async (original) => ({
   }),
   useEnvironmentQuery: function useQuery(query: unknown) {
     const [, refresh] = useReducer((revision: number) => revision + 1, 0);
+    if (query === "workspace-verifier" && state.savedVersion === -1)
+      return { error: "Unavailable", refresh };
     if (query === "workspace-verifier" && !state.savedVersion) return { isPending: true, refresh };
     if (query === "workspace-verifier")
       return {
@@ -1430,6 +1432,19 @@ it("keeps an existing website setup without asking the owner to choose", async (
   expect(screen.container.querySelector("#factory-web-verifier")).not.toBeNull();
   expect(screen.container.querySelector("#factory-phone-verifier")).toBeNull();
   expect(state.save).not.toHaveBeenCalled();
+});
+
+it("explains loading and retry when required project checks cannot be read", async () => {
+  setup();
+  state.products = { choice: "other", phones: [], updatedAtMs: 1 };
+  state.savedVersion = 0;
+  await using screen = await render(setupBoard(), { router: "/#factory-project-checks" });
+  await expect.element(screen.getByText("Loading project checks…")).toBeVisible();
+  const row = () => screen.container.querySelector("#factory-project-checks")!;
+  state.savedVersion = -1;
+  await screen.rerender(setupBoard());
+  expect(row().textContent).toContain("Couldn’t load project checks.");
+  expect(row().textContent).toContain("Refresh");
 });
 
 it("requires an explicit product choice and acknowledgement before showing the project command step", async () => {

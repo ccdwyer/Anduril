@@ -632,7 +632,11 @@ export function CandidateReview({
       ? run.githubObservation
       : undefined;
   const landing = observation?.landing;
+  const commandFailed = judgment?.commands.some(
+    ({ status }) => status === "failed" || status === "missing",
+  );
   const canVerifyAgain =
+    !commandFailed &&
     rerunAllowed &&
     !stale &&
     !stopped &&
@@ -886,23 +890,25 @@ export function CandidateReview({
       data-testid="candidate-review"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <strong>{judgment ? gt`Project checks` : gt`Verification`}</strong>
+        {!judgment && <strong>{gt`Verification`}</strong>}
         <span role="status">
           {stale
             ? gt`Build superseded`
-            : projectPassed
-              ? gt`Project checks passed`
-              : verification?.status === "failed"
-                ? gt`Failed`
-                : verification?.status === "blocked"
-                  ? gt`Blocked`
-                  : verification?.status === "pending"
-                    ? gt`Queued for verification`
-                    : verification?.status === "running"
-                      ? gt`Verifying`
-                      : verification?.status === "verified"
-                        ? gt`Verified`
-                        : gt`Unknown`}{" "}
+            : judgment && verification?.status === "blocked"
+              ? gt`Project checks did not pass`
+              : projectPassed
+                ? gt`Project checks passed`
+                : verification?.status === "failed"
+                  ? gt`Failed`
+                  : verification?.status === "blocked"
+                    ? gt`Blocked`
+                    : verification?.status === "pending"
+                      ? gt`Queued for verification`
+                      : verification?.status === "running"
+                        ? gt`Verifying`
+                        : verification?.status === "verified"
+                          ? gt`Verified`
+                          : gt`Unknown`}{" "}
           {!judgment && verification?.detail && blockedDetail(verification.detail)}
         </span>
         {refreshButton}
@@ -1013,12 +1019,12 @@ export function CandidateReview({
         <p>
           {stale
             ? gt`This build is no longer current. Refresh to load its replacement.`
-            : judgment
-              ? gt`Review the project commands and their results before delivery.`
-              : verification?.status === "verified" && issue
-                ? issue.detail
-                : verification?.status === "failed"
-                  ? gt`Review the evidence, then say what to fix in this request's chat to get a new build, or reject this build with your reason.`
+            : commandFailed || verification?.status === "failed"
+              ? gt`Review the evidence, then say what to fix in this request's chat to get a new build, or reject this build with your reason.`
+              : judgment && verification?.status !== "blocked"
+                ? gt`Review the project commands and their results before delivery.`
+                : verification?.status === "verified" && issue
+                  ? issue.detail
                   : verification?.status === "blocked"
                     ? reverify === "verifier_off"
                       ? gt`Verification is off for this project. A project owner can turn it on in Project setup.`

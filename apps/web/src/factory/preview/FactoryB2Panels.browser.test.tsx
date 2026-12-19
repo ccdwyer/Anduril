@@ -1022,7 +1022,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     expect(screen.getByTestId("verdict-acceptance-banner").query()).toBeNull();
     const identity = { requestId, projectId, correlationId: "corr" };
     fixture.correlation = {
-      correlation: { ...identity, interpretedRunId: runId, intentRevision: 2 },
+      correlation: { ...identity, interpretedRunId: runId, intentRevision: 2, baseBranch: "main" },
     };
     const candidate = {
       manifest: {
@@ -1055,6 +1055,50 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
         ],
       },
     };
+    const blockedProject = (status: string, log?: string) => ({
+      ...projectOnly,
+      manifest: {
+        ...candidate.manifest,
+        branchName: "factory/usage",
+        changedPaths: ["cli.js", "w/package.json", "usage.test.js", "help.test.js"],
+      },
+      verification: { status: "blocked" },
+      projectJudgment: {
+        ...projectOnly.projectJudgment,
+        commands: [{ ...projectOnly.projectJudgment.commands[0], status, log }],
+      },
+    });
+    fixture.candidate = blockedProject("failed", "Expected usage instructions, got no output.");
+    await screen.rerender(panel());
+    expect(approve.query()).toBeNull();
+    await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeVisible();
+    await expect
+      .element(screen.getByText("Expected usage instructions, got no output."))
+      .toBeVisible();
+    expect(screen.container.textContent).toContain("Project checks did not pass");
+    expect(screen.container.textContent).toContain("say what to fix in this request's chat");
+    const failureReason = screen.getByTestId(`decision-rationale-input-${decisionId}`);
+    await userEvent.type(failureReason, "Show usage when no arguments are given.");
+    await expect.element(screen.getByTestId(`decision-reject-button-${decisionId}`)).toBeEnabled();
+    expect(approve.query()).toBeNull();
+    await userEvent.clear(failureReason);
+    const retryCheck = screen.getByRole("button", { name: "Verify again", exact: true });
+    expect(retryCheck.query()).toBeNull();
+    fixture.candidate = blockedProject("restore");
+    await screen.rerender(panel());
+    expect(approve.query()).toBeNull();
+    await expect.element(retryCheck).toBeEnabled();
+    expect(screen.container.textContent).toContain("package-lock.json");
+    fixture.access = {
+      ...access("allowed"),
+      requestAccess: { approve: "allowed", steer: "role_required" },
+    };
+    await screen.rerender(panel());
+    expect(retryCheck.query()).toBeNull();
+    expect(screen.container.textContent).toContain(
+      "A project manager or developer can verify this build again.",
+    );
+    fixture.access = access("allowed");
     fixture.candidate = projectOnly;
     await screen.rerender(panel());
     expect(approve.query()).toBeNull();
@@ -1064,6 +1108,8 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     );
     expect(screen.getByText("Not checked").all()).toHaveLength(2);
     await userEvent.click(screen.getByRole("checkbox", { name: /Show usage/ }));
+    expect(screen.getByText("Confirmed by you").all()).toHaveLength(1);
+    expect(screen.getByText("Not checked").all()).toHaveLength(1);
     expect(approve.query()).toBeNull();
     await userEvent.click(screen.getByRole("checkbox", { name: /Return a nonzero code/ }));
     await expect.element(approve).toBeVisible();
@@ -1076,13 +1122,38 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
       projectJudgment: { candidateId: "candidate", criterionIds: ["one", "two"] },
     });
     await userEvent.clear(reason);
+    for (const change of ["head", "person", "candidate"]) {
+      fixture.candidate = {
+        ...projectOnly,
+        manifest: {
+          ...candidate.manifest,
+          ...(change === "candidate"
+            ? { candidateId: "another" }
+            : change === "head"
+              ? { headSha: "replacement" }
+              : {}),
+        },
+      };
+      fixture.actorId = change === "person" ? "another-owner" : "owner";
+      fixture.access = access("allowed", fixture.actorId);
+      await screen.rerender(panel());
+      expect(approve.query()).toBeNull();
+      await expect.element(screen.getByRole("checkbox", { name: /Show usage/ })).not.toBeChecked();
+      fixture.actorId = "owner";
+      fixture.access = access("allowed");
+      fixture.candidate = projectOnly;
+      await screen.rerender(panel());
+      await expect.element(approve).toBeVisible();
+    }
     fixture.candidate = {
       ...projectOnly,
-      manifest: { ...candidate.manifest, candidateId: "another" },
+      projectJudgment: { ...projectOnly.projectJudgment, confirmed: { actor: "owner", atMs: 123 } },
     };
     await screen.rerender(panel());
+    expect(screen.getByText("Confirmed", { exact: true }).all()).toHaveLength(2);
+    expect(screen.getByText("Not checked").query()).toBeNull();
+    expect(screen.getByText("Confirmed by you").query()).toBeNull();
     expect(approve.query()).toBeNull();
-    await expect.element(screen.getByRole("checkbox", { name: /Show usage/ })).not.toBeChecked();
     fixture.candidate = candidate;
     await screen.rerender(panel());
     await expect.element(approve).toBeVisible();
@@ -1259,7 +1330,7 @@ describe("FactoryB2Panels (Wave 2 drop-in composite)", () => {
     expect(approve.query()).toBeNull();
     expect(link.query()).toBeNull();
     fixture.correlation = {
-      correlation: { ...identity, interpretedRunId: runId, intentRevision: 2 },
+      correlation: { ...identity, interpretedRunId: runId, intentRevision: 2, baseBranch: "main" },
     };
     fixture.candidate = candidate;
     await screen.rerender(panel());

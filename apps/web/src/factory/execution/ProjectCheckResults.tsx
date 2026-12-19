@@ -10,6 +10,43 @@ import { useContext, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { factoryExecutionEnvironment, retryProjectCheck } from "./executionRpc";
 
+export function ProjectCheckDetail({
+  status,
+  log,
+  expanded = false,
+}: {
+  status: ProjectCheck["status"];
+  log?: string | undefined;
+  expanded?: boolean;
+}) {
+  const gt = useGT();
+  const reasons = {
+    restarted: gt`The server restarted. A project owner can run this check again.`,
+    cancelled: gt`This check was turned off.`,
+    snapshot: gt`The saved build is unavailable here. Keep the build checkout on this computer.`,
+    restore: gt`Check that the committed package-lock.json matches package.json. If the npm download failed or timed out, check your connection and try again.`,
+    isolation: gt`Enable sandbox-exec on macOS or Bubblewrap on Linux.`,
+    missing: gt`Restore the missing script in package.json.`,
+    limit: gt`The command exceeded its time or output limit. Turn off watch mode and reduce logging.`,
+    tool: gt`Install Node.js, npm and the tools the script needs.`,
+    error: gt`Check the server logs before the next build.`,
+  };
+  return (
+    <>
+      {status !== "passed" &&
+        status !== "failed" &&
+        status !== "pending" &&
+        status !== "running" && <p>{reasons[status]}</p>}
+      {log && (
+        <details open={expanded}>
+          <summary className="cursor-pointer">{gt`Log excerpt`}</summary>
+          <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all text-xs">{log}</pre>
+        </details>
+      )}
+    </>
+  );
+}
+
 export function ProjectCheckResults({
   checks,
   environmentId,
@@ -30,17 +67,6 @@ export function ProjectCheckResults({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
-  const reasons = {
-    restarted: gt`The server restarted. A project owner can run this check again.`,
-    cancelled: gt`This check was turned off.`,
-    snapshot: gt`The saved build is unavailable here. Keep the build checkout on this computer.`,
-    restore: gt`Check that the committed package-lock.json matches package.json. If the npm download failed or timed out, check your connection and try again.`,
-    isolation: gt`Enable sandbox-exec on macOS or Bubblewrap on Linux.`,
-    missing: gt`Restore the missing script in package.json.`,
-    limit: gt`The command exceeded its time or output limit. Turn off watch mode and reduce logging.`,
-    tool: gt`Install Node.js, npm and the tools the script needs.`,
-    error: gt`Check the server logs before the next build.`,
-  };
   async function retry(script: ProjectCheck["script"]) {
     setBusy(true);
     try {
@@ -73,10 +99,7 @@ export function ProjectCheckResults({
             </strong>
           </div>
           <code className="block break-all text-xs text-muted-foreground">{head}</code>
-          {status !== "passed" &&
-            status !== "failed" &&
-            status !== "pending" &&
-            status !== "running" && <p>{reasons[status]}</p>}
+          <ProjectCheckDetail status={status} log={log} />
           {changed.length > 0 && (
             <div className="rounded-md bg-muted p-2">
               <p className="font-medium">{gt`This build changed its own checks`}</p>
@@ -87,14 +110,6 @@ export function ProjectCheckResults({
                 </code>
               ))}
             </div>
-          )}
-          {log && (
-            <details>
-              <summary className="cursor-pointer">{gt`Log excerpt`}</summary>
-              <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all text-xs">
-                {log}
-              </pre>
-            </details>
           )}
           {retryableProjectCheckStatuses.includes(status) && isOwner && allowed && (
             <Button
